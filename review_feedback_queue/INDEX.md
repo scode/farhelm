@@ -311,10 +311,6 @@ consequences.
   the Templates dialog, a click on the old editor's controls just after another template was opened applies to the newly
   opened template; 446755516c fixed only Save and Duplicate.
 
-- [`trailing-records-backup-false-rewritten-history-alarm.md`](trailing-records-backup-false-rewritten-history-alarm.md)
-  — `records backup` treats any `!` line from `git fetch --porcelain` as a refused rewrite, so a held lock, stale
-  `.lock` file or full disk raises a false "rewritten history" alarm.
-
 - [`trailing-records-config-parse-error-bypasses-redaction.md`](trailing-records-config-parse-error-bypasses-redaction.md)
   — A small mistake in the records config makes the tool's error quote the offending line, including the repository URL
   or Cloudflare account id it promises never to print into agent logs.

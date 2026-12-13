@@ -2116,6 +2116,61 @@ fn backup_refuses_an_older_git_before_minting() {
     assert!(bw.server.finish().is_empty(), "no token was minted");
 }
 
+/// A ref update the backup repo could not make locally (here a stale `refs/heads/main.lock`, as a crashed earlier run
+/// would leave) is a failed fetch, not a rewritten history, even though `git fetch --porcelain` reports it with the
+/// same `!` flag as a refused non-fast-forward. The rewritten-history alarm exists to flag a possible destructive force
+/// push, so firing it for a local lock or disk problem would send the operator after the wrong thing. Once the lock is
+/// gone the next run catches up.
+#[test]
+fn backup_local_ref_lock_failure_is_a_fetch_failure_not_a_rewrite() {
+    let bw = BackupWorld::new(vec![minted(), minted(), minted()]);
+    let world = &bw.world;
+    world.path("exec-1", "executor");
+    world.write("exec-1", "farhelm/executors/exec-1/log.md", "1\n");
+    let first = world.push("exec-1", &["executor"], "1");
+    assert_success(&bw.backup());
+    world.write("exec-1", "farhelm/executors/exec-1/log.md", "2\n");
+    let second = world.push("exec-1", &["executor"], "2");
+
+    let lock = bw.dest.join("refs/heads/main.lock");
+    fs::write(&lock, "").unwrap();
+    assert!(lock.exists(), "premise: the stale lock is in place");
+    let output = bw.backup();
+    // The porcelain line proves the update was refused with `!` (not a transport failure), and from a fast-forward.
+    assert_exit(
+        &output,
+        1,
+        &format!("fetching the records repo failed: ! {first} {second} refs/heads/main"),
+    );
+    assert!(
+        !stderr(&output).contains("rewritten"),
+        "{}",
+        stderr(&output)
+    );
+    assert_eq!(
+        git(&bw.dest, &["rev-parse", "refs/heads/main"]).trim(),
+        first
+    );
+    let notifications = bw.notifications();
+    assert_eq!(
+        notifications,
+        ["1|agent-records backup failed: could not fetch from the records repo"]
+    );
+
+    fs::remove_file(&lock).unwrap();
+    assert_success(&bw.backup());
+    assert_eq!(
+        git(&bw.dest, &["rev-parse", "refs/heads/main"]).trim(),
+        second
+    );
+    assert_eq!(
+        bw.notifications().len(),
+        1,
+        "the recovered run notifies nobody"
+    );
+    assert_eq!(bw.server.finish().len(), 3);
+}
+
 /// A failed mint (Cloudflare's error envelope) fails the backup with the API's own error message, creates no backup
 /// repo, and sends one notification; nothing is fetched without a token.
 #[test]

@@ -213,7 +213,7 @@ impl<'g> SlotClone<'g> {
             (_, Some(new)) => new,
         };
         if let Some(old) = &old
-            && !self.is_ancestor(old, &new)?
+            && !self.git.is_ancestor(&self.root, old, &new)?
         {
             return Err(Failure::failed(format!(
                 "the remote's main ({new}) does not contain the clone's HEAD ({old}): its history was rewritten; \
@@ -558,22 +558,6 @@ impl<'g> SlotClone<'g> {
                 "cannot resolve {reference}: {}",
                 String::from_utf8_lossy(&output.stderr).trim()
             )))
-        }
-    }
-
-    fn is_ancestor(&self, ancestor: &str, descendant: &str) -> Result<bool, Failure> {
-        let output = self
-            .git
-            .at(&self.root)
-            .args(["merge-base", "--is-ancestor", ancestor, descendant])
-            .output()?;
-        match output.status.code() {
-            Some(0) => Ok(true),
-            Some(1) => Ok(false),
-            _ => Err(Failure::failed(format!(
-                "git merge-base failed: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
-            ))),
         }
     }
 

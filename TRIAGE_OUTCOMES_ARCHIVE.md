@@ -53080,3 +53080,32 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   feedback file and its index entry.
 - Execution: Fixed as decided. Change `toozpxvrpmrvymwstuzmnpzqxkyzyqwo`, bookmark
   `plan/records-tool-fixes/02-records-tool-honors-ssh`, [#5410](https://github.com/scode/farhelm/pull/5410/changes).
+
+## trailing-records-backup-false-rewritten-history-alarm.md
+
+- Outcome: `fix code`.
+- Assessment: Verified on main (04a8d5a68) via source inspection and installed git-fetch(1) OUTPUT section.
+  xtask/src/records/backup.rs:97-128 runs
+  `git fetch --porcelain --no-tags --no-write-fetch-head <remote> refs/heads/*:refs/heads/*` and sets
+  `rewritten = stdout.lines().any(|line| line.starts_with('!'))` (line 114), mapping any `!` line to Cause::Rewritten
+  ("agent-records backup refused a rewritten history in the records repo; the backup kept the old history"). Installed
+  git-fetch(1) OUTPUT explicitly defines `!` as "for a ref that was rejected or failed to update", covering local
+  ref-update failures (e.g., lock contention, stale ref `.lock` file, ENOSPC, permissions) as well as non-fast-forward
+  rejections. Note: git-fetch(1) OUTPUT shows `--porcelain` lines have the format
+  `<flag> <old-object-id> <new-object-id> <local-reference>` (no reason/summary column on stdout), so verifying a real
+  rewrite should check `git merge-base --is-ancestor <old> <new>` (or inspect stderr) rather than a non-existent
+  porcelain summary field. Unverified: live reproduction of `cannot lock ref` emitting a `!` line in `--porcelain` mode
+  was not executed (read-only). Checked specs: xtask/CONTRACT.md and xtask/INTERNALS.md have no rules yet.
+- Decision: Accepted Q6 per-item recommendation (`fix code`: The whole point of a separate rewritten-history
+  notification is to flag a possible destructive force-push, and confirming non-fast-forward via an ancestry check is a
+  small, clean fix that avoids false alarms.) on the 2026-12-12 triage page (submission 1). The maintainer requires an
+  actual-complexity gate.
+- Completion criteria: In xtask/src/records/backup.rs, classify a failed fetch as Cause::Rewritten only when a `!` line
+  represents an actual non-fast-forward update (e.g., verify with `git merge-base --is-ancestor <old> <new>` for
+  non-zero old OIDs, or inspect stderr for non-fast-forward rejection), classifying local ref-update failures (stale
+  lock, permission error, etc.) under Cause::Fetch (or a local-update cause). Add a test simulating a local ref lock
+  failure alongside the existing rewritten-history test. If execution reveals significant complexity the plan didn’t
+  anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the
+  feedback file and its index entry.
+- Execution: Fixed as decided. Change `nksrxrvyuloxqzlwporyvmpplpqrkzpm`, bookmark
+  `plan/records-tool-fixes/03-records-backup-false-rewritten`, [#5412](https://github.com/scode/farhelm/pull/5412/changes).
