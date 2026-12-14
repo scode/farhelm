@@ -741,9 +741,6 @@ consequences.
 - [`trailing-startup-completed-upload.md`](trailing-startup-completed-upload.md) — A file can finish uploading after
   setup fails without showing where it went.
 
-- [`trailing-cursor-bulk-refusal.md`](trailing-cursor-bulk-refusal.md) — Bulk Restart/Replace advises resuming and
-  retrying a Cursor session that it can never start (also check retired Grok (old) during triage).
-
 - [`trailing-thought-after-restart.md`](trailing-thought-after-restart.md) — Reconnecting after Restart can open a
   different thought and collapse the one you were reading.
 

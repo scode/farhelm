@@ -54530,3 +54530,32 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `rmkorunzunlroynomtwzwvrsmrzpykrx`, bookmark
   `plan/retired-cursor-polish/06-cursor-standalone-repair`,
   [#5497](https://github.com/scode/farhelm/pull/5497/changes).
+
+## trailing-cursor-bulk-refusal.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on main (04a8d5a6). In crates/gui/farhelm-gui/src/session_list/bulk.rs:554-555,1215-1227, bulk
+  Restart/Replace evaluates the environment state (`deleting_reason` or `ENVIRONMENT_FROZEN`: "not started, its
+  environment is suspended, stopped or changing. Resume it, then try again.") before checking `target.how`. When a
+  stopped Cursor, old Grok, or legacy session (`Err(CannotStart::NeedsEdit(reason))` from replace.rs:273-279) sits in a
+  suspended/stopped/changing environment and is marked alongside an eligible row, the batch reports
+  `ENVIRONMENT_FROZEN`, telling the user to resume and try again even though bulk Restart/Replace will still refuse that
+  row with `NeedsEdit` after resuming (whereas Replace with is already available to prepare a new launch for a resumable
+  environment). Not covered by plans/queue/safe-session-replacement.md PR 04 (`trailing-bulk-held-back-replace.md`),
+  which keeps displayed environment exclusions across a reconnect rather than changing the wording when a `NeedsEdit`
+  row is in a frozen environment. CONTRACT/session-list.md R-QJK5S requires noting the frozen environment state, and
+  CONTRACT/harness-cursor.md R-HPYP7 requires Replace with for Cursor. Not covered by FILTER.md (deterministic UI
+  state).
+- Decision: Accepted Q4 per-item recommendation (`fix code`: A small, self-contained message tweak avoids sending users
+  on a wasted resume-and-retry round trip for Cursor, old Grok, and legacy sessions in suspended environments.) on the
+  2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
+- Completion criteria: In crates/gui/farhelm-gui/src/session_list/bulk.rs:1215-1227, when a row in bulk Restart/Replace
+  has both a frozen (suspended, stopped, or changing) environment and `CannotStart::NeedsEdit(reason)`, keep the
+  environment-state explanation required by R-QJK5S and direct the user to Replace with instead of advising "Resume it,
+  then try again." Leave deleting-environment precedence intact, and add a regression test in bulk_start_tests.rs
+  covering a Cursor row in a suspended environment marked alongside an eligible row. If execution reveals significant
+  complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
+  line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `oowxlrxnrzyqxsxquxmvqntnnywmyzuw`, bookmark
+  `plan/retired-cursor-polish/07-cursor-bulk-refusal`,
+  [#5498](https://github.com/scode/farhelm/pull/5498/changes).

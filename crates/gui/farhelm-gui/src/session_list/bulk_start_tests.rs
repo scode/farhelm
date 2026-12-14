@@ -614,6 +614,40 @@ fn a_session_in_a_frozen_environment_is_left_out_with_its_reason(cx: &mut TestAp
     );
 }
 
+/// Why this matters: a Cursor, old Grok or legacy session needs Replace with whatever its environment's state, so
+/// telling the user to resume its environment and try again sends them round for nothing: the batch would still leave it
+/// out. Specified: with a, an exited Cursor session in its own suspended sandbox, and b exited on another host, both
+/// marked, a press sends b's Restart alone, and a's row keeps the frozen environment's state (R-QJK5S) followed by the
+/// retired agent's Replace with advice, never [`ENVIRONMENT_FROZEN`]'s resume advice.
+#[gpui::test]
+fn a_cursor_session_in_a_frozen_environment_is_sent_to_replace_with(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Sandbox, suspended_at(0));
+    let mut state = snapshot(
+        &[(ended("a").cursor_agent(), 0), (ended("b").host(3), 0)],
+        false,
+    );
+    state.push(registry(&host));
+    let (mut fake, _list, cx) = open_list(cx, state);
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    cx.update(|_, cx| {
+        let environment = super::environment::of_key("a", cx).expect("a is in an environment");
+        assert!(environment.frozen() && environment.deleting().is_none());
+    });
+    test_support::click(cx, START_ID);
+    test_support::settle(cx);
+    let sent = settle_queries(&mut fake);
+    assert_eq!(paths(&sent), ["/api/sessions/b/restart"]);
+    let line = label_of(cx, "session-outcome-a").expect("the omitted session gets its own line");
+    assert_eq!(
+        line,
+        format!(
+            "Replace: not started, its environment is suspended, stopped or changing. {}.",
+            super::replace::RETIRED_AGENT_REASON
+        )
+    );
+}
+
 /// Exercise R-QJK5S and R-2TZ5M by delivering a click to the old bar after the registry changes but before redraw.
 /// Session b keeps the button enabled throughout. Only its Restart should go out. Session a should stay marked
 /// with the reason its Replace was skipped.
