@@ -92,6 +92,12 @@ container and sandbox specifics are in the environments parts.
   pre-upgrade copy of the state directory, losing later changes.
 - R-TJR3D: Downgrading across the profile removal and launch-kinds change is not supported; older releases cannot read
   the new launch records (accepted).
+- R-CC2S1: Configuration export produces a self-contained bundle of helm configuration without installation identity or
+  app-local files; only importing into the same Farhelm version is guaranteed, version mismatches warn bluntly that
+  undefined behavior may result and allow trying anyway through forward schema migration on a temporary copy, newer
+  schemas are refused untouched, and a confirmed import completely replaces active helm configuration except this
+  machine's own host's identity, sessions and permission grants, and a saved automatic remote-host update choice the
+  file leaves unset (detail).
 
 **The upgrade floor**
 
@@ -445,6 +451,34 @@ Confirmed by the maintainer on 2026-10-03: downgrading across the change that re
 kinds is not supported. An older release cannot read the new launch records, and removed profiles are not restored.
 
 enforced_by: review
+
+### R-CC2S1: Moving a configuration between machines
+
+A configuration export is one file holding this helm's configuration: hosts, launch templates, custom agents, checkout
+settings, recipes, shared preferences, alert settings, recent GitHub repositories and, when the user opts in, saved
+credentials (without them the ntfy topic stays behind too, so alerts arrive turned off, and recipes and SSH hosts keep
+their API endpoint base URLs but name no token). It leaves out what identifies this installation (its registry
+namespace, its own host's identity), this installation's sessions, its launch, folder and environment history, notices
+and announcements, its per-install preferences, and everything the desktop app keeps on its own machine (its window
+state, its device credential, its local settings files).
+
+Only an import into the same Farhelm version that exported the file is guaranteed to work. A file from another version
+is refused unless the user accepts a blunt warning that importing it may result in undefined behavior; an accepted older
+file is migrated forward with the ordinary schema migrations, on a temporary copy, never in place. A file whose database
+schema is newer than this Farhelm's is refused without being changed or migrated, whatever the user accepts.
+
+A confirmed import replaces the active helm configuration completely rather than merging: this machine's own host keeps
+its identity, its sessions and its permission grants (a grant judged the installation that made it, R-SFYZQ), an
+automatic remote-host update choice the file leaves unset keeps this machine's saved one (R-4VKET), and every other
+ordinary SSH host is replaced by the file's. While this machine holds an environment host or a recipe with built images
+or unfinished work, the import is refused and names what must go first. An imported SSH host's supervisor still belongs
+to the machine that exported the file, so its row offers Take over (R-QPEP8) before its sessions can be used here.
+
+enforced_by: test:crates/farhelm-helm/src/store/config_bundle.rs::an_older_bundle_is_migrated_on_a_temporary_copy,
+test:crates/farhelm-helm/src/store/config_bundle.rs::newer_and_zero_schemas_are_refused_before_confirmation,
+test:crates/farhelm-helm/src/store/config_bundle.rs::import_keeps_this_machine_and_replaces_its_remote_hosts,
+test:crates/farhelm-helm/src/config_routes_tests.rs::a_version_mismatch_imports_only_when_the_request_accepts_it,
+test:crates/farhelm-helm/src/config_routes_tests.rs::an_import_replaces_the_hosts_the_running_helm_connects_to, review
 
 ### R-Q1FGJ: Every release has an upgrade floor
 

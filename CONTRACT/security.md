@@ -92,8 +92,8 @@ own local configuration (shell setup, custom command flags, agent settings files
   TLS (known gap).
 - R-QC2AG: With a Tensorlake API key saved, the helm calls Tensorlake's REST API with it as bearer token, only for the
   Tensorlake actions the user takes (list in detail).
-- R-XYM7C: Tensorlake API requests follow no redirects and are not retried, and the key appears in no reply, error
-  message or log.
+- R-XYM7C: Tensorlake API requests follow no redirects and are not retried, and the key appears in no ordinary reply,
+  error message or log (only an explicit opt-in configuration export with credentials included returns it).
 - R-75P3H: Tensorlake sandbox SSH goes through Tensorlake's gateway offering Farhelm's registered ed25519 key first; the
   user's proxy and jump configuration still apply.
 - R-2RE4K: The Tensorlake gateway's host key is recorded on first use in a known_hosts file in the helm's state
@@ -120,6 +120,13 @@ own local configuration (shell setup, custom command flags, agent settings files
   creating a file and restricting it.
 - R-4MRGE: In copyable commands Farhelm trusts the user's own host names, SSH destinations and state directory path not
   to hold characters a shell or terminal interprets; remote-supplied text gets no such trust.
+
+**Configuration export and import**
+
+- R-GTD84: Configuration export and import are loopback desktop-UI operations only (never exposed to supervisors or the
+  agent CLI); export excludes installation identity and secrets by default, warns and writes mode 0600 when credentials
+  are opted in unencrypted, and import validates and migrates untrusted bundles in a bounded, defensive private temp
+  directory before touching live state.
 
 ## Rules
 
@@ -426,3 +433,28 @@ defend against such values in these commands, nor detect or refuse them.
 Exception: text a remote host supplies is never trusted this way; R-07RYQ still applies.
 
 enforced_by: review
+
+### R-GTD84: Configuration bundles
+
+The export, inspection and import routes are helm routes behind the desktop app's device session and the browser-request
+guard (R-HPHZ9, R-PDQWA), like every other Settings route. No supervisor relays them, and the agent CLI has no verb for
+them: moving a configuration is something the person at the desktop app does.
+
+Export leaves out what identifies this installation (its registry namespace, its own host's identity), its sessions and
+their state, its launch, folder and environment history, and any file outside `helm.db`, such as Farhelm's Tensorlake
+SSH key; recent GitHub repositories do travel. Saved secrets (catalog credentials, the Tensorlake API key, the ntfy
+token and topic; without the topic, exported alerts are off) travel only when the user opts in. The bundle then holds
+them unencrypted, the desktop app says so before exporting, and the file is written with mode `0600`. The exported
+database is a copy made with `VACUUM INTO`, scrubbed under `secure_delete` and compacted with `VACUUM` again, so nothing
+the scrub removed survives in a free page.
+
+A bundle being inspected or imported is untrusted input from another machine. The request body is capped at 64 MiB, the
+manifest at 256 KiB and the unpacked database at 128 MiB. The archive must hold exactly two regular files, the manifest
+and the database, with no links and no path other than their bare names. The database is opened in a private `0700`
+temporary directory, which is removed when the load ends however it ends, with SQLite's defensive mode on and schema
+trust off, and is migrated there if it is older. Refusals are fixed sentences that carry no stored value and no decoder
+or SQLite diagnostic (R-TD045). Nothing in live state changes until the whole bundle has been checked.
+
+enforced_by:
+test:crates/farhelm-helm/src/config_routes_tests.rs::the_configuration_routes_need_the_desktop_apps_session,
+test:crates/farhelm-helm/src/store/config_bundle.rs::refusals_never_echo_bundle_values, review

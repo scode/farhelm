@@ -51,6 +51,9 @@ path.
 - R-G2ASX: The feedback URL is a parameter of the helm's state construction (tests use a stand-in server); there is no
   user flag, configuration key or environment variable for it.
 - R-89PE4: End-to-end tests run the helm in their own process through `run_embedded` and use the credential it returns.
+- R-DRTZS: A configuration import takes host removal's locks for every host plus the tunnel gate, automatic-update
+  admission, place-claim publication and recipe admission, in the detail's one fixed order; refuses busy work instead of
+  waiting, and reconciles the running helm (teardown, tunnels, registry sync) after its commit.
 
 ## Rules
 
@@ -146,3 +149,33 @@ enforced_by: test:crates/farhelm-helm/src/feedback.rs::production_sends_to_the_p
 They have no other way to authenticate (R-D7KA1).
 
 enforced_by: review
+
+### R-DRTZS: Configuration import's locks and reconciliation
+
+Imports run one at a time, a second refused as another import, and the route is owned so a disconnect never splits an
+import's commit from its reconciliation. An import replaces every ordinary SSH host at once, so it takes the locks host
+removal (`ProvisioningService::delete_registered_host`) takes for one, for all hosts, each per-host kind in ascending
+host ID order, in this order: every registered host's provisioning lock without waiting (a held one refuses the import
+with the busy host named, as removal never waits, R-09A25; the rows are then re-read, and a host added or removed
+meanwhile refuses it; either early refusal also names every blocker an inspection would), the removed hosts' Tailscale
+destination locks, the tunnel mutation gate, the automatic-update admission lock, every host's cache-write lock, the
+place-claim publication lock, and the recipe-build admission (closed for the import's duration). The gate precedes the
+cache-write locks because a session Delete forgets its cache rows under the gate. Recipe work, a host being added, and
+provisioning runs found in flight under those locks become blockers.
+
+After the store commits, under those locks: each removed SSH host is torn down with host removal's teardown (actor
+stopped by ID, delivery and wake state forgotten; R-74XK6, R-GNCXH), and automatic sign-ins are cancelled when automatic
+updates are now off. Admission is then released before any tunnel closes, and every tunnel, the removed hosts' included,
+is closed under the gate because tunnel consent was reset (R-Z0J91); failed recipe place checks are cleared (R-88QNM).
+The removed hosts' Tailscale routes are then retired with only the provisioning locks and the removed hosts' destination
+locks still held, since that waits on their ssh masters to exit. Once every lock is released, the registry is synced so
+imported hosts get actors (R-VW8VG), and the fleet feed is bumped. A sync that fails after the commit answers 500 saying
+the configuration was imported and that restarting Farhelm connects the imported hosts.
+
+enforced_by: test:crates/farhelm-helm/src/config_routes_tests.rs::an_import_is_refused_while_a_host_is_being_set_up,
+test:crates/farhelm-helm/src/config_routes_tests.rs::a_second_import_is_refused_as_another_import,
+test:crates/farhelm-helm/src/config_routes_tests.rs::an_import_and_a_session_delete_never_wait_on_each_other,
+test:crates/farhelm-helm/src/config_routes_tests.rs::an_import_replaces_the_hosts_the_running_helm_connects_to,
+test:crates/farhelm-helm/src/config_routes_tests.rs::an_import_finishes_after_its_caller_leaves,
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_configuration_import_closes_recipe_admission_until_it_ends,
+review

@@ -260,8 +260,8 @@ review
 
 ### R-VW8VG: Registry first, then actors
 
-The verbs that write the registry are add, retarget, remove and adopt; retry writes nothing and only converges the actor
-(R-2K0SM).
+The verbs that write the registry are add, retarget, remove and adopt, and configuration import; retry writes nothing
+and only converges the actor (R-2K0SM).
 
 enforced_by: test:crates/farhelm-helm/src/manager.rs::sync_registry_starts_and_stops_actors_to_match_the_registry,
 review

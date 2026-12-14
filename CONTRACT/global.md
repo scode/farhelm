@@ -301,11 +301,13 @@ This covers a working directory, a checkout root, the location of the farhelm pr
 converts such a path, for example by replacing the bytes it cannot decode and then using the result as a path. Showing
 such a path in a log line or a message with those bytes replaced is fine; acting on the replaced text is not.
 
-Coverage: the tests pin the state-directory and hook-setup refusals; other surfaces are review.
+Coverage: the tests pin the state-directory, hook-setup and configuration-bundle refusals; other surfaces are review.
 
 enforced_by:
 test:crates/farhelm/tests/e2e/attachment_uploads.rs::a_non_utf8_state_directory_is_refused_before_a_supervisor_starts,
-test:crates/farhelm-supervisor/src/agent_kind/persistent_hooks.rs::persistent_hook_setup_refuses_non_utf8_paths, review
+test:crates/farhelm-supervisor/src/agent_kind/persistent_hooks.rs::persistent_hook_setup_refuses_non_utf8_paths,
+test:crates/farhelm-helm/src/store/config_bundle.rs::a_state_folder_that_is_not_utf8_is_refused_by_name,
+test:crates/farhelm-helm-client/src/transfers/tests.rs::paths_that_are_not_utf8_are_refused_before_any_request, review
 
 ### R-3EAYV: Supported shells; no tmux
 

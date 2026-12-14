@@ -128,7 +128,8 @@ the environments-sandbox-sessions part.
 - R-DA67P: The Tensorlake section opens, above the API key, with a large red "EXPERIMENTAL:" warning, shown whether or
   not its settings load (wording in detail).
 - R-RAVMJ: The Tensorlake API key is explicitly saved, shared helm configuration stored unencrypted (and said so); it is
-  never returned, only whether one is saved.
+  never returned except in an explicit opt-in configuration export, and settings replies report only whether one is
+  saved.
 - R-QAZZH: Tensorlake key Save stores or replaces a pasted key (whitespace trimmed), a blank field keeps the saved key,
   and **Clear** removes it.
 - R-DHQA5: Tensorlake **Test** lists the account's sandboxes with the saved key, never unsaved text, and reports the
@@ -524,7 +525,8 @@ test:crates/gui/farhelm-gui/src/settings/tensorlake_tests.rs::the_warning_heads_
 ### R-RAVMJ: The API key's storage
 
 The key is shared by every client and kept outside the shared preferences, like the ntfy token; the helm stores it
-unencrypted in its state directory. Replies carry only `api_key_set`, never the key itself.
+unencrypted in its state directory. Settings replies carry only `api_key_set`, never the key itself; the one answer that
+carries the key is an explicit opt-in configuration export with credentials included, whose bundle file holds it.
 
 enforced_by: test:crates/farhelm-helm/src/tensorlake/tests.rs::the_routes_keep_the_key_write_only, review
 

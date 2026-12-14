@@ -92,8 +92,8 @@ agent-integration part; the notice bell is in the notifications-notices part.
   optional token, priority (default Default).
 - R-ZWP0Q: **Quiet hours** is off by default: whole-hour start and end in the helm machine's local time (default 22:00
   to 07:00, half-open, may wrap past midnight), priority default Low; Save refuses a start equal to the end.
-- R-FN3SH: ntfy settings are explicitly saved shared helm configuration; the token is never returned, and a server
-  change clears it unless replaced, as the form warns before saving.
+- R-FN3SH: ntfy settings are explicitly saved shared helm configuration; the token is never returned except in an
+  explicit opt-in configuration export, and a server change clears it unless replaced, as the form warns before saving.
 - R-YAFDH: **Send test** uses the saved configuration even while disabled, reports inline, and goes at the priority
   alerts would have now (quiet-hours details in detail).
 - R-QW9BV: A line beside Send test says when the form has unsaved changes, the saved master switch is off, or both saved
@@ -411,11 +411,12 @@ test:crates/farhelm-proto/src/ntfy.rs::missing_quiet_hours_read_as_off_and_off_r
 ### R-FN3SH: Saving the ntfy settings, and the token
 
 The ntfy settings are explicitly saved helm configuration, shared by every client, outside the shared preferences. The
-form saves only when asked and shows the outcome; save refusals appear inline. The helm keeps the token, but no answer
-ever carries it, only whether one is set (the JSON stored in helm.db includes the token; the response contains only
-`token_set`): the form never receives the stored token, shows whether one exists, and allows replacing or clearing it.
-Changing to another server clears a saved token unless a new one is entered; while the entered server would do that, the
-form says so before saving and does not offer to keep the token by leaving the field blank.
+form saves only when asked and shows the outcome; save refusals appear inline. The helm keeps the token (the JSON stored
+in helm.db includes it), but no settings reply carries it, only whether one is set (`token_set`); the one exception is
+an explicit opt-in configuration export with credentials included, whose bundle file holds it. The form never receives
+the stored token, shows whether one exists, and allows replacing or clearing it. Changing to another server clears a
+saved token unless a new one is entered; while the entered server would do that, the form says so before saving and does
+not offer to keep the token by leaving the field blank.
 
 enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::settings_secret_lifecycle_and_persistence,
 test:crates/farhelm-helm/src/ntfy_tests.rs::token_preservation_is_limited_to_the_saved_origin,

@@ -14,7 +14,8 @@ refreshed, and the reconnection trail in the helm's log. The registry's tables l
 - R-R1B7Z: A `hosts` CHECK pins the local row's NULL destination and remote fields; partial unique indexes allow one
   local row, unique SSH destinations and one row per identity.
 - R-46YC8: Reading a row whose entry UUID is missing or not canonical fails rather than inventing a replacement.
-- R-JPS6M: A row's `host_identity` is NULL until first contact succeeds for that row, the local row included.
+- R-JPS6M: A row's `host_identity` is NULL until first contact succeeds for that row, the local row included, except an
+  ordinary SSH row a configuration import creates, which arrives with the identity the exporting helm recorded.
 - R-W3F3H: First contact records an identity only over NULL (a match is a no-op); a different stored identity is
   refused, unchanged, as a mismatch value.
 - R-PHTF0: At most one registry row holds an identity, enforced by a partial unique index resolved inside the write's
@@ -41,8 +42,9 @@ refreshed, and the reconnection trail in the helm's log. The registry's tables l
 
 **Removal holds and environment seals**
 
-- R-E8182: Host removal first holds the host's connection actor: a not-connected state with no client is published, the
-  actor is interrupted, removal waits until it parks, and nothing then makes it dial or publish.
+- R-E8182: Removing a host whose removal deletes its machine first holds the host's connection actor: a not-connected
+  state with no client is published, the actor is interrupted, removal waits until it parks, and nothing then makes it
+  dial or publish.
 - R-PM4WD: A dead actor's replacement inherits the hold and displayed state under the actor-map lock before it starts;
   its parking acknowledgement starts empty.
 - R-2XDFW: Releasing or stopping a held actor addresses the current entry, so replacing the actor cannot end the host's
@@ -127,7 +129,9 @@ enforced_by: test:crates/farhelm-helm/src/store.rs::host_entry_uuid_reads_refuse
 
 ### R-JPS6M: Identity starts unknown
 
-The local row is minted with no identity and learns one the same way any other host does.
+The local row is minted with no identity and learns one the same way any other host does. A configuration import's SSH
+rows carry the exporting helm's identity so first contact verifies the same machine and offers Take over (R-QPEP8); one
+naming this machine's own identity arrives without it.
 
 enforced_by: test:crates/farhelm-helm/src/manager.rs::a_first_contact_records_the_hosts_identity, review
 
@@ -223,10 +227,12 @@ enforced_by: review
 
 ### R-E8182: Removal holds the actor first
 
-This covers `DELETE /api/hosts/{id}`, the GUI's only removal. The manager publishes the not-connected state with no
-client, interrupts whatever the actor was doing, and waits until it parks. After the actor parks, neither a nudge nor
-retry time makes it dial or publish: the hold flag is checked inside the same `send_modify` every actor publication
-takes.
+This covers every removal of a host whose removal deletes its machine (a sandbox or container host, through
+`DELETE /api/hosts/{id}` or the helm's own environment cleanup); an agent never removes one (R-91NWJ). An ordinary SSH
+host's removal, and a configuration import's removal of every ordinary SSH host, hold nothing first: they stop the actor
+by the committed ID after the deletion (R-74XK6). The manager publishes the not-connected state with no client,
+interrupts whatever the actor was doing, and waits until it parks. After the actor parks, neither a nudge nor retry time
+makes it dial or publish: the hold flag is checked inside the same `send_modify` every actor publication takes.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::no_dial_or_client_while_the_sandbox_is_being_terminated,

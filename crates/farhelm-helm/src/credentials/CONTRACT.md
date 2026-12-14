@@ -61,8 +61,9 @@ R-..." adds only what this module does past that product rule.
   replacement; it never appears in public metadata.
 - R-TG092: The credential routes are protected and split creation (POST, 409 on a name collision) from replacement (PUT,
   404 after deletion), alongside GET and DELETE.
-- R-ZB1PF: Credential reads select metadata only, never the secret; a save's acknowledgement reads metadata inside the
-  write's own immediate transaction.
+- R-ZB1PF: Ordinary credential reads select metadata only, never the secret (only the explicit opt-in configuration
+  export bundle carries stored secrets); a save's acknowledgement reads metadata inside the write's own immediate
+  transaction.
 - R-TD045: Credential decoder and database diagnostics never reach responses or logs; secret-bearing request types have
   no Debug, and the GUI and UI channel's generic commands omit request bodies from Debug.
 - R-FPK9Y: Tokens are at most 4096 visible ASCII bytes, and credential requests are capped at 512 KiB.
@@ -217,9 +218,12 @@ test:/crates/farhelm-helm/src/credentials_tests.rs::authentication_and_body_limi
 
 ### R-ZB1PF: Reads are metadata only
 
-Beyond R-4G1V6 (Settings never returns a saved secret): read queries select metadata alone. Save acknowledgements read
-that metadata inside the same immediate transaction as the write, so a concurrent replacement cannot change the
-acknowledged revision.
+Beyond R-4G1V6 (Settings never returns a saved secret): ordinary read queries select metadata alone. Besides delivery,
+which resolves the secret it sends (R-FBY6W), only a configuration export reads stored secrets: every export copies the
+whole database into a private scratch copy, and one without credentials deletes them there before packing (R-GTD84);
+with credentials opted in, the bundle the helm answers carries them, and the desktop app writes it to the user's file
+without parsing it (R-BX66A). Save acknowledgements read that metadata inside the same immediate transaction as the
+write, so a concurrent replacement cannot change the acknowledged revision.
 
 enforced_by:
 test:/crates/farhelm-helm/src/credentials_tests.rs::routes_never_return_secrets_and_refuse_identity_changes,

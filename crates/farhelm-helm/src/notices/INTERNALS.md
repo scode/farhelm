@@ -41,7 +41,7 @@ holds it through its grace period, applies withdrawals, quiet hours and the rate
 - R-49RWM: The host loop runs its own refresh when the earliest pending spell's 3 seconds are up instead of waiting for
   the 30-second backstop poll; a refresh that observed nothing retries 3 s later.
 - R-9HCZM: Each observation reads whether waiting alerts go out now from a store-cached flag updated inside each ntfy
-  save, so the refresh path never awaits the database.
+  save and configuration import, so the refresh path never awaits the database.
 - R-5NC2X: While waiting alerts are off the policy keeps no spells or baseline; the first observation after they come
   back on is a fresh baseline.
 - R-KBGC5: A save that turns waiting alerts on asks every serving host to refresh at once, so the new baseline is taken
@@ -209,7 +209,7 @@ test:crates/farhelm-helm/src/ntfy_tests.rs::an_overdue_spell_does_not_hide_a_lat
 ### R-9HCZM: The waiting flag is cached
 
 Waiting alerts go out now when the master switch and the waiting switch are on and a topic is set. The helm store seeds
-the flag when it opens and updates it inside each ntfy save's database call.
+the flag when it opens and updates it inside each ntfy save's and configuration import's database call.
 
 enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::the_waiting_cache_follows_saves_and_reopens,
 test:crates/farhelm-proto/src/ntfy.rs::waiting_alerts_need_the_master_switch_the_waiting_switch_and_a_topic

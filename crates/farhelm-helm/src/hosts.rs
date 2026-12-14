@@ -1673,21 +1673,38 @@ pub(crate) async fn forget_host_locked(
             return Err(error);
         }
     };
-    // A removed host has no session that can retain a useful local listener.
-    // Serialize with listener publication so an in-flight open cannot leave
-    // behind a port after the actor and its cached sessions are gone.
     {
         let _mutation = state.tunnels.mutation.lock().await;
-        state.tunnels.close_host_locked(host).await;
+        close_removed_host_locked(state, host).await;
     }
-    // Gone, so nothing is left to finish for a seal it reported.
-    state.manager.sealed_outcome(host, None);
     tracing::info!(
         host,
         stopped,
         "host removed from the registry and its connection actor stopped"
     );
     Ok(())
+}
+
+/// Close what a removed host leaves behind outside the registry and its
+/// actor: its sessions' localhost tunnels, and any seal outcome it reported.
+///
+/// Host removal's ([`forget_host_locked`]). The caller must hold
+/// `state.tunnels.mutation`: a removed host has no session that can keep a
+/// useful listener, and serializing with listener publication is what keeps
+/// an open already in flight from leaving a port behind after the actor and
+/// its cached sessions are gone. A configuration import does the same in two
+/// parts instead: [`forget_removed_host_seal`] for each removed host, and one
+/// close of every tunnel later, still under the gate.
+pub(crate) async fn close_removed_host_locked(state: &AppState, host: HostId) {
+    state.tunnels.close_host_locked(host).await;
+    forget_removed_host_seal(state, host);
+}
+
+/// Forget any seal outcome a removed host reported: it is gone, so nothing
+/// is left to finish for that seal. Shared by host removal and a
+/// configuration import's teardown of each host it removed.
+pub(crate) fn forget_removed_host_seal(state: &AppState, host: HostId) {
+    state.manager.sealed_outcome(host, None);
 }
 
 /// The body of `POST /api/hosts/{id}/adopt`: the identity the user was

@@ -30,6 +30,11 @@
 //! stalled host stays pending until the GUI drops it, so abandoning one (when the pointer leaves, a terminal closes, or
 //! the channel resets) is the GUI's call.
 //!
+//! Configuration bundles ([`Transfers::export_config`], [`Transfers::inspect_config_import`],
+//! [`Transfers::import_config`]) ride the same plain HTTP for the same reason: a bundle is bulk data, up to
+//! [`MAX_BUNDLE_BYTES`]. Unlike a download, an export's bytes do pass through this process: the helm answers the bundle
+//! itself, and this client writes it to the path the user picked, privately and atomically (R-BX66A).
+//!
 //! [`TransferError`] keeps apart the facts the GUI's wording needs: the helm answered with a refusal, the request never
 //! reached the helm, or the request went out and its answer was lost. For an upload, [`TransferError::upload_outcome`]
 //! turns those into the distinction R-632BV requires every failure to state: definitely not published, or publication
@@ -42,8 +47,12 @@ use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll};
 
 use farhelm_proto::file_transfers::{DownloadReply, FileRequest, UploadReply};
+use farhelm_proto::gui_api::config_bundle::{
+    ConfigBundleInspection, ConfigImportResult, ExportConfigRequest, MAX_BUNDLE_BYTES,
+};
 use farhelm_proto::ui_channel::ApiPath;
 use futures_util::Stream;
+use serde::Serialize;
 use serde::de::DeserializeOwned;
 use tokio::io::AsyncReadExt;
 use tokio::sync::{mpsc, oneshot};
@@ -109,11 +118,13 @@ pub enum TransferError {
     BadReply(String),
     /// A download of bytes ([`Transfers::download_bytes`]) found the file longer than the caller's cap, and stopped
     /// reading there. Kept apart from [`TransferError::BadReply`] because nothing is broken: the file is simply too
-    /// big for what the caller wants it for, and the GUI says so in those words.
+    /// big for what the caller wants it for, and the GUI says so in those words. A configuration file to inspect or
+    /// import that is over [`MAX_BUNDLE_BYTES`] ends the same way, before any of it is sent.
     #[error("the file is larger than {max_bytes} bytes")]
     TooLarge { max_bytes: usize },
     /// An upload's local file could not be opened or read, or changed size while it was read. Its bytes never all
-    /// reached the helm.
+    /// reached the helm. For configuration bundles, also a local path that is not valid UTF-8 (refused before any I/O,
+    /// R-039HR) and an export that could not be written to its destination (nothing is left there).
     #[error("the file could not be read: {0}")]
     File(String),
 }
@@ -231,6 +242,52 @@ impl Transfers {
         })
     }
 
+    /// Export this helm's configuration into the file `destination`, with saved credentials only when
+    /// `include_credentials` is set (they are then in the file unencrypted; the GUI warns before asking).
+    ///
+    /// The file appears whole or not at all: the bundle is read into memory (at most [`MAX_BUNDLE_BYTES`]), written
+    /// to a new mode-0600 file beside `destination`, synced, and renamed over it. An answer that ends early, a refused
+    /// export, or a failed write leaves `destination` as it was and no temporary file behind. A path that is not
+    /// valid UTF-8 is refused before anything is sent (R-039HR).
+    pub fn export_config(&self, include_credentials: bool, destination: PathBuf) -> Transfer<()> {
+        self.send(|reply| Request::ExportConfig {
+            include_credentials,
+            destination,
+            reply,
+        })
+    }
+
+    /// Ask the helm what importing the configuration file `file` would do: what it holds, its digest, the version it
+    /// came from, and what would refuse importing it now. Changes nothing anywhere.
+    ///
+    /// The file is streamed to the helm as it is read, refused here when it is over [`MAX_BUNDLE_BYTES`] or its path
+    /// is not valid UTF-8. The answer's `bundle_sha256` is what [`Transfers::import_config`] must send back, so the
+    /// import applies only the file the user saw summarized (R-D49ES).
+    pub fn inspect_config_import(&self, file: PathBuf) -> Transfer<ConfigBundleInspection> {
+        self.send(|reply| Request::InspectConfigImport { file, reply })
+    }
+
+    /// Replace this helm's configuration with the file `file`, which must still have the digest `expected_sha256`
+    /// that its inspection reported; with `allow_version_mismatch`, also when it came from another Farhelm version.
+    ///
+    /// The file is sent as [`Transfers::inspect_config_import`] sends it. The helm imports only once the whole body
+    /// arrived, so [`TransferError::NotSent`], [`TransferError::File`], [`TransferError::TooLarge`] and a refusal mean
+    /// nothing was imported; a lost answer means the outcome is unknown, and dropping the transfer after the body went
+    /// out whole does not stop the import.
+    pub fn import_config(
+        &self,
+        file: PathBuf,
+        expected_sha256: &str,
+        allow_version_mismatch: bool,
+    ) -> Transfer<ConfigImportResult> {
+        self.send(|reply| Request::ImportConfig {
+            file,
+            expected_sha256: expected_sha256.to_owned(),
+            allow_version_mismatch,
+            reply,
+        })
+    }
+
     fn send<T>(&self, request: impl FnOnce(Reply<T>) -> Request) -> Transfer<T> {
         let (reply, answer) = oneshot::channel();
         // If the serving task is gone, the request drops with its reply and the future answers `Lost`.
@@ -311,6 +368,21 @@ pub(crate) enum Request {
         source: UploadSource,
         filename: String,
         reply: Reply<String>,
+    },
+    ExportConfig {
+        include_credentials: bool,
+        destination: PathBuf,
+        reply: Reply<()>,
+    },
+    InspectConfigImport {
+        file: PathBuf,
+        reply: Reply<ConfigBundleInspection>,
+    },
+    ImportConfig {
+        file: PathBuf,
+        expected_sha256: String,
+        allow_version_mismatch: bool,
+        reply: Reply<ConfigImportResult>,
     },
 }
 
@@ -399,7 +471,7 @@ async fn run(
             };
             let segments = ["sessions", session.as_str(), "files", "download"];
             finish(reply, async {
-                let response = post_file_request(&client?, &endpoint, &segments, &body).await?;
+                let response = post_json_request(&client?, &endpoint, &segments, &body).await?;
                 let response = check_status(response).await?;
                 read_capped(response, max_bytes, || TransferError::TooLarge {
                     max_bytes,
@@ -416,6 +488,47 @@ async fn run(
         } => {
             finish(reply, async {
                 upload(&client?, &endpoint, &session, source, &filename).await
+            })
+            .await;
+        }
+        Request::ExportConfig {
+            include_credentials,
+            destination,
+            reply,
+        } => {
+            finish(reply, async {
+                export_config(&client?, &endpoint, include_credentials, &destination).await
+            })
+            .await;
+        }
+        Request::InspectConfigImport { file, reply } => {
+            finish(reply, async {
+                let path = ApiPath::api(&["config", "import", "inspect"]).map_err(invalid_path)?;
+                post_bundle(&client?, &endpoint, &path, &file).await
+            })
+            .await;
+        }
+        Request::ImportConfig {
+            file,
+            expected_sha256,
+            allow_version_mismatch,
+            reply,
+        } => {
+            finish(reply, async {
+                let allow = if allow_version_mismatch {
+                    "true"
+                } else {
+                    "false"
+                };
+                let path = ApiPath::api(&["config", "import"])
+                    .and_then(|path| {
+                        path.with_query(&[
+                            ("expected_sha256", expected_sha256.as_str()),
+                            ("allow_version_mismatch", allow),
+                        ])
+                    })
+                    .map_err(invalid_path)?;
+                post_bundle(&client?, &endpoint, &path, &file).await
             })
             .await;
         }
@@ -476,23 +589,24 @@ fn send_failed(error: reqwest::Error) -> TransferError {
     }
 }
 
-/// POST `body` as JSON to the file route named by `segments`, and decode its answer.
+/// POST `body` as JSON to the route named by `segments`, and decode its answer.
 async fn post_json<T: DeserializeOwned>(
     client: &reqwest::Client,
     endpoint: &HelmEndpoint,
     segments: &[&str],
     body: &FileRequest,
 ) -> Result<T, TransferError> {
-    read_answer(post_file_request(client, endpoint, segments, body).await?).await
+    read_answer(post_json_request(client, endpoint, segments, body).await?).await
 }
 
-/// POST `body` as JSON to the file route named by `segments`, with the device credential, and hand back the response
-/// whatever its status. Stat, download and download of bytes all send this one request shape.
-async fn post_file_request(
+/// POST `body` as JSON to the route named by `segments`, with the device credential, and hand back the response
+/// whatever its status. Stat, download and download of bytes send a [`FileRequest`] this way; a configuration export
+/// sends its [`ExportConfigRequest`].
+async fn post_json_request(
     client: &reqwest::Client,
     endpoint: &HelmEndpoint,
     segments: &[&str],
-    body: &FileRequest,
+    body: &impl Serialize,
 ) -> Result<reqwest::Response, TransferError> {
     let path = ApiPath::api(segments).map_err(invalid_path)?;
     client
@@ -624,6 +738,139 @@ async fn upload(
     Ok(reply.path)
 }
 
+// ---------------------------------------------------------------------------
+// Configuration bundles
+// ---------------------------------------------------------------------------
+
+/// Refuse a local path that is not valid UTF-8 before touching it (R-039HR), naming it with the bytes it cannot decode
+/// replaced; that text is only shown, never used as a path.
+fn utf8_path(path: &Path) -> Result<&Path, TransferError> {
+    match path.to_str() {
+        Some(_) => Ok(path),
+        None => Err(TransferError::File(format!(
+            "the path {} is not valid UTF-8, which Farhelm does not support",
+            path.display()
+        ))),
+    }
+}
+
+/// Fetch the helm's export and write it to `destination`. Nothing reaches `destination` unless the whole answer
+/// arrived: a cut-short or capped body fails in [`read_capped`] before the writer runs.
+async fn export_config(
+    client: &reqwest::Client,
+    endpoint: &HelmEndpoint,
+    include_credentials: bool,
+    destination: &Path,
+) -> Result<(), TransferError> {
+    let destination = utf8_path(destination)?.to_path_buf();
+    let request = ExportConfigRequest {
+        include_credentials,
+    };
+    let response = post_json_request(client, endpoint, &["config", "export"], &request).await?;
+    let bundle = read_capped(check_status(response).await?, MAX_BUNDLE_BYTES, || {
+        TransferError::BadReply(format!(
+            "the exported configuration is over {MAX_BUNDLE_BYTES} bytes"
+        ))
+    })
+    .await?;
+    // Blocking file I/O stays off the runtime's workers; a dropped transfer still lets the write finish, so the
+    // temporary file is always either renamed or removed.
+    tokio::task::spawn_blocking(move || write_private_atomically(&destination, &bundle))
+        .await
+        .map_err(|error| TransferError::File(error.to_string()))?
+        .map_err(|error| TransferError::File(error.to_string()))
+}
+
+/// Write `bytes` to `destination` as a mode-0600 file that appears whole or not at all.
+///
+/// The bytes go to a new temporary file in the destination's directory (so the rename cannot cross filesystems),
+/// created exclusively with mode 0600 and set to 0600 again by descriptor in case the creation mode was masked
+/// differently, then synced and renamed over `destination`. The bundle may hold credentials, so no moment exists when
+/// another user could read a partial or a complete copy (R-2CQ24). On any failure the temporary file is removed and
+/// `destination` keeps whatever it held. The directory is synced after the rename, best effort: the file's contents
+/// are already durable, and a failure there would only leave the old name visible after a crash.
+fn write_private_atomically(destination: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+
+    let name = destination
+        .file_name()
+        .ok_or_else(|| std::io::Error::other("the destination names no file"))?;
+    let directory = match destination.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    let mut temporary_name = std::ffi::OsString::from(".");
+    temporary_name.push(name);
+    temporary_name.push(format!(".{}.partial", uuid::Uuid::new_v4().simple()));
+    let temporary = directory.join(temporary_name);
+
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&temporary)?;
+    let written = (|| {
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&temporary, destination)
+    })();
+    if let Err(error) = written {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error);
+    }
+    if let Ok(directory) = std::fs::File::open(directory) {
+        let _ = directory.sync_all();
+    }
+    Ok(())
+}
+
+/// POST the configuration file `file` to the bundle route `path`, streamed from disk with its size declared, and decode
+/// the answer.
+///
+/// Streaming (rather than a whole-buffer body) is what makes dropping an import before its body is out stop it: hyper
+/// writes a buffered body to its end even after the caller's future is gone, and the helm would then import a file
+/// whose transfer the GUI abandoned. [`FileBody`] also guarantees the helm never receives a whole body from a file that
+/// changed size while it was read.
+async fn post_bundle<T: DeserializeOwned>(
+    client: &reqwest::Client,
+    endpoint: &HelmEndpoint,
+    path: &ApiPath,
+    file: &Path,
+) -> Result<T, TransferError> {
+    let file = utf8_path(file)?;
+    let failure = Arc::new(OnceLock::new());
+    let (body, size) = FileBody::open(file, Arc::clone(&failure))
+        .await
+        .map_err(|error| TransferError::File(error.to_string()))?;
+    if size > MAX_BUNDLE_BYTES as u64 {
+        return Err(TransferError::TooLarge {
+            max_bytes: MAX_BUNDLE_BYTES,
+        });
+    }
+    // An empty file is never a bundle, but the helm says so in its own words; hyper never polls a body declared empty.
+    let body = if size == 0 {
+        reqwest::Body::from(Vec::new())
+    } else {
+        reqwest::Body::wrap_stream(body.into_stream())
+    };
+    let response = client
+        .post(url(endpoint, path))
+        .bearer_auth(endpoint.secret())
+        .header(reqwest::header::CONTENT_TYPE, "application/gzip")
+        .header(reqwest::header::CONTENT_LENGTH, size)
+        .body(body)
+        .send()
+        .await
+        .map_err(|error| match failure.get() {
+            Some(reason) => TransferError::File(reason.clone()),
+            None => send_failed(error),
+        })?;
+    read_answer(response).await
+}
+
 /// `bytes` as a stream of [`UPLOAD_READ_BYTES`] chunks, holding no copy beyond the chunk being sent.
 fn memory_chunks(bytes: Vec<u8>) -> impl Stream<Item = std::io::Result<Vec<u8>>> + Send + 'static {
     futures_util::stream::unfold((bytes, 0), |(bytes, start)| async move {
@@ -710,8 +957,9 @@ fn not_regular() -> std::io::Error {
     std::io::Error::other("it is not a regular file")
 }
 
+/// Shared by attachment uploads and configuration-file transfers, so it names neither.
 fn changed_size() -> std::io::Error {
-    std::io::Error::other("the file changed size while it was being attached")
+    std::io::Error::other("the file changed size while it was being read")
 }
 
 #[cfg(test)]

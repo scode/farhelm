@@ -158,6 +158,10 @@ impl EnvironmentProvider for Tensorlake {
                     StartRefusal::Deleting => {
                         (ErrorKind::Conflict, "the recipe is being deleted".into())
                     }
+                    StartRefusal::ConfigImport => (
+                        ErrorKind::Conflict,
+                        super::build::CONFIG_IMPORT_IN_PROGRESS.into(),
+                    ),
                     StartRefusal::Storage(_) => (
                         ErrorKind::Internal,
                         "could not read or record recipe build ownership".into(),
@@ -177,6 +181,7 @@ impl EnvironmentProvider for Tensorlake {
             let (kind, message) = match error {
                 CleanupRefusal::Missing => (ErrorKind::NotFound, "the recipe no longer exists".into()),
                 CleanupRefusal::Deleting => (ErrorKind::Conflict, "the recipe is already being deleted".into()),
+                CleanupRefusal::ConfigImport => (ErrorKind::Conflict, super::build::CONFIG_IMPORT_IN_PROGRESS.into()),
                 CleanupRefusal::NoApiKey => (ErrorKind::InvalidRequest, "this recipe has Tensorlake resources; save a Tensorlake API key to clean them up".into()),
                 CleanupRefusal::Tensorlake(reason) => (ErrorKind::Unavailable, reason),
                 CleanupRefusal::Storage(_) => (ErrorKind::Internal, "could not read or record recipe cleanup ownership".into()),

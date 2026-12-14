@@ -40,8 +40,8 @@ bulk bar and marks in the session-list part.
   and tab Close prompts (list and exceptions in detail).
 - R-KZ5JW: Skip session confirmations never skips an environment session's Delete, in either form, including bulk
   Delete.
-- R-HXPNJ: Skip session confirmations never skips YOLO, host or trash questions, the Restart with / Replace with
-  launcher, or the host-wide activity confirmation of environment Suspend and Stop and suspend.
+- R-HXPNJ: Skip session confirmations never skips YOLO, host, trash or configuration-import questions, the Restart with
+  / Replace with launcher, or the host-wide activity confirmation of environment Suspend and Stop and suspend.
 - R-0CP42: Settings' Sessions section holds the switch, off by default; its help names what it skips and what it
   excludes.
 - R-1PRZX: Turning the switch off restores confirmations only once the helm saves it; a refused save keeps them skipped,
@@ -64,18 +64,25 @@ bulk bar and marks in the session-list part.
 - R-849X5: Pending launches and actions on other sessions do not lock the bulk buttons; each action still refuses its
   own busy targets.
 
+**Configuration import**
+
+- R-D49ES: Configuration import always asks for confirmation (never skipped by Skip session confirmations), summarizes
+  the inspected bundle and any version mismatch or discarded Settings drafts, warns that importing replaces active
+  configuration, and authorizes only that exact inspected bundle SHA-256 digest.
+
 ## Rules
 
 ### R-MSEN9: Consent covers only what the prompt said
 
 This covers every destructive confirmation: Stop, Delete, Restart, Restart with, Replace and Replace with, a terminal
-tab's Close, and permanent deletion in the archived-checkout trash, whose answer applies only to the hosts and checkouts
-it was asked about. A tab Close applies only to the tab its question named, or with the question skipped, to the tab on
-screen at the click (R-453WA, R-M0DN7). It includes a prompt that rewords itself while it is open because the session
-changed underneath it: the answer applies to the wording on screen at the click, never to a state the user was not
-shown. When Skip session confirmations skips a prompt, the click authorizes only the state the screen showed, under the
-same guards (R-9BG71). The exceptions are leftover background jobs after the main program exited (R-A4QZ1) and processes
-that ignored hangup after the session read as ended (`CONTRACT/process-cleanup.md`, R-M5PQW).
+tab's Close, permanent deletion in the archived-checkout trash, whose answer applies only to the hosts and checkouts it
+was asked about, and configuration import (which authorizes only the exact inspected bundle digest, R-D49ES). A tab
+Close applies only to the tab its question named, or with the question skipped, to the tab on screen at the click
+(R-453WA, R-M0DN7). It includes a prompt that rewords itself while it is open because the session changed underneath it:
+the answer applies to the wording on screen at the click, never to a state the user was not shown. When Skip session
+confirmations skips a prompt, the click authorizes only the state the screen showed, under the same guards (R-9BG71).
+The exceptions are leftover background jobs after the main program exited (R-A4QZ1) and processes that ignored hangup
+after the session read as ended (`CONTRACT/process-cleanup.md`, R-M5PQW).
 
 enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_confirmation_acts_only_on_what_it_showed,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_batch_acts_only_on_the_marks_shown,
@@ -211,9 +218,9 @@ review
 
 ### R-HXPNJ: What the switch never skips
 
-The switch does not skip YOLO, host or trash questions, or the Restart with or Replace with launcher. Host setup and
-removal keep their own separate choices (the Hosts switches). Environment Suspend and Stop and suspend keep the
-host-wide activity confirmation of the environments-sandbox-sessions and environments-containers parts.
+The switch does not skip YOLO, host, trash or configuration-import questions, or the Restart with or Replace with
+launcher. Host setup and removal keep their own separate choices (the Hosts switches). Environment Suspend and Stop and
+suspend keep the host-wide activity confirmation of the environments-sandbox-sessions and environments-containers parts.
 
 enforced_by: review
 
@@ -301,3 +308,22 @@ test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::the_count_is_focu
 Completion and failures use the ordinary rows and open-session surfaces.
 
 enforced_by: review
+
+### R-D49ES: Configuration import asks, and authorizes one file
+
+Importing a configuration replaces this Farhelm's active configuration, so it always asks first, and Skip session
+confirmations never skips the question (R-HXPNJ). The question summarizes the bundle the helm inspected (what it holds,
+whether it includes credentials, and the Farhelm version it was exported from), says when that version differs from this
+one, says which unsaved Settings drafts the import would discard, and warns that the import replaces the active
+configuration.
+
+The answer authorizes only the file that was inspected: the import request carries that file's SHA-256 digest as
+`expected_sha256`, and the helm refuses a request whose bundle has a different digest before it takes any lock or
+changes anything. A version mismatch is imported only when the request sets `allow_version_mismatch`, which the desktop
+app offers only behind a blunt warning that importing across versions may result in undefined behavior; without it the
+helm refuses. A refused import keeps the question open with the helm's reason, so the user can wait out a blocker or
+pick another file.
+
+enforced_by:
+test:crates/farhelm-helm/src/config_routes_tests.rs::an_import_of_a_file_other_than_the_inspected_one_is_refused_before_any_lock,
+test:crates/farhelm-helm/src/config_routes_tests.rs::a_version_mismatch_imports_only_when_the_request_accepts_it, review

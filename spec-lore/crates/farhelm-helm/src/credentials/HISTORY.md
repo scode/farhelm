@@ -2,6 +2,12 @@
 
 Read before changing or removing a cited rule; nothing here is a current rule.
 
+## Decisions
+
+- 2026-12-13 (R-ZB1PF): confirmed that ordinary credential reads stay metadata only and that the explicit opt-in
+  configuration export bundle is the one place a stored secret is returned to a client (delivery to hosts, R-52Y2H, is
+  unchanged); source: planning questions page of the `config-export-import` plan
+
 ## Protocol and schema changes
 
 - undated (R-XSVRY, R-ZVWEX): protocol 85 moved Claude recipe credentials from settings-file keys to injection from the

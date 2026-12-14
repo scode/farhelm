@@ -166,6 +166,10 @@ mod ui_channel;
 /// renders a host chip from.
 mod hosts;
 
+/// `/api/config/*` — configuration export, import inspection and import: the
+/// HTTP surface, locks and live reconciliation around the store's bundles.
+mod config_routes;
+
 /// The one SemVer release order Farhelm uses to call a build newer, and the
 /// test for a development build that has no place in it.
 ///
@@ -465,6 +469,9 @@ struct AppState {
     ssh_questions: Arc<askpass::Questions>,
     /// The terminal input path's blocked-mark clears in flight or recently failed, per session (`attention::Clears`).
     attention: attention::Clears,
+    /// Whether a configuration import is running, so a second one (and an
+    /// inspection meanwhile) names it rather than the hosts it holds.
+    config_imports: config_routes::ConfigImports,
 }
 
 impl AppState {
@@ -572,6 +579,7 @@ impl AppState {
             approvals: approvals::Approvals::new(farhelm_proto::approvals::APPROVAL_WAIT),
             ssh_questions: Arc::default(),
             attention: attention::Clears::default(),
+            config_imports: config_routes::ConfigImports::default(),
         }
     }
 }
@@ -902,6 +910,17 @@ fn api_router(state: Arc<AppState>) -> Router {
             "/api/tensorlake/recipes/{name}/build",
             axum::routing::post(tensorlake::recipes::build_recipe),
         )
+        // Configuration import replaces this helm's whole portable
+        // configuration and then reconciles the running helm with it, so it
+        // is owned: a commit without its teardown would leave actors dialing
+        // hosts the registry no longer has (R-S6GA7). Its body is a whole
+        // bundle file, hence the explicit limit.
+        .route(
+            "/api/config/import",
+            axum::routing::post(config_routes::import).layer(axum::extract::DefaultBodyLimit::max(
+                config_routes::BUNDLE_BODY_LIMIT,
+            )),
+        )
         // An unknown API path is an authenticated 404 for every method, so a
         // removed route never answers with some other layer's status.
         .route("/api/{*rest}", axum::routing::any(api_not_found))
@@ -1016,6 +1035,22 @@ fn api_router(state: Arc<AppState>) -> Router {
             "/api/feedback",
             axum::routing::post(feedback::send_feedback).layer(
                 axum::extract::DefaultBodyLimit::max(feedback::MAX_BODY_BYTES),
+            ),
+        )
+        // Configuration export and import inspection are read-only POSTs:
+        // a caller that leaves loses nothing. Work already handed to the
+        // database or a blocking task still runs to its end, and its scratch
+        // directory is removed when that work ends either way.
+        .route(
+            "/api/config/export",
+            axum::routing::post(config_routes::export).layer(axum::extract::DefaultBodyLimit::max(
+                config_routes::EXPORT_BODY_LIMIT,
+            )),
+        )
+        .route(
+            "/api/config/import/inspect",
+            axum::routing::post(config_routes::inspect).layer(
+                axum::extract::DefaultBodyLimit::max(config_routes::BUNDLE_BODY_LIMIT),
             ),
         );
     let protected = protected

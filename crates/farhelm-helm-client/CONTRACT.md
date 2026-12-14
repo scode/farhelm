@@ -1,8 +1,14 @@
 +++
 summary = "The desktop app's connection to its helm: UI channel client (heartbeat, watchdog, one reset path, reconnect), terminal streams with their reconnect ladder, plain-HTTP transfers, in-process fakes for GUI tests; the GUI's only async-runtime exemption."
 depends = ["crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
-wire_depends = ["crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/ui_channel"]
+wire_depends = ["crates/farhelm-helm","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/ui_channel"]
 implements = ["helm-connection","terminal-core","attachments","file-links","direct-agents"]
+implements_rules = ["R-GTD84","R-D49ES","R-CC2S1","R-2CQ24"]
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "summary"
+reason = "14 rule summaries come to 2.7 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 +++
 
 # The helm client
@@ -39,6 +45,9 @@ side of the UI channel is the helm's.
   a click.
 - R-VBSZ0: A file copy reads into memory at most 10,000,000 bytes, refusing the chunk that would pass the cap; a body
   that ends early is a lost connection, never a short file.
+- R-BX66A: Configuration export, inspection and import are plain-HTTP transfers that refuse a path that is not valid
+  UTF-8; an export is written privately and atomically (mode 0600, removed on error) and a cut-short body is never
+  published.
 
 **Terminal stream reconnects**
 
@@ -128,6 +137,28 @@ test:crates/farhelm-helm-client/src/transfers/tests.rs::download_bytes_reads_exa
 test:crates/farhelm-helm-client/src/transfers/tests.rs::download_bytes_stops_reading_at_the_cap,
 test:crates/farhelm-helm-client/src/transfers/tests.rs::download_bytes_reports_refusals_and_a_cut_short_body,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_file_the_hover_measured_over_the_cap_is_refused_before_reading
+
+### R-BX66A: Configuration bundles over HTTP
+
+A configuration bundle is bulk data (up to 64 MiB), so its three transfers (`Transfers::export_config`,
+`Transfers::inspect_config_import`, `Transfers::import_config`) are plain HTTP to the helm's `/api/config/*` routes like
+the other transfers, never the UI channel (R-NBRS5). A local path that is not valid UTF-8 is refused before anything is
+read, written or sent (R-039HR).
+
+An export's bytes come through this process and are written to the path the user picked, because the bundle may hold
+credentials unencrypted (R-GTD84): the client writes them to a new mode-0600 file beside the destination, syncs it and
+renames it over the destination, and on any failure removes it and leaves the destination as it was. A body that ends
+early, an answer over 64 MiB or a refusal writes nothing.
+
+Inspection and import stream the chosen file with its size declared, refusing a file over 64 MiB before sending, so an
+import abandoned before its body went out whole is never applied. The import sends back the digest its inspection
+reported, with the user's version consent (R-D49ES).
+
+enforced_by: test:crates/farhelm-helm-client/src/transfers/tests.rs::an_export_is_written_whole_and_private,
+test:crates/farhelm-helm-client/src/transfers/tests.rs::a_failed_export_leaves_the_destination_alone,
+test:crates/farhelm-helm-client/src/transfers/tests.rs::paths_that_are_not_utf8_are_refused_before_any_request,
+test:crates/farhelm-helm-client/src/transfers/tests.rs::a_bundle_over_the_cap_is_refused_before_sending,
+test:crates/farhelm-helm-client/src/transfers/tests.rs::inspect_and_import_send_the_file_with_the_confirmed_digest
 
 ### R-FCWQN: The terminal reconnect ladder
 
