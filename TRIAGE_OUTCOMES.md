@@ -1049,42 +1049,6 @@
   feedback file and its index entry.
 - Execution: planned in `plans/queue/direct-agent-clear-recovery.md`.
 
-## trailing-clear-checkpoint-tests.md
-
-- Outcome: `fix code`.
-- Assessment: All 4 of 4 sub-items confirmed on main (04a8d5a6) by source inspection; none are fixed or covered by
-  queued plans, BUGS.md, or FILTER.md: (1) restore/r1 —
-  crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs:236-264,681-722: all three format-1 negative test cases
-  ("a clear setting up", "a clear opening", "a clear's message alone") retain an unwritten OutboundKind::NewConversation
-  or ClearSetup in intents, so only_format_one (checkpoint.rs:326-341) rejects every one at the intent check (:327-336)
-  and never reaches driver_state_in_format_one (:337 / acp.rs:2600-2621). (2) restore/r13 — checkpoint/tests.rs:336-347
-  defines six format-2 golden blobs (initial, restart-carried, mid-turn, restart-plan, clear-opening,
-  clear-configuring), but format_two_golden_checkpoints_are_adopted (runtime/tests.rs:2704-2784) adopts only three
-  (initial, clear-opening, clear-configuring) against a real agent host, leaving mid-turn, restart-carried, and
-  restart-plan decoded in memory only, contrary to R-AE47K ("The golden blobs are adopted by a real runtime against a
-  real host, not only decoded"). (3) clear/l6 — a_restored_clear_finishes_where_the_saved_one_stood
-  (acp/tests.rs:3405-3453) loops while agent.sent.last()["method"] == "session/set_config_option"; if both carried
-  settings were skipped, the loop runs zero times and all final assertions still pass. (4) restore/r30 —
-  runtime/tests.rs:2736-2755 (clear-opening golden adoption) waits only for SessionStatus::Idle and conversation ==
-  Some("s1"), which becomes true immediately on session/new reply while still in Phase::Clearing (before Guarded mode
-  and carried model/effort setup finishes), so it would pass even if setup got stuck and never accepted prompts. No live
-  runtime bugs are alleged; test-only coverage gaps. Runtime execution not run.
-- Decision: Accepted Q7 per-item recommendation (`fix code`: Checkpoint compatibility across supervisor upgrades is a
-  permanent contract, and all four fixes are clean, test-only improvements that close real blind spots (especially
-  real-host adoption of all format-2 golden fixtures and actually reaching the format-1 driver check).) on the
-  2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
-- Completion criteria: Fix all four test gaps in crates/farhelm-supervisor/src/direct_agent/: (1) in
-  checkpoint/tests.rs, add format-1 refusal cases with empty intents so driver_state_in_format_one is actually exercised
-  for Clearing, pending NewConversation, and Carry steps; (2) in runtime/tests.rs, adopt the remaining format-2 golden
-  blobs (mid-turn, restart-carried, restart-plan) against a real agent host per R-AE47K; (3) in acp/tests.rs
-  (a_restored_clear_finishes_where_the_saved_one_stood), assert the exact two carried model and effort
-  session/set_config_option requests in order before Phase::Ready; (4) in runtime/tests.rs
-  (format_two_golden_checkpoints_are_adopted clear-opening case), send a prompt after s1 appears and verify its turn
-  completes in s1 so setup completion is proven. If execution reveals significant complexity the plan didn’t anticipate,
-  use `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file
-  and its index entry.
-- Execution: planned in `plans/queue/direct-agent-test-gaps.md`.
-
 ## trailing-clear-fake-resume.md
 
 - Outcome: `fix code`.

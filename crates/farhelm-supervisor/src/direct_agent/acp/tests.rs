@@ -4796,8 +4796,10 @@ fn the_agent_ending_while_clearing_is_an_ordinary_end() {
 /// clearing phase and a `new_conversation` request; restored, it takes the
 /// agent's answer as the clear's (Guarded's switch to `s2` follows); saved
 /// and restored again with that switch out, the answer goes on with the
-/// clear's setup (the model and effort), which finishes it, with `s2` the
-/// conversation reported.
+/// clear's setup: exactly the old conversation's model and then its
+/// effort, each a `session/set_config_option` for `s2` sent while the
+/// clear still runs, after which nothing more is sent and the clear ends
+/// Ready, with `s2` the conversation reported (R-BWGME, R-A6JEC).
 #[test]
 fn a_restored_clear_finishes_where_the_saved_one_stood() {
     let mut agent = idle(LaunchPlan {
@@ -4830,19 +4832,27 @@ fn a_restored_clear_finishes_where_the_saved_one_stood() {
     agent.driver = AcpDriver::restore(&ADAPTER, agent.driver.save()).expect("restores");
     agent.answer("session/set_mode", json!({}));
     // The answer reported no configuration options, so the model and
-    // effort the old conversation had are set again, one at a time.
-    while agent.sent.last().expect("sent")["method"] == "session/set_config_option" {
+    // effort the old conversation had (`idle`'s `flash` and `low`) are set
+    // again, the model first, one at a time, all before the clear ends.
+    // Each is asserted by name: a restore that lost either carried step
+    // would otherwise still end Ready in `s2`.
+    let mut sent = 0;
+    for (option, value) in [("model", "flash"), ("thinking", "low")] {
+        agent.expect_request("session/set_config_option");
+        sent = agent.sent.len();
+        assert_eq!(
+            agent.sent.last().expect("a carried setting")["params"],
+            json!({ "sessionId": "s2", "configId": option, "value": value }),
+            "the carried {option}"
+        );
         assert_eq!(
             agent.driver.state.phase,
             Phase::Clearing,
-            "set up one at a time"
+            "the clear waits for its {option}"
         );
-        let before = agent.sent.len();
         agent.answer("session/set_config_option", json!({}));
-        if agent.sent.len() == before {
-            break;
-        }
     }
+    assert_eq!(agent.sent.len(), sent, "nothing follows the carried effort");
     let view = agent.driver.view();
     assert_eq!(view.conversation.as_deref(), Some("s2"));
     assert_eq!(view.meta.current_mode.as_deref(), Some("auto"));
