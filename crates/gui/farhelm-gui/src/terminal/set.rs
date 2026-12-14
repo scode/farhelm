@@ -2669,6 +2669,12 @@ impl TerminalSet {
         let Some(index) = this.tabs.iter().position(|tab| tab.id == id) else {
             return true;
         };
+        // `confirmed_closed` never holds for the chosen tab on today's paths: the close's settle moves the choice off the
+        // tab in the same update that confirms it, `choose` and the close fallbacks skip confirmed-closed tabs, and a
+        // saved choice is restored only in the push that first lists this set's tabs, before any of their closes can
+        // be confirmed. It stays as a guard against a later path that chooses such a tab, where this press would
+        // otherwise ask about, or with confirmations skipped send again, the close of a tab already closed. Delete is
+        // not at stake: with a tab chosen this returns true either way.
         if this.confirmed_closed.contains(&id) || closing(&this.key, &id, cx) {
             return true;
         }

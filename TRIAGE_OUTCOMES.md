@@ -999,35 +999,6 @@
   line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/maintainer-harness-tooling.md`.
 
-## trailing-cmd-w-double-tap-test-overstates.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed on main (04a8d5a6), with a subsequent partial tightening in commit e43637614 (#5205). At
-  crates/gui/farhelm-gui/src/terminal/set/tests.rs:4265-4311,
-  a_second_cmd_w_while_the_tabs_close_is_in_flight_does_nothing still begins with "A double tap of a Mac's Cmd+W on a
-  shell tab must not reach the session" while leaving the DELETE unanswered (only pinning the in-flight window). Commit
-  e43637614 subsequently added shown_choice gating in set.rs:2594-2639 and
-  a_cmd_w_after_its_tabs_close_lands_is_refused_until_the_main_terminal_shows (tests.rs:4485-4542), closing the window
-  between close confirmation and main-terminal frame presentation (R-M0DN7). Once the main terminal frame is presented
-  on screen AND the pushed session row stops listing the closed tab, a second Cmd+W with Skip session confirmations
-  enabled deletes the session without confirmation, which matches R-X3S14, R-XEHXG, R-M0DN7, and R-PAD9D as written.
-  Whether a human double tap in practice exceeds close round-trip + frame presentation + row push is unverified. Also
-  confirmed: set.rs:2617's confirmed_closed check for chosen is unreachable via normal close_tab settle (lines
-  2672-2677) because settle moves chosen to fallback in the same update.
-- Decision: Accepted Q7 per-item recommendation (`fix code`: The later fix already blocks Cmd+W until the main terminal
-  is genuinely shown on screen, so the existing product rule is coherent; tightening the misleading test description is
-  a quick, accurate cleanup unless you want an extra post-close cooldown.) on the 2026-12-12 triage page (submission 1).
-  The maintainer requires an actual-complexity gate.
-- Completion criteria: If fixing only the test description (fix code): tighten the docstring of
-  a_second_cmd_w_while_the_tabs_close_is_in_flight_does_nothing in crates/gui/farhelm-gui/src/terminal/set/tests.rs to
-  state it pins the in-flight close window under R-XEHXG (noting R-M0DN7's separate post-settle pre-presentation guard),
-  and remove or clarify the unreachable confirmed_closed check in close_shown if not needed. If widening the product
-  guarantee (fix spec+code): update R-XEHXG/R-M0DN7/R-PAD9D and TerminalSet to add a post-close debounce or confirmation
-  guard after a Cmd+W tab close even once the main terminal is shown. If execution reveals significant complexity the
-  plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-  Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/core-regression-tests.md`.
-
 ## trailing-docs-shots-marks-left-after-failure.md
 
 - Outcome: `fix code`.

@@ -306,10 +306,6 @@ consequences.
   Maintainer tooling: a candidate's extra brick-test checks still run after window-drag on the fresh pass, so a VM that
   cannot drag still blocks them.
 
-- [`trailing-cmd-w-double-tap-test-overstates.md`](trailing-cmd-w-double-tap-test-overstates.md) — Test text: the Cmd+W
-  double-tap test claims a second press can never reach the session, but it covers only the moment the tab's close is in
-  flight (R-X3S14 and R-PAD9D accept the later Delete).
-
 - [`trailing-docs-shots-marks-left-after-failure.md`](trailing-docs-shots-marks-left-after-failure.md) — Maintainer
   tooling: a failed bulk Restart/Replace release-notes shot leaves sessions marked, so later shots can be captured with
   a stray marked bar.
