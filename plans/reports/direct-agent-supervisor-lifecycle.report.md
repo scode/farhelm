@@ -185,3 +185,112 @@ code, moved as described above. A second blind review, limited to those fixes, f
 about sessions that stay undeletable now covers a leftover host that does not answer, and one code comment cited the
 wrong rule); they were applied and checked without a further review. Outcome: reviewed, then verified via delta review,
 then corrected locally. Nothing needed your decision.
+
+### Landing
+
+#### What else landed, and how it met this plan
+
+This stack was built on an older main. Since then main gained, among others:
+
+- direct-agent-runtime-stability: a direct agent's views close when its host goes away (dropping its connection), it
+  shows as unknown while its host is unreachable, a start whose input breaks fails, and a direct agent catches up with
+  its host before it is served.
+- direct-agent-startup-and-replay and direct-agent-clear-and-restart: how a direct agent's run and transcript are
+  restored at startup, and the supervisor's side of `/clear` and Restart.
+- Terminal tab changes, among them not counting a tab whose close confirmed its host ended.
+
+Two more plans landed in the same round: slash-command-selection (the desktop app's slash menu for direct agents), just
+before this one, and config-export-import (a configuration export and import in Settings), just after. Neither touches
+the supervisor's direct-agent code.
+
+The rebase conflicted in the shared triage and review-queue records, where both sides were kept, and in four places in
+the supervisor, each resolved by keeping both sides:
+
+- Main and this plan each added a field to a running direct agent's state: main's marker for an agent that continues no
+  conversation, and this plan's record of the agent host it adopted. Both are set everywhere the state is built.
+- The description of which hosts a session still has untold: this plan's unreadable agent host first, then main's tab
+  whose close confirmed its host ended. The code checks them in that order.
+- The rule text about a Restart refused while the agent catches up with its host (main's) and this plan's sentence on an
+  unconditional Delete.
+- In the Restart code, main's trimmed comment now sits above this plan's moved line, and still describes it.
+
+The cross-plan review, the monitor's and an independent one, found no interaction that needs a fix. In particular, when
+main now drops a direct agent's connection because its host went away, this plan's record of the adopted host is kept,
+so Delete and Restart can still end that host with a verified signal, as the plan intends. It recorded two points that
+need nothing now:
+
+- Since main's catch-up change, opening a direct agent's tab during a long catch-up is refused after about five seconds
+  with a "still connecting" message the user can retry. The comment on that wait does not mention catch-up.
+- If the agent host dies after its agent has ended but before Stop, the agent's last error output is no longer kept,
+  because main's change drops the connection that held it. Stop still records the exit code.
+
+#### Reviews at landing
+
+The spec-compliance review ran on the rebased stack in three shards. One came back clean. Another found one thing to fix
+in this work: the rule on reclaiming leftover agent hosts at startup said only that a missing agent socket directory
+reclaims nothing. The code also reclaims nothing, not even launches that were only recorded, when the directory is one
+the supervisor refuses for safety (a symlink, or one whose permissions let others reach it) or cannot inspect. A reader
+of the rule could have expected those launches to be settled first, which would mean contacting sockets in a directory
+the supervisor does not trust. The landing added that case to the rule's detail. It follows the unchanged code and the
+rule that governs the agent socket directory, and changes no behavior or routing, so it closed locally without another
+review, after the spec-tree check and the delta routing (no newly routed rules) confirmed it.
+
+Two shards also reported their review as incomplete, only because the spec-tree check failed on the slash plan's rule
+summary (fixed in that plan's landing) and on the configuration plan's client rules (fixed in that plan's landing).
+Neither file is one this plan changes, and both reviews were otherwise complete, so the passing spec-tree check after
+those fixes closes that gap without a rerun.
+
+So: reviewed, then corrected locally.
+
+The reviews recorded points that need nothing now:
+
+- Several rules could name existing tests as their enforcement, among them the unconditional Delete's signal tests.
+- One new history entry, for Restart, does not name its source (a triage of the Restart unwind order, this plan's fourth
+  PR).
+- Optional wording: the rule on a Stop waiting for its hold could list Restart among the closes that settle it; the rule
+  on resuming a direct agent could say "that its kind accepts", as the code checks; the rule on ending a host could say
+  the process found serving its socket is verified as the recorded host.
+- Several warnings about undeclared module dependencies on touched code predate this plan.
+
+Nothing in the executor's report was made untrue by the landing.
+
+#### Checks
+
+The round's three plans were checked together, stacked in queue order on the rebased main: slash-command-selection, then
+direct-agent-supervisor-lifecycle, then config-export-import.
+
+Checks run now, on the round's rebased stack with the configuration plan's compile fix but before the landing's other
+fixes (each plan's notes describe its fixes):
+
+- On the arm64 Linux test worker: `cargo clippy --workspace --all-targets`, clean apart from one warning already on
+  main; `cargo build -p farhelm --bins`; the library and binary unit tests of every crate the three plans change,
+  through `python3 scripts/record-test-run.py` (`cargo nextest run --lib --bins` with `-p` for `farhelm-gui`,
+  `farhelm-helm`, `farhelm-helm-client`, `farhelm-proto`, `farhelm-supervisor` and `farhelm`, c1131013: 9105 passed, 19
+  ignored by design); the `session_hold` integration test the lifecycle plan changes (28379c0a: 7 passed); the
+  end-to-end modules over direct agents and restarts, `direct_agents`, `structured_launches`, `host_restarts` and
+  `restart_with_resume` (b10bec84: 69 passed; one test, `the_protocol_survives_a_login_zsh`, skipped itself at runtime
+  because the worker has no zsh, and none of the plans touches it).
+- Locally: the desktop app's screenshot goldens, full comparison (`python3 scripts/check-gui-goldens.py` through the
+  recorder, 925c8298: every picture matches). The slash plan changes the prompt editor's drawing and the configuration
+  plan adds a Settings page.
+
+Checks run now, after the fixes:
+
+- On the test worker, after the configuration plan's code fixes: `cargo clippy -p farhelm-gui --all-targets`, clean; the
+  desktop app's whole Settings test module (`cargo nextest run -p farhelm-gui --lib -E 'test(/^settings::/)'`). Its
+  first run (b946f980) failed one test, the configuration landing's new scroll test, whose setup shrank the window
+  before clicking Export, so the click missed; with the window shrunk after the export starts, the rerun (ebbf3757)
+  passed all 333 tests, both new tests among them. Only rule text and one code comment changed after that run.
+- A red check of the configuration landing's two new tests on the test worker: with both of its code fixes undone, both
+  tests fail (2663ffb8). Without the scroll fix, the outcome line is drawn far below the visible part of the page;
+  without the refusal, the import goes ahead.
+- Locally, at the final head: `python3 -B scripts/spec-for check` (0 errors); `cargo fmt --check`; `dprint check` on the
+  changed files; `python3 releasing/check-changelog.py format`; `python -B scripts/check-test-sleeps.py` (0
+  unexplained); `python3 scripts/check-agents-md.py`.
+
+Reused: the clippy, build, library, integration, end-to-end and golden runs above were on the head before the fixes.
+Since then the slash and lifecycle plans changed only rule text, and the configuration plan changed rule text, its
+Settings page's close refusal and import refusal, and two tests. The Settings rerun and the clippy run cover those code
+changes, and neither changes any drawing at rest, so the earlier runs still cover the final head.
+
+Skipped: the full test battery, because the runs above cover every crate and end-to-end area the plans change.
