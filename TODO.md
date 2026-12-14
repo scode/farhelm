@@ -322,15 +322,31 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 - **Show an Antigravity (ACP) turn held only by background commands as idle.** Once the
   `antigravity-acp-mid-turn-prompts` plan lands, prompts reach Antigravity while a background command holds its turn
   open, but the session still shows the turn as working and Running, and no turn-finished sound or alert fires, until
-  every such command exits. The maintainer accepted that gap for the plan and asked for this entry (2026-12-10). Ideas,
-  none checked: treat the agent's `usage_update` as the end of a reply (T3 Code does), use a command's `IsDaemon` to
-  tell which commands outlive the prompt, or wait for ACP v2's idle state (see the Mid term entry "Adopt ACP v2's prompt
-  lifecycle and background work once harnesses ship it").
+  every such command exits. The maintainer accepted that gap for the plan and asked for this entry (2026-12-10). Probed
+  against live `agy acp` 1.5.30 and checked against T3 Code (`pingdotgg/t3code`, MIT, clean-room architectural review)
+  on 2026-12-13, and **deferred for now** to wait for ACP v2 (`state_update` + `background` list; see the Mid term entry
+  "Adopt ACP v2's prompt lifecycle and background work once harnesses ship it"):
+  - What already works: persistent daemons (`run_command` with `IsDaemon: true`) already return `stopReason: "end_turn"`
+    immediately in `agy acp` 1.5.30 (~48 ms after `usage_update`, well before the daemon exits), so they already go Idle
+    without holding the turn open. `IsDaemon` is therefore not a signal for the remaining problem.
+  - What does not work in ACP v1: `agy acp` 1.5.30 still negotiates `protocolVersion: 1`. Non-daemon background tasks
+    (`IsDaemon: false`, e.g., backgrounded `run_command`s, subagents, `schedule` timers) hold `session/prompt` open
+    until they exit and Antigravity wakes up to report their result. `usage_update` fires at the end of every
+    intermediate LLM step (5–18 ms before each `tool_call`), not only at end-of-reply, so `usage_update` alone cannot
+    distinguish idle from a multi-step tool loop. A pure ACP v1 timing heuristic (`agent_message_chunk` + `usage_update`
+    - quiet window) would be non-deterministic across supervisor restarts, fragile on slow tool launches or silent
+      turns, and still force protocol/GUI/`/clear`/Restart-consent churn that ACP v2 replaces.
+  - T3 Code precedent: T3 Code hit the same ACP v1 wall and had to build a five-layer workaround — per-reply
+    `usage_update` tracking, tool classification (`IsDaemon` / `schedule`), a ~10 s post-reply grace followed by reading
+    Antigravity's private on-disk session files/inbox to confirm no pending tools or unread wake messages, detaching
+    background commands while pinning the `agy` process, and four overlapping watchdogs (3 s / 10 s / 2 min / 15 min /
+    30 min) — and still has residual parallel-wake races, private disk-format fragility, and stuck-running bugs.
 
 - **Warn in `spec-for check` on unrouted paths named in rules and undeclared module dependencies.** Add two automatic
   warnings to `scripts/spec-for check` so routing gaps surface without manual review: warn when a rule names a
   repository path whose own routing does not reach that rule, and warn when a module's code uses another module it does
-  not declare as a dependency. Follow-up from the `spec-manifest-routing` plan review (2026-12-13).
+  not declare as a dependency. Follow-up from the `spec-manifest-routing` plan review (2026-12-13). Plan:
+  `plans/queue/spec-for-check-routing-warnings.md`.
 
 - **Let Delete stop leftover earlier agent runs instead of refusing or telling the user to Restart first.** PR #5374 (in
   `agent-run-cleanup`) added recorded earlier-run direct agent hosts to Delete's consent guard (`R-PEZB3`), creating a
@@ -344,7 +360,7 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   Restart-before-Delete workaround (`earlier_direct_run_alive`, `R-PEZB3`, and the earlier-run paragraph of `R-1P2ZG` in
   `crates/farhelm-supervisor/src/service/sweep/CONTRACT.md`), and note the exception in
   `CONTRACT/destructive-consent.md` (`R-MSEN9`, `R-9BG71`). Check whether terminal hosts hit the same earlier-generation
-  deadlock in `agent_alive()` and align both if so.
+  deadlock in `agent_alive()` and align both if so. Plan: `plans/queue/delete-leftover-agent-runs.md`.
 
 ## Near term
 
