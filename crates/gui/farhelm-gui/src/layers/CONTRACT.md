@@ -1,5 +1,5 @@
 +++
-summary = "The layer manager and notices: the one owner of overlays (dialogs, popovers, menus, approval region, pills, cues, tooltips), the z-order ladder and link-cover hit test; the notice center (alone posts and withdraws banners and approval cards), the session row bell, the host rail's notices panel and status sounds."
+summary = "The layer manager and notices: the one owner of overlays (dialogs, popovers, menus, approval region, pills, cues, tooltips), the z-order ladder and link-cover check; the notice center (alone posts and withdraws banners and approval cards), the session row bell, the host rail's notices panel and status sounds."
 depends = ["crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/desktop","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/store"]
 wire_depends = ["crates/farhelm-helm/src/notices","crates/farhelm-helm/src/ui_channel"]
 implements = ["keyboard-focus","desktop-chrome-and-ui","agent-cli-approvals","terminal-links","file-links","notifications-alerts","notifications-notices","hosts-ui","helm-connection","launcher-flow","templates-quick-launch","session-status-row","open-url-and-tunnels","direct-agents","session-list","session-view","checkouts-trash"]
@@ -115,9 +115,8 @@ bell, the host rail's notices panel, status sounds).
 - R-6Z885: A popover may take focus without trapping Tab (the tunnel list); leaving it closes it.
 - R-HW2AY: A tab-through popover holds the keyboard but is neither a Tab trap nor the topmost modal.
 - R-PCB77: Whether a click on a dialog's empty space keeps focus on the control in use is a per-dialog property.
-- R-PKRA3: A terminal link disclosure is covered when a later-drawn mouse-blocking hitbox overlaps it.
-- R-3EVZS: Display-only surfaces over a link disclosure do not refuse the click (known gap against R-7RPY1 and R-M5XPE,
-  which stay the intended behavior).
+- R-PKRA3: A link disclosure is covered when a later-drawn mouse-blocking hitbox or a display-only surface painted above
+  floating popovers (sequence pill, launch pill, tooltip) overlaps it; pass-through popovers do not count.
 - R-2B4KQ: The raised refusal line and the drag-copy notice stay off the disclosure panel.
 - R-35JH4: Things the user did not start never open a layer over what they are doing.
 - R-6MZVY: The initial announcement batch opens on a UI-session-start mark and waits if the user acts first; the upgrade
@@ -411,25 +410,25 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_dialog_without_the_rule_takes_focus_on_an_empty_space_click,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::enter_on_the_dialog_itself_presses_its_main_action
 
-### R-PKRA3: The link-cover hit test
+### R-PKRA3: The link-cover check
 
-Whether a terminal link's destination disclosure is covered is a hit test: the layer manager (`layers::pointer_covers`)
-asks GPUI whether any mouse-blocking hitbox drawn after the disclosure overlaps its rectangle, clipped to the covering
-hitbox's content mask. A pass-through popover contributes no blocker of its own.
+Whether a terminal or direct-agent link disclosure is covered checks both later-drawn mouse-blocking hitboxes (clipped
+to the covering hitbox's content mask) and the boxes that display-only surfaces drawn above floating popovers visibly
+paint: the quick-launch sequence pill's capsule and candidate list, the launch pill, and a tooltip's card and notch.
+Those surfaces remain display-only with no mouse-blocking hitboxes (R-FQ0R9). Their shadows and halo, the transparent
+clearance around a pill, and a focus help's 1-pixel ring do not count. Pass-through popovers contribute no blocker of
+their own, and the raised refusal line stays off the disclosure (R-2B4KQ).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_real_approval_card_covering_the_link_panel_refuses_the_click,
-test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::adjacent_and_pass_through_popovers_do_not_refuse_a_link
-
-### R-3EVZS: Display-only surfaces do not cover links
-
-Display-only surfaces contribute no blocker to the disclosure hit test either.
-
-Known gap against R-7RPY1 and R-M5XPE (a cover from another Farhelm surface refuses the click; the product rules are the
-intended behavior, R-STXSN): a display-only surface over the disclosure (the quick-launch sequence pill, the launch
-pill, a keyboard-focus tooltip) does not refuse the click.
-
-enforced_by: review
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::adjacent_and_pass_through_popovers_do_not_refuse_a_link,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_sequence_pill_over_a_link_display_refuses_the_click,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_sequence_pill_over_a_remote_loopback_display_refuses_the_click,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::display_only_surfaces_over_a_link_display_cover_it,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_pill_hidden_by_the_press_still_covers_in_the_frame_the_user_pressed_in,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::the_raised_link_refusal_does_not_cover_a_link_display,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::the_sequence_pills_hanging_candidates_cover_a_link_display,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::the_clearance_around_the_sequence_pills_capsule_covers_nothing
 
 ### R-2B4KQ: Terminal surfaces stay off the disclosure
 

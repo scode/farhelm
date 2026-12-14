@@ -63,9 +63,11 @@ displays and clicks, file copy, what the terminal carries across a UI-session re
 - R-KA8SW: Web links show their underline and pointing hand immediately, without a host check.
 - R-H88KA: A file click reopens the disclosed canonical path independently.
 - R-E8249: When a clickable link has a display, a click is refused before any open or transfer if the display lies
-  outside the content area or another Farhelm surface blocks pointer input over any part of it.
+  outside the content area or another Farhelm surface (a surface that blocks the pointer, or the sequence pill, the
+  launch pill or a tooltip, R-PKRA3) covers any part of it.
 - R-5MHWF: Cover checks use the display panel's hitbox in the rendered frame, captured at mouse down before popovers
-  close; a cover found at press still refuses the release (details in detail).
+  close; a cover found at press still refuses the release, and a press that ends an armed quick-launch sequence still
+  finds the sequence pill it hides (details in detail).
 - R-ESYF1: A link press must hit the same cell in the current grid and its last paint; updates that change the grid or
   viewport withdraw the paint record, hover alone does not.
 - R-MAM83: A visible continuation of a wrapped web link resolves to the whole address.
@@ -289,24 +291,28 @@ enforced_by: review
 ### R-E8249: A link click needs its whole display visible and uncovered
 
 Beyond R-M5XPE (file links) and R-7RPY1 (web links): The hover's display is the click's safeguard. A click is refused
-before an open or transfer if the display lies outside the content area or another Farhelm surface blocks pointer input
-over any part of it. A printed web link can open without a display (R-2VP7A). A file over the download limit has no
-click to refuse (R-HS80C).
+before an open or transfer if the display lies outside the content area or another Farhelm surface (a surface that
+blocks the pointer, or the sequence pill, the launch pill or a tooltip, R-PKRA3) covers any part of it. A printed web
+link can open without a display (R-2VP7A). A file over the download limit has no click to refuse (R-HS80C).
 
 enforced_by: test:attached/tests.rs::a_click_whose_destination_is_not_fully_visible_is_refused,
 test:attached/tests.rs::a_real_approval_card_covering_the_link_panel_refuses_the_click,
 test:files/tests.rs::a_click_whose_file_details_are_not_fully_visible_is_refused,
-test:files/tests.rs::a_clipped_or_covered_over_limit_disclosure_refuses_nothing
+test:files/tests.rs::a_clipped_or_covered_over_limit_disclosure_refuses_nothing,
+test:attached/tests.rs::a_sequence_pill_over_a_link_display_refuses_the_click
 
 ### R-5MHWF: How a cover is found
 
 The panel contributes a transparent hitbox after its own card's hitbox, so the layer manager can check the other
 surfaces in the rendered frame. Mouse down captures the result before it closes popovers. A file release uses the same
-query, preserving a cover found at mouse down even if the cover has gone. A release can still finish an admitted press
-after it closes its own panel. An out-of-view panel gets the resize explanation before any cover is considered.
+query, preserving a cover found at mouse down even if the cover has gone. A press that ends an armed quick-launch
+sequence is judged against the surfaces painted in the frame the user pressed in, so the sequence pill that press hides
+still covers the display. A release can still finish an admitted press after it closes its own panel. An out-of-view
+panel gets the resize explanation before any cover is considered.
 
 enforced_by: test:files/tests.rs::a_covered_file_panel_refuses_the_transfer_even_if_the_press_dismisses_the_cover,
-test:attached/tests.rs::adjacent_and_pass_through_popovers_do_not_refuse_a_link
+test:attached/tests.rs::adjacent_and_pass_through_popovers_do_not_refuse_a_link,
+test:attached/tests.rs::a_sequence_pill_over_a_link_display_refuses_the_click
 
 ### R-ESYF1: A link press must hit the painted cell
 

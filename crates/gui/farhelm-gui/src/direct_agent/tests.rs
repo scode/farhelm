@@ -73,6 +73,9 @@ struct Pane {
     /// Whether the view is drawn. Hidden, it is still alive and receiving its stream, as when a shell tab or another
     /// session is in front of it in the app ([`Harness::show`]).
     shown: bool,
+    /// The anchor over the whole pane, as last drawn: where the main view centers the quick-launch sequence pill, which
+    /// a test arms over it ([`Harness::arm_sequence`]).
+    pane_anchor: Option<crate::layers::Anchor>,
 }
 
 impl Render for Pane {
@@ -82,9 +85,15 @@ impl Render for Pane {
         let anchor =
             crate::layers::Anchor::for_element("direct-agent-test-pane-anchor", window, cx);
         crate::approvals::region::set_pane(anchor.clone(), cx);
+        self.pane_anchor = Some(anchor.clone());
         let pane = div().relative().w(self.width).h(self.height);
         let content = div()
             .size_full()
+            // The armed quick-launch sequence's window-wide press listener, which ends the sequence on any press. The
+            // main view draws it last; drawn first here, its capture listener runs before the transcript's, so a press
+            // hides the pill before the transcript asks whether the link's display was covered, the order the cover
+            // check must not depend on (R-PKRA3). With no sequence armed it does nothing.
+            .child(crate::templates::watch_sequence_presses())
             .child(if self.shown {
                 pane.child(self.view.clone()).child(anchor.track())
             } else {
@@ -186,6 +195,7 @@ fn harness_with(cx: &mut TestAppContext, more: Vec<CollectionState>) -> Harness<
             width: px(PANE.0),
             height: px(PANE.1),
             shown: true,
+            pane_anchor: None,
         }
     });
     let view = cx.update(|_, cx| pane.read(cx).view.clone());
@@ -5244,6 +5254,17 @@ impl Harness<'_> {
     /// [`Harness::answer_tunnel_read`], with the session's host named `host`.
     fn answer_tunnel_read_naming(&mut self, available: bool, host: &str) {
         let commands = self.helm.commands();
+        self.reply_to_tunnel_read(commands, available, host);
+    }
+
+    /// Answer `commands`, taken from the fake helm, which must be the view's one tunnel read, as
+    /// [`Harness::answer_tunnel_read_naming`] does.
+    fn reply_to_tunnel_read(
+        &mut self,
+        commands: Vec<farhelm_helm_client::fake::FakeCommand>,
+        available: bool,
+        host: &str,
+    ) {
         assert_eq!(
             commands
                 .iter()
@@ -6478,6 +6499,159 @@ impl Harness<'_> {
         );
         off
     }
+}
+
+// ---- A display-only surface over a link's display ------------------------------------------------------------------
+
+/// The explanation a click on a link whose display another Farhelm surface covers gets, the terminal's own words.
+const COVERED: &str = crate::terminal::disclosure::Hidden::Covered.link_words();
+
+impl Harness<'_> {
+    /// Arm the quick-launch sequence, its pill centered over the pane as the main view centers it over the main area;
+    /// the pill's capsule as drawn.
+    fn arm_sequence(&mut self) -> gpui::Bounds<gpui::Pixels> {
+        let anchor = self.read_pane(|pane| pane.pane_anchor.clone());
+        test_support::arm_sequence(self.cx, anchor.expect("the pane drew its anchor"))
+    }
+
+    /// Read the window's root.
+    fn read_pane<R>(&mut self, read: impl FnOnce(&Pane) -> R) -> R {
+        let pane = self.pane.clone();
+        self.cx.update(|_, cx| read(pane.read(cx)))
+    }
+
+    /// Arm the sequence and rest the pointer on the lowest of the reply's links above the pill's capsule, so the
+    /// pointer is clear of the pill and the display, opening below and to the right of it, reaches the capsule. Checks
+    /// that premise: the display is drawn with its tunnel offer, presented, overlapping the capsule, and the pill is
+    /// drawn over it. Returns the point on the link.
+    fn rest_under_the_armed_pill(&mut self) -> gpui::Point<gpui::Pixels> {
+        let capsule = self.arm_sequence();
+        let on = (0..256)
+            .filter_map(|row| self.read(|view, _| view.links.link_point(row, 0)))
+            .filter(|on| on.y < capsule.top())
+            .last()
+            .expect("the premise: a link sits above the pill");
+        self.rest_on(on);
+        // The first hover reads the session's tunnels; a later one may find them read already.
+        let pending = self.helm.commands();
+        if !pending.is_empty() {
+            self.reply_to_tunnel_read(pending, true, "build-box");
+        }
+        test_support::show_next_frame(self.cx);
+        assert_eq!(
+            self.hint().as_deref(),
+            Some(LOOPBACK_HINT),
+            "the premise: the display offers the tunnel"
+        );
+        let display = test_support::bounds(self.cx, WEB_DISCLOSURE);
+        assert!(
+            display.intersects(&capsule),
+            "the premise: the pill's capsule {capsule:?} overlaps the display {display:?}"
+        );
+        assert!(
+            test_support::drawn_over(self.cx, "sequence-pill", WEB_DISCLOSURE),
+            "the premise: the pill is drawn over the display"
+        );
+        on
+    }
+}
+
+/// The web link display's element id, which the terminal's displays share.
+const WEB_DISCLOSURE: &str = "terminal-link-disclosure";
+
+/// Why: R-7RPY1 and R-99F5K: the hover is what tells the user that a remote session's `localhost` is a port on another
+/// machine, and a click counts only while that display can be read in full. The quick-launch sequence pill is drawn
+/// above every popover but takes no pointer input, so the cover check, which asked GPUI's hit test only, could not see
+/// it: with consent given, a Cmd-click under a pill hiding part of the display opened a tunnel at once (R-PKRA3, the
+/// review finding `trailing-tunnel-overlay.md`). A press also ends the armed sequence and hides the pill before the
+/// transcript asks (the test pane draws the sequence's press listener first), and the frame the user pressed in had
+/// the pill over the display all the same (R-APRGK, R-5MHWF).
+///
+/// Spec: on a Mac, with tunnel consent given and a sequence armed, its pill overlapping the display of a remote
+/// loopback address above it, a plain click and then, with the sequence armed again, a Cmd-click each end the sequence,
+/// open nothing, ask the helm nothing and open no warning, and are refused with the terminal's "covered" explanation.
+/// Hovered again with no pill, the same address opens on a plain click and asks the helm for a tunnel on a Cmd-click.
+#[gpui::test]
+fn a_sequence_pill_over_a_remote_loopback_display_refuses_the_click(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.tunnel_consent(true);
+    h.on_a_mac();
+    let lines: Vec<String> = (1..=12)
+        .map(|line| format!("{line} {LOOPBACK_URL}"))
+        .collect();
+    h.attach(snapshot(
+        vec![DirectAgentOutput::AssistantTextDelta {
+            text: lines.join("\n\n"),
+        }],
+        None,
+        Vec::new(),
+    ));
+    let transcript = test_support::bounds(h.cx, super::view::TRANSCRIPT_ID);
+    let off = gpui::point(transcript.center().x, transcript.bottom() - px(4.));
+    assert!(
+        !(0..256).any(|row| h.read(|view, _| view.links.on_link(row, off))),
+        "the premise: {off:?} is on no link"
+    );
+
+    let mut on = None;
+    for modifiers in [Modifiers::none(), cmd()] {
+        h.rest_on(off);
+        let at = h.rest_under_the_armed_pill();
+        on = Some(at);
+        assert_eq!(
+            h.hover_visibility(),
+            Err(crate::terminal::disclosure::Hidden::Covered),
+            "a press now would find the display covered"
+        );
+        h.click_with(at, modifiers);
+        assert!(
+            !test_support::drawn(h.cx, "sequence-pill"),
+            "the press ended the sequence ({modifiers:?})"
+        );
+        assert_eq!(h.cx.opened_url(), None, "the click opens nothing");
+        assert_eq!(h.helm.commands(), [], "and asks the helm nothing");
+        assert!(
+            h.cx.debug_bounds("prompt").is_none(),
+            "and opens no warning"
+        );
+        assert_eq!(h.refusal().as_deref(), Some(COVERED), "and says why");
+    }
+
+    // The control: the same address, its display with no pill over it, lets both clicks through, so the refusals came
+    // from the pill.
+    let on = on.expect("the loop ran");
+    let hover_again = |h: &mut Harness<'_>| {
+        h.rest_on(off);
+        h.rest_on(on);
+        test_support::show_next_frame(h.cx);
+        assert_eq!(
+            h.hint().as_deref(),
+            Some(LOOPBACK_HINT),
+            "the premise: the display is open again"
+        );
+        assert!(
+            !test_support::drawn(h.cx, "sequence-pill"),
+            "the premise: no pill is up"
+        );
+    };
+    hover_again(&mut h);
+    h.click_with(on, Modifiers::none());
+    assert_eq!(
+        h.cx.opened_url().as_deref(),
+        Some(LOOPBACK_URL),
+        "a plain click opens the address"
+    );
+    hover_again(&mut h);
+    h.click_with(on, cmd());
+    assert_eq!(
+        h.helm
+            .commands()
+            .iter()
+            .map(|command| command.path.as_str())
+            .collect::<Vec<_>>(),
+        ["/api/sessions/s1/tunnels/open"],
+        "a Cmd-click asks for the tunnel"
+    );
 }
 
 /// A reply of `lines` numbered lines, then `serving` [`LOOPBACK_URL`] on the last.

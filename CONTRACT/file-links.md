@@ -48,7 +48,7 @@ of them can break it. Program hyperlinks and web addresses are in the terminal-l
 
 - R-M5XPE: A file transfer needs a press while the disclosure is painted and fully visible and a release on the same
   unchanged link; a redraw that changes the link text, or a cover observed at press or release, blocks it (details in
-  detail; known gap: display-only surfaces, R-3EVZS).
+  detail).
 - R-FAJVX: A click on a downloadable file whose disclosure painted but is clipped or covered is refused with an
   explanation of how to move the pointer or enlarge the window.
 - R-Y1J1E: A refused link's explanation may cover the top of an approval card while the pointer stays; the card stays
@@ -261,8 +261,8 @@ A click before the disclosure paints does nothing. To transfer or open the file,
 disclosure is painted and fully visible, then releases on the same link before the disclosure is replaced. The link text
 must stay unchanged from hover. The press closes the card. A partial redraw that changes the link text withdraws
 transfer and opening permission even if the terminal library retains its old target. A cover over the disclosure from
-another Farhelm surface, such as an approval card or tunnel-error notice, blocks the click if observed at press or
-release.
+another Farhelm surface, such as an approval card, a tunnel-error notice, or a display-only indicator (quick-launch
+sequence pill, launch pill, keyboard-focus tooltip), blocks the click if observed at press or release.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_click_before_the_answer_has_painted_stays_silent,

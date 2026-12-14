@@ -3316,7 +3316,8 @@ fn arrows_walk_every_menu_item_and_wrap_and_the_pointer_moves_the_same_highlight
 // ---- The pill --------------------------------------------------------------------------------------------------------
 
 /// A pill's content: a fixed-size box under its own selector, with nothing in it that asks for the pointer or focus, as
-/// [`layers::Pill`] requires of its view.
+/// [`layers::Pill`] requires of its view. The whole box is visible, so it marks itself as covering link displays under
+/// it ([`layers::display_only_part`]), as the sequence pill's capsule does.
 struct PillBox {
     selector: &'static str,
 }
@@ -3328,6 +3329,8 @@ impl Render for PillBox {
             .debug_selector(move || selector.into())
             .w(px(120.))
             .h(px(30.))
+            .relative()
+            .child(layers::display_only_part(px(0.)))
     }
 }
 
@@ -3650,12 +3653,9 @@ fn the_pills_are_drawn_above_every_layer_in_the_old_order_and_under_the_tooltip(
     let (presses, pill) = probe(cx, "probe-pill");
     let (launch_presses, launch) = probe(cx, "launch-probe");
     let anchor = anchor_out.borrow().clone().unwrap();
-    if show_pill_view(cx, pill, anchor, PillPlacement::Centered).is_none() {
-        panic!("the premise: the probe pill shows");
-    }
-    if show_launch_view(cx, launch).is_none() {
-        panic!("the premise: the probe launch pill shows");
-    }
+    show_pill_view(cx, pill, anchor, PillPlacement::Centered)
+        .expect("the premise: the probe pill shows");
+    show_launch_view(cx, launch).expect("the premise: the probe launch pill shows");
 
     let at = center(cx, "probe-pill");
     cx.simulate_click(at, Modifiers::none());
@@ -3965,9 +3965,7 @@ fn the_launch_pill_sits_at_the_windows_bottom_and_a_press_passes_through(cx: &mu
 
     // A wrapped line far wider than the window: the cap holds it inside the side insets.
     let wide = cx.update(|_, cx| cx.new(|_| WideText));
-    if show_launch_view(cx, wide.into()).is_none() {
-        panic!("the premise: the wide launch pill shows");
-    }
+    show_launch_view(cx, wide.into()).expect("the premise: the wide launch pill shows");
     let wide = bounds(cx, "wide");
     assert!(
         wide.left() >= px(20.) && wide.right() <= viewport.width - px(20.),
@@ -3984,6 +3982,448 @@ impl Render for WideText {
         div()
             .debug_selector(|| "wide".into())
             .child("Launching a session with a long name ".repeat(40))
+    }
+}
+
+// ---- The link-cover check and the display-only surfaces --------------------------------------------------------------
+
+/// Where a [`witnessed_box`] was drawn in the last frame: the hitbox it inserted and its bounds, as a link display's
+/// witness records them (`terminal::disclosure::witnessed`), for [`layers::pointer_covers`].
+type Witness = Rc<Cell<Option<(gpui::HitboxId, gpui::Bounds<gpui::Pixels>)>>>;
+
+/// A stand-in for a link's destination display, 400 by 80 under `selector`: a box with a hitbox that takes nothing,
+/// inserted after the box, which is what the cover check asks GPUI about, as a real display's witness does. A test of
+/// the check needs no terminal: the check only reads the frame.
+fn witnessed_box(selector: &'static str, witness: &Witness) -> gpui::Div {
+    let witness = witness.clone();
+    div()
+        .relative()
+        .debug_selector(move || selector.into())
+        .w(px(400.))
+        .h(px(80.))
+        .child(
+            gpui::canvas(
+                |bounds, window, _| {
+                    window
+                        .insert_hitbox(bounds, gpui::HitboxBehavior::Normal)
+                        .id
+                },
+                move |bounds, hitbox, _, _| witness.set(Some((hitbox, bounds))),
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        )
+}
+
+/// The window [`cover_scene`] draws and what its tests place surfaces with.
+struct CoverScene {
+    /// The page's stand-in link display, `cover-panel`, 40 pixels from the window's top left.
+    panel: Witness,
+    /// A second display, `cover-floor`, the window's full width across its bottom 80 pixels, where the launch pill
+    /// sits.
+    floor: Witness,
+    /// An anchor on the panel itself, so a pill centered on it lies over the panel.
+    on: Anchor,
+    /// An anchor 400 by 80 starting 40 pixels below the panel (`cover-beside`), so a pill centered on it misses the
+    /// panel.
+    beside: Anchor,
+    /// An anchor 400 by 100 directly above the panel (`cover-above`), whose centered pill sits clear of the panel
+    /// while anything hanging below the pill reaches into it.
+    above: Anchor,
+}
+
+/// Open a window drawing the [`CoverScene`]: from the top left, `cover-above`, the panel and `cover-beside` in a
+/// column, and the floor across the bottom.
+fn cover_scene(cx: &mut TestAppContext) -> (&mut VisualTestContext, CoverScene) {
+    let (panel, floor) = (Witness::default(), Witness::default());
+    let anchors: Rc<RefCell<Option<[Anchor; 3]>>> = Rc::new(RefCell::new(None));
+    let (drawn_panel, drawn_floor, out) = (panel.clone(), floor.clone(), anchors.clone());
+    let cx = open(cx, move |window, cx| {
+        let on = Anchor::for_element("cover-on-anchor", window, cx);
+        let beside = Anchor::for_element("cover-beside-anchor", window, cx);
+        let above = Anchor::for_element("cover-above-anchor", window, cx);
+        out.replace(Some([on.clone(), beside.clone(), above.clone()]));
+        div()
+            .size_full()
+            .relative()
+            .child(
+                div()
+                    .absolute()
+                    .top(px(40.))
+                    .left(px(40.))
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .relative()
+                            .debug_selector(|| "cover-above".into())
+                            .w(px(400.))
+                            .h(px(100.))
+                            .child(above.track()),
+                    )
+                    .child(witnessed_box("cover-panel", &drawn_panel).child(on.track()))
+                    .child(div().h(px(40.)))
+                    .child(
+                        div()
+                            .relative()
+                            .debug_selector(|| "cover-beside".into())
+                            .w(px(400.))
+                            .h(px(80.))
+                            .child(beside.track()),
+                    ),
+            )
+            .child(
+                witnessed_box("cover-floor", &drawn_floor)
+                    .absolute()
+                    .bottom_0()
+                    .left_0()
+                    .w_full(),
+            )
+            .into_any_element()
+    });
+    let [on, beside, above] = anchors.borrow().clone().expect("the scene was drawn");
+    (
+        cx,
+        CoverScene {
+            panel,
+            floor,
+            on,
+            beside,
+            above,
+        },
+    )
+}
+
+/// What a press would learn about the display `witness` stands in for, from the last frame drawn: whether another
+/// surface covers it ([`layers::pointer_covers`]), and `None` when its witness is not in that frame.
+fn covered(cx: &mut VisualTestContext, witness: &Witness) -> Option<bool> {
+    let (hitbox, bounds) = witness.get().expect("the display was drawn");
+    cx.update(|window, cx| layers::pointer_covers(hitbox, bounds, window, cx))
+}
+
+/// Why this matters: R-7RPY1 and R-M5XPE refuse a link click while another Farhelm surface covers the link's display,
+/// since the display is the user's only view of where the click goes. The quick-launch sequence pill, the launch pill
+/// and the tooltip paint over the popovers (the z-order ladder's rungs 3, 8 and 9) yet take no pointer input
+/// (R-FQ0R9), so GPUI's hit test, which finds every other cover, cannot see them; until this check counted them, a
+/// click went through while any of them hid part of the display (R-PKRA3).
+///
+/// Specified: with nothing over them, neither stand-in display is covered. A sequence pill centered on the panel covers
+/// it and one centered beside it does not; the launch pill, at the window's bottom, covers the display across the
+/// bottom and not the panel; a tooltip shown at the panel's center covers it and one shown beside it does not. Each
+/// time the overlap, or its absence, is checked on the drawn bounds first.
+#[gpui::test]
+fn display_only_surfaces_over_a_link_display_cover_it(cx: &mut TestAppContext) {
+    let (cx, scene) = cover_scene(cx);
+    let panel = bounds(cx, "cover-panel");
+    assert_eq!(
+        covered(cx, &scene.panel),
+        Some(false),
+        "the premise: nothing covers the panel"
+    );
+    assert_eq!(covered(cx, &scene.floor), Some(false), "nor the floor");
+
+    for (anchor, over) in [(scene.on.clone(), true), (scene.beside.clone(), false)] {
+        let id = shown(cx, anchor, "cover-pill", PillPlacement::Centered);
+        let pill = bounds(cx, "cover-pill");
+        assert_eq!(
+            pill.intersects(&panel),
+            over,
+            "the premise: the pill {pill:?} over the panel {panel:?}: {over}"
+        );
+        assert_eq!(
+            covered(cx, &scene.panel),
+            Some(over),
+            "a sequence pill over the panel covers it"
+        );
+        cx.update(|window, cx| layers::hide_pill(id, window, cx));
+        settle(cx);
+    }
+
+    let launch = shown_launch(cx, "cover-launch");
+    let (pill, floor) = (bounds(cx, "cover-launch"), bounds(cx, "cover-floor"));
+    assert!(
+        pill.intersects(&floor) && !pill.intersects(&panel),
+        "the premise: the launch pill {pill:?} lies over the floor {floor:?} only"
+    );
+    assert_eq!(
+        covered(cx, &scene.floor),
+        Some(true),
+        "the launch pill covers the floor"
+    );
+    assert_eq!(covered(cx, &scene.panel), Some(false), "and not the panel");
+    cx.update(|window, cx| layers::hide_pill(launch, window, cx));
+    settle(cx);
+
+    let beside = bounds(cx, "cover-beside");
+    for (at, over) in [(panel.center(), true), (beside.center(), false)] {
+        let owner = cx.update(|_, cx| cx.new(|_| layers::TooltipOwner::default()));
+        cx.update(|window, cx| {
+            layers::show_tooltip_at(&owner, "Cover help".into(), at, window, cx)
+        });
+        settle(cx);
+        let card = bounds(cx, "tooltip-card");
+        assert_eq!(
+            card.intersects(&panel),
+            over,
+            "the premise: the tooltip {card:?} over the panel {panel:?}: {over}"
+        );
+        assert_eq!(
+            covered(cx, &scene.panel),
+            Some(over),
+            "a tooltip over the panel covers it"
+        );
+        cx.update(layers::dismiss_top);
+        settle(cx);
+    }
+}
+
+/// Why this matters: a press anywhere ends an armed quick-launch sequence, and the sequence's window-wide capture
+/// listener hides its pill before a terminal's or transcript's own capture listener asks whether the link's display was
+/// covered (R-APRGK, R-5MHWF). The user pressed in a frame that showed the pill over the display; a check that read the
+/// pill's slot rather than that frame would find nothing over it and admit the click.
+///
+/// Specified: with a sequence pill drawn over the panel, hiding the pill and asking in the same update, before any
+/// frame is drawn, still finds the panel covered; once a frame is drawn without the pill, it is not.
+#[gpui::test]
+fn a_pill_hidden_by_the_press_still_covers_in_the_frame_the_user_pressed_in(
+    cx: &mut TestAppContext,
+) {
+    let (cx, scene) = cover_scene(cx);
+    let id = shown(cx, scene.on.clone(), "cover-pill", PillPlacement::Centered);
+    assert!(
+        bounds(cx, "cover-pill").intersects(&bounds(cx, "cover-panel")),
+        "the premise: the pill is drawn over the panel"
+    );
+    let (hitbox, at) = scene.panel.get().expect("the panel was drawn");
+    let at_press = cx.update(|window, cx| {
+        layers::hide_pill(id, window, cx);
+        assert!(
+            !layers::pill_shown(id, window, cx),
+            "the premise: the pill is hidden"
+        );
+        layers::pointer_covers(hitbox, at, window, cx)
+    });
+    assert_eq!(
+        at_press,
+        Some(true),
+        "the frame the press saw had the pill over the panel"
+    );
+    settle(cx);
+    assert!(
+        cx.debug_bounds("cover-pill").is_none(),
+        "the premise: a frame drew no pill"
+    );
+    assert_eq!(
+        covered(cx, &scene.panel),
+        Some(false),
+        "and that frame has nothing over the panel"
+    );
+}
+
+/// A stand-in for the raised refusal line, 120 by 30 under `cover-refusal`: like the real line, it marks nothing as
+/// covering a link display, so whatever the check finds over the panel comes from the refusal's slot.
+struct RefusalBox;
+
+impl Render for RefusalBox {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .debug_selector(|| "cover-refusal".into())
+            .w(px(120.))
+            .h(px(30.))
+    }
+}
+
+/// Why this matters: R-2B4KQ keeps a terminal's or transcript's raised refusal line off the link display instead of
+/// counting it as a cover: the line is raised only while the display is held back, and a raised line that counted
+/// would refuse the next click on the link it explains. Of the display-only slots it alone must stay out of the check.
+///
+/// Specified: a raised link refusal drawn exactly over the panel ([`layers::show_terminal_refusal`] on the panel's own
+/// anchor) leaves the panel uncovered.
+#[gpui::test]
+fn the_raised_link_refusal_does_not_cover_a_link_display(cx: &mut TestAppContext) {
+    let (cx, scene) = cover_scene(cx);
+    let view = cx.update(|_, cx| cx.new(|_| RefusalBox));
+    let on = scene.on.clone();
+    let id = cx.update(|window, cx| layers::show_terminal_refusal(view.into(), on, window, cx));
+    settle(cx);
+    assert!(id.is_some(), "the premise: the refusal shows");
+    assert!(
+        bounds(cx, "cover-refusal").intersects(&bounds(cx, "cover-panel")),
+        "the premise: the refusal is drawn over the panel"
+    );
+    assert_eq!(covered(cx, &scene.panel), Some(false));
+}
+
+/// The real sequence pill with two candidates, for [`the_sequence_pills_hanging_candidates_cover_a_link_display`].
+struct CandidatesPill;
+
+impl Render for CandidatesPill {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        crate::components::SequencePill::new("Launch sequence: ", "Esc cancel")
+            .word(crate::host_text::HostText::from_host("we"))
+            .candidates([
+                crate::host_text::HostText::from_host("web"),
+                crate::host_text::HostText::from_host("webbuilder"),
+            ])
+    }
+}
+
+/// Why this matters: R-00MG6's pill slot shows the sequence pill with its candidate list, and on the page the list
+/// hangs below the pill, outside the view's own bounds, which are all the layer manager can see of it. A display under
+/// the list alone would go uncounted, and a click on its link would be admitted while the names hid part of it.
+///
+/// Specified: with the real sequence pill, a word and two candidates centered on the area directly above the panel,
+/// the capsule lies clear of the panel and the candidate list reaches into it; the panel is covered.
+#[gpui::test]
+fn the_sequence_pills_hanging_candidates_cover_a_link_display(cx: &mut TestAppContext) {
+    let (cx, scene) = cover_scene(cx);
+    let view = cx.update(|_, cx| cx.new(|_| CandidatesPill));
+    show_pill_view(
+        cx,
+        view.into(),
+        scene.above.clone(),
+        PillPlacement::Centered,
+    )
+    .expect("the premise: the pill shows");
+    let panel = bounds(cx, "cover-panel");
+    let (capsule, names) = (
+        bounds(cx, "sequence-capsule"),
+        bounds(cx, "sequence-candidates"),
+    );
+    assert!(
+        !capsule.intersects(&panel) && names.intersects(&panel),
+        "the premise: only the candidates {names:?} reach the panel {panel:?}, not the capsule {capsule:?}"
+    );
+    assert_eq!(covered(cx, &scene.panel), Some(true));
+}
+
+/// The real sequence pill as a Mac main view shows it, its center lowered by 9 pixels (an 18-pixel transparent band
+/// above the capsule) beside the transparent side clearance every centered sequence pill has, for
+/// [`the_clearance_around_the_sequence_pills_capsule_covers_nothing`].
+struct LoweredPill;
+
+impl Render for LoweredPill {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        crate::components::SequencePill::new("Launch sequence: ", "Esc cancel").lowered(px(9.))
+    }
+}
+
+/// A stand-in link display drawn wherever `place` says when the frame is drawn, its hitbox recorded in `witness`: lets
+/// a test put a display at a spot it works out from where a pill was drawn.
+fn witnessed_at(
+    place: &Rc<Cell<gpui::Bounds<gpui::Pixels>>>,
+    witness: &Witness,
+) -> gpui::AnyElement {
+    let at = place.get();
+    let witness = witness.clone();
+    div()
+        .absolute()
+        .left(at.origin.x)
+        .top(at.origin.y)
+        .w(at.size.width)
+        .h(at.size.height)
+        .debug_selector(|| "cover-probe".into())
+        .child(
+            gpui::canvas(
+                |bounds, window, _| {
+                    window
+                        .insert_hitbox(bounds, gpui::HitboxBehavior::Normal)
+                        .id
+                },
+                move |bounds, hitbox, _, _| witness.set(Some((hitbox, bounds))),
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        )
+        .into_any_element()
+}
+
+/// Why this matters: R-PKRA3 counts what a display-only surface visibly paints over a link's display. The sequence
+/// pill's view pads its capsule with transparent clearance (14 pixels at each side, and on a Mac an 18-pixel band
+/// above), and a check that counted the view's whole bounds would refuse a click on a link whose display sits in that
+/// clearance in plain view.
+///
+/// Specified: with the real, lowered sequence pill centered on an anchor, a small display inside the view's bounds but
+/// clear of the capsule (in the side clearance, and in the band above) is not covered, and the same display moved to
+/// overlap the capsule's edge by 4 pixels is.
+#[gpui::test]
+fn the_clearance_around_the_sequence_pills_capsule_covers_nothing(cx: &mut TestAppContext) {
+    let place = Rc::new(Cell::new(gpui::Bounds::new(
+        point(px(0.), px(0.)),
+        gpui::size(px(1.), px(1.)),
+    )));
+    let probe = Witness::default();
+    let anchors: Rc<RefCell<Option<Anchor>>> = Rc::new(RefCell::new(None));
+    let (drawn_at, drawn_probe, out) = (place.clone(), probe.clone(), anchors.clone());
+    let cx = open(cx, move |window, cx| {
+        let anchor = Anchor::for_element("clearance-anchor", window, cx);
+        out.replace(Some(anchor.clone()));
+        div()
+            .debug_selector(|| "clearance-scene".into())
+            .size_full()
+            .relative()
+            .child(
+                div()
+                    .absolute()
+                    .top(px(200.))
+                    .left(px(200.))
+                    .w(px(400.))
+                    .h(px(100.))
+                    .child(anchor.track()),
+            )
+            .child(witnessed_at(&drawn_at, &drawn_probe))
+            .into_any_element()
+    });
+    let anchor = anchors.borrow().clone().expect("the scene was drawn");
+    let view = cx.update(|_, cx| cx.new(|_| LoweredPill));
+    show_pill_view(cx, view.into(), anchor, PillPlacement::Centered)
+        .expect("the premise: the pill shows");
+    let (frame, capsule) = (bounds(cx, "sequence-pill"), bounds(cx, "sequence-capsule"));
+    let middle = capsule.center().y - px(5.);
+    let clear = [
+        (
+            "the side clearance",
+            gpui::Bounds::new(
+                point(capsule.right() + px(3.), middle),
+                gpui::size(px(6.), px(10.)),
+            ),
+        ),
+        (
+            "the band above",
+            gpui::Bounds::new(
+                point(capsule.center().x, frame.top() + px(3.)),
+                gpui::size(px(10.), capsule.top() - frame.top() - px(6.)),
+            ),
+        ),
+        (
+            "the capsule's edge",
+            gpui::Bounds::new(
+                point(capsule.right() - px(4.), middle),
+                gpui::size(px(10.), px(10.)),
+            ),
+        ),
+    ];
+    // The display is placed inside the scene, which the window's root insets.
+    let scene = bounds(cx, "clearance-scene").origin;
+    for (where_, at) in clear {
+        place.set(gpui::Bounds::new(at.origin - scene, at.size));
+        redraw(cx);
+        let drawn = bounds(cx, "cover-probe");
+        let over = where_ == "the capsule's edge";
+        assert!(
+            frame.intersects(&drawn) && capsule.intersects(&drawn) == over,
+            "the premise: the display {drawn:?} in {where_} is inside the pill's view {frame:?} and overlaps the \
+             capsule {capsule:?}: {over}"
+        );
+        assert_eq!(
+            covered(cx, &probe),
+            Some(over),
+            "a display in {where_} is covered: {over}"
+        );
     }
 }
 

@@ -2274,38 +2274,6 @@
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
 
-## trailing-tunnel-overlay.md
-
-- Outcome: `fix spec+code`.
-- Assessment: Confirmed on main (04a8d5a6) for missing occlusion check on display-only overlays; exact pixel obscuration
-  not measured at runtime. `crates/gui/farhelm-gui/src/direct_agent/links.rs:634-656` checks disclosure visibility via
-  `disclosure::visibility` -> `layers::pointer_covers`, which checks only mouse-blocking hitboxes
-  (`crates/gui/farhelm-gui/src/layers/CONTRACT.md` R-PKRA3). Display-only overlays—specifically the quick-launch
-  sequence pill (`templates/armed.rs:231-266,365-378`), the launch pill, and keyboard-focus tooltips—paint above
-  floating popovers without a mouse-blocking hitbox, and `templates/armed.rs:369-373` ends an armed sequence on
-  capture-phase mouse down without blocking the press or preventing the previously obscured frame from admitting the
-  click. Crucially, `layers/CONTRACT.md:419-427` R-3EVZS records this as a **known gap** (NOT an accepted gap): "Known
-  gap against R-7RPY1 and R-M5XPE (a cover from another Farhelm surface refuses the click; the product rules are the
-  intended behavior, R-STXSN): a display-only surface over the disclosure (the quick-launch sequence pill, the launch
-  pill, a keyboard-focus tooltip) does not refuse the click." `CONTRACT/terminal-links.md` R-7RPY1 and
-  `CONTRACT/file-links.md` R-M5XPE cite R-3EVZS as a known gap too. Because R-3EVZS marks this as unfixed against
-  intended product behavior rather than accepting it with rationale, it does NOT qualify for `covered_spec`.
-  `plans/queue/link-and-tunnel-consent.md:415-416` explicitly keeps R-3EVZS intact ("subject to the named display-only
-  gap"), so it is NOT `covered_plan`. Not in `BUGS.md` or `review_feedback_queue/FILTER.md`.
-- Decision: Accepted Q3 per-item recommendation (`fix spec+code`: The product spec already says the cover check is the
-  intended behavior, and tracking the painted rectangles of the three display-only overlay slots in the layer manager is
-  straightforward and closes the gap uniformly for both terminals and direct-agent transcripts.) on the 2026-12-12
-  triage page (submission 1). The maintainer requires an actual-complexity gate.
-- Completion criteria: Track the painted bounds of display-only surfaces drawn above floating popovers (quick-launch
-  sequence pill, launch pill, keyboard-focus tooltip) in the layer manager and include them in `layers::pointer_covers`
-  (or the disclosure visibility check) so any display-only overlay covering a terminal or direct-agent link/file
-  disclosure refuses the click with the standard "not visible" explanation. Remove the known-gap caveats from
-  `layers/CONTRACT.md` R-3EVZS, `CONTRACT/terminal-links.md` R-7RPY1, and `CONTRACT/file-links.md` R-M5XPE, and add
-  regression coverage for a sequence pill overlapping a remote loopback disclosure in a direct-agent transcript. If
-  execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
-  and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/tunnels-and-transcript-links.md`.
-
 ## trailing-clear-mode-test.md
 
 - Outcome: `fix code`.

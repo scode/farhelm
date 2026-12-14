@@ -127,16 +127,17 @@ impl Hidden {
     }
 }
 
-/// The disclosure must fit inside the window's content area and remain uncovered in the last rendered frame.
-/// Checking the hitbox itself keeps a retained record from an earlier frame from admitting a click. A tunnel
-/// hint needs its first presentation too. The owner saves this result at mouse down, before the press can
-/// close the panel, so a presentation before mouse up cannot admit an early click.
-pub(crate) fn visibility(drawn: &Drawn, window: &Window) -> Result<(), Hidden> {
+/// The disclosure must fit inside the window's content area and remain uncovered in the last rendered frame, by a
+/// surface that blocks the pointer or a display-only one painted over it (R-PKRA3). Checking the hitbox itself keeps
+/// a retained record from an earlier frame from admitting a click. A tunnel hint needs its first presentation too.
+/// The owner saves this result at mouse down, before the press can close the panel or end an armed sequence, so a
+/// presentation before mouse up cannot admit an early click.
+pub(crate) fn visibility(drawn: &Drawn, window: &Window, cx: &App) -> Result<(), Hidden> {
     let panel = drawn.get().ok_or(Hidden::NotVisible)?;
     if !fits(panel.bounds, panel.area) {
         return Err(Hidden::NotVisible);
     }
-    match crate::layers::pointer_covers(panel.hitbox, window) {
+    match crate::layers::pointer_covers(panel.hitbox, panel.bounds, window, cx) {
         Some(false) if !panel.awaiting_presentation => Ok(()),
         Some(true) => Err(Hidden::Covered),
         Some(false) | None => Err(Hidden::NotVisible),

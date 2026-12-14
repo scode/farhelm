@@ -2652,7 +2652,7 @@ impl AttachedTerminal {
                 else {
                     return;
                 };
-                let released = disclosure::visibility(&shown.drawn, window);
+                let released = disclosure::visibility(&shown.drawn, window, cx);
                 let modifiers = event.modifiers;
                 let link = LinkRange::Grid(press.link.clone());
                 self.files.update(cx, |files, cx| {
@@ -3200,7 +3200,7 @@ impl AttachedTerminal {
                         .is_some_and(|layer| layers::is_open(layer, window, cx))
             })
             .ok_or(Hidden::NotVisible)?;
-        disclosure::visibility(&panel.drawn, window)
+        disclosure::visibility(&panel.drawn, window, cx)
     }
 
     /// Web links get the pointing hand immediately. Printed paths get it when their file check is ready.

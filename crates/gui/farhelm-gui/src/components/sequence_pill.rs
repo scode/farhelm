@@ -176,7 +176,13 @@ impl RenderOnce for SequencePill {
                 .children(self.word.map(|word| {
                     host_text::element(&word).font_family(crate::assets::TERMINAL_FONT)
                 }))
-                .child(div().child(self.hint));
+                .child(div().child(self.hint))
+                // The capsule, and the candidate list below, each record the box they paint as covering any link
+                // display under it (R-PKRA3, the NOTE on `layers::Pill`). The pill's frame around them is transparent
+                // clearance, so a link display there stays in plain view and is not counted. (The golden scene that
+                // draws the pill on its own page records it too, over a page with no links to refuse.)
+                .relative()
+                .child(layers::display_only_part(px(1.)));
         let candidates = (!self.candidates.is_empty()).then(|| {
             div()
                 .debug_selector(|| "sequence-candidates".into())
@@ -195,6 +201,8 @@ impl RenderOnce for SequencePill {
                 .bg(fill)
                 .font_family(crate::assets::TERMINAL_FONT)
                 .children(self.candidates.iter().map(host_text::element))
+                .relative()
+                .child(layers::display_only_part(px(1.)))
         });
         let group: Div = if self.at_bottom.is_some() {
             div()

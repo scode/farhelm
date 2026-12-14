@@ -863,7 +863,7 @@ impl TranscriptLinks {
                         .is_some_and(|layer| layers::is_open(layer, window, cx))
             })
             .ok_or(Hidden::NotVisible)?;
-        disclosure::visibility(&shown.drawn, window)
+        disclosure::visibility(&shown.drawn, window, cx)
     }
 
     /// A primary press on row `row`: remember the link under it, if any, for its release.
@@ -1031,7 +1031,7 @@ impl TranscriptLinks {
                     else {
                         return;
                     };
-                    let released = disclosure::visibility(&shown.drawn, window);
+                    let released = disclosure::visibility(&shown.drawn, window, cx);
                     self.files.update(cx, |files, cx| {
                         files.clicked(&link, press.visibility, released, modifiers, cx)
                     })
