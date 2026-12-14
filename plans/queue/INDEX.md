@@ -4,7 +4,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 
 - [in-flight 21528a] `slash-command-selection.md` — Run only the command the user chose (after `permission-request-integrity.md`)
 - [pending] `prompt-history-drafts.md` — Restore commands, drafts and uploads correctly (after `slash-command-selection.md`)
-- [in-flight fe16fd] `codex-profile-launches.md` — Move Codex launches off the deprecated `-c` flag
+- [complete] `codex-profile-launches.md` — Move Codex launches off the deprecated `-c` flag
 - [pending] `acp-supervisor-prompt-queue.md` — Move ACP prompt queueing into a single supervisor queue (after `acp-viewer-step-order.md`, `queued-prompt-delivery.md`, `clear-and-restart.md`)
 - [pending] `maintainer-harness-tooling.md` — Fix maintainer drift, brick-test, boat, and screenshot harnesses
 - [in-flight bb67c9] `settings-dialogs-and-focus.md` — Fix Settings closing, dialogs, Wayland paste spec, and focus-return loose ends
