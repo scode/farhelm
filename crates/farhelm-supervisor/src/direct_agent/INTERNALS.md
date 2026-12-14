@@ -52,8 +52,8 @@ reclaim do with agent hosts.
 
 - R-4TAK1: Orderly stop closes every runtime (and any published after stop starts) and leaves agent hosts running with
   no final checkpoint.
-- R-45HRB: Startup reclaim ends only agent hosts whose tag names an unknown session and leaves every other one,
-  including unreadable hosts (limits in detail).
+- R-45HRB: Startup reclaim ends only agent hosts tagged for unknown sessions; it also fences record-only launches and
+  clears ended ones, leaving pending Restart cleanups to their retry (limits in detail).
 
 ## Rules
 
@@ -428,12 +428,24 @@ enforced_by: test:crates/farhelm/tests/e2e/direct_agents.rs::a_pending_permissio
 
 This is the maintainer-approved agent-host case of R-7NVTN, mirroring the terminal-host reclaim (R-AVBFC). Known is the
 terminal reclaim's rule (R-S3JXN): a row or create reservation in any state, or a launch record by its file name, so a
-database that went backwards costs no running agent (R-ZS4XF); a database that knows no session at all, or a launch
-directory that cannot be listed whole, reclaims nothing. The sockets the session map's runtimes hold are never connected
-to, because a connection would take the host over from its runtime. A host that cannot be read (no answer, busy, another
-protocol, a tag this build cannot read) is left alone (R-3PDFZ); a socket nothing serves is removed. The checkpoint is
-not read: the tag alone says whose a host is, so a checkpoint this build cannot read never makes a host look orphaned.
-The pass is bounded by the startup deadline and leaves the rest for the next start.
+database that went backwards costs no running agent (R-ZS4XF); a database that knows no session at all, pending Restart
+cleanups that cannot be read, or a launch directory that cannot be listed whole, reclaims nothing. Launch records and
+sockets of pending Restart scope cleanups are left to the startup retry (R-3QJK3). Launch records of record-only
+sessions are settled like terminal records (R-QGMNC, R-BJ60B): the recorded first stage is fenced, a live or unreadable
+host is left, and once nothing serves the socket its socket file and record are removed. The sockets the session map's
+runtimes hold are never connected to, because a connection would take the host over from its runtime. A host that cannot
+be read (no answer, busy, another protocol, a tag this build cannot read) is left alone (R-3PDFZ); a socket nothing
+serves is removed. The checkpoint is not read: the tag alone says whose a host is, so a checkpoint this build cannot
+read never makes a host look orphaned. The pass runs in a panic-isolated task bounded by the shared startup deadline
+(R-S9BVK) and leaves unfinished work for the next start. It runs once per start at the reclaim's point (R-ZBTJ4), beside
+the terminal reclaim, and is waited for, even when cut short, before the socket is bound. A missing agent socket
+directory, or one in a shape the supervisor refuses or cannot inspect (R-9K9QQ), reclaims nothing too, record-only
+launches included; one that then cannot be listed stops the scan after record-only launches are settled. An orphan is
+asked to shut down over the connection that read its tag, which hangs up its child's process group; nothing is
+signalled, and its socket is removed only once the shutdown was accepted.
 
 enforced_by: test:crates/farhelm/tests/e2e/direct_agents.rs::orphaned_agent_hosts_are_reclaimed_and_recorded_ones_left,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::the_startup_reclaim_clears_a_record_only_agent_launch_once_its_host_is_gone,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::the_startup_reclaim_leaves_a_pending_restart_cleanup_to_its_retry,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::the_agent_host_reclaim_ends_at_its_deadline_and_survives_a_panic,
 review

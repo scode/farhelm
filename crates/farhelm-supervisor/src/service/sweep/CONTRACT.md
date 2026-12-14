@@ -199,11 +199,12 @@ test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_runtime_that_becomes_unreadabl
 
 The startup sweep of the launch directory keeps every host record, whoever owns it, agent-host records included. A
 record of a session not on record stays too: it keeps that session known to the startup reclaim of orphaned hosts, which
-removes it only once its host is gone. The agent-host reclaim counts such a session as known too, and leaves its record
-(R-45HRB).
+removes it only once its host is gone. The agent-host reclaim counts such a session as known too, settling its record
+and removing it once its host is confirmed gone (R-45HRB, R-QGMNC).
 
 enforced_by: test:crates/farhelm-supervisor/src/service/launch_artifacts.rs::sweep_launch_dir_keeps_every_host_record,
-test:crates/farhelm/tests/e2e/host_reclaim.rs::a_recorded_host_of_a_session_missing_from_the_database_is_left
+test:crates/farhelm/tests/e2e/host_reclaim.rs::a_recorded_host_of_a_session_missing_from_the_database_is_left,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::the_startup_reclaim_clears_a_record_only_agent_launch_once_its_host_is_gone
 
 ### R-M9NRD: The record's format line
 

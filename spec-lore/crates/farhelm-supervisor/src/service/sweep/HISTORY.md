@@ -63,3 +63,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   keeps the session for a retry; one answering with another session's tag or a tag this build cannot read is still never
   touched; source: triage of `trailing-direct-agent-delete-cannot-signal-stopped-host`, plan
   direct-agent-supervisor-lifecycle, PR 01, and its spec review.
+
+## Host records at startup
+
+- 2026-12-14 (R-CKFZJ): a record-only session's agent-host launch record had stayed for good, since the agent-host
+  reclaim only counted it as known; it is now removed once its host is confirmed gone, as a terminal host's record is;
+  source: triage of `trailing-direct-agent-startup-reclaim-and-record-handling`, plan direct-agent-supervisor-lifecycle,
+  PR 06.

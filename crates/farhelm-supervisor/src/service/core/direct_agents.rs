@@ -2189,7 +2189,8 @@ impl Supervisor {
     /// runtime carries no transcript from it, so it is settled like any
     /// other rather than left to run beside the new agent on the same
     /// conversation. `Err` names the first host that may still run (or
-    /// whose running child cannot be read), and the Restart is refused
+    /// whose running child, or whose launch record, this build cannot
+    /// read), and the Restart is refused
     /// before anything stops or starts, as Delete keeps the session; the
     /// hosts checked before it are left running with their records, since
     /// none was ended.
@@ -2210,6 +2211,20 @@ impl Supervisor {
                 Some((_, crate::launch::LaunchFileOf::Tab(_))) | None => continue,
             };
             let Some(record) = read_agent_launch_record(&path).await? else {
+                // Gone since the listing: that launch's host was settled
+                // and its record removed. A file still there is one this
+                // build does not read as an agent record (a newer
+                // Farhelm's header, or a damaged one), so the host it names
+                // cannot be accounted for, and the Restart is refused as for
+                // any other host that may still run (R-RZ3CE).
+                if tokio::fs::try_exists(&path).await.unwrap_or(true) {
+                    anyhow::bail!(
+                        "the launch record {} is not an agent host's record this build reads \
+                         (if a newer Farhelm wrote it, update Farhelm on this machine), so the \
+                         host it names may still run",
+                        path.display()
+                    );
+                }
                 continue;
             };
             // Only a name comparison, so the unchecked path: the running
@@ -3850,18 +3865,72 @@ impl Supervisor {
     // ---- Orphan reclaim ----------------------------------------------------------
 
     /// The startup reclaim of orphaned agent hosts (R-7NVTN's approved
-    /// extension of R-AVBFC to agent hosts): end every agent host whose tag
-    /// names a session nothing here knows, and leave everything else.
+    /// extension of R-AVBFC to agent hosts, R-45HRB): end every agent host
+    /// whose tag names a session nothing here knows, clear the launch records
+    /// of record-only sessions whose hosts are gone, and leave everything
+    /// else.
+    ///
+    /// The pass runs as a task of its own under `deadline`, the one the
+    /// terminal reclaim and the scope-cleanup retry share (R-S9BVK): a pass
+    /// still running then is aborted, and one that panics is a log line, so
+    /// neither keeps the supervisor from binding. Whatever it had not
+    /// settled is left for the next start: a pass cut short between steps
+    /// may leave an ended host's socket file, or a record whose socket file
+    /// it already removed, both of which the next start's pass settles.
+    ///
+    /// Kept apart from the terminal reclaim (`host_reclaim`) on purpose: a
+    /// terminal host directory in a refused shape stops only that reclaim,
+    /// and a refused agent socket directory only this one (R-XA5BZ; R-9K9QQ
+    /// and R-45HRB for the agent one).
+    pub(super) async fn reclaim_orphaned_agent_hosts(
+        self: &Arc<Self>,
+        deadline: tokio::time::Instant,
+    ) {
+        let mut pass = tokio::spawn({
+            let sup = Arc::clone(self);
+            async move { sup.reclaim_agent_hosts_pass().await }
+        });
+        match tokio::time::timeout_at(deadline, &mut pass).await {
+            Ok(Ok(())) => {}
+            Ok(Err(join)) => {
+                tracing::error!(error = %join,
+                    "the startup reclaim of orphaned agent hosts failed; what it had not settled \
+                     is left for the next start");
+            }
+            Err(_) => {
+                // Waited for, not only asked to stop: the supervisor binds
+                // next, and nothing of this pass may still run beside a
+                // client's request then (R-ZBTJ4), as the terminal reclaim
+                // waits for its own tasks.
+                pass.abort();
+                let _ = pass.await;
+                warn!("the agent host reclaim ran out of time; the rest waits for the next start");
+            }
+        }
+    }
+
+    /// One pass of [`Self::reclaim_orphaned_agent_hosts`], unbounded: the
+    /// caller owns the deadline and the panic boundary.
     ///
     /// Known is the terminal reclaim's rule (R-S3JXN): a row or create
     /// reservation in any state, or a launch record by its file name, so a
     /// database that went backwards costs no running agent (R-ZS4XF). A
-    /// database that knows no session at all reclaims nothing. The sockets
-    /// the session map's runtimes hold are never connected to (a connection
-    /// would take the host over from its runtime); a host that cannot be
+    /// database that knows no session at all, pending Restart cleanups that
+    /// cannot be read, or a launch directory that cannot be listed whole
+    /// reclaim nothing.
+    ///
+    /// Three kinds of socket are never contacted by the scan: the ones the
+    /// session map's runtimes hold (a connection would take the host over
+    /// from its runtime), the ones a pending Restart scope cleanup's record
+    /// names (that cleanup's startup retry runs beside this pass and owns
+    /// them, R-3QJK3), and the ones a record-only session's record names
+    /// (settled first, through the record, R-QGMNC). A host that cannot be
     /// read (no answer, busy, another protocol, a tag this build cannot
-    /// read) is left alone (R-3PDFZ). Bounded by `deadline`.
-    pub(super) async fn reclaim_orphaned_agent_hosts(&self, deadline: tokio::time::Instant) {
+    /// read) is left alone (R-3PDFZ).
+    async fn reclaim_agent_hosts_pass(&self) {
+        if let Some(gate) = self.seams.faults.agent_reclaim_gate() {
+            gate().await;
+        }
         let Ok(Some(dir)) = crate::hosts::existing_agents_dir(&self.state_dir) else {
             return;
         };
@@ -3874,28 +3943,43 @@ impl Supervisor {
                 return;
             }
         };
+        let pending: std::collections::HashSet<(String, i64)> =
+            match self.store.pending_scope_cleanups().await {
+                Ok(pending) => pending.into_iter().collect(),
+                Err(error) => {
+                    warn!(error = %format!("{error:#}"),
+                        "could not read pending restart cleanups; reclaiming no agent host this \
+                         start");
+                    return;
+                }
+            };
         // Held hosts by socket name, not path: a runtime's socket is spelled
         // from the absolute state directory, the scanned ones from it as
         // given, and a path that merely spells the same socket differently
         // must never let the reclaim connect to (and take over) a held host.
-        let held = self.held_agent_sockets().await;
+        let mut skip = self.held_agent_sockets().await;
+        let Some(listed) = self.listed_agent_records(&stored, &pending).await else {
+            return;
+        };
+        skip.extend(listed.retry_sockets);
+        skip.extend(
+            listed
+                .record_only
+                .iter()
+                .map(|item| item.record.socket.clone()),
+        );
+        for item in listed.record_only {
+            self.settle_record_only_agent_launch(item).await;
+        }
         let Ok(mut entries) = tokio::fs::read_dir(&dir).await else {
             return;
         };
-        let recorded = match self.recorded_session_ids().await {
-            Some(recorded) => recorded,
-            None => return,
-        };
         while let Ok(Some(entry)) = entries.next_entry().await {
-            if tokio::time::Instant::now() >= deadline {
-                info!("the agent host reclaim ran out of time; the rest waits for the next start");
-                return;
-            }
             let name = entry.file_name();
             let Some(name) = name.to_str().and_then(HostName::parse) else {
                 continue;
             };
-            if held.contains(&name) {
+            if skip.contains(&name) {
                 continue;
             }
             let socket = name.socket_in(&dir);
@@ -3911,7 +3995,7 @@ impl Supervisor {
             let Ok(tag) = HostTag::decode(&info.tag) else {
                 continue;
             };
-            if stored.contains(&tag.session_id) || recorded.contains(&tag.session_id) {
+            if stored.contains(&tag.session_id) || listed.recorded.contains(&tag.session_id) {
                 continue;
             }
             warn!(session = %tag.session_id, socket = %socket.display(),
@@ -3922,30 +4006,145 @@ impl Supervisor {
         }
     }
 
-    /// The sessions the launch directory has a host record for, by file
-    /// name (R-S3JXN), or `None` when the directory cannot be listed whole,
-    /// since a record not read could leave a known host looking orphaned.
-    async fn recorded_session_ids(&self) -> Option<std::collections::HashSet<String>> {
-        let mut recorded = std::collections::HashSet::new();
+    /// One listing of the launch directory for the agent-host reclaim, or
+    /// `None` when it cannot be listed whole, since a record not read could
+    /// leave a known host looking orphaned (R-S3JXN).
+    ///
+    /// Every session a launch file is named for counts as known, whatever
+    /// the file holds. Beyond that, only `<id>.<generation>.host` records in
+    /// the agent format are read, and only regular files, so a FIFO named
+    /// like a record cannot hold the start: a pending Restart cleanup's
+    /// record for the socket the scan must leave to the retry, and a
+    /// record-only session's for settling. A record of either kind that
+    /// cannot be read names no socket, but its session is known by its
+    /// name, so the scan still never ends its host.
+    async fn listed_agent_records(
+        &self,
+        stored: &std::collections::HashSet<String>,
+        pending: &std::collections::HashSet<(String, i64)>,
+    ) -> Option<ListedAgentRecords> {
+        let mut listed = ListedAgentRecords::default();
         let mut entries = match tokio::fs::read_dir(self.state_dir.join("launch")).await {
             Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(recorded),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(listed),
             Err(_) => return None,
         };
         loop {
-            match entries.next_entry().await {
-                Ok(Some(entry)) => {
-                    let name = entry.file_name();
-                    let name = name.to_string_lossy();
-                    if let Some((session_id, _)) = crate::launch::parse_launch_file_name(&name) {
-                        recorded.insert(session_id.to_string());
-                    }
-                }
-                Ok(None) => return Some(recorded),
+            let entry = match entries.next_entry().await {
+                Ok(Some(entry)) => entry,
+                Ok(None) => return Some(listed),
                 Err(_) => return None,
+            };
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let Some((session_id, of)) = crate::launch::parse_launch_file_name(&name) else {
+                continue;
+            };
+            listed.recorded.insert(session_id.to_string());
+            let crate::launch::LaunchFileOf::Launch(generation) = of else {
+                continue;
+            };
+            // A stored session's own records are its Restart's and Delete's
+            // to settle; only a retried cleanup's and a record-only
+            // session's are read here.
+            let retried = pending.contains(&(session_id.to_string(), generation));
+            if !name.ends_with(".host") || (stored.contains(session_id) && !retried) {
+                continue;
+            }
+            let path = entry.path();
+            if !entry.file_type().await.is_ok_and(|kind| kind.is_file()) {
+                warn!(record = %path.display(),
+                    "a launch record is not a regular file; leaving it, and its session's agent \
+                     hosts with it");
+                continue;
+            }
+            let record = match read_agent_launch_record(&path).await {
+                Ok(Some(record)) => record,
+                // A terminal host's record: the terminal reclaim's.
+                Ok(None) => continue,
+                Err(error) => {
+                    warn!(record = %path.display(), error = %format!("{error:#}"),
+                        "an agent launch record cannot be read; leaving it, and its session's \
+                         agent hosts with it");
+                    continue;
+                }
+            };
+            if retried {
+                listed.retry_sockets.insert(record.socket);
+            } else {
+                listed.record_only.push(RecordOnlyAgentLaunch {
+                    session_id: session_id.to_string(),
+                    generation,
+                    path,
+                    record,
+                });
             }
         }
     }
+
+    /// Settle one record-only session's agent launch record (R-QGMNC,
+    /// R-CKFZJ): its first stage is fenced and its socket checked by the
+    /// rules a Restart's settle uses ([`Self::check_recorded_agent_host`]),
+    /// and once nothing serves the socket, its socket file and the record
+    /// are removed. A live host tagged for that launch is left running,
+    /// without the database warning the terminal reclaim gives (the session
+    /// cannot be listed, but its record keeps it known at every start until
+    /// its host ends); anything else at the socket is left with the record.
+    async fn settle_record_only_agent_launch(&self, item: RecordOnlyAgentLaunch) {
+        let RecordOnlyAgentLaunch {
+            session_id,
+            generation,
+            path,
+            record,
+        } = item;
+        match self
+            .check_recorded_agent_host(&session_id, generation, &path, &record)
+            .await
+        {
+            // The check removed the socket file already.
+            Ok(CheckedLaunchHost::Gone) => match tokio::fs::remove_file(&path).await {
+                Ok(()) => {
+                    info!(session = %session_id, record = %path.display(),
+                        "removed the launch record of an agent host that has ended");
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    warn!(record = %path.display(), %error,
+                        "an ended agent host's launch record could not be removed; the next start \
+                         tries again");
+                }
+            },
+            // The connection that read its tag closes here, leaving the host
+            // as it was.
+            Ok(CheckedLaunchHost::Ours { .. }) => {}
+            Err(error) => {
+                info!(record = %path.display(), error = %format!("{error:#}"),
+                    "left a record-only session's agent launch record and its host as they are");
+            }
+        }
+    }
+}
+
+/// What the agent-host reclaim's one listing of the launch directory found
+/// ([`Supervisor::listed_agent_records`]).
+#[derive(Default)]
+struct ListedAgentRecords {
+    /// Every session a launch file is named for.
+    recorded: std::collections::HashSet<String>,
+    /// The sockets pending Restart scope cleanups' records name, which only
+    /// the startup retry of those cleanups may contact (R-3QJK3).
+    retry_sockets: std::collections::HashSet<HostName>,
+    /// The agent launch records of sessions only their records know.
+    record_only: Vec<RecordOnlyAgentLaunch>,
+}
+
+/// An agent launch record of a session the store does not know, which the
+/// reclaim settles ([`Supervisor::settle_record_only_agent_launch`]).
+struct RecordOnlyAgentLaunch {
+    session_id: String,
+    generation: i64,
+    path: PathBuf,
+    record: AgentLaunchRecord,
 }
 
 #[cfg(test)]

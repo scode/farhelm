@@ -930,47 +930,6 @@
   and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/direct-agent-test-gaps.md`.
 
-## trailing-direct-agent-startup-reclaim-and-record-handling.md
-
-- Outcome: `fix code`.
-- Assessment: All 4 bundled sub-items confirmed on main (04a8d5a6) across crates/farhelm-supervisor/src/service/core.rs,
-  core/direct_agents.rs, and core/host_reclaim.rs: (1) Startup takeover race (g15/f6 #1, g16/f5 #1): core.rs:8555-8559
-  runs reclaim_orphaned_hosts, reclaim_orphaned_agent_hosts, and retry_pending_scope_cleanups concurrently in
-  tokio::join!; unlike host_reclaim.rs:653-656, reclaim_orphaned_agent_hosts (direct_agents.rs:2257-2325) does not read
-  pending_scope_cleanups() and calls AgentConnection::connect_with (take-over) at line 2305 on every socket not in
-  self.sessions (empty for a deleted session), racing retry_pending_scope_cleanups and violating
-  host_launch/INTERNALS.md R-3QJK3 ("host reclaim leaves its record and socket to the retry"). (2) Stale unbacked agent
-  .host records never cleared (g15/f6 #2, g16/f5 #2): host_reclaim.rs:686-688 skips is_agent_launch_record(&path), and
-  reclaim_orphaned_agent_hosts only scans <state>/agents/ sockets and reads recorded_session_ids() by filename without
-  ever settling or removing stale .host files in <state>/launch/, contradicting host_handover/CONTRACT.md R-QGMNC ("the
-  start after the host ends clears its record. ... An agent host whose session only its launch records know is left
-  running the same way, without the warning"). (3) Missing per-socket deadline timeouts and panic isolation (g16/f5 #3):
-  direct_agents.rs:2291-2324 only checks Instant::now() >= deadline at loop top without
-  tokio::time::timeout_at(deadline, ...) around connect_with/shutdown or spawning an isolated task, contradicting
-  host_handover/CONTRACT.md R-S9BVK ("what is still running at the budget is dropped, logged and left for the next
-  start, as is the work of any task that panics... The agent-host reclaim (R-45HRB) runs beside it under the same
-  deadline"). (4) Silent skip of corrupted or newer-version launch records on Restart (g16/f11):
-  read_agent_launch_record (direct_agents.rs:161-173) returns Ok(None) whenever an existing file's first line is not
-  AGENT_RECORD_HEADER, and settle_earlier_agent_hosts (direct_agents.rs:1180-1182) silently continues on Ok(None)
-  instead of failing closed as direct_launch_evidence (1054-1063) and settle_failed_direct_restart_host (1372-1377) do,
-  violating host_launch/CONTRACT.md R-RZ3CE and direct_agent/INTERNALS.md R-BQ832. Not covered by
-  plans/queue/agent-run-cleanup.md (which explicitly forbids expanding startup cleanup, and whose PR 05 addresses only
-  the current_generation exemption, not unreadable/newer-version record headers).
-- Decision: Accepted Q2 per-item recommendation (`fix code`: All four sub-issues are clear violations of existing
-  supervisor cleanup and Restart-safety rules, and aligning direct-agent reclaim with the terminal-host reclaim keeps
-  startup cleanup predictable and safe.) on the 2026-12-12 triage page (submission 1). The maintainer requires an
-  actual-complexity gate.
-- Completion criteria: Fix all 4 defects in supervisor direct-agent startup reclaim and record settlement: (1) exclude
-  pending scope-cleanup sockets/records in reclaim_orphaned_agent_hosts (or serialize with retry_pending_scope_cleanups)
-  per R-3QJK3; (2) settle and remove stale unbacked agent .host launch records whose host is confirmed gone per R-QGMNC
-  (or explicitly narrow R-QGMNC if the maintainer prefers not to); (3) run reclaim_orphaned_agent_hosts under
-  tokio::time::timeout_at(deadline, ...) in a panic-isolated task per R-S9BVK and R-45HRB; (4) fail closed in
-  settle_earlier_agent_hosts when a non-tab launch record exists on disk but read_agent_launch_record returns Ok(None)
-  (corrupted or newer-version header) per R-RZ3CE and R-BQ832. Add regression tests for each case. If execution reveals
-  significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
-  drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/direct-agent-supervisor-lifecycle.md`.
-
 ## trailing-direct-agent-host-connection-and-shutdown-bugs.md
 
 - Outcome: `fix spec+code`.

@@ -697,6 +697,13 @@ pub type TabSettleGate = BoundaryGate;
 /// Production installs none.
 pub type ReclaimDiscoveryGate = BoundaryGate;
 
+/// A hook awaited at the start of the startup reclaim of orphaned agent
+/// hosts (`direct_agents`), inside the task its deadline bounds: a test holds
+/// it past the deadline, or panics in it, to show that a pass that never
+/// finishes or that panics keeps the supervisor from nothing (R-S9BVK).
+/// Production installs none.
+pub type AgentReclaimGate = BoundaryGate;
+
 /// A hook the startup reclaim's listing of the launch directory consults
 /// (`host_reclaim`): with `None` before it opens the directory, then with
 /// each entry's file name as it is read; `true` makes the listing fail
@@ -890,6 +897,8 @@ fault_hooks! {
     host_restart_fault: HostRestartFault,
     /// See [`ReclaimDiscoveryGate`]. `None` in production.
     reclaim_discovery_gate: ReclaimDiscoveryGate,
+    /// See [`AgentReclaimGate`]. `None` in production.
+    agent_reclaim_gate: AgentReclaimGate,
     /// See [`ReclaimListingFault`]. `None` in production.
     reclaim_listing_fault: ReclaimListingFault,
 }

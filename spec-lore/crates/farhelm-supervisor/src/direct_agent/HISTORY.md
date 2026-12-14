@@ -137,6 +137,15 @@ cited rule; nothing here is a current rule.
   stage and removing its spec. It now unwinds in a terminal Restart's order, keeping the replacement as launching unless
   the failure is definitive, as R-C0AHZ already required.
 
+## Startup reclaim
+
+- 2026-12-14 (R-45HRB): the agent-host reclaim had connected to the socket of a pending Restart scope cleanup that its
+  startup retry was settling at the same moment, never removed a record-only session's launch record once its host was
+  gone, and ran inline with only a deadline check between sockets, so a hung host or a panic could hold or stop the
+  supervisor's start. It now leaves pending cleanups to the retry, settles record-only records as the terminal reclaim
+  does, and runs as an isolated task under the shared startup deadline; source: triage of
+  `trailing-direct-agent-startup-reclaim-and-record-handling`, plan direct-agent-supervisor-lifecycle, PR 06.
+
 ## Tool call identity
 
 - 2026-12-12 (R-AE47K, R-5B6V2): checkpoint format 3 added, with its own goldens beside formats 1 and 2. Until then a
