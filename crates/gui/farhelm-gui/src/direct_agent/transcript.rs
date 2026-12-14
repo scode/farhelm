@@ -685,10 +685,11 @@ impl Transcript {
         // record of startup notices hidden above the reader in the same frame, and the view falls back to keeping the
         // reader's place against trimmed rows alone: the notices' rows leave and the rows below move up. That is an
         // accepted gap (R-Q76YA), since it needs a `session/load` replay's tool update to change a watched call's rows
-        // in the very frame the move to ready hides the notices, or a finish that folds a call in that frame: the
-        // supervisor reports a read, search, fetch or think the replay left running cancelled as the load finishes,
-        // which is the step that moves the agent to ready when nothing is left to set up. A reattach whose snapshot
-        // first says ready is the same gap by another route: a rebuild keeps no record at all.
+        // in the very frame the move to ready hides the notices, or a finish that folds a call in that frame: a read,
+        // search, fetch or think the replay finishes in that frame, whether just appended or drawn before, or one the
+        // replay left running that the supervisor reports cancelled as the load finishes, which is the step that moves the agent to ready when
+        // nothing is left to set up. A reattach whose snapshot first says ready is the same gap by another route: a
+        // rebuild keeps no record at all.
         if folded != 0 || (watched && rows_before != rows_after) {
             self.since_draw = None;
         }

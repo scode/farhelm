@@ -55610,3 +55610,33 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   entry.
 - Execution: Fixed as decided. Change `vtkzxzommosnotklrnwrluvrvzrvzowz`, bookmark
   `plan/direct-agent-startup-and-replay/05-checkout-hook-output`.
+
+## trailing-ready-scroll-position.md
+
+- Outcome: `fix spec`.
+- Assessment: Confirmed on main (`04a8d5a68`). In `crates/farhelm-supervisor/src/direct_agent/acp.rs:2108-2130`, a
+  replayed completed `Read` (or `Search`/`Fetch`/`Think`) during `session/load` emits `ToolCallStarted` (open by
+  default) immediately followed by `ToolCallFinished` (which folds it), and when load finishes with no remaining setup
+  steps, `PhaseChanged { phase: Ready }` can arrive in the same GUI delivery batch (`view.rs:1060-1097`). In
+  `crates/gui/farhelm-gui/src/direct_agent/transcript.rs:539-580` (`update_tool`), even when the completed read is the
+  newest item appended _since the last draw_ (`watched == false`), folding it yields `folded != 0`, and line 577
+  (`if folded != 0 || (watched && rows_before != rows_after)`) unconditionally clears `self.since_draw = None`. When
+  `PhaseChanged { Ready }` then hides startup notices above a scrolled-up reader (`transcript.rs:373-374`),
+  `self.left(shown)` becomes a no-op and `view.rs:3545-3554` falls back to trim-only compensation (zero shift), so
+  surviving rows jump upward by the height of the hidden startup notices.
+  `crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md` `R-Q76YA` (lines 195-207) explicitly accepts the same
+  scroll-jump consequence for a `session/load` tool update in the same frame as `Ready`, but its wording assumes that
+  takes "a call that is not the newest item" (`watched == true`). Thus it is NOT strictly `covered_spec`, and does not
+  match `review_feedback_queue/FILTER.md`'s "Rare, self-correcting glitches" because the displaced scroll position does
+  not self-correct on refresh. Needs maintainer decision: either widen `R-Q76YA`'s accepted gap by half a sentence to
+  include a newly appended read finishing in that same frame, fix line 577 in `transcript.rs` not to clear `since_draw`
+  for an item added since the last draw, or discard.
+- Decision: Accepted Q2 per-item recommendation (`fix spec`: The scroll rule already explicitly accepts this exact
+  one-time scroll jump for other same-frame conversation-load updates; noting the newly appended read case in that same
+  sentence avoids extra tracking state for a tiny single-frame glitch.) on the 2026-12-12 triage page (submission 1).
+- Completion criteria: Update `crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md` `R-Q76YA` so its existing accepted
+  gap for a same-frame `session/load` + `Ready` scroll jump also notes a newly appended read finishing and folding in
+  that frame (or, if `fix code` is chosen, preserve `since_draw` in `transcript.rs:577` when `folded != 0` happens on an
+  item appended after `mark_drawn` and add a regression test). Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `krznvzpmlvxxmtytnrznzmylzronwylq`, bookmark
+  `plan/direct-agent-startup-and-replay/06-ready-scroll-position`.

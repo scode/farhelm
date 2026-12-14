@@ -208,11 +208,12 @@ a surviving one above the reader still counts. After a snapshot's rebuild the la
 rows, so nothing is moved. Accepted gap: since a call that changes how many rows it makes loses the whole record, one
 that grows below the reader in the same frame as the move to ready also leaves the startup notices hidden above the
 reader unaccounted for, and the rows under the reader move up by their height. A call that folds as it finishes does the
-same. That takes a `session/load` replay's tool update to a call that is not the newest item, landing in that one frame,
-or a load that finishes with a read, search, fetch or think the earlier run left running: Farhelm reports it cancelled,
-folding it, in the step that moves the agent to ready when nothing is left to set up. The same goes for a reattach whose
-snapshot is the first to say the agent is ready: its rebuild hides the notices with no record of the last layout to
-measure them by.
+same. That takes a `session/load` replay's tool update to a call that is not the newest item, or a replayed finish that
+folds a read, search, fetch or think call (the newest one included, whether or not it was appended in that frame),
+landing in that one frame, or a load that finishes with a read, search, fetch or think the earlier run left running:
+Farhelm reports it cancelled, folding it, in the step that moves the agent to ready when nothing is left to set up. The
+same goes for a reattach whose snapshot is the first to say the agent is ready: its rebuild hides the notices with no
+record of the last layout to measure them by.
 
 A snapshot's rebuild counts its rows afresh, and a reattach's snapshot can bring back rows a trim dropped, which the
 trimmed count already holds. So the count is rebased as the snapshot is applied, not at the next draw: the rows counted
