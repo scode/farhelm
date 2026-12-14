@@ -732,6 +732,97 @@ async fn a_clear_opens_a_fresh_conversation_on_the_running_agent() {
     assert!(!text.contains("first-answer"), "{text}");
 }
 
+/// The warnings among `events`, as their text: a snapshot's transcript
+/// and live notices alike.
+fn warnings(events: &[DirectAgentOutput]) -> Vec<String> {
+    events
+        .iter()
+        .flat_map(|event| match event {
+            DirectAgentOutput::Snapshot(snapshot) => warnings(&snapshot.transcript),
+            DirectAgentOutput::Notice {
+                kind: NoticeKind::Warning,
+                text,
+            } => vec![text.clone()],
+            _ => Vec::new(),
+        })
+        .collect()
+}
+
+/// Spec (R-BWGME, R-QHC43): a viewer's `NewConversation` on the first run
+/// after a Restart opens a fresh conversation, just as on the run that was
+/// created: the viewer attached to the new run is told to attach again
+/// with no warning, a viewer attaching afterwards sees none of the old
+/// conversation, and the next prompt goes to a conversation other than the
+/// one the Restart resumed.
+///
+/// Why: the test above covers `/clear` then Restart; this is the reverse
+/// order, where the agent process continued a conversation it never opened
+/// itself. The fake agent once answered that `/clear` with the resumed
+/// conversation's own id, which the runtime rightly refuses as no clear at
+/// all, so a clear after Restart was never shown to work end to end. This
+/// test keeps the fixture honest for that order and covers the runtime's
+/// clear on a resumed run.
+#[farhelm_testtrace::test]
+async fn a_clear_after_a_restart_opens_a_fresh_conversation() {
+    let h = direct_harness().await;
+    let fake = FakeAcp::new();
+    let session = create(&h, &fake, fake.launch(&[]), "text first-answer").await;
+    wait_for_status(&h, &session.id, SessionStatus::Idle).await;
+    let mut viewer = restart_and_attach(&h, &session).await;
+    // Premise: the new run continued the launch's conversation and opened
+    // none of its own, so the clear below is its process's first
+    // `session/new`, the one that could collide with the resumed id.
+    assert_eq!(
+        fake.session_ids("session/resume"),
+        std::slice::from_ref(&fake.marker),
+        "premise: {}",
+        fake.received()
+    );
+    assert_eq!(fake.calls("session/new"), 1, "premise: {}", fake.received());
+    let warned_before = warnings(viewer.on(5)).len();
+
+    viewer.input(5, &DirectAgentInput::NewConversation).await;
+    // A clear that fails or is refused says so in a warning and keeps the
+    // viewer attached; stop on that too, so the failure shows its reason
+    // rather than a timeout.
+    viewer
+        .until("the clear to replace the viewer or warn", |viewer| {
+            viewer.detached.contains_key(&5) || warnings(viewer.on(5)).len() > warned_before
+        })
+        .await;
+    let warned = warnings(viewer.on(5)).split_off(warned_before);
+    assert!(warned.is_empty(), "{warned:?}: {}", fake.received());
+    assert!(viewer.detached.contains_key(&5), "{}", fake.received());
+    assert_eq!(fake.calls("session/new"), 2, "{}", fake.received());
+
+    let mut fresh = DirectViewer::connect(&h.sup).await;
+    fresh.attach(&session.id, 6).await;
+    let text = fresh.text(6);
+    assert!(!text.contains("first-answer"), "{text}");
+    fresh
+        .input(
+            6,
+            &DirectAgentInput::SendPrompt {
+                text: "text after-clear".to_string(),
+                attachments: Vec::new(),
+            },
+        )
+        .await;
+    fresh
+        .until("the new conversation's answer", |viewer| {
+            said(viewer.on(6)).contains("after-clear")
+        })
+        .await;
+    // The resumed conversation is the marker, so the clear's is the next
+    // one the fake numbers.
+    assert_eq!(
+        fake.session_ids("session/prompt").last(),
+        Some(&format!("{}-2", fake.marker)),
+        "{}",
+        fake.received()
+    );
+}
+
 /// Spec (R-QHC43, R-X68AF, R-SEM24): a model and effort a viewer picks
 /// (`/model`, `/effort`) last only for the agent's run: a Restart starts
 /// the agent again with the model and effort the session was launched

@@ -312,9 +312,6 @@ consequences.
 - [`trailing-clear-stale-capture.md`](trailing-clear-stale-capture.md) — A late status update can temporarily restore an
   obsolete Restart target and cause a refusal.
 
-- [`trailing-clear-fake-resume.md`](trailing-clear-fake-resume.md) — The fake agent can reuse the resumed conversation
-  ID after a clear, masking a failure to change conversations.
-
 - [`trailing-clear-warning-count.md`](trailing-clear-warning-count.md) — The host omits a count when it discards
   nothing.
 

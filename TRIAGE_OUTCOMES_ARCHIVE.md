@@ -57979,3 +57979,26 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `lotonzvqqnrykzkvryslkytmozkqyxrt`, bookmark
   `plan/direct-agent-test-gaps/03-clear-checkpoint-tests`,
   [Draft PR #5589](https://github.com/scode/farhelm/pull/5589/changes).
+
+## trailing-clear-fake-resume.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed in crates/farhelm-fixtures/src/fake_acp.rs:327-358 on main (04a8d5a6). session/load and
+  session/resume assign self.session from params.sessionId without incrementing self.sessions_opened or avoiding
+  already-used IDs. When a fresh fake-acp process resumes its configured --session-id after Restart, the first
+  session/new (/clear) increments sessions_opened to 1 and returns self.options.session_id (the same ID) after resetting
+  mode/model/thought to defaults. AcpDriver::new_conversation_opened
+  (crates/farhelm-supervisor/src/direct_agent/acp.rs:1366-1373) rejects a duplicate ID under R-BWGME.
+  crates/farhelm/tests/e2e/direct_agents.rs:633-724 covers /clear then Restart only. Test-fixture-only bug (R-20YJ5
+  keeps farhelm-fixtures out of shipped binaries); no runtime/vendor evidence needed.
+- Decision: Accepted Q7 per-item recommendation (`fix code`: It is a very small test-fixture fix that prevents a subtle
+  trap whenever a future test exercises clearing a conversation after a Restart.) on the 2026-12-12 triage page
+  (submission 1). The maintainer requires an actual-complexity gate.
+- Completion criteria: Update crates/farhelm-fixtures/src/fake_acp.rs so session/new never returns the conversation ID
+  already active from session/resume or session/load (advance sessions_opened or skip colliding IDs). Add end-to-end
+  coverage in crates/farhelm/tests/e2e/direct_agents.rs for Restart followed by /clear. If execution reveals significant
+  complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
+  line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `ykypnomknosntyqosxlorvwmmwwotyls`, bookmark
+  `plan/direct-agent-test-gaps/04-clear-fake-resume`,
+  [Draft PR #5591](https://github.com/scode/farhelm/pull/5591/changes).

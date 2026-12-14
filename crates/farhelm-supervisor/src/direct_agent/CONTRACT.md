@@ -889,7 +889,8 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_carried_setting_
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_permission_request_from_a_conversation_left_behind_is_cancelled,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_carried_effort_is_chosen_after_the_model_it_depends_on,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_two_golden_checkpoints_are_adopted,
-test:crates/farhelm/tests/e2e/direct_agents.rs::a_clear_opens_a_fresh_conversation_on_the_running_agent
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_clear_opens_a_fresh_conversation_on_the_running_agent,
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_clear_after_a_restart_opens_a_fresh_conversation
 
 ### R-ZE9PQ: Serving viewers
 
