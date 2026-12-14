@@ -50,6 +50,9 @@ side of the UI channel is the helm's.
   and waits for the user.
 - R-NVPBC: The desktop app reattaches after a `replaced`, `taken_over` or `other` detach (a `tab_unavailable` one waits
   for Reconnect: R-2VD3M) and stops on a stall or a closed tab, on terminal and direct-agent streams alike.
+- R-6TMK4: An undecodable binary message on a terminal or direct-agent stream surfaces to the caller as a protocol fault
+  and ends that stream rather than reconnecting as a dropped link, so callers bound repeated unreadable streams under
+  R-13JEK.
 
 ## Rules
 
@@ -168,3 +171,22 @@ too.
 enforced_by:
 test:crates/farhelm-helm-client/src/terminal/tests.rs::each_detach_code_stops_or_reattaches_as_the_policy_says,
 test:crates/farhelm-helm-client/src/terminal/tests/direct_agent.rs::each_detach_code_stops_or_reattaches_a_direct_agent_stream_as_the_policy_says
+
+### R-6TMK4: An undecodable message ends the stream as a protocol fault
+
+This covers both codecs, the grid's and the direct agent's, in the one stream state machine, before an attachment's
+first message and after it alike. The stream hands over what arrived before the bad message, then reports the fault and
+closes, and never reconnects by itself. The fault carries no decoder text, which could quote the peer's bytes. Text
+control frames keep their tolerance: an unknown or unreadable one is skipped, so a newer helm's notices never end a
+stream.
+
+Why: reconnecting replays the same broken message. Reconnecting inside the stream would hide every fault from the caller
+that bounds them, and after an attachment's output would start the ladder over each time: a full replay every half
+second forever.
+
+enforced_by:
+test:crates/farhelm-helm-client/src/terminal/tests.rs::an_undecodable_message_ends_the_stream_as_a_protocol_fault,
+test:crates/farhelm-helm-client/src/terminal/tests/direct_agent.rs::an_undecodable_message_ends_the_stream_as_a_protocol_fault,
+test:crates/farhelm-helm-client/src/terminal/tests/parity.rs::the_fake_terminal_and_the_real_stream_agree_on_one_script,
+test:crates/farhelm-helm-client/src/fake/terminal.rs::a_protocol_fault_ends_the_stream,
+test:crates/farhelm-helm-client/src/terminal/tests/catch_up.rs::a_reattach_that_sends_no_grid_message_climbs_the_ladder

@@ -331,6 +331,12 @@ pub(crate) fn reconnect_card(
 /// rather than starting over at the first; the length is a judgment, not a measurement.
 pub(crate) const FAULTS_FORGOTTEN_AFTER: Duration = Duration::from_secs(15);
 
+/// What a surface's stream error names when the helm client reported a message it could not decode
+/// ([`farhelm_helm_client::terminal::StreamEvent::ProtocolFault`], R-6TMK4): "Terminal stream error: an undecodable
+/// message", say. The app's own words, because the event carries none: the decoder's error can quote the peer's bytes,
+/// and the band shows only text the app wrote.
+pub(crate) const UNDECODABLE: &str = "an undecodable message";
+
 /// Where the `faults`-th protocol fault in a row (counted from 1) leaves the surface: the recovery report for the
 /// restart it waits for, on the stream ladder's active rungs, or `None` past the last of them, when the red band
 /// takes over (R-MGAHC). There is no probing phase as for a lost network: a peer that breaks the format on every

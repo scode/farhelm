@@ -429,11 +429,6 @@ consequences.
   Settings search result for the quiet-hours Start or End select shows Notifications scrolled to the top instead of at
   the selects.
 
-- [`trailing-grid-decode-error-reconnects-forever.md`](trailing-grid-decode-error-reconnects-forever.md) — When a host's
-  terminal or direct-agent stream sends a message the app cannot decode, the view shows Reconnecting and re-probes
-  forever (every half second after any good output) instead of stopping on the stream-error band R-13JEK and R-FCWQN
-  promise.
-
 - [`trailing-drift-codex-server-outlives-killed-case.md`](trailing-drift-codex-server-outlives-killed-case.md) —
   Maintainer tooling: the private Codex server's 720 s scope limit counts from the server's start, so a drift case
   killed by its budget or Ctrl-C can leave it running for minutes, against its comment.

@@ -122,14 +122,16 @@ test:attached/tests.rs::detached_refused_and_closed_streams_keep_the_red_band
 
 ### R-MGAHC: Protocol-fault restarts are bounded
 
-Beyond R-13JEK: A protocol fault (a message the terminal's grid model refuses) restarts the stream. Restarts wait the
-same six rungs (0.5, 1, 2, 4, 8, 15 s). The seventh fault in a row stops on the red "Terminal stream error" band with
-Reconnect, instead of probing every 30 s.
+Beyond R-13JEK: A protocol fault (an undecodable binary frame reported by the helm client, or a decoded message the
+terminal's grid model refuses) restarts the stream. Restarts wait the same six rungs (0.5, 1, 2, 4, 8, 15 s). The
+seventh fault in a row stops on the red "Terminal stream error" band with Reconnect, instead of probing every 30 s.
 
 Why: A peer that breaks the format will not be fixed by a full replay every 30 s, which would also spend idle CPU for
 nothing.
 
-enforced_by: test:attached/tests.rs::repeated_protocol_faults_back_off_and_end_in_the_red_band
+enforced_by: test:attached/tests.rs::repeated_protocol_faults_back_off_and_end_in_the_red_band,
+test:attached/tests.rs::undecodable_messages_on_live_attachments_back_off_and_end_in_the_red_band,
+test:attached/tests.rs::undecodable_first_messages_back_off_and_end_in_the_red_band
 
 ### R-QN2WF: The fault count is forgotten after 15 s live
 

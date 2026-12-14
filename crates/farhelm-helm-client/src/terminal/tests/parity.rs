@@ -49,7 +49,8 @@ enum Step {
     RefuseTabAttach,
     /// The open socket drops.
     DropLink,
-    /// A binary message on the open socket that is not a grid message.
+    /// A binary message on the open socket that is not a grid message. The stream ends after it, so only the last step
+    /// of a script may be this.
     Undecodable,
     /// Input stamped for the newest attachment the GUI was shown.
     Input(&'static str),
@@ -103,10 +104,6 @@ fn script() -> Vec<Step> {
         TakeControl,
         Resize(110, 35),
         DropLink,
-        Accept,
-        ReplayComplete,
-        // An undecodable message is a lost link.
-        Undecodable,
         Accept,
         ReplayComplete,
         // A stall waits for the user. Input is dropped and reconnect-now ignored; take-control attaches at the size
@@ -166,6 +163,26 @@ fn script() -> Vec<Step> {
     // A close while the stream waits for the user still ends in `Closed`.
     steps.extend([Detach(Some(DetachCode::TabClosed)), Close]);
     steps
+}
+
+/// Scripts that end on an undecodable message, which ends the stream (R-6TMK4), so each stands on its own: one before
+/// the attachment's first message, one on a live attachment after an outage it recovered from (where a reconnect
+/// would also have started the ladder over), and one in a replay.
+fn fault_scripts() -> Vec<Vec<Step>> {
+    use Step::*;
+    vec![
+        vec![Accept, Undecodable],
+        vec![
+            Accept,
+            ReplayComplete,
+            DropLink,
+            Accept,
+            ReplayComplete,
+            Input("live"),
+            Undecodable,
+        ],
+        vec![Accept, Output, Undecodable],
+    ]
 }
 
 fn text(data: &str) -> GridInput {
@@ -481,11 +498,13 @@ fn attach_of(uri: &str) -> FakeAttach {
 /// tests built on it pass against rules the app does not follow. One script covers most of the rules the fake restates:
 /// the state sequence (`Attached` on the first output rather than on open, `Reconnecting` at each wait and each attempt
 /// with the ladder starting over after an attachment and a take-control and running on into probing, a 5xx refusal
-/// retried, `Closed` last), which detaches stop the stream including an explicit initial tab refusal, an undecodable message as a lost link, that
-/// only a stopped or refused stream acts on take-control, the size each attach asks for (including a resize made
+/// retried, `Closed` last), which detaches stop the stream including an explicit initial tab refusal, that only a
+/// stopped or refused stream acts on take-control, the size each attach asks for (including a resize made
 /// while live), the resize that follows an attach whose query a resize overtook while it connected, input dropped
 /// while no attachment is live (with a socket open or not), and input stamped for an earlier attachment dropped while
-/// a later one is live. Each step's observations must be equal on both sides.
+/// a later one is live. Each step's observations must be equal on both sides. Three short scripts after it pin an
+/// undecodable message as a protocol fault that ends the stream (R-6TMK4), before an attachment, on a live one and in
+/// a replay: each ends its stream, so none can go on to another step.
 ///
 /// Not compared here: a close from any state but waiting for the user, the stream ending when the GUI drops every
 /// handle or its feed, and a proven link's drop (no step answers a ping). The fake's own tests and the real stream's
@@ -493,16 +512,21 @@ fn attach_of(uri: &str) -> FakeAttach {
 #[tokio::test]
 async fn the_fake_terminal_and_the_real_stream_agree_on_one_script() {
     tokio::time::timeout(Duration::from_secs(120), async {
-        let steps = script();
-        let (fake, phases) = run_fake(&steps);
-        let real = run_real(&steps, &fake, &phases).await;
-        assert_eq!(real.len(), fake.len());
-        for (index, (real, fake)) in real.iter().zip(&fake).enumerate() {
-            let step = index.checked_sub(1).map(|step| steps[step]);
-            assert_eq!(
-                real, fake,
-                "step {index} ({step:?}, None is the open): the real stream (left) and the fake (right) disagree"
-            );
+        for (number, steps) in std::iter::once(script())
+            .chain(fault_scripts())
+            .enumerate()
+        {
+            let (fake, phases) = run_fake(&steps);
+            let real = run_real(&steps, &fake, &phases).await;
+            assert_eq!(real.len(), fake.len(), "script {number}");
+            for (index, (real, fake)) in real.iter().zip(&fake).enumerate() {
+                let step = index.checked_sub(1).map(|step| steps[step]);
+                assert_eq!(
+                    real, fake,
+                    "script {number}, step {index} ({step:?}, None is the open): the real stream (left) and the fake \
+                     (right) disagree"
+                );
+            }
         }
     })
     .await

@@ -2074,6 +2074,112 @@ fn repeated_protocol_faults_back_off_and_end_in_the_red_band(cx: &mut TestAppCon
     );
 }
 
+impl Harness<'_> {
+    /// The fake's open socket sends a binary message the helm client cannot decode: the stream reports a protocol fault
+    /// and ends itself (R-6TMK4), before or after its attachment went live.
+    fn undecodable(&mut self) {
+        self.fake().protocol_fault();
+        settle(self.cx);
+    }
+
+    /// Wait out restart `attempt`'s rung of `ms` milliseconds, checking that no stream opens a millisecond before it
+    /// and one opens at it.
+    fn restart_after(&mut self, attempt: u32, ms: u64) {
+        assert_eq!(self.recovery(), restarting(attempt, ms), "fault {attempt}");
+        advance(self.cx, Duration::from_millis(ms - 1));
+        assert_eq!(
+            self.fake().phase(),
+            FakePhase::Closed,
+            "no restart before rung {attempt}'s wait"
+        );
+        advance(self.cx, Duration::from_millis(1));
+        assert_eq!(
+            self.fake().phase(),
+            FakePhase::Attaching,
+            "rung {attempt}'s restart opened a stream"
+        );
+    }
+
+    /// The band a run of faults past the bound ends on: the stream error naming an undecodable message, with
+    /// Reconnect, no card, the last good screen `kept` (if any) under it, and nothing restarting by itself a minute on.
+    fn ended_on_the_undecodable_band(&mut self, kept: Option<&str>) {
+        assert!(self.banner_drawn());
+        assert!(!self.card_drawn());
+        let line = self.status().expect("the stream error shows");
+        assert_eq!(line.words, "Terminal stream error: an undecodable message");
+        assert!(line.offers_reconnect);
+        assert_eq!(self.text().as_deref().map(first_line), kept);
+        advance(self.cx, Duration::from_secs(60));
+        assert_eq!(
+            self.fake().phase(),
+            FakePhase::Closed,
+            "nothing restarts by itself past the bound"
+        );
+    }
+}
+
+/// R-13JEK, R-MGAHC, R-6TMK4: a stream that keeps sending a message the helm client cannot decode must end on the red
+/// band after the bounded restarts, exactly as one whose messages the grid model refuses does. The helm client once
+/// reconnected such a stream itself: after an attachment's output that started its ladder over each time, a full
+/// replay every half second forever, and the terminal never learned of a fault to count.
+///
+/// Specified: from a live screen "before", an undecodable message closes the stream and draws the card, with no band
+/// and none of the band's words; then, with every restart attaching, replaying a screen live and sending another
+/// undecodable message, the six faults wait 0.5, 1, 2, 4, 8 and 15 s in turn (no stream a millisecond before each,
+/// one at it), and the seventh shows "Terminal stream error: an undecodable message" with Reconnect and no card over
+/// the last restart's screen; no stream opens by itself a minute later.
+#[gpui::test]
+fn undecodable_messages_on_live_attachments_back_off_and_end_in_the_red_band(
+    cx: &mut TestAppContext,
+) {
+    let mut h = harness(cx);
+    h.attach_showing("before");
+    assert!(h.read(|owner, _| owner.is_live()), "the premise: live");
+    h.undecodable();
+    assert!(h.card_drawn());
+    assert!(!h.banner_drawn());
+    let painted = h.painted();
+    assert!(
+        !painted
+            .iter()
+            .any(|text| text.contains("Terminal stream error") || text.contains("undecodable")),
+        "the fault's text is not shown while recovering: {painted:?}"
+    );
+    for (attempt, ms) in (1..).zip([500, 1_000, 2_000, 4_000, 8_000, 15_000]) {
+        h.restart_after(attempt, ms);
+        h.attach_showing("again");
+        assert!(
+            h.read(|owner, _| owner.is_live()),
+            "restart {attempt}: the premise: live"
+        );
+        h.undecodable();
+    }
+    h.ended_on_the_undecodable_band(Some("again"));
+}
+
+/// R-13JEK, R-MGAHC, R-6TMK4: the same bound for a stream whose every attach opens and then sends a message the helm
+/// client cannot decode before anything else, the case where the client once climbed into probing every 30 s forever
+/// with the card up and no way for the terminal to stop it.
+///
+/// Specified: with the first stream's socket open and nothing received, an undecodable message waits the first rung
+/// with the card up and no band; each restart's socket opens and its first message does not decode either; the six
+/// faults wait 0.5, 1, 2, 4, 8 and 15 s, and the seventh shows "Terminal stream error: an undecodable message" with
+/// Reconnect, over no screen; no stream opens by itself a minute later.
+#[gpui::test]
+fn undecodable_first_messages_back_off_and_end_in_the_red_band(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.fake().attach();
+    h.undecodable();
+    assert!(h.card_drawn());
+    assert!(!h.banner_drawn());
+    for (attempt, ms) in (1..).zip([500, 1_000, 2_000, 4_000, 8_000, 15_000]) {
+        h.restart_after(attempt, ms);
+        h.fake().attach();
+        h.undecodable();
+    }
+    h.ended_on_the_undecodable_band(None);
+}
+
 /// The band after the restarts ran out must not be a dead end: a peer fixed since (a supervisor updated, say) is one
 /// press away, and the press starts the count over, since the user chose to try again. Specified: from the band, a
 /// click on Reconnect opens a new stream at once, with no time passing, and shows neither band nor card (an attach

@@ -55402,3 +55402,41 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `mvztmytwkulmmyvxuxwwopzlxuzsnxtu`, bookmark
   `plan/terminal-tabs-menus-and-streams/08-tab-close-reads-live`,
   [#5519](https://github.com/scode/farhelm/pull/5519/changes).
+
+## trailing-grid-decode-error-reconnects-forever.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on main (04a8d5a6) for both grid (terminal) and direct-agent streams (both findings in the file
+  hold). In crates/farhelm-helm-client/src/terminal.rs:824-834, Stream::<C>::serve handles binary frame decode failures
+  (`C::decode(&bytes)` returning Err) identically for both Grid and DirectAgent codecs by logging a warning and breaking
+  with `Ended::Dropped { attached, skip_wait: false }`. In Stream::run (:650-679), `Ended::Dropped` never notifies the
+  GUI of a protocol fault (so AttachedTerminal's R-MGAHC and DirectAgentView's R-48NJ4 fault counters are never
+  incremented and the red stream-error band is never reached). Worse, if any frame decoded before the bad one
+  (`attached == true` via mark_attached at :826 or :842), :654 (`if attached { self.ladder.reset(); }`) resets the
+  reconnect ladder on every failure, causing an infinite 0.5 s reconnect-and-full-replay loop; if the very first frame
+  fails (`attached == false`), the ladder climbs six rungs and probes every 30 s forever. This directly contradicts
+  CONTRACT/terminal-core.md R-13JEK ("A stream that keeps sending messages the terminal cannot read gets the bounded
+  retries, then stops on an error line with a way to retry, without re-probing") and
+  crates/farhelm-helm-client/CONTRACT.md R-FCWQN ("Recovery stops instead of climbing the ladder for a non-5xx attach
+  refusal (R-MSPRF) and for a stream that keeps sending unreadable messages (R-13JEK)"). Not classified clearly_settled
+  because the current handling was deliberate and pinned in
+  crates/farhelm-helm-client/src/terminal/tests/parity.rs:108-109 ("An undecodable message is a lost link") and
+  terminal.rs:831, and fixing it involves an architectural choice (emitting a StreamEvent::ProtocolFault for GUI fault
+  counters vs bounding decode faults inside helm-client's Stream). Does not match FILTER.md "Harm whose route is not
+  established in shipped code" because R-13JEK and R-FCWQN explicitly specify how the client must behave on unreadable
+  streams from a buggy/skewed peer. Hostile-host DoS is accepted under R-S4PS3.
+- Decision: Accepted Q3 per-item recommendation (`fix code`: The spec's own rationale—that reconnecting only replays the
+  same broken message—applies even more strongly here because a post-replay decode error causes a tight half-second
+  infinite replay loop; surfacing decode errors into the existing six-retry protocol-fault path aligns both streams with
+  the contract.) on the 2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
+- Completion criteria: Surface binary wire-decode errors from Stream::<C>::serve in
+  crates/farhelm-helm-client/src/terminal.rs as protocol faults (for both Grid and DirectAgent codecs) rather than
+  Ended::Dropped, so the reconnect ladder is not reset on `attached` and both AttachedTerminal (R-MGAHC) and
+  DirectAgentView (R-48NJ4) count wire-decode faults alongside post-decode faults and stop on the red stream-error band
+  after six retries without re-probing (honoring R-13JEK and R-FCWQN). Update parity.rs and add regression tests for
+  both pre-attach and post-attach repeated decode errors on terminal and direct-agent streams. If execution reveals
+  significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
+  drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `nnuwwxxrzkpqzvznvowszrrkkpoqnmnk`, bookmark
+  `plan/terminal-tabs-menus-and-streams/09-grid-decode-error-reconnects`,
+  [#5527](https://github.com/scode/farhelm/pull/5527/changes).
