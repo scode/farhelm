@@ -219,6 +219,22 @@ pub(crate) const ENDED_BEFORE_OPENING: &str = "the agent ended before its sessio
 /// broken agent shows its error that much later.
 const CLOSED_OUTPUT_GRACE_MS: u64 = 5_000;
 
+/// The failure report of a run whose agent stopped reading its input while
+/// its session was still opening, and stayed alive past
+/// [`CLOSED_OUTPUT_GRACE_MS`] (`CONTRACT.md`, R-650Q4, R-N0Z5E). Once the
+/// host discards one write it discards every later one (agent host
+/// R-2EFTN), so the handshake can never finish; without this the session
+/// read Starting for good and queued prompts nothing could send.
+///
+/// The grace is the same one a closed stdout gets, for the same reason: a
+/// process that is ending (a user's Stop during startup among them) breaks
+/// its stdin on the way out, and the host can discard a write before it
+/// reaps the process. An exit within the grace makes the run's report
+/// [`ENDED_BEFORE_OPENING`] instead, which a recorded Stop wins over; this
+/// report is final, so a Stop after it keeps the Error (R-N0Z5E).
+pub(crate) const INPUT_CLOSED_BEFORE_OPENING: &str =
+    "the agent stopped reading its input before its session opened";
+
 /// Reconnect backoff bounds.
 const RECONNECT_FIRST: Duration = Duration::from_millis(200);
 const RECONNECT_MAX: Duration = Duration::from_secs(10);
@@ -411,6 +427,16 @@ pub(crate) struct Core {
     /// [`CLOSED_OUTPUT_GRACE_MS`]. Not checkpointed: a restored core whose
     /// stream had closed starts its grace when it is next settled.
     output_closed_at: Option<u64>,
+    /// When the runtime first settled a write the host discarded while the
+    /// run was still starting, with no exit yet, for
+    /// [`INPUT_CLOSED_BEFORE_OPENING`]'s grace. Not checkpointed, like
+    /// [`Self::output_closed_at`]: a supervisor that takes over starts the
+    /// grace again when it first settles it.
+    input_lost_at: Option<u64>,
+    /// Whether the host discarded a write while the run was still starting
+    /// ([`Self::settle_lost_input`]). Not checkpointed either: an adoption
+    /// learns it again from the host's closed stdin ([`Self::reconcile`]).
+    input_lost: bool,
     stderr_closed: bool,
     /// When the agent last wrote a protocol message, Unix milliseconds.
     last_activity_ms: u64,
@@ -530,6 +556,8 @@ impl Core {
             exit: None,
             stdout_closed: false,
             output_closed_at: None,
+            input_lost_at: None,
+            input_lost: false,
             stderr_closed: false,
             last_activity_ms: 0,
             error: None,
@@ -597,6 +625,8 @@ impl Core {
             exit: restored.exit,
             stdout_closed: restored.stdout_closed,
             output_closed_at: None,
+            input_lost_at: None,
+            input_lost: false,
             stderr_closed: restored.stderr_closed,
             last_activity_ms: restored.last_activity_ms,
             error: restored.error,
@@ -1030,16 +1060,56 @@ impl Core {
         self.notice(NoticeKind::Error, self.error.clone().unwrap_or_default());
     }
 
-    /// How long until [`Self::settle_closed_output`] would decide, while
-    /// its grace runs; `None` when nothing is pending.
+    /// How long until [`Self::settle_closed_output`] or
+    /// [`Self::settle_lost_input`] would decide, while either grace runs;
+    /// `None` when nothing is pending.
     fn closed_output_grace_left(&self, now_ms: u64) -> Option<Duration> {
-        if !self.stdout_closed || self.exit.is_some() || self.error.is_some() {
-            return None;
+        let left = |since: u64| {
+            Duration::from_millis((since + CLOSED_OUTPUT_GRACE_MS).saturating_sub(now_ms))
+        };
+        let output = (self.stdout_closed && self.exit.is_none() && self.error.is_none())
+            .then(|| left(self.output_closed_at.unwrap_or(now_ms)));
+        let input = self
+            .input_lost_pending()
+            .then(|| left(self.input_lost_at.unwrap_or(now_ms)));
+        match (output, input) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
         }
-        let closed_at = self.output_closed_at.unwrap_or(now_ms);
-        Some(Duration::from_millis(
-            (closed_at + CLOSED_OUTPUT_GRACE_MS).saturating_sub(now_ms),
-        ))
+    }
+
+    /// Whether a write the host discarded during startup still waits on
+    /// its grace: the run has not ended, failed or opened its session
+    /// since ([`Self::settle_lost_input`]). The grace runs on while output
+    /// is deferred, unlike the exit it waits for: with the input broken,
+    /// every write is refused at once, so a deferral that holds an ending
+    /// agent's exit back for long is not expected.
+    fn input_lost_pending(&self) -> bool {
+        self.input_lost
+            && self.exit.is_none()
+            && self.error.is_none()
+            && matches!(
+                self.driver.phase(),
+                DriverPhase::NotStarted | DriverPhase::Starting
+            )
+    }
+
+    /// Fail a start whose input broke once [`CLOSED_OUTPUT_GRACE_MS`] has
+    /// passed with the agent still alive ([`INPUT_CLOSED_BEFORE_OPENING`]).
+    /// The driver ends as it does for a closed stdout: nothing it asked
+    /// can be answered, and the prompts it holds can never be sent.
+    pub(crate) fn settle_lost_input(&mut self, now_ms: u64) {
+        if !self.input_lost_pending() {
+            return;
+        }
+        let lost_at = *self.input_lost_at.get_or_insert(now_ms);
+        if now_ms.saturating_sub(lost_at) < CLOSED_OUTPUT_GRACE_MS {
+            return;
+        }
+        self.error = Some(INPUT_CLOSED_BEFORE_OPENING.to_string());
+        self.dirty = true;
+        self.end_driver(now_ms);
+        self.notice(NoticeKind::Error, self.error.clone().unwrap_or_default());
     }
 
     fn end_driver(&mut self, now_ms: u64) {
@@ -1583,6 +1653,17 @@ impl Core {
         for kind in lost {
             self.lost(kind);
         }
+        // An earlier supervisor may have seen the discard and checkpointed
+        // the record without the lost message: the host's stdin state is
+        // what still says the input broke ([`Self::settle_lost_input`]).
+        if info.stdin == StdinState::Closed
+            && matches!(
+                self.driver.phase(),
+                DriverPhase::NotStarted | DriverPhase::Starting
+            )
+        {
+            self.input_lost = true;
+        }
         self.dirty = true;
     }
 
@@ -1611,8 +1692,19 @@ impl Core {
     /// A message the host discarded: the user is warned, and the driver
     /// settles what waited for its answer (a clear that would otherwise
     /// wait in `Clearing` for good, R-BWGME).
+    ///
+    /// A discard while the run is still starting also starts the grace
+    /// after which the start fails ([`Self::settle_lost_input`]); its clock
+    /// starts when the runtime next settles it, as a restored closed
+    /// stdout's does, since an acknowledgement carries no time.
     fn lost(&mut self, kind: OutboundKind) {
         self.dirty = true;
+        if matches!(
+            self.driver.phase(),
+            DriverPhase::NotStarted | DriverPhase::Starting
+        ) {
+            self.input_lost = true;
+        }
         self.notice(
             NoticeKind::Warning,
             format!(
@@ -3279,6 +3371,7 @@ async fn serve(
         let grace = with_core(shared, |core| {
             let now = now_ms();
             core.settle_closed_output(now);
+            core.settle_lost_input(now);
             core.closed_output_grace_left(now)
         })
         .flatten();
@@ -3331,8 +3424,9 @@ async fn serve(
                 }
             }
             () = tokio::time::sleep(config.checkpoint_interval) => {}
-            // Wakes the loop when a closed stdout's grace runs out, so the
-            // settle above decides then rather than at the next checkpoint.
+            // Wakes the loop when a closed stdout's or a broken startup
+            // input's grace runs out, so the settles above decide then
+            // rather than at the next checkpoint.
             () = tokio::time::sleep(grace.unwrap_or_default()), if grace.is_some() => {}
         }
     }

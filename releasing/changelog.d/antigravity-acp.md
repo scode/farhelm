@@ -442,3 +442,9 @@ settings lists could cut off (context for curation): each time such an agent rep
 open view of the session was disconnected, and after a `/clear` those reports could push the note about discarded
 queued prompts out of the view. Very long lists are now shortened in what the view is sent, keeping the current mode
 and current choices ahead of the alternatives, and the `/clear` notes stay.
+
+The plan `direct-agent-runtime-stability` fixes Antigravity (ACP) sessions that could stay Starting for good (context
+for curation): when the agent stopped reading its input while its session was opening but kept running, the session
+never left Starting and held typed prompts it could never send. Five seconds later it now shows Error, saying the agent
+stopped reading its input, and the held prompts are reported as not delivered. Unverified whether a real Antigravity
+build ever does this.
