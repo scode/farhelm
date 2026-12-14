@@ -95,8 +95,8 @@ launch: YOLO answer binding and what every create carries.
 **YOLO answers and their binding**
 
 - R-2ZPSB: A launcher's YOLO question binds to the original New, Clone, Replace with or Restart with dispatch.
-- R-0AXBD: On a verified installation a YOLO answer survives a reconnect to that installation, can wake a suspended
-  sandbox or stopped container, and can use a fresh connection to it once the launcher has seen it.
+- R-0AXBD: On a verified installation a YOLO answer survives a reconnect to that installation, can wake a suspended host
+  or a stopped container, and can use a fresh connection to it once the launcher has seen it.
 - R-M542Q: On a host with no recorded identity, a YOLO answer applies only while the original connection is live.
 - R-ZAP3G: The helm checks the connection named by the initial request and by its retry against the routed claim;
   Restart with pins each dispatch, as Create and Replace with do.

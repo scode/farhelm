@@ -1608,39 +1608,6 @@
   plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/core-regression-tests.md`.
 
-## trailing-permanent-yolo-answer-suspended-host-silent-close.md
-
-- Outcome: `fix spec+code`.
-- Assessment: Confirmed on main (04a8d5a6). When a resumable sandbox or container host suspends while the YOLO
-  confirmation is open, the question stays open. Clicking "Start, and don't ask again on this host" runs
-  stop_asking_then_launch (crates/gui/farhelm-gui/src/launcher/view/yolo_question.rs:531-543), which first calls
-  (owner.current)(&ask, &attempt, cx). In launcher_owner (yolo_question.rs:427-445), current requires
-  ask.request.is_some() && launcher.request(false, source, cx).as_ref() == ask.request.as_deref(). Launcher::request
-  builds bodies via LaunchDraft::create_body/restart_body/replace_body, which call connected_host
-  (crates/gui/farhelm-gui/src/launcher/request.rs:491-495, 675), requiring HostStateView::Connected. While the host is
-  Suspended, connected_host returns None, so ask.request is None and current returns false. stop_asking_then_launch then
-  calls attempt.succeeded(cx) (closing the YOLO question) and owner.stale_permanent_answer(&ask, false, cx). In
-  stale_permanent_answer (yolo_question.rs:371-383), matches_yolo_target is true and launcher.refusal(cx) is None
-  because host_refusal (request.rs:465-488) allows a host where can_wake(host) is true. It therefore falls through to
-  the else branch and shows "Not launched. The launch changed. Review the current setup and launch again." without
-  writing the host setting or waking the host. Meanwhile, the one-time answer ("Start YOLO session anyway") skips
-  owner.current and wakes the host and launches. Spec context: CONTRACT/launch-agent-options.md R-M95NG only explicitly
-  grants wake carry-over to the one-time answer ("A verified installation can keep it through a wake or reconnect to
-  that same installation"), R-W3WBW describes "Stop asking" saving the setting and retrying, and R-Y0FQK requires giving
-  the reason the launch cannot go ahead—not falsely claiming the launch changed.
-- Decision: Accepted Q3 per-item recommendation (`fix spec+code`: Because the "start YOLO without asking" setting is
-  stored on the helm and does not need the host to be connected, letting the permanent answer save the setting and wake
-  the host—just like the one-time answer beside it—is the most natural behavior for users and eliminates the false error
-  message.) on the 2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
-- Completion criteria: Decide whether "Start, and don't ask again on this host" should work across a suspended verified
-  host (write the helm-side host setting, then wake and launch via the same path as the one-time answer, updating
-  CONTRACT/launch-agent-options.md R-M95NG) OR stay unavailable while suspended with an accurate explanation (keeping
-  the confirmation open or disabling/explaining that the host is suspended instead of closing with "The launch
-  changed"). Add a GUI test alongside wake_tests.rs::answer_yolo_during_suspension covering the permanent answer while
-  suspended. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
-  explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/launcher-and-template-fixes.md`.
-
 ## trailing-quick-switcher-hint-strip-screen-reader-fragments.md
 
 - Outcome: `fix code`.

@@ -2648,9 +2648,9 @@ impl Render for Launcher {
             let shown_checkout_wake = self
                 .checkout_wake_notice(cx)
                 .is_some_and(|(status, _)| status == "wake");
-            state.show_request(
+            state.show_launch(
                 source,
-                self.request(false, source, cx),
+                self.shown_yolo_launch(source, cx),
                 shown_checkout_wake,
                 cx,
             );

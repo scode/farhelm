@@ -20,7 +20,7 @@
 //!   reflex target (the old app's reasoning).
 //! - **While the host write is out**, the launcher holds still: Escape, Close and Cancel keep it open, and Launch does
 //!   nothing, so the only launch is the one the answer sends. Edits can retire the question and a reconnect can change
-//!   the launch's preconditions. The host-setting answer stays bound to its shown question and request.
+//!   the launch's preconditions. The host-setting answer stays bound to its shown question and launch.
 //! - **The hold outlives the question.** An edit retires the question but not its write, so the launcher counts the
 //!   writes it started (`Launcher::yolo_writes_in_flight`) and keeps holding until each reply arrives: closing earlier
 //!   would drop the launcher before it could say that the host's setting changed (R-JGR7C, R-Y0FQK). Template
@@ -35,7 +35,9 @@
 //! change something ([`crate::launcher::draft::LaunchDraft::guarded_still_changes`]).
 
 use farhelm_proto::ui_channel::HostView;
-use farhelm_proto::{LaunchHarness, LaunchPermission, SessionLaunch};
+use farhelm_proto::{
+    CommandLaunch, LaunchHarness, LaunchPermission, LaunchSelection, SessionLaunch,
+};
 use std::rc::Rc;
 
 use gpui::{App, AppContext as _, Context, WeakEntity, Window};
@@ -45,8 +47,9 @@ use crate::components::{HoverHelp, Tier};
 use crate::focus::Mark;
 use crate::host_text::{HostSentence, HostText};
 use crate::hosts::identity::display_name;
-use crate::launcher::draft::Tab;
+use crate::launcher::draft::{Install, Tab};
 use crate::launcher::launch::YoloTarget;
+use crate::launcher::request::has_checkout_identity;
 use crate::launcher::yolo::YoloReason;
 use crate::operations::{OpKey, Outcome};
 use crate::prompt::{self, Answer, Attempt, Inline, Question};
@@ -71,8 +74,39 @@ pub struct YoloAsk {
     pub(in crate::launcher) guarded: bool,
     /// The source warning beside this question. A lifecycle launcher sets it when drawing both together.
     source: Option<SourceConsent>,
-    /// The launch request shown with this question. The host write can start it only while it still matches.
-    request: Option<Rc<Request>>,
+    /// The launch shown with this question. The host write can start it only while it still matches.
+    shown: Option<ShownYoloLaunch>,
+}
+
+/// The launch drawn beside the question, which the permanent answer may start only while the launcher would still
+/// start exactly it. A suspended host has no connection to compile a request against, so it gets a snapshot of its
+/// own: without one, the permanent answer on a sleeping host could never be current, and it closed with "The launch
+/// changed" while the one-time answer beside it woke the host and launched (R-M95NG).
+#[derive(Clone, PartialEq)]
+pub(super) enum ShownYoloLaunch {
+    /// A connected host's request, compared whole: its pinned connection (`expected_incarnation`) included, so a
+    /// reconnect counts only once a frame has shown it.
+    Connected(Rc<Request>),
+    /// A verified installation the press would wake first ([`crate::launcher::draft::LaunchDraft::can_wake`]).
+    Wake(Rc<ShownWake>),
+}
+
+/// What a wake and the launch after it are built from, short of the connection that does not exist yet.
+///
+/// An edit retires the question before the snapshot is ever compared, so the fields that earn their place are the
+/// ones that change without one: the installation (a host row retargeted at a replacement), the folder (its default
+/// settling, or a managed checkout's next allocated name, which is what a sleeping host shows instead of a previewed
+/// path) and Restart with's live launch. The compiled agent selection or command is kept as well, so that the
+/// snapshot holds the same launch a connected request would carry. The source warning is not here: [`YoloAsk`] binds
+/// it from the same frame as this snapshot, and the comparison rebuilds the snapshot from that bound value, so it would
+/// only ever be compared with itself. Nor is the checkout wake offer: this variant already requires a wakeable,
+/// verified host, so the offer changes only through an edit, and a host that stops being either changes the variant.
+#[derive(PartialEq)]
+pub(super) struct ShownWake {
+    install: Install,
+    folder: String,
+    live_launch: Option<SessionLaunch>,
+    launch: (Option<LaunchSelection>, Option<CommandLaunch>),
 }
 
 impl YoloAsk {
@@ -103,7 +137,7 @@ impl YoloAsk {
                     && choice.harness.offers_permission(LaunchPermission::Guarded)
             }),
             source: None,
-            request: None,
+            shown: None,
         }
     }
 }
@@ -139,18 +173,18 @@ pub(in crate::launcher) struct YoloState {
 }
 
 impl YoloState {
-    /// Bind the launch request and the option to allocate on wake to the frame with the answer and source warning.
-    pub(super) fn show_request(
+    /// Bind the launch and the option to allocate on wake to the frame with the answer and source warning.
+    pub(super) fn show_launch(
         &self,
         source: SourceConsent,
-        request: Option<Request>,
+        shown: Option<ShownYoloLaunch>,
         shown_checkout_wake: bool,
         cx: &mut App,
     ) {
         if let Some(inline) = &self.inline {
             let mut ask = self.ask.clone();
             ask.source = Some(source);
-            ask.request = request.map(Rc::new);
+            ask.shown = shown;
             ask.shown_checkout_wake = shown_checkout_wake;
             inline.refresh_value(ask, cx);
         }
@@ -220,7 +254,7 @@ impl Launcher {
                 guarded: reason.offers_guarded(selection.as_ref())
                     && self.draft.guarded_still_changes(),
                 source: None,
-                request: None,
+                shown: None,
             },
             inline: None,
         });
@@ -287,6 +321,42 @@ impl Launcher {
             .filter(|inline| inline.is_open(cx))
     }
 
+    /// The launch a press would start now, as the YOLO question binds it ([`ShownYoloLaunch`]): the connected request,
+    /// or, for a verified installation the press would wake, its wake snapshot. `None` while the launcher refuses, or
+    /// for a host neither connected nor wakeable, or one that reports no installation identity (an answer there covers
+    /// only the refusing connection, which a wake ends, R-M95NG).
+    pub(super) fn shown_yolo_launch(
+        &self,
+        source: SourceConsent,
+        cx: &App,
+    ) -> Option<ShownYoloLaunch> {
+        if let Some(request) = self.request(false, source, cx) {
+            return Some(ShownYoloLaunch::Connected(Rc::new(request)));
+        }
+        if self.refusal(cx).is_some() {
+            return None;
+        }
+        let host = self
+            .chosen_host(cx)
+            .filter(|host| self.draft.can_wake(host) && has_checkout_identity(host))?;
+        // A managed checkout on a sleeping host shows the name it will allocate on wake, not a previewed path.
+        let folder = if self.draft.checkout.is_some() {
+            self.draft.checkout_title()
+        } else {
+            self.draft.folder.value().to_owned()
+        };
+        let launch = match self.draft.tab {
+            Tab::Agent => (self.draft.agent_selection(), None),
+            Tab::Command => (None, self.draft.command_launch()),
+        };
+        Some(ShownYoloLaunch::Wake(Rc::new(ShownWake {
+            install: Install::of(host),
+            folder,
+            live_launch: self.live_launch(cx),
+            launch,
+        })))
+    }
+
     /// Whether a permanent answer's host write is out, during which the launcher refuses to be dismissed, cancelled or
     /// launched. True from the write's start until its reply, even when an edit retired the question that started it
     /// meanwhile: the reply still has to say whether the host's setting changed, and it needs the launcher for that.
@@ -313,7 +383,7 @@ fn yolo_installation_refusal() -> HostSentence {
 }
 
 /// The immediate answer refers to the first dispatch. The permanent answer saves a setting and checks its own shown
-/// request again before continuing, so it has its own snapshot of the destination.
+/// launch ([`ShownYoloLaunch`]) again before continuing, so it has its own snapshot of the destination.
 enum AnswerKind {
     Once,
     Permanent,
@@ -322,7 +392,7 @@ enum AnswerKind {
 /// Send a launch again with consent, for the user's answer at the given mark.
 type LaunchAgain = Rc<dyn Fn(&YoloAsk, AnswerKind, Mark, &mut Window, &mut gpui::App)>;
 
-/// Whether this permanent answer's question and shown request still match the launcher.
+/// Whether this permanent answer's question and shown launch ([`ShownYoloLaunch`]) still match the launcher.
 type CurrentQuestion = Rc<dyn Fn(&YoloAsk, &Attempt, &gpui::App) -> bool>;
 
 /// A plain Replace's retry with consent, the caller's own.
@@ -488,8 +558,8 @@ fn launcher_owner(launcher: WeakEntity<Launcher>) -> Owner {
                         .target
                         .as_ref()
                         .is_some_and(|target| launcher.matches_yolo_target(target, cx))
-                    && ask.request.is_some()
-                    && launcher.request(false, source, cx).as_ref() == ask.request.as_deref()
+                    && ask.shown.is_some()
+                    && launcher.shown_yolo_launch(source, cx) == ask.shown
             })
         }),
         redraw: Rc::new(move |cx| {

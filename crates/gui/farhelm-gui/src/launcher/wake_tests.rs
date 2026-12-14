@@ -14,7 +14,7 @@ use serde_json::json;
 use super::draft::Mode;
 use super::environment_launch_tests::answer_except;
 use super::launch_tests::{command_draft, creates};
-use super::view_tests::{fixture_hosts, launcher_with_hosts, shown_refusal};
+use super::view_tests::{fixture_hosts, launcher_with_hosts, name_of, shown_refusal};
 use super::yolo_tests::{refuse_for_yolo, yolo_command_draft};
 use crate::session_list::environment_tests::{changing, connected, suspended_at};
 use crate::test_support::{advance, click, label, meta, settle};
@@ -165,6 +165,143 @@ fn answer_yolo_during_suspension(cx: &mut TestAppContext, mode: Mode) {
     let fresh = press_yolo_create(&mut helm, cx, &host);
     refuse_for_yolo(&mut helm, cx, fresh.id);
     assert!(label(cx, "prompt-confirm").is_some());
+}
+
+/// The host settings' own "start YOLO sessions without asking" command, which the permanent answer sends.
+const STOP_ASKING: &str = "/api/hosts/12/yolo-without-asking";
+
+/// Drive the permanent answer, "Start, and don't ask again on this host", with a suspended target. It used to close
+/// with "The launch changed" and do nothing, because it could start only a compiled request and a sleeping host has no
+/// connection to compile one against, while the one-time answer beside it woke the host and launched (R-M95NG). The
+/// setting lives on the helm, so the answer saves it first and only then wakes and launches (R-W3WBW).
+fn answer_stop_asking_during_suspension(cx: &mut TestAppContext, mode: Mode) {
+    let (mut helm, cx, mut host, first) = yolo_dispatched(cx, mode, true);
+    refuse_for_yolo(&mut helm, cx, first.id);
+    push(&mut helm, cx, &mut host, suspended_at(100));
+    assert_published_host(cx, &host);
+    assert!(matches!(host.state, HostStateView::Suspended { .. }));
+    let permanent = "prompt-alternative-0";
+    assert_eq!(
+        label(cx, permanent).as_deref(),
+        Some("Start, and don't ask again on this host"),
+        "the premise: the permanent answer is up beside the suspended host"
+    );
+    click(cx, permanent);
+    let sent = answer_except(&mut helm, cx, |command| {
+        command.path == RESUME || command.path == "/api/sessions" || command.path == STOP_ASKING
+    });
+    let [write] = &sent[..] else {
+        panic!("only the host setting's write expected before any wake, got {sent:?}")
+    };
+    assert_eq!(write.path, STOP_ASKING);
+    assert_eq!(
+        label(cx, "launcher-refusal"),
+        None,
+        "the answer did not close as a changed launch"
+    );
+    helm.reply(write.id, 200, Some(json!({})));
+    settle(cx);
+    let sent = wake_commands(&mut helm, cx);
+    let [resume] = &sent[..] else {
+        panic!("one Resume expected once the setting saved, got {sent:?}")
+    };
+    assert_eq!(resume.path, RESUME);
+    helm.reply(resume.id, 200, None);
+    settle(cx);
+    assert!(wake_commands(&mut helm, cx).is_empty());
+    let connection = connected_as(&host);
+    push(&mut helm, cx, &mut host, connection);
+    assert_published_host(cx, &host);
+    let sent = wake_commands(&mut helm, cx);
+    let [create] = &sent[..] else {
+        panic!("one resumed create expected, got {sent:?}")
+    };
+    assert_eq!(create.path, "/api/sessions");
+    let body = create.body.as_ref().unwrap();
+    assert_eq!(body["host"], host.id);
+    assert_eq!(body["expected_incarnation"], host.incarnation);
+    assert_eq!(body["cwd"], "/work");
+    assert_eq!(body["command"], first.body.as_ref().unwrap()["command"]);
+    assert_eq!(body["confirm_yolo"], true);
+}
+
+/// R-M95NG: on a verified installation Stop asking carries through a wake as the one-time answer does. Specified for
+/// New: the write goes first and alone, then one Resume, then one create with consent on the resumed connection.
+#[gpui::test]
+fn new_stop_asking_carries_through_wake(cx: &mut TestAppContext) {
+    answer_stop_asking_during_suspension(cx, Mode::New);
+}
+
+/// Clone uses the same destination pipeline, so the permanent answer carries through its wake the same way.
+#[gpui::test]
+fn clone_stop_asking_carries_through_wake(cx: &mut TestAppContext) {
+    answer_stop_asking_during_suspension(cx, Mode::Clone);
+}
+
+/// Press the permanent answer beside a suspended verified host, change the host with `change` (which returns the
+/// state to publish) while the setting's write is out, then let the write succeed. The wake the press was shown is no longer the one the launcher would
+/// make, so the answer must not wake anything: the setting is saved (the write already happened) and the launcher
+/// says so and asks for a review, which R-Y0FQK requires whenever a saved setting is not followed by a launch.
+///
+/// This is the guard the permanent answer gained along with its ability to wake. Before it could wake, nothing it did
+/// could reach a host the user had not seen; now only the reply's re-check of the shown launch stands between a
+/// retargeted host row (or a host that reconnected on its own) and a Resume nobody asked for.
+fn stop_asking_then_host_changes(
+    cx: &mut TestAppContext,
+    change: fn(&mut HostView) -> HostStateView,
+) {
+    let (mut helm, cx, mut host, first) = yolo_dispatched(cx, Mode::New, true);
+    refuse_for_yolo(&mut helm, cx, first.id);
+    push(&mut helm, cx, &mut host, suspended_at(100));
+    assert_published_host(cx, &host);
+    assert_eq!(
+        label(cx, "prompt-alternative-0").as_deref(),
+        Some("Start, and don't ask again on this host"),
+        "the premise: the permanent answer is up beside the suspended host"
+    );
+    click(cx, "prompt-alternative-0");
+    let sent = answer_except(&mut helm, cx, |command| {
+        command.path == RESUME || command.path == "/api/sessions" || command.path == STOP_ASKING
+    });
+    let [write] = &sent[..] else {
+        panic!("only the host setting's write expected before any wake, got {sent:?}")
+    };
+    assert_eq!(write.path, STOP_ASKING);
+    let state = change(&mut host);
+    push(&mut helm, cx, &mut host, state);
+    assert_published_host(cx, &host);
+    helm.reply(write.id, 200, Some(json!({})));
+    settle(cx);
+    advance(cx, Duration::from_secs(1));
+    assert!(
+        wake_commands(&mut helm, cx).is_empty(),
+        "a host that changed after the press is neither woken nor launched on"
+    );
+    assert!(
+        name_of(cx, "launcher-yolo-setting-saved").is_some_and(|words| words.contains(
+            "now starts YOLO sessions without asking. The launch changed while the setting was saved."
+        )),
+        "the saved setting is reported although nothing launched"
+    );
+}
+
+/// A host row retargeted at a replacement installation while the write is out: the wake would reach an installation
+/// the question never named (R-M95NG covers only the same installation). The answer's own target check catches this
+/// before the shown launch is compared, so this pins the outcome rather than the snapshot; the reconnect case below is
+/// the one only the snapshot catches.
+#[gpui::test]
+fn stop_asking_does_not_wake_a_replacement_installation(cx: &mut TestAppContext) {
+    stop_asking_then_host_changes(cx, |host| {
+        host.identity = Some("replacement-installation".into());
+        host.state.clone()
+    });
+}
+
+/// The host reconnects by itself while the write is out: the answer was shown against the sleeping host, and the new
+/// connection has not been shown with it, so the answer covers neither a wake nor the new connection.
+#[gpui::test]
+fn stop_asking_does_not_follow_an_unseen_reconnect(cx: &mut TestAppContext) {
+    stop_asking_then_host_changes(cx, |host| connected_as(host));
 }
 
 /// New keeps one confirmed dispatch through wake and releases it after the reply.
