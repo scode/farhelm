@@ -982,7 +982,8 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_cancel_with_no_t
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_permission_request_after_a_cancel_is_answered_cancelled_at_once,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_turn_that_finishes_withdraws_its_leftover_permission_requests,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_second_cancel_answers_a_request_still_pending,
-test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::cancelling_after_a_mid_turn_prompt_ends_the_carried_commands
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::cancelling_after_a_mid_turn_prompt_ends_the_carried_commands,
+test:crates/farhelm/tests/e2e/direct_agents.rs::cancelling_a_turn_ends_the_commands_a_mid_turn_prompt_carried
 
 ### R-D4659: Prompts from other agents
 

@@ -1079,6 +1079,142 @@ async fn a_prompt_during_a_turn_goes_at_once_and_the_turns_commands_carry_over()
     wait_for_status(&h, &session.id, SessionStatus::Idle).await;
 }
 
+/// Spec (R-HCKBW, R-S4ME6, harness-antigravity R-7SXR6): cancelling a
+/// turn that a mid-turn prompt started ends the commands it carried from
+/// the turn it superseded as well as its own: one cancel reaches the agent,
+/// the turn ends as cancelled, and each command is reported ended (failed,
+/// as Antigravity was seen reporting a turn's own command a cancel stopped)
+/// before the turn's end, never completed. The session then lists as Idle.
+///
+/// Why: the driver's own test of this feeds it the agent's side by hand,
+/// and until the fake reported a cancelled turn's commands failed it
+/// reported them completed, so no test over the real wire could see a
+/// stopped background command shown as a success. This one runs the
+/// runtime, the stream and the cancel path a viewer uses against an agent
+/// that ends carried commands the way Antigravity is assumed to (only its
+/// own-command case was probed).
+#[farhelm_testtrace::test]
+async fn cancelling_a_turn_ends_the_commands_a_mid_turn_prompt_carried() {
+    let h = direct_harness().await;
+    let fake = FakeAcp::new();
+    // Never created: each turn stays open on it until a prompt supersedes
+    // it or a cancel ends it.
+    let gate = fake.work.path().join("never-opened");
+    let session = create(
+        &h,
+        &fake,
+        fake.launch(&["--prompt-mid-turn"]),
+        &format!(
+            "run serve-forever\ntext first-held\nawait {}",
+            gate.display()
+        ),
+    )
+    .await;
+    let mut viewer = DirectViewer::connect(&h.sup).await;
+    viewer.attach_once_served(&session.id, 2).await;
+    viewer
+        .until("the first turn's marker", |viewer| {
+            said(viewer.on(2)).contains("first-held")
+        })
+        .await;
+    let carried =
+        tool_started(viewer.on(2), "serve-forever").expect("the first turn's command started");
+
+    let before = viewer.on(2).len();
+    viewer
+        .input(
+            2,
+            &DirectAgentInput::SendPrompt {
+                text: format!("run build-step\ntext second-held\nawait {}", gate.display()),
+                attachments: Vec::new(),
+            },
+        )
+        .await;
+    viewer
+        .until("the second turn's marker", |viewer| {
+            said(&viewer.on(2)[before..]).contains("second-held")
+        })
+        .await;
+    // The premise the cancel acts on: the first turn was superseded rather
+    // than cancelled, both commands are still running in the second turn,
+    // and no cancel has reached the agent yet.
+    assert!(!gate.exists(), "the second turn is held open");
+    let own = tool_started(&viewer.on(2)[before..], "build-step")
+        .expect("the second turn's command started");
+    assert_ne!(own, carried);
+    let live = &viewer.on(2)[before..];
+    assert!(
+        live.iter().any(|event| matches!(
+            event,
+            DirectAgentOutput::TurnFinished {
+                turn: 1,
+                stop_reason: StopReason::EndTurn,
+                ..
+            }
+        )),
+        "the first turn was superseded: {live:?}"
+    );
+    assert!(
+        !viewer
+            .on(2)
+            .iter()
+            .any(|event| matches!(event, DirectAgentOutput::ToolCallFinished { .. })),
+        "both commands still run: {:?}",
+        viewer.on(2)
+    );
+    assert_eq!(fake.calls("session/cancel"), 0, "{}", fake.received());
+
+    let before = viewer.on(2).len();
+    viewer.input(2, &DirectAgentInput::CancelTurn).await;
+    viewer
+        .until("the second turn's end", |viewer| {
+            viewer.on(2)[before..]
+                .iter()
+                .any(|event| matches!(event, DirectAgentOutput::TurnFinished { turn: 2, .. }))
+        })
+        .await;
+    let live = &viewer.on(2)[before..];
+    let end = live
+        .iter()
+        .position(|event| matches!(event, DirectAgentOutput::TurnFinished { turn: 2, .. }))
+        .expect("waited for above");
+    assert!(
+        matches!(
+            live[end],
+            DirectAgentOutput::TurnFinished {
+                stop_reason: StopReason::Cancelled,
+                ..
+            }
+        ),
+        "{live:?}"
+    );
+    let finished: Vec<(usize, &str, ToolOutcome)> = live
+        .iter()
+        .enumerate()
+        .filter_map(|(index, event)| match event {
+            DirectAgentOutput::ToolCallFinished { id, outcome, .. } => {
+                Some((index, id.as_str(), *outcome))
+            }
+            _ => None,
+        })
+        .collect();
+    for command in [&carried, &own] {
+        assert!(
+            matches!(
+                finished
+                    .iter()
+                    .filter(|(_, id, _)| id == command)
+                    .collect::<Vec<_>>()
+                    .as_slice(),
+                [(index, _, ToolOutcome::Failed)] if *index < end
+            ),
+            "{command} ends failed, once, before the cancelled turn's end: {live:?}"
+        );
+    }
+    assert_eq!(fake.calls("session/cancel"), 1, "{}", fake.received());
+    wait_for_status(&h, &session.id, SessionStatus::Idle).await;
+}
+
 // ---- Permission requests ---------------------------------------------------------
 
 /// Spec (R-N0Z5E, plan PR 3 "Layer 2"): an agent's permission request is

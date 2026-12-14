@@ -229,6 +229,72 @@ fn with_the_flag_a_prompt_mid_turn_ends_the_open_turn_and_carries_its_commands()
     assert!(!next.iter().any(|m| m["id"] == json!(2)));
 }
 
+/// Why: Antigravity reports a command a cancel stopped as failed (its
+/// harness part, R-7SXR6), including one a mid-turn prompt carried into the
+/// cancelled turn. Before this was fixed the fake reported such commands
+/// completed, so an end-to-end cancel test saw a stopped command shown as a
+/// success and could not check what the client does with a real agent's
+/// report.
+///
+/// Specified: with `--prompt-mid-turn`, a turn held on a closed `await`
+/// gate with a running command is superseded by a prompt that starts its
+/// own command and waits on the same gate; a `session/cancel` then ends the
+/// new turn with stop reason `cancelled`, after a `failed` update for both
+/// the carried command and the new turn's own, and no `completed` update
+/// for either.
+#[test]
+fn a_cancel_reports_the_turns_running_and_carried_commands_failed() {
+    let dir = tempfile::tempdir().expect("a gate directory");
+    let gate = dir.path().join("never-opened");
+    let mut agent = FakeAcp::start(&["--prompt-mid-turn"]);
+    agent.open();
+    agent.prompt(2, &format!("run npm run dev\nawait {}", gate.display()));
+    let started = agent.message();
+    assert_eq!(started["params"]["update"]["sessionUpdate"], "tool_call");
+    let carried = started["params"]["update"]["toolCallId"].clone();
+    agent.prompt(3, &format!("run make\nawait {}", gate.display()));
+    // The superseded prompt's answer, then the new turn's own command.
+    let mut seen = agent.until_answer(2);
+    let own = loop {
+        let message = agent.message();
+        let update = &message["params"]["update"];
+        let call = (update["sessionUpdate"] == "tool_call").then(|| update["toolCallId"].clone());
+        seen.push(message);
+        if let Some(call) = call {
+            break call;
+        }
+    };
+    assert_ne!(own, carried);
+    assert!(!gate.exists(), "the new turn is still held");
+
+    agent.send(json!({ "jsonrpc": "2.0", "method": "session/cancel",
+                       "params": { "sessionId": "fake-session-1" } }));
+    let ended = agent.until_answer(3);
+    let status_of = |call: &Value| -> Vec<Value> {
+        ended
+            .iter()
+            .filter(|m| {
+                m["params"]["update"]["sessionUpdate"] == "tool_call_update"
+                    && m["params"]["update"]["toolCallId"] == *call
+            })
+            .map(|m| m["params"]["update"]["status"].clone())
+            .collect()
+    };
+    assert_eq!(status_of(&carried), [json!("failed")], "{ended:?}");
+    assert_eq!(status_of(&own), [json!("failed")], "{ended:?}");
+    assert_eq!(
+        ended.last().expect("answer")["result"]["stopReason"],
+        "cancelled"
+    );
+    assert!(
+        !seen
+            .iter()
+            .chain(&ended)
+            .any(|m| m["params"]["update"]["status"] == "completed"),
+        "nothing completed: {seen:?} {ended:?}"
+    );
+}
+
 /// Why: without the flag the fake keeps its older shape, which the other
 /// direct agent tests were written against: a prompt during a turn runs
 /// inside it and the open turn finishes afterwards on its own.
