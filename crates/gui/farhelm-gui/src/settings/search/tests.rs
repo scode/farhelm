@@ -2,9 +2,12 @@
 //! distinguish a focus move caused by a result pick from one that steals focus when the read eventually answers.
 
 use farhelm_helm_client::Method;
+use farhelm_helm_client::fake::FakeHelm;
 use farhelm_input_mapping::Platform;
 use farhelm_proto::LaunchHarness;
-use farhelm_proto::ui_channel::Preferences;
+use farhelm_proto::ui_channel::{
+    Collection, CollectionChanges, CollectionState, KeyedEntry, Preferences,
+};
 use gpui::{TestAppContext, VisualTestContext, px, size};
 use serde_json::json;
 
@@ -12,12 +15,12 @@ use super::{Entry, Target, catalog, fold, highlights};
 use crate::actions::THIS_PLATFORM;
 use crate::layers;
 use crate::settings::tests::{
-    click_section, drawn, one_save, open_rail, open_settings, push, section_button, sent,
-    show_checkouts, switch_on, wheel,
+    click_section, drawn, one_save, open_rail, open_rail_with, open_settings, push, section_button,
+    sent, show_checkouts, switch_on, wheel,
 };
 use crate::settings::{Choice, Section, SettingsDialog, decide_tunnels_for_opened};
 use crate::test_support::{
-    any_open, click, focused_id, frame, keys, label, press, select_all_text, settle,
+    any_open, click, focused_id, frame, keys, label, meta, press, select_all_text, settle,
 };
 
 /// Focus search through the Settings-only binding. A simulated edit could otherwise reach a different control.
@@ -621,4 +624,193 @@ fn every_catalog_entry_corresponds_to_something_drawn(cx: &mut TestAppContext) {
             "{section:?} results must follow the drawing order"
         );
     }
+}
+
+/// One registered custom agent, as the helm would describe it in a catalog push.
+fn custom_agent(id: &str, display_name: &str) -> KeyedEntry {
+    KeyedEntry {
+        key: id.into(),
+        value: json!({
+            "id": id,
+            "display_name": display_name,
+            "command": format!("~/bin/{id}"),
+            "supports_resumption": false,
+            "supports_reporting": false,
+        }),
+    }
+}
+
+/// How far the search results are scrolled; zero is the top of the list.
+fn results_scroll(cx: &mut VisualTestContext) -> gpui::Pixels {
+    cx.update(|_, cx| {
+        let dialog = layers::last_opened::<SettingsDialog>(cx).expect("Settings is open");
+        dialog.read(cx).search.scroll.offset().y
+    })
+}
+
+/// The section a drawn result belongs to, read from the search's own results rather than parsed from the element id,
+/// whose section key and entry id both contain hyphens.
+fn result_section(cx: &mut VisualTestContext, result: &str) -> Section {
+    cx.update(|_, cx| {
+        let dialog = layers::last_opened::<SettingsDialog>(cx).expect("Settings is open");
+        let search = &dialog.read(cx).search;
+        search
+            .matches
+            .iter()
+            .map(|&index| &search.catalog[index])
+            .find(|entry| format!("settings-result-{}-{}", entry.section.key(), entry.id) == result)
+            .map(|entry| entry.section.clone())
+            .expect("the result is drawn")
+    })
+}
+
+/// Search with "command" over one registered agent, Alpha, whose Command row is among the results.
+fn search_command_with_alpha(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext) {
+    let (helm, cx, _) = open_rail_with(
+        cx,
+        &Preferences::default(),
+        vec![CollectionState {
+            collection: Collection::CustomAgents,
+            meta: meta(&["alpha"]),
+            entries: vec![custom_agent("alpha", "Alpha")],
+        }],
+    );
+    cx.simulate_resize(size(px(1000.), px(560.)));
+    open_settings(cx);
+    focus_search(cx);
+    type_query(cx, "command");
+    (helm, cx)
+}
+
+/// Select the last result with the keyboard and return its id; it sits below Alpha's row.
+fn select_last(cx: &mut VisualTestContext) -> (usize, String) {
+    let ids = result_ids(cx);
+    let alpha = ids
+        .iter()
+        .position(|id| id == ALPHA_ROW)
+        .expect("the premise: alpha's row matches");
+    let last = ids.len() - 1;
+    assert!(alpha < last, "the premise: results follow alpha's row");
+    for _ in 0..last {
+        keys(cx, "down");
+    }
+    assert_eq!(
+        selected(cx).as_deref(),
+        Some(ids[last].as_str()),
+        "the premise"
+    );
+    (last, ids[last].clone())
+}
+
+/// The helm pushes Beta, which sorts after Alpha and also matches "command".
+fn push_beta(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
+    helm.push(CollectionChanges {
+        collection: Collection::CustomAgents,
+        meta: meta(&["alpha", "beta"]),
+        upsert: vec![custom_agent("beta", "Beta")],
+        remove: vec![],
+    });
+    settle(cx);
+    assert!(
+        result_ids(cx)
+            .iter()
+            .any(|id| id == "settings-result-custom-beta-custom-agent-command"),
+        "the premise: the push added a matching row"
+    );
+}
+
+const ALPHA_ROW: &str = "settings-result-custom-alpha-custom-agent-command";
+
+/// The helm pushes the custom agent catalog whenever any registration changes, from another window, the CLI or an
+/// agent, and every such push used to send an open search's selection back to the first result and scroll the list to
+/// the top. Specified: in a short window, with the last result selected (which scrolled the list), a push that adds a
+/// matching agent above it and shifts every row below keeps that result selected and in view without the list going
+/// back to the top; a selection on Alpha's own row falls back to the first result once a push removes Alpha.
+#[gpui::test]
+fn a_catalog_push_keeps_the_selected_search_result(cx: &mut TestAppContext) {
+    let (mut helm, cx) = search_command_with_alpha(cx);
+    let first = result_ids(cx)[0].clone();
+    let (last, picked) = select_last(cx);
+    assert!(
+        results_scroll(cx) < px(0.),
+        "the premise: selecting the last result scrolled the list"
+    );
+
+    push_beta(&mut helm, cx);
+    let shifted = result_ids(cx);
+    let now_at = shifted
+        .iter()
+        .position(|id| *id == picked)
+        .expect("the picked setting still matches");
+    assert_ne!(now_at, last, "the premise: the picked row moved");
+    assert_eq!(selected(cx).as_deref(), Some(picked.as_str()));
+    let row = frame(cx)
+        .into_iter()
+        .find(|node| node.element_id.as_deref() == Some(picked.as_str()))
+        .expect("the picked row is laid out");
+    assert_eq!(
+        row.bounds, row.visible_bounds,
+        "the picked row stays in view"
+    );
+    assert!(
+        results_scroll(cx) < px(0.),
+        "the list did not go back to the top"
+    );
+    assert!(search_focused(cx));
+
+    // Back up to Alpha's own row; removing Alpha takes the selected entry away.
+    let alpha_at = shifted
+        .iter()
+        .position(|id| id == ALPHA_ROW)
+        .expect("alpha still matches");
+    for _ in alpha_at..now_at {
+        keys(cx, "up");
+    }
+    assert_eq!(selected(cx).as_deref(), Some(ALPHA_ROW), "the premise");
+    helm.push(CollectionChanges {
+        collection: Collection::CustomAgents,
+        meta: meta(&["beta"]),
+        upsert: vec![],
+        remove: vec!["alpha".into()],
+    });
+    settle(cx);
+    assert!(!result_ids(cx).iter().any(|id| id == ALPHA_ROW));
+    assert_eq!(selected(cx).as_deref(), Some(first.as_str()));
+}
+
+/// Keeping the highlight is only half the fix: Enter opens the result at the selected position, so a selection
+/// restored to the wrong index would open another page than the one highlighted when the user pressed it. Specified:
+/// after a push moves the selected last result (a setting outside the custom agents, in another section than the first
+/// result's), Enter opens the selected result's section.
+#[gpui::test]
+fn enter_after_a_catalog_push_opens_the_kept_result(cx: &mut TestAppContext) {
+    let (mut helm, cx) = search_command_with_alpha(cx);
+    let first = result_ids(cx)[0].clone();
+    let (last, picked) = select_last(cx);
+    let picked_section = result_section(cx, &picked);
+    assert!(
+        !matches!(picked_section, Section::CustomAgent(_))
+            && picked_section != result_section(cx, &first),
+        "the premise: the last result is a setting outside the custom agents, in another section than the first \
+         result's: {picked}, first {first}"
+    );
+    push_beta(&mut helm, cx);
+    assert_ne!(
+        result_ids(cx).iter().position(|id| *id == picked),
+        Some(last),
+        "the premise: the push moved the picked row"
+    );
+    keys(cx, "enter");
+    assert!(
+        !drawn(cx, "settings-search-heading"),
+        "Enter opened a result"
+    );
+    let shown = cx.update(|_, cx| {
+        let dialog = layers::last_opened::<SettingsDialog>(cx).expect("Settings is open");
+        dialog.read(cx).shown.clone()
+    });
+    assert_eq!(
+        shown, picked_section,
+        "Enter opened the picked result's section"
+    );
 }

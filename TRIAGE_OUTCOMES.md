@@ -1258,30 +1258,6 @@
   its index entry.
 - Execution: planned in `plans/queue/direct-agent-runtime-stability.md`.
 
-## trailing-settings-search-selection-reset-on-registration-push.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed from source at 04a8d5a6. SettingsDialog::render (crates/gui/farhelm-gui/src/settings.rs:1843)
-  calls self.search.refresh_custom_catalog(cx) every frame. Search::refresh_custom_catalog
-  (crates/gui/farhelm-gui/src/settings/search.rs:653-657) calls self.match_current_query(cx) whenever
-  self.update_custom_entries(cx) (:660-694) reports any change in custom agent entries (comparing full Entry structs
-  including display name, ID, and command) or when current_store is temporarily None. match_current_query (:709-727)
-  unconditionally resets self.selected = 0 and self.scroll.scroll_to_item(0). Consequently, an external custom agent
-  change resets the highlighted search result and scroll position even when the query matches no custom agents at all,
-  and Enter (open_search_result, settings.rs:1206-1212) opens result 0. Not covered by FILTER.md "Rare, self-correcting
-  glitches" because the lost selection does not self-correct on refresh. Relevant rules: R-2KR14
-  (CONTRACT/settings-and-preferences.md), R-5NHH8 (CONTRACT/helm-connection.md).
-- Decision: Accepted Q3 per-item recommendation (`fix code`: Preserving the selected result by identity when the catalog
-  refreshes is roughly ten lines of code and matches the existing intent of keeping open searches stable across
-  redraws.) on the 2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
-- Completion criteria: In Search::refresh_custom_catalog (crates/gui/farhelm-gui/src/settings/search.rs), preserve the
-  selected entry's identity (section and id) across catalog updates when that entry still appears in the recomputed
-  matches, avoiding an unnecessary scroll reset, and fall back to index 0 only if the selected entry disappeared. Add a
-  regression test verifying an unrelated custom-agent update preserves the highlighted search result. If execution
-  reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and
-  continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/settings-dialogs-and-focus.md`.
-
 ## trailing-close-question-discard-silent-noop.md
 
 - Outcome: `fix code`.
