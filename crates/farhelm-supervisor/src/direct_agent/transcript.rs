@@ -11,7 +11,9 @@
 //!   escaping still keep past the bound keeps the paths and parts that fit,
 //!   saying how many it left out. Identifiers and labels are fitted to the
 //!   stream format's own bounds (`farhelm_proto::direct_agent`), so an
-//!   event the runtime keeps always validates and always encodes.
+//!   event the runtime keeps always validates and always encodes. A live
+//!   queue update is the exception: it is never kept, and the queue's own
+//!   budget bounds it (R-ACCKR), at worst a little past this bound.
 //! - **The transcript** keeps at most [`TRANSCRIPT_BYTES`] of encoded
 //!   events and [`TRANSCRIPT_EVENTS`] events, dropping the oldest first and
 //!   remembering that it did (`omitted`), the way a terminal's scrollback is
@@ -340,7 +342,11 @@ pub(crate) fn fit_event(event: DirectAgentOutput) -> Vec<DirectAgentOutput> {
             vec![DirectAgentOutput::PlanUpdated { entries }]
         }
         // Everything else is bounded by its parts' own bounds, which the
-        // drivers apply when they build it.
+        // drivers apply when they build it. A queue update is the one that
+        // can pass `MAX_EVENT_BYTES`, by its envelope and ids: its prompts
+        // fill the queue's own budget (R-ACCKR), which equals that bound.
+        // It is live-only and never kept, and stays far inside the
+        // stream's message bound.
         other => vec![other],
     }
 }
@@ -440,7 +446,8 @@ pub(crate) fn cut_to_fit(event: &DirectAgentOutput) -> bool {
         | DirectAgentOutput::OutputGap { .. }
         | DirectAgentOutput::Exited { .. }
         | DirectAgentOutput::Snapshot(_)
-        | DirectAgentOutput::PhaseChanged { .. } => false,
+        | DirectAgentOutput::PhaseChanged { .. }
+        | DirectAgentOutput::QueueUpdated { .. } => false,
     }
 }
 
@@ -721,11 +728,14 @@ impl Transcript {
         transcript
     }
 
-    /// Keep one event (already fitted with [`fit_event`]). A snapshot or a
-    /// phase change is never kept: neither is an event of the conversation,
-    /// and a snapshot's transcript may hold neither (R-6A50T). The runtime
-    /// never pushes either; this also drops one a restored checkpoint holds,
-    /// which would otherwise make every later snapshot one a viewer refuses.
+    /// Keep one event (already fitted with [`fit_event`]). A snapshot, a
+    /// phase change or a queue update is never kept: none is an event of the
+    /// conversation, and a snapshot's transcript may hold none of them
+    /// (R-6A50T). The runtime pushes a queue update here with the rest of a
+    /// driver step's events and relies on this to leave it out, so it never
+    /// enters a checkpoint; a snapshot's `queued_prompts` carries the queue
+    /// instead. This also drops one a restored checkpoint holds, which would
+    /// otherwise make every later snapshot one a viewer refuses.
     ///
     /// Nor are the session's meta and plan updates kept. Every snapshot
     /// carries the current meta and plan beside the transcript, and a viewer
@@ -740,6 +750,7 @@ impl Transcript {
             event,
             DirectAgentOutput::Snapshot(_)
                 | DirectAgentOutput::PhaseChanged { .. }
+                | DirectAgentOutput::QueueUpdated { .. }
                 | DirectAgentOutput::SessionMetaUpdated(_)
                 | DirectAgentOutput::PlanUpdated { .. }
         ) {
@@ -1054,7 +1065,7 @@ mod tests {
     use super::*;
     use farhelm_proto::direct_agent::{
         CommandInfo, ConfigCategory, ConfigChoice, ConfigOption, DirectAgentPhase, ModeInfo,
-        NoticeKind, PlanStatus, SessionMeta,
+        NoticeKind, PlanStatus, QueuedPrompt, SessionMeta,
     };
 
     /// Session metadata far past the event bound: 64 configuration options
@@ -1173,7 +1184,7 @@ mod tests {
         let mut transcript = Transcript::default();
         let notice = DirectAgentOutput::Notice {
             kind: NoticeKind::Warning,
-            text: "Discarded 1 queued prompt at the agent.".to_string(),
+            text: "Discarded 1 waiting prompt.".to_string(),
         };
         transcript.push(notice.clone());
         for _ in 0..16 {
@@ -1196,6 +1207,45 @@ mod tests {
         };
         assert_eq!(state.transcript, [notice]);
         assert!(!state.earlier_omitted);
+    }
+
+    /// Why: a snapshot already carries the current phase and the whole
+    /// prompt queue, and a viewer takes those over anything it replays, so
+    /// a replayed phase change or queue update would only show a stale
+    /// state; the stream refuses either inside a snapshot's transcript,
+    /// so one kept here would make every later snapshot invalid (R-ZE9PQ,
+    /// R-ACCKR).
+    ///
+    /// Specified: pushing a phase change and queue updates, an emptying one
+    /// that names a retraction included, around a notice keeps only the
+    /// notice.
+    #[test]
+    fn queue_updates_and_phase_changes_never_enter_the_transcript() {
+        let mut transcript = Transcript::default();
+        transcript.push(DirectAgentOutput::PhaseChanged {
+            phase: DirectAgentPhase::Ready,
+        });
+        transcript.push(DirectAgentOutput::QueueUpdated {
+            prompts: vec![QueuedPrompt {
+                id: 1,
+                text: "next".to_string(),
+                attachments: Vec::new(),
+            }],
+            retracted: None,
+        });
+        let notice = DirectAgentOutput::Notice {
+            kind: NoticeKind::Info,
+            text: "kept".to_string(),
+        };
+        transcript.push(notice.clone());
+        transcript.push(DirectAgentOutput::QueueUpdated {
+            prompts: Vec::new(),
+            retracted: Some(1),
+        });
+        assert_eq!(
+            transcript.events().cloned().collect::<Vec<_>>(),
+            std::slice::from_ref(&notice)
+        );
     }
 
     fn snapshot_state() -> DirectAgentSnapshot {
@@ -1785,7 +1835,8 @@ mod tests {
         // always present, so this is a little more than it would let in.
         let prompt_text = "\u{1}".repeat(MAX_QUEUED_PROMPT_BYTES / MAX_QUEUED_PROMPTS / 6 - 8);
         let queued_prompts: Vec<QueuedPrompt> = (0..MAX_QUEUED_PROMPTS)
-            .map(|_| QueuedPrompt {
+            .map(|index| QueuedPrompt {
+                id: index as u64 + 1,
                 text: prompt_text.clone(),
                 attachments: Vec::new(),
             })

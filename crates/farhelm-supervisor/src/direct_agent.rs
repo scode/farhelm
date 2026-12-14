@@ -40,6 +40,8 @@ pub(crate) mod driver;
 pub(crate) mod runtime;
 pub(crate) mod transcript;
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use farhelm_proto::AgentKind;
 use farhelm_proto::direct_agent::DirectAgentOutput;
 
@@ -63,16 +65,63 @@ static ANTIGRAVITY_ACP: antigravity::AntigravityAcp = antigravity::AntigravityAc
 /// `run_tag` sets this run's tool call IDs apart from every other run's
 /// (`acp::AcpState::run_tag`, R-5B6V2): [`fresh_run_tag`] for a real run,
 /// and a fixed value in a test, so the checkpoint it writes is the same
-/// every time.
+/// every time. `ids` names the prompts it queues ([`QueuedPromptIds`]).
 pub(crate) fn new_driver(
     kind: AgentKind,
     run_tag: u64,
+    ids: QueuedPromptIds,
 ) -> Option<(Box<dyn DirectAgentDriver>, &'static str)> {
     match direct_driver(kind)? {
         DirectDriver::AntigravityAcp => Some((
-            Box::new(acp::AcpDriver::new(&ANTIGRAVITY_ACP, run_tag)),
+            Box::new(acp::AcpDriver::new(&ANTIGRAVITY_ACP, run_tag, ids)),
             PROTOCOL_ACP,
         )),
+    }
+}
+
+/// The counter every production driver in this supervisor process takes
+/// its queued prompts' ids from ([`QueuedPromptIds::process`]). It starts
+/// at 1, so no id is ever 0.
+static QUEUED_PROMPT_IDS: AtomicU64 = AtomicU64::new(1);
+
+/// Where a driver takes the ids of the prompts it queues
+/// (`farhelm_proto::direct_agent::QueuedPrompt::id`, R-6A50T).
+///
+/// A viewer retracts a waiting prompt by quoting its id, so an id must
+/// name one prompt only for as long as any viewer could quote it. Within
+/// one supervisor process that spans every core a runtime rebuilds when it
+/// re-adopts its host: a retraction a viewer sent to the core being
+/// replaced can still arrive at its replacement, and the replacement gives
+/// the prompts it restores fresh ids, so a counter shared by the whole
+/// process (never per driver) is what keeps such a stale retraction from
+/// matching a different prompt. Ids are not saved: a supervisor restart
+/// ends every viewer's stream, and each attaches again for a snapshot.
+///
+/// The counter is passed in rather than read as a global inside the
+/// driver, which does no I/O and keeps no hidden state (`driver`'s module
+/// docs). Production passes [`Self::process`]; a test passes its own
+/// counter ([`Self::starting_at_one`]), so the ids a golden view pins do
+/// not depend on which other tests ran first in the same process.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct QueuedPromptIds(&'static AtomicU64);
+
+impl QueuedPromptIds {
+    /// The supervisor process's own counter.
+    pub(crate) fn process() -> Self {
+        QueuedPromptIds(&QUEUED_PROMPT_IDS)
+    }
+
+    /// A counter of its own, whose first id is 1. Each call leaks one
+    /// `AtomicU64`, which only tests can afford.
+    #[cfg(test)]
+    pub(crate) fn starting_at_one() -> Self {
+        QueuedPromptIds(Box::leak(Box::new(AtomicU64::new(1))))
+    }
+
+    /// The next id. Only uniqueness matters, so no ordering with other
+    /// memory is needed.
+    pub(crate) fn next(self) -> u64 {
+        self.0.fetch_add(1, Ordering::Relaxed)
     }
 }
 
@@ -97,11 +146,13 @@ pub(crate) fn fresh_run_tag() -> u64 {
 
 /// The driver a checkpoint's saved state continues, for a session of
 /// `kind`. The checkpoint's protocol must be the one `kind` runs: a host
-/// whose checkpoint names another is not this session's to drive.
+/// whose checkpoint names another is not this session's to drive. The
+/// prompts the state holds get fresh ids from `ids` ([`QueuedPromptIds`]).
 pub(crate) fn restore_driver(
     kind: AgentKind,
     protocol: &str,
     saved: serde_json::Value,
+    ids: QueuedPromptIds,
 ) -> Result<(Box<dyn DirectAgentDriver>, &'static str), Unreadable> {
     let Some(driver) = direct_driver(kind) else {
         return Err(Unreadable::Bound(format!(
@@ -115,7 +166,7 @@ pub(crate) fn restore_driver(
                     "the checkpoint is for protocol {protocol:?}, not {PROTOCOL_ACP:?}"
                 )));
             }
-            let driver = acp::AcpDriver::restore(&ANTIGRAVITY_ACP, saved)
+            let driver = acp::AcpDriver::restore(&ANTIGRAVITY_ACP, saved, ids)
                 .map_err(|error| Unreadable::Body(format!("the driver state: {error}")))?;
             Ok((Box::new(driver), PROTOCOL_ACP))
         }
@@ -174,7 +225,9 @@ pub(crate) fn initial_checkpoint(
     carried: Vec<DirectAgentOutput>,
     run_tag: u64,
 ) -> Option<Vec<u8>> {
-    let (driver, protocol) = new_driver(kind, run_tag)?;
+    // The initial checkpoint saves no ids, and a fresh driver holds no
+    // queued prompt yet, so which counter it takes from changes nothing.
+    let (driver, protocol) = new_driver(kind, run_tag, QueuedPromptIds::process())?;
     let mut core = runtime::Core::fresh(plan, protocol, driver, carried);
     Some(checkpoint::encode(core.checkpoint_body()))
 }

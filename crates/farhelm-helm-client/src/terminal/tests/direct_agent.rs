@@ -339,10 +339,13 @@ async fn each_detach_code_stops_or_reattaches_a_direct_agent_stream_as_the_polic
 
 /// Why: a prompt sent while the view showed one attachment must never be delivered on the next (R-PXT0D: input is never
 /// resent). The view settles a prompt cut off by a reattach against the new attachment's snapshot and hands it back to
-/// the user if the snapshot lacks it; a stale group slipping through on the new attachment could run it twice.
+/// the user if the snapshot lacks it; a stale group slipping through on the new attachment could run it twice. A
+/// retraction is stamped the same way (R-GTBE3): one aimed at the queue the first attachment showed must not reach the
+/// supervisor on the next.
 ///
-/// Spec: after a drop and a reattach, a group stamped for the first attachment never reaches the helm, and a group
-/// stamped for the second arrives whole and in order.
+/// Spec: after a drop and a reattach, a group stamped for the first attachment (a prompt and a retraction) never
+/// reaches the helm, and a group stamped for the second (a prompt, a retraction and a cancel) arrives whole and in
+/// order.
 #[tokio::test]
 async fn a_prompt_reaches_only_the_attachment_it_was_stamped_for() {
     tokio::time::timeout(Duration::from_secs(60), async {
@@ -360,10 +363,17 @@ async fn a_prompt_reaches_only_the_attachment_it_was_stamped_for() {
         )
         .await;
         until_agent(&mut events, DirectAgentEvent::ReplayComplete).await;
-        handle.input(Attachment(1), vec![prompt("stale")]);
+        handle.input(
+            Attachment(1),
+            vec![prompt("stale"), DirectAgentInput::RetractQueued { id: 1 }],
+        );
         handle.input(
             Attachment(2),
-            vec![prompt("one"), DirectAgentInput::CancelTurn],
+            vec![
+                prompt("one"),
+                DirectAgentInput::RetractQueued { id: 2 },
+                DirectAgentInput::CancelTurn,
+            ],
         );
         // Requests are handled in order, so the closing marker shows whether the stale group was written.
         handle.input(Attachment(2), vec![prompt("marker")]);
@@ -375,7 +385,14 @@ async fn a_prompt_reaches_only_the_attachment_it_was_stamped_for() {
             }
             frames.push(input);
         }
-        assert_eq!(frames, [prompt("one"), DirectAgentInput::CancelTurn]);
+        assert_eq!(
+            frames,
+            [
+                prompt("one"),
+                DirectAgentInput::RetractQueued { id: 2 },
+                DirectAgentInput::CancelTurn
+            ]
+        );
     })
     .await
     .expect("the stream test finished in time");

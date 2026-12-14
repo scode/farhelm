@@ -113,9 +113,10 @@ macro_rules! bound {
 ///
 /// An attach's catch-up is one [`DirectAgentOutput::Snapshot`], then the ordinary `ReplayComplete` marker, then live
 /// events: nothing is replayed after the snapshot, so whatever happened before the attach is in it. Every event other
-/// than the snapshot and [`DirectAgentOutput::PhaseChanged`] can also appear inside a snapshot's transcript, so a
-/// viewer renders replayed and live events with the same code. Those two describe the session's state rather than its
-/// conversation: the snapshot's own `phase` carries what a replayed phase change would have said.
+/// than the snapshot, [`DirectAgentOutput::PhaseChanged`] and [`DirectAgentOutput::QueueUpdated`] can also appear
+/// inside a snapshot's transcript, so a viewer renders replayed and live events with the same code. Those three
+/// describe the session's state rather than its conversation: the snapshot's own `phase` and `queued_prompts` carry
+/// what a replayed phase change or queue update would have said.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum DirectAgentOutput {
@@ -206,6 +207,21 @@ pub enum DirectAgentOutput {
     /// gave. Live only: it is never part of a transcript, so [`DirectAgentOutput::validate`] refuses it inside a
     /// snapshot's, and a viewer that attaches later reads the phase from the snapshot instead.
     PhaseChanged { phase: DirectAgentPhase },
+    /// The prompts the supervisor holds for the agent changed: `prompts` is the whole queue after the change, oldest
+    /// first, and replaces the list the snapshot or an earlier update gave. The supervisor sends one whenever a prompt
+    /// joins the queue, leaves it for the agent, is taken back with [`DirectAgentInput::RetractQueued`], is discarded
+    /// by a `/clear` or is dropped because the agent can take no more work. On a dequeue it comes before the prompt's
+    /// [`DirectAgentOutput::UserPrompt`], so that echo and its `TurnStarted` stay adjacent (R-6A50T). Live only, like
+    /// a phase change: [`DirectAgentOutput::validate`] refuses it inside a snapshot's transcript, and a viewer that
+    /// attaches later reads the queue from the snapshot's `queued_prompts`.
+    QueueUpdated {
+        prompts: Vec<QueuedPrompt>,
+        /// The prompt this change took back at a viewer's request, absent for every other change. It names the
+        /// prompt by its supervisor id only; the viewer that asked already holds its text and attachments from the
+        /// list it acted on, so it can return them to its editor.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        retracted: Option<u64>,
+    },
 }
 
 /// Where the agent's protocol session stands, so a viewer can tell an agent that cannot take work yet from one that
@@ -254,8 +270,8 @@ pub struct DirectAgentSnapshot {
     /// Every permission request still waiting for an answer, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pending_permissions: Vec<PermissionRequest>,
-    /// Prompts the supervisor still holds, oldest first. Discarding a prompt produces no `UserPrompt` event,
-    /// so a discard requires a fresh snapshot even if the conversation stays open (R-6A50T). See R-A70GF for
+    /// Prompts the supervisor still holds, oldest first, each with the id it has for as long as it waits. Every later
+    /// change to this list reaches a live viewer as a [`DirectAgentOutput::QueueUpdated`] (R-6A50T). See R-A70GF for
     /// how the editor handles a send missing from both this list and the transcript.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub queued_prompts: Vec<QueuedPrompt>,
@@ -270,9 +286,16 @@ pub struct DirectAgentSnapshot {
     pub earlier_omitted: bool,
 }
 
-/// A prompt the supervisor holds for the agent, as a snapshot lists it: the text and attachments it was sent with.
+/// A prompt the supervisor holds for the agent, as a snapshot or a queue update lists it: the text and attachments it
+/// was sent with, and the id that names it while it waits.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueuedPrompt {
+    /// The supervisor's name for this prompt while it waits, which [`DirectAgentInput::RetractQueued`] quotes back.
+    /// Unique within one supervisor process, never reused there (a prompt restored after the supervisor re-adopts the
+    /// agent's host gets a fresh one, so a retraction aimed at the old id finds nothing), and never 0. Not kept across
+    /// a supervisor restart: a viewer must take the ids from its latest snapshot or update, never from memory.
+    /// Required on the wire, since a viewer that defaulted it could retract the wrong prompt.
+    pub id: u64,
     pub text: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<String>,
@@ -565,6 +588,11 @@ impl DirectAgentOutput {
                         DirectAgentOutput::PhaseChanged { .. } => {
                             return Err(bound!("a snapshot's transcript holds a phase change"));
                         }
+                        // The same for the queue: the snapshot's `queued_prompts` is the queue, and a replayed update
+                        // would put back prompts that have since left it.
+                        DirectAgentOutput::QueueUpdated { .. } => {
+                            return Err(bound!("a snapshot's transcript holds a queue update"));
+                        }
                         _ => event.validate()?,
                     }
                 }
@@ -628,6 +656,12 @@ impl DirectAgentOutput {
                 }
             }
             DirectAgentOutput::SessionMetaUpdated(meta) => meta.validate()?,
+            DirectAgentOutput::QueueUpdated { prompts, .. } => {
+                check_list("queued prompts", prompts.len())?;
+                for prompt in prompts {
+                    validate_attachments(&prompt.attachments)?;
+                }
+            }
         }
         Ok(())
     }
@@ -752,6 +786,10 @@ pub enum DirectAgentInput {
     /// A discard alone counts as accepting the input. See R-BWGME for the driver's rules and R-QHC43 for
     /// the editor's handling of `/clear`.
     NewConversation,
+    /// Take back the waiting prompt with this id (a [`QueuedPrompt::id`]) so the user can edit it. The supervisor
+    /// answers with a [`DirectAgentOutput::QueueUpdated`] naming it in `retracted`. A prompt that already left the
+    /// queue (sent, discarded or dropped) makes this a silent no-op: it never cancels a turn (R-HCKBW).
+    RetractQueued { id: u64 },
 }
 
 impl DirectAgentInput {
@@ -778,7 +816,8 @@ impl DirectAgentInput {
             | DirectAgentInput::RespondPermission { .. }
             | DirectAgentInput::SetConfigOption { .. }
             | DirectAgentInput::SetMode { .. }
-            | DirectAgentInput::NewConversation => DIRECT_AGENT_MAX_INPUT_MESSAGE,
+            | DirectAgentInput::NewConversation
+            | DirectAgentInput::RetractQueued { .. } => DIRECT_AGENT_MAX_INPUT_MESSAGE,
         };
         check_len(bytes.len(), max)?;
         Ok(bytes)
@@ -788,7 +827,9 @@ impl DirectAgentInput {
     pub fn validate(&self) -> Result<(), DirectAgentError> {
         match self {
             DirectAgentInput::SendPrompt { attachments, .. } => validate_attachments(attachments),
-            DirectAgentInput::CancelTurn | DirectAgentInput::NewConversation => Ok(()),
+            DirectAgentInput::CancelTurn
+            | DirectAgentInput::NewConversation
+            | DirectAgentInput::RetractQueued { .. } => Ok(()),
             DirectAgentInput::RespondPermission {
                 request_id,
                 option_id,

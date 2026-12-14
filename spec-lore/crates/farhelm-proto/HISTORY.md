@@ -182,3 +182,9 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
   settings that keep later conversations Guarded, since the command's `--approve-for-me` covers only the first. A
   supervisor that predates the profile would drop all of them silently. The new R-AM8G7 records why the hello refuses
   those supervisors; source: PR 2 of the approved `codex-profile-launches` plan
+- 2026-12-14 (R-6A50T, R-MG4R6): protocol 107 gives each prompt the supervisor holds a required `id`, adds the live-only
+  `queue_updated` output (the whole held list after every change, naming a retracted id) and the `retract_queued` input.
+  A 106 decoder refuses the new tagged messages and a 107 one requires the id, so the change is a bump rather than
+  additive. The ids live only in the supervisor process: a checkpoint does not keep them and a restored queue gets fresh
+  ones, so the agent host's protocol and the supervisor's checkpoint formats are unchanged; source: PR 1 of the
+  `acp-supervisor-prompt-queue` plan

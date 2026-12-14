@@ -14,15 +14,19 @@ use tokio::sync::broadcast;
 
 use super::*;
 use crate::direct_agent::checkpoint::tests::{fixture_plan, stdout};
-use crate::direct_agent::{initial_checkpoint, new_driver};
+use crate::direct_agent::{QueuedPromptIds, initial_checkpoint, new_driver};
 use crate::hosts::agent_client::AgentConnection;
 use crate::hosts::{AgentChildSpec, DEFAULT_AGENT_JOURNAL_CAP, HostRole, spawn_agent_host};
 
 // ---- The core ---------------------------------------------------------------------
 
 fn core() -> Core {
-    let (driver, protocol) =
-        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
+    let (driver, protocol) = new_driver(
+        AgentKind::AntigravityAcp,
+        crate::direct_agent::TEST_RUN_TAG,
+        QueuedPromptIds::starting_at_one(),
+    )
+    .expect("direct");
     Core::fresh(
         LaunchPlan {
             initial_prompt: None,
@@ -161,7 +165,8 @@ fn stderr_is_shown_while_starting_and_excerpted_on_failure() {
 /// Specified: a message counts as unrecorded until a checkpoint taken after
 /// it was made is accepted, and one taken before it does not record it; a
 /// prompt queued after the stored checkpoint was taken is one the core
-/// rebuilt from it does not hold.
+/// rebuilt from it does not hold; a core rebuilt from a later checkpoint
+/// holds it under another id, and is not counted as missing it.
 #[test]
 fn a_replacement_learns_what_no_accepted_checkpoint_holds() {
     let mut core = core();
@@ -202,6 +207,30 @@ fn a_replacement_learns_what_no_accepted_checkpoint_holds() {
     let replacement = from_checkpoint(body, core.offset());
     assert_eq!(core.queued_prompts_missing_from(&replacement), 1);
     assert_eq!(replacement.queued_prompts_missing_from(&core), 0);
+
+    // A replacement that holds the prompt gives it a fresh id (here one a
+    // counter shared with other drivers already moved past), and still
+    // counts it as held: prompts are matched by text and attachments.
+    let ids = QueuedPromptIds::starting_at_one();
+    ids.next();
+    ids.next();
+    let restored =
+        checkpoint::decode(&checkpoint::encode(core.checkpoint_body())).expect("decodes");
+    let (driver, protocol) = crate::direct_agent::restore_driver(
+        AgentKind::AntigravityAcp,
+        &restored.protocol,
+        restored.driver.clone(),
+        ids,
+    )
+    .expect("a driver");
+    let holding = Core::restore(restored, core.offset(), driver, protocol);
+    assert_ne!(
+        holding.driver.queued_prompts()[0].id,
+        core.driver.queued_prompts()[0].id,
+        "premise: the same prompt under another id"
+    );
+    assert_eq!(core.queued_prompts_missing_from(&holding), 0);
+    assert_eq!(holding.queued_prompts_missing_from(&core), 0);
 }
 
 /// The prompts a core's catch-up snapshot lists as held for the agent.
@@ -221,19 +250,21 @@ fn snapshot_queue(core: &Core) -> Vec<String> {
 const PERMISSION_REQUEST: &[u8] = b"{\"jsonrpc\":\"2.0\",\"id\":\"ask-1\",\"method\":\"session/request_permission\",\"params\":{\"sessionId\":\"s1\",\"options\":[{\"optionId\":\"yes\",\"name\":\"Yes\",\"kind\":\"allow_once\"}]}}\n";
 
 /// Why: R-6A50T: a prompt the runtime holds until the agent can take it
-/// has no event of its own until it goes to the agent, so a viewer that
-/// attaches (or reconnects, not knowing whether its send arrived) finds it
-/// only in the snapshot; one missing from both the snapshot and the
+/// is announced live only by a queue update, never in the transcript, so a
+/// viewer that attaches (or reconnects, not knowing whether its send
+/// arrived) finds it only in the snapshot's queued prompts; one missing from both the snapshot and the
 /// transcript without an intervening clear is one the viewer offers to
 /// send again, which would run it twice.
 ///
 /// Specified: a prompt sent while the turn waits on a permission answer
-/// (Antigravity takes prompts mid-turn otherwise) is listed in the next
-/// snapshot's queued prompts and nowhere in its transcript; once the
-/// request is answered, the prompt goes to the agent in that step: the old
-/// turn's `TurnFinished`, the prompt's `UserPrompt`, then its
-/// `TurnStarted`, leaving the status on the new turn and the next snapshot
-/// no longer listing it.
+/// (Antigravity takes prompts mid-turn otherwise) is announced only by a
+/// live queue update listing it, and is listed in the next snapshot's
+/// queued prompts and nowhere in its transcript; once the request is
+/// answered, the prompt goes to the agent in that step: the queue update
+/// that empties the queue (taken off it before sending, which is what
+/// supersedes the old turn), the old turn's `TurnFinished`, the prompt's
+/// `UserPrompt`, then its `TurnStarted`, leaving the status on the new turn
+/// and the next snapshot no longer listing it.
 #[test]
 fn a_prompt_held_behind_a_turn_is_in_the_snapshot_until_it_is_sent() {
     let mut core = core();
@@ -265,9 +296,14 @@ fn a_prompt_held_behind_a_turn_is_in_the_snapshot_until_it_is_sent() {
         .expect("the request is shown");
     core.on_input(prompt("second"), 5)
         .expect("held behind the permission request");
+    let fresh = core.take_fresh();
     assert!(
-        core.take_fresh().is_empty(),
-        "a held prompt has no event of its own"
+        matches!(
+            fresh.as_slice(),
+            [DirectAgentOutput::QueueUpdated { prompts, retracted: None }]
+                if prompts.len() == 1 && prompts[0].text == "second"
+        ),
+        "a held prompt's only event is the queue update listing it: {fresh:?}"
     );
     assert_eq!(snapshot_queue(&core), ["second"]);
     let DirectAgentOutput::Snapshot(snapshot) = core.snapshot() else {
@@ -297,12 +333,16 @@ fn a_prompt_held_behind_a_turn_is_in_the_snapshot_until_it_is_sent() {
         )
         .expect("the held prompt went to the agent");
     assert!(
-        sent >= 1
+        sent >= 2
+            && matches!(
+                &fresh[sent - 2],
+                DirectAgentOutput::QueueUpdated { prompts, retracted: None } if prompts.is_empty()
+            )
             && matches!(
                 fresh[sent - 1],
                 DirectAgentOutput::TurnFinished { turn: 1, .. }
             ),
-        "the old turn ends right before it: {fresh:?}"
+        "the queue empties, then the old turn ends, right before it: {fresh:?}"
     );
     assert!(
         matches!(
@@ -1068,8 +1108,12 @@ fn a_failed_start_past_the_notice_cap_shows_its_last_lines() {
 /// not end that viewer again.
 #[test]
 fn a_transcript_replay_ends_the_viewers_attached_before_it() {
-    let (driver, protocol) =
-        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
+    let (driver, protocol) = new_driver(
+        AgentKind::AntigravityAcp,
+        crate::direct_agent::TEST_RUN_TAG,
+        QueuedPromptIds::starting_at_one(),
+    )
+    .expect("direct");
     let mut core = Core::fresh(
         LaunchPlan {
             initial_prompt: None,
@@ -1159,8 +1203,12 @@ fn a_restart_that_cannot_continue_keeps_its_carried_transcript() {
             text: "earlier reply".to_string(),
         },
     ];
-    let (driver, protocol) =
-        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
+    let (driver, protocol) = new_driver(
+        AgentKind::AntigravityAcp,
+        crate::direct_agent::TEST_RUN_TAG,
+        QueuedPromptIds::starting_at_one(),
+    )
+    .expect("direct");
     let mut core = Core::fresh(
         LaunchPlan {
             initial_prompt: None,
@@ -1233,9 +1281,12 @@ fn a_restart_that_cannot_continue_keeps_its_carried_transcript() {
 #[test]
 fn a_failed_restarts_error_outlives_its_agents_exit() {
     for exit in [ChildExit::Signal(1), ChildExit::Code(1)] {
-        let (driver, protocol) =
-            new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG)
-                .expect("direct");
+        let (driver, protocol) = new_driver(
+            AgentKind::AntigravityAcp,
+            crate::direct_agent::TEST_RUN_TAG,
+            QueuedPromptIds::starting_at_one(),
+        )
+        .expect("direct");
         let mut core = Core::fresh(
             LaunchPlan {
                 initial_prompt: None,
@@ -1315,9 +1366,12 @@ fn a_load_cut_short_keeps_the_carried_transcript() {
         attachments: Vec::new(),
     }];
     let loading = || {
-        let (driver, protocol) =
-            new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG)
-                .expect("direct");
+        let (driver, protocol) = new_driver(
+            AgentKind::AntigravityAcp,
+            crate::direct_agent::TEST_RUN_TAG,
+            QueuedPromptIds::starting_at_one(),
+        )
+        .expect("direct");
         let mut core = Core::fresh(
             LaunchPlan {
                 initial_prompt: None,
@@ -1403,9 +1457,12 @@ fn a_load_keeps_the_runs_own_checkout_notices_ahead_of_its_replay() {
         },
     ];
     let loading = |guarded: bool| {
-        let (driver, protocol) =
-            new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG)
-                .expect("direct");
+        let (driver, protocol) = new_driver(
+            AgentKind::AntigravityAcp,
+            crate::direct_agent::TEST_RUN_TAG,
+            QueuedPromptIds::starting_at_one(),
+        )
+        .expect("direct");
         let mut core = Core::fresh(
             LaunchPlan {
                 initial_prompt: None,
@@ -1521,9 +1578,12 @@ fn a_long_replay_keeps_the_runs_startup_notices_in_a_failed_snapshot() {
     let chunks = 24;
     let chunk = |n: usize| format!("{n:04}{}", "x".repeat(100_000));
     let replaying = |guarded: bool, readopt: bool| {
-        let (driver, protocol) =
-            new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG)
-                .expect("direct");
+        let (driver, protocol) = new_driver(
+            AgentKind::AntigravityAcp,
+            crate::direct_agent::TEST_RUN_TAG,
+            QueuedPromptIds::starting_at_one(),
+        )
+        .expect("direct");
         let mut core = Core::fresh(
             LaunchPlan {
                 initial_prompt: None,
@@ -1679,8 +1739,12 @@ fn a_checkout_notice_during_a_load_survives_the_load_failing() {
             text: RESTART_SEPARATOR.to_string(),
         },
     ];
-    let (driver, protocol) =
-        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
+    let (driver, protocol) = new_driver(
+        AgentKind::AntigravityAcp,
+        crate::direct_agent::TEST_RUN_TAG,
+        QueuedPromptIds::starting_at_one(),
+    )
+    .expect("direct");
     let mut core = Core::fresh(
         LaunchPlan {
             initial_prompt: None,
@@ -1762,8 +1826,12 @@ fn a_checkout_notice_during_a_load_survives_the_load_failing() {
 /// }` as that step's last event.
 #[test]
 fn a_loads_replayed_prompts_come_while_starting_and_the_launch_turn_before_ready() {
-    let (driver, protocol) =
-        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
+    let (driver, protocol) = new_driver(
+        AgentKind::AntigravityAcp,
+        crate::direct_agent::TEST_RUN_TAG,
+        QueuedPromptIds::starting_at_one(),
+    )
+    .expect("direct");
     let mut core = Core::fresh(
         LaunchPlan {
             initial_prompt: Some("go".to_string()),
@@ -1889,8 +1957,12 @@ fn a_resumed_runs_request_under_an_earlier_tool_id_shows_only_its_own_action() {
             text: RESTART_SEPARATOR.to_string(),
         },
     ];
-    let (driver, protocol) =
-        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
+    let (driver, protocol) = new_driver(
+        AgentKind::AntigravityAcp,
+        crate::direct_agent::TEST_RUN_TAG,
+        QueuedPromptIds::starting_at_one(),
+    )
+    .expect("direct");
     let mut core = Core::fresh(
         LaunchPlan {
             initial_prompt: None,
@@ -2416,6 +2488,7 @@ fn from_checkpoint(body: CheckpointV1Out, offset: u64) -> Core {
         AgentKind::AntigravityAcp,
         &restored.protocol,
         restored.driver.clone(),
+        QueuedPromptIds::starting_at_one(),
     )
     .expect("a driver");
     Core::restore(restored, offset, driver, protocol)
@@ -2486,9 +2559,12 @@ fn queue_behind_question(core: &mut Core) {
     assert!(core.status().turn.is_some());
 }
 
-/// A held prompt disappears without a delivery event (R-6A50T). A
-/// replacement snapshot must lose just that row and explain why, keeping
-/// the question, its option IDs, the turn and the conversation intact.
+/// A `/clear` that only discards a held prompt must lose just that row and
+/// explain why, keeping the question, its option IDs, the turn and the
+/// conversation intact. Viewers see none of it until a checkpoint holding
+/// the discard is accepted (R-650Q4); then, until the desktop app follows
+/// the queue from its live update alone, they attach again for a
+/// replacement snapshot (R-ZE9PQ).
 #[test]
 fn a_discard_refreshes_the_queue_and_keeps_the_question() {
     let mut state = shared_with_history();
@@ -2509,6 +2585,13 @@ fn a_discard_refreshes_the_queue_and_keeps_the_question() {
     assert_eq!(listed(core), SessionStatus::Waiting);
     assert_eq!(core.status().conversation.as_deref(), Some("s1"));
     sync_viewers(&mut state);
+    assert!(
+        !viewer_ended(&mut viewer),
+        "nothing reaches a viewer before a checkpoint holds the discard"
+    );
+    let core = state.core.as_mut().expect("core");
+    core.recorded_through(core.input_mark());
+    sync_viewers(&mut state);
     assert!(viewer_ended(&mut viewer));
     let mut replacement = state.viewers.subscribe();
     let core = state.core.as_mut().expect("core");
@@ -2518,7 +2601,7 @@ fn a_discard_refreshes_the_queue_and_keeps_the_question() {
     let notice = after.transcript.pop().expect("discard notice");
     let notices = warnings(&[notice]);
     assert_eq!(notices.len(), 1);
-    assert!(notices[0].contains("1 queued prompt at the agent (2 attachments)"));
+    assert!(notices[0].contains("Discarded 1 waiting prompt (2 attachments)."));
     assert!(notices[0].contains("permission answer"));
     before.queued_prompts.clear();
     assert_eq!(after, before);
@@ -2528,6 +2611,260 @@ fn a_discard_refreshes_the_queue_and_keeps_the_question() {
     assert!(!core.take_urgent());
     sync_viewers(&mut state);
     assert!(!viewer_ended(&mut replacement), "ordinary refusal");
+}
+
+/// The id the core's catch-up snapshot gives its oldest held prompt.
+fn oldest_held_id(core: &Core) -> u64 {
+    match core.snapshot() {
+        DirectAgentOutput::Snapshot(snapshot) => snapshot.queued_prompts[0].id,
+        other => panic!("expected a snapshot, got {other:?}"),
+    }
+}
+
+/// Why: R-650Q4, R-HCKBW. A retraction sends the agent nothing, so only a
+/// checkpoint the host accepts makes it stick: a core rebuilt from an
+/// older one still holds the prompt and will send it. Showing the removal
+/// before then would tell the user a prompt is back in their hands that
+/// may still run. A retraction changes only the queue, which its live
+/// update carries whole, so unlike a discard it must not end viewers'
+/// streams.
+///
+/// Specified: with a prompt held behind a question, retracting it asks
+/// for a checkpoint at once and leaves the core unsaved; a viewer then
+/// gets nothing, and the session still reads as Waiting; once a
+/// checkpoint taken after it is accepted, the viewer gets exactly one
+/// batch holding exactly an empty queue update naming the prompt's id, its
+/// stream stays open, and the snapshot lists no held prompt.
+#[test]
+fn a_retraction_reaches_viewers_once_a_checkpoint_holds_it() {
+    let mut state = shared_with_history();
+    queue_behind_question(state.core.as_mut().expect("core"));
+    sync_viewers(&mut state);
+    let mut viewer = state.viewers.subscribe();
+    let core = state.core.as_mut().expect("core");
+    let id = oldest_held_id(core);
+    core.take_urgent();
+    core.on_input(DirectAgentInput::RetractQueued { id }, 8)
+        .expect("retracted");
+    assert!(core.take_urgent(), "checkpoint at once");
+    assert!(core.queue_change_unsaved());
+    assert_eq!(listed(core), SessionStatus::Waiting);
+    sync_viewers(&mut state);
+    assert!(
+        matches!(
+            viewer.try_recv(),
+            Err(broadcast::error::TryRecvError::Empty)
+        ),
+        "nothing is shown before a checkpoint holds the retraction"
+    );
+
+    let core = state.core.as_mut().expect("core");
+    core.recorded_through(core.input_mark());
+    assert!(!core.queue_change_unsaved());
+    sync_viewers(&mut state);
+    let batch = viewer.try_recv().expect("the retraction was published");
+    assert_eq!(
+        batch.iter().cloned().collect::<Vec<_>>(),
+        [DirectAgentOutput::QueueUpdated {
+            prompts: Vec::new(),
+            retracted: Some(id),
+        }]
+    );
+    assert!(
+        !viewer_ended(&mut viewer),
+        "a retraction keeps viewers attached"
+    );
+    assert!(snapshot_queue(state.core.as_ref().expect("core")).is_empty());
+}
+
+/// Why: an attach is served a snapshot of the core as it is, and a core
+/// that took a retraction no checkpoint holds already lists the queue
+/// without the prompt; a reconnect could still put it back (R-650Q4). The
+/// attach is refused instead, as one during an unsaved clear is, and
+/// retried (R-ZE9PQ).
+///
+/// Specified: a connected handle whose core retracted its held prompt with
+/// no checkpoint accepted since refuses an attach with a reason naming the
+/// queue change and saying to attach again shortly; once a checkpoint
+/// taken after it is accepted, the attach is served a snapshot with no
+/// held prompt.
+#[test]
+fn an_attach_waits_for_a_retraction_to_be_saved() {
+    let handle = DirectAgentHandle::reporting(DirectStatus {
+        link: Link::Connected,
+        core: None,
+    });
+    let mut core = idle_with_history();
+    queue_behind_question(&mut core);
+    let id = oldest_held_id(&core);
+    core.recorded_through(core.input_mark());
+    core.on_input(DirectAgentInput::RetractQueued { id }, 8)
+        .expect("retracted");
+    handle.shared.state.lock().expect("state").core = Some(core);
+
+    let refusal = handle.attach().expect_err("not yet saved");
+    assert!(
+        refusal.0.contains("prompt queue change is not saved yet")
+            && refusal.0.contains("attach again shortly"),
+        "{}",
+        refusal.0
+    );
+
+    with_core(&handle, |core| core.recorded_through(core.input_mark()));
+    let (snapshot, _) = handle.attach().expect("saved");
+    let DirectAgentOutput::Snapshot(snapshot) = snapshot else {
+        panic!("expected a snapshot");
+    };
+    assert!(snapshot.queued_prompts.is_empty());
+}
+
+/// Why: R-PS4ZX refuses a viewer's input while the record of unwritten
+/// messages has no room for what the step could send, but a retraction
+/// sends nothing, so refusing it would only keep the user from taking a
+/// prompt back from an agent that is not reading (R-HCKBW). A retraction of
+/// a prompt that already left is a no-op, which must not ask for a
+/// checkpoint or hold viewers back.
+///
+/// Specified: with the agent's output deferred, a prompt is refused as not
+/// read, while a retraction of the held prompt succeeds and removes it; a
+/// second retraction of the same id then succeeds with no checkpoint
+/// asked for, no event and no unsaved change.
+#[test]
+fn a_retraction_is_taken_while_the_agent_is_not_reading_its_input() {
+    let mut core = idle_with_history();
+    queue_behind_question(&mut core);
+    let id = oldest_held_id(&core);
+    core.recorded_through(core.input_mark());
+    core.take_fresh();
+    core.take_urgent();
+    core.deferred = true;
+    assert_eq!(
+        core.on_input(
+            DirectAgentInput::SendPrompt {
+                text: "more".into(),
+                attachments: Vec::new(),
+            },
+            8,
+        ),
+        Err(NOT_READING_INPUT.to_string())
+    );
+    core.on_input(DirectAgentInput::RetractQueued { id }, 9)
+        .expect("a retraction is taken anyway");
+    assert!(snapshot_queue(&core).is_empty());
+    assert!(core.take_urgent());
+
+    core.recorded_through(core.input_mark());
+    core.take_fresh();
+    core.on_input(DirectAgentInput::RetractQueued { id }, 10)
+        .expect("a stale retraction is no error");
+    assert!(!core.take_urgent(), "nothing changed, nothing to save");
+    assert!(!core.queue_change_unsaved());
+    assert!(core.take_fresh().is_empty());
+}
+
+/// Why: R-HCKBW promises that a retraction is taken even while an ended
+/// agent refuses other input. Between the agent closing its output and the
+/// grace after it running out, the run already counts as ended but has not
+/// dropped its queue yet, so a retraction there removes a real prompt and
+/// must be saved like any other; once the queue is dropped, the same
+/// request is the silent no-op it is for any prompt already gone.
+///
+/// Specified: with two prompts held and the agent's output closed, a new
+/// prompt is refused as the agent no longer running, while retracting the
+/// oldest held prompt succeeds, leaves only the other, and asks for a
+/// checkpoint with the change unsaved; after the agent exits and its queue
+/// is dropped, retracting the remaining prompt's id succeeds with no
+/// checkpoint asked for, no unsaved change and no event.
+#[test]
+fn a_retraction_is_taken_while_the_agent_closes_its_output() {
+    let mut core = idle_with_history();
+    queue_behind_question(&mut core);
+    core.on_input(
+        DirectAgentInput::SendPrompt {
+            text: "later".into(),
+            attachments: Vec::new(),
+        },
+        8,
+    )
+    .expect("queued");
+    let (first, second) = match core.snapshot() {
+        DirectAgentOutput::Snapshot(snapshot) => {
+            (snapshot.queued_prompts[0].id, snapshot.queued_prompts[1].id)
+        }
+        other => panic!("expected a snapshot, got {other:?}"),
+    };
+    core.recorded_through(core.input_mark());
+    core.take_fresh();
+    core.take_urgent();
+
+    core.on_stream_closed(Stream::Stdout, 9);
+    assert_eq!(
+        core.on_input(
+            DirectAgentInput::SendPrompt {
+                text: "more".into(),
+                attachments: Vec::new(),
+            },
+            10,
+        ),
+        Err("the agent is no longer running".to_string()),
+        "the premise: the run counts as ended during the grace"
+    );
+    core.on_input(DirectAgentInput::RetractQueued { id: first }, 11)
+        .expect("a retraction is taken anyway");
+    assert_eq!(snapshot_queue(&core), ["later"]);
+    assert!(core.take_urgent());
+    assert!(core.queue_change_unsaved());
+
+    core.on_exited(ChildExit::Signal(15), 12);
+    core.settle_closed_output(12 + CLOSED_OUTPUT_GRACE_MS);
+    assert!(
+        snapshot_queue(&core).is_empty(),
+        "the end dropped the queue"
+    );
+    core.recorded_through(core.input_mark());
+    core.take_fresh();
+    core.take_urgent();
+    core.on_input(DirectAgentInput::RetractQueued { id: second }, 13)
+        .expect("a retraction after the end is no error");
+    assert!(!core.take_urgent(), "nothing changed, nothing to save");
+    assert!(!core.queue_change_unsaved());
+    assert!(core.take_fresh().is_empty());
+}
+
+/// Why: R-650Q4. A retraction lost with the connection before a checkpoint
+/// held it was never shown (the runtime held it back), but the core rebuilt
+/// from the stored checkpoint holds the prompt again and may send it: the
+/// user, who asked for it back, must be told.
+///
+/// Specified: a core rebuilt from a checkpoint taken before a retraction,
+/// replacing the core that took it, still lists the prompt and gets one
+/// warning that prompts taken back from the queue may still be sent; one
+/// rebuilt from a checkpoint taken after it, once accepted, gets none.
+#[test]
+fn a_replacement_warns_about_an_unsaved_retraction() {
+    let mut core = idle_with_history();
+    queue_behind_question(&mut core);
+    let id = oldest_held_id(&core);
+    let mark = core.input_mark();
+    let mut before = from_checkpoint(core.checkpoint_body(), core.offset());
+    core.on_input(DirectAgentInput::RetractQueued { id }, 8)
+        .expect("retracted");
+    core.recorded_through(mark);
+    assert_eq!(snapshot_queue(&before), ["held"]);
+    before.warn_about_lost_input(&core);
+    let notices = warnings(&before.take_fresh());
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert!(
+        notices[0].contains("taken back from the queue may still be sent"),
+        "{}",
+        notices[0]
+    );
+
+    let mut after = from_checkpoint(core.checkpoint_body(), core.offset());
+    core.recorded_through(core.input_mark());
+    after.warn_about_lost_input(&core);
+    assert!(after.take_fresh().is_empty());
+    assert!(snapshot_queue(&after).is_empty());
 }
 
 /// Why: a viewer sees a step's events together only because the runtime
@@ -2603,7 +2940,8 @@ fn first_clear_answer(opens: bool) -> &'static [u8] {
 /// A viewer need not have read any of the discard notices before a
 /// `session/new` answer arrives. Carry their totals into the new transcript
 /// without the old text. A failed opening leaves the notices where they
-/// are and has no further reason to replace viewers (R-BWGME).
+/// are and has no further reason to replace viewers (R-BWGME). Each
+/// discard replaces viewers only once a checkpoint holds it (R-650Q4).
 #[test]
 fn a_fresh_transcript_keeps_only_the_openings_discard_counts() {
     for opens in [true, false] {
@@ -2625,13 +2963,27 @@ fn a_fresh_transcript_keeps_only_the_openings_discard_counts() {
                 .expect("queued");
             }
             assert_eq!(snapshot_queue(core).len(), count);
+            // Only the first opening is unrecorded until the first discard's
+            // checkpoint is accepted below; the second asks for nothing new.
+            let unrecorded = core.unrecorded_user_messages();
+            assert_eq!(
+                unrecorded,
+                if count == 1 {
+                    vec![OutboundKind::NewConversation]
+                } else {
+                    Vec::new()
+                }
+            );
             core.on_input(DirectAgentInput::NewConversation, 7)
                 .expect("discard only");
-            assert_eq!(
-                core.unrecorded_user_messages(),
-                [OutboundKind::NewConversation]
-            );
+            assert_eq!(core.unrecorded_user_messages(), unrecorded);
             assert!(snapshot_queue(core).is_empty());
+            // The discard reaches viewers only once a checkpoint holds it
+            // (R-650Q4), so the host accepts one first.
+            sync_viewers(&mut state);
+            assert!(!viewer_ended(&mut viewer));
+            let core = state.core.as_mut().expect("core");
+            core.recorded_through(core.input_mark());
             sync_viewers(&mut state);
             assert!(viewer_ended(&mut viewer));
             viewer = state.viewers.subscribe();
@@ -2639,8 +2991,8 @@ fn a_fresh_transcript_keeps_only_the_openings_discard_counts() {
         let core = state.core.as_mut().expect("core");
         let notices = warnings(&transcript_of(&core.snapshot()));
         assert_eq!(notices.len(), 2);
-        assert!(notices[0].contains("1 queued prompt at the agent (2 attachments)"));
-        assert!(notices[1].contains("2 queued prompts at the agent (4 attachments)"));
+        assert!(notices[0].contains("Discarded 1 waiting prompt (2 attachments)."));
+        assert!(notices[1].contains("2 waiting prompts (4 attachments)"));
         assert!(notices.iter().all(|s| s.contains("already being started")));
         stdout(core, first_clear_answer(opens), 8);
         // The host accepts the checkpoint the opening asks for, which is
@@ -2659,10 +3011,7 @@ fn a_fresh_transcript_keeps_only_the_openings_discard_counts() {
             assert_eq!(core.status().conversation.as_deref(), Some("s2"));
             assert!(!snapshot.earlier_omitted);
             assert!(said(&snapshot.transcript).is_empty());
-            assert_eq!(
-                after,
-                ["Discarded 3 queued prompts at the agent (6 attachments)."]
-            );
+            assert_eq!(after, ["Discarded 3 waiting prompts (6 attachments)."]);
         } else {
             assert_eq!(core.status().conversation.as_deref(), Some("s1"));
             assert!(said(&snapshot.transcript).contains("old reply"));
@@ -2735,7 +3084,7 @@ fn huge_advertised_settings_after_a_clear_reach_viewers_and_keep_its_discard_cou
     core.recorded_through(core.input_mark());
     assert_eq!(core.status().conversation.as_deref(), Some("s2"), "premise");
     let _ = core.take_fresh();
-    let discarded = ["Discarded 1 queued prompt at the agent (0 attachments)."];
+    let discarded = ["Discarded 1 waiting prompt (0 attachments)."];
     let DirectAgentOutput::Snapshot(before) = core.snapshot() else {
         panic!("a snapshot")
     };
@@ -2899,7 +3248,7 @@ fn a_clear_carries_a_model_the_live_cut_leaves_out() {
     };
     assert_eq!(
         warnings(&snapshot.transcript),
-        ["Discarded 1 queued prompt at the agent (0 attachments)."]
+        ["Discarded 1 waiting prompt (0 attachments)."]
     );
 }
 
@@ -3741,6 +4090,7 @@ fn a_restored_core_catches_up_through_the_tail_and_any_reported_exit() {
             AgentKind::AntigravityAcp,
             &restored.protocol,
             restored.driver.clone(),
+            QueuedPromptIds::starting_at_one(),
         )
         .expect("a driver");
         (Core::restore(restored, at, driver, protocol), at)
@@ -3946,8 +4296,12 @@ const OPENED: &[u8] = b"{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"agentCapabil
 /// change.
 #[test]
 fn the_phase_reaches_viewers_through_snapshots_and_live_changes_alone() {
-    let (driver, protocol) =
-        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
+    let (driver, protocol) = new_driver(
+        AgentKind::AntigravityAcp,
+        crate::direct_agent::TEST_RUN_TAG,
+        QueuedPromptIds::starting_at_one(),
+    )
+    .expect("direct");
     let core = Core::fresh(
         LaunchPlan {
             initial_prompt: Some("go".to_string()),
@@ -4093,6 +4447,7 @@ fn an_opening_cut_off_by_a_closed_stdout_never_reads_ready() {
         AgentKind::AntigravityAcp,
         &restored.protocol,
         restored.driver.clone(),
+        QueuedPromptIds::starting_at_one(),
     )
     .expect("a driver");
     let restored = Core::restore(restored, core.offset(), driver, protocol);
@@ -4150,6 +4505,7 @@ fn a_closed_stdout_after_ready_reads_session_lost() {
         AgentKind::AntigravityAcp,
         &restored.protocol,
         restored.driver.clone(),
+        QueuedPromptIds::starting_at_one(),
     )
     .expect("a driver");
     let restored = Core::restore(restored, core.offset(), driver, protocol);
@@ -4206,8 +4562,12 @@ fn a_failed_start_reads_failed() {
 /// out.
 #[test]
 fn a_failed_starts_error_outlives_its_closed_output() {
-    let (driver, protocol) =
-        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
+    let (driver, protocol) = new_driver(
+        AgentKind::AntigravityAcp,
+        crate::direct_agent::TEST_RUN_TAG,
+        QueuedPromptIds::starting_at_one(),
+    )
+    .expect("direct");
     let mut core = Core::fresh(
         LaunchPlan {
             initial_prompt: None,
@@ -4369,6 +4729,7 @@ fn output_after_the_exit_is_passed_over() {
             AgentKind::AntigravityAcp,
             &restored.protocol,
             restored.driver.clone(),
+            QueuedPromptIds::starting_at_one(),
         )
         .expect("a driver");
         let mut restored = Core::restore(restored, exit_offset, driver, protocol);
@@ -4428,8 +4789,12 @@ fn a_clear_stays_ready_unless_it_fails_the_run() {
     assert_eq!(phase_changes(&core.take_fresh()), []);
     assert_eq!(phase_of(&core.snapshot()), DirectAgentPhase::Ready);
 
-    let (driver, protocol) =
-        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
+    let (driver, protocol) = new_driver(
+        AgentKind::AntigravityAcp,
+        crate::direct_agent::TEST_RUN_TAG,
+        QueuedPromptIds::starting_at_one(),
+    )
+    .expect("direct");
     let mut guarded = Core::fresh(
         LaunchPlan {
             initial_prompt: None,

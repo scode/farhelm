@@ -157,11 +157,31 @@ pub(crate) struct Effects {
     /// of it (`CONTRACT.md`, R-ZE9PQ). Set only once the agent named the
     /// new conversation. A refused opening keeps the old transcript.
     pub(crate) fresh_transcript: bool,
-    /// A `/clear` discarded at least one held prompt (R-BWGME). No live
-    /// event can remove its row, so viewers need a snapshot even if the
-    /// conversation stays. The removal can also be lost before the host
-    /// accepts a checkpoint, even when nothing went to the agent (R-650Q4).
-    pub(crate) discarded_prompts: bool,
+    /// The step took prompts out of the queue at the user's request: a
+    /// `/clear` discarded them (R-BWGME) or a viewer took one back
+    /// (R-HCKBW). The step's queue update says so live, but the removal
+    /// sends the agent nothing and can be lost before the host accepts a
+    /// checkpoint holding it, in which case a core rebuilt from the stored
+    /// checkpoint still holds the prompts and may send them (R-650Q4). So
+    /// the runtime shows viewers nothing of this step or any later one
+    /// until a checkpoint holding it is accepted, and warns if the core is
+    /// replaced first. Prompts dropped because the run cannot send them are
+    /// not this: nothing the user asked for is undone if that is lost.
+    pub(crate) queue_removal: Option<QueueRemoval>,
+}
+
+/// What took prompts out of the queue at the user's request
+/// ([`Effects::queue_removal`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum QueueRemoval {
+    /// A `/clear` discarded every waiting prompt. Until the desktop app
+    /// follows the queue from its live updates alone, viewers also attach
+    /// again for a snapshot after this (`CONTRACT.md`, R-ZE9PQ).
+    Discarded,
+    /// A viewer took back one waiting prompt
+    /// (`DirectAgentInput::RetractQueued`). Its live queue update is all
+    /// viewers need.
+    Retracted,
 }
 
 /// The two ends of replaying a conversation's history into the transcript
@@ -204,13 +224,13 @@ impl Effects {
             events,
             rehydrate,
             fresh_transcript,
-            discarded_prompts,
+            queue_removal,
         } = self;
         outbound.is_empty()
             && events.is_empty()
             && rehydrate.is_none()
             && !fresh_transcript
-            && !discarded_prompts
+            && queue_removal.is_none()
     }
 
     pub(crate) fn event(&mut self, event: DirectAgentOutput) {
@@ -349,13 +369,17 @@ pub(crate) trait DirectAgentDriver: Send {
     /// Where the protocol session stands: [`DriverView::phase`] without
     /// building the rest of the view, for the runtime's per-line checks.
     fn phase(&self) -> DriverPhase;
-    /// Prompts still waiting for the agent, oldest first (R-6A50T).
+    /// Prompts still waiting for the agent, oldest first, each with its id
+    /// (R-6A50T).
     ///
-    /// A prompt leaves on delivery (`UserPrompt` and `TurnStarted`), on a
-    /// failure that prevents delivery, or when `/clear` discards it. Only
-    /// delivery has a live event naming the prompt. A re-adoption compares
-    /// this list with the restored driver's to warn about queued additions
-    /// the stored checkpoint missed.
+    /// A prompt joins on a viewer's or another agent's send, and leaves on
+    /// delivery (`UserPrompt` and `TurnStarted`), on a failure that
+    /// prevents delivery, when `/clear` discards it or when a viewer takes
+    /// it back. Every one of those changes emits a `QueueUpdated` holding
+    /// this whole list, in the same step. A re-adoption compares this list
+    /// with the restored driver's, by text and attachments alone (a
+    /// restored driver gives its prompts fresh ids), to warn about queued
+    /// additions the stored checkpoint missed.
     fn queued_prompts(&self) -> Vec<QueuedPrompt>;
     /// Whether a conversation clear (`/clear`) is still setting up the
     /// conversation it opens while prompts wait to go to it (`CONTRACT.md`,

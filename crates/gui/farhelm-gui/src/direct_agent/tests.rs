@@ -377,19 +377,35 @@ fn user_prompt(text: &str) -> DirectAgentOutput {
     }
 }
 
-/// `snapshot` with `held` as the prompts the supervisor holds for the agent, oldest first.
+/// `snapshot` with `held` as the prompts the supervisor holds for the agent, oldest first, ids counting from 1.
 fn holding(snapshot: DirectAgentOutput, held: &[&str]) -> DirectAgentOutput {
     let DirectAgentOutput::Snapshot(mut snapshot) = snapshot else {
         panic!("holding() takes a snapshot");
     };
-    snapshot.queued_prompts = held
+    snapshot.queued_prompts = queue(held, 1);
+    DirectAgentOutput::Snapshot(snapshot)
+}
+
+/// The prompts `texts` as the supervisor lists them in a snapshot or a queue update, with ids counting up from
+/// `first`.
+fn queue(texts: &[&str], first: u64) -> Vec<farhelm_proto::direct_agent::QueuedPrompt> {
+    texts
         .iter()
-        .map(|text| farhelm_proto::direct_agent::QueuedPrompt {
+        .zip(first..)
+        .map(|(text, id)| farhelm_proto::direct_agent::QueuedPrompt {
+            id,
             text: (*text).into(),
             attachments: Vec::new(),
         })
-        .collect();
-    DirectAgentOutput::Snapshot(snapshot)
+        .collect()
+}
+
+/// The supervisor's live queue update listing `texts`, ids counting up from `first`.
+fn queue_updated(texts: &[&str], first: u64) -> DirectAgentOutput {
+    DirectAgentOutput::QueueUpdated {
+        prompts: queue(texts, first),
+        retracted: None,
+    }
 }
 
 /// The end of turn 1.
@@ -1121,6 +1137,8 @@ fn a_ready_relay_is_interruptible_without_a_local_send(cx: &mut TestAppContext) 
     assert_eq!(h.read(|view, _| view.transcript().held().len()), 1);
     keys(h.cx, "escape ctrl-c");
     assert_eq!(h.read(|view, _| view.transcript().held().len()), 1);
+    // The supervisor lists its emptied queue ahead of the prompt it sends, in the same batch.
+    h.fake().output(queue_updated(&[], 1));
     h.send(user_prompt("held"));
     h.assert_interrupt_gap(DirectAgentPhase::Ready);
     assert!(h.read(|view, _| view.transcript().held().is_empty() && view.sending().is_none()));
@@ -1220,9 +1238,12 @@ fn a_confirmed_interrupt_precedes_the_next_mid_turn_prompt(cx: &mut TestAppConte
     h.submit("next");
     assert_eq!(h.read(|view, _| view.queued()), ["next"]);
     assert_eq!(h.read(|view, _| view.transcript().held().len()), 1);
+    // The supervisor lists its emptied queue ahead of the prompt it releases, in the same batch; the phase still
+    // reads starting, so the local queue keeps waiting.
+    h.fake().output(queue_updated(&[], 1));
     h.interrupt_startup_prompt("held", "ctrl-c ctrl-c");
     assert_eq!(h.read(|view, _| view.queued()), ["next"]);
-    assert_eq!(h.read(|view, _| view.transcript().held().len()), 1);
+    assert!(h.read(|view, _| view.transcript().held().is_empty()));
 
     // Queue both events before giving the pump a turn, so the start and Ready share a batch.
     h.fake().output(turn_one_started());
@@ -1485,7 +1506,8 @@ fn a_prompt_delivered_while_away_is_not_put_back(cx: &mut TestAppContext) {
 ///
 /// Spec: a prompt sent while idle, then a reattach whose snapshot has another viewer's turn running and holds the
 /// prompt, clears the `sending…` slot, leaves the editor empty with no note, and draws the prompt as `deploy it  queued
-/// at the agent`; a prompt typed now waits locally, and goes out only after the held prompt's turn ends.
+/// at the agent`; a prompt typed now waits locally, and goes out only after the held prompt's turn ends, the supervisor
+/// having emptied its queue in the batch that sends the held prompt.
 #[gpui::test]
 fn a_prompt_the_supervisor_holds_shows_as_queued_at_the_agent(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -1519,6 +1541,8 @@ fn a_prompt_the_supervisor_holds_shows_as_queued_at_the_agent(cx: &mut TestAppCo
         h.sent().is_empty(),
         "the held prompt goes first, so nothing of this view's goes yet"
     );
+    // The supervisor's step that sends the held prompt lists its emptied queue ahead of the echo, in one batch.
+    h.fake().output(queue_updated(&[], 1));
     h.send(user_prompt("deploy it"));
     h.send(DirectAgentOutput::TurnStarted {
         turn: 2,
@@ -13676,9 +13700,9 @@ fn a_replayed_prompt_while_starting_does_not_hold_the_queue(cx: &mut TestAppCont
 /// behind the second, out of Escape's reach.
 ///
 /// Spec: with the agent starting, the supervisor holding `held one` and `held two`, and `mine` queued, a replayed
-/// `held two` and its reply leave both held; `held one` sent with turn 1's start, then the move to ready, send
-/// nothing; turn 1's end, delivered on its own, sends nothing and keeps `mine` queued; `held two` sent with turn 2's
-/// start sends nothing; turn 2's end sends `mine`.
+/// `held two` and its reply leave both held; the queue update listing only `held two`, then `held one` sent with turn
+/// 1's start, then the move to ready, send nothing; turn 1's end, delivered on its own, sends nothing and keeps `mine`
+/// queued; the emptied queue's update with `held two` sent and turn 2's start sends nothing; turn 2's end sends `mine`.
 #[gpui::test]
 fn a_replayed_prompt_does_not_settle_a_held_prompt_with_its_text(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -13709,14 +13733,21 @@ fn a_replayed_prompt_does_not_settle_a_held_prompt_with_its_text(cx: &mut TestAp
         ["held one", "held two"],
         "a replay settles nothing"
     );
+    h.fake().output(queue_updated(&["held two"], 2));
     h.send(user_prompt("held one"));
     h.send(turn_one_started());
-    assert_eq!(held(&mut h), ["held two"], "a sent prompt settles its own");
+    assert_eq!(
+        held(&mut h),
+        ["held two"],
+        "the queue update took the sent one off"
+    );
     h.send(phase_changed(DirectAgentPhase::Ready));
     assert!(h.sent().is_empty());
     h.send(turn_one_done());
     assert!(h.sent().is_empty(), "the supervisor still holds `held two`");
     assert_eq!(h.read(|view, _| view.queued()), ["mine"]);
+    // The supervisor's step that sends `held two` lists its emptied queue ahead of the echo, in one batch.
+    h.fake().output(queue_updated(&[], 2));
     h.send(user_prompt("held two"));
     h.send(DirectAgentOutput::TurnStarted {
         turn: 2,

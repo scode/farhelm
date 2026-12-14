@@ -130,11 +130,12 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 
+use super::QueuedPromptIds;
 use super::antigravity::AcpAdapter;
 use super::checkpoint::{FORMAT_V1, FORMAT_V3};
 use super::driver::{
-    DirectAgentDriver, DriverPhase, DriverView, Effects, LaunchPlan, OutboundKind, Rehydrate,
-    StepBound, is_false,
+    DirectAgentDriver, DriverPhase, DriverView, Effects, LaunchPlan, OutboundKind, QueueRemoval,
+    Rehydrate, StepBound, is_false,
 };
 use super::transcript::{
     MAX_KEPT_LIST, clamp_label, clamp_text, fit_body, fit_locations, fits_stream_id, tool_wire_id,
@@ -180,8 +181,8 @@ pub(crate) const MAX_PENDING_PERMISSION_BYTES: usize = 256 * 1024;
 /// ([`AcpDriver::on_request`]).
 const MAX_RETAINED_ACTION_BYTES: usize = 2 * MAX_PENDING_PERMISSION_BYTES;
 
-/// The limit here applies to every prompt held at the supervisor (R-D4659),
-/// including one the desktop app sent before it knew the agent had to wait.
+/// The limit here applies to every prompt held at the supervisor, whoever
+/// sent it: a viewer, or another agent's delivery (R-D4659).
 pub(crate) const MAX_QUEUED_PROMPTS: usize = 16;
 
 /// The most bytes the queued prompts take together, JSON-encoded as a
@@ -190,7 +191,9 @@ pub(crate) const MAX_QUEUED_PROMPTS: usize = 16;
 /// then take a held prompt for an unsent one: an eighth of the stream's
 /// output bound leaves room for the pending permission requests (at most
 /// [`MAX_PENDING_PERMISSION_BYTES`]) and the trimmed session state beside
-/// them. Sixteen prompts at the prompt bound would not fit.
+/// them. Sixteen prompts at the prompt bound would not fit. The ids a
+/// snapshot or a queue update adds (`QueuedPrompt::id`, at most twenty
+/// digits each) are not counted: sixteen of them are well inside that room.
 pub(crate) const MAX_QUEUED_PROMPT_BYTES: usize = 128 * 1024;
 
 /// The most tool calls the driver remembers ([`AcpState::calls`]): the
@@ -967,6 +970,17 @@ struct AcpPermissionOption {
 pub(crate) struct AcpDriver {
     state: AcpState,
     adapter: &'static dyn AcpAdapter,
+    /// The id of each prompt in `state.queued`, in the same order
+    /// (`QueuedPrompt::id` on the stream, R-6A50T). Kept in step with the
+    /// queue by the queue's own methods ([`Self::enqueue`] and its
+    /// siblings), the only code that changes either. Not saved: the
+    /// frozen checkpoint formats have no room for them (R-AE47K), and a
+    /// restore gives every prompt it finds a fresh id from [`Self::ids`],
+    /// so a retraction quoting an id from before it matches nothing.
+    queued_ids: VecDeque<u64>,
+    /// Where [`Self::queued_ids`] come from: shared by every driver in the
+    /// supervisor process ([`QueuedPromptIds`]).
+    ids: QueuedPromptIds,
     /// Counts to repeat if the outstanding `session/new` replaces the
     /// transcript before the viewer sees the discard (R-BWGME). Each
     /// opening starts its own count. A restored driver knows only what
@@ -989,8 +1003,9 @@ struct DiscardCounts {
 }
 
 impl DiscardCounts {
-    /// Distinguish these from the desktop's own discard. The files stay
-    /// on the host even when no prompt refers to them (R-AR0S4).
+    /// The notice of a `/clear`'s discard: how many waiting prompts and
+    /// attachment references it dropped. Only the references go: the files
+    /// stay on the host even when no prompt refers to them (R-AR0S4).
     fn notice(&self) -> String {
         let Self {
             prompts,
@@ -1002,18 +1017,25 @@ impl DiscardCounts {
         } else {
             "attachments"
         };
-        format!("Discarded {prompts} queued {prompt} at the agent ({attachments} {attachment}).")
+        format!("Discarded {prompts} waiting {prompt} ({attachments} {attachment}).")
     }
 }
 
 impl AcpDriver {
     /// A driver with nothing sent yet, for a run tagged `run_tag`
     /// ([`AcpState::run_tag`]): the caller picks a random one per run
-    /// (`super::fresh_run_tag`), and a test a fixed one.
-    pub(crate) fn new(adapter: &'static dyn AcpAdapter, run_tag: u64) -> Self {
+    /// (`super::fresh_run_tag`), and a test a fixed one. The prompts it
+    /// queues take their ids from `ids`.
+    pub(crate) fn new(
+        adapter: &'static dyn AcpAdapter,
+        run_tag: u64,
+        ids: QueuedPromptIds,
+    ) -> Self {
         AcpDriver {
             state: AcpState::new(run_tag),
             adapter,
+            queued_ids: VecDeque::new(),
+            ids,
             opening_discards: DiscardCounts::default(),
             explain_unkept: false,
         }
@@ -1039,7 +1061,14 @@ impl AcpDriver {
     /// is not refused: earlier builds opened such conversations, and their
     /// sessions stay readable, transcript and all. The run then sends
     /// nothing that carries the ID ([`Self::conversation_fits`]).
-    pub(crate) fn restore(adapter: &'static dyn AcpAdapter, saved: Value) -> Result<Self, String> {
+    ///
+    /// Every prompt the state holds gets a fresh id from `ids`, oldest
+    /// first ([`Self::queued_ids`]).
+    pub(crate) fn restore(
+        adapter: &'static dyn AcpAdapter,
+        saved: Value,
+        ids: QueuedPromptIds,
+    ) -> Result<Self, String> {
         // Formats 1 and 2 always wrote `open_tools`, and format 3 never does
         // (`state_fits_format`).
         let older_format = saved.get("open_tools").is_some();
@@ -1294,9 +1323,12 @@ impl AcpDriver {
                 return Err("a pending permission request with an unbounded id".to_string());
             }
         }
+        let queued_ids = state.queued.iter().map(|_| ids.next()).collect();
         Ok(AcpDriver {
             state,
             adapter,
+            queued_ids,
+            ids,
             opening_discards: DiscardCounts::default(),
             explain_unkept: older_format,
         })
@@ -1389,9 +1421,15 @@ impl AcpDriver {
     /// not delivered and which prompt it was: each was accepted (a
     /// viewer's, or another agent's delivery that was told it succeeded),
     /// so none may vanish silently, and the user must be able to tell which
-    /// ones to send again ([`held_prompt_label`]).
+    /// ones to send again ([`held_prompt_label`]). The queue update that
+    /// empties every viewer's list follows the warnings, and only when
+    /// something was dropped.
     fn drop_queued(&mut self, why: &str, out: &mut Effects) {
-        for prompt in std::mem::take(&mut self.state.queued) {
+        let dropped = self.take_queue();
+        if dropped.is_empty() {
+            return;
+        }
+        for prompt in dropped {
             out.notice(
                 NoticeKind::Warning,
                 format!(
@@ -1400,6 +1438,67 @@ impl AcpDriver {
                 ),
             );
         }
+        self.queue_changed(None, out);
+    }
+
+    // ---- The prompt queue -----------------------------------------------------
+    //
+    // `state.queued` and `queued_ids` change only through the methods here,
+    // so the two stay the same length and in the same order, and every
+    // change a viewer must see is told with `queue_changed`.
+
+    /// Put `prompt` behind the prompts already waiting, under a fresh id.
+    fn enqueue(&mut self, prompt: QueuedPrompt) {
+        self.state.queued.push_back(prompt);
+        self.queued_ids.push_back(self.ids.next());
+    }
+
+    /// Take the oldest waiting prompt, for delivery.
+    fn dequeue(&mut self) -> Option<QueuedPrompt> {
+        let prompt = self.state.queued.pop_front()?;
+        self.queued_ids.pop_front();
+        Some(prompt)
+    }
+
+    /// Empty the queue, returning what it held, oldest first.
+    fn take_queue(&mut self) -> VecDeque<QueuedPrompt> {
+        self.queued_ids.clear();
+        std::mem::take(&mut self.state.queued)
+    }
+
+    /// Remove the waiting prompt named `id`; whether one was there.
+    fn retract(&mut self, id: u64) -> bool {
+        let Some(index) = self.queued_ids.iter().position(|queued| *queued == id) else {
+            return false;
+        };
+        self.queued_ids.remove(index);
+        self.state.queued.remove(index);
+        true
+    }
+
+    /// The queue as a snapshot or a queue update lists it: each waiting
+    /// prompt with its id, oldest first.
+    fn queue_listing(&self) -> Vec<farhelm_proto::direct_agent::QueuedPrompt> {
+        debug_assert_eq!(self.queued_ids.len(), self.state.queued.len());
+        self.state
+            .queued
+            .iter()
+            .zip(&self.queued_ids)
+            .map(|(prompt, id)| farhelm_proto::direct_agent::QueuedPrompt {
+                id: *id,
+                text: prompt.text.clone(),
+                attachments: prompt.attachments.clone(),
+            })
+            .collect()
+    }
+
+    /// Tell viewers the queue as it now stands (R-6A50T), naming the prompt
+    /// a viewer took back when that is what changed it.
+    fn queue_changed(&self, retracted: Option<u64>, out: &mut Effects) {
+        out.event(DirectAgentOutput::QueueUpdated {
+            prompts: self.queue_listing(),
+            retracted,
+        });
     }
 
     /// Whether the run's conversation ID is one this driver may send: none
@@ -2150,8 +2249,9 @@ impl AcpDriver {
                 .sum(),
         };
         if discarded.prompts != 0 {
-            self.state.queued.clear();
-            out.discarded_prompts = true;
+            self.take_queue();
+            out.queue_removal = Some(QueueRemoval::Discarded);
+            self.queue_changed(None, out);
             let mut notice = discarded.notice();
             if let Some(why) = refusal {
                 if self.state.phase == Phase::Clearing {
@@ -2516,9 +2616,13 @@ impl AcpDriver {
             self.drop_queued(&self.unsendable_conversation(), out);
             return;
         }
+        // The queue update goes before the prompt's `UserPrompt`, never
+        // between it and its `TurnStarted`, which viewers rely on reading
+        // back to back (R-6A50T).
         while self.takes_prompt_now()
-            && let Some(prompt) = self.state.queued.pop_front()
+            && let Some(prompt) = self.dequeue()
         {
+            self.queue_changed(None, out);
             self.send_prompt(prompt.text, prompt.attachments, now_ms, out);
         }
     }
@@ -3627,7 +3731,8 @@ impl DirectAgentDriver for AcpDriver {
                                     when the turn ends"
                             .to_string());
                     }
-                    self.state.queued.push_back(prompt);
+                    self.enqueue(prompt);
+                    self.queue_changed(None, out);
                     self.send_queued(now_ms, out);
                     return Ok(());
                 }
@@ -3765,6 +3870,18 @@ impl DirectAgentDriver for AcpDriver {
                 Ok(())
             }
             DirectAgentInput::NewConversation => self.clear(plan, out),
+            // Taking a prompt back sends the agent nothing and works in any
+            // phase. One already gone (sent, discarded or dropped) leaves
+            // nothing to do and nothing to say: the press that sent this
+            // raced the queue moving on, and the viewer already has, or is
+            // about to get, the update showing why (R-HCKBW).
+            DirectAgentInput::RetractQueued { id } => {
+                if self.retract(id) {
+                    out.queue_removal = Some(QueueRemoval::Retracted);
+                    self.queue_changed(Some(id), out);
+                }
+                Ok(())
+            }
         }
     }
 
@@ -3945,14 +4062,7 @@ impl DirectAgentDriver for AcpDriver {
     }
 
     fn queued_prompts(&self) -> Vec<farhelm_proto::direct_agent::QueuedPrompt> {
-        self.state
-            .queued
-            .iter()
-            .map(|prompt| farhelm_proto::direct_agent::QueuedPrompt {
-                text: prompt.text.clone(),
-                attachments: prompt.attachments.clone(),
-            })
-            .collect()
+        self.queue_listing()
     }
 
     /// A clear holds the queue for the whole of `Clearing`: from

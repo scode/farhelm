@@ -107,12 +107,13 @@ Beyond R-PXT0D (input is never resent): a prompt is sent once, stamped for the a
 `sending…` until the supervisor relays it back as a `UserPrompt`. When that attachment ends first, the prompt's fate is
 unknown, and only the next attachment's snapshot can settle it: if the snapshot's last prompt is that text, it was
 delivered; if the snapshot lists it among the prompts the supervisor holds for the agent's next turn, it was delivered
-and shows as queued at the agent until its `UserPrompt` comes, until a clear discards it (R-BWGME), or until the agent
-ends, fails or loses its session, which drops what the supervisor held; otherwise the surface puts it back in an empty
-editor with a note, or names it in the note when the editor holds a draft, and the user decides whether to send it
-again. A later refusal and the recovery note remain independently readable beside the editor even with the transcript
-scrolled away. An outstanding send predating a dispatched `/clear` could itself have been discarded. When neither sent
-nor held in the snapshot, name it in the uncertainty note even for an empty editor and leave the draft alone.
+and shows as queued at the agent until a live queue update leaves it out (it went to the agent, a clear discarded it
+(R-BWGME), or it was taken back), or until the agent ends, fails or loses its session, which drops what the supervisor
+held; otherwise the surface puts it back in an empty editor with a note, or names it in the note when the editor holds a
+draft, and the user decides whether to send it again. A later refusal and the recovery note remain independently
+readable beside the editor even with the transcript scrolled away. An outstanding send predating a dispatched `/clear`
+could itself have been discarded. When neither sent nor held in the snapshot, name it in the uncertainty note even for
+an empty editor and leave the draft alone.
 
 Waiting prompts and their attachments belong to one run, the run the first snapshot the surface applies names.
 Reattaching to that run keeps them eligible. A replacement drops the previous run's waiting prompts with a warning, even
@@ -134,9 +135,9 @@ and the local queue behind it waits until the next reattach's snapshot settles i
 
 Accepted gap: a lost prompt whose text equals the last prompt the agent did get reads as delivered.
 
-Accepted gap: when a prompt held by the supervisor while the agent starts has the exact text of the launch prompt (even
-with different attachments), the launch prompt's `UserPrompt` and `TurnStarted` remove that held entry from the
-displayed queued-at-the-agent list early (R-89Q4W); every prompt still delivers once in order.
+Accepted gap: a prompt on its way that the supervisor holds rather than sends at once (a permission request came first,
+a cancelled turn is still ending, or R-89Q4W's batch-split gap sent it early) is listed by the supervisor's live queue
+update, so it shows both as `sending…` and as queued at the agent until its `UserPrompt` comes; it is still sent once.
 
 Accepted gap: a prompt the supervisor is holding until an unfinished `/clear` finishes is dropped without a warning when
 Restart replaces the agent.
