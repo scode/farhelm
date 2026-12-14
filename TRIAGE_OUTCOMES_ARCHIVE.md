@@ -58256,3 +58256,29 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `tkytlsys`, bookmark
   `plan/maintainer-harness-tooling/07-docs-shots-marks-left-after`,
   [#5600](https://github.com/scode/farhelm/pull/5600/changes).
+
+## trailing-boat-harness-comment-and-test-overclaims.md
+
+- Outcome: `fix code`.
+- Assessment: Both (2 of 2) sub-items confirmed on main (04a8d5a6). (1) c18/f1: In scripts/boat/boat-tests.ts:1013-1063,
+  the target-directory test docstring still states "Pins when a link is made, that a path which would clobber the source
+  or the tree is refused before anything is packed, and that the command lists what it creates for reset.sh before
+  creating it", but the test calls only pure helpers (targetAlias, unpackCommand, warmTreeCommand). The actual pre-pack
+  refusal lives in the untested import.meta.main block (lines 815-821) and runLease (lines 551-552); removing lines
+  815-821 would leave all tests passing and delay refusal until sandbox unpack after build, upload, and reset. (2)
+  c18/f2: scripts/boat/sandbox/reset.sh:9-11 still opens with "Nothing here touches /tmp/farhelm-tmp", directly
+  contradicting lines 49-53 (pkill on recorded tree paths) and lines 65-70 (`sudo -n rm -rf -- "$path"` on recorded
+  paths from $H/stage/tree, which for agent workspaces live under /tmp/farhelm-tmp) and the later accurate comment at
+  lines 59-64. No spec rule governs these comments/tests.
+- Decision: Accepted Q6 per-item recommendation (`fix code`: Both fixes are tiny and prevent future maintainers from
+  misreading what the root-privileged reset script deletes or assuming the pre-pack guard is pinned by tests.) on the
+  2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
+- Completion criteria: In scripts/boat/sandbox/reset.sh, reword lines 9-11 to state that reset never wipes
+  /tmp/farhelm-tmp wholesale, only the recorded tree and target symlink from the last unpack. In
+  scripts/boat/boat-tests.ts, either extract the pre-pack path check from import.meta.main into an exported preflight
+  helper and cover it in the test, or narrow the test docstring at line 1013 so it no longer claims to pin the pre-pack
+  ordering. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
+  explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `twruozpw`, bookmark
+  `plan/maintainer-harness-tooling/09-boat-harness-comment-and`,
+  [#5601](https://github.com/scode/farhelm/pull/5601/changes).
