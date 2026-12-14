@@ -426,8 +426,10 @@ fn child_script(plan: &ChildPlan) -> String {
 /// OMP's PTY helper. OMP's interactive TUI needs a terminal, which the parent's shell tool does not give it, so the
 /// helper starts the child on a pseudo-terminal of its own, drains it, and ends it as soon as the hook log gains a
 /// `refused` line (the supervisor's verdict on the child's report) or its time limit passes. It then ends the child's
-/// whole process group, SIGTERM first, and prints the terminal's tail and its outcome word (`refused`, `exited`,
-/// `timeout` or `signalled`) for `child.sh` to keep, exiting 0 only on `refused`.
+/// whole process group: SIGTERM, then SIGKILL if any member is still there after a three-second grace. The group is
+/// probed (`killpg(pid, 0)`) rather than the child alone, since a descendant that ignores SIGTERM outlives a child that
+/// obeys it. It prints the terminal's tail and its outcome word (`refused`, `exited`, `timeout` or `signalled`) for
+/// `child.sh` to keep, exiting 0 only on `refused`.
 ///
 /// Nothing it starts outlives it (R-NVVVC), including when the helper itself is ended by SIGTERM, SIGHUP or SIGINT (a
 /// shell tool's own timeout or interrupt, or teardown): Python's default for the first two exits without running
@@ -437,6 +439,19 @@ fn child_script(plan: &ChildPlan) -> String {
 const OMP_HELPER_SOURCE: &str = r#"import os, pty, select, signal, sys, time
 
 pid, outcome, tail = 0, "timeout", b""
+
+def group_left():
+    # Reap the child first: its zombie would keep the group answering. Once reaped, waitpid has nothing to wait for.
+    # A group this user may not signal is no longer the child's (its id was reused), so it counts as gone.
+    try:
+        os.waitpid(pid, os.WNOHANG)
+    except ChildProcessError:
+        pass
+    try:
+        os.killpg(pid, 0)
+    except (ProcessLookupError, PermissionError):
+        return False
+    return True
 
 def end(*_):
     global outcome
@@ -480,10 +495,10 @@ finally:
     for sig in (signal.SIGTERM, signal.SIGKILL) if pid else ():
         try:
             os.killpg(pid, sig)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
             break
         for _ in range(30):
-            if os.waitpid(pid, os.WNOHANG)[0]:
+            if not group_left():
                 break
             time.sleep(0.1)
         else:
@@ -788,6 +803,10 @@ async fn native_phase(
     wait_until_settled(term, env.client, id, spec.busy).await?;
     let deadline = tokio::time::Instant::now() + NATIVE_LIMIT;
     loop {
+        // An agent that exited, or whose launch arguments were refused, would otherwise hold this loop for all of
+        // NATIVE_LIMIT and then fail as a missing script or witness, which names the wrong cause.
+        term.check(&term.host.screen_tail(SCREEN_BYTES).to_lowercase(), true)
+            .await?;
         settled_snapshot(env, id).await?;
         let text = read_log(log);
         let fresh = since(&text, &before)?;
@@ -1424,5 +1443,70 @@ mod tests {
         std::fs::write(dir.join("agent-b.jsonl"), format!("sh ./{NATIVE_SCRIPT}")).unwrap();
         assert!(found("subagents"));
         assert!(!found(""));
+    }
+
+    /// The helper's cleanup is what keeps a refused OMP child's processes from outliving the case (R-NVVVC). A child
+    /// that obeys SIGTERM can leave a descendant in its process group that ignores it, and stopping once the child is
+    /// reaped would leave that descendant running. Specified: when the hook log gains a `refused` line while the child's
+    /// descendant ignores SIGTERM (and SIGHUP, which the child's exit as session leader would send), the helper reports
+    /// `refused`, exits 0, and leaves that descendant gone or a zombie. The descendant writes the verdict itself, after
+    /// its traps are set, so the helper's time limit is only a bound and never races the setup.
+    #[farhelm_testtrace::test]
+    fn the_omp_helper_ends_a_descendant_that_ignores_sigterm() {
+        let dir = farhelm_teststate::tempdir().unwrap();
+        let helper = dir.path().join(OMP_HELPER);
+        std::fs::write(&helper, OMP_HELPER_SOURCE).unwrap();
+        let child = dir.path().join("child.sh");
+        // The descendant keeps the child's process group; `exec` carries its ignored signals over to `sleep`.
+        std::fs::write(
+            &child,
+            "sh -c 'trap \"\" TERM HUP; echo $$ > \"$1\"; echo \"s-1 refused\" >> \"$2\"; exec sleep 600' \
+             descendant \"$1\" \"$2\" &\nwait\n",
+        )
+        .unwrap();
+        let pidfile = dir.path().join("descendant.pid");
+        let log = dir.path().join("hook.log");
+        let output = std::process::Command::new("python3")
+            .arg(&helper)
+            .arg(&log)
+            .arg("60")
+            .arg("sh")
+            .arg(&child)
+            .arg(&pidfile)
+            .arg(&log)
+            .output()
+            .unwrap();
+        let report = format!(
+            "stdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let pid = std::fs::read_to_string(&pidfile)
+            .unwrap_or_else(|error| panic!("the descendant wrote no pid ({error})\n{report}"));
+        let pid = pid.trim();
+        let alive = std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .ok()
+            .and_then(|stat| {
+                stat.rsplit_once(") ")
+                    .map(|(_, rest)| !rest.starts_with('Z'))
+            })
+            .unwrap_or(false);
+        // Do not leave a stray `sleep 600` behind a failure, and kill only that: the pid could have been reused.
+        let ours = std::fs::read(format!("/proc/{pid}/cmdline"))
+            .is_ok_and(|cmdline| cmdline == b"sleep\x00600\x00");
+        if alive && ours {
+            let _ = std::process::Command::new("kill")
+                .args(["-KILL", pid])
+                .status();
+        }
+        assert!(
+            !(alive && ours),
+            "the SIGTERM-ignoring descendant {pid} outlived the helper\n{report}"
+        );
+        assert_eq!(output.status.code(), Some(0), "{report}");
+        assert!(
+            String::from_utf8_lossy(&output.stdout).ends_with("omp-child outcome: refused\n"),
+            "{report}"
+        );
     }
 }
