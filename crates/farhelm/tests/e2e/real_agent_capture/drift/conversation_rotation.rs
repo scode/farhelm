@@ -354,7 +354,8 @@ fn rotation_spec(harness: LaunchHarness) -> Option<RotationSpec> {
 
 /// How often the command and its menu line were already on screen before anything was typed. Vendor chrome can name a
 /// command (Claude's tips have named `/clear`), so a bare `contains` would call the command typed before a key was
-/// pressed. Counting against this baseline is what makes the echo and the menu evidence of this input.
+/// pressed. Counting against this baseline is what makes the echo and the menu evidence of this input. The command is
+/// counted by [`echo_count`], never on a line carrying its menu description, so its own menu row cannot raise both.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Baseline {
     command: usize,
@@ -365,7 +366,7 @@ impl Baseline {
     /// Count on the lowercased screen sampled before typing.
     fn of(screen: &str, rotation: &Rotation) -> Self {
         Self {
-            command: screen.matches(rotation.command).count(),
+            command: echo_count(screen, rotation),
             menu: screen.matches(rotation.menu).count(),
         }
     }
@@ -374,6 +375,23 @@ impl Baseline {
     fn menu_open(&self, screen: &str, rotation: &Rotation) -> bool {
         screen.matches(rotation.menu).count() > self.menu
     }
+}
+
+/// How often the command shows on lines other than its menu row. Vendor slash menus print the command's name on the
+/// same row as its description, so a whole-screen count would take the menu row for the echo: typing `/` or a prefix
+/// opens the menu, the row adds one to both counts, and the driver would press Enter on a composer holding only the
+/// prefix. Muse makes this worse, since `/clear` and `/new` share one description, so either row satisfies the other's
+/// menu check. Excluding every line that carries this rotation's description removes its menu row, and Muse's twin
+/// row, from the count. What remains is the composer plus anything else on screen that names the command, which the
+/// baseline must already hold. This removes the menu row rather than locating the composer line, since composers
+/// are drawn differently (some inside a border). A row truncated before its description would still count; the cases
+/// run wide enough that none is.
+fn echo_count(screen: &str, rotation: &Rotation) -> usize {
+    screen
+        .lines()
+        .filter(|line| !line.contains(rotation.menu))
+        .map(|line| line.matches(rotation.command).count())
+        .sum()
 }
 
 /// What to do next while getting a command into the composer.
@@ -394,7 +412,7 @@ fn typing_step(screen: &str, rotation: &Rotation, overlay: &[&str], baseline: &B
     if !overlay.is_empty() && overlay.iter().all(|marker| screen.contains(marker)) {
         return Typing::Dismiss;
     }
-    let echoed = screen.matches(rotation.command).count() > baseline.command;
+    let echoed = echo_count(screen, rotation) > baseline.command;
     match (echoed, baseline.menu_open(screen, rotation)) {
         (true, true) => Typing::Matched,
         (false, false) => Typing::Type,
@@ -766,9 +784,16 @@ async fn run_command(
             Typing::Dismiss | Typing::Type | Typing::Wait => {}
         }
         if tokio::time::Instant::now() >= deadline {
+            // Both counts, because either can be the missing one: the menu row may never render, or render while
+            // the echo is not counted outside it (a vendor that drew the description on the composer line, say).
             return Err(anyhow::anyhow!(
-                "the {command} menu line {:?} never rendered for the typed command\n{}",
+                "the {command} echo and its menu line {:?} never both appeared for the typed command: echo {} \
+                 (baseline {}), menu {} (baseline {})\n{}",
                 rotation.menu,
+                echo_count(&screen, rotation),
+                baseline.command,
+                screen.matches(rotation.menu).count(),
+                baseline.menu,
                 term.diagnostics()
             )
             .into());
@@ -1408,8 +1433,9 @@ mod tests {
     /// Pre-prompt timing checks rest on when the vendor reports. A check set where the product's own declared timing
     /// contradicts it would fail live, or pass for the wrong reason. Specified: a startup source and a new capture on
     /// the command itself only where capture precedes input. Grok Build must report a pending ID. The old capture
-    /// stays only where the report waits for the first prompt. The menu line never contains the command, so the
-    /// echo and the menu remain independent evidence.
+    /// stays only where the report waits for the first prompt. The menu description never contains the command, and
+    /// with a realistic menu row (the command beside its description) on screen, a composer holding only a prefix
+    /// waits while one holding the whole command matches, so the echo and the menu stay independent evidence.
     #[farhelm_testtrace::test]
     fn pre_prompt_checks_agree_with_the_declared_capture_timing() {
         for harness in LaunchHarness::ALL.iter().copied() {
@@ -1428,6 +1454,21 @@ mod tests {
                     "{harness:?} {rotation:?}"
                 );
                 assert_eq!(rotation.menu, rotation.menu.to_lowercase(), "{harness:?}");
+                // A realistic menu row names the command beside its description; only the composer's echo counts.
+                let row = format!("  {}  {}", rotation.command, rotation.menu);
+                let baseline = Baseline::of("> \n", rotation);
+                let prefix = format!("{row}\n> {}\n", &rotation.command[..2]);
+                assert_eq!(
+                    typing_step(&prefix, rotation, &[], &baseline),
+                    Typing::Wait,
+                    "{harness:?} {rotation:?}"
+                );
+                let typed = format!("{row}\n> {}\n", rotation.command);
+                assert_eq!(
+                    typing_step(&typed, rotation, &[], &baseline),
+                    Typing::Matched,
+                    "{harness:?} {rotation:?}"
+                );
                 match rotation.before_prompt {
                     BeforePrompt::Unspecified => {}
                     BeforePrompt::NewCapture => assert!(at_start, "{harness:?}"),
@@ -1645,13 +1686,31 @@ mod tests {
     }
 
     /// A retype while the menu is up would leave `/clear/clear` in the composer, which matches no command and strands
-    /// the case. Specified: a visible menu line without a counted echo waits rather than typing again.
+    /// the case, and Enter on a composer holding only a prefix runs whatever the menu highlights. Vendor menu rows name
+    /// the command beside its description, so the row alone must not pass for the echo. Specified: a menu row naming
+    /// the command while the composer holds a prefix waits; so does Muse's menu after `/`, where `/new`'s row shares
+    /// `/clear`'s description; the full command in the composer beside the row is a match.
     #[farhelm_testtrace::test]
     fn an_open_menu_without_a_counted_echo_is_not_retyped() {
         let rotation = clear();
-        let baseline = Baseline::of("/clear\n❯ \n", &rotation);
-        let screen = "  start a new session with empty context\n❯ /clear\n";
-        assert_eq!(typing_step(screen, &rotation, &[], &baseline), Typing::Wait);
+        let baseline = Baseline::of("❯ \n", &rotation);
+        let prefix = "  /clear  start a new session with empty context\n❯ /cl\n";
+        assert_eq!(typing_step(prefix, &rotation, &[], &baseline), Typing::Wait);
+        let typed = "  /clear  start a new session with empty context\n❯ /clear\n";
+        assert_eq!(
+            typing_step(typed, &rotation, &[], &baseline),
+            Typing::Matched
+        );
+
+        let muse = rotation_spec(LaunchHarness::Muse).unwrap();
+        let (muse_clear, muse_new) = (muse.rotations[0], muse.rotations[1]);
+        assert_eq!((muse_clear.command, muse_new.command), ("/clear", "/new"));
+        let baseline = Baseline::of("› \n", &muse_clear);
+        let menu = "  /clear  clear terminal and start a fresh session\n  /new  clear terminal and start a fresh \
+                    session\n› /\n";
+        assert_eq!(typing_step(menu, &muse_clear, &[], &baseline), Typing::Wait);
+        let baseline = Baseline::of("› \n", &muse_new);
+        assert_eq!(typing_step(menu, &muse_new, &[], &baseline), Typing::Wait);
     }
 
     /// Codex's rate-limit notice covers the composer after a reply. Only the complete notice is dismissed, so ordinary
