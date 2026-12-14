@@ -130,3 +130,74 @@ spec-compliance review. Several were corrected locally after review (wording, co
 reviewed again after its Mac-click change, and once more on the fixes that followed. The final whole-stack
 spec-compliance review, in three parts, was clean at this revision: nothing violated, stale or missing and nothing
 needing your decision, apart from the notes under "Things you should know" and the follow-ups above.
+
+### Landing
+
+#### What else landed, and how it met this plan
+
+This stack was built on an older main. Since then main gained terminal-tabs-menus-and-streams,
+launcher-and-template-fixes, experimental-agent-labels, direct-agent-startup-and-replay, a batch of retired-agent, host
+credential, conversation clear and notification fixes, and a reorganization of the spec files that split Settings' rules
+into one module per section. This was the round's only plan.
+
+The rebase conflicted in the shared triage and review-queue records, where both sides were kept, and in two places of
+the last PR (focus returning from the marked sessions' questions and from the Templates leave question):
+
+- Main had just changed the marked sessions' menu so that a metadata action keeps focus in the terminal. Both changes
+  rest on the same rule, that closing something returns focus to where it was before it opened, and they agree. The
+  merge keeps main's description of how the menu returns focus, and nothing left calls the helpers this plan removed.
+- Main had bound the Templates editor's controls to the editor that drew them. The merge keeps that binding and adds
+  this plan's tracking of where focus is inside the editor around it.
+
+Apart from those two merges, the plan's changes came through line for line. The cross-plan review and the spec reviews
+found no other interaction; in particular, the Settings rules the plan edits stayed where the reorganization left them
+and still read as the plan assumed.
+
+#### Reviews at landing
+
+The cross-plan review and the spec-compliance review (two shards) ran on the rebased stack. The landing made three
+fixes:
+
+- The first PR makes custom agent footer buttons act only on the page the window showed, and its code cites the rule
+  that input acts on the frame the user was shown. Since the reorganization that code belongs to the new Custom agents
+  module, which did not declare that rule, so future changes there would not have been checked against it. The module
+  now declares it. Because that widens what reviews of the module read, a fresh delta review checked the fixed stack. It
+  found the same gap in the Settings search module, whose fix in this plan keeps Enter on the result the user was shown,
+  and judged that code compliant with the rule; the search module now declares it too.
+- The approved Templates rule said that Keep editing or Escape go to the Name field after a click on Close "when that
+  click moved focus outside the editor". On the Mac a click on Close leaves no control focused, so read literally that
+  sent focus to Name, against the other approved Templates rule, which names a Mac click from Model as staying in the
+  editor, and against the code. The rule now says a press that focused no control is judged by where focus was as the
+  press began. Behavior is unchanged, and a history entry records the edit. This answers the report's first open
+  question the way the report recommended, for the Templates rule only; the general focus-return rule keeps its approved
+  text. If you prefer the original wording, that is a follow-up.
+- A code comment on the marked bar's Stop and Delete buttons still said they were where a cancelled question returns
+  focus; it now says what this plan made true (worded as the delta review proposed).
+
+The reviews also noted that the general focus-return rule lists its exceptions as if complete while the Trash
+confirmation is another one. That predates this plan, and the report already raises it as an open question.
+
+So: reviewed, then verified via delta review (the manifest edges and the Templates clause), with the code comment
+corrected locally.
+
+#### Checks
+
+Checks run now, on the rebased stack before the landing fixes:
+
+- `python3 -B scripts/spec-for check`: 0 errors; `cargo fmt --check`; `dprint check` on the changed Markdown files;
+  `python3 releasing/check-changelog.py format`; `python -B scripts/check-test-sleeps.py` (0 unexplained);
+  `python3 scripts/check-agents-md.py`: all pass.
+- On the arm64 Linux test worker: `cargo clippy` (workspace with all targets, and the shipped binaries) clean apart from
+  one warning already on main; the desktop app's library tests through `python3 scripts/record-test-run.py` (9bf62e71,
+  4125 passed).
+- The full GPUI golden comparison, `python3 scripts/check-gui-goldens.py` through the recorder (b4bb24cf): every picture
+  matches. The executor had skipped it; the landing ran it because the plan changes drawing code in Settings, Welcome,
+  Rename, the quick switcher, the prompt and the shared radio group.
+
+After the landing fixes only two module manifests, rule text, history and one code comment changed, checked with
+`spec-for check` (0 errors, and the one new warning gone), `dprint check` and `cargo fmt --check`; the runs above still
+cover the code.
+
+Skipped: helm, supervisor, protocol and end-to-end suites, because the plan changes nothing outside the desktop app and
+its specs; the full test battery and the desktop and browser suites, because the runs above cover every crate the plan
+changes.
