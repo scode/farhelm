@@ -2988,37 +2988,6 @@
   continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/direct-agent-test-gaps.md`.
 
-## trailing-prompt-echo-acknowledgment.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed on main (`04a8d5a68`). `crates/farhelm-supervisor/src/direct_agent/acp.rs:2221-2232` admits
-  `session/update` whenever `sessionId` matches or is absent, regardless of whether a `session/load` is in progress, and
-  `acp.rs:2027-2032` unconditionally maps `"user_message_chunk"` to
-  `DirectAgentOutput::UserPrompt { text, attachments: Vec::new() }` with no paired `TurnStarted`. That contradicts
-  `crates/farhelm-proto/src/direct_agent/CONTRACT.md` `R-6A50T` ("A prompt's `UserPrompt` comes when the prompt goes to
-  the agent, directly followed by its turn's `TurnStarted`, with no event between them ... A `session/load` replay
-  carries the conversation's earlier prompts as `UserPrompt` events too, with no `TurnStarted` after them, and runs only
-  while the phase is starting"). In `crates/gui/farhelm-gui/src/direct_agent/view.rs:1126-1140`, receiving a
-  `UserPrompt` while ready clears a matching `sending` prompt and sets `self.turn_pending = true` until the next
-  `TurnStarted`, `TurnFinished`, `Exited`, or `Snapshot`. That suppresses the `Agent ready` cue, can hold a between-turn
-  prompt queue (not current Antigravity, which sets `mid_turn_prompts`), and lets `view.rs:1649-1650` send `CancelTurn`
-  on Escape/Ctrl+C in an idle session (a no-op at the agent per `R-HCKBW`, though counted as user attention under
-  `R-KAMR0`). Unverified whether any real ACP agent emits `user_message_chunk` outside `session/load`, though the ACP
-  driver is a protocol boundary over untrusted agent output (`R-BN9KY`, `R-GB1W8`). Not covered by `plans/queue/`,
-  `BUGS.md`, or `review_feedback_queue/FILTER.md`. Not `clearly_settled` because handling unexpected
-  `user_message_chunk` outside load has design choices (ignore vs. `unhandled` notice per `R-GB1W8` vs. separate
-  non-acknowledging event).
-- Decision: Accepted Q2 per-item recommendation (`fix code`: Guarding the protocol parser so replay-only updates are
-  only accepted during conversation load is a tiny, defensive fix at the untrusted agent boundary that keeps the wire
-  invariant intact.) on the 2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
-- Completion criteria: In `crates/farhelm-supervisor/src/direct_agent/acp.rs`, emit `DirectAgentOutput::UserPrompt` for
-  `user_message_chunk` only while a `session/load` replay is in progress (during startup); outside `session/load`, treat
-  `user_message_chunk` as an unhandled update (`self.unhandled("user_message_chunk", out)` per `R-GB1W8`) or ignore it,
-  so `R-6A50T` holds on the wire. Add a supervisor unit test verifying a ready-phase `user_message_chunk` produces no
-  `UserPrompt`. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
-  explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/direct-agent-startup-and-replay.md`.
-
 ## trailing-launch-prompt-same-text.md
 
 - Outcome: `fix spec`.

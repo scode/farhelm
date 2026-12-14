@@ -2832,12 +2832,19 @@ impl AcpDriver {
                     ("agent_thought_chunk", Some(text)) => {
                         out.event(DirectAgentOutput::ThoughtDelta { text });
                     }
-                    ("user_message_chunk", Some(text)) => {
+                    // The user's own words come back only as a `session/load`
+                    // replays the conversation: that is a load's history, a
+                    // `UserPrompt` with no turn after it (R-6A50T). Outside a
+                    // load, a viewer would take one as the relay of a prompt
+                    // it sent and wait for a turn that never starts, so it is
+                    // shown as an update Farhelm does not handle (R-GB1W8).
+                    ("user_message_chunk", Some(text)) if self.loading() => {
                         out.event(DirectAgentOutput::UserPrompt {
                             text,
                             attachments: Vec::new(),
                         })
                     }
+                    ("user_message_chunk", Some(_)) => self.unhandled("user_message_chunk", out),
                     (_, None) => self.unhandled(&format!("{kind} content"), out),
                     _ => {}
                 }

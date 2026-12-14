@@ -531,9 +531,6 @@ consequences.
 - [`trailing-cancelled-command-fixture.md`](trailing-cancelled-command-fixture.md) — The test agent calls cancelled
   background work complete, masking the distinction in tests.
 
-- [`trailing-prompt-echo-acknowledgment.md`](trailing-prompt-echo-acknowledgment.md) — Unexpected agent text can look
-  like a sent prompt and let an idle viewer send an interrupt.
-
 - [`trailing-launch-prompt-same-text.md`](trailing-launch-prompt-same-text.md) — A launch prompt can hide a different
   waiting prompt with the same text.
 

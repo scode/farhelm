@@ -954,6 +954,73 @@ fn updates_map_onto_the_stream_and_unknown_ones_show_once() {
     );
 }
 
+/// Why: a viewer takes a `UserPrompt` as the relay of a prompt it sent and
+/// waits for that prompt's turn to start (R-6A50T), so one that no prompt
+/// caused would hold its prompt queue and Escape on a turn that never
+/// comes. The agent's echo of the user's words is history only while a
+/// `session/load` replays the conversation; anywhere else it is agent
+/// output the driver does not handle (R-GB1W8).
+///
+/// Specified: a `user_message_chunk` while a `session/load` is out becomes
+/// a `UserPrompt` with its text; after the load finished, one becomes no
+/// `UserPrompt` but a single `unhandled user_message_chunk` info notice,
+/// shown once however many arrive; a chunk in a session opened fresh is
+/// handled the same way.
+#[test]
+fn a_user_message_chunk_is_a_prompt_only_while_a_load_replays() {
+    let user_chunk = |text: &str| {
+        json!({ "sessionUpdate": "user_message_chunk",
+                "content": { "type": "text", "text": text } })
+    };
+    let prompts = |agent: &Agent| -> Vec<String> {
+        agent
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                DirectAgentOutput::UserPrompt { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let unhandled = |agent: &Agent| -> Vec<(NoticeKind, String)> {
+        agent
+            .notices()
+            .into_iter()
+            .filter(|(_, text)| text.contains("user_message_chunk"))
+            .collect()
+    };
+
+    let mut load = Agent::new(continuing(false));
+    load.begin();
+    load.answer(
+        "initialize",
+        json!({ "agentCapabilities": { "loadSession": true } }),
+    );
+    load.expect_request("session/load");
+    load.line(update_in("c-42", user_chunk("earlier")));
+    assert_eq!(prompts(&load), ["earlier"], "a replayed prompt is history");
+    load.answer("session/load", json!({}));
+    assert_eq!(load.rehydrate, vec![Rehydrate::Begin, Rehydrate::Done]);
+    assert_eq!(load.driver.view().phase, DriverPhase::Ready, "the premise");
+    load.line(update_in("c-42", user_chunk("echo")));
+    load.line(update_in("c-42", user_chunk("echo again")));
+    assert_eq!(prompts(&load), ["earlier"], "no prompt after the load");
+    assert_eq!(
+        unhandled(&load),
+        [(NoticeKind::Info, "unhandled user_message_chunk".to_string())]
+    );
+
+    let mut fresh = Agent::new(plan());
+    fresh.open(json!({}), json!({}));
+    assert_eq!(fresh.driver.view().phase, DriverPhase::Ready, "the premise");
+    fresh.update(user_chunk("echo"));
+    assert!(prompts(&fresh).is_empty(), "{:?}", fresh.events);
+    assert_eq!(
+        unhandled(&fresh),
+        [(NoticeKind::Info, "unhandled user_message_chunk".to_string())]
+    );
+}
+
 /// Why: a permission request is the agent waiting on the user; the answer
 /// must reach the exact request (by the agent's own JSON-RPC id) with the
 /// exact option the viewer showed, and nothing else may answer it.
