@@ -317,6 +317,10 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   disconnect), and how initial launch prompts interact with the queue. Plan:
   `plans/queue/acp-supervisor-prompt-queue.md`.
 
+- **Back up and restore (or export and import) configuration.** Add the ability to back up and restore, or export and
+  import, the configuration. The use case is running Farhelm (such as the desktop app) on a given laptop, setting up a
+  new laptop, and wanting to avoid reconfiguring everything (a manual process to start with).
+
 ## Plan follow-ups
 
 - **Review the two-lane desktop channel before moving more commands.** Check how the shared queue limit, per-lane
@@ -365,6 +369,9 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   deadlock in `agent_alive()` and align both if so. Plan: `plans/queue/delete-leftover-agent-runs.md`.
 
 ## Near term
+
+- **Redesign the host settings dialog.** Redesign the host settings dialog, which is now a very long scrollable thing
+  that's annoying. It needs to be much more structured. Details are TBD during planning.
 
 - **Decide the testing bar for `agent-host` wire compatibility.** Running `agent-host` processes outlive Farhelm
   upgrades just like `terminal-host` (`R-1JM4B` in `crates/agent-host/INTERNALS.md`). Decide whether `agent-host` should
