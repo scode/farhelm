@@ -317,10 +317,6 @@ consequences.
 
 ## Other: correctness, diagnostics, cleanup, or convenience
 
-- [`trailing-settings-search-selection-reset-on-registration-push.md`](trailing-settings-search-selection-reset-on-registration-push.md)
-  — While a Settings search is open, any custom agent registration change (from another window, the CLI or an agent)
-  moves the arrowed-to result back to the first one.
-
 - [`trailing-close-question-discard-silent-noop.md`](trailing-close-question-discard-silent-noop.md) — If a draft
   changes while "Save changes before closing?" is open, Discard neither closes Settings nor explains why.
 

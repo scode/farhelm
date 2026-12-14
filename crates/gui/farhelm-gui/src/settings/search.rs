@@ -649,11 +649,43 @@ impl Search {
             .count()
     }
 
-    /// Keep an open query in step with pushes without resetting its selection on an unrelated redraw.
+    /// Keep an open query in step with pushes without moving its selection off the result the user chose.
+    ///
+    /// A push that changes any registration (another window's edit, the CLI, an agent) re-matches the query, which
+    /// can shift or drop rows. The selection follows its entry by section and id, the way R-ZQ9X6 has focus follow a
+    /// session rather than its position in the list, so Enter still opens the result the user moved to. A row that
+    /// moved is scrolled back into view; one that kept its position leaves the scroll alone, even where the wheel took
+    /// it out of view. Only when that entry left the results does the selection fall back to the first result, as an
+    /// edit's does.
     pub(super) fn refresh_custom_catalog(&mut self, cx: &App) {
-        if self.active() && self.update_custom_entries(cx) {
-            self.match_current_query(cx);
+        if !self.active() {
+            return;
         }
+        let chosen = self.selected_key();
+        if !self.update_custom_entries(cx) {
+            return;
+        }
+        self.match_current_query(cx);
+        let kept = chosen.and_then(|(section, id)| {
+            self.matches.iter().position(|&index| {
+                let entry = &self.catalog[index];
+                entry.section == section && entry.id == id
+            })
+        });
+        match kept {
+            Some(position) if position == self.selected => {}
+            Some(position) => {
+                self.selected = position;
+                self.reveal_selected();
+            }
+            None => self.select_first(),
+        }
+    }
+
+    /// The selected result's identity, which survives re-matching where its position in the results may not.
+    fn selected_key(&self) -> Option<(Section, &'static str)> {
+        let entry = &self.catalog[*self.matches.get(self.selected)?];
+        Some((entry.section.clone(), entry.id))
     }
 
     /// Place pushed registrations before Add as in navigation. A failed read keeps the last successful list.
@@ -704,8 +736,10 @@ impl Search {
             self.update_custom_entries(cx);
         }
         self.match_current_query(cx);
+        self.select_first();
     }
 
+    /// Recompute the results for the current words; the callers decide where the selection goes.
     fn match_current_query(&mut self, cx: &App) {
         self.matches = if self.active() {
             self.catalog
@@ -722,6 +756,9 @@ impl Search {
         } else {
             Vec::new()
         };
+    }
+
+    fn select_first(&mut self) {
         self.selected = 0;
         self.scroll.scroll_to_item(0);
     }
@@ -749,19 +786,28 @@ impl Search {
         focus::focus_in_layer(&self.input.focus_handle(cx), &Mark::take(cx), window, cx);
     }
 
-    /// Result headings are scroll children but not keyboard stops. Count the ones above the choice when revealing it.
+    /// Result headings are scroll children but not keyboard stops; [`Self::reveal_selected`] counts them.
     fn step(&mut self, direction: Vertical, cx: &mut Context<SettingsDialog>) {
         self.selected = match direction {
             Vertical::Up => self.selected.saturating_sub(1),
             Vertical::Down => (self.selected + 1).min(self.matches.len().saturating_sub(1)),
         };
         if !self.matches.is_empty() {
-            let sections = self.matches[..=self.selected]
-                .chunk_by(|&left, &right| self.catalog[left].section == self.catalog[right].section)
-                .count();
-            self.scroll.scroll_to_item(self.selected + sections);
+            self.reveal_selected();
             cx.notify();
         }
+    }
+
+    /// Scroll only as far as it takes to show the selected row, counting the section headings above it, which are
+    /// scroll children too. Nothing moves when the row is already in view.
+    fn reveal_selected(&self) {
+        if self.matches.is_empty() {
+            return;
+        }
+        let sections = self.matches[..=self.selected]
+            .chunk_by(|&left, &right| self.catalog[left].section == self.catalog[right].section)
+            .count();
+        self.scroll.scroll_to_item(self.selected + sections);
     }
 
     /// The field handles Escape only while it owns focus and has text. Header and footer dismissal never pass here.
