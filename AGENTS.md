@@ -259,8 +259,9 @@ forward, stable changelog/finalization PRs, its screenshot PR once the maintaine
 changelog PRs, RC announcements PRs, run-all-tests fixes, the todo flow.
 
 - Before choosing validation, running any runtime test (Rust, JS, installer, provisioning), creating or updating a PR,
-  merging one, or reporting a change to the repository's files as done, read `.agents/validation.md` and
-  `.agents/test-evidence.md` in full (the inventory, the pinned nextest setup, the recorder's arguments).
+  merging one, or reporting a change to the repository's files as done, read `.agents/test-evidence.md` in full, plus
+  `## Finishing work` and only the applicable check entries in `.agents/validation.md` (it is a lookup inventory; do not
+  read it end to end, especially after compaction).
 - When changing either workflow (`ci.yml`, or the release workflow through `release.yml`, `dist-workspace.toml` or
   `.github/dist-build-setup.yml`), a check or test script, or the deflake sweep's phases, update the inventory in
   `.agents/validation.md` and the lists in `.agents/run-all-tests.md` in the same change.

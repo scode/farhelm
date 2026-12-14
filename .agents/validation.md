@@ -2,9 +2,14 @@
 
 The full "Finishing work" text from the root `AGENTS.md`, moved here with its references rewritten: how to choose
 checks, the inventory of every CI-equivalent check and what it covers, reuse after a rebase, CI and the release
-workflow. Read it before choosing validation, running any runtime test, creating or updating a PR, merging one, or
-reporting work as done (`AGENTS.md`, "Tests and validation"). The principles that apply to every task are also in that
-root section, word for word; when you change one copy, change both.
+workflow. Read `## Finishing work` and only the check sections relevant to your change before choosing validation,
+running any runtime test, creating or updating a PR, merging one, or reporting work as done (`AGENTS.md`, "Tests and
+validation"). The principles that apply to every task are also in that root section, word for word; when you change one
+copy, change both.
+
+NOTE: This file is a ~160 KB lookup inventory. Do not read unrelated check sections end to end, especially after context
+compaction — read `## Finishing work` plus only the sections covering the crates, scripts, or workflows the change
+touches.
 
 ## Finishing work
 
