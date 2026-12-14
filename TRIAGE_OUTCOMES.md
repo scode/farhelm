@@ -909,30 +909,6 @@
   continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/maintainer-harness-tooling.md`.
 
-## trailing-credential-delete-refusal-close-untested.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed on main (04a8d5a6). In crates/gui/farhelm-gui/src/settings/credential_tests.rs:220-241,
-  a_close_waits_for_a_credential_delete states in its docstring (citing R-NR1D5) that "a credential Delete has no draft
-  for the close question to name, so a close that went on over it would drop a refusal unseen", yet it only replies 200
-  Done (`helm.reply(delete, 200, Some(json!({})))`) and asserts Settings closed. The only other test clicking
-  `credential-delete` (lines 1033-1055) also replies 200 Done without a close waiting. Shipped code in
-  crates/gui/farhelm-gui/src/settings/credentials/editor.rs:275-296 calls
-  `editor.save_receipt.settled_other(refused, cx)` before clearing `deleting` and recording the refusal error, so the
-  refusal route appears to work by inspection, though it is unexecuted here. Related rules: R-NR1D5
-  (CONTRACT/settings-and-preferences.md), R-4EZSC / R-FCTN5 / R-0SXH8
-  (crates/gui/farhelm-gui/src/settings/INTERNALS.md). No runtime tests were executed.
-- Decision: Accepted Q7 per-item recommendation (`fix code`: Not hiding a refused Delete is the stated reason the close
-  wait exists, and adding a test case for the refusal path in the existing Settings test module is small and
-  straightforward.) on the 2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
-- Completion criteria: Extend a_close_waits_for_a_credential_delete or add a sibling test in
-  crates/gui/farhelm-gui/src/settings/credential_tests.rs where Escape (or Close) waits while a credential Delete is in
-  flight and the helm replies with a refusal (e.g. 409), asserting that Settings remains open on Credentials, the
-  credential editor is still drawn with `credential-error` showing the helm's reason, and no close prompt appears. If
-  execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
-  and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/core-regression-tests.md`.
-
 ## trailing-custom-agent-delete-close-untested.md
 
 - Outcome: `fix code`.

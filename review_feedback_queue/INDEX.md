@@ -290,10 +290,6 @@ consequences.
   drift runner's fixed 720 s per case can kill a slow conversation-rotation or Codex base case before the test reports
   which step stalled.
 
-- [`trailing-credential-delete-refusal-close-untested.md`](trailing-credential-delete-refusal-close-untested.md) — Test
-  gap: nothing checks that a credential Delete refused while Settings waits to close keeps Settings open with the
-  reason.
-
 - [`trailing-custom-agent-delete-close-untested.md`](trailing-custom-agent-delete-close-untested.md) — Test gap: closing
   Settings during a custom agent Delete is tested only when the catalog update beats the reply, and the reworked test
   lost its post-Delete page checks.
