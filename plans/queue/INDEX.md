@@ -8,4 +8,4 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `direct-agent-clear-recovery.md` — Fix direct-agent /clear recovery, checkpoints, and setting carry-over (after `acp-supervisor-prompt-queue.md`, `direct-agent-runtime-stability.md`, `slash-command-selection.md`)
 - [pending] `direct-agent-slash-menu-origin.md` — Add ACP slash-menu origin labels, built-in precedence, and slash-menu polish (after `slash-command-selection.md`, `acp-supervisor-prompt-queue.md`)
 - [pending] `direct-agent-surface-and-composer.md` — Fix direct-agent inert veil, async paste, IME, and composer notices (after `acp-supervisor-prompt-queue.md`, `prompt-history-drafts.md`)
-- [complete] `direct-agent-test-gaps.md` — Close direct-agent, agent-host, and /clear test and fixture gaps (after `direct-agent-supervisor-lifecycle.md`)
+- [landing 8afeac] `direct-agent-test-gaps.md` — Close direct-agent, agent-host, and /clear test and fixture gaps (after `direct-agent-supervisor-lifecycle.md`)
