@@ -54883,3 +54883,38 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `kpnusyoytrlpvnklwwpxwkooyvxqxzpt`, bookmark
   `plan/launcher-and-template-fixes/02-custom-agents-same-name`,
   [#5473](https://github.com/scode/farhelm/pull/5473/changes).
+
+## trailing-withdrawn-start-row-enter-silent.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on main (04a8d5a6). In crates/gui/farhelm-gui/src/launcher/view/search.rs:693-715
+  (reflow_search), narrowing below command_pane_fits clears search_box.start_highlight = None and recaptures
+  start_enter_frame with None (unshown). In search_enter (search.rs:326-345), when the shown frame does not match the
+  current empty-field row (None), line 337 returns silently without calling refuse_stale_choice(None, window, cx) or
+  notifying. This silent drop is pinned by assert_narrowing_drops_enter in
+  crates/gui/farhelm-gui/src/launcher/search_view_tests.rs:1333-1349, which also confirms a second Enter then submits
+  the draft without the template. Note: unlanded plans/queue/visible-control-actions.md PR 03
+  (trailing-restart-template-enter.md) only extends this same silent check to Restart with and does not add the
+  vanished-choice message, so it does not cover this finding. Spec tension: CONTRACT/launcher-composer.md R-WHFSN states
+  "If an explicitly highlighted choice disappears before Enter, or a clicked row has already disappeared, the field
+  shows 'That choice is no longer available; choose a current result', keeps the query and clears the highlight. That
+  Enter applies no choice and launches nothing. The same rule applies to the empty field's recent setups and templates."
+  Meanwhile crates/gui/farhelm-gui/src/prompt/CONTRACT.md R-TS3VJ permits refusing an Enter aimed at an unpresented
+  frame without mentioning a notice. Not clearly_settled because commit 0198cd145 deliberately implemented and tested
+  the silent drop via when_shown, and R-WHFSN's fixed wording ("choose a current result") fits awkwardly when the side
+  column is hidden in narrow mode.
+- Decision: Accepted Q3 per-item recommendation (`fix code`: Showing the existing vanished-choice notice matches the
+  product rule as written and prevents a user from reflexively hitting Enter a second time thinking the key was
+  missed—especially in Replace with, where a second Enter deletes the source session.) on the 2026-12-12 triage page
+  (submission 1). The maintainer requires an actual-complexity gate.
+- Completion criteria: In crates/gui/farhelm-gui/src/launcher/view/search.rs (search_enter), when the previously shown
+  empty-field frame had a highlighted start row (Some(_)) and narrowing or another update cleared it to None before
+  Enter, call refuse_stale_choice(None, window, cx) to show R-WHFSN's vanished-choice notice instead of returning
+  silently, while keeping the silent drop for plain unpresented frames with no withdrawn highlight. Update
+  assert_narrowing_drops_enter in crates/gui/farhelm-gui/src/launcher/search_view_tests.rs to assert the refusal notice
+  after the first Enter (and ensure Restart with gets the same behavior if combined with visible-control-actions PR 03).
+  If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the
+  cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `vrqlqkosmuzxvupzqlswtsksnwuxtwuz`, bookmark
+  `plan/launcher-and-template-fixes/03-withdrawn-start-row-enter`,
+  [#5475](https://github.com/scode/farhelm/pull/5475/changes).

@@ -516,6 +516,48 @@ fn narrow_recent_search_shows_long_wrapper_prefixes_before_enter(cx: &mut TestAp
     assert!(creates(&mut helm, cx).is_empty());
 }
 
+/// Why: Enter on a highlighted empty-field recent setup launches it at once (R-Q6GC6). If the window narrows and hides
+/// the start column between the highlight and the Enter, the Enter must not launch, and dropping it silently leaves the
+/// user thinking the key was missed. What (R-WHFSN): in New with Codex chosen (so the main action could launch too),
+/// with the saved Codex setup highlighted and shown in the wide column, narrowing and pressing Enter before the narrow
+/// frame is presented launches nothing, leaves the draft as it was, and shows the vanished-choice notice with the
+/// field still empty and focused. A fresh Enter after presentation launches the form as it stands, not the setup.
+#[gpui::test]
+fn narrowing_over_a_highlighted_recent_explains_the_lost_choice(cx: &mut TestAppContext) {
+    let mut draft_codex = LaunchDraft::new(Some(1), "/tmp".into(), None);
+    draft_codex.choose_harness(LaunchHarness::Codex, None, None);
+    let (mut helm, cx) = launcher_with_hosts(cx, draft_codex, fixture_hosts(&[0]));
+    answer_history(&mut helm, cx, &two_setups());
+    assert!(test_support::drawn(cx, "launcher-command-pane"));
+    keys(cx, "down");
+    test_support::show_next_frame(cx);
+    assert!(recent_highlighted(cx, "launcher-recent-0"));
+    assert!(
+        name_of(cx, "launcher-recent-0").is_some_and(|name| name.contains("enter-model")),
+        "the premise: the highlighted setup saved a model the form does not have"
+    );
+    let before = draft(cx);
+    cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+    assert!(cx.debug_bounds("launcher-command-pane").is_none());
+    assert_eq!(name_of(cx, "launcher-search-refusal"), None);
+    // Raw input, so the Enter beats presentation of the narrow frame.
+    cx.simulate_keystrokes("enter");
+    assert!(creates(&mut helm, cx).is_empty());
+    assert_eq!(draft(cx), before);
+    assert_stale_choice(cx, "");
+    keys(cx, "enter");
+    let sent = creates(&mut helm, cx);
+    let [create] = &sent[..] else {
+        panic!("expected one launch of the form after presentation, got {sent:?}");
+    };
+    let launch = &create.body.as_ref().unwrap()["launch"];
+    assert_eq!(launch["harness"], "codex");
+    assert_ne!(
+        launch["model"], "enter-model",
+        "the lost setup was not applied"
+    );
+}
+
 /// New on host1 in `/tmp` with `answer` as its history.
 pub(super) fn new_in_tmp<'a>(
     cx: &'a mut TestAppContext,

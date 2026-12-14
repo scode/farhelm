@@ -12,10 +12,10 @@
 //!   the results and keeps what was typed; Escape with them closed is the dialog's (it closes the launcher).
 //! - **Enter** on an empty field takes the highlighted setup or template, or the main action if none is highlighted.
 //!   Either choice must have reached the screen. If narrowing removes the pick and Enter beats presentation of
-//!   the new action, Restart with explains the loss. With text, Enter reopens closed results, takes the highlighted
-//!   row of open ones, and does nothing when they offer no default row (their message stays). A vanished explicit
-//!   choice consumes Enter, keeps the query and shows an inline warning. A held Enter does nothing (R-9RDJC),
-//!   so holding it after a pick cannot launch the pick.
+//!   the new action, Enter takes nothing and explains the loss (R-WHFSN). With text, Enter reopens closed results,
+//!   takes the highlighted row of open ones, and does nothing when they offer no default row (their message stays). A
+//!   vanished explicit choice consumes Enter, keeps the query and shows an inline warning. A held Enter does nothing
+//!   (R-9RDJC), so holding it after a pick cannot launch the pick.
 //! - **Taking a row** (Enter or a click) makes the one edit it names through the same draft method a hand edit uses,
 //!   then empties the box and closes the results, with focus back in the box for the next word; choosing Custom moves
 //!   focus on to its flags, as choosing it by hand does. An agent type or model taken on the Command tab switches to
@@ -195,9 +195,12 @@ pub(super) struct SearchBox {
     start_highlight: Option<SetupSource>,
     /// Enter uses the displayed start row or main action. A resize can withdraw the row before its next frame is shown.
     start_enter_frame: ActionFrame<Option<SetupSource>>,
-    /// Explain a lost Restart with pick if Enter beats presentation of the new action. Only the
-    /// current snapshot can authorize Enter.
-    withdrawn_restart_choice: bool,
+    /// A highlighted recent setup or template was withdrawn (the pane narrowed away, even before a frame drew the pick)
+    /// and no frame has been shown since.
+    /// Enter in that gap explains the lost choice (R-WHFSN) instead of dropping silently, so a user who pressed it for
+    /// the row does not press again thinking the key was missed: in Replace with that second Enter would delete the
+    /// source, and in Restart with it would stop a working agent. Only the current snapshot can authorize Enter.
+    withdrawn_start_choice: bool,
     /// The last child revealed by keyboard navigation, so drawing after a mouse wheel does not undo the scroll.
     pub(super) pane_revealed: Option<usize>,
     /// The setup or last template that filled the form. Hand edits leave its provenance visible until Reset.
@@ -262,7 +265,7 @@ impl Launcher {
     /// This includes any pick lost to a resize, since a later Enter is a new choice.
     pub(super) fn reset_search_highlight(&mut self) {
         self.search_box.typed_choice = None;
-        self.search_box.withdrawn_restart_choice = false;
+        self.search_box.withdrawn_start_choice = false;
         self.search_box.pane_revealed = None;
         self.search_box.recent_detail.get_mut().take();
     }
@@ -310,7 +313,7 @@ impl Launcher {
     ) {
         if self.search.text(cx).is_empty() && command_pane_fits(window) {
             self.search_box.refusal = None;
-            self.search_box.withdrawn_restart_choice = false;
+            self.search_box.withdrawn_start_choice = false;
             self.step_start_choice(arrow, cx);
             return;
         }
@@ -327,12 +330,12 @@ impl Launcher {
 
     /// Down may have picked a row since the last draw. Without invalidation a narrow frame with no
     /// highlight could reuse the main action shown before Down. Check for that loss both on
-    /// redraw and at Enter, whichever sees the new width first.
+    /// redraw and at Enter, whichever sees the new width first. A pick lost before any frame drew it still counts:
+    /// Down already took Enter away from the main action, so Enter explains the loss rather than doing nothing.
     fn withdraw_start_choice(&mut self) {
         if self.search_box.start_highlight.take().is_some() {
             self.search_box.start_enter_frame.clear();
-            self.search_box.withdrawn_restart_choice =
-                matches!(self.draft.mode, Mode::RestartWith(_));
+            self.search_box.withdrawn_start_choice = true;
         }
     }
 
@@ -356,7 +359,9 @@ impl Launcher {
                 .current()
                 .is_some_and(|frame| frame.shown() == Some(&row))
             {
-                if self.search_box.withdrawn_restart_choice {
+                // An arrow step that is merely not yet shown stays silent: the user still sees a current choice,
+                // and the next frame shows the one Enter will take.
+                if self.search_box.withdrawn_start_choice {
                     self.refuse_stale_choice(None, window, cx);
                 }
                 return;
@@ -736,11 +741,11 @@ impl Launcher {
             );
             // The window can even widen again before presentation. Only a shown action supersedes the lost pick.
             if frame.shown().is_some() {
-                self.search_box.withdrawn_restart_choice = false;
+                self.search_box.withdrawn_start_choice = false;
             }
         } else {
             self.search_box.start_enter_frame.clear();
-            self.search_box.withdrawn_restart_choice = false;
+            self.search_box.withdrawn_start_choice = false;
         }
     }
 

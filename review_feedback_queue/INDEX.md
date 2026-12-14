@@ -329,11 +329,6 @@ consequences.
 
 ## Other: correctness, diagnostics, cleanup, or convenience
 
-- [`trailing-withdrawn-start-row-enter-silent.md`](trailing-withdrawn-start-row-enter-silent.md) — An Enter on a
-  highlighted recent setup or template in the launcher's side column, pressed as the window narrows and hides the
-  column, does nothing and says nothing; the next Enter launches (or in Replace with, replaces and deletes the source
-  with) the unfilled draft.
-
 - [`trailing-permanent-yolo-saved-setting-unreported-after-close.md`](trailing-permanent-yolo-saved-setting-unreported-after-close.md)
   — If the user edits a field while "Start, and don't ask again on this host" is still writing the host setting, the
   launcher can close and the saved host-wide YOLO setting is never reported.
