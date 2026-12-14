@@ -407,6 +407,10 @@ mod tests {
     /// ones. On a host that asks before YOLO, an agent's copy must match
     /// both current commands (R-6HYAQ). The plain Restart exemption
     /// (R-T8V44) makes a mismatch in the resume command alone significant.
+    ///
+    /// The older commands here are the Guarded flags helms used before
+    /// `--approve-for-me` (protocol 106): `-a on-request -s workspace-write
+    /// -c approvals_reviewer="auto_review"`, in either command or both.
     #[farhelm_testtrace::test]
     async fn a_guarded_codex_copy_needs_current_start_and_resume_commands() {
         use farhelm_proto::{LaunchHarness, LaunchPermission, LaunchSelection, SessionLaunch};
@@ -447,8 +451,19 @@ mod tests {
             };
             for (argv, old) in [(start, old_start), (resume, old_resume)] {
                 if old {
-                    assert_eq!(&argv[5..7], ["-c", r#"approvals_reviewer="auto_review""#]);
-                    argv.drain(5..7);
+                    assert_eq!(&argv[1..2], ["--approve-for-me"]);
+                    argv.splice(
+                        1..2,
+                        [
+                            "-a",
+                            "on-request",
+                            "-s",
+                            "workspace-write",
+                            "-c",
+                            r#"approvals_reviewer="auto_review""#,
+                        ]
+                        .map(str::to_string),
+                    );
                 }
             }
             assert_eq!(copy.yolo(), Some(false));

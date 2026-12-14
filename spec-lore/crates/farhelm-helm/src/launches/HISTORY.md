@@ -40,6 +40,12 @@ nothing here is a current rule.
   changed; source: plan `codex-guarded-review` and its landing spec review.
 - 2026-12-12 (R-72T7N): the `grok-build` plan extended Antigravity (TUI)'s end-of-options handling to Grok Build 2.x. A
   Custom field ending in `--` could otherwise turn the conversation selector into prompt text.
+- 2026-12-13 (R-HZQNR, R-Q3STY, R-416A7, R-XAPXM): from protocol 106 the compiler no longer writes Codex's reasoning
+  effort (`-c model_reasoning_effort=...`) or trust (`-c {codex:trusted-cwd}`, `-c {codex:untrusted-cwd}`) into a
+  launch's commands, because Codex deprecated `-c`; the supervisor carries both in the launch's per-session profile.
+  Saved launches keep their words. Changing a saved Codex launch's trust removes the old marker, which would otherwise
+  outrank the profile, and the rules now say trust override where they said trust argument; source: PR 2 of the approved
+  `codex-profile-launches` plan.
 
 ## Custom agents
 

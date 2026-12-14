@@ -176,3 +176,9 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
   dropped between them. The manifest now declares `durability-and-upgrades`, which the stream's checkpointed separator
   and replay ordering serve. Source: the maintainer's triage decision of 2026-12-12 (outcome
   `trailing-replay-startup-notices.md`).
+- 2026-12-13 (R-AM8G7, R-BHMV9): protocol 106 changes no message. It marks the point where the helm stops compiling a
+  Codex launch's reasoning effort and workspace trust into its command as deprecated `-c` overrides and leaves them to
+  the supervisor's per-session Codex profile. For a Guarded launch the profile also carries the approval and sandbox
+  settings that keep later conversations Guarded, since the command's `--approve-for-me` covers only the first. A
+  supervisor that predates the profile would drop all of them silently. The new R-AM8G7 records why the hello refuses
+  those supervisors; source: PR 2 of the approved `codex-profile-launches` plan

@@ -1276,10 +1276,22 @@ fn assert_process_argv(case: &AcceptedCase, argv: &str) {
         Selector::Structured(selection) => {
             assert_eq!(selection.harness, LaunchHarness::Codex);
             assert!(words.windows(2).any(|pair| pair == ["-m", "gpt-6.2-sol"]));
+            // Effort travels in the per-session profile the command names,
+            // not as a `-c` word (R-46AQ9); the profile's contents are the
+            // supervisor's tests' to check.
+            assert!(
+                !words
+                    .iter()
+                    .any(|word| word.starts_with("model_reasoning_effort")),
+                "{} must not carry effort on its command line: {argv}",
+                case.label
+            );
             assert!(
                 words
-                    .iter()
-                    .any(|word| word == "model_reasoning_effort=high")
+                    .windows(2)
+                    .any(|pair| pair[0] == "--profile" && pair[1].starts_with("farhelm-")),
+                "{} must name its per-session profile: {argv}",
+                case.label
             );
             assert!(words.iter().any(|word| word == "--yolo"));
         }

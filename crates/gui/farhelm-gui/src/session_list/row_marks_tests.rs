@@ -571,12 +571,14 @@ fn a_direct_agents_description_names_what_its_protocol_applies() {
     );
 }
 
-// Both generations of saved command get the same help. Keep the expected words
+// Every generation of saved command gets the same help, which names today's flag. Keep the expected words
 // independent of the shared definitions the launcher and the shield read.
-const CODEX_GUARDED: &str = "Codex — Guarded · Codex workspace sandbox\nOn new launches these flags ask Codex to review eligible actions for you, \
-     even if you chose manual review in Codex. Codex can still refuse or ask you. Managed policy can limit review.";
-const CODEX_FLAGS: &str =
-    r#"Flags: -a on-request -s workspace-write -c approvals_reviewer="auto_review""#;
+const CODEX_GUARDED: &str = "Codex — Guarded · Codex workspace sandbox\nOn new launches this flag asks Codex to review approval \
+     requests for you in its workspace sandbox, even if you chose manual review in Codex. Codex can still refuse or ask \
+     you. The flag covers the conversation the launch opens. Farhelm also puts these settings in the session's Codex \
+     profile for later conversations, where a trusted project's own Codex settings can override them. Managed policy \
+     can limit review.";
+const CODEX_FLAGS: &str = "Flags: --approve-for-me";
 
 /// The hover help is the description's paragraphs, each a host sentence the paragraph tooltip draws with a line
 /// between them, as the old app drew help with paragraphs. A sentence lays its parts out as one wrapping row, so a host
@@ -584,8 +586,9 @@ const CODEX_FLAGS: &str =
 /// "Launched with:" label that way. Specified, exactly: a guarded Codex launch's help is four paragraphs (the mode with
 /// its heading's line break, Guarded's flags, the caveat, and `Launched with: <command>`), the paragraphs read together
 /// with blank lines are the accessible name, and in every paragraph the host value comes after all of the app's words
-/// and no line break. Only the stored command quotes the TOML assignment for the shell. The Flags paragraph shows
-/// the literal argument.
+/// and no line break. The stored command is one an earlier helm composed, so its TOML assignment shows the shell
+/// quoting only Launched with applies, while the Flags paragraph names today's flag; a launch composed today reads
+/// `Launched with: codex --approve-for-me`.
 #[test]
 fn the_hover_help_is_the_descriptions_paragraphs() {
     let launch = agent(
@@ -612,6 +615,18 @@ fn the_hover_help_is_the_descriptions_paragraphs() {
         ]
     );
     assert_eq!(paragraphs.join("\n\n"), described(launch.clone(), false));
+    assert_eq!(
+        hovered(
+            agent("codex", json!("guarded"), &["codex", "--approve-for-me"]),
+            false
+        ),
+        [
+            CODEX_GUARDED,
+            CODEX_FLAGS,
+            CAVEAT,
+            "Launched with: codex --approve-for-me"
+        ]
+    );
     for paragraph in Description::of(&decoded(launch), false, None).help("help") {
         let parts = format!("{paragraph:?}");
         if let Some(value) = parts.find("Mono(") {

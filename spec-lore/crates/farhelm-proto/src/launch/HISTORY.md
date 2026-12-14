@@ -47,3 +47,8 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   create-field accounting into farhelm-proto so the helm checks an environment launch against it before anything is
   registered, billed or put on an approval card; source: the plan's planning spec-compliance review and the triage
   outcome `trailing-recipe-launch-combined-budget-checked-after-billing.md`
+- 2026-12-13 (R-EC7RJ, R-CDEEH): the `codex-profile-launches` plan moved Codex's trust off the command line into its
+  per-session profile, so the summary now says custom words go before any trust flags, and both texts name the
+  harness-reserved options R-QTED7 refuses. R-CDEEH now says that the supervisor reads the stored selection wherever its
+  own work needs it, which from then on includes Codex's effort and trust; the supervisor already read it before
+  (wrapper prefix, direct-agent mode and model, permission normalization), so no obligation changed.

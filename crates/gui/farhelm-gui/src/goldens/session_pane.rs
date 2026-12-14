@@ -233,7 +233,8 @@ pub(super) fn hook_setup_hint(_: &SceneState, _: &mut Window, cx: &mut App) -> A
         .into_any_element()
 }
 
-/// Both flag-based trust hints use the words shown in an ordinary folder.
+/// The Codex and Muse trust hints, with the words shown in an ordinary folder (named for when both answered through a
+/// command-line flag; Codex now answers through its per-session profile).
 pub(super) fn flag_agent_trust_hints(_: &SceneState, _: &mut Window, cx: &mut App) -> AnyElement {
     use crate::settings::TrustAgent;
 
@@ -297,7 +298,7 @@ pub(super) fn session_details_bar_setup(state: &SceneState, _: &mut Window, cx: 
         )
         .annotation("stopped by user")
         .host_name("deploy@buildbox.example.invalid")
-        .invocation("codex -m gpt-5 -c 'model_reasoning_effort=high' --yolo"),
+        .invocation("codex -m gpt-5 --yolo"),
         row(
             "h",
             "Migrate the auth tokens",

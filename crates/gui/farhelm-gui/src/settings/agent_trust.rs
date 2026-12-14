@@ -246,7 +246,8 @@ impl TrustAgent {
                  those directories, so Claude may still ask there."
             }
             TrustAgent::Codex => {
-                "Farhelm passes Codex a per-launch trust option. Codex keeps its saved configuration."
+                "Farhelm passes Codex the trust answer in a temporary per-session profile in its configuration \
+                 folder. Your own config.toml stays as it is."
             }
             TrustAgent::Muse => {
                 "Farhelm passes Muse a per-launch trust option. Muse keeps its saved configuration."
@@ -290,8 +291,8 @@ impl TrustAgent {
     }
 
     /// Whether the block carries the caution box under its help: only Claude's, whose trust is an edit of Claude's own
-    /// settings file, with the risks that brings (R-RBSN0: "The caution explains ..."). The others pass a command-line
-    /// option, whose risk their help states in one sentence.
+    /// settings file, with the risks that brings (R-RBSN0: "The caution explains ..."). The others pass a per-launch
+    /// answer (a command-line option, or Codex's per-session profile), whose risk their help states in one sentence.
     pub(super) fn has_caution(self) -> bool {
         match self {
             TrustAgent::Claude => true,
@@ -341,10 +342,11 @@ impl TrustAgent {
 
     /// The trust hint band's words for the agent, `None` for an agent without a hint (Pi). Claude's are the old
     /// `ClaudeTrustBand`'s (`claude_trust.rs`), which point at the caveats of editing Claude's own file; Codex's and
-    /// Muse's are the old `AgentTrustBand`'s (`workspace_trust.rs`), whose mechanism is a command-line flag, both at
-    /// reference commit `24bc0580`.
+    /// Muse's are the old `AgentTrustBand`'s (`workspace_trust.rs`), both at reference commit `24bc0580`. Muse's
+    /// mechanism is still a command-line flag. Codex's answer moved into the per-session profile Farhelm passes it with
+    /// `--profile` once Codex deprecated the `-c` override that carried it, so its band no longer says flag.
     pub(crate) fn band_words(self) -> Option<BandWords> {
-        // The flag-based agents' explanation after their lead.
+        // Muse's explanation after its lead.
         const FLAG: &str = "Farhelm can answer it through a command-line flag. It's off by \
                             default because repository hooks, settings and commands are then trusted.";
         match self {
@@ -358,7 +360,8 @@ impl TrustAgent {
             }),
             TrustAgent::Codex => Some(BandWords {
                 lead: "Codex asks about trust for this folder. ",
-                rest: FLAG,
+                rest: "Farhelm can answer it in the settings it gives Codex for each session. It's off by default \
+                       because repository hooks, settings and commands are then trusted.",
                 settings: "Settings",
                 settings_help: "Open Settings at the Codex folder-trust switch",
                 dismiss_help: "Stop showing this Codex note for every session; Settings can turn it back on",

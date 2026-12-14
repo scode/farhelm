@@ -40,22 +40,23 @@ the helm store (`crates/farhelm-helm/src/store.rs`, `crates/farhelm-helm/src/sto
 
 **Workspace trust in a compiled launch**
 
-- R-XAPXM: For a new composition the helm resolves destination trust in the selection and commands before approval or
-  dispatch. The compiler can reproduce a built-in launch from that selection without reading settings. Trust edits on
-  saved launches preserve the other arguments (R-JW1F1).
+- R-XAPXM: For a new composition the helm resolves destination trust in the selection, and in the commands where trust
+  is a flag, before approval or dispatch. The compiler can reproduce a built-in launch from that selection without
+  reading settings. Trust edits on saved launches preserve the other arguments (R-JW1F1).
 - R-X4VC4: The helm derives workspace trust when composing: disposable destinations enable it where the harness supports
   it, other destinations use the agent's Settings switch.
 - R-416A7: Before enabling automatic trust, the helm checks Custom words for the harness's own trust options and, if it
-  finds one, omits its own trust argument (best effort; recognized forms in detail).
+  finds one, omits its own trust override (best effort; recognized forms in detail).
 - R-SQ1VK: Pi's trust classifier covers selections that carry Custom words; fresh structured Pi launches only offer
   YOLO.
-- R-HZQNR: Codex trust compiles to a whole-argument marker the supervisor fills once any checkout has fixed the cwd;
-  omitted trust adds no Codex override.
+- R-HZQNR: Codex trust compiles to no argument: the selection carries it, and the supervisor writes it into the launch's
+  per-session profile once any checkout has fixed the cwd; omitted trust adds no Codex override.
 - R-NCWN2: Muse trust true adds `--trust-workspace`; false adds no flag and cannot undo trust granted by `--yolo` or
   vendor settings (accepted gap).
 - R-K0V5Y: Pi trust true adds `--approve` and false adds `--no-approve`, independent of Pi's YOLO tool mode.
 - R-Q3STY: The trust-false compile branches remain only for old stored launches (plain Restart and Replace included);
-  new composition uses true or omits the field.
+  new composition uses true or omits the field. An earlier helm's Codex trust marker is recognized only to remove it
+  when a stored launch's trust changes, or to refuse that change when the marker disagrees with the recorded choice.
 - R-BK5AV: Antigravity (TUI) trust true adds `--settings` with a canonical-directory JSON slot the supervisor fills, for
   plain folders and managed checkouts alike.
 - R-72T7N: The compiler puts the conversation selector before a bare `--` for Antigravity (TUI) and Grok Build 2.x.
@@ -249,10 +250,11 @@ review
 ### R-XAPXM: Reproducing the resolved launch
 
 The helm can compile a draft to validate it before it knows the destination. It resolves trust before compiling the
-trust arguments. A newly composed built-in launch must agree with what the pure compiler would produce from the resolved
-selection (R-NZB2S), so the YOLO guard can reproduce it exactly. A saved launch whose trust arguments were recomputed
-(agent clone, inherited spawn) keeps its other arguments and can differ from a fresh compile; the YOLO rule judges such
-a copy (R-6HYAQ).
+trust arguments. Codex has none since protocol 106: its trust lives only in the selection, which the supervisor turns
+into the launch's per-session profile (R-46AQ9). A newly composed built-in launch must agree with what the pure compiler
+would produce from the resolved selection (R-NZB2S), so the YOLO guard can reproduce it exactly. A saved launch whose
+trust arguments were recomputed (agent clone, inherited spawn) keeps its other arguments and can differ from a fresh
+compile; the YOLO rule judges such a copy (R-6HYAQ).
 
 enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::create_normalizes_workspace_trust_at_destination_dispatch,
 review
@@ -271,7 +273,8 @@ test:crates/farhelm-helm/src/sessions_tests.rs::a_persistent_sandbox_uses_its_wo
 The check looks at the Custom option words before a bare `--`. It recognizes Antigravity `--settings` and
 `--settings=...`; Pi `--approve` and `--no-approve`; and Codex `-c` or `--config` assignments to the `projects` table,
 to one project's inline table, or to a dotted project `trust_level` key. When it finds one, the resolved selection omits
-Farhelm's own trust argument and the approval card omits its trust indicator.
+Farhelm's own trust override (for Codex, the trust its per-session profile would carry) and the approval card omits its
+trust indicator.
 
 Accepted gap: the check is best effort; Custom words outside these forms are not detected.
 
@@ -285,9 +288,12 @@ enforced_by: review
 
 ### R-HZQNR: Codex trust
 
-Codex trust true and false compile to whole-argv config markers. The supervisor fills the marker at the shared spawn
-seam, after any GitHub checkout has fixed the final cwd, with a trusted or untrusted project override; the cwd is quoted
-as a TOML key and resolved on the target host.
+Codex trust true and false add nothing to the start or resume command; the selection records the choice. The supervisor
+writes it into the launch's per-session profile (R-46AQ9) after any GitHub checkout has fixed the final cwd, as a
+trusted or untrusted project entry for the cwd resolved on the target host. Codex deprecated the `-c` override that
+helms before protocol 106 compiled here, a whole-argument `{codex:trusted-cwd}` or `{codex:untrusted-cwd}` marker, and a
+supervisor older than 106 would drop the choice (R-AM8G7). Saved launches that still carry the marker keep it, and the
+supervisor still fills it (R-B4ZCE), until their trust changes (R-Q3STY).
 
 enforced_by: test:crates/farhelm-helm/src/launches.rs::workspace_trust_compiles_only_for_supported_harnesses, review
 
@@ -303,7 +309,16 @@ enforced_by: test:crates/farhelm-helm/src/launches.rs::workspace_trust_compiles_
 
 ### R-Q3STY: Trust-false branches are for old launches
 
+A change of trust on a saved Codex launch that an earlier helm composed takes its `-c {codex:trusted-cwd}` or
+`-c {codex:untrusted-cwd}` off both commands and adds nothing, so the new choice reaches Codex only through its
+per-session profile; a `-c` override outranks the profile, so a marker left in place would keep the old answer. The
+launch's other words stay, including an earlier helm's `-c model_reasoning_effort=...`, which repeats the effort the
+selection still records. A marker for a choice other than the recorded one means the command and the selection disagree,
+and the edit is refused. An unchanged choice leaves the saved launch as it is.
+
 enforced_by: test:crates/farhelm-helm/src/launches.rs::stored_trust_replacement_preserves_historical_nontrust_words,
+test:crates/farhelm-helm/src/launches.rs::stored_trust_replacement_strips_an_earlier_helms_codex_markers,
+test:crates/farhelm-helm/src/launches.rs::stored_trust_replacement_refuses_unrecognized_boundaries,
 test:crates/farhelm-helm/src/sessions_tests.rs::plain_replace_retains_stored_workspace_trust_and_historical_words
 
 ### R-BK5AV: Antigravity (TUI) trust

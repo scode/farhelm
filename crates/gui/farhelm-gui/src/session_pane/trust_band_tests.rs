@@ -838,9 +838,14 @@ fn a_dont_show_again_while_another_preference_save_is_out_says_why(cx: &mut Test
 
 // ---- Which agent asks -----------------------------------------------------------------------------------------------
 
-/// The flag-based agents' explanation after their lead (the old `AgentTrustBand`'s).
+/// Muse's explanation after its lead (the old `AgentTrustBand`'s).
 const FLAG: &str = "Farhelm can answer it through a command-line flag. It's off by default \
                     because repository hooks, settings and commands are then trusted.";
+
+/// Codex's explanation after its lead. Its answer travels in the per-session profile Farhelm passes Codex rather than
+/// in a flag, so it no longer shares Muse's words.
+const PROFILE: &str = "Farhelm can answer it in the settings it gives Codex for each session. It's off by default \
+                       because repository hooks, settings and commands are then trusted.";
 
 /// The agent the band names decides whose switch it advertises and whose dismissal it stores, so a session must never
 /// borrow another agent's: the harness-neutral question flag says only that some agent asks (the old
@@ -1011,7 +1016,7 @@ fn codexs_band_is_its_own(cx: &mut TestAppContext) {
         cx,
         CODEX,
         MUSE,
-        &format!("Codex asks about trust for this folder. {FLAG}"),
+        &format!("Codex asks about trust for this folder. {PROFILE}"),
     );
 }
 

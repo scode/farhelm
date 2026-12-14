@@ -5740,15 +5740,82 @@ async fn replace_of_an_agent_launch_copies_its_stored_launch() {
             "{farhelm_args}".to_string(),
         ]),
     };
-    assert_plain_replace_copies_stored_launch(stored).await;
+    assert_plain_replace_copies_stored_launch(stored, true).await;
 }
 
 /// Plain Replace retains true, false and omitted trust without consulting
-/// current Settings. The wire assertion also catches recompilation
-/// that loses historical argv, rather than checking only selection metadata.
+/// current Settings, and sends a Guarded Codex launch an earlier helm stored
+/// (before protocol 106) to the supervisor word for word. The wire assertion
+/// also catches recompilation that loses historical argv, rather than
+/// checking only selection metadata.
+///
+/// Why the hand-written Guarded case: since protocol 106 the compiler leaves
+/// Codex's effort and trust out of the command and spells Guarded as
+/// `--approve-for-me`, so the compiled fixtures below no longer carry any of
+/// the `-c` words a launch saved by an earlier helm still has. Those saved
+/// launches must keep working on plain Replace (R-QK6P5, R-JRBR8), with the
+/// supervisor filling the old trust marker (R-B4ZCE); a recompile here would
+/// silently trade them for today's words. The words are written out rather
+/// than taken from the compiler for the same reason: the compiler no longer
+/// produces them. The case is Guarded, not YOLO, so it also covers the Replace
+/// that needs no YOLO confirmation.
 #[farhelm_testtrace::test]
 async fn plain_replace_retains_stored_workspace_trust_and_historical_words() {
-    use farhelm_proto::{LaunchHarness, LaunchPermission, LaunchSelection, SessionLaunch};
+    use farhelm_proto::{
+        LaunchEffort, LaunchHarness, LaunchPermission, LaunchSelection, SessionLaunch,
+    };
+
+    // A Guarded Codex launch with effort `high` and trust granted, exactly as
+    // the helm compiled it before protocol 106: effort as a `-c` override, the
+    // `-a`/`-s`/`-c approvals_reviewer` Guarded flags, and the trust marker,
+    // with the resume command sharing that prefix.
+    let prefix = [
+        "codex",
+        "-c",
+        "model_reasoning_effort=high",
+        "-a",
+        "on-request",
+        "-s",
+        "workspace-write",
+        "-c",
+        r#"approvals_reviewer="auto_review""#,
+        "-c",
+        "{codex:trusted-cwd}",
+    ];
+    let words = |tail: &[&str]| -> Vec<String> {
+        prefix
+            .iter()
+            .chain(tail)
+            .map(|word| (*word).to_string())
+            .collect()
+    };
+    let earlier_guarded = SessionLaunch::Agent {
+        custom_reporting: None,
+        selection: LaunchSelection {
+            custom_agent: None,
+            harness: LaunchHarness::Codex,
+            model: None,
+            effort: Some(LaunchEffort::High.into()),
+            permissions: Some(LaunchPermission::Guarded),
+            permission_flags: None,
+            wrapper_prefix: None,
+            container: None,
+            workspace_trust: Some(true),
+        },
+        start: words(&["{farhelm_args}"]),
+        resume: Some(words(&["resume", "{conversation}", "{farhelm_args}"])),
+    };
+    // Premise: today's compiler would compose this selection differently, so
+    // only a byte-for-byte copy can produce the words asserted on the wire.
+    let SessionLaunch::Agent { selection, .. } = &earlier_guarded else {
+        unreachable!("built as an agent launch above");
+    };
+    assert_ne!(
+        crate::launches::compile(selection.clone()).unwrap(),
+        earlier_guarded,
+        "premise: the earlier helm's words differ from today's composition"
+    );
+    assert_plain_replace_copies_stored_launch(earlier_guarded, false).await;
 
     for trust in [None, Some(false), Some(true)] {
         let mut stored = crate::launches::compile(LaunchSelection {
@@ -5771,20 +5838,28 @@ async fn plain_replace_retains_stored_workspace_trust_and_historical_words() {
             .as_mut()
             .expect("Codex has a resume command")
             .insert(1, "--historical-flag".into());
-        assert_plain_replace_copies_stored_launch(stored).await;
+        assert_plain_replace_copies_stored_launch(stored, true).await;
     }
 }
 
 /// Exercise the complete plain-Replace route against an exact stored launch.
 /// The peer accepts only create then delete, so a new trust ownership query
 /// fails instead of silently changing this same-folder retention policy.
-async fn assert_plain_replace_copies_stored_launch(stored: farhelm_proto::SessionLaunch) {
+///
+/// `yolo` is whether the stored launch counts as YOLO: such a Replace is first
+/// refused with the confirmation header and then sent with the confirmation,
+/// while any other is sent once without one and must not be refused.
+async fn assert_plain_replace_copies_stored_launch(
+    stored: farhelm_proto::SessionLaunch,
+    yolo: bool,
+) {
     use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
     use farhelm_proto::{ControlMsg, Frame, SessionInfo};
 
-    assert!(
+    assert_eq!(
         crate::yolo_guard::create_is_yolo(&stored),
-        "premise: the stored launch needs the confirmation asserted below"
+        yolo,
+        "premise: the stored launch's YOLO classification decides the confirmation asserted below"
     );
     let (client_side, peer_side) = tokio::io::duplex(64 * 1024);
     let source = SessionInfo {
@@ -5852,21 +5927,27 @@ async fn assert_plain_replace_copies_stored_launch(stored: farhelm_proto::Sessio
     });
 
     harness.await_refreshed(local).await;
-    let (refused, headers, _) = post_text_headers(
-        &harness,
-        &harness.local_session_uri("/api/sessions/sess-1/replace"),
-        serde_json::json!({}),
-    )
-    .await;
-    assert_eq!(refused, axum::http::StatusCode::CONFLICT);
-    assert_eq!(
-        headers[farhelm_proto::http::YOLO_CONFIRMATION_HEADER],
-        farhelm_proto::http::YOLO_CONFIRMATION_REQUIRED
-    );
+    if yolo {
+        let (refused, headers, _) = post_text_headers(
+            &harness,
+            &harness.local_session_uri("/api/sessions/sess-1/replace"),
+            serde_json::json!({}),
+        )
+        .await;
+        assert_eq!(refused, axum::http::StatusCode::CONFLICT);
+        assert_eq!(
+            headers[farhelm_proto::http::YOLO_CONFIRMATION_HEADER],
+            farhelm_proto::http::YOLO_CONFIRMATION_REQUIRED
+        );
+    }
     let (status, body) = post_text(
         &harness,
         &harness.local_session_uri("/api/sessions/sess-1/replace"),
-        serde_json::json!({"confirm_yolo":true}),
+        if yolo {
+            serde_json::json!({"confirm_yolo":true})
+        } else {
+            serde_json::json!({})
+        },
     )
     .await;
     assert_eq!(status, axum::http::StatusCode::OK, "{body}");

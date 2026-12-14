@@ -90,9 +90,9 @@ run. The map of where each per-harness answer lives is the module docs of
 - R-9YE65: Antigravity's `{antigravity:trusted-cwd}` is filled only in a structured Antigravity launch's trust option
   and stays literal in a command launch.
 - R-ZW5KV: Codex's `{farhelm_args}` always starts with `--no-daemon`, even when its hook is disabled or skipped.
-- R-46AQ9: Codex's `{farhelm_args}` carries its hooks, a structured launch's effort and trust overrides and the custom
-  endpoint a recipe or SSH host selects in a per-launch profile the shim writes before exec, only when non-empty; argv
-  holds only `--no-daemon`, `--dangerously-bypass-hook-trust`, `--enable hooks` and `--profile <name>`.
+- R-46AQ9: Codex's `{farhelm_args}` carries its hooks, a structured launch's effort, trust and Guarded overrides and the
+  custom endpoint a recipe or SSH host selects in a per-launch profile the shim writes before exec, only when non-empty;
+  argv holds only `--no-daemon`, `--dangerously-bypass-hook-trust`, `--enable hooks` and `--profile <name>`.
 - R-FMHBT: Every spawn re-expands the stored `{farhelm_args}`, so an existing Codex agent session or declared-Codex
   command session (excluding legacy sessions, R-89EZQ) gains `--no-daemon` at its next start, restart or resume; a
   running process keeps its old command.
@@ -186,12 +186,12 @@ enforced_by: test:crates/farhelm-supervisor/src/agent_kind/mod.rs::codex_no_daem
 
 ### R-46AQ9: Codex's per-launch profile
 
-Beyond R-T7RS3 (the profile's lifecycle in `$CODEX_HOME`): the settings go into a profile because Codex deprecated its
-`-c` overrides. The integration returns them as a generic `LaunchSpec.profile` payload, which the shim writes knowing
-nothing of Codex. The effort and trust overrides are always the stored selection's: no command is read for them, a
-structured launch's included (R-V7NRR). A launch an earlier helm stored can still carry the same settings as `-c`
-arguments; Codex ranks those above the profile, and the helm compiled both from one selection, so they agree. The
-profile's name carries the session and generation, so a Restart never reuses its predecessor's path.
+Beyond R-T7RS3 (the profile's lifecycle): the settings go into a profile because Codex deprecated its `-c` overrides.
+The integration returns them as a generic `LaunchSpec.profile` payload the shim writes knowing nothing of Codex. The
+effort, trust and Guarded overrides are always the stored selection's: no command is read for them, a structured
+launch's included (R-V7NRR). Settings an earlier helm left on a launch's command line outrank the profile and match it,
+bar the reviewer that older Guarded flags lack (R-ANTM3). The profile's name carries the session and generation, so a
+Restart never reuses its predecessor's path.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/agent_kind/mod.rs::codex_profile_carries_each_override_only_when_present,
