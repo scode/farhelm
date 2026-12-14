@@ -123,3 +123,69 @@ Spec compliance:
 - The whole stack then had a fresh blind review in two shards: reviewed clean at this revision. It found nothing that
   needed a change; its record-only findings are the items under follow-ups.
 - It answered no to every cross-cutting concern: wire, stored formats, restart survival, installer, CLI and credentials.
+
+### Landing
+
+#### What else landed, and how it met this plan
+
+Since this plan's stack was based, main gained two plans besides bookkeeping:
+
+- codex-profile-launches: Codex launches carry their settings in a per-session profile file.
+- delete-leftover-agent-runs: Delete and Replace end a leftover agent run in a host no runtime holds, instead of
+  refusing over it.
+
+This plan was the only one in the round. The rebase applied cleanly, and each file's changes were identical before and
+after it.
+
+The cross-plan review, the monitor's and an independent one, found no interaction. None of the plan's tests relied on
+Delete refusing over a leftover run, or on a helper main removed; the one Delete its tests make is of a live session,
+which neither version of the rules refuses. The Codex profile changes touch nothing these tests and fakes use, and every
+test the plan's spec citations name exists after the rebase.
+
+#### Reviews at landing
+
+The spec-compliance review ran on the rebased stack in two shards. One came back clean. The other asked for one fix in
+this work: the summary of the session-hold rule said a directly integrated agent's host child starts straight on the
+hold step, while the rule's own detail and the launch rules say the child first runs the protocol pre-step, which then
+starts the hold step. One of the plan's new tests checks exactly that order. The landing corrected the summary, in
+PR 02.
+
+The landing also fixed a formatting failure: PR 05 added a test to a rule's list of enforcing tests in a way the
+formatter rewraps.
+
+The summary fix went through a delta review, which came back clean. So: reviewed, then verified via delta review.
+
+The reviews recorded points that need nothing now. Like the executor's report, they note that golden checkpoints of the
+newest format are still only decoded in some cases rather than adopted by a real host, and that the new test citations
+of the Antigravity part add warnings of a known kind. They also suggest naming the new `/clear` after Restart test among
+the tests that enforce the rule it checks.
+
+Nothing in the executor's report was made untrue by the landing.
+
+#### Checks
+
+Checks run now, on the plan's rebased stack before the landing's fixes:
+
+- On the arm64 Linux test worker: `cargo clippy --workspace --all-targets`, clean apart from one warning already on
+  main; `cargo build -p farhelm --bins`; through `python3 scripts/record-test-run.py`, the library tests of the four
+  crates the plan changes
+  (`cargo nextest run --lib -p agent-host -p farhelm-fixtures -p farhelm-helm-client -p farhelm-supervisor`, b5838947:
+  2182 passed, 12 ignored by design), the agent host's integration tests the plan edits (`host_lifecycle`,
+  `host_process`, `journal_model`, `protocol_codec`; 78963c09: 59 passed), the fake agent's tests (`fake_acp`, 014c417f:
+  10 passed), the session hold tests (`session_hold`, ef5205f7: 8 passed) and the end-to-end `direct_agents` module
+  (063bf3a8: 24 passed). One end-to-end test, `the_protocol_survives_a_login_zsh`, skipped itself at runtime because the
+  worker has no zsh, and neither does the monitor's machine; the plan's isolation fix to that test stays unexercised, as
+  the executor's report also says.
+- Locally: `python3 -B scripts/spec-for check` (0 errors); `cargo fmt --check`; `dprint check` on the changed files,
+  which failed on one rule's list of enforcing tests that PR 05 extended, fixed at landing; the changelog lint;
+  `python -B scripts/check-test-sleeps.py` (0 unexplained); `python3 scripts/check-agents-md.py`, since the stack
+  deletes review-feedback files.
+
+Checks run now, after the fixes: `dprint check` and `python3 -B scripts/spec-for check` (0 errors) on the two edited
+spec files.
+
+Reused: nothing from before this round. The fixes changed only a rule summary and the wrapping of a list of enforcing
+tests, which no test reads.
+
+Skipped: the full test battery, because the plan changes tests, fixtures and spec text only and the runs above cover
+every suite it edits; the desktop app and browser suites, since nothing they show or send changed.
