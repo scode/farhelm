@@ -15,7 +15,8 @@ in the crate's `README.md` and has no rules here yet.
 **Printed file paths**
 
 - R-NGDBY: Printed file paths are recognized conservatively, after program hyperlinks (OSC 8) and printed web links, in
-  link order; `text_links` applies the same rules to one plain-text line, offering no paths past the length limit.
+  link order; `text_links` applies the same rules to one plain-text line, offering no links past the length limit
+  (R-1A6GH).
 - R-2F1VQ: Plain schemes and protocol-relative tokens are never file paths.
 - R-E1B0S: Accepted gap: whitespace, quotes and brackets delimit printed paths, so a file name with spaces is never
   offered.
@@ -51,10 +52,12 @@ in the crate's `README.md` and has no rules here yet.
 
 The recognizer is `src/paths.rs`; the order is the order in which a line's links are offered. `text_links` applies the
 same web-address and path rules to one line of plain text that has no cells (a directly integrated agent's transcript
-row): web addresses own their bytes first, and a line past the length limit offers no paths.
+row): web addresses own their bytes first, and a line past the 8192 UTF-16 unit limit (R-1A6GH) is not linkified (offers
+neither web addresses nor paths).
 
 enforced_by: test:tests/paths.rs::hyperlinks_and_web_addresses_own_their_cells_and_a_path_never_opens_a_browser,
-test:tests/paths.rs::a_line_of_plain_text_offers_web_addresses_and_paths_in_order
+test:tests/paths.rs::a_line_of_plain_text_offers_web_addresses_and_paths_in_order,
+test:tests/paths.rs::a_plain_text_line_past_the_unit_limit_offers_no_web_addresses_either
 
 ### R-2F1VQ: Schemes are not paths
 
@@ -83,7 +86,8 @@ test:tests/paths.rs::a_concealed_program_link_keeps_ownership_over_a_printed_pat
 
 The unit bound is `MAX_TEXT_UNITS` in `src/paths.rs`.
 
-enforced_by: test:tests/paths.rs::the_detector_reaches_129_rows_and_8192_units_of_a_wrapped_line
+enforced_by: test:tests/paths.rs::the_detector_reaches_129_rows_and_8192_units_of_a_wrapped_line,
+test:tests/paths.rs::a_plain_text_line_past_the_unit_limit_offers_no_web_addresses_either
 
 ### R-PZBP1: Only a printed path names a file
 

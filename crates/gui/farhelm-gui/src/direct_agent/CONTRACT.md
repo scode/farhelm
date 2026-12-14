@@ -18,6 +18,11 @@ reason = "Nine rules cover the set, stream, escaping, queue, transcript defaults
 file = "INTERNALS.md"
 kind = "size"
 reason = "13 rules across queue, transcript, focus, slash menu, keys, attachments, drafts, copy and links. The slash menu's lifecycle, the two link paths, the mid-turn send gate and when an interrupt can go out before a turn's start each need their own reasoning. With the enforcing tests they take the file to about 38 KB. Splitting the file would separate the send and interrupt rules from the queue and transcript state they read."
+
+[[allowance]]
+file = "INTERNALS.md"
+kind = "summary"
+reason = "R-NFHM0's summary names the held-back display and the raised refusal as well as cross-style recognition and the undisturbed press; with the other 12 rule summaries it comes to about 3.1 KB, just over the 3.0 KB cap; left for summary maintenance"
 +++
 
 # Direct-agent surface: contract

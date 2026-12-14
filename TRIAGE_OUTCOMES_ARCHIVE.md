@@ -56535,3 +56535,61 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   (offset still advancing, stderr still kept for the excerpt), and modes are kept once per ID at opening and on
   restore. Change `kmpnyrvnxyyqrtpkrsnpylqlwtnrwtvw`, bookmark `plan/direct-agent-runtime-stability/10-direct-agent-core-edge`,
   [#5558](https://github.com/scode/farhelm/pull/5558/changes).
+
+## trailing-direct-agent-link-detection-and-disclosure-bugs.md
+
+- Outcome: `fix spec+code`.
+- Assessment: Bundled 5-sub-item finding (plus 3 overlapping follow-ups through f677bd92); verified against main
+  (04a8d5a6): 4 of 5 sub-items fully confirmed, 1 sub-item partly confirmed (earlier narrowing on open-display hint
+  refresh remains fixed). (1) Long-line scanning (`g19/f2`) — PARTLY CONFIRMED:
+  `crates/gui/farhelm-grid-model/src/paths.rs:161-167` calls `crate::links::text_web_ranges(text)` unconditionally
+  without any length cap and evaluates `text.encode_utf16().count() > MAX_TEXT_UNITS` (8192) without
+  `.take(MAX_TEXT_UNITS + 1)`; `crates/gui/farhelm-gui/src/direct_agent/transcript.rs:106,304` allows 2 MiB items (and
+  even larger for the newest item) with no per-line cap. However, the secondary claim of full re-scans on every cursor
+  blink, typing, hover, or scroll frame is refuted by `RowCache` in
+  `crates/gui/farhelm-gui/src/direct_agent/view.rs:2371-2407` (R-9AFFA), which skips rebuilding sentences unless
+  `transcript.generation()` advances; only streaming deltas to a growing unwrapped line trigger repeated O(N) scans
+  (O(N²) total). Spec tension: `crates/gui/farhelm-grid-model/CONTRACT.md` R-1A6GH says logical lines over 8192 UTF-16
+  units are not linkified, while R-NGDBY detail exempts only paths. (2) Refused remote loopback disclosure reopens
+  (`g20/f1`, `link/l25`) — CONFIRMED: `crates/gui/farhelm-gui/src/direct_agent/links.rs:346-354` checks
+  `self.file_ready` (which gates on `self.refused.is_none()`) for `LinkTarget::File`, but calls `self.hint(url, cx)`
+  without checking `self.refused.is_none()` for `LinkTarget::Web`, contradicting `self.refused`'s field comment
+  (`links.rs:199`) and `terminal/attached.rs:2934-2936` (`!self.refusal_waits_for_hover`). (3) Missing `StatusShown`
+  subscription (`g20/f2`) — CONFIRMED: `direct_agent/links.rs:224-225` only observes `files` and never subscribes to
+  `files::StatusShown` (unlike `terminal/attached.rs:619-621,3248-3256`); `links.rs:512-522` lets `self.refusal` shadow
+  `files.status_line(cx)`, and `links.rs:757-764` does not call `files.clear_status(cx)` on web refusal (unlike
+  `attached.rs:2652`). (4) Terminal refusal parity gaps (`g20/f3`, `link/l15`, `link/l16`) — CONFIRMED: (a)
+  `links.rs:571-583` keeps a clamped self-covering disclosure open over a stationary pointer rather than holding it back
+  like `attached.rs:2271-2280,3006-3014` (documented in `direct_agent/INTERNALS.md` R-NFHM0 lines 450-451, conflicting
+  with `CONTRACT/direct-agents.md` R-Z6HX9, `CONTRACT/file-links.md` R-FAJVX, `CONTRACT/terminal-links.md` R-5V0FF,
+  `terminal/CONTRACT.md` R-8CCXS, `direct_agent/CONTRACT.md` R-99F5K); (b) `direct_agent/view.rs:3738-3752` renders link
+  refusals only inline under overlays rather than raising via `layers::show_terminal_refusal` (`layers/CONTRACT.md`
+  R-FV5SS, `attached.rs:3160-3228`), so an approval card can paint over the refusal (lower paint order confirmed; exact
+  obscuration geometry unmeasured at runtime). (5) Hover not re-probed on scroll/tail-follow (`g20/f17`) — CONFIRMED:
+  `direct_agent/view.rs:3754-3797` has no `on_scroll` or post-paint hover re-probe (unlike `attached.rs:2155-2158`), and
+  `links.rs:262-284` checks only whether the row still holds the target, not whether the pointer still hits it (clicks
+  remain safe because `capture_press`/`pressed` re-query `link_at`). Not covered by
+  `plans/queue/link-and-tunnel-consent.md` (its PRs address cross-style link boundaries, unknown-vs-local gating, tab
+  changes, normalized URL length, presentation timing, mixed gestures, and warning accessibility).
+- Decision: Accepted Q3 per-item recommendation (`fix spec+code`: All five issues are real usability or terminal-parity
+  defects in the direct-agent transcript, none require architectural redesign (terminal tabs already solve items 2–5
+  cleanly), and aligning the two conflicting spec sentences removes ambiguity for future reviews.) on the 2026-12-12
+  triage page (submission 1). The maintainer requires an actual-complexity gate.
+- Completion criteria: 1. In `crates/gui/farhelm-grid-model/src/paths.rs::text_links`, short-circuit the
+  `MAX_TEXT_UNITS` (8192 UTF-16 units) check and skip both web-URL and path linkification past the limit (aligning
+  `R-NGDBY` with `R-1A6GH`, with regression test). 2. In
+  `crates/gui/farhelm-gui/src/direct_agent/links.rs::place_disclosure`, suppress web-link disclosures while
+  `self.refused.is_some()` until the pointer moves to another link or leaves, matching file links and `AttachedTerminal`
+  (with regression test for stationary repeat click). 3. In `TranscriptLinks::new` and `released`, subscribe to
+  `files::StatusShown` to clear `self.refusal`/`self.refused` when a download or copy status updates, and clear `files`
+  status when setting a web-link refusal (with regression test). 4. Bring `TranscriptLinks` into parity with
+  `AttachedTerminal` for (a) holding back a clamped self-covering disclosure over a stationary pointer so clicks produce
+  the "not visible" guidance, updating `direct_agent/INTERNALS.md` R-NFHM0 accordingly, and (b) raising the link refusal
+  above approval cards via `layers::show_terminal_refusal` (with regression tests). 5. Re-probe or clear
+  `TranscriptLinks` hover when the transcript scrolls or auto-follows new output so disclosures never stay pinned over
+  scrolled-past rows (with regression test). If execution reveals significant complexity the plan didn’t anticipate, use
+  `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and
+  its index entry.
+- Execution: Fixed as decided. Change `pmuuxtptumryypqypszopyxztkoqmrlk`, bookmark
+  `plan/tunnels-and-transcript-links/01-direct-agent-link-detection`,
+  [#5520](https://github.com/scode/farhelm/pull/5520/changes).

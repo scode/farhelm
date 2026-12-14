@@ -77,13 +77,18 @@ struct Pane {
 
 impl Render for Pane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let pane = div().w(self.width).h(self.height);
+        // The pane hands the approval region its bounds, as the app's main view does, so a test that installs the
+        // region gets its cards placed over the pane; without the region installed this draws nothing.
+        let anchor =
+            crate::layers::Anchor::for_element("direct-agent-test-pane-anchor", window, cx);
+        crate::approvals::region::set_pane(anchor.clone(), cx);
+        let pane = div().relative().w(self.width).h(self.height);
         let content = div()
             .size_full()
             .child(if self.shown {
-                pane.child(self.view.clone())
+                pane.child(self.view.clone()).child(anchor.track())
             } else {
-                pane
+                pane.child(anchor.track())
             })
             .child(test_support::button(AFTER_ID, &self.after));
         root::wrap(content, &self.root, window, cx)
@@ -150,10 +155,18 @@ struct Harness<'a> {
 /// A bootstrapped app connected to the fake helm, listing session `s1` as a direct agent's, with a view of it drawn
 /// in a window. The view has opened its stream (it opens at once), which is still attaching.
 fn harness(cx: &mut TestAppContext) -> Harness<'_> {
+    harness_with(cx, Vec::new())
+}
+
+/// [`harness`], with `more` collections in the helm's first snapshot: the client ignores changes to a collection it
+/// has no snapshot of, so a test that pushes approvals starts with an empty approvals collection here.
+fn harness_with(cx: &mut TestAppContext, more: Vec<CollectionState>) -> Harness<'_> {
     let (mut helm, connection) = test_support::started(cx);
     let (transfers, served) = FakeTransfers::new();
     cx.update(|cx| connection.update(cx, |connection, _| connection.serve_transfers(served)));
-    helm.connect(vec![direct_sessions(), empty_preferences()]);
+    let mut snapshot = vec![direct_sessions(), empty_preferences()];
+    snapshot.extend(more);
+    helm.connect(snapshot);
     cx.run_until_parked();
     let session = test_support::current(&connection, cx).expect("the snapshot opened a session");
     let opened = Opened::default();
@@ -5534,7 +5547,8 @@ fn a_remote_loopback_address_offers_a_tunnel_and_a_plain_click_opens_it_here(
 ///
 /// **Spec** A 4096-byte printed address still gets the offer when its serialization is longer. A roomy
 /// window shows the whole target and Cmd-click sends the printed address to the helm. In a window too
-/// short for the display, the visibility check fails and neither click opens anything.
+/// short for the display, the display can only be drawn over the pointer, so it is held back (R-8CCXS), and
+/// either click opens nothing and is refused as not visible.
 #[test]
 fn a_tunnel_at_the_printed_byte_limit_needs_the_whole_encoded_display() {
     // Use a link that would fit the terminal's 2048-unit search too, so the same text qualifies in both.
@@ -5560,33 +5574,32 @@ fn a_tunnel_at_the_printed_byte_limit_needs_the_whole_encoded_display() {
             assert!(h.points_at(0));
             h.answer_tunnel_read(true);
             test_support::show_next_frame(h.cx);
-            let panel = test_support::bounds(h.cx, "terminal-link-disclosure");
             let view = h.view.clone();
+            if clipped {
+                // Taller than the window, the display was pushed back over the pointer and held back, so the
+                // press reaches the link and finds no display.
+                assert!(
+                    h.read(|view, _| view.links.held_back()),
+                    "the display drawn over the pointer is held back"
+                );
+                assert!(!test_support::drawn(h.cx, "terminal-link-disclosure"));
+                assert_eq!(
+                    h.hover_visibility(),
+                    Err(crate::terminal::disclosure::Hidden::NotVisible)
+                );
+                h.click_with(on, modifiers);
+                assert_eq!(h.cx.opened_url(), None);
+                assert!(h.helm.commands().is_empty());
+                assert_eq!(h.refusal().as_deref(), Some(NOT_VISIBLE));
+                return;
+            }
+            let panel = test_support::bounds(h.cx, "terminal-link-disclosure");
             let (area, visibility) = h.cx.update(|window, cx| {
                 (
                     crate::desktop::linux_title_bar::content_area(window),
                     view.read(cx).links.hover_visibility(window, cx),
                 )
             });
-            if clipped {
-                assert!(
-                    panel.size.height > area.size.height,
-                    "{panel:?} in {area:?}"
-                );
-                assert_eq!(
-                    visibility,
-                    Err(crate::terminal::disclosure::Hidden::NotVisible)
-                );
-                // A display clamped over the pointer takes the click itself. Only a press that reaches
-                // the link can produce the refusal line, as the short-link tests below check separately.
-                h.click_with(on, modifiers);
-                assert_eq!(h.cx.opened_url(), None);
-                assert!(h.helm.commands().is_empty());
-                if !panel.contains(&on) {
-                    assert_eq!(h.refusal().as_deref(), Some(NOT_VISIBLE));
-                }
-                return;
-            }
             assert_eq!(visibility, Ok(()), "{panel:?} in {area:?}");
             assert_eq!(h.hint().as_deref(), Some(LOOPBACK_HINT));
             // Some of the transcript itself can wrap behind the display. Count only the display's own text.
@@ -6062,6 +6075,465 @@ fn a_link_refusal_and_the_tunnel_notice_are_drawn_together(cx: &mut TestAppConte
         notice.top() >= refusal.bottom(),
         "the notice sits below the refusal: refusal {refusal:?}, notice {notice:?}"
     );
+}
+
+/// Why: R-KJ5VF and R-99F5K: after a refused click a terminal keeps the link's display closed until the pointer reaches
+/// another cell, so the refusal stands. The transcript used to reopen a refused web address's display at once under the
+/// still pointer, and a second click there could open the address once whatever hid the first display went away,
+/// without the user ever moving to read it.
+///
+/// Spec: on a Mac, with the offered address's display pushed past the window's edge, a click is refused as not visible;
+/// with the pointer still in place, the next frames draw no display, and a second click opens nothing, asks the helm
+/// nothing and is refused the same way. Moving off the link and back draws the display again, and a click then opens
+/// the address.
+#[gpui::test]
+fn a_refused_loopback_address_stays_held_back_under_a_still_pointer(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let on = h.offered_but_hidden();
+    h.click_at(on);
+    assert_eq!(
+        h.refusal().as_deref(),
+        Some(NOT_VISIBLE),
+        "the premise: the click was refused"
+    );
+    test_support::show_next_frame(h.cx);
+    assert_eq!(h.hint(), None, "no display reopens under the still pointer");
+    h.click_at(on);
+    assert_eq!(h.cx.opened_url(), None, "a second click opens nothing");
+    assert_eq!(h.helm.commands(), [], "and asks the helm nothing");
+    assert_eq!(
+        h.refusal().as_deref(),
+        Some(NOT_VISIBLE),
+        "and is refused again"
+    );
+    let transcript = test_support::bounds(h.cx, super::view::TRANSCRIPT_ID);
+    let off = gpui::point(transcript.center().x, transcript.bottom() - px(4.));
+    assert!(
+        !h.read(|view, _| view.links.on_link(0, off)),
+        "the premise: {off:?} is off the link"
+    );
+    h.rest_on(off);
+    h.rest_on(on);
+    test_support::show_next_frame(h.cx);
+    assert_eq!(
+        h.hint().as_deref(),
+        Some(LOOPBACK_HINT),
+        "hovering again shows the display"
+    );
+    h.click_at(on);
+    assert_eq!(h.cx.opened_url().as_deref(), Some(LOOPBACK_URL));
+}
+
+/// Why: R-9XT34, R-NY7J3 and R-0GZCQ: a refused click's explanation and the file links' status line share one place, as
+/// in a terminal, and the newer of the two must show. A save that finishes or fails after a refusal used to stay hidden
+/// behind the refusal and went with it at the next press, so the user never learned where the file went or why it
+/// failed; and the refusal left the older status underneath, to come back once the refusal went.
+///
+/// Spec: on a Mac, with a save of the reply's `notes/plan.md` under way, a refused click on the reply's loopback address
+/// shows its explanation and clears the save's status line. When the save then finishes, the explanation goes and the
+/// status line says where the file was saved.
+#[gpui::test]
+fn a_newer_file_status_replaces_a_link_refusal(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.tunnel_consent(true);
+    h.on_a_mac();
+    h.attach(snapshot(
+        vec![DirectAgentOutput::AssistantTextDelta {
+            text: format!("serving {LOOPBACK_URL} from notes/plan.md"),
+        }],
+        None,
+        Vec::new(),
+    ));
+    let (web, file) = (h.link_point(0, 0), h.link_point(0, 1));
+    h.rest_on(file);
+    let (_, answer) = h.file_check();
+    answer.answer(Ok(ready_file("/work/notes/plan.md")));
+    settle(h.cx);
+    test_support::redraw(h.cx);
+    h.click_at(file);
+    let mut saves: Vec<_> = h
+        .transfers
+        .take()
+        .into_iter()
+        .filter_map(|transfer| match transfer {
+            FakeTransfer::Download { answer, .. } => Some(answer),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(saves.len(), 1, "the premise: the click started a save");
+    assert!(
+        h.read(|view, cx| view.links.file_status_pending(cx)),
+        "the premise: the save's status line is up"
+    );
+
+    h.rest_on(web);
+    h.answer_tunnel_read(true);
+    test_support::show_next_frame(h.cx);
+    let view = h.view.clone();
+    h.cx.update(|_, cx| view.read(cx).links.push_display_off_screen());
+    h.click_at(web);
+    assert_eq!(h.refusal().as_deref(), Some(NOT_VISIBLE));
+    assert!(
+        !h.read(|view, cx| view.links.file_status_pending(cx)),
+        "the refusal took the status line's place"
+    );
+
+    saves
+        .remove(0)
+        .answer(Ok(farhelm_helm_client::SavedDownload {
+            path: "/home/u/Downloads/plan.md".into(),
+            open: farhelm_helm_client::OpenOutcome::NotAsked,
+        }));
+    settle(h.cx);
+    test_support::redraw(h.cx);
+    assert_eq!(h.refusal(), None, "the newer status puts the refusal away");
+    let status = test_support::label(h.cx, "terminal-file-message-line");
+    assert!(
+        status
+            .as_deref()
+            .is_some_and(|status| status.contains("/home/u/Downloads/plan.md")),
+        "and says where the file went: {status:?}"
+    );
+}
+
+/// Why: R-8CCXS and R-5V0FF, which the transcript shares by R-Z6HX9 and R-KJ5VF: a display taller than the room above
+/// and below the pointer is pushed back over the pointer by the layer manager's clamp, so it hides the link it
+/// describes. The transcript used to keep such a display open, and a click on the link landed on the display and did
+/// nothing, with no word of what would help; a terminal holds the display back so the click reaches the link and is
+/// refused with advice to enlarge the window.
+///
+/// Spec: with the real text system, a reply's `notes/plan.md` checked as a downloadable file whose resolved path is
+/// some 2100 characters long is disclosed in full view in a 2400 by 1800 window, and the link is not held back there.
+/// In a 520 by 300 window the same display is held back: none is drawn, and a click on the path saves nothing and is
+/// refused with the file links' "not visible" words.
+#[test]
+fn a_file_display_drawn_over_its_pointer_is_held_back_and_a_click_explains_why() {
+    for roomy in [true, false] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            let (width, height) = if roomy { (2400., 1800.) } else { (520., 300.) };
+            h.cx.simulate_resize(gpui::size(px(width), px(height)));
+            h.attach(snapshot(vec![reply_with_links()], None, Vec::new()));
+            let on = h.link_point(0, 1);
+            h.rest_on(on);
+            let (_, answer) = h.file_check();
+            answer.answer(Ok(ready_file(&format!(
+                "/work/{}plan.md",
+                "deep/".repeat(420)
+            ))));
+            settle(h.cx);
+            test_support::redraw(h.cx);
+            test_support::show_next_frame(h.cx);
+            let held = h.read(|view, _| view.links.held_back());
+            if roomy {
+                assert!(!held, "the control: a roomy window shows the display");
+                assert!(test_support::drawn(h.cx, FILE_DISCLOSURE));
+                return;
+            }
+            assert!(held, "the display drawn over the pointer is held back");
+            assert!(
+                !test_support::drawn(h.cx, FILE_DISCLOSURE),
+                "and is not drawn"
+            );
+            h.click_at(on);
+            let saves: Vec<_> = h
+                .transfers
+                .take()
+                .into_iter()
+                .filter(|transfer| matches!(transfer, FakeTransfer::Download { .. }))
+                .collect();
+            assert!(saves.is_empty(), "nothing is saved: {saves:?}");
+            assert_eq!(
+                h.refusal().as_deref(),
+                Some(
+                    crate::terminal::disclosure::Hidden::NotVisible
+                        .file_words(crate::terminal::files::ClickAction::Download)
+                ),
+                "the click says why"
+            );
+        });
+    }
+}
+
+/// Why: R-FV5SS and R-2B4KQ, shared with terminals by R-KJ5VF and R-Y1J1E: an approval card is drawn over the top of the
+/// transcript, where a refused click's explanation sits, so a click refused because a card covered the link's display
+/// could hide its own reason under that card. The explanation goes above the cards while the link stays held back, and
+/// drops back once the pointer leaves the link, when the display may open again and must not be painted over.
+///
+/// Spec: on a Mac, with an approval card up over the top of the transcript and a loopback address offered a tunnel on a
+/// row below the card, a click on the address while its display is pushed past the window's edge is refused; the
+/// explanation, drawn where the card overlaps it, is drawn once and after the card. Moving the pointer off the link
+/// draws it once and before the card, with the same bounds: the raised copy is set in the transcript's own font and
+/// line height, so it neither changes font nor wraps differently while raised.
+#[gpui::test]
+fn a_link_refusal_is_raised_above_an_approval_card_while_the_link_is_held_back(
+    cx: &mut TestAppContext,
+) {
+    use crate::approvals::region_tests::waiting;
+    let mut h = harness_with(cx, vec![waiting(&[])]);
+    let card = h.refused_under_a_card();
+    let raised_at = test_support::bounds(h.cx, super::links::REFUSAL_ID);
+    assert!(
+        raised_at.intersects(&card),
+        "the premise: the card overlaps the explanation's place"
+    );
+    assert_eq!(h.refusal().as_deref(), Some(NOT_VISIBLE));
+    assert!(raised_over_the_card(h.cx), "raised above the card");
+
+    let off = h.off_the_links_and_the_card(card);
+    h.rest_on(off);
+    assert!(!raised_over_the_card(h.cx), "leaving the link lowers it");
+    let lowered_at = test_support::bounds(h.cx, super::links::REFUSAL_ID);
+    assert_eq!(lowered_at, raised_at, "with the same bounds");
+}
+
+/// Why: R-FV5SS lowers the explanation once the pointer leaves the refused link, and R-KJ5VF holds back only that link.
+/// A row rebuilt in place under a resting pointer (a streamed reply growing the address) used to drop the hover but
+/// keep the hold and the raise: the next link found at that place, a different address, was held back with no word,
+/// and a hold left with no hover outlived the pointer's leaving, keeping the explanation raised over the cards.
+///
+/// Spec: on a Mac, with an approval card up and a refused loopback address's explanation raised above it, a streamed
+/// `1` that lengthens the address under the still pointer ends the hold: the longer address is not held back and the
+/// explanation drops back below the card. Moving the pointer off the links then leaves no hold and nothing raised.
+#[gpui::test]
+fn a_refusal_hold_ends_when_its_row_is_rebuilt_with_another_link(cx: &mut TestAppContext) {
+    use crate::approvals::region_tests::waiting;
+    let mut h = harness_with(cx, vec![waiting(&[])]);
+    let card = h.refused_under_a_card();
+    assert!(
+        h.read(|view, _| view.links.held_back()),
+        "the premise: the refused address is held back"
+    );
+    assert!(
+        raised_over_the_card(h.cx),
+        "the premise: its explanation is raised"
+    );
+    h.send(DirectAgentOutput::AssistantTextDelta { text: "1".into() });
+    test_support::redraw(h.cx);
+    test_support::show_next_frame(h.cx);
+    assert!(
+        !h.read(|view, _| view.links.held_back()),
+        "the longer address is another link and is not held back"
+    );
+    assert!(
+        !raised_over_the_card(h.cx),
+        "the explanation drops back with the hold"
+    );
+    let off = h.off_the_links_and_the_card(card);
+    h.rest_on(off);
+    assert!(
+        !h.read(|view, _| view.links.held_back()),
+        "no hold outlives the pointer leaving"
+    );
+    assert!(!raised_over_the_card(h.cx), "and nothing is raised");
+}
+
+/// Whether the refused click's explanation is drawn after the approval card, that is over it, in the last frame. Both
+/// must be drawn, and the explanation must be exposed once, so that a raised copy and its ordinary line are never both
+/// announced.
+fn raised_over_the_card(cx: &mut VisualTestContext) -> bool {
+    let frame = test_support::frame(cx);
+    let index = |id: &str| {
+        let mut nodes = frame
+            .iter()
+            .enumerate()
+            .filter(|(_, node)| node.element_id.as_deref() == Some(id));
+        let (index, _) = nodes.next().unwrap_or_else(|| panic!("{id} was drawn"));
+        assert!(nodes.next().is_none(), "{id} was exposed only once");
+        index
+    };
+    index(super::links::REFUSAL_ID) > index("approval-region")
+}
+
+impl Harness<'_> {
+    /// On a Mac, with consent pushed and an approval card up over the top of the transcript, a reply of sixteen
+    /// numbered paragraphs ending in [`LOOPBACK_URL`] (on a row clear of the card), and a click on the address refused
+    /// because its display was pushed past the window's edge, with the pointer still on it; the card's bounds. The
+    /// harness must have been made with an approvals collection ([`harness_with`]).
+    fn refused_under_a_card(&mut self) -> gpui::Bounds<gpui::Pixels> {
+        use crate::approvals::region_tests::{push, stop};
+        let h = self;
+        h.tunnel_consent(true);
+        h.on_a_mac();
+        h.cx.update(crate::approvals::region::install);
+        let lines: Vec<String> = (1..=16).map(|line| line.to_string()).collect();
+        h.attach(snapshot(
+            vec![DirectAgentOutput::AssistantTextDelta {
+                text: format!("{}\n\n{LOOPBACK_URL}", lines.join("\n\n")),
+            }],
+            None,
+            Vec::new(),
+        ));
+        let on = (1..64)
+            .find_map(|row| h.read(|view, _| view.links.link_point(row, 0)))
+            .expect("the premise: the address is on a later row");
+        push(&mut h.helm, &[stop("cover-fixture", "build-box")], &[]);
+        settle(h.cx);
+        test_support::redraw(h.cx);
+        let card = test_support::bounds(h.cx, "approval-region");
+        assert!(
+            !card.contains(&on),
+            "the premise: the link is clear of the card"
+        );
+        h.rest_on(on);
+        h.answer_tunnel_read(true);
+        test_support::show_next_frame(h.cx);
+        assert!(h.hint().is_some(), "the premise: the display is open");
+        let view = h.view.clone();
+        h.cx.update(|_, cx| view.read(cx).links.push_display_off_screen());
+        h.click_at(on);
+        assert_eq!(
+            h.cx.opened_url(),
+            None,
+            "the premise: the click was refused"
+        );
+        test_support::redraw(h.cx);
+        card
+    }
+
+    /// A point near the transcript's bottom, on no link and clear of the approval card at `card`.
+    fn off_the_links_and_the_card(
+        &mut self,
+        card: gpui::Bounds<gpui::Pixels>,
+    ) -> gpui::Point<gpui::Pixels> {
+        let transcript = test_support::bounds(self.cx, super::view::TRANSCRIPT_ID);
+        let off = gpui::point(transcript.center().x, transcript.bottom() - px(4.));
+        assert!(
+            !card.contains(&off),
+            "the premise: {off:?} is clear of the card"
+        );
+        assert!(
+            !(0..256).any(|row| self.read(|view, _| view.links.on_link(row, off))),
+            "the premise: {off:?} is on no link"
+        );
+        off
+    }
+}
+
+/// A reply of `lines` numbered lines, then `serving` [`LOOPBACK_URL`] on the last.
+fn lines_then_loopback(lines: usize) -> DirectAgentOutput {
+    let numbered: Vec<String> = (1..=lines).map(|line| format!("line {line}")).collect();
+    DirectAgentOutput::AssistantTextDelta {
+        text: format!("{}\nserving {LOOPBACK_URL}", numbered.join("\n")),
+    }
+}
+
+impl Harness<'_> {
+    /// On a Mac, a long reply followed at the bottom whose last row holds [`LOOPBACK_URL`], the pointer resting on it
+    /// with its display open; the point on the address and its row.
+    fn resting_on_a_followed_loopback(&mut self) -> (gpui::Point<gpui::Pixels>, usize) {
+        self.on_a_mac();
+        self.attach(snapshot(vec![lines_then_loopback(60)], None, Vec::new()));
+        let (offset, _) = self.scroll();
+        assert!(
+            offset < px(0.),
+            "the premise: the transcript follows its scrolled bottom"
+        );
+        let (row, on) = (0..256)
+            .rev()
+            .find_map(|row| {
+                self.read(|view, _| view.links.link_point(row, 0))
+                    .map(|on| (row, on))
+            })
+            .expect("the premise: the address was drawn");
+        self.rest_on(on);
+        self.answer_tunnel_read(true);
+        test_support::show_next_frame(self.cx);
+        assert_eq!(
+            self.hint().as_deref(),
+            Some(LOOPBACK_HINT),
+            "the premise: the display is open"
+        );
+        assert!(self.points_at(row), "the premise: the address is hovered");
+        (on, row)
+    }
+}
+
+/// Why: a terminal looks again at what lies under a resting pointer after every draw. The transcript only followed
+/// pointer moves, so when new output scrolled a followed transcript, or the wheel scrolled it, the link moved away
+/// while its hover and its display stayed pinned over whatever rows came under the pointer.
+///
+/// Spec: on a Mac, with the pointer resting on a loopback address on the last row of a followed transcript and its
+/// display open, a three-line notice that scrolls the address up off the pointer, its row still holding it, closes the
+/// display and takes the address's pointing hand away; so does, in a fresh transcript, a 60 px wheel turn up at the
+/// pointer.
+#[gpui::test]
+fn the_link_hover_follows_rows_that_move_under_a_still_pointer(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let (on, row) = h.resting_on_a_followed_loopback();
+    h.send(three_line_notice());
+    test_support::redraw(h.cx);
+    test_support::show_next_frame(h.cx);
+    // The row still holds the same link, so a draw dropping a changed row cannot be what ends the hover: only looking
+    // again under the pointer can.
+    let moved = h.read(|view, _| view.links.link_point(row, 0));
+    assert!(
+        moved.is_some_and(|moved| moved != on),
+        "the premise: the address moved off the pointer and its row still holds it: {moved:?}"
+    );
+    assert_eq!(h.hint(), None, "new output closes the display");
+    assert!(!h.points_at(row), "and the address is no longer hovered");
+}
+
+/// Why: the other half of looking again under a resting pointer (R-NFHM0): a link that moves under the pointer gains
+/// the hover and its display, as in a terminal, rather than waiting for the pointer to move.
+///
+/// Spec: on a Mac, in a followed transcript whose last row holds a loopback address, with the pointer resting where
+/// the address will be after a 60 px wheel turn down (the transcript turned 60 px up first, the address pushed below
+/// the pointer), the turn down brings the address under the still pointer: it is hovered and, once the session's
+/// tunnels are read, its display shows the tunnel offer.
+#[gpui::test]
+fn a_link_the_wheel_brings_under_a_still_pointer_gains_the_hover(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.on_a_mac();
+    h.attach(snapshot(vec![lines_then_loopback(60)], None, Vec::new()));
+    let (row, on) = (0..256)
+        .rev()
+        .find_map(|row| {
+            h.read(|view, _| view.links.link_point(row, 0))
+                .map(|on| (row, on))
+        })
+        .expect("the premise: the address was drawn");
+    h.cx.simulate_event(wheel_at(on, 60.));
+    settle(h.cx);
+    test_support::redraw(h.cx);
+    h.rest_on(on);
+    assert!(
+        h.read(|view, _| view.links.link_point(row, 0)) != Some(on),
+        "the premise: the address moved off the pointer"
+    );
+    assert!(!h.points_at(row), "the premise: nothing is hovered");
+    assert_eq!(h.helm.commands(), [], "and no tunnel read went out");
+
+    h.cx.simulate_event(wheel_at(on, -60.));
+    settle(h.cx);
+    test_support::redraw(h.cx);
+    assert_eq!(
+        h.read(|view, _| view.links.link_point(row, 0)),
+        Some(on),
+        "the premise: the turn down brought the address back under the pointer"
+    );
+    h.answer_tunnel_read(true);
+    test_support::show_next_frame(h.cx);
+    assert!(h.points_at(row), "the address is hovered");
+    assert_eq!(
+        h.hint().as_deref(),
+        Some(LOOPBACK_HINT),
+        "and its display offers the tunnel"
+    );
+}
+
+/// [`the_link_hover_follows_rows_that_move_under_a_still_pointer`], for the wheel (Why and Spec there).
+#[gpui::test]
+fn the_link_hover_follows_rows_the_wheel_moves_under_a_still_pointer(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let (on, row) = h.resting_on_a_followed_loopback();
+    h.cx.simulate_event(wheel_at(on, 60.));
+    settle(h.cx);
+    test_support::redraw(h.cx);
+    test_support::show_next_frame(h.cx);
+    assert_eq!(h.hint(), None, "the wheel closes the display");
+    assert!(!h.points_at(row), "and the address is no longer hovered");
 }
 
 /// Why: R-EAST9's hint names the session's host as the helm last reported it; a display left open while a fresh read

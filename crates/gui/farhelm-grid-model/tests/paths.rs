@@ -986,3 +986,37 @@ fn a_line_of_plain_text_offers_web_addresses_and_paths_in_order() {
         "an over-long line offers no paths"
     );
 }
+
+/// A plain-text line over 8192 UTF-16 units offers no web addresses either, not only no paths (R-1A6GH, R-NGDBY).
+///
+/// A directly integrated agent can stream one enormous unwrapped line, and the transcript rebuilds that row on every
+/// delta; offering its web addresses meant running the address regex and a URL parse over the whole line each time.
+/// The pair below pins the exact boundary: at 8192 units the address is still offered (so the empty result past it is
+/// the bound's, not the address's), and one unit more drops every link. The units are counted in UTF-16, so a line of
+/// astral characters reaches the limit at half as many characters as an ASCII one.
+#[test]
+fn a_plain_text_line_past_the_unit_limit_offers_no_web_addresses_either() {
+    let address = "https://example.com/a";
+    let at_limit = format!("{} {address}", "a".repeat(8192 - address.len() - 1));
+    assert_eq!(at_limit.encode_utf16().count(), 8192);
+    assert_eq!(
+        farhelm_grid_model::text_links(&at_limit)
+            .into_iter()
+            .map(|(kind, range)| (kind, &at_limit[range]))
+            .collect::<Vec<_>>(),
+        [(LinkKind::Text, address)],
+        "a line of exactly 8192 units is still linkified"
+    );
+    let past_limit = format!("a{at_limit}");
+    assert!(
+        farhelm_grid_model::text_links(&past_limit).is_empty(),
+        "one unit past the limit offers no web address"
+    );
+    // Each U+1F600 is two UTF-16 units, so 4096 of them alone fill the limit: counting chars would let this
+    // line through.
+    let astral = format!("{} {address}", "\u{1F600}".repeat(4096));
+    assert!(
+        farhelm_grid_model::text_links(&astral).is_empty(),
+        "the limit is counted in UTF-16 units"
+    );
+}
