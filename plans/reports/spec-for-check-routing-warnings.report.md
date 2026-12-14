@@ -82,3 +82,79 @@ tool, its self-test and Markdown, none of which those suites exercise.
   warnings, as the reviewer predicted.
 - Spec-compliance review of the whole stack: reviewed clean at this revision. No spec file or rule changes, and the
   routing the concern checklists rely on is unchanged.
+
+### Landing
+
+#### What landed with it
+
+This round landed two plans, this one second, stacked on `retired-cursor-polish`. That plan finishes retiring the Cursor
+agent: rule wording, the agent clone refusal, a template refusal and a bulk Restart/Replace line. Since this stack was
+based, main also gained the `host-provisioning-and-creds-ui` plan (automatic host updates, the environment launch size
+check and SSH host credentials) and bookkeeping. Neither changes `scripts/spec-for`, its tests or the validation
+inventory, so nothing this tool relies on moved. The rebase left this stack's own changes identical. Once the first plan
+merged, the landing rebased this stack onto main again; its changes stayed identical, and `spec-for check` (0 errors),
+the tool's self-test (222 passed) and the instruction-file check (0 errors) were run again on that tree.
+
+An independent cross-plan review ran the new warnings over what the other plan and main changed. None of the new
+warnings come from text they add. The ones that mention their files are older routing gaps the new checks surface, such
+as the desktop's bulk start using the helm client without declaring it. They are warnings, so `spec-for check` still
+exits 0.
+
+The warning count the report gives (244 for the second warning on main) is now 243 on the merged tree. Main had since
+declared one dependency the warning flagged.
+
+While this round merged, main also gained a test-only change that keeps test helms from opening real SSH connections
+(#5511), a rule-summary wording fix for host operation waits (#5512) and changes to the review instructions (#5513).
+None of them touches this plan's code or rules.
+
+#### Review
+
+The landing ran a spec-compliance review of the rebased stack as one part. It came back clean: no spec file or manifest
+changes, and `spec-for --diff` output was identical with main's script and the new one on two real ranges where the
+spec-change triggers fire. The cross-plan review found no interaction. The landing made no fixes.
+
+Record-only findings not already in the report:
+
+- **Process files in the first warning.** Three of the named-file warnings on files this round touched point at
+  `TODO.md` or `.agents/validation.md`, which those rules mention without being about. A follow-up could have the check
+  skip process files. The report's follow-up already notes such leads.
+- **A self-test for the caching.** A test that `spec-for --diff --json` stays the same on a range with a trigger would
+  pin the claim that the new caching cannot change a result.
+
+#### Checks
+
+This round landed two plans stacked in one tree: `retired-cursor-polish` first, then `spec-for-check-routing-warnings`.
+Both plans' checks ran on that combined tree. The landing's later fixes changed only spec text and one code comment,
+which no test reads, so the runs below cover the merged code.
+
+Clippy and runtime tests ran on the SSH test worker (arm64 Linux). Each test run went through the test recorder with the
+pinned nextest, and the run IDs are the recorder's:
+
+- `cargo clippy --workspace --all-targets` and `cargo clippy -p farhelm --bins` (the shipped binary's feature set), both
+  without `-D warnings`: only the warning main already has (the helm's unused notification-settings save);
+- a debug build of the `farhelm` binary, so the helm tests below ran this tree's host payload;
+- the helm's library tests, `cargo nextest run -p farhelm-helm --lib`, without the two Tensorlake tests that failed on
+  main when this round started (`copied_supervisor_state_refuses_before_installation` and
+  `late_ssh_discovery_cannot_admit_a_refused_tensorlake_install`; main fixed both during this landing, in #5511): run
+  `1015138f`, 2140 passed (4 skipped);
+- the desktop's library tests, `cargo nextest run -p farhelm-gui --lib`: run `2f4cdf85`, 4052 passed (4 skipped);
+- the protocol crate's library tests, `cargo nextest run -p farhelm-proto --lib`: run `d62cf088`, 364 passed (1
+  skipped);
+- the end-to-end tests that list sessions and create hosts and sessions through agent requests,
+  `cargo nextest run -p farhelm --test e2e` filtered to the `agent_listing_real_stack`, `host_creates` and
+  `structured_launches` modules: run `956a1b2c`, 53 passed, with no runtime skip notices.
+
+Locally, on the final stacked tree:
+
+- `python3 -B scripts/spec-for check`: 0 errors at every PR of both stacks.
+- `python3 -B scripts/test-spec-for.py`: 222 tests passed.
+- `python3 scripts/check-agents-md.py`: 0 errors.
+- `cargo fmt --all -- --check`: clean.
+- `dprint check` on the changed Markdown files: clean. The triage archive was left out: main's copy already has older
+  entries dprint would rewrap, and those records are frozen.
+- `python3 releasing/check-changelog.py format`: clean.
+- `python3 -B scripts/check-test-sleeps.py`: no unexplained test delays.
+
+Skipped: the full workspace battery, the host's library tests, the GPUI golden screenshots and the end-to-end smoke. The
+first plan changes refusal wording, one template refusal and one bulk-start line, all covered by the runs above, and the
+second changes only a development script. Hosted CI runs only on demand and was not run.
