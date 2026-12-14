@@ -1502,6 +1502,12 @@ retired: R-0TFT7
   maintainer chose recording the exception over an opaque amber pill on selected surfaces, since the inverse styling
   matches the launcher's other selected tags and a chosen chip's badge sits right above the amber warning callout;
   source: maintainer approval at planning of the `experimental-agent-labels` plan, PR 02
+- 2026-12-13 (R-WHFSN): the maintainer settled that a press on a launcher search result whose row is removed and redrawn
+  before the release is dropped silently, by giving each row a stable identity, while a click on a row that vanished
+  before any redraw keeps the fixed stale-choice message. The alternative, tracking the pressed choice to show the
+  message in both cases, would have needed custom mouse tracking; the silent drop matches the empty field's templates.
+  Until then a row's identity was its position, so the release clicked whatever slid into that slot; source:
+  maintainer's planning answers of 2026-12-13 for the `experimental-agent-labels` plan
 
 ## Agent CLI
 

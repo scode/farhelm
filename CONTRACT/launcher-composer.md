@@ -99,7 +99,8 @@ launch in the templates and templates-quick-launch parts; focus rules shared by 
 - R-9TKH5: Spaces alone never launch; Escape or an outside click closes results without clearing the query; Enter on a
   closed nonempty query reopens it, and a separate Enter picks the highlight.
 - R-WHFSN: If a highlighted or clicked choice disappeared, the field shows a fixed message, keeps the query and clears
-  the highlight, and that Enter applies and launches nothing.
+  the highlight, and that Enter applies and launches nothing; a press on a search result or template whose row is
+  removed and redrawn before its release applies nothing and shows no message (detail).
 - R-YPHS5: Enter on a choice button applies it then launches through the ordinary path (or shows the refusal); Custom
   instead focuses its flags editor (other controls in detail).
 - R-9XP79: In the editable folder field, Enter picks an arrow-highlighted dropdown entry without launching; with none
@@ -426,10 +427,14 @@ test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::the_inline_search
 
 If an explicitly highlighted choice disappears before Enter, or a clicked row has already disappeared, the field shows
 "That choice is no longer available; choose a current result", keeps the query and clears the highlight. That Enter
-applies no choice and launches nothing. The same rule applies to the empty field's recent setups and templates.
+applies no choice and launches nothing. The same rule applies to the empty field's recent setups and templates. A press
+on a search result or on the empty field's template whose row is removed and redrawn before the release clicks no row
+(R-G9KB0: its target is no longer in view): it applies and launches nothing, shows no message, and never reaches the row
+drawn in its place.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::clicking_a_withdrawn_host_result_preserves_the_query,
+test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::a_press_whose_template_is_removed_before_release_applies_nothing,
 test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::enter_on_a_withdrawn_typed_host_does_not_take_the_default,
 test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::enter_on_a_withdrawn_empty_pane_template_cannot_launch,
 test:crates/gui/farhelm-gui/src/launcher/recents_view_tests.rs::enter_on_a_withdrawn_empty_pane_recent_cannot_launch

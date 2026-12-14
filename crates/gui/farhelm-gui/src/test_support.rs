@@ -593,6 +593,22 @@ pub(crate) fn frame(cx: &mut VisualTestContext) -> Vec<gpui::DriverNode> {
     cx.update(|window, _| window.driver_nodes().to_vec())
 }
 
+/// The `index`th typed launcher search result in `nodes`, in list order. A result's id names its choice rather than its
+/// slot (R-SAMRN), so a test or golden that means "the first result" asks by position here instead of spelling an id.
+/// Only the rows themselves count: their text and help carry longer ids under the same prefix but no option role.
+pub(crate) fn search_option(nodes: &[gpui::DriverNode], index: usize) -> Option<&gpui::DriverNode> {
+    nodes
+        .iter()
+        .filter(|node| {
+            node.role == Some(gpui::Role::ListBoxOption)
+                && node
+                    .element_id
+                    .as_deref()
+                    .is_some_and(|id| id.starts_with("launcher-search-option-"))
+        })
+        .nth(index)
+}
+
 /// Whether the last frame recorded debug bounds for `selector`, the same record that [`bounds`] reads.
 /// Use this when absence is expected or forcing a redraw would advance the state the test is observing.
 pub(crate) fn drawn(cx: &mut VisualTestContext, selector: &'static str) -> bool {

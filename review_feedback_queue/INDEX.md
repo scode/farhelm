@@ -669,10 +669,6 @@ consequences.
 - [`trailing-replay-startup-notices.md`](trailing-replay-startup-notices.md) — Long history can push the current startup
   notices out of the snapshot even when setup fails.
 
-- [`trailing-experimental-slot-tooltip.md`](trailing-experimental-slot-tooltip.md) — A replacement search result can
-  keep the preceding template’s experimental tooltip while the pointer stays still. A click can also select the
-  replacement.
-
 - [`trailing-clear-setting-fallback.md`](trailing-clear-setting-fallback.md) — After a clear, a switched model or effort
   can go unannounced even when the agent reports the change. An ordinary setting change can fail silently too.
 

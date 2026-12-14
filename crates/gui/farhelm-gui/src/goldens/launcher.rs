@@ -22,7 +22,7 @@ use crate::session_list::SessionList;
 use crate::session_list::host_rail::tests::texts_within;
 use crate::session_list::tests::{listing, preferences_state, session, within};
 use crate::session_pane::header::CaretMenu;
-use crate::test_support::{click_before_redraw, meta, withdraw_presented_choice};
+use crate::test_support::{click_before_redraw, meta, search_option, withdraw_presented_choice};
 
 /// Show the temporary capsule with the launcher hidden and the fake's Resume still outstanding.
 pub(super) fn launcher_wake_setup(state: &SceneState, window: &mut Window, cx: &mut App) {
@@ -2057,7 +2057,8 @@ fn show_custom_recents(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let row = if scene == LauncherScene::NarrowCustomRecents {
+    let narrow = scene == LauncherScene::NarrowCustomRecents;
+    if narrow {
         let launcher =
             entry::open_launcher(window, cx).expect("the launcher is ready for the ID query");
         let field = launcher.read(cx).search_for_golden();
@@ -2066,18 +2067,22 @@ fn show_custom_recents(
         {
             field.edit_for_golden("recent:acme-code", window, cx);
         }
-        "launcher-search-option-0"
-    } else {
-        "launcher-recent-0"
-    };
+    }
     let nodes = window.driver_nodes();
-    if !nodes
-        .iter()
-        .any(|node| node.element_id.as_deref() == Some(row))
-        || !texts_within(nodes, row)
+    // A typed result's id names its setup, not its slot, so the narrow popup's first result is found by position.
+    let row = if narrow {
+        search_option(nodes, 0).and_then(|node| node.element_id.as_deref().map(str::to_owned))
+    } else {
+        nodes
+            .iter()
+            .any(|node| node.element_id.as_deref() == Some("launcher-recent-0"))
+            .then(|| "launcher-recent-0".to_owned())
+    };
+    if !row.is_some_and(|row| {
+        texts_within(nodes, &row)
             .iter()
             .any(|line| line.text.contains("Acme Code") && !line.visible_bounds.is_empty())
-    {
+    }) {
         state.after.set(Some(answer_new_reads));
     }
 }
@@ -2150,17 +2155,18 @@ fn highlight_recent_flags(
     let LauncherScene::RecentFlags { narrow } = launcher_scene(state) else {
         unreachable!("only the saved flags scenes highlight these rows");
     };
-    let rows = if narrow {
-        ["launcher-search-option-0", "launcher-search-option-1"]
-    } else {
-        ["launcher-recent-0", "launcher-recent-1"]
-    };
-    for (id, policy) in rows.into_iter().zip(["review-only", "ask-every-time"]) {
-        let Some(row) = window
-            .driver_nodes()
-            .iter()
-            .find(|node| node.element_id.as_deref() == Some(id) && !node.visible_bounds.is_empty())
-        else {
+    for (index, policy) in ["review-only", "ask-every-time"].into_iter().enumerate() {
+        let nodes = window.driver_nodes();
+        // A typed result's id names its setup, so the narrow list is read by position; the wide pane's ids are slots.
+        let row = if narrow {
+            search_option(nodes, index)
+        } else {
+            let id = format!("launcher-recent-{index}");
+            nodes
+                .iter()
+                .find(|node| node.element_id.as_deref() == Some(id.as_str()))
+        };
+        let Some(row) = row.filter(|node| !node.visible_bounds.is_empty()) else {
             state.after.set(Some(highlight_recent_flags));
             return;
         };
@@ -2190,17 +2196,18 @@ fn expect_recent_flags(
     cx: &mut App,
 ) {
     let narrow = launcher_scene(state) == (LauncherScene::RecentFlags { narrow: true });
-    let (row, last) = if narrow {
-        ("launcher-search-option-1", "--policy=ask-every-time")
-    } else {
-        ("launcher-recent-0", "--policy=review-only")
-    };
     let nodes = window.driver_nodes();
-    assert!(
-        nodes
-            .iter()
-            .any(|node| node.element_id.as_deref() == Some(row) && node.selected == Some(true))
-    );
+    let (row, last) = if narrow {
+        (search_option(nodes, 1), "--policy=ask-every-time")
+    } else {
+        (
+            nodes
+                .iter()
+                .find(|node| node.element_id.as_deref() == Some("launcher-recent-0")),
+            "--policy=review-only",
+        )
+    };
+    assert!(row.is_some_and(|node| node.selected == Some(true)));
     let blocks = texts_within(nodes, "launcher-recent-permission-flags");
     let flags = blocks
         .iter()
@@ -2244,12 +2251,7 @@ fn rename_highlighted_custom_agent(
     window: &mut Window,
     cx: &mut App,
 ) {
-    const ROW: &str = "launcher-search-option-0";
-    let Some(row) = window
-        .driver_nodes()
-        .iter()
-        .find(|node| node.element_id.as_deref() == Some(ROW))
-    else {
+    let Some(row) = search_option(window.driver_nodes(), 0) else {
         state.after.set(Some(rename_highlighted_custom_agent));
         return;
     };
@@ -2288,12 +2290,10 @@ fn wait_for_renamed_custom_agent(
     window: &mut Window,
     _: &mut App,
 ) {
-    if !window.driver_nodes().iter().any(|node| {
-        node.element_id.as_deref() == Some("launcher-search-option-0")
-            && node
-                .label
-                .as_deref()
-                .is_some_and(|label| label.starts_with("New Acme"))
+    if !search_option(window.driver_nodes(), 0).is_some_and(|node| {
+        node.label
+            .as_deref()
+            .is_some_and(|label| label.starts_with("New Acme"))
             && node.selected == Some(true)
             && !node.visible_bounds.is_empty()
     }) {
@@ -2308,17 +2308,17 @@ fn click_withdrawn_template(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let ready = window.driver_nodes().iter().any(|node| {
-        node.element_id.as_deref() == Some("launcher-search-option-0")
-            && node.label.as_deref() == Some("Template: Bench run")
-            && !node.visible_bounds.is_empty()
-    });
-    if !ready {
+    let Some(row) = search_option(window.driver_nodes(), 0)
+        .filter(|node| {
+            node.label.as_deref() == Some("Template: Bench run") && !node.visible_bounds.is_empty()
+        })
+        .and_then(|node| node.element_id.clone())
+    else {
         state.after.set(Some(click_withdrawn_template));
         return;
-    }
+    };
     withdraw_presented_choice::<LaunchTemplate>("Bench run", cx);
-    assert!(click_control(window, cx, "launcher-search-option-0"));
+    assert!(click_control(window, cx, &row));
     state.after.set(Some(wait_for_stale_choice_warning));
 }
 
@@ -2367,7 +2367,7 @@ fn wait_for_launcher_results(
             .iter()
             .any(|node| node.element_id.as_deref() == Some(id))
     };
-    if !shown("launcher-search-option-0") {
+    if search_option(window.driver_nodes(), 0).is_none() {
         state.after.set(Some(wait_for_launcher_results));
     } else {
         let wide = launcher_scene(state) != LauncherScene::Narrow;
@@ -2399,8 +2399,11 @@ fn wait_for_recent_fill(
             && !node.visible_bounds.is_empty()
     }) {
         assert_eq!(cap.label.as_deref(), Some("⏎ Fill"));
+        let row = search_option(nodes, 0)
+            .and_then(|node| node.element_id.clone())
+            .expect("the filled setup is the first result");
         assert!(
-            texts_within(nodes, "launcher-search-option-0")
+            texts_within(nodes, &row)
                 .iter()
                 .any(|line| { line.text.as_ref() == "YOLO" && !line.visible_bounds.is_empty() })
         );

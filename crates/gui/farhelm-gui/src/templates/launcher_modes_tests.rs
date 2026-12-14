@@ -33,7 +33,7 @@ use super::dispatch_tests::{self, chord, note, number_key, text};
 use crate::actions::SEQUENCE_PREFIX_CHORD;
 use crate::launcher::draft::Mode;
 use crate::launcher::entry::{open_clone, open_replace_with, open_restart_with};
-use crate::launcher::view_tests::{draft, fixture_hosts, search_focused, search_text};
+use crate::launcher::view_tests::{draft, fixture_hosts, option_name, search_focused, search_text};
 use crate::layers;
 use crate::main_view::MainView;
 use crate::session_list::tests::{Fixture, listing, preferences_state, session};
@@ -515,7 +515,7 @@ fn restart_with_applies_matching_shortcuts_without_restarting(cx: &mut TestAppCo
     cx.simulate_input("tl:matching-context");
     settle(cx);
     assert_eq!(
-        label(cx, "launcher-search-option-0").as_deref(),
+        option_name(cx, 0).as_deref(),
         Some("Template: matching-context"),
         "the premise: the template is offered"
     );
