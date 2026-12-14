@@ -93,7 +93,8 @@ agent-cli-launch, and what an agent inside a sandbox or container may do in agen
 - R-XSZ2K: Agent delete uses the UI Delete's teardown and notices, and always also puts any Delete notice in the notices
   bell.
 - R-YJHT6: Without `--stop-if-running`, agent delete refuses a session whose main program or any terminal tab is still
-  running.
+  running, except that verified unreachable leftover agent runs (earlier or half-started runs, or a run whose runtime
+  was lost) are ended with the session (`CONTRACT/destructive-consent.md`, R-9BG71).
 - R-WEFWM: The delete card says what deletion can stop and what would make Farhelm refuse; deletion is held to that
   displayed state.
 - R-1SZ6C: A session cannot delete itself through the agent CLI; it can still stop itself.

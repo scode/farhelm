@@ -395,6 +395,19 @@ retired: R-CVE73
   that Restart settles stray earlier launches before its final consent check (`R-BB0YW`), so a late consent refusal
   leaves only what that settle did to earlier launches; source: maintainer review of the `agent-run-cleanup` plan,
   2026-12-13.
+- 2026-12-13 (R-MSEN9, R-9BG71, R-YJHT6): the maintainer confirmed, word for word, that Delete and Replace (including
+  Replace with, bulk actions and skipped confirmations) stop verified unreachable leftover agent runs automatically: an
+  earlier or half-started run in a recorded host no runtime holds, which the user could neither see nor reach, is ended
+  like a leftover background job (R-A4QZ1) instead of refusing the ended-agent or failed-run consent the displayed row
+  carries, while foreign tags, unreadable or corrupt launch records, refused socket directories, unreadable recorded
+  hosts and open tabs still refuse. Terminal and direct-agent hosts are treated alike. The same answers chose to end,
+  too, a current run whose runtime was lost (a session whose agent terminal is gone while its agent still runs in a
+  recorded host), which the user can no longer attach to; the 2026-12-14 landing added that case to the confirmed gloss
+  so the text matches the approved behavior, and named the exception in the agent CLI's delete rule (R-YJHT6), which
+  goes through the same Delete. Before, such a run refused that consent, which left a session whose displayed run had
+  ended undeletable from the app unless a Restart could end the earlier run first; source: the maintainer's 2026-12-13
+  planning answers for the `delete-leftover-agent-runs` plan (TODO "Let Delete stop leftover earlier agent runs instead
+  of refusing or telling the user to Restart first.").
 
 ## Keyboard focus rulebook
 

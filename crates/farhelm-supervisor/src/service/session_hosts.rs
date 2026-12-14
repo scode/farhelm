@@ -54,10 +54,11 @@
 //!
 //! - **nothing** (and no process names it): nothing to end; a socket file a
 //!   killed host left is removed, judged gone again first;
-//! - **a host whose tag names this session**: the guard counts it (its
-//!   program running is a live agent, or an open tab),
-//!   its child is pinned over the connection as a sweep root, and it is
-//!   ended over that same connection;
+//! - **a host whose tag names this session**: the guard counts a
+//!   tab-role host whose shell runs as an open tab (R-FECXS), while an
+//!   agent-role host's run refuses nothing and is ended with the session
+//!   (R-9BG71, R-QNMRT); its child is pinned over the connection as a
+//!   sweep root, and it is ended over that same connection;
 //! - **a host whose tag names anything else**: Delete refuses and keeps the
 //!   session, touching nothing (this session's record names a socket now
 //!   serving someone else's host, which only a person can sort out);
@@ -126,24 +127,24 @@
 //!   retry uses (`direct_agents::look_up_agent_record`): socket directory
 //!   check, first stage fenced, then one connection. Nothing serving the
 //!   socket is gone; a host whose tag names this session (of any launch
-//!   generation) is kept with that connection, refused while its child
-//!   runs by a Delete whose consent covered only an ended agent or the
-//!   failed run on screen (`SessionHosts::earlier_direct_run_alive`), its
-//!   child pinned over that connection right after the tag check, as a
-//!   sweep root ([`SessionHosts::sweep_roots`] rechecks it), and shut down
-//!   over the same connection after the sweep, so a host bound at the
-//!   socket since is never the one ended (one found gone after an
-//!   unconfirmed shutdown counts as ended);
+//!   generation) is kept with that connection. No runtime holds its run,
+//!   so the user cannot see or reach it, and it never refuses Delete's
+//!   consent guard: Delete ends it along with the session (R-9BG71,
+//!   R-QNMRT), its child pinned over that connection right after the tag
+//!   check, as a sweep root ([`SessionHosts::sweep_roots`] rechecks it),
+//!   and shut down over the same connection after the sweep, so a host
+//!   bound at the socket since is never the one ended (one found gone
+//!   after an unconfirmed shutdown counts as ended);
 //! - **something that does not answer usefully** (stopped, wedged, busy,
 //!   a broken first `Info`) but whose process is known (the connection's
 //!   peer credentials, or the process naming the socket): a guarded
 //!   Delete cannot tell whether an earlier run still runs there and
-//!   refuses (`SessionHosts::untold`, and for a matched failed run
-//!   `SessionHosts::earlier_direct_run_alive`); only an unconditional one
-//!   ends that process with the verified signal after the sweep, without
-//!   connecting again (R-JTD92).
-//!   It has no sweep root: its program is reached by the marker sweep, the
-//!   scope kill and the hangup its host's end sends;
+//!   refuses (`SessionHosts::untold`, and for a matched failed run whose
+//!   warning covered every tab `SessionHosts::unreadable_agent_host`);
+//!   only an unconditional one ends that process with the verified signal
+//!   after the sweep, without connecting again (R-JTD92). It has no sweep
+//!   root: its program is reached by the marker sweep, the scope kill and
+//!   the hangup its host's end sends;
 //! - **anything else** refuses, whatever the guard: a record that cannot
 //!   be read, a socket directory refused or unreadable (never taken for a
 //!   gone host, R-9K9QQ), a first stage that may still run, a socket
@@ -280,7 +281,7 @@ enum RecordedAgentHost {
     /// process, `peer`, is known; `why` says what the connection met.
     /// Whether an earlier run of the agent still runs there cannot be told,
     /// so every guarded Delete refuses ([`SessionHosts::untold`],
-    /// [`SessionHosts::earlier_direct_run_alive`]); only an unconditional one
+    /// [`SessionHosts::unreadable_agent_host`]); only an unconditional one
     /// ends `peer` with the verified signal after the sweep (R-JTD92).
     Unreadable {
         socket: PathBuf,
@@ -291,20 +292,20 @@ enum RecordedAgentHost {
     Gone { socket: PathBuf },
     /// A host whose tag names this session, with the connection its tag
     /// was read on, which owns the host until it is shut down over it or
-    /// dropped, its latest `Info` from that connection, and its child as
-    /// pinned over it right after the tag was checked (`None` once the
-    /// host had reaped it).
+    /// dropped, and its child as pinned over it right after the tag was
+    /// checked (`None` once the host had reaped it). Whether that child
+    /// still runs decides nothing for Delete's guard (R-9BG71); the pin is
+    /// for the sweep.
     ///
     /// The child is pinned in the preflight rather than when the sweep
     /// takes its roots so that a host dying in between (whose ending
     /// counts as done once a fresh look finds it gone) still leaves its
     /// child's identity behind: a child that ignored the hangup is then
     /// reaped from it, and the Delete is not failed by a connection that
-    /// broke after its check (R-PEZB3, R-KQHJK).
+    /// broke after its check (R-QNMRT, R-KQHJK).
     Ours {
         socket: PathBuf,
         connection: Box<AgentConnection>,
-        info: agent_host::protocol::Info,
         child: Option<ProcessRoot>,
     },
 }
@@ -548,7 +549,7 @@ impl Supervisor {
     /// ([`look_up_agent_record`]), refusing a socket another runtime in
     /// `held` drives, and its connection is kept when the host's tag names
     /// this session, of whatever launch generation: Delete ends every run
-    /// of the session (R-PEZB3, R-BYFGV).
+    /// of the session (R-QNMRT, R-BYFGV).
     ///
     /// A host that does not answer usefully but whose process is known is
     /// [`RecordedAgentHost::Unreadable`], for the guard to refuse or the
@@ -615,7 +616,6 @@ impl Supervisor {
                     Ok(RecordedAgentHost::Ours {
                         socket,
                         connection,
-                        info,
                         child,
                     })
                 }
@@ -893,7 +893,7 @@ impl SessionHosts {
         // Each verified agent host no runtime holds (an earlier run of the
         // session's direct agent) roots the sweep at its child as the
         // preflight pinned it over the connection it checked the tag on
-        // ([`RecordedAgentHost::Ours`], R-PEZB3), rechecked against the
+        // ([`RecordedAgentHost::Ours`], R-QNMRT), rechecked against the
         // process table now: ending the host after the sweep only hangs up
         // its child's process group, so its unmarked tree, or a child that
         // ignored the hangup, is reached only from this root. The host the
@@ -993,91 +993,20 @@ impl SessionHosts {
             })
     }
 
-    /// Why the session's agent counts as alive for Delete's guard, if it
-    /// does: an agent host of the session, of any launch generation, whose
-    /// program still runs as its `Info` said. Only hosts no runtime holds
-    /// are here; the agent terminal's own runtime answers through its probe.
-    /// A direct agent's agent hosts are [`Self::earlier_direct_run_alive`]'s.
-    pub(crate) fn agent_alive(&self) -> Option<String> {
-        self.hosts
-            .iter()
-            .any(|host| {
-                matches!(
-                    host,
-                    RecordedHost::Ours {
-                        tag: HostTag {
-                            role: HostRole::Agent { .. },
-                            ..
-                        },
-                        info: Info {
-                            child_exit: None,
-                            ..
-                        },
-                        ..
-                    }
-                )
-            })
-            .then(|| "this session's agent is still running in a terminal host".to_string())
-    }
-
-    /// Delete's whole refusal, way out included, when an earlier run of the
-    /// session's direct agent still runs in an agent host one of its launch
-    /// records names (a Restart that could not end it leaves one, R-SQ6T4).
+    /// Why a recorded agent host of the session's direct agent cannot be
+    /// judged, if one does not answer usefully
+    /// ([`RecordedAgentHost::Unreadable`]): an earlier run may still be
+    /// alive there, so a guarded Delete refuses rather than signal a host
+    /// whose state nobody saw (R-9BG71, R-JTD92). A reason the caller words
+    /// its refusal around, part of [`Self::untold`].
     ///
-    /// The host the session's runtime drives is never counted here: it is
-    /// [`RecordedAgentHost::Held`], judged by the runtime's status, never by
-    /// a second connection (R-K6QFQ). So this is only ever a run the user
-    /// was not shown, which neither "the agent has ended" nor consent to
-    /// stop the failed run on screen covers (R-9BG71, R-PEZB3).
-    ///
-    /// The app's Delete follows the displayed run, so retrying it would be
-    /// refused again (R-0GZCQ). When `restart_helps` (a plain Restart of
-    /// the session would be accepted,
-    /// `direct_agents::restart_ends_earlier_runs`), the way out named is a
-    /// Restart, which settles every earlier launch's host before it starts
-    /// the agent again (R-BQ832), so a Delete of the session it leaves finds
-    /// no earlier run. Otherwise naming Restart would send the user to a
-    /// refusal, one of which names Delete back; the refusal then says what
-    /// does lift it, that earlier run's agent exiting, and nothing else.
-    ///
-    /// A recorded agent host that does not answer usefully
-    /// ([`RecordedAgentHost::Unreadable`]) refuses too, since an earlier
-    /// run may be alive there; no Restart reaches it (its settlement
-    /// refuses such a host), so the refusal names no way out beyond the
-    /// host answering again. This covers the matched failed-run Delete,
-    /// which does not consult [`Self::untold`]; only an unconditional Delete
-    /// ends such a host.
-    pub(crate) fn earlier_direct_run_alive(&self, restart_helps: bool) -> Option<String> {
-        let way_out = if restart_helps {
-            "Restart the session, which ends that earlier run before it starts the agent again, \
-             then delete it"
-        } else {
-            "The session can be deleted once that agent has exited"
-        };
-        self.agent_hosts.iter().find_map(|host| match host {
-            RecordedAgentHost::Ours { socket, info, .. } if info.child_exit.is_none() => {
-                Some(format!(
-                    "an earlier run of this session's agent is still running in the agent host \
-                     at {}, so nothing was deleted. {way_out}",
-                    socket.display()
-                ))
-            }
-            RecordedAgentHost::Unreadable { socket, why, .. } => Some(format!(
-                "the agent host at {}, which ran this session's agent before, cannot be read \
-                 ({why}), so whether that earlier run is still running cannot be told; nothing \
-                 was deleted",
-                socket.display()
-            )),
-            RecordedAgentHost::Ours { .. }
-            | RecordedAgentHost::Held { .. }
-            | RecordedAgentHost::Gone { .. } => None,
-        })
-    }
-
-    /// [`Self::untold`]'s reason for a recorded agent host that does not
-    /// answer usefully, worded as a reason the caller words its refusal
-    /// around (unlike [`Self::earlier_direct_run_alive`]'s whole refusal).
-    fn unreadable_agent_host(&self) -> Option<String> {
+    /// Its own entry point serves the matched failed-run Delete whose
+    /// warning covered every tab, which skips [`Self::untold`] so that it
+    /// keeps an unconditional Delete's recovery of unreadable tabs, yet
+    /// must still refuse here. A verified earlier run
+    /// ([`RecordedAgentHost::Ours`]) is never a reason: Delete roots and
+    /// ends it like a leftover background job (R-QNMRT).
+    pub(crate) fn unreadable_agent_host(&self) -> Option<String> {
         self.agent_hosts.iter().find_map(|host| match host {
             RecordedAgentHost::Unreadable { socket, why, .. } => Some(format!(
                 "this session's agent host at {} cannot be read ({why}), so Farhelm cannot tell \

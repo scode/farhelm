@@ -325,16 +325,16 @@ systemd or SSH substrate ran.
   guard, and a grid attach showing the host child's output; and Delete ending hosts, every test's grandchild ignoring
   SIGHUP (it publishes its pid only after its trap; disposition and ancestry checked first) so that only a sweep rooted
   at the host's child reaches it: a host agent guarded and then ended (gone at Delete's return) beside a record naming
-  the host its runtime holds, a recorded host of another generation refused by the agent guard beside an ended agent and
-  then ended while another session's recorded host is never touched, a terminal-less session's recorded agent host, a
-  SIGSTOPped host agent ended by the verified signal, a SIGSTOPped recorded host refused by the guard and then
-  signalled, and a host renamed over the agent's socket neither shut down nor signalled while Delete ends the host the
-  runtime adopted and deletes the session. In `host_creates.rs` (the selection below): the unbound recorded start an
-  interrupted create leaves fenced by an unconditional Delete, and Delete of a session whose runtime is held in a
-  snapshot encode ending the adopted host by its process after another host was renamed over its socket, which is left
-  running. Linux only (the e2e suite), a few minutes (several tests wait out a stopped host's connect deadline); part of
-  the workspace nextest run. Run it when a switch point, the host runtime's adapters, the status evidence, the grid
-  attach path or Delete's handling of hosts change.
+  the host its runtime holds, a recorded host of another generation ended by an ended-agent Delete while another
+  session's recorded host is never touched, a terminal-less session's recorded agent host, a SIGSTOPped host agent ended
+  by the verified signal, a SIGSTOPped recorded host refused by the guard and then signalled, and a host renamed over
+  the agent's socket neither shut down nor signalled while Delete ends the host the runtime adopted and deletes the
+  session. In `host_creates.rs` (the selection below): the unbound recorded start an interrupted create leaves fenced by
+  an unconditional Delete, and Delete of a session whose runtime is held in a snapshot encode ending the adopted host by
+  its process after another host was renamed over its socket, which is left running. Linux only (the e2e suite), a few
+  minutes (several tests wait out a stopped host's connect deadline); part of the workspace nextest run. Run it when a
+  switch point, the host runtime's adapters, the status evidence, the grid attach path or Delete's handling of hosts
+  change.
 - `python3 scripts/record-test-run.py --runner nextest --kind development --selection 'creating agents in terminal hosts' --concurrency '4 nextest slots; retries 0' -- cargo nextest run -p farhelm-supervisor -p farhelm --lib --test e2e -E 'test(/core::host_launch::/) | test(/a_retry_finds_the_sessions_own_published_host/) | test(/^hosts::spawn::/) | test(/^host_creates::/)'`
   — a create starting its agent in a terminal host, where every create starts it
   (`crates/farhelm-supervisor/src/service/core/host_launch.rs`). The unit tests pin the host child's environment as a

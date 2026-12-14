@@ -307,8 +307,9 @@ the supervisor still holds its runtime and the host process identity pinned at a
 pinned child (R-KQHJK) and confirm the adopted host ended.
 
 A main placeholder can be unavailable even when its host now answers. For that same Delete, settle the socket (R-DMQQK).
-It must be gone or answer with a tag naming the session. Count the host by its role and keep the checked connection
-through shutdown (R-PEZB3). A pin retained after a failed retry alone cannot identify the current peer.
+It must be gone or answer with a tag naming the session. Count a tab-role host as an open tab
+(`crates/farhelm-supervisor/src/service/sweep/CONTRACT.md`, R-FECXS) and keep the checked connection through shutdown
+(R-QNMRT, R-FYA95). A pin retained after a failed retry alone cannot identify the current peer.
 
 In both cases the supervisor must establish that no tabs are open. An unreadable tab or an unreadable recorded host
 still refuses (R-JTD92).

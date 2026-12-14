@@ -1268,9 +1268,9 @@ async fn handle_stop_session(
 
 /// The answer to a Delete whose liveness check returned `error`. A refusal
 /// that is already a whole message (`Supervisor::still_alive_for_delete`'s:
-/// a direct agent's retrying runtime, an earlier run still alive, or a host
-/// the runtime found foreign or cannot read) passes through as it is; any other
-/// error means the check itself failed, and nothing was deleted.
+/// a direct agent's retrying runtime, or a host the runtime found foreign or
+/// cannot read) passes through as it is; any other error means the check
+/// itself failed, and nothing was deleted.
 ///
 /// Only a bare `RequestError`, with no context around it, is such a
 /// refusal. `anyhow`'s `downcast` would also find one under context layers,

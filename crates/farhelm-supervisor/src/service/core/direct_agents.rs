@@ -708,39 +708,6 @@ pub(crate) fn undeletable_direct_host(entry: &SessionEntry) -> Option<super::Req
     })
 }
 
-/// Whether the session's Restart offer and its runtime would admit a plain
-/// Restart of direct session `entry`, so a refusal may send the user to it:
-/// the session's Restart offer is `Resume` (which already fails for a run known
-/// to continue no conversation, `status::continues_no_conversation`, and
-/// for a session with no conversation captured), and its runtime, if any,
-/// can tell whether its agent runs or is only retrying
-/// ([`direct_restart_may_stop`], whose refusal for a runtime that stopped
-/// trying its host would send the user back to Delete).
-///
-/// For Delete's refusal of an earlier run still alive
-/// (`SessionHosts::earlier_direct_run_alive`, R-0GZCQ): a Restart settles
-/// every earlier launch's host before it starts the agent again (R-BQ832),
-/// which is the way out the app's Delete, following the run on screen,
-/// cannot give. Restart's transient refusals (a runtime still connecting,
-/// catching up with its host included) say "try again shortly" themselves, so they do not withhold
-/// the advice; a Restart whose runtime's own conversation stands in for an
-/// uncommitted capture is not offered here, which only errs toward the
-/// other way out. Restart's refusals that do not come from the offer or the
-/// runtime (a working directory gone or moved, a sealed environment, a
-/// checkout still being prepared or archived) are not checked: the advice
-/// can then name a Restart that refuses for its own stated reason.
-pub(crate) fn restart_ends_earlier_runs(entry: &SessionEntry) -> bool {
-    if crate::service::status::session_restart_offer(entry) != farhelm_proto::RestartOffer::Resume {
-        return false;
-    }
-    let status = entry.direct.as_ref().map(DirectAgentHandle::status);
-    let socket = entry.direct.as_ref().map(DirectAgentHandle::socket);
-    match direct_restart_may_stop(status.as_ref().zip(socket)) {
-        Ok(_) => true,
-        Err(_) => status.as_ref().is_some_and(direct_runtime_retrying),
-    }
-}
-
 /// Why [`Supervisor::end_agent_host`] refuses to end an agent host whose
 /// tag is `tag` for session `session_id` (completing "the agent host at
 /// `<socket>` ..."), or `None` when the tag reads as that session's, of any

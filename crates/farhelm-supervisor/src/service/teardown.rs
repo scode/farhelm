@@ -124,9 +124,11 @@ pub(crate) struct GuardedDelete {
     /// Whether the guard's liveness probes ran and passed, so teardown must
     /// refuse a runtime that went silent since, on the snapshot it takes its
     /// root from (R-NNGTQ). False for a failed-run Delete whose warning
-    /// covered every tab: its only liveness question was whether another
-    /// run of the agent lives, and it keeps the recovery of unreadable tabs
-    /// an unguarded Delete has (R-JTD92).
+    /// covered every tab: it asks only whether a recorded agent host can be
+    /// read, and keeps the recovery of unreadable tabs an unguarded Delete
+    /// has (R-JTD92). It still brings its checked hosts, so it is never
+    /// taken for the unconditional consent that signals an agent host
+    /// nobody could read.
     pub(super) recheck: bool,
 }
 

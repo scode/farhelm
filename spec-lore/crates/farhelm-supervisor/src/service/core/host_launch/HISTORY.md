@@ -63,3 +63,6 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   runtime and its viewers attached; the detail says so for both rules. R-J75PP's summary named only a grid viewer and
   now names a directly integrated agent's viewer and a refused Restart keeping it attached too; source: triage of
   `trailing-direct-agent-restart-drops-consent-recheck`, plan agent-run-cleanup, PR 06.
+- 2026-12-14 (R-SQ6T4): a Delete whose consent covered only an ended agent or the failed run on screen refused while a
+  failed Restart's leftover host still ran its agent; that Delete now ends the host with the session
+  (`CONTRACT/destructive-consent.md`, R-9BG71); source: plan `delete-leftover-agent-runs`, PR 01.

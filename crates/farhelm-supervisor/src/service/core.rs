@@ -14741,16 +14741,18 @@ impl Supervisor {
     ///
     /// The listing alone misses recorded hosts no runtime holds. Delete
     /// ends those too, including an earlier generation's agent and a tab
-    /// whose launch the supervisor never finished. Count each by its
-    /// role, and refuse if we can't settle a record. A direct agent's
-    /// launch records count the same way (`session_hosts`, "A directly
-    /// integrated agent's agent hosts"): an earlier run still alive in its
-    /// agent host refuses a Delete whose consent said the agent had ended,
-    /// or that covered only a failed run it is not, with or without tabs
-    /// (R-9BG71, R-PEZB3), while the host the session's runtime drives is
-    /// judged by the runtime's status, never by a second connection
-    /// (R-K6QFQ). That refusal is an `Err` carrying a whole
-    /// [`RequestError`], since it names its own way out.
+    /// whose launch the supervisor never finished. A tab-role host counts
+    /// as an open tab (R-FECXS), and we refuse if we can't settle a record.
+    /// An agent still running in a recorded host no runtime holds, a
+    /// terminal agent of an earlier generation or an earlier run of a
+    /// direct agent (`session_hosts`, "A directly integrated agent's agent
+    /// hosts"), is one no runtime holds, which the user cannot see or
+    /// reach, so it refuses nothing: the consent covers the displayed run
+    /// and the user's tabs, and Delete roots and ends such a leftover run
+    /// like a leftover background job (R-9BG71, R-QNMRT). The host the session's runtime drives is judged
+    /// by the runtime's status, never by a second connection (R-K6QFQ). A
+    /// recorded host that does not answer usefully still refuses, since
+    /// whether a run lives there cannot be told (R-JTD92).
     ///
     /// A direct agent's host whose runtime found its tag is not the
     /// session's refuses every Delete, the unconditional one included,
@@ -14770,8 +14772,7 @@ impl Supervisor {
     /// caller passes on rather than wording it as a reason: a direct agent's
     /// retrying runtime ([`direct_agents::retrying_host_refusal`]), a host
     /// its runtime found is not the session's
-    /// ([`direct_agents::undeletable_direct_host`]), and an earlier run still
-    /// alive (`SessionHosts::earlier_direct_run_alive`).
+    /// ([`direct_agents::undeletable_direct_host`]).
     pub(crate) async fn still_alive_for_delete(
         &self,
         entry: &SessionEntry,
@@ -14812,9 +14813,13 @@ impl Supervisor {
                 // Otherwise, if the warning covered all tabs, matching
                 // the run satisfies every condition on what the user saw,
                 // and an unreadable tab is recovered as an ordinary
-                // Delete recovers it (R-JTD92). Consent still covers only
-                // that run: another run of the agent still alive in a
-                // recorded host was never shown, and refuses (R-9BG71).
+                // Delete recovers it (R-JTD92). Another run of the agent
+                // still alive in a recorded host was never shown, so it
+                // refuses nothing and is ended with the session (R-9BG71).
+                // A recorded agent host that cannot be read still refuses:
+                // the hosts stay checked (`recheck: false`) rather than
+                // passing none, because teardown reads "no checked hosts"
+                // as the unconditional consent that signals such a host.
                 let require_ended = super::status::entry_terminal_missing(entry);
                 if !require_ended && !refuse_if_tabs_open {
                     let hosts = self
@@ -14827,13 +14832,8 @@ impl Supervisor {
                         )
                         .await
                         .context("settling this session's recorded hosts")?;
-                    if let Some(alive) = hosts.agent_alive() {
-                        return Ok((Some(alive), None));
-                    }
-                    if let Some(refused) = hosts
-                        .earlier_direct_run_alive(direct_agents::restart_ends_earlier_runs(entry))
-                    {
-                        return Err(RequestError::new(ErrorKind::Conflict, refused).into());
+                    if let Some(unreadable) = hosts.unreadable_agent_host() {
+                        return Ok((Some(unreadable), None));
                     }
                     return Ok((
                         None,
@@ -14933,23 +14933,6 @@ impl Supervisor {
             .context("settling this session's recorded hosts")?;
         if let Some(untold) = hosts.untold() {
             return Ok((Some(untold), None));
-        }
-        if require_ended && let Some(alive) = hosts.agent_alive() {
-            return Ok((Some(alive), None));
-        }
-        // An earlier run in an agent host of its own was never on screen, so
-        // consent to stop the failed run shown does not reach it either:
-        // that guard refuses it as "the agent has ended" does, whether or
-        // not the warning covered tabs (R-9BG71). The refusal is whole, way
-        // out included, so it is the request's error, not a reason the
-        // caller words around.
-        let consent_spares_other_runs =
-            require_ended || matches!(guard, DeleteGuard::FailedRun { .. });
-        if consent_spares_other_runs
-            && let Some(refused) =
-                hosts.earlier_direct_run_alive(direct_agents::restart_ends_earlier_runs(entry))
-        {
-            return Err(RequestError::new(ErrorKind::Conflict, refused).into());
         }
         if !require_no_tabs {
             return Ok((

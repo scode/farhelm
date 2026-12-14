@@ -847,18 +847,21 @@ async fn terminal_availability_follows_the_published_host_across_restart() {
 }
 
 /// Delete finds the host of a session that has no agent terminal by the
-/// session's id, guards on it, and ends it with its whole tree.
+/// session's id and ends it with its whole tree, even under a guard that
+/// said the agent had ended.
 ///
 /// Why: a session can be without a terminal while its agent's host runs on
 /// (a restart gap, or a reload that has not found it yet); the host is then
 /// held by no runtime, and only the session's launch record finds it. A
 /// delete that missed it would leave a live agent and its host running with
-/// no session to show them. Spec: with a host agent's child and an unmarked
-/// grandchild that ignores SIGHUP running, the session's entry made
-/// terminal-less and the runtime that held the host ended (premises
-/// checked), a delete guarded on the agent having ended is refused because
-/// the agent still runs in a terminal host, and nothing dies; an
-/// unconditional delete succeeds, the host is gone when it returns, the
+/// no session to show them. The app shows such a session's agent as ended,
+/// so its Delete carries that guard; refusing over a run the user cannot
+/// see or reach left the session undeletable from the app, so a verified
+/// leftover run is ended like a leftover background job instead (R-9BG71,
+/// R-QNMRT). Spec: with a host agent's child and an unmarked grandchild that
+/// ignores SIGHUP running, the session's entry made terminal-less and the
+/// runtime that held the host ended (premises checked), a delete guarded on
+/// the agent having ended succeeds, the host is gone when it returns, the
 /// child and grandchild go, and the session is no longer listed.
 #[farhelm_testtrace::test]
 async fn delete_finds_the_host_of_a_session_without_a_terminal() {
@@ -887,21 +890,15 @@ async fn delete_finds_the_host_of_a_session_without_a_terminal() {
     );
     assert!(!process_is_gone(pid), "premise: the host runs on");
 
-    let refused = h
-        .client
-        .delete_session_with(&session.id, farhelm_proto::DeleteGuard::AgentEnded)
-        .await
-        .expect_err("the agent still runs in its host");
     assert!(
-        format!("{refused:#}").contains("still running in a terminal host"),
-        "{refused:#}"
-    );
-    assert!(
-        !process_is_gone(tree.child) && !process_is_gone(tree.grand) && !process_is_gone(pid),
-        "a refused delete kills nothing"
+        !process_is_gone(tree.child) && !process_is_gone(tree.grand),
+        "premise: the leftover run's tree runs"
     );
 
-    h.client.delete_session(&session.id).await.expect("delete");
+    h.client
+        .delete_session_with(&session.id, farhelm_proto::DeleteGuard::AgentEnded)
+        .await
+        .expect("an ended-agent delete ends the leftover run");
     assert!(process_is_gone(pid), "the host is gone when Delete returns");
     wait_until_pid_gone(tree.child, WAIT_SECS).await;
     wait_until_pid_gone(tree.grand, WAIT_SECS).await;
@@ -939,24 +936,25 @@ async fn delete_ends_a_stopped_host_agent_with_the_verified_signal() {
     assert!(!is_listed(&h, &session.id).await, "the session is deleted");
 }
 
-/// Delete's guard sees a live agent in a recorded host of another launch
-/// generation beside a recorded agent terminal that has ended, and Delete
-/// ends that host while another session's host is never touched.
+/// Delete ends a live agent in a recorded host of another launch generation
+/// beside a recorded agent terminal that has ended, even under a guard that
+/// said the agent had ended, while another session's host is never touched.
 ///
 /// Why: Delete ends every recorded host of the session, of any generation
 /// (a leftover a crash left between a restart's new launch and the old
-/// host's end). A delete whose confirmation said the agent had ended must
-/// not kill one still running there, which the recorded terminal's probe
-/// alone cannot see; and only the session's own records may lead Delete to
-/// a host, so another session's host in the same state directory is never
-/// touched. Spec: with the session's own agent stopped, a host tagged and
-/// recorded as the session's agent of generation 3 running a child and an
-/// unmarked grandchild that ignores SIGHUP (premises checked), and a host
-/// tagged and recorded as another session's agent: a delete guarded on the
-/// agent having ended is refused because the agent still runs in a terminal
-/// host, and nothing dies; an unconditional delete ends the leftover host
-/// (gone when it returns), its child and its grandchild, and the other
-/// session's host still runs and answers with its tag.
+/// host's end). The app shows only the latest run, so a leftover run of
+/// another generation is one the user cannot see or reach; refusing the
+/// ended-agent Delete over it left the session undeletable from the app, so
+/// it is ended like a leftover background job (R-9BG71, R-QNMRT). Only the
+/// session's own records may lead Delete to a host, so another session's
+/// host in the same state directory is never touched. Spec: with the
+/// session's own agent stopped, a host tagged and recorded as the session's
+/// agent of generation 3 running a child and an unmarked grandchild that
+/// ignores SIGHUP (premises checked), and a host tagged and recorded as
+/// another session's agent: a delete guarded on the agent having ended
+/// succeeds and ends the leftover host (gone when it returns), its child and
+/// its grandchild, and the other session's host still runs and answers with
+/// its tag.
 #[farhelm_testtrace::test]
 async fn delete_ends_another_generations_recorded_host_and_no_other_sessions() {
     let h = harness().await;
@@ -982,23 +980,17 @@ async fn delete_ends_another_generations_recorded_host_and_no_other_sessions() {
     .await;
     write_launch_record(&h, &other_session, 0, &other.socket);
 
-    let refused = h
-        .client
-        .delete_session_with(&session.id, farhelm_proto::DeleteGuard::AgentEnded)
-        .await
-        .expect_err("an earlier generation's agent still runs");
-    assert!(
-        format!("{refused:#}").contains("still running in a terminal host"),
-        "{refused:#}"
-    );
     assert!(
         !process_is_gone(tree.child)
             && !process_is_gone(tree.grand)
             && !process_is_gone(leftover.pid),
-        "a refused delete kills nothing"
+        "premise: the leftover run's host and tree run"
     );
 
-    h.client.delete_session(&session.id).await.expect("delete");
+    h.client
+        .delete_session_with(&session.id, farhelm_proto::DeleteGuard::AgentEnded)
+        .await
+        .expect("an ended-agent delete ends the earlier generation's agent");
     assert!(process_is_gone(leftover.pid), "the leftover host is gone");
     wait_until_pid_gone(tree.child, WAIT_SECS).await;
     wait_until_pid_gone(tree.grand, WAIT_SECS).await;

@@ -128,7 +128,7 @@ here add the command-line surface on top of them. Agents are taught this surface
   the helm both refuse a self-delete.
 - R-3NK5P: A successful delete prints `deleted <id>` on stdout and any Delete notice on stderr.
 - R-PQZDH: Without `--stop-if-running`, delete refuses a live main program or terminal tab; the usual teardown can still
-  reap background jobs left after the main program exits.
+  reap background jobs left after the main program exits and end verified unreachable leftover agent runs (R-YJHT6).
 
 **Creating sessions**
 
@@ -419,8 +419,9 @@ test:crates/farhelm/tests/agent_cli.rs::delete_transmits_consent_reports_notices
 
 ### R-PQZDH: Delete without consent to stop
 
-Beyond R-YJHT6 (without `--stop-if-running`, delete refuses a session whose main program or any terminal tab still
-runs): background jobs left after the main program exits do not count as running.
+Beyond R-YJHT6 (without `--stop-if-running`, delete refuses a session whose main program or any terminal tab still runs,
+but ends verified unreachable leftover agent runs with the session): background jobs left after the main program exits
+do not count as running.
 
 enforced_by:
 test:crates/farhelm-helm/src/agent_requests.rs::agent_delete_refuses_self_and_running_targets_without_consent,
