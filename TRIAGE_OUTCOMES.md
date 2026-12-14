@@ -880,27 +880,6 @@
   continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/maintainer-harness-tooling.md`.
 
-## trailing-ntfy-criteria-refusal-test-unchecked.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed on main (04a8d5a6). In crates/farhelm-helm/src/ntfy_tests.rs:609-650,
-  custom_criteria_save_keep_reset_and_refuse states in its docstring that "text over the cap is refused with the fixed
-  message and changes nothing". After asserting the over-cap save returns `SaveError::Invalid` mentioning "1000
-  characters" (lines 635-643), the test immediately runs the whitespace reset save (lines 644-649) without reading back
-  `store.ntfy_config()` to verify that `"the build is red"` and the other settings remained intact. Shipped code in
-  crates/farhelm-helm/src/ntfy.rs validates before persisting, so current behavior is correct. Related product rules:
-  R-ZVSZZ (CONTRACT/agent-integration.md) and R-8BSR6 (CONTRACT/notifications-alerts.md). No runtime tests were
-  executed.
-- Decision: Accepted Q7 per-item recommendation (`fix code`: Adding a couple of lines to read back the stored settings
-  makes the test actually check the "changes nothing" promise already written in its own docstring.) on the 2026-12-12
-  triage page (submission 1). The maintainer requires an actual-complexity gate.
-- Completion criteria: In custom_criteria_save_keep_reset_and_refuse (crates/farhelm-helm/src/ntfy_tests.rs), read back
-  the stored ntfy settings immediately after the over-cap save refusal and assert that `custom_blocked_criteria` is
-  still `Some("the build is red")` (and the switches are unchanged) before proceeding to the whitespace reset save. If
-  execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
-  and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/core-regression-tests.md`.
-
 ## trailing-restart-extra-instructions-untested.md
 
 - Outcome: `fix code`.

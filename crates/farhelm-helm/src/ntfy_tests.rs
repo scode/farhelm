@@ -609,7 +609,8 @@ async fn the_waiting_cache_follows_saves_and_reopens() {
 /// Custom criteria follow the same save rules as the switches, plus one of their own: emptying the field is how the
 /// user goes back to Farhelm's wording, and what is sent to agents is what is stored. Specified: a save with criteria
 /// text stores it normalized; a save without the field keeps it; a save with whitespace-only text goes back to the
-/// default (none stored); text over the cap is refused with the fixed message and changes nothing.
+/// default (none stored); text over the cap is refused with the fixed message and changes nothing, not even the blocked
+/// switch the same save turns over.
 #[farhelm_testtrace::test]
 async fn custom_criteria_save_keep_reset_and_refuse() {
     let dir = tempfile::tempdir().unwrap();
@@ -632,15 +633,30 @@ async fn custom_criteria_save_keep_reset_and_refuse() {
         kept.custom_blocked_criteria.as_deref(),
         Some("the build is red")
     );
+    // The refused save also turns the blocked switch over, so that "changes nothing" covers the rest of the form and
+    // not only the criteria it refuses.
     let Err(SaveError::Invalid(reason)) = store
-        .save_ntfy_config(with(Some(
-            &"x".repeat(farhelm_proto::ntfy::BLOCKED_CRITERIA_CAP + 1),
-        )))
+        .save_ntfy_config(SaveSettings {
+            notify_blocked: Some(!kept.notify_blocked),
+            ..with(Some(
+                &"x".repeat(farhelm_proto::ntfy::BLOCKED_CRITERIA_CAP + 1),
+            ))
+        })
         .await
     else {
         panic!("over-long criteria were saved");
     };
     assert!(reason.contains("1000 characters"), "{reason}");
+    let after_refusal = store.ntfy_config().await.unwrap().settings;
+    assert_eq!(
+        after_refusal.custom_blocked_criteria.as_deref(),
+        Some("the build is red"),
+        "the refusal kept the stored criteria"
+    );
+    assert!(
+        after_refusal == kept,
+        "the refusal changed nothing stored, the blocked switch included"
+    );
     let reset = store
         .save_ntfy_config(with(Some(" \n ")))
         .await
