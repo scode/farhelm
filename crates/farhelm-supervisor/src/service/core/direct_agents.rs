@@ -3020,6 +3020,11 @@ impl Supervisor {
     /// back on the session map with a fresh runtime, under the claimed
     /// generation ([`Self::restore_after_failed_direct_restart`]), so its
     /// transcript stays viewable.
+    ///
+    /// A confirmation the store refuses once the new host runs restores
+    /// nothing: the new run stays published as launching, the old host is
+    /// still ended, and the Restart replies with that error (R-0GZCQ), as a
+    /// terminal Restart does.
     pub(super) async fn restart_direct_session(
         &self,
         entry: &Arc<SessionEntry>,
@@ -3474,6 +3479,13 @@ impl Supervisor {
                 },
             )
             .await;
+        // A failed confirmation does not undo the restart: the new agent
+        // runs and is published below as launching, and the old host is
+        // still ended. What it changes is the reply. The caller is told the
+        // Restart failed, with what that leaves behind, rather than given a
+        // success its row cannot back up (R-0GZCQ), the same reply a
+        // terminal Restart gives (`relaunch_into_host`).
+        let mut unconfirmed = None;
         let outcome = match confirmed {
             Ok(Some(outcome)) => outcome,
             Ok(None) => {
@@ -3498,6 +3510,7 @@ impl Supervisor {
             Err(error) => {
                 warn!(session = %id, error = %format!("{error:#}"),
                     "could not confirm this restart durably; publishing it as launching");
+                unconfirmed = Some(error);
                 crate::store::LastOutcome::Launching
             }
         };
@@ -3560,6 +3573,12 @@ impl Supervisor {
                     "could not end a restarted direct agent's previous host; the next Restart \
                      or Delete ends it"),
             }
+        }
+        if let Some(error) = unconfirmed {
+            return Err(error.context(
+                "confirming the relaunch in the database; the agent is running and the \
+                 session lists as unknown until the next observation",
+            ));
         }
         // The reply is the published entry as the listing projects it
         // (`status::entry_info`), read after the old host was dealt with: the

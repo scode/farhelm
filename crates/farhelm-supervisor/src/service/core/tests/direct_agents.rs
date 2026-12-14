@@ -1184,6 +1184,7 @@ async fn stored_direct_session_prepared(
         captured,
         faults,
         true,
+        None,
         before_reload,
     )
     .await
@@ -1208,6 +1209,7 @@ async fn stored_unscoped_direct_session(
         captured,
         FaultHooks::default(),
         false,
+        None,
         || {},
     )
     .await
@@ -1217,8 +1219,13 @@ async fn stored_unscoped_direct_session(
 /// [`stored_unscoped_direct_session`]: with `scoped`, the row records a
 /// scoped launch and the reloading supervisor's fake scope manager reports
 /// a signalled scope gone; without, the row records an unscoped launch and
-/// the fake reports no usable user manager.
+/// the fake reports no usable user manager. With `restart_exe`, the
+/// reloading supervisor starts hosts from this test binary and runs that
+/// program as its launch shim, so a Restart there can start a new agent
+/// host whose child is that program; without it every new host start
+/// fails.
 #[cfg(target_os = "linux")]
+#[allow(clippy::too_many_arguments)] // One private fixture; its thin wrappers name the common shapes.
 async fn stored_direct_session_shaped(
     state: &StateDir,
     script: &str,
@@ -1226,6 +1233,7 @@ async fn stored_direct_session_shaped(
     captured: Option<&str>,
     faults: FaultHooks,
     scoped: bool,
+    restart_exe: Option<PathBuf>,
     before_reload: impl FnOnce(),
 ) -> StoredDirect {
     use crate::direct_agent::runtime::tests::agent_host_in;
@@ -1259,13 +1267,17 @@ async fn stored_direct_session_shaped(
     } else {
         crate::scope::ScopeManager::fake(false, sink)
     };
+    let host_program = restart_exe
+        .is_some()
+        .then(crate::hosts::test_program::unit_test_host_program);
     let sup = Supervisor::new_with_seams(
         state.path(),
-        dummy_exe(),
+        restart_exe.unwrap_or_else(dummy_exe),
         SupervisorTimeouts::default(),
         SupervisorSeams {
             scopes: Arc::new(scopes),
             faults,
+            host_program,
             ..SupervisorSeams::default()
         },
     )
@@ -2769,6 +2781,101 @@ async fn a_definitive_failed_restart_removes_its_spec_and_records_the_previous_e
         .end_agent_host(&stored.socket, &stored.id)
         .await
         .expect("end the host");
+}
+
+/// Why: a Restart whose new agent is running but whose row could not be
+/// confirmed has not fully succeeded. The session lists as unknown until
+/// the next observation, and a reply that said it succeeded would close the
+/// app's dialog over a failure (R-0GZCQ). The direct Restart used to log the
+/// store error and reply with the session as if it were confirmed, where a
+/// terminal Restart replies with the error. Undoing the restart would be
+/// worse: the new agent already runs on the conversation, so the old host is
+/// still ended and the new run stays published.
+///
+/// Specified: a reloaded direct session with a captured conversation, on a
+/// supervisor that can start agent hosts, whose store refuses to record a
+/// running outcome. Restart fails with an error that names confirming the
+/// relaunch in the database and says the agent is running. The session's
+/// entry is published under the new generation as launching, on a runtime
+/// whose agent host is not the previous one, and the previous agent host
+/// has ended.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_direct_restart_whose_confirmation_fails_reports_it_and_keeps_the_new_run() {
+    use crate::direct_agent::runtime::Link;
+    use crate::direct_agent::runtime::tests::{agent_host_answers, agent_host_ended, launch};
+
+    let state = StateDir::new();
+    // The new run's agent is the same scripted agent, started as the launch
+    // shim would be; it ignores the shim's arguments.
+    let exe = state.path().join("fake-farhelm");
+    std::fs::write(&exe, format!("#!/bin/sh\n{SH_AGENT}")).expect("write the fake shim");
+    std::fs::set_permissions(&exe, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+        .expect("make the fake shim executable");
+    let stored = stored_direct_session_shaped(
+        &state,
+        SH_AGENT,
+        launch(None),
+        Some("s1"),
+        FaultHooks::default(),
+        true,
+        Some(exe),
+        || {},
+    )
+    .await;
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    until(&runtime, "the session to open", |status| {
+        status.link == Link::Connected && status.session_status() == SessionStatus::Idle
+    })
+    .await;
+    // Only the confirmation writes a running outcome during a Restart, so
+    // refusing that one value fails it and nothing before it.
+    rusqlite::Connection::open(state.path().join("supervisor.db"))
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER refuse_confirm BEFORE UPDATE OF outcome_state ON sessions \
+             WHEN NEW.outcome_state = 'running' \
+             BEGIN SELECT RAISE(FAIL, 'injected confirmation failure'); END;",
+        )
+        .unwrap();
+
+    let error = stored
+        .sup
+        .restart_session(&stored.id, true, None, None)
+        .await
+        .expect_err("an unconfirmed Restart is not a success");
+    let chain = format!("{error:#}");
+    assert!(
+        chain.contains("confirming the relaunch in the database")
+            && chain.contains("the agent is running")
+            && chain.contains("injected confirmation failure"),
+        "the injected store failure, as the relaunch's confirmation: {chain}"
+    );
+
+    let entry = stored.sup.sessions.lock().await[&stored.id].clone();
+    assert_eq!(entry.generation, 2, "the new run is published");
+    assert_eq!(
+        *entry.run.outcome.lock().unwrap(),
+        LastOutcome::Launching,
+        "published as launching"
+    );
+    let restarted = entry.direct.clone().expect("the new run has a runtime");
+    assert_ne!(restarted.socket(), stored.socket, "on a new agent host");
+    assert!(
+        agent_host_answers(restarted.socket()).await,
+        "the new run's agent host still runs"
+    );
+    assert!(
+        agent_host_ended(&stored.socket).await,
+        "the previous agent host is ended"
+    );
+
+    restarted.close();
+    stored
+        .sup
+        .end_agent_host(restarted.socket(), &stored.id)
+        .await
+        .expect("end the new host");
 }
 
 /// Why: a Restart first settles the agent hosts of the session's earlier
