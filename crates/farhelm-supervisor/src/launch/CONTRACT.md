@@ -170,7 +170,9 @@ closes them before the shim. fish is not a supported login shell and was not aud
 enforced_by:
 test:crates/farhelm-supervisor/src/launch.rs::the_protocol_pre_step_parks_the_pipes_and_isolates_the_window_command,
 test:crates/farhelm/tests/e2e/direct_agents.rs::login_shell_noise_never_reaches_the_agent_protocol,
-test:crates/farhelm/tests/e2e/direct_agents.rs::the_protocol_survives_a_login_zsh
+test:crates/farhelm/tests/e2e/direct_agents.rs::the_protocol_survives_a_login_zsh,
+test:crates/farhelm/tests/e2e/direct_agents.rs::the_protocol_survives_the_launch_scope_wrapper,
+test:crates/farhelm/tests/session_hold.rs::the_protocol_pipes_cross_the_hold_step_and_shell_startup_stays_off_them
 
 ### R-0FF8E: Why `-i`
 

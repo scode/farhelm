@@ -190,11 +190,13 @@ declare_execution_classes! {
         StatFile => ConnectionTask => |c| ControlMsg::StatFile {
             req_id: c.req_id, session_id: c.session_id.into(), path: c.file_path.into(),
         };
-        // A real write (with its fsyncs) into the fixture's own state
-        // directory, rather than a removal of an absent file, so the
-        // contention case exercises the slow path. That case holds none of
-        // the credential file lock, the one lock this handler takes, so the
-        // off-reader promise has its own test in `credential_files.rs`.
+        // The conformance fixture's connection declares no helm, so this
+        // representative only proves the request is routed to the
+        // credential file handler: it is refused Unauthorized there before
+        // any validation, file write or blocking task. The contention case
+        // also holds none of the credential file lock, the one lock this
+        // handler takes, so the off-reader promise for a real write has its
+        // own test in `credential_files.rs`.
         SyncCredentialFile => ConnectionTask => |c| ControlMsg::SyncCredentialFile {
             req_id: c.req_id,
             slot: farhelm_proto::CredentialFileSlot::GithubToken,

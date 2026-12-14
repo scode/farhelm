@@ -33893,6 +33893,14 @@ exit 1
     /// kind carries (see [`program_snapshot`]), so these tests exercise the
     /// shape a real session has rather than a resume-less fixture that
     /// would pass silently.
+    ///
+    /// Antigravity (ACP) is the exception that has no bare program to look
+    /// up: it shares the `agy` binary with the Antigravity terminal agent,
+    /// whose snapshot `program_snapshot("agy")` returns, yet a directly
+    /// integrated agent resumes through its protocol and carries no resume
+    /// command at all (R-CWSC0), so its snapshot is built here. Muse,
+    /// Custom and Generic have no entry in [`program_snapshot`] and get its
+    /// generic snapshot.
     fn hook_snapshot(kind: AgentKind) -> IntegrationSnapshot {
         let argv0 = match kind {
             AgentKind::Claude => "claude",
@@ -33901,13 +33909,53 @@ exit 1
             AgentKind::Pi => "pi",
             AgentKind::Omp => "omp",
             AgentKind::Grok => "grok",
-            AgentKind::Antigravity => "antigravity",
-            AgentKind::AntigravityAcp => "agy",
+            AgentKind::Antigravity => "agy",
+            AgentKind::AntigravityAcp => {
+                return IntegrationSnapshot {
+                    custom_reporting: None,
+                    restart_compatibility_refusal: None,
+                    kind: AgentKind::AntigravityAcp,
+                    wrapper_prefix_words: 0,
+                    resume_template: None,
+                };
+            }
             AgentKind::Muse => "muse",
             AgentKind::Custom => "custom",
             AgentKind::Generic => "agent",
         };
         program_snapshot(argv0)
+    }
+
+    /// Spec (R-CWSC0, R-F9K19): the hook tests' snapshot helper gives each
+    /// Antigravity kind its own kind back. The terminal agent's carries its
+    /// `agy --conversation {conversation}` resume command; the directly
+    /// integrated agent's carries none.
+    ///
+    /// Why: the helper once looked up the ACP kind by its `agy` binary and
+    /// handed back the terminal agent's snapshot, resume command included,
+    /// and looked up the terminal agent by a name `program_snapshot` does
+    /// not know, handing back a generic one. Nothing failed, because no test
+    /// asked for either kind yet; the first that did would have silently
+    /// exercised the wrong agent.
+    #[farhelm_testtrace::test]
+    fn the_hook_snapshot_of_each_antigravity_kind_is_its_own() {
+        let terminal = hook_snapshot(AgentKind::Antigravity);
+        assert_eq!(terminal.kind, AgentKind::Antigravity);
+        assert_eq!(
+            terminal.resume_template,
+            Some(
+                [
+                    "agy",
+                    "--conversation",
+                    crate::agent_kind::CONVERSATION_PLACEHOLDER,
+                ]
+                .map(String::from)
+                .to_vec()
+            )
+        );
+        let direct = hook_snapshot(AgentKind::AntigravityAcp);
+        assert_eq!(direct.kind, AgentKind::AntigravityAcp);
+        assert_eq!(direct.resume_template, None);
     }
 
     /// The exact tail each integrated kind expects for `exe`, straight

@@ -13,9 +13,10 @@
 //! ahead of an attachment's first output or end of replay, not when its socket opens; `Reconnecting` when each
 //! reconnect wait begins and again when its attempt starts, numbered on the default ladder; a detach that stops the
 //! stream waits in `Detached`; `Closed` on close from every state; each `Attached` carries the next stamp, counted
-//! from 1; and input sent while not attached, or stamped for another attachment than the live one, is dropped rather
-//! than delivered later. Two pieces are the real stream's own code, so the two cannot disagree on them: which detach
-//! codes stop the stream (`detach_stops`) and the ladder's numbers (`crate::reconnect::Ladder`). Everything else is
+//! from 1; input sent while not attached, or stamped for another attachment than the live one, is dropped rather
+//! than delivered later; and a group with any part that does not encode is dropped whole. Three pieces are the real
+//! stream's own code, so the two cannot disagree on them: which detach codes stop the stream (`detach_stops`), the
+//! ladder's numbers (`crate::reconnect::Ladder`), and whether an input encodes (the stream's codec). Everything else is
 //! restated here rather than shared, so the real stream's parity test (`terminal/tests/parity.rs`) plays one script
 //! against both and fails when they part. Change a rule in either place and that test says whether the other still
 //! agrees.
@@ -37,9 +38,9 @@ use tokio::sync::mpsc::error::{TryRecvError, TrySendError};
 
 use crate::reconnect::Ladder;
 use crate::terminal::{
-    Attachment, DirectAgentAttach, ReconnectStatus, Request, StreamEvent, StreamEvents,
-    StreamHandle, StreamState, TerminalAttach, TerminalLadder, detach_stops, retried_refusal,
-    stream_channels,
+    Attachment, Codec, DirectAgent, DirectAgentAttach, Grid, ReconnectStatus, Request, StreamEvent,
+    StreamEvents, StreamHandle, StreamState, TerminalAttach, TerminalLadder, detach_stops,
+    retried_refusal, stream_channels,
 };
 
 /// The fake feed's capacity: far more events than any test sends, so sending never waits on the GUI. Tokio allocates
@@ -49,9 +50,9 @@ const FEED_CAPACITY: usize = 1 << 20;
 /// Something the GUI sent through its [`StreamHandle`], as the fake received it; `I` is the stream's input message.
 #[derive(Debug, Clone, PartialEq)]
 pub enum FakeStreamRequest<I> {
-    /// Input, and whether the stream was attached to carry it, to the attachment it was stamped for. Undelivered input
-    /// is what the real stream drops. A group sent as one request is recorded as one entry per part, in order, all
-    /// delivered or none.
+    /// Input, and whether the stream delivered it: attached, to the attachment it was stamped for, in a group whose
+    /// every part encodes. Undelivered input is what the real stream drops. A group sent as one request is recorded as
+    /// one entry per part, in order, all delivered or none.
     Input { input: I, delivered: bool },
     /// A new size for the terminal (a grid stream only). Recording it does not mean the helm got it yet. The real
     /// stream sends a resize on the socket at once only while one is open (`Open` or `Attached`). While an attach is
@@ -142,6 +143,11 @@ pub struct FakeStream<I, O> {
     /// bound only for an attachment still catching up, so [`FakeStream::replay_idle`] needs this false.
     replay_ended: bool,
     received: Vec<FakeStreamRequest<I>>,
+    /// Whether one input encodes, by the real stream's codec for `I`. The real stream drops a whole group when any
+    /// part fails to encode, so a GUI that sends an over-long prompt or a bad attachment path must see it undelivered
+    /// here too. A plain function rather than a `Codec` bound keeps the codec trait private to the crate and the fake
+    /// generic over the stream's messages, as its public aliases name it.
+    encodes: fn(&I) -> bool,
 }
 
 /// A fake terminal (an agent's terminal or a shell tab): grid messages each way.
@@ -163,6 +169,7 @@ impl FakeStream<GridInput, GridOutput> {
             (attach.cols, attach.rows),
             attach.tab.is_some(),
             TerminalLadder::default(),
+            grid_encodes,
         )
     }
 
@@ -176,7 +183,12 @@ impl FakeStream<GridInput, GridOutput> {
         StreamHandle<GridInput>,
         StreamEvents<GridOutput>,
     ) {
-        FakeStream::open_on((attach.cols, attach.rows), attach.tab.is_some(), ladder)
+        FakeStream::open_on(
+            (attach.cols, attach.rows),
+            attach.tab.is_some(),
+            ladder,
+            grid_encodes,
+        )
     }
 
     /// The attach's socket opens. The GUI sees nothing yet: `Attached` comes with the first [`FakeStream::output`]
@@ -194,6 +206,16 @@ impl FakeStream<GridInput, GridOutput> {
     }
 }
 
+/// Whether a grid input encodes, by the grid stream's own codec.
+fn grid_encodes(input: &GridInput) -> bool {
+    Grid::encode(input).is_ok()
+}
+
+/// Whether a direct-agent input encodes, by the direct-agent stream's own codec.
+fn direct_agent_encodes(input: &DirectAgentInput) -> bool {
+    DirectAgent::encode(input).is_ok()
+}
+
 impl FakeStream<DirectAgentInput, DirectAgentOutput> {
     /// A direct-agent stream for `attach` that has just started attaching, with the handle and feed the GUI under
     /// test should get. Its reconnects are numbered on the app's default ladder.
@@ -204,7 +226,12 @@ impl FakeStream<DirectAgentInput, DirectAgentOutput> {
         StreamHandle<DirectAgentInput>,
         StreamEvents<DirectAgentOutput>,
     ) {
-        FakeStream::open_on((0, 0), false, TerminalLadder::default())
+        FakeStream::open_on(
+            (0, 0),
+            false,
+            TerminalLadder::default(),
+            direct_agent_encodes,
+        )
     }
 
     /// The attach's socket opens; as [`FakeTerminal::attach`], with no size to report.
@@ -215,11 +242,12 @@ impl FakeStream<DirectAgentInput, DirectAgentOutput> {
 
 impl<I, O> FakeStream<I, O> {
     /// The one constructor behind every `open`: the stream starts `Attaching`, with its reconnects numbered on
-    /// `ladder`.
+    /// `ladder` and its input checked by `encodes`.
     fn open_on(
         size: (u16, u16),
         shell_tab: bool,
         ladder: TerminalLadder,
+        encodes: fn(&I) -> bool,
     ) -> (FakeStream<I, O>, StreamHandle<I>, StreamEvents<O>) {
         let (handle, feed, requests, events) = stream_channels(FEED_CAPACITY);
         let mut fake = FakeStream {
@@ -234,6 +262,7 @@ impl<I, O> FakeStream<I, O> {
             attachments: 0,
             replay_ended: false,
             received: Vec::new(),
+            encodes,
         };
         fake.emit(StreamEvent::State(StreamState::Attaching));
         (fake, handle, feed)
@@ -433,8 +462,11 @@ impl<I, O> FakeStream<I, O> {
     fn act(&mut self, request: Request<I>) {
         let received = match request {
             Request::Input { attachment, group } => {
-                let delivered =
-                    self.phase == FakePhase::Attached && attachment == Attachment(self.attachments);
+                // The real stream encodes the whole group before it writes any of it, and drops all of it when a
+                // part does not encode.
+                let delivered = self.phase == FakePhase::Attached
+                    && attachment == Attachment(self.attachments)
+                    && group.iter().all(self.encodes);
                 self.received.extend(
                     group
                         .into_iter()
@@ -1057,7 +1089,10 @@ mod tests {
     /// messages each way, keeps the same states and stamps, and has no size to report.
     ///
     /// Spec: a direct-agent fake attaches, goes live on its snapshot, delivers a prompt stamped for the live attachment
-    /// and records one stamped for an earlier attachment as undelivered, and closes on close.
+    /// and records one stamped for an earlier attachment as undelivered, records a live group with one part the
+    /// direct-agent codec refuses (an attachment that is not an absolute path) as undelivered whole, and closes on
+    /// close. The refused group pins that the fake checks the direct-agent codec, not the grid one: a grid stream has
+    /// no attachments to refuse.
     #[test]
     fn the_direct_agent_fake_carries_its_codec_on_the_same_states() {
         use crate::terminal::{DirectAgentAttach, DirectAgentEvent};
@@ -1116,6 +1151,32 @@ mod tests {
                 FakeDirectAgentRequest::Input {
                     input: prompt("live"),
                     delivered: true,
+                },
+            ]
+        );
+
+        let unencodable = DirectAgentInput::SendPrompt {
+            text: "see the file".into(),
+            attachments: vec!["relative/notes.md".into()],
+        };
+        assert!(
+            unencodable.encode().is_err(),
+            "the premise: the codec refuses a relative attachment path"
+        );
+        handle.input(
+            Attachment(2),
+            vec![prompt("beside it"), unencodable.clone()],
+        );
+        assert_eq!(
+            fake.received(),
+            [
+                FakeDirectAgentRequest::Input {
+                    input: prompt("beside it"),
+                    delivered: false,
+                },
+                FakeDirectAgentRequest::Input {
+                    input: unencodable,
+                    delivered: false,
                 },
             ]
         );
