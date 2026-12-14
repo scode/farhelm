@@ -836,6 +836,11 @@ retired: R-ZP6WB
   button keeps opening that row's own menu, as the code had already chosen; source: the maintainer's planning answers of
   2026-12-13 for the `terminal-tabs-menus-and-streams` plan (triage outcome
   `trailing-shift-f10-marked-row-opens-combined-menu.md`).
+- 2026-12-13 (R-HT9A2, R-07RYQ): the maintainer approved giving the rename editor a body line that shows the current
+  title escaped whenever escaping changes it, so a title carrying invisible or direction-changing characters stays
+  visibly disclosed while the user edits its raw value, and ordinary titles keep the bare field; source: the
+  maintainer's planning answers of 2026-12-13 for the `settings-dialogs-and-focus` plan (triage outcome
+  `trailing-rename-dialog-no-escaped-title-view.md`).
 
 ## Deleting sessions
 

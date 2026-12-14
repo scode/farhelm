@@ -14,6 +14,10 @@
 //!   a rename the helm pushes (the command line, an agent); once edited, a push never overwrites it (R-RBT5F: "A
 //!   refresh never changes what the user is typing"). It does not follow while a save is in flight. An untouched draft
 //!   whose save the helm refused takes up the current title again.
+//! - **The current title, escaped.** The field draws the raw title, so invisible and direction-changing characters in
+//!   it go unseen. Whenever escaping changes the current title, the body also shows it escaped ("Current title:", or
+//!   "Current name:" for a group), following the title the helm pushes (R-HT9A2, R-NNG26). Ordinary titles get no such
+//!   line and, with nothing else to say, no body.
 //! - **Saving.** Save, or Enter in the field, sends exactly what the field holds: no trimming, no emptiness check, no
 //!   screening ([`command`]). The field keeps a pasted line feed ([`TextInputState::new_keeping_line_breaks`]),
 //!   so a title the supervisor refuses reaches the supervisor, and its refusal is what the user reads. A refusal keeps
@@ -385,7 +389,8 @@ impl Subject {
 /// the subject disappears while the user is typing.
 pub(crate) struct RenameEditor {
     subject: Subject,
-    /// The current title for naming mode's unchanged-save check. Retained when the session leaves the listing.
+    /// The subject's current title as the helm last pushed it: for naming mode's unchanged-save check, and drawn
+    /// escaped in the body whenever escaping changes it. Retained when the session leaves the listing.
     current: HostText,
     /// The title field (one row that keeps pasted line feeds) over its draft: the raw title until the user edits it,
     /// their text after.
@@ -595,11 +600,31 @@ impl Render for RenameEditor {
         // The notices remain in the frame's scrolling body, independently of the field at the top.
         let context = session_context(&self.subject, palette, cx);
         let refusal = self.title.draft().refusal();
-        let has_body = self.unavailable || refusal.is_some();
+        // The field holds the raw title, since that is what the user edits and what Save sends, and the field draws
+        // invisible and direction-changing characters as nothing (or reorders the text around them). So whenever
+        // escaping changes the title it is also shown escaped here (R-HT9A2, R-07RYQ). The test is "escaping changes
+        // it", not a list of characters: a title holding a literal "<U+" is escaped too, so the line keeps it from
+        // passing for an escape. An unchanged title would just repeat the field and give every rename a body.
+        let current = self.current.is_escaped().then(|| {
+            let words = match self.subject {
+                Subject::Session { .. } => "Current title: ",
+                Subject::Group(_) | Subject::NewGroup { .. } => "Current name: ",
+            };
+            div()
+                .text_size(metrics::TEXT_SM)
+                .text_color(theme::color(palette.fg_1))
+                .child(
+                    HostSentence::new("rename-current-title")
+                        .text(words)
+                        .host(&self.current),
+                )
+        });
+        let has_body = current.is_some() || self.unavailable || refusal.is_some();
         let body = div()
             .flex()
             .flex_col()
             .gap(px(10.))
+            .children(current)
             .children(self.unavailable.then(|| {
                 div()
                     .debug_selector(|| "rename-unavailable".into())
