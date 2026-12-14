@@ -56870,3 +56870,35 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `lsnxzqtympmnvutnusmwuuppxzrsmmsx`, bookmark
   `plan/tunnels-and-transcript-links/09-tunnel-consent-save`,
   [#5580](https://github.com/scode/farhelm/pull/5580/changes).
+
+## trailing-hook-log-parser-drops-identity-pair.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on main (04a8d5a6). In crates/farhelm/src/hook.rs:422-458, run_inner emits
+  `Outcome::detail("bad-payload", reason).about(&report.conversation, &report.source)` for sub-agent refusals
+  (`subagent-report`, `agent-id-not-a-string`) and finish_report emits
+  `Outcome::detail("write-failed", error.to_string()).about(&report.conversation, &report.source)...`; hook.rs:142
+  explicitly documents `write-failed No such file or directory (os error 2) conv-1 -`. In
+  crates/farhelm-supervisor/src/hook_report.rs:585-602, parse_log_line matches only "acked", "refused" (with unreadable
+  special case), and "written" | "refused"; both "write-failed" and "bad-payload" fall into `_ => (None, payload)`,
+  leaving `about` as None and putting `<conversation> <source>` inside `detail`. In
+  crates/farhelm/tests/e2e/hook_identity.rs:2598, antigravity_hook_writes_json_on_early_exit_and_write_failure calls
+  `assert_sole_hook_log_outcome(state.path(), "sess-blocked", "write-failed", None, None)`, asserting `about == None`
+  for a line that carries `conv-x -`. No module spec rule defines parse_log_line; R-NVQND / R-86WE2 / R-3ZGTQ govern
+  hook reporting behavior itself. No runtime tests were executed.
+- Decision: Accepted Q7 per-item recommendation (`fix code`: Fixing the parser and tightening the one test assertion is
+  a small, clean change that keeps the structured reader aligned with the documented log format and prevents future
+  tests from trusting a wrong result.) on the 2026-12-12 triage page (submission 1). The maintainer requires an
+  actual-complexity gate.
+- Completion criteria: Update parse_log_line in crates/farhelm-supervisor/src/hook_report.rs to split the trailing
+  `<conversation> <source>` identity pair for `write-failed` lines and for `bad-payload` lines carrying a sub-agent
+  refusal identity pair (without misparsing single-word or `no-reader:` bad-payload lines that have no identity pair).
+  Add unit tests in hook_report.rs covering both shapes, and update
+  antigravity_hook_writes_json_on_early_exit_and_write_failure in crates/farhelm/tests/e2e/hook_identity.rs to assert
+  the reported identity on the `sess-blocked` `write-failed` line. If execution reveals significant complexity the plan
+  didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
+  Remove the feedback file and its index entry.
+- Execution: Fixed as decided (fix code): the hook-log reader now splits the conversation and source off `write-failed`
+  lines and off `bad-payload` lines for a refused sub-agent report, leaving every other `bad-payload` detail whole, and
+  the Antigravity write-failure test asserts the reported identity. Change `wxmqtvuzrzuoulqwotpkpoupxtxkkquq`, bookmark
+  `plan/core-regression-tests/01-hook-log-parser-drops`, [#5546](https://github.com/scode/farhelm/pull/5546/changes).

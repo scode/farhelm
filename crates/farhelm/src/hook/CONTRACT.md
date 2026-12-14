@@ -1,6 +1,6 @@
 +++
 summary = "The in-session reporters: farhelm internal hook and internal goose-hook, their silence, budget and report drop."
-depends = ["crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/service/capture"]
+depends = ["crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/store"]
 implements = ["sessions-restart","agent-integration","harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-goose","harness-pi","harness-omp"]
 
 [[owns]]

@@ -571,7 +571,29 @@ impl<'a> HookLogLine<'a> {
     }
 }
 
+/// The hook's `bad-payload` reason for a report that names a sub-agent by a string `agent_id`.
+pub const SUBAGENT_REPORT: &str = "subagent-report";
+
+/// The hook's `bad-payload` reason for a report whose `agent_id` is present but not a string.
+pub const AGENT_ID_NOT_A_STRING: &str = "agent-id-not-a-string";
+
+/// The `bad-payload` reasons the hook logs together with the refused report's identity pair.
+///
+/// A sub-agent's payload parses in full, so the hook knows which conversation it refused and names it
+/// (`bad-payload subagent-report conv-sub -`). Every other `bad-payload` line is written before there is an id to name,
+/// and some of those details are free-form text (`no-reader: <io error>`, `expected --id and one value`), so a reader may
+/// split a trailing identity pair off a `bad-payload` line only after one of these reasons. The hook spells its refusals
+/// with these same constants; a new sub-agent refusal reason must be added here too, or [`parse_log_line`] leaves its
+/// identity pair inside the detail (the hook's own sub-agent test parses its lines to catch that).
+pub const SUBAGENT_REFUSAL_REASONS: [&str; 2] = [SUBAGENT_REPORT, AGENT_ID_NOT_A_STRING];
+
 /// Read one hook-log line without letting a free-form detail or sanitized vendor value become an admission marker.
+///
+/// The `<conversation> <source>` pair lands in [`HookLogLine::about`] for every line shape that carries one: the
+/// supervisor's `acked` and `refused` verdicts (except `refused unreadable ...`, which had no identity to name), the
+/// hook's `written` and `write-failed` outcomes, and its `bad-payload` refusal of a sub-agent report
+/// ([`SUBAGENT_REFUSAL_REASONS`]). Any other word keeps its whole payload as detail, because the hook logs those before a
+/// payload has parsed and their detail may itself contain spaces.
 pub fn parse_log_line(line: &str) -> Option<HookLogLine<'_>> {
     let (body, suffix) = line
         .split_once('\t')
@@ -583,14 +605,16 @@ pub fn parse_log_line(line: &str) -> Option<HookLogLine<'_>> {
         return None;
     }
     let (about, detail) = match word {
-        "acked" => (
-            payload.split_once(' ').filter(|(id, source)| {
-                !id.is_empty() && !source.is_empty() && !source.contains(char::is_whitespace)
-            }),
-            "",
-        ),
+        "acked" => (exact_identity_pair(payload), ""),
         "refused" if payload.starts_with("unreadable ") => (None, payload),
-        "written" | "refused" => {
+        "bad-payload" => payload
+            .split_once(' ')
+            .filter(|(reason, _)| SUBAGENT_REFUSAL_REASONS.contains(reason))
+            .and_then(|(reason, pair)| exact_identity_pair(pair).map(|about| (Some(about), reason)))
+            .unwrap_or((None, payload)),
+        // These always end in the identity pair, after a detail that may contain spaces (the
+        // supervisor's refusal reason, the hook's I/O error), so the pair is taken from the right.
+        "written" | "write-failed" | "refused" => {
             let mut fields = payload.rsplitn(3, ' ');
             let about = fields
                 .next()
@@ -613,6 +637,16 @@ pub fn parse_log_line(line: &str) -> Option<HookLogLine<'_>> {
         suffix,
         admission,
         committed_runtime_id,
+    })
+}
+
+/// Split `text` into an identity pair only when it is exactly two non-empty fields.
+///
+/// Used where nothing may follow the pair, so a third field means the text was not an identity pair at all rather than a
+/// pair with a source that happens to contain a space (the writer replaces whitespace in both identity fields with `_`).
+fn exact_identity_pair(text: &str) -> Option<(&str, &str)> {
+    text.split_once(' ').filter(|(id, source)| {
+        !id.is_empty() && !source.is_empty() && !source.contains(char::is_whitespace)
     })
 }
 
@@ -810,6 +844,63 @@ mod tests {
         let refused = parse_log_line("12 refused unreadable several words").unwrap();
         assert_eq!(refused.about, None);
         assert_eq!(refused.detail, "unreadable several words");
+    }
+
+    /// A hook that could not save its report still names the conversation it was for, after an I/O error that has spaces.
+    ///
+    /// Why: tests read hook logs through this parser. Before the `write-failed` shape was parsed, its identity pair
+    /// stayed inside `detail` and `about` read as `None`, so an assertion that a failed write carried no identity
+    /// passed against a line that plainly carried one.
+    #[test]
+    fn hook_log_splits_the_identity_pair_off_a_write_failure() {
+        let line = render_log_line(
+            12,
+            "write-failed",
+            "No such file or directory (os error 2)",
+            Some(("conv-1", "")),
+        );
+        let entry = parse_log_line(&line).unwrap();
+        assert_eq!(entry.word, "write-failed");
+        assert_eq!(entry.detail, "No such file or directory (os error 2)");
+        assert_eq!(entry.about, Some(("conv-1", "-")));
+        assert_eq!(entry.identity(), Some("conv-1"));
+
+        let bare = parse_log_line("12 write-failed conv-1 startup").unwrap();
+        assert_eq!(bare.detail, "");
+        assert_eq!(bare.about, Some(("conv-1", "startup")));
+    }
+
+    /// Only a sub-agent refusal's `bad-payload` line carries an identity pair; every other reason keeps its whole text.
+    ///
+    /// Why: the hook names the refused conversation only when the payload parsed far enough to have one, which for
+    /// `bad-payload` means the sub-agent refusals. The other reasons are one word or free-form text with spaces
+    /// (`no-reader: <io error>`, `expected --id and one value`), and splitting their last two words off as an identity
+    /// would make a test believe the hook named a conversation it never saw.
+    #[test]
+    fn hook_log_reads_an_identity_only_from_a_subagent_refusal() {
+        for reason in SUBAGENT_REFUSAL_REASONS {
+            let line = render_log_line(12, "bad-payload", reason, Some(("conv-sub", "")));
+            let entry = parse_log_line(&line).unwrap();
+            assert_eq!(entry.detail, reason, "{line}");
+            assert_eq!(entry.about, Some(("conv-sub", "-")), "{line}");
+        }
+
+        for detail in [
+            "unparsable",
+            "missing-session-id",
+            "no-reader: Resource temporarily unavailable (os error 11)",
+            "expected --id and one value",
+            "unsupported-hook-event conv-1 -",
+        ] {
+            let line = render_log_line(12, "bad-payload", detail, None);
+            let entry = parse_log_line(&line).unwrap();
+            assert_eq!(entry.detail, detail, "{line}");
+            assert_eq!(entry.about, None, "{line}");
+        }
+
+        let malformed = parse_log_line("12 bad-payload subagent-report conv-sub - extra").unwrap();
+        assert_eq!(malformed.about, None);
+        assert_eq!(malformed.detail, "subagent-report conv-sub - extra");
     }
 
     fn report(vendor: ReportVendor, event: Option<&str>) -> HookReport {

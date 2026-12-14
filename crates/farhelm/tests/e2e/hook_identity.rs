@@ -2595,7 +2595,15 @@ fn antigravity_hook_writes_json_on_early_exit_and_write_failure() {
         false,
         b"{}\n",
     );
-    assert_sole_hook_log_outcome(state.path(), "sess-blocked", "write-failed", None, None);
+    // The payload parsed before the write failed, so the line names the conversation it was for. Antigravity sends no
+    // `source`, which the log renders as `-`.
+    assert_sole_hook_log_outcome(
+        state.path(),
+        "sess-blocked",
+        "write-failed",
+        None,
+        Some(("conv-x", "-")),
+    );
 }
 
 /// A held stdin exhausts the shared read budget before the Antigravity JSON
