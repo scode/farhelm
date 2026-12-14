@@ -24,7 +24,7 @@
 //!   rather than being clipped by it), in the row menu's surface and header look, 288 pixels wide. Focus starts on the
 //!   list itself, not on Clear all, so a stray Enter clears nothing; Tab walks its links and Clear all as if they stood
 //!   right after the bell and goes on out of it, which closes it, as the old list closed when focus left it. Escape and
-//!   the bell again close it, returning focus to where it was before the list opened (R-DK175, R-B3WX3): the bell only
+//!   the bell again close it, returning focus to where it was before the list opened (R-DK175, R-0NJM3): the bell only
 //!   if it held focus then.
 //! - **Every close ends in one read mark.** However the list closes (Escape, a press outside it, the bell again, focus
 //!   leaving it, the bell going away with its row, a reset), the layer manager drops its view, and the view's own

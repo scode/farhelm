@@ -481,6 +481,19 @@ retired: R-976QA
   pointer by a right press stays at its opening coordinates while the list shifts and closes if its row disappears, the
   usual desktop behavior the code had already chosen on purpose; source: the maintainer's planning answers of 2026-12-13
   for the `terminal-tabs-menus-and-streams` plan (triage outcome `trailing-pointer-menu-does-not-follow-row.md`).
+- 2026-12-13 (R-DK175, R-M8STH, R-RDWSH, R-W310D, R-RGF7Y, R-HHT6W): the maintainer approved naming R-DK175's two
+  exceptions in the rules themselves: Escape on a session-header question returns focus to the terminal even when the
+  header button held focus, while its Cancel follows R-DK175, and Keep editing or Escape on the Templates editor's
+  unsaved-changes question returns focus to where it was inside the editor, or to the Name field when focus was outside
+  it; and rewording the welcome pane's Add a remote host and Send feedback links and the row menu's pin moves, which
+  still said focus came back to the link or the menu button, to defer to R-DK175. The Templates question had always
+  returned to Name; returning inside the editor is new with this decision. source: the maintainer's planning answers of
+  2026-12-13 for the `settings-dialogs-and-focus` plan (triage outcome `trailing-focus-return-change-loose-ends.md`).
+- 2026-12-14 (R-W310D, R-1AB5B): R-W310D's detail now says a press that focused no control, as a macOS click, is judged
+  by where focus was as the press began. Read literally, its earlier wording sent a macOS click on Close from Model to
+  the Name field, against the approved R-1AB5B, which names a macOS click from Model as staying in the editor, and
+  against the code; behavior is unchanged; source: spec-compliance review at the landing of the
+  `settings-dialogs-and-focus` plan.
 
 ## Input that arrives before the screen catches up
 

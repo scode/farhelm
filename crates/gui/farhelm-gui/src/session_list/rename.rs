@@ -97,7 +97,8 @@ use super::{groups, outcome};
 /// `mark` is the [`Mark`] taken in the handler of the user's action (the item's click); nothing opens when the user has
 /// moved on since (the layer manager's rule). Focus starts in the title field, and closing the editor returns it to
 /// whatever held focus when it opened ([`ReturnTo::Opener`]), so a caller that wants focus back somewhere
-/// particular opens it from there (the row menu closes itself first, which leaves focus on its button, or for a context menu where it was before).
+/// particular opens it from there (the row menu closes itself first, which returns focus to where it was before the
+/// menu opened: its button only if that held focus).
 ///
 /// Returns the editor's layer, or `None` when nothing opened: the window is inert, the session has work in flight (a
 /// Delete, say: R-DEXZZ: an open lifecycle confirmation or a pending request refuses another lifecycle action), the

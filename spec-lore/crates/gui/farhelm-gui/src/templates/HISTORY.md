@@ -41,6 +41,16 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   control, settling the open question between P0130.4 and I0860.5; the code still hands it to the closest remaining
   launcher control; source: resolved on the maintainer's behalf 2026-12-08, at their request, as a question needing no
   product judgment
+- 2026-12-13 (R-1AB5B, R-W310D, R-DK175): the maintainer approved that Keep editing or Escape on the leave question
+  returns focus to the control that held it before the question opened when that control is inside the editor (Model or
+  Command after Escape or a macOS click, say), and to the Name field only when focus was outside it; until then it
+  always went to the Name field; source: the maintainer's planning answers of 2026-12-13 for the
+  `settings-dialogs-and-focus` plan (triage outcome `trailing-focus-return-change-loose-ends.md`).
+- 2026-12-13 (R-1AB5B, R-W310D, R-DK175): on macOS a press on any of the dialog's buttons focuses nothing and falls
+  through to the dialog, which takes focus itself (it is not one of the dialogs R-K8WN2 lists), so for a macOS click the
+  question judges "before the question opened" by where focus was as the press began, as R-1AB5B's approved example (a
+  macOS click from Model or Command) requires; judging by the focus the question finds would have sent every Mac click
+  to the Name field; source: the executor of the `settings-dialogs-and-focus` plan, keeping the approved wording.
 
 ## Retired old-app rules
 

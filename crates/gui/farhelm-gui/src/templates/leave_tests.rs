@@ -80,11 +80,15 @@ fn without(name: &str) -> Vec<LaunchTemplate> {
 /// The question must stand in every way out the old dialog guarded, or an unsaved draft is lost by the one that forgot
 /// it. Specified: a clean editor opens another row without asking; with an unsaved draft, another row, "+ New
 /// template", Duplicate, the header Close and Escape each ask instead, with Keep editing, Discard and Save in that order
-/// and focus on Save, and the editor and dialog stay; Keep editing (or Escape) then puts focus back in the name field,
-/// sending nothing. Escape asks again after that, and Discard then closes the dialog: the reported loop ends.
+/// and focus on Save, and the editor and dialog stay; Keep editing (or Escape) then sends nothing and, under Linux's
+/// click rule, puts focus back in the name field for the presses that moved it outside the editor (another row, New,
+/// Close) and for Escape from the name field, and back on Duplicate, which sits inside the editor (R-W310D). Escape
+/// asks again after that, and Discard then closes the dialog: the reported loop ends.
 #[gpui::test]
 fn every_departure_from_an_unsaved_draft_asks_first(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_header(cx, &templates(), None);
+    // A click focuses the control it presses, as it does on Linux; pinned so the premise holds on every platform.
+    cx.update(|_, cx| crate::focus::set_click_focuses_controls(true, cx));
     open_editor(&mut helm, "template-open-webbuilder", cx);
     click(cx, "template-open-codex-deep");
     assert_eq!(draft(cx).name, "codex-deep", "a clean editor just leaves");
@@ -133,7 +137,21 @@ fn every_departure_from_an_unsaved_draft_asks_first(cx: &mut TestAppContext) {
         }
         settle(cx);
         assert!(!painted(cx).contains(QUESTION));
-        assert!(name_focused(cx), "Keep editing returns to the name field");
+        if index == 2 {
+            assert_eq!(
+                test_support::focused_id(cx).as_deref(),
+                Some("templates-duplicate"),
+                "Keep editing returns to Duplicate, inside the editor"
+            );
+            // Back to the name field, as the next departures expect, by the path a user would take.
+            click(cx, "templates-name");
+            assert!(name_focused(cx), "the premise for the next departure");
+        } else {
+            assert!(
+                name_focused(cx),
+                "departure {index}: Keep editing returns to the name field"
+            );
+        }
     }
     keys(cx, "escape");
     settle(cx);
@@ -285,6 +303,99 @@ fn keep_editing_by_pointer_returns_to_the_name_field_on_a_mac(cx: &mut TestAppCo
     settle(cx);
     assert!(!painted(cx).contains(QUESTION), "Keep editing closed it");
     assert!(name_focused(cx), "Keep editing returns to the name field");
+    assert!(helm.commands().is_empty(), "nothing was sent");
+}
+
+/// Why this matters: R-W310D and R-1AB5B: Keep editing and Escape return focus to where it was before the question
+/// opened when that was inside the editor, and fall back to the name field only when focus had left the editor
+/// (R-DK175's exception). Sending a user typing in Model back to the name field, as the question once always did, makes
+/// them find their place again. On macOS that has to hold for a click too: a press on a button focuses nothing there
+/// and falls through to the dialog, which takes focus itself (the Templates dialog is not one R-K8WN2 lists), so
+/// judging by the focus the question finds would send every Mac click to Name. Specified, with an unsaved draft and
+/// focus in its Model field each time: Escape asks and a second Escape (Keep editing) leaves focus in Model; under
+/// macOS's click rule a click on another row, on Duplicate and on the header Close each ask and Keep editing leaves
+/// focus in Model; under Linux's a click on another row moves focus to the row, so Keep editing focuses the name field;
+/// and under macOS's, a press on the editor's empty space (which leaves focus on the dialog) followed by Escape asks
+/// with focus outside the editor, so Keep editing focuses the name field. Nothing is sent.
+#[gpui::test]
+fn keep_editing_returns_focus_inside_the_editor_where_it_was(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_header(cx, &templates(), None);
+    open_unsaved(&mut helm, cx);
+    click(cx, "templates-model");
+    let model_focused = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let dialog = layers::last_opened::<super::dialog::TemplatesDialog>(cx)
+                .expect("a dialog is open");
+            dialog.read(cx).editor.as_ref().is_some_and(|editor| {
+                editor.input_focused(
+                    super::editor::Text::Field(super::fields::Field::Model),
+                    window,
+                    cx,
+                )
+            })
+        })
+    };
+    assert!(model_focused(cx), "the premise: the user is in Model");
+
+    keys(cx, "escape");
+    settle(cx);
+    assert!(painted(cx).contains(QUESTION), "Escape asks");
+    keys(cx, "escape");
+    settle(cx);
+    assert!(!painted(cx).contains(QUESTION));
+    assert!(model_focused(cx), "Escape from Model returns to Model");
+
+    // Each case: the click rule (true is Linux's, where a click focuses its control), how the user leaves Model, and
+    // whether Keep editing returns to Model (else Name).
+    type Case = (bool, fn(&mut VisualTestContext), bool);
+    let cases: [Case; 5] = [
+        (false, |cx| click(cx, "template-open-webbuilder"), true),
+        (false, |cx| click(cx, "templates-duplicate"), true),
+        (false, |cx| click(cx, "templates-close"), true),
+        (true, |cx| click(cx, "template-open-webbuilder"), false),
+        (
+            false,
+            |cx| {
+                click(cx, "templates-fields-hint");
+                keys(cx, "escape");
+            },
+            false,
+        ),
+    ];
+    for (index, (click_focuses, depart, back_to_model)) in cases.into_iter().enumerate() {
+        // Back into Model, resetting the click rule so each case starts from the same state (a text field takes focus
+        // on a press under either rule).
+        cx.update(|_, cx| crate::focus::set_click_focuses_controls(true, cx));
+        click(cx, "templates-model");
+        assert!(
+            model_focused(cx),
+            "case {index}: the premise: the user is in Model"
+        );
+        cx.update(|_, cx| crate::focus::set_click_focuses_controls(click_focuses, cx));
+        depart(cx);
+        settle(cx);
+        assert!(
+            painted(cx).contains(QUESTION),
+            "case {index}: the premise: the question is up"
+        );
+        click(cx, "prompt-cancel");
+        settle(cx);
+        assert!(
+            !painted(cx).contains(QUESTION),
+            "case {index}: Keep editing closed it"
+        );
+        if back_to_model {
+            assert!(
+                model_focused(cx),
+                "case {index}: Keep editing returns to Model"
+            );
+        } else {
+            assert!(
+                name_focused(cx),
+                "case {index}: focus had left the editor, so Keep editing focuses the name"
+            );
+        }
+    }
     assert!(helm.commands().is_empty(), "nothing was sent");
 }
 

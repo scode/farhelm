@@ -24,6 +24,12 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   shown, or gone, even while its close button is enabled, settling the open question between P0239.4 and I0129.2,
   I0129.3; the code still acts on the current tab (queue item trailing-close-tab-shortcut-acts-on-unshown-tab.md);
   source: resolved on the maintainer's behalf 2026-12-08, at their request, as a question needing no product judgment
+- 2026-12-13 (R-0Q647, R-DK175, R-WDCMN): the maintainer decided that dismissing the bulk Stop and Delete question
+  returns focus to where it was before it opened, whether the marked bar or the marked menu asked it, instead of to the
+  marked bar's menu as the old app's Cancel did; Confirm still moves focus to the marked count. The old return had been
+  kept on purpose by the focus-return change, but R-DK175 allowed no exception for it and R-0Q647 gave no reason;
+  source: the maintainer's planning answers of 2026-12-13 for the `settings-dialogs-and-focus` plan (triage outcome
+  `trailing-focus-return-change-loose-ends.md`).
 
 ## Earlier behavior
 

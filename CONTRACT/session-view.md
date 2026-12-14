@@ -44,8 +44,8 @@ filters in the session-list part, and the terminal's own behavior in the termina
 - R-TSY1J: The welcome pane's agent marks follow the launcher's order, with a name for each supported agent; an
   experimental agent is left out.
 - R-07QD0: **Start a session** opens the same launcher as New and is disabled whenever New is unavailable.
-- R-RGF7Y: **Add a remote host** and **Send feedback** open their dialogs and get focus back when the dialog closes;
-  **Read Get started** opens the first-session guide.
+- R-RGF7Y: **Add a remote host** and **Send feedback** open their dialogs and return focus per R-DK175 when the dialog
+  closes (to the link only if it held focus); **Read Get started** opens the first-session guide.
 - R-D7RP7: Before the session listing is read, the main pane shows **Loading sessions…**.
 - R-17JBZ: The main pane stays blank while there are sessions but none is open, or while the listing cannot prove the
   fleet is empty.
@@ -111,7 +111,7 @@ filters in the session-list part, and the terminal's own behavior in the termina
 - R-PWN9D: Delete is styled as the danger action and asks first in the same anchored way, even for an ended session,
   with the row prompt's consequence text (unless confirmations are skipped, within R-CR7XB's limits).
 - R-RDWSH: Restart's confirmation is anchored under its button; Escape cancels these top-row questions and returns focus
-  to the terminal.
+  to the terminal (an explicit exception to R-DK175; Cancel follows R-DK175).
 - R-3VXG8: Skip session confirmations applies to the top row's Stop, Delete, Replace and Restart questions, the
   interrupted card's Replace and tab Close, with the screen's consent and existing guards (limits in R-CR7XB).
 - R-TB8SP: Split menus follow the shared keyboard rules: hover focuses without scrolling, arrows and Home/End move, only
@@ -243,6 +243,9 @@ test:crates/gui/farhelm-gui/src/session_pane/tests.rs::with_no_sessions_enter_op
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::while_start_is_disabled_focus_rests_on_the_root_and_returns_to_welcome
 
 ### R-RGF7Y: The welcome pane's links
+
+When **Add a remote host** or **Send feedback** closes, focus returns to where it was before the dialog opened
+(R-DK175)—to that link only if it held focus then.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::welcome_links_open_their_destinations_and_keep_the_users_place
@@ -485,6 +488,9 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::the_headers_delete_asks_even_with_nothing_alive_and_its_progress_replaces_the_actions
 
 ### R-RDWSH: Restart's confirmation and Escape
+
+Escape returning focus to the terminal is an explicit exception to R-DK175 (R-M8STH); activating Cancel returns focus
+where it was before the question opened (R-DK175).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::escape_returns_to_the_terminal_and_cancel_to_the_button

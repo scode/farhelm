@@ -195,14 +195,14 @@ fn pin_and_unpin_regroup_the_list_with_the_glyph_and_the_separator(cx: &mut Test
 // ---- Move up and Move down -----------------------------------------------------------------------------------------
 
 /// R-XG8HX, R-HHT6W: Move up and Move down rearrange pins relative to the displayed neighbor, an unavailable direction
-/// is hidden, unpinned rows offer neither, and an accepted move closes the menu and keeps focus on the row's menu
-/// button; R-AFZW1: a manual reorder shows at once, within the held slots. The old `pins.spec.ts` case "menu moves
-/// share manual pin order, retain focus and ignore sort choices". Specified: with b, a, c pinned at 1, 2, 3 and u
-/// unpinned, all served u first, the list draws b, a, c, u; c's menu has no Move down; Enter on its Move up with the
-/// pointer over the rows sends `{"neighbor": "a", "placement": "before"}`, closes the menu and leaves focus on c's
-/// button; the helm's new positions show as b, c, a, u with the pointer still there, focus staying on c's button; b's
-/// menu has no Move up, and its Move down sends `{"neighbor": "c", "placement": "after"}` and ends as c, b, a, u with
-/// focus on b's button; u's menu offers neither.
+/// is hidden, unpinned rows offer neither, and an accepted move closes the menu and returns focus as R-DK175 says, here
+/// to the row's menu button, which held focus as the menu opened; R-AFZW1: a manual reorder shows at once, within the
+/// held slots. The old `pins.spec.ts` case "menu moves share manual pin order, retain focus and ignore sort choices".
+/// Specified: with b, a, c pinned at 1, 2, 3 and u unpinned, all served u first, the list draws b, a, c, u; c's menu
+/// has no Move down; Enter on its Move up with the pointer over the rows sends `{"neighbor": "a", "placement":
+/// "before"}`, closes the menu and leaves focus on c's button; the helm's new positions show as b, c, a, u with the
+/// pointer still there, focus staying on c's button; b's menu has no Move up, and its Move down sends `{"neighbor":
+/// "c", "placement": "after"}` and ends as c, b, a, u with focus on b's button; u's menu offers neither.
 #[gpui::test]
 fn moves_name_the_displayed_neighbor_take_effect_under_the_hold_and_keep_focus(
     cx: &mut TestAppContext,

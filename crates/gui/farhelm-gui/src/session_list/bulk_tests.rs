@@ -755,17 +755,18 @@ fn a_finished_stop_batch_leaves_the_open_sessions_terminal_focused(cx: &mut Test
 
 /// Why this matters: R-MVW5B: the bulk question "lists one row per target with status, name, full host and what the
 /// action will do", with Delete's conditional managed-checkout consequence, and R-WDCMN: Cancel, Close and Escape
-/// dismiss it without clearing marks; the old app returned focus to the ⋯ after a Cancel. The rows
+/// dismiss it without clearing marks, and R-0Q647 returns focus where it was before the question opened. The rows
 /// are what the answer authorizes, so each must say what will happen to its own session, and a keyboard user must be
 /// able to scroll every row into view before answering, as the old body's "Sessions affected" region let them (R-FSJA7
 /// keeps Tab within a modal's "keyboard scroll regions"). Specified: Delete of a (running, in a managed checkout), b
 /// (exited, on a host named `a-very-long-host.example.test`) and c (status unknown) asks "Delete 3 sessions?" with
 /// focus on Confirm, rows saying "Running", "Exited (code 0)" and "Unknown", each title, b's full host, each row's
 /// Delete consequence and the managed checkout's line once; Tab from Confirm reaches the text's scroll stop, a region
-/// named "Sessions affected"; Cancel then sends nothing, keeps the three marks and returns focus to the ⋯, the control
-/// the question names for its close, though the bar's Delete asked it and focus was last on the stop. (The stop is
-/// there whether or not the rows overflow, under the dialog frame's rule, tested with it; Skip session confirmations
-/// is `skip_session_confirmations_runs_bulk_stop_and_delete_unasked`'s.)
+/// named "Sessions affected"; Cancel then sends nothing, keeps the three marks and returns focus to the bar's Delete,
+/// where the click put it before the question opened (Linux's click rule, pinned), though focus was last on the stop.
+/// The old app returned it to the ⋯ instead. (The stop is there whether or not the rows overflow, under the dialog
+/// frame's rule, tested with it; Skip session confirmations is
+/// `skip_session_confirmations_runs_bulk_stop_and_delete_unasked`'s.)
 #[gpui::test]
 fn a_bulk_delete_question_lists_each_target_and_cancel_keeps_the_marks(cx: &mut TestAppContext) {
     let (mut fake, list, cx) = open_list(
@@ -789,8 +790,15 @@ fn a_bulk_delete_question_lists_each_target_and_cancel_keeps_the_marks(cx: &mut 
     );
     requests(&mut fake);
     mark(cx, &["session-row-a", "session-row-b", "session-row-c"]);
+    // A click focuses the control it presses, as it does on Linux; pinned so the premise holds on every platform.
+    cx.update(|_, cx| focus::set_click_focuses_controls(true, cx));
     test_support::click(cx, DELETE_ID);
     test_support::settle(cx);
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("prompt-confirm"),
+        "the premise: the question is up"
+    );
     assert!(drawn(cx, "prompt"));
     assert_eq!(question_rows(cx), ["a", "b", "c"]);
     let shown = texts(cx);
@@ -837,7 +845,7 @@ fn a_bulk_delete_question_lists_each_target_and_cancel_keeps_the_marks(cx: &mut 
     assert!(!drawn(cx, "prompt"));
     assert_eq!(fake.commands().len(), 0);
     assert_eq!(count(cx).as_deref(), Some("3 marked"));
-    assert_eq!(focused_id(cx).as_deref(), Some(MENU_TOGGLE_ID));
+    assert_eq!(focused_id(cx).as_deref(), Some(DELETE_ID));
     for key in ["a", "b", "c"] {
         assert!(stored(&list, key, cx), "{key}");
     }
@@ -1230,12 +1238,12 @@ fn a_batch_acts_only_on_the_marks_shown(cx: &mut TestAppContext) {
 }
 
 /// Why this matters: R-G7ACS: "authoritative disappearance can remove" a target, and a question about nothing would
-/// authorize nothing; the old reconcile closed the question once no target was left. The close runs before the frame
-/// that drops the bar, so focus goes to the ⋯ still on screen and, once it goes, recovers to the open session's terminal
-/// (R-S0XCJ); a fallback to what held focus at opening would land on a row instead. Specified:
-/// with c open and focused on its row, a and b marked, and the macOS click rule (the bar's Delete takes no focus, so
-/// row c holds it when the question opens), the Delete question asks about a and b; a complete listing without either
-/// closes it, sends nothing, and leaves focus on the terminal, not on row c.
+/// authorize nothing; the old reconcile closed the question once no target was left. Like any close of it, that one
+/// returns focus where it was before the question opened (R-0Q647, R-DK175). Specified: with c open and focused on its
+/// row, a and b marked, and the macOS click rule (the bar's Delete takes no focus, so row c holds it when the question
+/// opens), the Delete question asks about a and b; a complete listing without either closes it, sends nothing, and
+/// leaves focus on row c, still drawn. Before R-0Q647 followed R-DK175 the question returned focus to the bar's ⋯,
+/// and the terminal took it once the bar went.
 #[gpui::test]
 fn the_question_closes_once_no_target_is_left(cx: &mut TestAppContext) {
     let (mut fake, _list, cx) = open_list(cx, fleet(&["c", "a", "b"]));
@@ -1272,6 +1280,44 @@ fn the_question_closes_once_no_target_is_left(cx: &mut TestAppContext) {
         drawn(cx, "session-row-c"),
         "the premise: the opener's row is still drawn"
     );
+    assert_eq!(focused_id(cx).as_deref(), Some("session-row-c"));
+}
+
+/// Why this matters: the same close under Linux's click rule, where the click on the bar's Delete focused it, so that
+/// is where focus was before the question opened (R-0Q647, R-DK175). The question closes in the update that drops its
+/// last target, before the frame that stops drawing the bar, so focus goes back to Delete and then has to recover once
+/// the bar is gone; a recovery that missed it would leave focus on a control nothing draws, where no key reaches
+/// Farhelm. Specified: with c open and focused on its row, a and b marked, and Linux's click rule, the Delete question
+/// asks about a and b; a complete listing without either closes it, sends nothing, draws no
+/// bar, and leaves focus on the open session's terminal.
+#[gpui::test]
+fn under_linuxs_click_rule_the_question_closing_with_no_target_left_recovers_focus(
+    cx: &mut TestAppContext,
+) {
+    let (mut fake, _list, cx) = open_list(cx, fleet(&["c", "a", "b"]));
+    requests(&mut fake);
+    mark(
+        cx,
+        &[
+            "session-row-a",
+            "session-row-b",
+            "session-row-c",
+            "session-row-c",
+        ],
+    );
+    assert_eq!(count(cx).as_deref(), Some("2 marked"), "the premise");
+    cx.update(|_, cx| focus::set_click_focuses_controls(true, cx));
+    test_support::click(cx, DELETE_ID);
+    test_support::settle(cx);
+    assert_eq!(question_rows(cx), ["a", "b"], "the premise");
+    away(cx);
+
+    fake.push(change(listing_meta(&["c"], 1, false), &[], &["a", "b"]));
+    test_support::settle(cx);
+    assert!(!drawn(cx, "prompt"));
+    let (sent, _) = lifecycle(fake.commands());
+    assert!(sent.is_empty(), "{:?}", paths(&sent));
+    assert!(!drawn(cx, DELETE_ID), "the premise: the bar is gone");
     assert!(
         test_support::terminal_focused(cx),
         "focus is on the terminal: {:?}",
@@ -1630,18 +1676,26 @@ fn with_only_retired_sessions_marked_the_bar_draws_delete_and_no_stop(cx: &mut T
     assert!(drawn(cx, STOP_ID));
 }
 
-/// Why this matters: the bulk question names the ⋯ as where its close returns focus; with only retired sessions
-/// marked no metadata action applies and the bar draws no ⋯, so the question must name a control the bar does draw, or
-/// Cancel would leave focus nowhere the user was. The old app fell back to the order's title, which the bar here
-/// replaces. Specified: under the macOS click rule (a click focuses nothing, so the pressed Delete never held focus),
-/// with retired r (running) alone marked, Delete asks about r, and Cancel sends nothing, keeps r marked and returns
-/// focus to the bar's Delete.
+/// Why this matters: R-0Q647 and R-DK175: a dismissed bulk question returns focus where it was before it opened, on
+/// every platform. Under the macOS click rule a click on the bar's Delete focuses nothing, so the pressed button never
+/// held focus and Cancel must not move focus to it, which would leave the next keystroke on a control the user never
+/// touched. Specified: under the macOS click rule, with retired r (running) alone marked by a press that left focus on
+/// its row, Delete asks about r, and Cancel sends nothing, keeps r marked and returns focus to r's row. The bar draws
+/// no ⋯ here (only a retired session is marked), the case where the old return to the ⋯ had to fall back to the
+/// pressed button, so the test also shows that nothing now depends on the ⋯ being drawn.
 #[gpui::test]
-fn with_no_menu_toggle_cancel_returns_focus_to_the_pressed_button(cx: &mut TestAppContext) {
+fn under_the_macos_click_rule_cancel_returns_focus_where_it_was_before_the_press(
+    cx: &mut TestAppContext,
+) {
     let (mut fake, list, cx) = open_list(cx, rows(vec![session("o"), retired("r")]));
     requests(&mut fake);
     mark(cx, &["session-row-r"]);
     assert!(!drawn(cx, MENU_TOGGLE_ID), "the premise: no ⋯");
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("session-row-r"),
+        "the premise"
+    );
     cx.update(|_, cx| focus::set_click_focuses_controls(false, cx));
 
     test_support::click(cx, DELETE_ID);
@@ -1655,7 +1709,7 @@ fn with_no_menu_toggle_cancel_returns_focus_to_the_pressed_button(cx: &mut TestA
     assert!(!drawn(cx, "prompt"));
     assert_eq!(lifecycle(fake.commands()).0.len(), 0);
     assert!(stored(&list, "r", cx));
-    assert_eq!(focused_id(cx).as_deref(), Some(DELETE_ID));
+    assert_eq!(focused_id(cx).as_deref(), Some("session-row-r"));
 }
 
 // ---- Environment sessions ------------------------------------------------------------------------------------------

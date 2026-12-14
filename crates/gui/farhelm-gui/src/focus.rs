@@ -212,6 +212,9 @@ struct MovedOn {
     /// before anything can return early, so no key-down leaves another's flag behind. Separate from [`Closing`], which
     /// guards a focus handoff, while this answers handlers that act on a key in place.
     held: bool,
+    /// What held focus as the latest press began, with the count that press made, for [`focus_as_the_press_began`].
+    /// Weak, so a record nobody asks about keeps no control alive.
+    press_began: Option<(u64, WeakFocusHandle)>,
 }
 
 impl Global for MovedOn {}
@@ -345,16 +348,36 @@ pub(crate) fn note_press(down: &KeyDownEvent, window: &mut Window, cx: &mut App)
     false
 }
 
-/// Every click advances the count and retires the keyboard handoff guard.
-fn note_click(cx: &mut App) {
+/// Every click advances the count and retires the keyboard handoff guard. `focused` is what held focus as the press
+/// began, before any element handled it, kept for [`focus_as_the_press_began`].
+fn note_click(focused: Option<FocusHandle>, cx: &mut App) {
     let Some(moved) = installed_mut::<MovedOn>(cx) else {
         return;
     };
     moved.count += 1;
+    moved.press_began = focused.map(|handle| (moved.count, handle.downgrade()));
     // A layer the click closes has no closing key to guard.
     moved.last_press = None;
     moved.closing = None;
     moved.held = false;
+}
+
+/// What held focus as the latest press began, while that press is still the user's latest input: `None` once a key or
+/// another click has come since, or when nothing held focus then (or it has gone).
+///
+/// For a question asked by a click whose press moved focus without giving it to any control, when "where it was before
+/// the question opened" is to mean before the click: on macOS a press on a button focuses nothing, so a dialog that
+/// takes focus on a press it does not keep ([`OnPress::Focus`], the dialogs R-K8WN2 does not list) takes it from the
+/// control in use, and what held focus as the question opens is the dialog itself. Only the Templates dialog's leave
+/// question asks here (R-1AB5B); other layers opened by such a click still name the dialog as their opener. The
+/// release that completes the click adds no input, so the answer holds through the click's own handler.
+pub(crate) fn focus_as_the_press_began(cx: &App) -> Option<FocusHandle> {
+    let moved = installed::<MovedOn>(cx)?;
+    let (count, handle) = moved.press_began.as_ref()?;
+    if *count != moved.count {
+        return None;
+    }
+    handle.upgrade()
 }
 
 /// Whether the key being handled now is an auto-repeat of a held key rather than a fresh press (R-7H6BW). For a
@@ -980,7 +1003,8 @@ pub fn root(element: Div, attachment: &Attachment) -> Div {
                         if phase == gpui::DispatchPhase::Capture {
                             // Every press, a double click's second one too: the ring goes with any click.
                             note_input(false, window, cx);
-                            note_click(cx);
+                            let focused = window.focused(cx);
+                            note_click(focused, cx);
                         }
                     })
                 },
@@ -1827,10 +1851,12 @@ pub enum ReturnTo {
     /// spec tree's decision on R-DK175 dropped that for macOS clicks.
     Control(FocusHandle),
     /// The control the opener names, however the layer closes and whatever held focus when it opened, for a question
-    /// about a control other than the one that asked it: R-0Q647's bulk Stop and Delete question, which the marked
-    /// bar's own button asks but which returns focus to the bar's ⋯, and the Templates dialog's leave question, which
-    /// returns focus to the name field ([`crate::prompt::Question::returns_to`]). Not for a dialog or menu returning
-    /// focus to the button that opened it: that is [`ReturnTo::Control`].
+    /// about a control other than the one that asked it: the Templates dialog's leave question, which returns focus to
+    /// the name field when focus was outside the editor, and to the editor control the user was in when a macOS click's
+    /// press left focus on the dialog itself (R-1AB5B; the name-field fallback is the exception R-DK175 names;
+    /// [`crate::prompt::Question::returns_to`]). Not for a dialog or menu returning focus to the button that opened it:
+    /// that is [`ReturnTo::Control`]. The bulk Stop and Delete question returned to the marked bar's ⋯ this way until
+    /// R-0Q647 came under R-DK175.
     ///
     /// The control only when it is drawn inside the topmost layer that holds focus once the layer has closed, or on the
     /// page when no such layer is left; otherwise it falls back to [`ReturnTo::Opener`], and when what held focus then

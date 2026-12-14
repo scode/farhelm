@@ -21,7 +21,7 @@
 //!   a row pinned while the order hold is on ([`super::hold`]), until the hold ends.
 //! - **One request each, through the operation store,** under the session's key ([`Work::Pin`], [`Work::MovePin`]),
 //!   so the session's other actions wait for it as they wait for Mark read. Each closes the menu at acceptance, which
-//!   returns focus to the row's menu button (R-HHT6W: an accepted move "keeps focus on the row's menu button"),
+//!   returns focus as R-DK175 says (R-HHT6W): to the row's menu button only if it held focus before the menu opened,
 //!   and nothing is drawn in advance: the helm pushes the new order before it replies. A refusal shows on the row as
 //!   "Pin: …" or "Move pin: …" ([`super::outcome`]).
 //! - **The glyph and the separator** are display only: the glyph is a status mark named and helped "Pinned" just before
@@ -364,8 +364,9 @@ fn move_items<'a>(
                 .disabled(busy)
                 .on_click(move |_, window, cx| {
                     let _ = list.update(cx, |list, cx| {
-                        // Closing returns focus to this row's menu button, where R-HHT6W keeps it after a Move,
-                        // before the request goes out; the reply's new order moves the row and the focus with it.
+                        // Closing returns focus where it was before the menu opened (R-HHT6W, R-DK175), this row's
+                        // menu button if it held focus, before the request goes out; the reply's new order moves the
+                        // row and the focus with it.
                         list.close_menu(&key, window, cx);
                         let areas = area.map(|area| PinMoveAreas {
                             source: area,

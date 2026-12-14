@@ -30,7 +30,8 @@ part; each harness's own status reading is in its harness part.
 - R-AVK7G: On a solid selected row, host, agent and permission marks use the inverse foreground but keep their shapes,
   hovers and accessible meanings.
 - R-HHT6W: The row menu puts Pin to top or Unpin right after the read toggle, then Move up and Move down for eligible
-  pins (unavailable direction hidden); an accepted move keeps focus on the row's menu button.
+  pins (unavailable direction hidden); an accepted move closes the menu and returns focus as R-DK175 says (the moved
+  row's menu button if it held focus).
 
 **The summary card and row hovers**
 
@@ -252,8 +253,9 @@ test:crates/gui/farhelm-gui/src/session_list/row_tests.rs::the_selected_and_stal
 
 Directly after the Mark read toggle, in the menu's first metadata group, **Pin to top** / **Unpin** toggles the shared
 pin. Directly after Unpin, **Move up** and **Move down** rearrange eligible pins relative to the displayed neighbor; an
-unavailable direction is hidden, and unpinned rows offer neither action. Accepting a move closes the menu and keeps
-keyboard focus on the moved row's menu button. Pins themselves are in the session-list part.
+unavailable direction is hidden, and unpinned rows offer neither action. Accepting a move closes the menu and returns
+focus as R-DK175 says (keeping keyboard focus on the moved row's menu button if it held focus before the menu opened).
+Pins themselves are in the session-list part.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/pins_tests.rs::pin_and_unpin_regroup_the_list_with_the_glyph_and_the_separator,

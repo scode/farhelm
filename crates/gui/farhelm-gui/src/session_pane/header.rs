@@ -26,15 +26,17 @@
 //! - **Restart and Replace are split buttons** ([`Split`]): the main part performs the plain action, question included,
 //!   and the caret beside it opens a menu of that action and its "with…" variant, which opens the launcher
 //!   (`launcher::entry::open_restart_with`, `open_replace_with`). The menu ([`CaretMenu`]) is a popover below its
-//!   caret that names the caret as where closing returns focus; Escape or Tab closes it there, as R-TB8SP asks of these
-//!   menus alone. A choice that cannot run stays in the menu, greyed but focusable, with its reason as its description
-//!   and help, and a caret whose choices all are unavailable still opens, muted, since its menu is where the reasons
-//!   are. Clone opens the launcher too (`launcher::entry::open_clone`). Clone and the "with…" choices are unavailable
-//!   while the launcher cannot open (`session_list::menu::launcher_wait`: a launch pending or a host change in
-//!   flight), as the launcher's entry points refuse then, with that reason as their help and description; Clone stays
-//!   focusable then, as Restart and Replace do while they wait. The launcher returns focus to what held it when it
-//!   opened: Clone, or the caret, since a chosen menu item closes the menu first. A caret menu's anchor is named for
-//!   its session, so the menu closes when another session opens (a Delete from elsewhere, say).
+//!   caret that names the caret, so Escape or Tab closing it (as R-TB8SP asks of these menus alone) returns focus to
+//!   where it was before the menu opened: the caret only if it held focus then (R-DK175). A choice that cannot run
+//!   stays in the menu, greyed but focusable, with its reason as its description and help, and a caret whose choices
+//!   all are unavailable still opens, muted, since its menu is where the reasons are. Clone opens the launcher too
+//!   (`launcher::entry::open_clone`). Clone and the "with…" choices are unavailable while the launcher cannot open
+//!   (`session_list::menu::launcher_wait`: a launch pending or a host change in flight), as the launcher's entry points
+//!   refuse then, with that reason as their help and description; Clone stays focusable then, as Restart and Replace
+//!   do while they wait. The launcher returns focus to what held it when it opened: Clone where the click focused it,
+//!   or wherever closing the menu put focus back, since a chosen menu item closes the menu first (the caret only if it
+//!   held focus before the menu opened). A caret menu's anchor is named for its session, so the menu closes when
+//!   another session opens (a Delete from elsewhere, say).
 //! - **Into the launcher from Hosts.** Clone, Restart with… and Replace with… are New handoffs: once the launcher has
 //!   opened, the sidebar shows Sessions in place of the Hosts panel (`session_list::show_sessions`), so the session
 //!   the launch makes appears where the user can see it, as the old app did (R-84SW3: "All or a host avatar returns to

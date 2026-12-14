@@ -329,7 +329,6 @@ consequences.
   the test meant to prove a confirmed Tailscale Uninstall signs in on the connection it just verified would still pass
   if it used the planning-time connection.
 
-
 - [`trailing-marked-menu-close-test-no-stays-open-control.md`](trailing-marked-menu-close-test-no-stays-open-control.md)
   — Test gap: the marked right-press menu's close test would pass if the menu closed on every helm update.
 
@@ -396,11 +395,6 @@ consequences.
   Maintainer tooling: the boat target-directory test claims to pin a refusal before anything is packed but only
   exercises pure helpers, and reset.sh's header says it never touches /tmp/farhelm-tmp while it removes the checkout
   tree there as root.
-
-- [`trailing-focus-return-change-loose-ends.md`](trailing-focus-return-change-loose-ends.md) — After R-DK175 made
-  closing return focus to where it was, several rules (R-RGF7Y, R-HHT6W), unstated exceptions (the Templates leave
-  question, the marked bar's bulk question, header-question Escape), comments and one test still assume the old
-  return-to-opener behavior.
 
 - [`trailing-boat-pool-and-lease-bugs.md`](trailing-boat-pool-and-lease-bugs.md) — Maintainer tooling: six bugs in
   `scripts/boat/` across lease renewal/release, unlocked `pool down()` reads, exit-0 on missing exec frames, `NaN`

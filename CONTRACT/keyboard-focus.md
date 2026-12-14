@@ -77,7 +77,7 @@ the test in R-8E0C9.
   nowhere; Enter after a close goes to whatever has focus.
 - R-RPNXY: While another dialog or menu is still open, a second Escape closes that one.
 - R-M8STH: Escape cancels the session header's Stop, Restart, Replace or Delete question and returns focus to the
-  terminal.
+  terminal (an explicit exception to R-DK175; Cancel follows R-DK175).
 - R-FSJA7: Every modal dialog keeps Tab and Shift+Tab within its visible, enabled controls and keyboard scroll regions.
 - R-1Q5TH: The page behind a modal dialog cannot receive focus or clicks; independent agent approval cards stay usable
   (known gap: under a layer opened over the raised tunnel warning, the UI is behind, R-R42A3).
@@ -90,7 +90,7 @@ the test in R-8E0C9.
 - R-JM7S7: Enter on a focused dialog container presses its enabled main action, even a destructive confirmation; a
   dialog without one main action does nothing.
 - R-DK175: Closing something the user opened returns focus to where it was before it opened, on every platform, also
-  when the button that opened it never held focus.
+  when the button that opened it never held focus (exceptions in detail: R-M8STH, R-W310D).
 - R-KR9GC: Inside a dialog or menu focus stays inside; when the focused control goes, focus moves to the closest
   remaining control there (or one the action that removed it names, R-RW94D), never out.
 - R-2805S: Nothing closes a dialog, menu, popup list or confirmation it did not open, except when the thing it is about
@@ -415,6 +415,10 @@ enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::a_held_escape_close
 
 ### R-M8STH: Escape on a header question returns to the terminal
 
+An explicit exception to R-DK175: pressing Escape on a session-header confirmation returns focus to the terminal even
+when the header button held focus. Clicking or activating Cancel returns focus where it was before the question opened
+(R-DK175).
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::escape_returns_to_the_terminal_and_cancel_to_the_button
 
@@ -466,9 +470,14 @@ enforced_by: test:crates/gui/farhelm-gui/src/layers_tests.rs::enter_on_the_dialo
 Closing something the user opened returns focus to where it was before it opened, on every platform, including those
 where clicking the button that opened it did not move focus to the button. On macOS, closing a session row's menu opened
 with a click while typing in a terminal returns focus to that terminal. Where focus was before it opened and the button
-that opened it are the same control, focus returns there.
+that opened it are the same control, focus returns there. Exceptions: Escape on a session-header confirmation returns
+focus to the terminal even when the header button held focus (R-M8STH, R-RDWSH; Cancel still follows this rule), and
+Keep editing or Escape on the Templates editor's unsaved-changes question moves focus to the Name field when focus was
+outside the editor before the question opened (R-W310D; when focus was inside the editor, it still follows this rule).
 
 enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::escape_closes_the_dialog_and_focus_returns_to_its_opener,
+test:crates/gui/farhelm-gui/src/focus_tests.rs::a_dialog_naming_a_control_no_longer_drawn_does_not_return_focus_to_it,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::under_the_macos_click_rule_cancel_returns_focus_where_it_was_before_the_press,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_dialog_returns_focus_to_its_named_button_only_if_the_button_held_focus,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_layer_opened_while_nothing_held_focus_does_not_return_to_its_named_button,
 test:crates/gui/farhelm-gui/src/help_menu/tests.rs::send_feedback_returns_focus_to_the_button_only_if_it_held_focus,

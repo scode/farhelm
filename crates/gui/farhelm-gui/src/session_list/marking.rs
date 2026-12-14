@@ -430,7 +430,9 @@ pub(super) struct Kept {
     /// "N marked"'s handle. Not a tab stop: Tab skips the count, as the old `tabindex="-1"` did, but the app moves
     /// focus there when the bulk question is confirmed.
     count_focus: FocusHandle,
-    /// Stop's and Delete's tab stops also give the question a return target when the marked menu is absent.
+    /// Stop's and Delete's tab stops. A question they ask returns focus where it was before it opened (R-0Q647): the
+    /// pressed button when it held focus by then (a keyboard press, or a click that focused it under Linux's click
+    /// rule), and otherwise wherever focus already was.
     stop_focus: FocusHandle,
     delete_focus: FocusHandle,
     /// Restart/Replace's tab stop. It asks no question, so nothing returns focus to it.
@@ -507,15 +509,6 @@ impl Kept {
             .is_some_and(|projection| projection.start)
     }
 
-    /// The bar's own button for `action`, Stop's or Delete's focus handle: where a bulk question returns focus on
-    /// Cancel when the bar draws no ⋯ ([`super::bulk`]).
-    pub(super) fn button_focus(&self, action: bulk::Lifecycle) -> &FocusHandle {
-        match action {
-            bulk::Lifecycle::Stop => &self.stop_focus,
-            bulk::Lifecycle::Delete => &self.delete_focus,
-        }
-    }
-
     /// The marks the last frame showed, in the order shown.
     pub(super) fn shown(&self) -> Rc<[String]> {
         self.projection
@@ -538,11 +531,6 @@ impl Kept {
     /// Restart/Replace's focus handle, which a press from the keyboard leaves focus on ([`super::bulk`]).
     pub(super) fn start_focus(&self) -> &FocusHandle {
         &self.start_focus
-    }
-
-    /// The ⋯ toggle's focus handle while the last frame drew the toggle, where a cancelled bulk question returns focus.
-    pub(super) fn menu_toggle_drawn(&self) -> Option<&FocusHandle> {
-        self.anchor.as_ref().map(|_| &self.menu_focus)
     }
 
     /// The ⋯ toggle's focus handle, for a test that starts from it.
@@ -772,8 +760,7 @@ impl SessionList {
                 .on_click(move |_, window, cx| {
                     if let Some(drawn) = drawn.shown() {
                         let _ = list.update(cx, |list, cx| {
-                            let returns_to = Some(list.bar_question_return(action));
-                            list.bulk_lifecycle(action, drawn, returns_to, window, cx)
+                            list.bulk_lifecycle(action, drawn, window, cx)
                         });
                     }
                 })
@@ -938,9 +925,9 @@ impl SessionList {
     /// the next right press closes it as it closes any row menu. Closing it returns focus where it was before the press
     /// or the key (R-WRNKE: a right press moves no focus, so that is usually the terminal). So do the
     /// dialogs its items open, the bulk Stop or Delete question and Move to group's New group…, however they close
-    /// without going ahead: the menu closes before they open, which puts focus back there, and they return to it,
-    /// where the same dialogs opened from the bar return to the bar's ⋯ ([`super::bulk`]). Nothing opens for a row the
-    /// last frame did not draw.
+    /// without going ahead: the menu closes before they open, which puts focus back there, and they return to it, as
+    /// the same dialogs opened from the bar return to where focus was before the bar's press ([`super::bulk`]). Nothing
+    /// opens for a row the last frame did not draw.
     pub(super) fn open_marked_context_menu(
         &mut self,
         key: &str,
@@ -1293,9 +1280,9 @@ impl MarkedMenu {
                 if let Some(captured) = captured.shown() {
                     let _ = list.update(cx, |list, cx| {
                         // Closing the menu first puts focus back where it was before the menu opened, which the
-                        // question, naming no control, then returns to on every close.
+                        // question then returns to when dismissed.
                         list.close_marked_menu(window, cx);
-                        list.bulk_lifecycle(action, captured, None, window, cx);
+                        list.bulk_lifecycle(action, captured, window, cx);
                     });
                 }
             });

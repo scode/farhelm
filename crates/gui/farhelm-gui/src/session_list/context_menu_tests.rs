@@ -503,10 +503,9 @@ fn a_right_press_on_a_marked_rows_button_while_it_asks_opens_nothing(cx: &mut Te
 // no focus. A dialog a right press's marked menu opened (the bulk Stop or Delete question, Move to group's New group…)
 // is part of that gesture, so backing out of it must put focus back where the user was before the right press, usually
 // the terminal. Before the fix it went to the marked bar's ⋯, a control the user never touched, and the next keystroke
-// meant for the terminal landed on the bar. The same dialogs opened from the bar keep returning to the bar's ⋯. Every
+// meant for the terminal landed on the bar. The same dialogs opened from the bar follow R-DK175 too. Every
 // test here runs under both platforms' click rules: on macOS a click focuses no control, so the menu items, the bar's
-// buttons and its ⋯ never hold focus themselves, and only the control a dialog names (or the restored opener) can put
-// focus anywhere.
+// buttons and its ⋯ never hold focus themselves, and only the restored opener can put focus anywhere.
 
 /// Sessions a (running, one terminal tab, so its Stop asks) and b (running, so its Delete asks), both marked, with
 /// Skip session confirmations off, under the click rule `click_focuses`, and focus on a's ⋯ button; returns the fake,
@@ -690,7 +689,8 @@ fn a_right_press_question_whose_opener_went_recovers_focus_on_macos(cx: &mut Tes
 /// Move to group's New group… returns focus, when the user backs out of it, to where the marked menu that offered it
 /// returns focus, which R-DK175 makes where it was before that menu opened: before the right press for a right press's
 /// menu, and for the bar's own menu the bar's ⋯ only where the click on it focused it (Linux's click rule; on macOS
-/// the click leaves focus where it was). Unlike the bulk question (R-0Q647), the editor names no control of its own.
+/// the click leaves focus where it was). The editor names no control of its own, as the bulk question no longer does
+/// (R-0Q647).
 /// Specified, under each click rule: with a and b marked and focus on a's ⋯ button, a right press on b, Move to group
 /// and New group… open the group name editor, and Escape closes it with both marks kept and focus back on a's ⋯
 /// button, where it was before the press; a click on the bar's ⋯, Move to group and New group… then open it again,

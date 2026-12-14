@@ -5,8 +5,8 @@
 //! answer whose action can fail, which keeps its question up with the reason, the debug build's refusal of an option
 //! the question's presentation ignores, a body the feature draws (the host setup confirmation's plan) with the dialog
 //! frame's tile, note and width, a link that opens without answering (R-1FQYB's sandbox question linking Tensorlake
-//! pricing), and the bulk question's three needs: rewording an open question in place, returning focus to a named
-//! control, and a keyboard scroll stop for long text.
+//! pricing), the bulk question's needs (rewording an open question in place and a keyboard scroll stop for long text),
+//! and returning focus to a named control, which the Templates leave question uses.
 //!
 //! Each test opens its window through the shared harness ([`crate::test_support::open`]: GPUI Kit's `Root` around a
 //! root view wired as the app's), drives it through simulated keys and clicks, so key bindings resolve as they do in
@@ -1201,21 +1201,21 @@ fn an_anchored_question_quoting_a_huge_title_keeps_its_answers_in_the_window(
 /// Why this matters: where focus lands when a question closes decides where the user's next keys go. R-M8STH:
 /// "Escape cancels the session header's … question and returns focus to the terminal", while every other close (an
 /// answer, Cancel included) returns focus to where it was before the question opened; a header question whose Escape
-/// went back to its button would leave the user's next keys off the terminal they were working in. The bulk Stop and
-/// Delete question is asked by the marked bar's Stop or Delete, but R-0Q647 and the old app return focus to the bar's ⋯
-/// when it closes. Without a way to name that control, the asker focused the ⋯ before asking: one more visible focus
-/// move, and one the focus coordinator refuses once the user moved on, which left Cancel returning to whatever held
-/// focus before.
+/// went back to its button would leave the user's next keys off the terminal they were working in. The Templates
+/// editor's leave question, asked by a press that took focus out of the editor (another row, say), returns focus to
+/// the editor's name field instead (R-W310D). Without a way to name that control, the asker would have to focus the
+/// field before asking: one more visible focus move, which would also scroll the editor, and one the focus coordinator
+/// refuses once the user moved on.
 ///
 /// Specified, for a question drawn centered and one drawn beside its control, on a page with the opener, a drawn home
-/// (standing in for the selected terminal) and a named control (standing in for the bar's ⋯), opened with focus on the
-/// opener: the open question holds focus, so none of the three has it. Then, by how the question was built:
+/// (standing in for the selected terminal) and a named control (standing in for the name field), opened with focus on
+/// the opener: the open question holds focus, so none of the three has it. Then, by how the question was built:
 /// - with no return rule, Escape returns focus to the opener;
 /// - with `returns_home_on_escape`, Escape sends focus home and a click on Cancel returns it to the opener;
 /// - with `returns_to` naming the control, Escape and a click on Cancel each send focus to the named control.
 ///
 /// A named control that is no longer drawn as the question closes falls back to the opener; that rule is the focus
-/// coordinator's, pinned in `focus_tests.rs`.
+/// coordinator's, pinned in `focus_tests.rs` (`a_dialog_naming_a_control_no_longer_drawn_does_not_return_focus_to_it`).
 #[gpui::test]
 fn a_question_can_return_focus_home_or_to_a_named_control(cx: &mut TestAppContext) {
     /// How a question in this test is told to return focus as it closes.
