@@ -130,6 +130,13 @@ cited rule; nothing here is a current rule.
   usefully; a host with a foreign or unreadable tag is still never shut down or signalled; source: triage of
   `trailing-direct-agent-delete-cannot-signal-stopped-host`, plan direct-agent-supervisor-lifecycle, PR 01.
 
+## Restart
+
+- 2026-12-14 (R-BQ832): a direct agent's failed Restart restored the previous run whenever no new agent host remained,
+  even when it could not confirm the failed launch's processes swept, and swept before fencing the failed launch's first
+  stage and removing its spec. It now unwinds in a terminal Restart's order, keeping the replacement as launching unless
+  the failure is definitive, as R-C0AHZ already required.
+
 ## Tool call identity
 
 - 2026-12-12 (R-AE47K, R-5B6V2): checkpoint format 3 added, with its own goldens beside formats 1 and 2. Until then a

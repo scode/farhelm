@@ -2081,6 +2081,49 @@ impl Supervisor {
         }
     }
 
+    /// Confirm nothing of a failed Restart's launch `generation` of session
+    /// `id` can still serve its recorded socket, once the host the start may
+    /// have left has been ended: its launch record's (`failed`) first stage
+    /// fenced, then the socket looked at again
+    /// ([`Self::check_recorded_agent_host`]). `Ok` when there is no record
+    /// (the start never wrote one) or nothing serves the socket.
+    ///
+    /// Ending the host that answered settles that process only: a second
+    /// stage forked before its first stage was ended can still bind the
+    /// socket and start the agent after the unwind swept an empty scope and
+    /// restored the previous run. The fence ends the first stage, and the
+    /// second look catches a second stage that bound meanwhile, as the
+    /// terminal Restart's unwind does (`confirm_failed_restart_host_gone`).
+    /// A host that answers there, and a record that cannot be read or is
+    /// not an agent host's, are an `Err`: something may run, so the failure
+    /// is not definitive.
+    async fn fence_failed_direct_restart_start(
+        &self,
+        id: &str,
+        generation: i64,
+        failed: &LaunchArtifacts,
+    ) -> anyhow::Result<()> {
+        let path = failed.host();
+        match read_agent_launch_record(path).await? {
+            Some(record) => match self
+                .check_recorded_agent_host(id, generation, path, &record)
+                .await?
+            {
+                CheckedLaunchHost::Gone => Ok(()),
+                // The connection drops here, which leaves the host as it was.
+                CheckedLaunchHost::Ours { socket, .. } => anyhow::bail!(
+                    "the recorded agent host at {} is still running",
+                    socket.display()
+                ),
+            },
+            None if tokio::fs::try_exists(path).await.unwrap_or(true) => Err(anyhow::anyhow!(
+                "the launch record {} is not an agent host's",
+                path.display()
+            )),
+            None => Ok(()),
+        }
+    }
+
     /// What a failed Restart of session `id` leaves when it could not confirm
     /// its new launch `generation`'s scope empty: nothing while the session
     /// exists, a pending scope cleanup (R-TTSY5) once it is gone.
@@ -3015,11 +3058,16 @@ impl Supervisor {
     /// (`NamedConversationCapture::Always`): the new runtime reports the
     /// conversation its protocol opened, which replaces it.
     ///
-    /// A start that fails after the generation was claimed restores the
-    /// previous run (`SessionStore::abort_relaunch`) and puts the old host
-    /// back on the session map with a fresh runtime, under the claimed
-    /// generation ([`Self::restore_after_failed_direct_restart`]), so its
-    /// transcript stays viewable.
+    /// A start that fails definitively after the generation was claimed (no
+    /// new host can remain and the sweep confirmed the failed launch's
+    /// processes gone) restores the previous run
+    /// (`SessionStore::abort_relaunch`) and puts the old host back on the
+    /// session map with a fresh runtime, under the claimed generation
+    /// ([`Self::restore_after_failed_direct_restart`]), so its transcript
+    /// stays viewable. Any other failed start keeps the replacement under
+    /// the claimed generation as launching (R-C0AHZ), read through the new
+    /// host if one may remain, and its error says what could not be
+    /// confirmed.
     ///
     /// A confirmation the store refuses once the new host runs restores
     /// nothing: the new run stays published as launching, the old host is
@@ -3370,7 +3418,7 @@ impl Supervisor {
                 // The failed launch's files: the spawn's own when it got as
                 // far as preparing them, else the ones a spec that never
                 // landed would have used (removing those is harmless).
-                let (error, left, failed) = match failure {
+                let (mut error, left, failed) = match failure {
                     HostSpawnFailure::Spec(error) => (
                         error,
                         HostLeft::Nothing,
@@ -3397,24 +3445,66 @@ impl Supervisor {
                 // it, and ending the host only hangs up the agent's process
                 // group, so on a launch with no confirmed scope an agent
                 // that ignored the hangup, or its unmarked tree, is reached
-                // only from that root (R-KQHJK, R-SB991). A host that could
-                // not be ended (or whose running child could not be read)
-                // may still run the agent, so the session stays on the new
-                // generation as `Launching`, read through that host, as a
-                // terminal Restart's ambiguous failure does.
+                // only from that root (R-KQHJK, R-SB991). Ending the host
+                // that answered does not settle a first stage that has yet
+                // to bind its second, so the launch record's first stage is
+                // fenced next, as a terminal Restart's unwind does
+                // (`unwind_failed_host_relaunch`). Only then can the
+                // launch's files go and the sweep's verdict mean anything:
+                // a host or first stage still running could start a child
+                // after the sweep looked. A host that could not be ended or
+                // fenced may still run the agent, so the session stays on
+                // the new generation as `Launching`, read through that host,
+                // as a terminal Restart's ambiguous failure does.
                 let (remaining, root) = match left {
                     HostLeft::Nothing => (None, None),
                     HostLeft::MayRemain { socket } => {
-                        match self.end_agent_host_rooted(&socket, &id).await {
-                            Ok(root) => (None, root),
+                        // A root read before the fence failed still roots
+                        // the sweep below: that agent may outlive its host.
+                        let (ended, root) = match self.end_agent_host_rooted(&socket, &id).await {
+                            Ok(root) => (
+                                self.fence_failed_direct_restart_start(&id, generation, &failed)
+                                    .await,
+                                root,
+                            ),
+                            Err(why) => (Err(anyhow::anyhow!(why)), None),
+                        };
+                        match ended {
+                            Ok(()) => (None, root),
                             Err(why) => {
-                                warn!(session = %id, %why,
+                                warn!(session = %id, error = %format!("{why:#}"),
                                     "a failed restart's agent host may still be running");
-                                (Some(socket), None)
+                                error = error.context(format!(
+                                    "an agent host, or a start of one, may still be running at {} \
+                                     ({why:#}), so the launch is kept as a launching record \
+                                     rather than unwound",
+                                    socket.display()
+                                ));
+                                (Some(socket), root)
                             }
                         }
                     }
                 };
+                // The failed launch's unconsumed spec (with its waypoint and
+                // handoff) goes once no new host can remain to consume it,
+                // whatever the sweep finds: left behind, it would read to
+                // the observer as this generation's wrapper failure once the
+                // previous agent's exit is seen ("the agent was never
+                // started"), and it holds the session's spawn credential.
+                // The launch record and any sentinel stay
+                // ([`Self::settle_earlier_agent_hosts`], or Delete's
+                // `Supervisor::session_hosts`, settle the launch by them,
+                // sweeping a scope this sweep could not confirm empty).
+                if remaining.is_none() {
+                    error = failed.remove_unconsumed_relaunch_fail_closed(error).await;
+                }
+                // The test seam runs where the sweep starts, so a test can
+                // see what the unwind finished before sweeping.
+                let injected = self
+                    .seams
+                    .faults
+                    .failed_direct_restart_sweep_fault()
+                    .map(|fault| fault());
                 // The child may have run for a moment in the new scope.
                 let swept = super::reap_process_tree(
                     &self.seams.scopes,
@@ -3425,47 +3515,42 @@ impl Supervisor {
                     super::ScopeKillFailure::Refuse,
                 )
                 .await;
-                // The failed generation's launch record stays on disk (only
-                // its unconsumed spec goes, below, and only once no new host
-                // can remain), so the session's next Restart or its Delete
-                // settles that launch
-                // ([`Self::settle_earlier_agent_hosts`], or Delete's
-                // `Supervisor::session_hosts`), sweeping a scope this sweep
-                // could not confirm empty.
-                if let Err(why) = &swept {
-                    warn!(session = %id, error = %format!("{why:#}"),
-                        "could not confirm a failed restart's processes gone");
-                    if scope.is_some() {
-                        self.leave_failed_direct_restart_scope(&id, generation)
-                            .await;
-                    }
-                }
-                // Definitive when no new host can remain.
-                let error = match remaining {
-                    None => {
-                        // Definitive: the failed launch's unconsumed spec
-                        // (with its waypoint and handoff) goes before the
-                        // previous run is republished under `generation`, as
-                        // a terminal Restart's unwind does. Left behind, the
-                        // spec would read to the observer as this generation's
-                        // wrapper failure once the previous agent's exit is
-                        // seen ("the agent was never started"), and it holds
-                        // the session's spawn credential. The launch record
-                        // and any sentinel stay, for the next Restart or
-                        // Delete to settle the launch by.
-                        let error = failed.remove_unconsumed_relaunch_fail_closed(error).await;
+                let swept = match injected {
+                    Some(Err(why)) => swept.and_then(|_| Err(anyhow::Error::msg(why))),
+                    Some(Ok(())) | None => swept,
+                };
+                // Definitive only when no new host can remain AND the sweep
+                // confirmed the launch's processes gone: only then may the
+                // previous run come back (R-C0AHZ). Anything else keeps the
+                // replacement under `generation`, as launching, and says in
+                // the reply what could not be confirmed (R-0GZCQ).
+                match (remaining, swept) {
+                    (None, Ok(_)) => {
                         self.restore_after_failed_direct_restart(entry, generation, &claim.prior)
                             .await;
-                        error
                     }
-                    Some(socket) => {
+                    (remaining, swept) => {
+                        if let Err(why) = swept {
+                            warn!(session = %id, error = %format!("{why:#}"),
+                                "could not confirm a failed restart's processes gone");
+                            error = error.context(format!(
+                                "and the failed launch's process tree could not be swept ({why:#})"
+                            ));
+                            if scope.is_some() {
+                                self.leave_failed_direct_restart_scope(&id, generation)
+                                    .await;
+                            }
+                        }
                         self.publish_ambiguous_direct_restart(
-                            entry, &launch, generation, scope, &socket,
+                            entry,
+                            &launch,
+                            generation,
+                            scope,
+                            remaining.as_deref(),
                         )
                         .await;
-                        error
                     }
-                };
+                }
                 return Err(error.context("starting the restarted agent's host"));
             }
         };
@@ -3720,18 +3805,21 @@ impl Supervisor {
     }
 
     /// Publish session `entry` under the `generation` a failed Restart
-    /// claimed, when the new agent host at `socket` could not be confirmed
-    /// ended: the row keeps that generation and `Launching`, and the entry
-    /// reads the host that may be running the agent, so the session shows
-    /// what that host shows and Stop, Delete and the next start's reload
-    /// reach it.
+    /// claimed, when the failure could not be confirmed definitive (R-C0AHZ):
+    /// the row keeps that generation and `Launching`. With `socket`, the new
+    /// agent host there could not be confirmed ended, and the entry reads
+    /// that host, so the session shows what it shows and Stop, Delete and
+    /// the next start's reload reach it. Without one, the host is gone but
+    /// the launch's processes could not be confirmed swept, so there is no
+    /// host to read; the launch record names the launch for the next
+    /// Restart or Delete to settle.
     async fn publish_ambiguous_direct_restart(
         &self,
         entry: &Arc<SessionEntry>,
         launch: &farhelm_proto::SessionLaunch,
         generation: i64,
         scope: Option<String>,
-        socket: &Path,
+        socket: Option<&Path>,
     ) {
         let id = &entry.info.id;
         let mut info = entry.info.clone();
@@ -3739,8 +3827,9 @@ impl Supervisor {
         info.agent_kind = launch.agent_kind();
         info.launch = launch.clone();
         info.status = farhelm_proto::SessionStatus::Unknown;
-        let direct = (!self.hosts_stopping())
-            .then(|| self.start_direct_runtime(id, generation, launch.agent_kind(), socket));
+        let direct = socket
+            .filter(|_| !self.hosts_stopping())
+            .map(|socket| self.start_direct_runtime(id, generation, launch.agent_kind(), socket));
         let mut sessions = self.sessions.lock().await;
         let published = super::relaunched_entry_with(
             entry,

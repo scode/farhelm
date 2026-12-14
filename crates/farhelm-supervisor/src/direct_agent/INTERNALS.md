@@ -284,18 +284,23 @@ the sweep is confirmed is each settled host shut down over its kept connection, 
 removed; a host whose end is not confirmed counts as ended once a fresh look finds it gone, as Delete counts it, and
 otherwise refuses the Restart after the old agent's processes were stopped, its record kept, saying to try again. Delete
 ends a launch's own host the same way, so an unconfirmed end of it names no Delete. The new launch generation is claimed
-before the fresh host starts. A start that fails definitively after that removes the failed launch's unconsumed spec, as
-a terminal Restart's unwind does, so the observer does not read it as that generation's launch failure (a removal that
-fails is reported in the Restart's error), and restores the previous run, whose host goes back with a fresh runtime
-under the claimed generation, which the store keeps, so its transcript stays viewable and its writes land; that runtime,
-and a later supervisor's, adopts the host although its tag names the earlier generation (R-KMFRF). A failed start's new
-host that may remain is ended with its child pinned first, and the failed launch's sweep roots at that child (R-KQHJK);
-one that cannot be ended, or whose running child cannot be read, is left running and the session stays on the new
-generation, read through that host. A failed Restart records no pending cleanup while the session exists; its launch
-record stays for the next Restart or Delete (R-SQ6T4). The separator and the choice between resume and load are
-R-TK73X's.
+before the fresh host starts. A failed start unwinds in a terminal Restart's order. Its new host that may remain is
+ended first, with its child pinned, and its launch record's start is fenced and its socket looked at again, so no second
+stage binds after the sweep has looked. Once no new host can remain, the failed launch's unconsumed spec is removed, so
+the observer does not read it as that generation's launch failure (a removal that fails is reported in the Restart's
+error). The launch's processes are then swept, rooted at that child (R-KQHJK), also when a new host may remain, since
+its agent may outlive that host. Only a definitive failure, no new host left and the sweep confirmed
+(`crates/farhelm-supervisor/src/service/core/CONTRACT.md`, R-C0AHZ), restores the previous run, whose host goes back
+with a fresh runtime under the claimed generation, which the store keeps, so its transcript stays viewable and its
+writes land; that runtime, and a later supervisor's, adopts the host although its tag names the earlier generation
+(R-KMFRF). Otherwise the session stays on the new generation as launching, read through the new host when that host
+could not be ended, fenced or read (it is left running), and with no runtime when only the sweep could not be confirmed;
+the Restart's error names what could not be confirmed. A failed Restart records no pending cleanup while the session
+exists; its launch record stays for the next Restart or Delete (R-SQ6T4). The separator and the choice between resume
+and load are R-TK73X's.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_restart_whose_sweep_fails_keeps_the_replacement_and_says_why,
 test:crates/farhelm/tests/e2e/direct_agents.rs::restart_resumes_with_session_resume_keeping_the_carried_transcript,
 test:crates/farhelm/tests/e2e/direct_agents.rs::restart_falls_back_to_session_load_when_resume_is_not_advertised,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_shell_tab_runs_beside_a_direct_agent_and_survives_its_restart,
