@@ -84,7 +84,7 @@ use anyhow::Context;
 use farhelm_proto::{LaunchSelection, SessionInfo, SessionStatus};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde::Serialize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Keep suggestions useful without letting routine creates grow helm.db
 /// forever. The same bounded window supplies recency and frequency; callers
@@ -1075,6 +1075,12 @@ macro_rules! host_kind_sql {
     };
 }
 
+// Declared after `host_kind_sql!` so the bundle import can spell the kind
+// columns the same way every other registry writer here does (a
+// `macro_rules!` macro is visible only to modules declared after it).
+// Crate-visible for the helm's `/api/config/*` routes (`config_routes`).
+pub(crate) mod config_bundle;
+
 /// The SQL condition that holds exactly for an ordinary SSH row
 /// ([`HostKind::Ssh`] as [`HostKind::from_columns`] decodes it): an `ssh`
 /// kind with neither environment column set. For statements outside this
@@ -1395,6 +1401,23 @@ impl HostKind {
         match self {
             HostKind::Tensorlake | HostKind::Podman => true,
             HostKind::Local | HostKind::Ssh => false,
+        }
+    }
+
+    /// How a configuration bundle treats this row (`store::config_bundle`):
+    /// the one place that decides it per kind, so the bundle code matches on
+    /// the role and never on kinds (R-48XTJ).
+    ///
+    /// This machine's own row and ordinary SSH hosts are configuration the
+    /// user set up. An environment host is a running, possibly billed resource
+    /// bound to this helm: moving its row would leave two helms believing they
+    /// own one sandbox or container, so export drops it and import refuses a
+    /// bundle that holds one.
+    pub(crate) fn config_bundle_role(self) -> config_bundle::BundleHostRole {
+        match self {
+            HostKind::Local => config_bundle::BundleHostRole::ThisMachine,
+            HostKind::Ssh => config_bundle::BundleHostRole::RemoteHost,
+            HostKind::Tensorlake | HostKind::Podman => config_bundle::BundleHostRole::Excluded,
         }
     }
 
@@ -2974,6 +2997,12 @@ pub struct HelmStore {
     /// call; see `session_blocked`'s module docs for why it may hold extra keys but never miss one, and what an
     /// incomplete gate (a failed read at open) does instead.
     blocked: session_blocked::SharedGate,
+    /// The database file this store was opened from, exactly as the caller
+    /// named it. Configuration bundles put their scratch directories beside
+    /// it, and read the folder from here rather than from SQLite, which
+    /// reports no filename at all for a path that is not valid UTF-8 and so
+    /// would hide that refusal behind a confusing one (R-039HR).
+    path: std::sync::Arc<PathBuf>,
 }
 
 /// Bring the database up to [`SCHEMA_VERSION`], creating it from scratch
@@ -6206,6 +6235,11 @@ impl HelmStore {
         self.conn.clone()
     }
 
+    /// The database file this store was opened from, as the caller named it.
+    pub(crate) fn database_path(&self) -> &Path {
+        &self.path
+    }
+
     /// Open an existing database without migrating or initializing rows.
     ///
     /// This protects a serving helm when an offline CLI is newer than the
@@ -6257,6 +6291,7 @@ impl HelmStore {
     }
 
     async fn open_existing_inner(path: &Path, read_only: bool) -> anyhow::Result<HelmStore> {
+        let opened = path.to_path_buf();
         let path = path.to_path_buf();
         type Opened = (Connection, i64, bool, session_blocked::SharedGate);
         let (conn, schema_version, waiting, blocked) =
@@ -6305,6 +6340,7 @@ impl HelmStore {
             schema_version,
             ntfy_waiting: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(waiting)),
             blocked,
+            path: std::sync::Arc::new(opened),
         })
     }
 
@@ -6313,6 +6349,7 @@ impl HelmStore {
         path: &Path,
         creation_build: Option<&'static str>,
     ) -> anyhow::Result<HelmStore> {
+        let opened = path.to_path_buf();
         let path = path.to_path_buf();
         type Opened = (Connection, i64, bool, session_blocked::SharedGate);
         let (conn, schema_version, waiting, blocked) = tokio::task::spawn_blocking(move || -> anyhow::Result<Opened> {
@@ -6361,6 +6398,7 @@ impl HelmStore {
             schema_version,
             ntfy_waiting: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(waiting)),
             blocked,
+            path: std::sync::Arc::new(opened),
         })
     }
 
@@ -6639,8 +6677,22 @@ impl HelmStore {
     /// its list order and auto-select from whatever comes back. A new release
     /// installation starts with an upgrade highlights baseline in the row.
     pub async fn preferences(&self) -> anyhow::Result<Preferences> {
-        self.conn.call("preference read task panicked", move |conn: &mut Connection| -> anyhow::Result<Preferences> {
-            conn
+        self.conn
+            .call(
+                "preference read task panicked",
+                move |conn: &mut Connection| read_preferences(conn),
+            )
+            .await
+    }
+}
+
+/// The preference row as [`HelmStore::preferences`] reads it, from any
+/// connection holding this schema: the live store's, and a configuration
+/// bundle's temporary copy (`config_bundle`), which must read stored values
+/// with exactly the tolerance the live read applies (an unknown word reads as
+/// unset) so an import cannot accept what the live read would misread.
+fn read_preferences(conn: &Connection) -> anyhow::Result<Preferences> {
+    conn
                 .query_row(
                     "SELECT list_sort, last_selected, compact, remembered_permissions, codex_trust_hint_dismissed, skip_host_remove_confirmation, skip_host_setup_confirmation, feedback_contact, terminal_link_click, skip_session_confirmations, quick_launch_template, template_shortcuts, welcome_seen, claude_trust_hint_dismissed, tunnel_consent, name_session_on_quick_launch, muse_trust_hint_dismissed, pi_trust_hint_dismissed, color_terminal_frames, remembered_wrapper_prefixes, open_extensions, visit_history, auto_update_remote_hosts, last_container_host, \
                             appearance, sidebar_width, host_rail_open, sound_waiting, sound_approval, sound_turn_finished, terminal_text_size, sound_ssh_sign_in, antigravity_trust_hint_dismissed, last_whats_new_release, show_whats_new, grok_hook_hint_dismissed, antigravity_hook_hint_dismissed, check_announcements \
@@ -6733,10 +6785,9 @@ impl HelmStore {
                         crate::custom_agents::remembered_wrapper_prefixes(conn)?;
                     Ok(preferences)
                 })
-        })
-.await
-    }
+}
 
+impl HelmStore {
     /// Merge `patch` into the preference row: an absent field is left as it
     /// was, a `Some(None)` clears it, a `Some(Some(value))` replaces it.
     /// The release baseline advances only when the proposed version is newer.

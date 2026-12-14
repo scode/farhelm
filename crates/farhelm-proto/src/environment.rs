@@ -54,6 +54,24 @@ impl Place {
             Self::PodmanHost(_) => Some(Self::PodmanHost(host)),
         }
     }
+    /// The same place after moving a stored reference to another helm's
+    /// registry, as a configuration import does: an account place has no host
+    /// and stays as it is, and a host-backed place takes the destination ID
+    /// `map` gives its source host ID.
+    ///
+    /// A host `map` has no entry for (an environment host or a place host the
+    /// bundle never carried) becomes host ID `0`, which no registry row ever
+    /// has (R-YQD2C). That keeps the place's provider and keeps it unavailable,
+    /// so a container template that pointed at a host the new machine does not
+    /// know is refused when applied (R-43XN2) instead of quietly launching somewhere else,
+    /// which keeping the source ID could do if the destination happens to have
+    /// a different host under that number. The serde format is unchanged.
+    pub fn remap_host_id(self, map: impl FnOnce(i64) -> Option<i64>) -> Place {
+        match self {
+            Self::TensorlakeAccount => Self::TensorlakeAccount,
+            Self::PodmanHost(host) => Self::PodmanHost(map(host).unwrap_or(0)),
+        }
+    }
     /// Provider identity follows the place, including when its host is absent.
     /// Resolving or validating the current host remains the helm's responsibility.
     pub fn provider(self) -> ProviderKind {
@@ -186,4 +204,36 @@ pub struct ContainerLeftoverView {
     pub place: Place,
     pub role: String,
     pub host: Option<i64>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A configuration import rewrites every stored place through this method, so a container template must
+    /// follow its host to the destination's ID, an account place must never gain a host, and a host the import
+    /// could not map must land on the never-assigned ID 0 rather than keep a source ID that may name an
+    /// unrelated destination host (R-43XN2, R-YQD2C).
+    #[test]
+    fn remap_host_id_follows_the_map_and_parks_unmapped_hosts_on_zero() {
+        let map = |host: i64| (host == 7).then_some(42);
+        assert_eq!(
+            Place::PodmanHost(7).remap_host_id(map),
+            Place::PodmanHost(42)
+        );
+        assert_eq!(
+            Place::PodmanHost(8).remap_host_id(map),
+            Place::PodmanHost(0)
+        );
+        assert_eq!(
+            Place::TensorlakeAccount
+                .remap_host_id(|_| panic!("an account place has no host to map")),
+            Place::TensorlakeAccount
+        );
+        // The wire spelling is unchanged by a remap: only the number moves.
+        assert_eq!(
+            serde_json::to_value(Place::PodmanHost(7).remap_host_id(map)).expect("encode"),
+            serde_json::json!({"kind": "podman_host", "host": 42})
+        );
+    }
 }

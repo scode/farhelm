@@ -159,6 +159,9 @@ pub mod credentials;
 /// The feedback submission the UI composes and the helm forwards, with the
 /// caps both enforce (see the module's own docs).
 pub mod feedback;
+/// Helm-GUI API bodies kept in the `gui_api` module directory (configuration
+/// export and import so far; see the module's own docs).
+pub mod gui_api;
 pub mod ntfy;
 /// The shared environment recipe catalog and validation.
 pub mod recipes;

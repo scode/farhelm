@@ -132,6 +132,9 @@ calls. The UI channel's wire types are in `crates/farhelm-proto/src/ui_channel.r
 - R-KRECB: Only ordinary SSH hosts carry named credential choices; Save replaces all if the required opened identity
   matches at commit, reporting delivery separately (only confirmation counts as sent, failures never undo saves);
   `used_by_hosts` is untrusted and any host may carry a delivery warning (detail).
+- R-X423Y: `farhelm_proto::gui_api::config_bundle` is the single shared home for the non-secret configuration-bundle
+  JSON bodies; the manifest is decoded strictly, and a layout change bumps `FORMAT_VERSION`, which a reader refuses
+  unless it equals its own (detail).
 
 ## Rules
 
@@ -254,3 +257,11 @@ test:crates/farhelm-helm/src/hosts.rs::host_credential_saves_refuse_names_the_ca
 test:crates/farhelm-helm/src/hosts.rs::only_ordinary_ssh_hosts_take_credential_choices,
 test:crates/farhelm-helm/src/hosts.rs::environment_hosts_list_no_credential_choices,
 test:crates/farhelm-helm/src/credentials_tests.rs::routes_never_return_secrets_and_refuse_identity_changes, review
+
+### R-X423Y: Configuration bundle shapes
+
+`ConfigBundleInspection` and `ConfigImportResult` are defined here once. The inspection carries no per-host post-clone
+override (R-8AK1X). The bundle manifest is decoded strictly: an unknown field is refused, and a layout change an older
+build would misread bumps `FORMAT_VERSION`, which a reader refuses unless it equals its own.
+
+enforced_by: review

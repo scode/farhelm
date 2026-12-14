@@ -56,7 +56,7 @@ impl Config {
     /// against stored settings inside the save operation: a stale form must not
     /// move a stored token to a new server. Refusals use fixed messages
     /// so a bad URL, topic or token cannot escape in an error string.
-    fn saved(previous: Self, save: SaveSettings) -> Result<Self, &'static str> {
+    pub(crate) fn saved(previous: Self, save: SaveSettings) -> Result<Self, &'static str> {
         let server =
             reqwest::Url::parse(&save.server_url).map_err(|_| "enter a valid server URL")?;
         if save.server_url.len() > 2048
