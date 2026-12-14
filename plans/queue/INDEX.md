@@ -12,7 +12,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `experimental-agent-labels.md` — Fix experimental agent labels, tooltips, and model dropdown UX
 - [in-flight 83fede] `terminal-tabs-menus-and-streams.md` — Fix terminal tab close state, session menus, file copy notices, and stream decode errors
 - [in-flight 212c1b] `tunnels-and-transcript-links.md` — Fix direct-agent link parity and tunnel error, overlay, hover, and consent handling (after `reply-file-path-links.md`)
-- [pending] `direct-agent-runtime-stability.md` — Fix direct-agent ACP protocol parsing, stream sizing, link loss, and startup failures
+- [in-flight 118d09] `direct-agent-runtime-stability.md` — Fix direct-agent ACP protocol parsing, stream sizing, link loss, and startup failures
 - [pending] `direct-agent-supervisor-lifecycle.md` — Fix direct-agent Stop, Restart, Delete, reclaim, and pipe-inheritance lifecycle bugs (after `agent-run-cleanup.md`, `acp-failed-session-uninstall.md`)
 - [pending] `direct-agent-clear-recovery.md` — Fix direct-agent /clear recovery, checkpoints, and setting carry-over (after `acp-supervisor-prompt-queue.md`, `direct-agent-runtime-stability.md`, `slash-command-selection.md`)
 - [in-flight f4729e] `direct-agent-startup-and-replay.md` — Fix direct-agent Restart transcript carry, startup ordering, and replay notices (after `clear-and-restart.md`)
