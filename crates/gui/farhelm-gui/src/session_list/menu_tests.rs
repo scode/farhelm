@@ -664,7 +664,8 @@ fn registry(cx: &mut VisualTestContext) -> Vec<i64> {
     })
 }
 
-/// R-ZQ9X6: "when the session list reorders, a focused row or its open menu moves with its session." The old app
+/// R-ZQ9X6: "when the session list shifts or reorders, a focused row or a menu opened from its ⋯ button (or
+/// Shift+F10) moves with its session." The old app
 /// closed an open row menu whenever something moved its button (`popover-movement.spec.ts`,
 /// `popover-header-movement.spec.ts` and `popover-host-movement.spec.ts` at reference commit `24bc0580`, superseded by
 /// that rule). `delete_notice_tests.rs` pins content growing above the rows; this pins a reorder, which puts the row at

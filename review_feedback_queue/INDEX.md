@@ -367,9 +367,6 @@ consequences.
   Enter right after a paste can submit a text field before the pasted text arrives; the SSH sign-in prompt then sends an
   empty or partial password.
 
-- [`trailing-pointer-menu-does-not-follow-row.md`](trailing-pointer-menu-does-not-follow-row.md) — A session menu opened
-  with a right press stays where the press was when its row moves, unlike the ⋯ menu and R-ZQ9X6.
-
 - [`trailing-marked-menu-close-test-no-stays-open-control.md`](trailing-marked-menu-close-test-no-stays-open-control.md)
   — Test gap: the marked right-press menu's close test would pass if the menu closed on every helm update.
 

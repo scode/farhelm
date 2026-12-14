@@ -869,8 +869,9 @@ fn painted_inside(cx: &mut VisualTestContext, id: &str) -> Vec<String> {
         .collect()
 }
 
-/// R-ZQ9X6: "When the session list reorders, a focused row, or its open menu, moves with
-/// its session", and "Nothing closes a dialog, menu, popup list or confirmation that it did not open". The old app
+/// R-ZQ9X6: "when the session list shifts or reorders, a focused row or a menu opened from its ⋯ button (or
+/// Shift+F10) moves with its session" (the bell's list opens from its button), and "Nothing closes a dialog, menu,
+/// popup list or confirmation that it did not open". The old app
 /// closed a row's open notification list whenever something moved its bell (the bell cases of
 /// `popover-movement.spec.ts`, `popover-header-movement.spec.ts`, `popover-host-movement.spec.ts` and
 /// `popover-width-movement.spec.ts` at reference commit `24bc0580`, superseded by that rule), because its measured place

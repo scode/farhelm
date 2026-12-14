@@ -91,7 +91,8 @@ bell, the host rail's notices panel, status sounds).
   layer included.
 - R-B73XR: GPUI Kit Input's built-in right-click menu is disabled, so text fields have no context menu.
 - R-MRDFC: An overlay placed against page content (popover, menu, anchored question, cue, tooltip, pill) is anchored to
-  an element, never to coordinates; dialogs and the launch pill are placed against the window.
+  an element, never to coordinates alone (pointer-opened context menus stay at their opening point while anchored to
+  their row's button, detail); dialogs and the launch pill are placed against the window.
 - R-X7RG1: Escape from a focused terminal goes to its program; otherwise it closes only the topmost layer (exceptions in
   detail).
 - R-DBKX9: The topmost dialog's dismissal hook decides each dismissal; an editor with a save in flight or an unsaved
@@ -233,9 +234,11 @@ enforced_by: review
 
 ### R-MRDFC: Overlays are anchored to elements
 
-The one menu the product places at the pointer (a session row's or group header's context menu opened by a right press)
-is still anchored to its row's ⋯ button and only placed at the press (`Anchor::at_point`). Dialogs are centered or
-placed near the window's top (R-9VHNH), and the launch pill sits against the window's bottom edge (R-T05PQ).
+The one menu the product places at the pointer (a session row's, marked selection's, or group header's context menu
+opened by a right press) is still anchored to its row's ⋯ button so it closes if the row disappears, while placed at its
+opening coordinates (`Anchor::at_point`), staying at that point when the list shifts rather than moving with the row.
+Dialogs are centered or placed near the window's top (R-9VHNH), and the launch pill sits against the window's bottom
+edge (R-T05PQ).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_menu_at_a_press_opens_there_and_stays_inside_the_content_area
@@ -297,8 +300,9 @@ test:crates/gui/farhelm-gui/src/layers_tests.rs::a_dialog_placed_at_the_top_sits
 
 ### R-SH3DN: Subjects, not positions
 
-An overlay closes when its subject is gone, not when it moves; anchoring to the element makes a moved row's menu follow
-the row.
+An overlay closes when its subject is gone, not when it moves; anchoring to the element makes a moved row's
+element-placed menu follow the row, while a pointer-opened context menu (`Anchor::at_point`, R-MRDFC) stays where it
+opened until its row disappears.
 
 enforced_by: test:crates/gui/farhelm-gui/src/layers_tests.rs::a_dialog_closes_when_its_subject_is_gone,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_popover_follows_its_anchor_and_closes_when_the_anchor_is_gone

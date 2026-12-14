@@ -46,10 +46,10 @@
 //! - **Dismiss and focus.** Dismiss takes the band away. A Dismiss that held focus goes with it, and the focus
 //!   coordinator then sends focus home (R-S0XCJ: "whenever nothing holds focus it goes to the
 //!   selected session's terminal", "the last notice was dismissed" among the causes). Nothing here moves focus itself.
-//! - **Rows move, menus stay.** The band moves the rows below it as it comes and goes. An open row menu stays open and
-//!   follows its button, as every anchored layer does (the layer manager's "An overlay closes when its subject is gone,
-//!   not when it moves"); the old app closed it instead, which the foundations' parity file records as superseded by
-//!   R-ZQ9X6 and R-2805S.
+//! - **Rows move, menus stay.** The band moves the rows below it as it comes and goes. An open row menu stays open (the
+//!   layer manager's "An overlay closes when its subject is gone, not when it moves"): one opened from its ⋯ button or
+//!   with Shift+F10 follows its button, while one opened by a right press stays where it opened (R-ZQ9X6, R-MRDFC). The
+//!   old app closed it instead, which the foundations' parity file records as superseded by R-ZQ9X6 and R-2805S.
 //!
 //! While the Hosts panel shows in place of the list's column the band is not drawn, as the old band was hidden with the
 //! rest of the column, and it shows again when Sessions comes back.

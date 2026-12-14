@@ -3,8 +3,9 @@
 //! Ported from the old app's `list/row.rs` (the menu toggle, `menu_label`, `menu_header_summary_parts` and the
 //! commands it offers), its `menu_panel.rs` (the flyout's placement and the toggle's keys), and the stylesheet's
 //! `.session-row-menu` and `.session-row-menu-panel` rules at the reference commit. The menu is a popover of the layer
-//! manager, anchored to its row's button through an [`Anchor`] kept under the session's key, so an open menu moves with
-//! its session when the list reorders and closes when the row is no longer drawn (R-ZQ9X6 and R-2805S).
+//! manager, anchored to its row's button through an [`Anchor`] kept under the session's key, so a menu opened from the
+//! button moves with its session when the list reorders (one opened by a right press stays where it opened, below), and
+//! any of them closes when the row is no longer drawn (R-ZQ9X6 and R-2805S).
 //!
 //! **Where it opens.** The anchor asks for the layer manager's beside placement ([`Anchor::beside`]): the menu's left
 //! edge 10 pixels past the button's right edge and its top 4 pixels above the button's, the old flyout's
@@ -17,9 +18,10 @@
 //! delivers it), or Shift+F10 while any control in it holds focus, opens the same menu as its ⋯ button
 //! ([`SessionList::open_context_menu`]; R-0R196, R-0SXN6). The row's list item takes both, so they reach it from
 //! the open control, the marks, the bell, the pin grip and the button alike. The menu is still anchored to the row's ⋯
-//! button, so it closes with its row, but a right press places it at the press ([`Anchor::at_point`]); Shift+F10
-//! keeps the beside placement. Any row menu or marked menu still open closes first, so one press moves the menu to
-//! another row. A menu opened this way has no opener of its own, since a right press moves no focus, so closing it
+//! button, so it closes with its row, but a right press places it at the press ([`Anchor::at_point`]), where it stays
+//! while the list shifts under it; Shift+F10 keeps the beside placement, which moves with the row (R-ZQ9X6). Any row
+//! menu or marked menu still open closes first, so one press moves the menu to another row. A menu opened this way has
+//! no opener of its own, since a right press moves no focus, so closing it
 //! returns focus where it was before (usually the terminal), and a command chosen from it leaves focus there too
 //! rather than on the button, as R-DK175 asks. With two or more marks shown, a right press on a
 //! marked row opens the marked menu instead, with the bar's lifecycle actions ([`super::marking`]).

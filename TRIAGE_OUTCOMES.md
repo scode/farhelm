@@ -1704,30 +1704,6 @@
   tradeoff for Wayland responsiveness (R-4YZ96). Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/settings-dialogs-and-focus.md`.
 
-## trailing-pointer-menu-does-not-follow-row.md
-
-- Outcome: `fix spec`.
-- Assessment: Confirmed on main (04a8d5a6). In crates/gui/farhelm-gui/src/layers.rs:2812, popover_origin matches
-  `(Some(_), Placement::AtPoint(at)) => *at`, deliberately ignoring anchor bounds on subsequent frames; the
-  Placement::AtPoint docstring (layers.rs:417-422) explicitly documents this: "The point does not follow the anchor: a
-  list that scrolls under an open context menu leaves the menu where it opened." Both row context menus
-  (crates/gui/farhelm-gui/src/session_list/menu.rs:478) and combined marked context menus
-  (crates/gui/farhelm-gui/src/session_list/marking.rs:952) use anchor.at_point(at). Meanwhile CONTRACT/keyboard-focus.md
-  R-ZQ9X6 says "when the session list reorders, a focused row or its open menu moves with its session",
-  CONTRACT/session-list.md R-0R196 says only that a right press opens the menu at the pointer, and
-  crates/gui/farhelm-gui/src/layers/CONTRACT.md R-MRDFC says it is anchored to its row's ⋯ button and placed at the
-  press. Order hold blocks reorders while a row menu is open, so the shift occurs when a row above disappears, changes
-  height, or the list scrolls. The menu header names its session and commands still act on the opened session's key, so
-  nothing targets the wrong session.
-- Decision: Accepted Q3 per-item recommendation (`fix spec`: Keeping a right-click context menu fixed where the user
-  clicked is standard desktop behavior and was chosen deliberately; clarifying the rule avoids repeated findings without
-  making context menus jump under the pointer.) on the 2026-12-12 triage page (submission 1).
-- Completion criteria: Clarify CONTRACT/session-list.md R-0R196 and CONTRACT/keyboard-focus.md R-ZQ9X6 (and
-  crates/gui/farhelm-gui/src/layers/CONTRACT.md R-MRDFC if needed) to state that a context menu opened at the pointer
-  stays at its opening coordinates while the list shifts, closing if its row disappears, whereas menus opened from the
-  row's ⋯ button move with the row. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/terminal-tabs-menus-and-streams.md`.
-
 ## trailing-marked-menu-close-test-no-stays-open-control.md
 
 - Outcome: `fix code`.
