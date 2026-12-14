@@ -55356,3 +55356,49 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `turtsrpotnsnoslutnvnwoyntoqolrzt`, bookmark
   `plan/terminal-tabs-menus-and-streams/07-copy-skipped-claims-newer`,
   [#5515](https://github.com/scode/farhelm/pull/5515/changes).
+
+## trailing-tab-close-reads-live-state.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on main (04a8d5a6) for both sub-items (2 of 2 still hold). (1) c02/f1: ask_to_close
+  (crates/gui/farhelm-gui/src/terminal/set.rs:667-682) reads `skips_questions` live from `session::current_store(cx)` at
+  press time (:676-678) instead of receiving the drawn value. Callers at strip × (:1847), AllTabsMenu::close_tab
+  (:2881), and TerminalSet::close_shown (:2637; DrawnTab at :858-862 lacks the preference) do not capture it. This
+  directly contradicts crates/gui/farhelm-gui/src/prompt/CONTRACT.md R-DT3YT ("Its handlers carry the drawn session key,
+  row, skip preference and the parts of the environment's state that determine the command") and
+  CONTRACT/destructive-consent.md R-CR7XB ("terminal-tab Close ... Each skipped action runs on the first click through
+  the ordinary action path, with consent from the state shown by that render"). (2) c02/f2: TerminalSet::close_shown
+  (set.rs:2594-2639) returns false at `if this.inert { return false; }` (:2600-2602) before consulting
+  `this.shown_choice` (the ActionFrame at :2603-2604), and DrawnTab does not record whether the strip was drawn inert.
+  Because SessionPane::sync sets `set.set_inert(unavailable, cx)` live (session_pane.rs:570) before the frame showing
+  the unavailable card reaches the screen, Cmd+W on macOS aimed at a shell tab still on screen returns false from
+  close_shown and falls through in MainView::delete_or_close_tab (crates/gui/farhelm-gui/src/main_view.rs:202-208) to
+  header Delete (which still asks under CONTRACT/sessions-delete.md R-PAD9D while tabs are open). This contradicts
+  crates/gui/farhelm-gui/src/prompt/CONTRACT.md R-TS3VJ, R-2TZ5M, and CONTRACT/terminal-tabs.md R-M0DN7 ("Exception:
+  while a card covers the terminal, the Mac's Cmd+W still deletes the session, as on the main terminal"), and even
+  contradicts close_shown's own docstring (:2586-2587). Neither rule has an open-question, and both fixes follow
+  directly with no design choice or spec change. Basis: Clearly settled under triage.md for both sub-items. (a)
+  crates/gui/farhelm-gui/src/prompt/CONTRACT.md R-DT3YT states: "Its handlers carry the drawn session key, row, skip
+  preference and the parts of the environment's state that determine the command." CONTRACT/destructive-consent.md
+  R-CR7XB states for terminal-tab Close: "Each skipped action runs on the first click through the ordinary action path,
+  with consent from the state shown by that render." R-TS3VJ, R-2TZ5M, and CONTRACT/terminal-tabs.md R-M0DN7 state that
+  the close chord acts only on the shown frame and falls back to Mac session Delete only while a card covers the
+  terminal or the main terminal is shown. None carry an open-question. (b) Current code in
+  crates/gui/farhelm-gui/src/terminal/set.rs:676-678 and :2600-2602 directly contradicts these rules. (c) Both fixes
+  follow directly with no design choice, no spec change, and overturn no deliberate code choice.
+- Decision: Recorded without asking under the clearly settled rule (`review_feedback_queue/.agents/triage.md`,
+  "Preparing each item"). The maintainer subsequently replaced the 100-line size gate with the actual-complexity gate.
+- Completion criteria: In crates/gui/farhelm-gui/src/terminal/set.rs: (1) Capture `skips_questions` at draw time in the
+  strip × click handler, AllTabsMenu row × handler, and DrawnTab, and pass it into `ask_to_close` instead of reading
+  `session::current_store(cx)` at press time (per R-DT3YT and R-CR7XB). (2) Record the strip's drawn `inert` state in
+  `shown_choice` (`ActionFrame`) and check `shown_choice` before returning `false` for `this.inert` in
+  `TerminalSet::close_shown`, so a Mac Cmd+W aimed at a non-inert shell tab still on screen returns `true` (refused)
+  when `this.inert` flips before presentation, falling back to session Delete only when the shown frame was drawn inert
+  or showed the main terminal (per R-TS3VJ, R-2TZ5M, and R-M0DN7). Add focused GUI tests for both races. Size gate: ~100
+  lines of diff (code, tests, and docs, excluding TRIAGE_OUTCOMES.md, queue removal, and changelog fragment); block and
+  return to the maintainer if exceeded. If execution reveals significant complexity the plan didn’t anticipate, use
+  `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and
+  its index entry.
+- Execution: Fixed as decided. Change `mvztmytwkulmmyvxuxwwopzlxuzsnxtu`, bookmark
+  `plan/terminal-tabs-menus-and-streams/08-tab-close-reads-live`,
+  [#5519](https://github.com/scode/farhelm/pull/5519/changes).

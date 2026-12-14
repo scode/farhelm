@@ -2762,7 +2762,7 @@ fn a_close_question_without_its_anchor_opens_in_the_middle_of_the_window(cx: &mu
     tab_requests(&mut window.helm);
 
     window.cx.update(|w, cx| {
-        super::ask_to_close(&set, "t2", "Terminal 2", &gone, w, cx);
+        super::ask_to_close(&set, "t2", "Terminal 2", false, &gone, w, cx);
     });
     settle(window.cx);
     assert_eq!(
@@ -4349,7 +4349,18 @@ impl Window<'_> {
             let frame = set.read(cx).shown_choice.borrow().current()?;
             frame
                 .shown()
-                .map(|drawn| drawn.as_ref().map(|tab| (tab.id.clone(), tab.closable)))
+                .map(|drawn| drawn.tab.as_ref().map(|tab| (tab.id.clone(), tab.closable)))
+        })
+    }
+
+    /// Whether the frame on screen drew its shown shell tab with **Skip session confirmations** on: `None` when no
+    /// frame is on screen or it shows no shell tab. The race tests need it to tell "the frame on screen drew the switch
+    /// this way" from "the store says so now", which differ by design for a frame.
+    fn shown_tab_skips(&mut self) -> Option<bool> {
+        let set = self.set();
+        self.cx.update(|_, cx| {
+            let frame = set.read(cx).shown_choice.borrow().current()?;
+            frame.shown()?.tab.as_ref().map(|tab| tab.skips_questions)
         })
     }
 }
@@ -4441,7 +4452,7 @@ fn cmd_w_aimed_at_a_tab_that_has_gone_does_not_delete_the_session(cx: &mut TestA
             .and_then(|frame| {
                 frame
                     .shown()
-                    .map(|drawn| drawn.as_ref().map(|tab| tab.id.clone()))
+                    .map(|drawn| drawn.tab.as_ref().map(|tab| tab.id.clone()))
             });
         main.update(cx, |main, cx| {
             main.delete_or_close_tab(farhelm_input_mapping::Platform::Mac, w, cx)
@@ -4689,6 +4700,153 @@ fn the_tab_shortcuts_leave_an_inert_strip_alone(cx: &mut TestAppContext) {
             .as_deref()
             .is_some_and(|title| title.starts_with("Delete")),
         "Cmd+W over an inert strip deletes: {asked:?}"
+    );
+}
+
+/// Turn the helm-wide Skip session confirmations switch to `skips` in the store, inside the caller's update, so that a
+/// press in the same update is handled before any frame draws the new value (as [`push_tabs_undrawn`] does for tabs).
+fn push_skips_undrawn(skips: bool, cx: &mut gpui::App) {
+    use farhelm_helm_client::collections::decode_changes;
+    let store = crate::session::current_store(cx).expect("connected");
+    let mut state = preferences(&["a"], None);
+    let mut entry = state.entries.remove(0);
+    entry.value["skip_session_confirmations"] = json!(skips);
+    let changes = decode_changes(CollectionChanges {
+        collection: state.collection,
+        meta: state.meta,
+        upsert: vec![entry],
+        remove: Vec::new(),
+    })
+    .expect("a valid preferences row");
+    store.update(cx, |store, cx| store.apply(&changes, cx));
+}
+
+/// R-DT3YT ("Its handlers carry the drawn ... skip preference") and R-CR7XB (a skipped close runs "with consent from
+/// the state shown by that render"): whether a tab's close asks first is the frame's answer, not the store's at the
+/// press. Reading it live let a switch turned on in another window make a press the user made expecting a question
+/// close a shell, and everything it started, at once; or the reverse. The press and the change share one update, so
+/// the press meets the new value while the frame on screen still shows the old one. Specified: with t1 shown on screen
+/// and the switch off, in one update the switch turns on (the premise: the store says so) and the close chord is
+/// handled: it asks "Close Terminal 1?" and sends nothing. Cancelled, and with the switch on and shown, in one update it
+/// turns off and the chord is handled: it sends `DELETE /api/sessions/a/tabs/t1` and asks nothing.
+#[gpui::test]
+fn the_close_chord_asks_or_skips_as_the_frame_on_screen_drew_the_switch(cx: &mut TestAppContext) {
+    let mut window = open(cx, snapshot(&["t1"]));
+    click(window.cx, T1_TAB);
+    test_support::show_next_frame(window.cx);
+    assert_eq!(
+        window.strip_on_screen(),
+        Some(Some(("t1".to_owned(), true))),
+        "the premise: t1 is on screen"
+    );
+    tab_requests(&mut window.helm);
+    let set = window.set();
+    let switched = window.cx.update(|w, cx| {
+        push_skips_undrawn(true, cx);
+        let switched = super::skips_questions(cx);
+        TerminalSet::close_shown(&set, w, cx);
+        switched
+    });
+    settle(window.cx);
+    assert!(
+        switched,
+        "the premise: the store skips questions at the press"
+    );
+    assert_eq!(
+        window.questions(),
+        (Some("Close Terminal 1?".to_owned()), 1),
+        "the frame on screen asked"
+    );
+    assert_eq!(tab_requests(&mut window.helm), [], "nothing sent");
+
+    keys(window.cx, "escape");
+    test_support::show_next_frame(window.cx);
+    assert_eq!(window.questions().1, 0, "the premise: the question closed");
+    assert_eq!(
+        window.strip_on_screen(),
+        Some(Some(("t1".to_owned(), true))),
+        "the premise: t1 is on screen"
+    );
+    assert_eq!(
+        window.shown_tab_skips(),
+        Some(true),
+        "the premise: the frame on screen drew the switch on"
+    );
+    let switched = window.cx.update(|w, cx| {
+        push_skips_undrawn(false, cx);
+        let switched = super::skips_questions(cx);
+        TerminalSet::close_shown(&set, w, cx);
+        switched
+    });
+    settle(window.cx);
+    assert!(
+        !switched,
+        "the premise: the store asks questions at the press"
+    );
+    assert_eq!(window.questions().1, 0, "no question");
+    let sent = tab_requests(&mut window.helm);
+    assert_eq!(
+        sent.iter()
+            .map(|(_, _, path)| path.as_str())
+            .collect::<Vec<_>>(),
+        ["/api/sessions/a/tabs/t1"],
+        "the frame on screen skipped the question"
+    );
+}
+
+/// R-M0DN7 ("while a card covers the terminal, the Mac's Cmd+W still deletes the session"), R-TS3VJ and R-2TZ5M: the
+/// set goes inert as soon as the session pane learns the session is unavailable, a frame before the card that covers
+/// the strip is on screen. A Mac's Cmd+W in that frame is aimed at the shell tab the user still sees, so it must not
+/// fall through to deleting the whole session from under a card the user has not seen; and since that tab's session
+/// is unavailable now, the close is refused rather than asked. Once the card's frame is on screen, Cmd+W deletes as the
+/// card's rule says. Specified: with t1 shown on screen, in one update the set turns inert (the premise: it reports
+/// inert) and the Mac's Cmd+W is handled: it asks nothing (neither "Close Terminal 1?" nor the Delete question) and
+/// sends no tab request. Once the inert strip's frame is on screen (the premise: it shows t1 with its × disabled),
+/// Cmd+W asks the Delete question.
+#[gpui::test]
+fn a_cmd_w_in_the_frame_before_the_card_shows_neither_closes_the_tab_nor_deletes(
+    cx: &mut TestAppContext,
+) {
+    let mut window = open(cx, snapshot(&["t1"]));
+    click(window.cx, T1_TAB);
+    test_support::show_next_frame(window.cx);
+    assert_eq!(
+        window.strip_on_screen(),
+        Some(Some(("t1".to_owned(), true))),
+        "the premise: t1 is on screen"
+    );
+    tab_requests(&mut window.helm);
+    let (set, main) = (window.set(), window.main.clone());
+    let inert = window.cx.update(|w, cx| {
+        set.update(cx, |set, cx| set.set_inert(true, cx));
+        let inert = set.read(cx).is_inert();
+        main.update(cx, |main, cx| {
+            main.delete_or_close_tab(farhelm_input_mapping::Platform::Mac, w, cx)
+        });
+        inert
+    });
+    settle(window.cx);
+    assert!(inert, "the premise: the set was inert at the press");
+    assert_eq!(
+        window.questions(),
+        (None, 0),
+        "refused: no tab question and no Delete question"
+    );
+    assert_eq!(tab_requests(&mut window.helm), [], "nothing sent");
+
+    test_support::show_next_frame(window.cx);
+    assert_eq!(
+        window.strip_on_screen(),
+        Some(Some(("t1".to_owned(), false))),
+        "the premise: the inert strip is on screen"
+    );
+    press_mac_cmd_w(&mut window);
+    let asked = window.questions().0;
+    assert!(
+        asked
+            .as_deref()
+            .is_some_and(|title| title.starts_with("Delete")),
+        "once the inert strip shows, Cmd+W deletes: {asked:?}"
     );
 }
 

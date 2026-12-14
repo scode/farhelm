@@ -642,6 +642,14 @@ pub(crate) const CLOSE_TAB_CONSEQUENCE: &str =
 /// `.tab-error`: the refusal line's padding, vertical then horizontal.
 const REFUSAL_PAD: (f32, f32) = (4., 10.);
 
+/// Whether **Skip session confirmations** is on now. Only a draw reads it: the × and the close chord act on the value
+/// the frame they were pressed against was drawn with, never a newer one the user has not seen (R-DT3YT).
+fn skips_questions(cx: &App) -> bool {
+    session::current_store(cx).is_some_and(|store| {
+        crate::session_list::menu::skips_questions(store.read(cx).collections())
+    })
+}
+
 /// Whether shell tab `id`'s close is in flight.
 fn closing(key: &str, id: &str, cx: &App) -> bool {
     session::current_operations(cx).is_some_and(|operations| {
@@ -652,30 +660,30 @@ fn closing(key: &str, id: &str, cx: &App) -> bool {
     })
 }
 
-/// The × of shell tab `id` (named `label` now) was pressed: close it at once when **Skip session confirmations** is on
-/// (R-CR7XB: the switch skips "terminal-tab Close"), else ask first, hung under `anchor` (the × itself, or the all-tabs
-/// button for a × in the all-tabs list, which has closed by then). An anchor that is gone opens the question in the
-/// middle of the window rather than not at all, which is what [`prompt::ask_anchored`] alone would do, since it refuses
-/// an undrawn anchor. For the strip's own × that changes nothing in practice, as the press came from a drawn ×. The
-/// check can lag by a frame: [`Anchor::drawn_bounds`] still reports an element's last bounds during the one frame that
-/// no longer draws it, so an anchor gone in that frame still gets the anchored question, which closes as its anchor
-/// goes.
+/// The × of shell tab `id` (named `label` now) was pressed: close it at once when **Skip session confirmations** was on
+/// in the frame the press acted on (`skips`; R-CR7XB: the switch skips "terminal-tab Close" "with consent from the state
+/// shown by that render", and R-DT3YT: handlers carry the drawn skip preference), else ask first, hung under `anchor`
+/// (the × itself, or the all-tabs button for a × in the all-tabs list, which has closed by then).
+///
+/// An anchor that is gone opens the question in the middle of the window rather than not at all, which is what
+/// [`prompt::ask_anchored`] alone would do, since it refuses an undrawn anchor. For the strip's own × that changes
+/// nothing in practice, as the press came from a drawn ×. The check can lag by a frame: [`Anchor::drawn_bounds`] still
+/// reports an element's last bounds during the one frame that no longer draws it, so an anchor gone in that frame still
+/// gets the anchored question, which closes as its anchor goes.
+///
 /// The question names the tab as it was named when it opened and acts on its id, so a tab before it closing in the
-/// meantime closes the right one. The set records the
-/// question's layer ([`TerminalSet::asking`]), so the strip's × stays shown while its question is open, even once the
-/// pointer has left the tab for the question.
+/// meantime closes the right one. The set records the question's layer ([`TerminalSet::asking`]), so the strip's ×
+/// stays shown while its question is open, even once the pointer has left the tab for the question.
 fn ask_to_close(
     set: &Entity<TerminalSet>,
     id: &str,
     label: &str,
+    skips: bool,
     anchor: &Anchor,
     window: &mut Window,
     cx: &mut App,
 ) {
     let mark = Mark::take(cx);
-    let skips = session::current_store(cx).is_some_and(|store| {
-        crate::session_list::menu::skips_questions(store.read(cx).collections())
-    });
     if skips {
         set.update(cx, |set, cx| set.close_tab(id, cx));
         return;
@@ -853,12 +861,25 @@ enum Restore {
 /// place-based name in that draw ([`tab_label`]), which the chord's question names and which a tab before it closing
 /// changes, and whether its × was enabled then. The last is what keeps a press made while the × showed a close in
 /// flight from acting on a later draw that re-enabled it (the helm refused that close, say) before that draw is on
-/// screen (R-XEHXG, R-TS3VJ).
+/// screen (R-XEHXG, R-TS3VJ). It also carries whether that draw skipped the close question, so the chord asks, or
+/// closes without asking, as the × the user saw would have (R-DT3YT, R-CR7XB).
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct DrawnTab {
     id: String,
     label: String,
     closable: bool,
+    skips_questions: bool,
+}
+
+/// What the strip drew for the close chord ([`TerminalSet::close_shown`]): the shown shell tab, or `None` for the main
+/// terminal, and whether the strip was drawn inert (a card covering the session). The set's own `inert` turns as soon
+/// as the session pane syncs, a frame before the card is on screen, so a chord in that frame must go by what the user
+/// still sees: the strip, whose shown tab it closes, not the card, under which the Mac's Cmd+W deletes the session
+/// (R-M0DN7, R-TS3VJ, R-2TZ5M).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DrawnChoice {
+    inert: bool,
+    tab: Option<DrawnTab>,
 }
 
 /// The direction a shortcut moves through the session's tab strip.
@@ -1070,8 +1091,9 @@ pub struct TerminalSet {
     /// ([`TerminalSet::close_shown`]), and [`ShownAction::shown`] admits it only once that frame is on screen, not
     /// merely drawn (R-TS3VJ). The same choice drawn again keeps its snapshot, so an unrelated redraw (a hover, a
     /// terminal's output) never makes the chord wait a frame; a new choice, the shown tab's new name, or its × turning
-    /// busy or available again starts a new one ([`DrawnTab`]). A `RefCell` for the same reason as `close_anchors`.
-    shown_choice: RefCell<ActionFrame<Option<DrawnTab>>>,
+    /// busy or available again starts a new one ([`DrawnTab`]), and so does the strip turning inert or live
+    /// ([`DrawnChoice`]). A `RefCell` for the same reason as `close_anchors`.
+    shown_choice: RefCell<ActionFrame<DrawnChoice>>,
     /// A tab New terminal opened that the pushed row does not list yet, with the press that asked and its window: it is
     /// chosen once it is listed if the user waited.
     opened: Option<(String, Mark, AnyWindowHandle)>,
@@ -1696,6 +1718,8 @@ impl TerminalSet {
         let key = this.key.clone();
         let chosen = this.chosen.clone();
         let inert = this.inert;
+        // Read once per draw: every × and the close chord's snapshot act on this frame's value.
+        let skips = skips_questions(cx);
         let asking = this.asking.clone();
         let layout = this.layout();
         let shell_tabs = !this.tabs.is_empty();
@@ -1853,7 +1877,9 @@ impl TerminalSet {
                 .focus(&close_focus)
                 .disabled(inert)
                 .busy(closing)
-                .on_click(move |_, window, cx| ask_to_close(&set, &id, &label, &anchor, window, cx))
+                .on_click(move |_, window, cx| {
+                    ask_to_close(&set, &id, &label, skips, &anchor, window, cx)
+                })
             };
             let close_selector = close_element_id(&id);
             // The × over the tab's leading slot: placed by a box that takes no input, around a box as large as the ×
@@ -1915,11 +1941,17 @@ impl TerminalSet {
                 id: id.clone(),
                 label: tab_label(index),
                 closable: !inert && !this.confirmed_closed.contains(id) && !closing(&key, id, cx),
+                skips_questions: skips,
             })
         });
-        this.shown_choice
-            .borrow_mut()
-            .capture(drawn_choice, (), window);
+        this.shown_choice.borrow_mut().capture(
+            DrawnChoice {
+                inert,
+                tab: drawn_choice,
+            },
+            (),
+            window,
+        );
         // `.tab-add-divider`: a 1-pixel rule that keeps creating a tab apart from choosing one.
         let divider = div()
             .flex_none()
@@ -2584,9 +2616,12 @@ impl TerminalSet {
     /// Close the shown shell tab from a shortcut (R-453WA: Ctrl+Shift+W on Linux, Cmd+W on a Mac), as
     /// a press on its × does: asking under the ×, unless session confirmations are skipped. Returns whether the press
     /// was aimed at a shell tab, which is what the Mac's Cmd+W needs to know: aimed at a shell tab it closes that tab or
-    /// does nothing, and only on the main terminal (or an inert strip, where no tab can be pressed) does it fall back to
-    /// deleting the session. So a press while that tab's close is already in flight, or already confirmed, does
-    /// nothing rather than deleting the session behind it.
+    /// does nothing, and only on the main terminal (or an inert strip, where no tab can be pressed, as the frame on
+    /// screen drew it: [`DrawnChoice`]) does it fall back to deleting the session. So a press while that tab's close is
+    /// already in flight, or already confirmed, does nothing rather than deleting the session behind it, and so does a
+    /// press on a tab the frame on screen drew live after the set went inert: the session the tab belongs to has just
+    /// become unavailable, so the close is refused rather than asked (R-2TZ5M), and the press is not turned into a
+    /// Delete the user aimed at no session.
     ///
     /// The press acts only on the tab the user was shown (R-M0DN7, R-TS3VJ, R-2TZ5M, R-XEHXG): the strip's record of
     /// its shown tab (`shown_choice`) must be on screen, still name the tab chosen now, and have drawn that tab's ×
@@ -2595,7 +2630,7 @@ impl TerminalSet {
     /// refusal has since re-enabled in a frame not yet on screen. The press then does nothing, also on a Mac, where it
     /// must not fall back to deleting the session from a main terminal the user has not seen. A refused press is not
     /// replayed when the frame shows; the user presses again. The question, or the close it skips, names the tab as
-    /// the shown frame named it.
+    /// the shown frame named it, and asks or skips the question as that frame drew **Skip session confirmations**.
     ///
     /// The tab is scrolled into view first ([`Self::reveal_close`]) so that its question hangs from a × on screen: the
     /// anchor is the one the strip last drew, and its bounds follow the strip once it is laid out at its new offset, so
@@ -2606,11 +2641,16 @@ impl TerminalSet {
         cx: &mut App,
     ) -> bool {
         let this = set.read(cx);
-        if this.inert {
-            return false;
-        }
         let drawn = this.shown_choice.borrow().current();
         let shown = drawn.as_ref().map(ShownAction::shown);
+        // Inert as the user sees it: the strip's frame on screen says, and only with no strip drawn yet does the set's
+        // own flag. A frame drawn but not yet on screen leaves it open, and the press then does nothing below.
+        match shown {
+            Some(Some(choice)) if choice.inert => return false,
+            None if this.inert => return false,
+            _ => {}
+        }
+        let shown = shown.map(|choice| choice.map(|choice| &choice.tab));
         let Some(id) = this.chosen.clone() else {
             // The main terminal is chosen.
             return match shown {
@@ -2620,17 +2660,23 @@ impl TerminalSet {
                 Some(None | Some(Some(_))) => true,
             };
         };
+        // The frame on screen drew the strip live, but the set has gone inert since (the session became unavailable a
+        // frame before its card shows): the press was aimed at the shown shell tab, and that tab's target is
+        // unavailable now, so it is refused rather than asked or closed, and never falls back to Delete.
+        if this.inert {
+            return true;
+        }
         let Some(index) = this.tabs.iter().position(|tab| tab.id == id) else {
             return true;
         };
         if this.confirmed_closed.contains(&id) || closing(&this.key, &id, cx) {
             return true;
         }
-        let Some(label) = shown
+        let Some((label, skips)) = shown
             .flatten()
             .and_then(Option::as_ref)
             .filter(|drawn| drawn.id == id && drawn.closable)
-            .map(|drawn| drawn.label.clone())
+            .map(|drawn| (drawn.label.clone(), drawn.skips_questions))
         else {
             return true;
         };
@@ -2643,7 +2689,7 @@ impl TerminalSet {
         // the widths that frame measured, can differ for one frame after the strip's width crosses a tier.
         let layout = this.layout();
         this.reveal_close(index, this.drawn_layout.get().unwrap_or(layout), layout);
-        ask_to_close(set, &id, &label, &anchor, window, cx);
+        ask_to_close(set, &id, &label, skips, &anchor, window, cx);
         true
     }
 
@@ -2875,19 +2921,20 @@ impl AllTabsMenu {
     }
 
     /// A row's × was pressed for tab `id`, named `label` in the list: close the list, then ask (or close, when
-    /// confirmations are skipped) under the all-tabs button, which is still drawn while the tabs overflow; or in the
-    /// middle of the window, if the button went with the list ([`ask_to_close`]).
+    /// confirmations were skipped as the list drew it, `skips`) under the all-tabs button, which is still drawn while
+    /// the tabs overflow; or in the middle of the window, if the button went with the list ([`ask_to_close`]).
     fn close_tab(
         menu: &WeakEntity<AllTabsMenu>,
         id: &str,
         label: &str,
+        skips: bool,
         window: &mut Window,
         cx: &mut App,
     ) {
         let Some((set, toggle)) = AllTabsMenu::close(menu, window, cx) else {
             return;
         };
-        ask_to_close(&set, id, label, &toggle, window, cx);
+        ask_to_close(&set, id, label, skips, &toggle, window, cx);
     }
 }
 
@@ -2910,6 +2957,8 @@ impl Render for AllTabsMenu {
             let ids: Vec<String> = set.tabs.iter().map(|tab| tab.id.clone()).collect();
             (set.key.clone(), set.chosen.clone(), set.inert, ids)
         };
+        // Read once per draw, as the strip does: a row's × acts on the value this list was drawn with.
+        let skips = skips_questions(cx);
         let (main_label, main_help, _) = main_tab_words(&key, cx);
         let agent = {
             let menu = menu.clone();
@@ -2973,7 +3022,7 @@ impl Render for AllTabsMenu {
                 .disabled(inert)
                 .busy(closing)
                 .on_click(move |_, window, cx| {
-                    AllTabsMenu::close_tab(&menu, &id, &label, window, cx)
+                    AllTabsMenu::close_tab(&menu, &id, &label, skips, window, cx)
                 })
             };
             rows.push(

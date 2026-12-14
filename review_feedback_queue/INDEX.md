@@ -429,10 +429,6 @@ consequences.
   Settings search result for the quiet-hours Start or End select shows Notifications scrolled to the top instead of at
   the selects.
 
-- [`trailing-tab-close-reads-live-state.md`](trailing-tab-close-reads-live-state.md) — Tab close (strip, all-tabs list,
-  close chord) decides whether to ask from the live Skip session confirmations value, and on a Mac a Cmd+W aimed at a
-  shown shell tab can fall back to session Delete when the tab set went inert after the frame.
-
 - [`trailing-grid-decode-error-reconnects-forever.md`](trailing-grid-decode-error-reconnects-forever.md) — When a host's
   terminal or direct-agent stream sends a message the app cannot decode, the view shows Reconnecting and re-probes
   forever (every half second after any good output) instead of stopping on the stream-error band R-13JEK and R-FCWQN
