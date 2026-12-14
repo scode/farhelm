@@ -204,3 +204,79 @@ stack had one before delivery.
   locally. Disposition: reviewed, then verified via delta review.
 
 The final review also recorded items that need nothing now; they are under "Open questions and possible follow-ups".
+
+### Landing
+
+#### What else landed, and how it met this plan
+
+This stack was built on an older main. Since then main gained several plans and some smaller changes. Several touched
+the same parts of the desktop app as this plan:
+
+- settings-dialogs-and-focus: a Settings close that a refused save stops now scrolls to the refused switch, and focus
+  returns where it was after the bulk and Templates questions.
+- terminal-tabs-menus-and-streams: a copy failure stays on a terminal's file status line, and a stream that keeps
+  sending undecodable messages is stopped.
+- direct-agent-startup-and-replay and direct-agent-runtime-stability: mostly the supervisor, plus some changes to the
+  Antigravity (ACP) transcript view.
+- launcher-and-template-fixes and experimental-agent-labels: the launcher.
+
+This was the round's only plan.
+
+The rebase conflicted in the shared triage and review-queue records, where both sides were kept, and in one place in the
+code. Main's Settings change had edited the callback the tunnel consent warning used to report a refused save back to
+the Settings switch, so that a close stopped by it would scroll to the switch. This plan removes that callback, because
+the warning now keeps a refused save inside itself and stays up until the save is stored. The plan's version stands.
+Turning tunnels off still reports a refusal under the switch, and a close stopped by that still scrolls to it.
+
+The cross-plan review, the monitor's own and an independent one, found no interaction without a textual conflict. It
+checked these:
+
+- Closing Settings while the consent warning is up or its save is out still waits for the save, and nothing closes
+  Settings over the frozen warning.
+- Main's focus-return change does not touch the consent warning, which this plan adds to the dialogs whose empty space
+  keeps focus.
+- Main's file status line rules agree with this plan's transcript refusal, which clears the line and gives way to a
+  newer download status.
+- Main's transcript changes reorder and fold rows. This plan's recheck of the link hover after every paint handles that.
+- Main's tab closing and stream stopping leave this plan's per-session tunnel state alone.
+
+#### Reviews at landing
+
+The spec-compliance review ran on the rebased stack in two shards and came back clean in both, with nothing to fix.
+Every rule wording you approved on 2026-12-13 landed as approved. The reviews recorded points that need nothing now:
+
+- Optional wording trims in two module rules.
+- A close run that stops early still loses the failures it collected before stopping. This predates the plan, and the
+  report already mentions it.
+- A test that cites a prompt rule the settings module does not route. The report already mentions this.
+- A suggestion to list the new desktop rename tests under the host alias rule, which today cites only helm tests.
+
+The landing made one fix, after the review. Four Markdown files that the ninth PR edited were wrapped a little short of
+the line width: one module rule, one product rule and two parity notes. The landing rewrapped them in that PR. No word
+changed and nothing new was routed, so it closed locally without another review.
+
+So: reviewed clean at this revision, then corrected locally (formatting only).
+
+Nothing in the executor's report is made untrue by the landing.
+
+#### Checks
+
+Checks run now, on the rebased stack:
+
+- On the arm64 Linux test worker: `cargo clippy --workspace --all-targets` clean apart from one warning already on main;
+  every test target of the desktop app and the link recognizer through `python3 scripts/record-test-run.py`
+  (`cargo nextest run -p farhelm-gui -p farhelm-grid-model`, 0e5cade4: 4287 passed; its 4 skips are tests marked ignored
+  by design, the golden and harness-mark helpers).
+- Locally: the full desktop screenshot golden comparison through the recorder (`scripts/check-gui-goldens.py`, 913fbe56:
+  every picture matches), since the plan and main both changed drawing code; `python3 -B scripts/spec-for check` (0
+  errors, the same warnings as main); `cargo fmt --check`; `python3 releasing/check-changelog.py format`;
+  `python -B scripts/check-test-sleeps.py` (0 unexplained); `python3 scripts/check-agents-md.py`. `dprint check` on the
+  changed Markdown files first found four files under-wrapped by the ninth PR; after the landing rewrapped them it
+  passes, and `spec-for check` was run again at the final head.
+
+Reused: all the runs above were on the head before the rewrap, which changed only line breaks in four Markdown files, so
+they still cover the final head.
+
+Skipped: the helm, supervisor, protocol and end-to-end suites and the full test battery, because the plan changes only
+the desktop app and the link recognizer, which the runs above cover whole, and main's own changes since the plan's base
+were checked when they landed.
