@@ -49,6 +49,10 @@ prompt; Replace starts it over.
 
 After a Restart, a tool call the earlier run left unfinished shows as cancelled above the Restart line.
 
+Curator context, not for the entry: an echo of the user's own message from the agent outside a conversation load shows
+as a dim "unhandled user_message_chunk" note rather than as a prompt. No current Antigravity version is known to send
+one.
+
 The desktop view draws the session as a transcript with a prompt editor: a prompt typed while the agent works goes at
 once and ends the turn it was on, while one typed before the previous prompt reached the agent, or while a permission
 question waits, waits in a local queue; a permission question shows the whole command or diff and is answered with its
