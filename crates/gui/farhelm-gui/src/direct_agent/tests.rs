@@ -32,8 +32,8 @@ use farhelm_proto::direct_agent::{
 use farhelm_proto::ui_channel::CollectionState;
 use gpui::{
     AppContext as _, ClipboardEntry, ClipboardItem, Context, Entity, ExternalPaths, FileDropEvent,
-    IntoElement, Modifiers, MouseButton, ParentElement, Render, Styled, TestAppContext,
-    VisualTestContext, Window, div, px,
+    IntoElement, Modifiers, MouseButton, ParentElement, Render, SharedString, Styled,
+    TestAppContext, VisualTestContext, Window, div, px,
 };
 
 use super::transcript::Tone;
@@ -10907,6 +10907,527 @@ fn a_withdrawn_completed_agent_command_never_falls_back_to_clear(cx: &mut TestAp
     assert!(!h.has_element(DISCARD_ID));
 }
 
+impl Harness<'_> {
+    /// A running turn with `keep` queued, a chip attached and the menu over `/cl` listing Farhelm's `/clear` and the
+    /// agent's `clean` and `cleanup`, with Down on `clean` and a frame showing those three rows on screen: the start of
+    /// the tests of a row withdrawn between what the user saw and their next arrow.
+    fn clean_picked_over_three_shown_rows(&mut self) {
+        let mut meta = settings();
+        meta.commands.push(command("clean", None));
+        meta.commands.push(command("cleanup", None));
+        self.attach(advertising(
+            snapshot(Vec::new(), turn_one(), Vec::new()),
+            meta,
+        ));
+        self.choose();
+        self.submit("keep");
+        self.attach_file(real_file(), "/srv/keep");
+        self.type_in("/cl");
+        assert_eq!(self.menu_rows().len(), 3, "the premise: three rows drawn");
+        keys(self.cx, "down");
+        assert!(
+            matches!(self.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "clean"),
+            "the premise: Down picked `clean`"
+        );
+        // The frame with the three rows goes up: they are what the user saw.
+        test_support::show_next_frame(self.cx);
+    }
+
+    /// The agent withdraws `cleanup`, and the view draws the shorter list without that frame going up, as when the
+    /// withdrawal lands just before a key (GPUI draws a dirty frame to dispatch it, R-TS3VJ).
+    fn withdraw_cleanup_unseen(&mut self) {
+        let mut meta = settings();
+        meta.commands.push(command("clean", None));
+        self.send(DirectAgentOutput::SessionMetaUpdated(meta));
+        assert_eq!(
+            self.read(|view, cx| view.slash_shown(cx).map(|shown| shown.entries.len())),
+            Some(2),
+            "the premise: the live list lost `cleanup`"
+        );
+        assert_eq!(
+            self.read(|view, _| view.presented_rows("/cl")),
+            Some(3),
+            "the premise: no frame showing the shorter list went up"
+        );
+        assert!(
+            self.editor_focused(),
+            "the premise: the keys reach the editor"
+        );
+    }
+
+    /// Down and then Enter, each dispatched with no frame shown first, as keys that beat the next shown frame: the
+    /// moment the tests of an unseen withdrawal exist for. `test_support::keys` shows a frame before its keys, which
+    /// would put the shorter list on screen and make these the tests of a seen one.
+    fn down_then_enter_unseen(&mut self) {
+        self.cx.simulate_keystrokes("down");
+        settle(self.cx);
+        assert_eq!(
+            self.read(|view, _| view.slash_pick()),
+            Some(super::slash::row_id(&super::slash::Entry::Agent {
+                name: "cleanup".into(),
+                description: None,
+            })),
+            "Down landed on the withdrawn `cleanup`, the row after `clean` the user saw"
+        );
+        assert_eq!(self.highlighted(), None, "nothing live is highlighted");
+        self.cx.simulate_keystrokes("enter");
+        settle(self.cx);
+    }
+}
+
+/// Why: the trailing review's report. The agent withdrawing the row below the highlight just before Down made Down step
+/// over the shortened list and wrap onto Farhelm's `/clear`, which Enter then ran, discarding queued prompts, though the
+/// user never saw `/clear` highlighted there. The arrows move over the rows the user was shown, and Enter refuses the
+/// pick when the row they aimed at has gone (R-51AQN), rather than sending the typed filter in its place.
+///
+/// Spec: with `keep` queued, a chip attached and the menu over `/cl` showing Farhelm's `/clear` and the agent's `clean`
+/// and `cleanup`, Down on `clean` and that frame shown, the agent withdraws `cleanup`; a Down and an Enter that beat the
+/// next shown frame land on the withdrawn `cleanup` and send nothing: no new conversation, the queue only `keep`, the
+/// draft `/cl` and its chip kept, and the editor saying the command is no longer shown.
+#[gpui::test]
+fn down_moves_over_the_rows_shown_not_a_list_shortened_since(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.clean_picked_over_three_shown_rows();
+    h.withdraw_cleanup_unseen();
+    h.down_then_enter_unseen();
+    assert!(h.sent().is_empty(), "no new conversation");
+    assert_eq!(h.read(|view, _| view.queued()), ["keep"]);
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/cl"));
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
+    assert!(!h.has_element(DISCARD_ID));
+    assert_eq!(
+        test_support::label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
+        Some("That command is no longer shown. Choose again.")
+    );
+}
+
+/// The row id of the agent command `name`, as the menu's pick and its shown frames name it.
+fn agent_row(name: &str) -> SharedString {
+    super::slash::row_id(&super::slash::Entry::Agent {
+        name: name.into(),
+        description: None,
+    })
+}
+
+/// Why: the gate review of this change. The refusal first covered only a row already gone when the arrow reached it,
+/// so in the mirror order (Down onto a live `cleanup` that the agent withdraws before any frame showing that highlight
+/// goes up) Enter read the draft and queued the filter `/cl` and its chip in place of the command the user aimed at.
+/// Either way the user never saw the menu settle on their pick, and Enter refuses it (R-51AQN).
+///
+/// Spec: from the three rows shown with Down on `clean`, a Down that beats the next shown frame picks the live
+/// `cleanup`; the agent withdraws it before any frame drawing that highlight goes up, and an Enter that beats the next
+/// shown frame sends nothing: no new conversation, the queue only `keep`, the draft `/cl` and its chip kept, and the
+/// editor saying the command is no longer shown.
+#[gpui::test]
+fn a_pick_withdrawn_before_it_was_shown_is_refused(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.clean_picked_over_three_shown_rows();
+    assert!(h.editor_focused(), "the premise: the keys reach the editor");
+    // Raw keys: `keys` would show a frame first, and the tests here are of keys that beat it.
+    h.cx.simulate_keystrokes("down");
+    settle(h.cx);
+    assert!(
+        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "cleanup"),
+        "the premise: Down picked `cleanup` while the agent still listed it"
+    );
+    h.withdraw_cleanup_unseen();
+    assert_eq!(
+        h.read(|view, _| view.presented_highlight("/cl")),
+        Some(agent_row("clean")),
+        "the premise: the last frame shown drew `clean` highlighted, never `cleanup`"
+    );
+    h.cx.simulate_keystrokes("enter");
+    settle(h.cx);
+    assert!(h.sent().is_empty(), "no new conversation");
+    assert_eq!(h.read(|view, _| view.queued()), ["keep"]);
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/cl"));
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
+    assert!(!h.has_element(DISCARD_ID));
+    assert_eq!(
+        test_support::label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
+        Some("That command is no longer shown. Choose again.")
+    );
+}
+
+/// Why: the refusal of an unseen arrow pick must end once the user has seen the menu settle on it, and stay ended when
+/// a later frame without the row goes up; otherwise every arrow pick withdrawn later would refuse forever, against the
+/// rule for a highlighted row withdrawn later, which reads the draft (R-51AQN).
+///
+/// Spec: from the three rows shown with Down on `clean` and that frame showing `clean` highlighted, the agent withdraws
+/// `clean` and a frame showing the remaining two rows, with nothing highlighted, goes up; an Enter after it reads the
+/// draft: `/cl` queued behind `keep`, no new conversation, no refusal.
+#[gpui::test]
+fn a_pick_seen_then_withdrawn_reads_the_draft_after_the_shorter_list_shows(
+    cx: &mut TestAppContext,
+) {
+    let mut h = harness(cx);
+    h.clean_picked_over_three_shown_rows();
+    assert_eq!(
+        h.read(|view, _| view.presented_highlight("/cl")),
+        Some(agent_row("clean")),
+        "the premise: a shown frame drew `clean` highlighted"
+    );
+    let mut meta = settings();
+    meta.commands.push(command("cleanup", None));
+    h.send(DirectAgentOutput::SessionMetaUpdated(meta));
+    test_support::show_next_frame(h.cx);
+    assert_eq!(
+        h.read(|view, _| view.presented_rows("/cl")),
+        Some(2),
+        "the premise: the frame without `clean` went up"
+    );
+    assert_eq!(
+        h.read(|view, _| view.presented_highlight("/cl")),
+        None,
+        "the premise: that frame highlights nothing"
+    );
+    assert_eq!(
+        h.read(|view, _| view.slash_pick()),
+        Some(agent_row("clean")),
+        "the premise: the pick still names the withdrawn `clean`"
+    );
+    assert!(h.editor_focused(), "the premise: the keys reach the editor");
+    h.cx.simulate_keystrokes("enter");
+    settle(h.cx);
+    assert!(h.sent().is_empty(), "no new conversation");
+    assert_eq!(h.read(|view, _| view.queued()), ["keep", "/cl"]);
+    assert!(!h.has_element(CLEAR_REFUSAL_ID), "no refusal");
+    assert!(!h.has_element(DISCARD_ID));
+}
+
+/// Why: the gate review of this change. Up must step over the rows shown just as Down does: from the top row it wraps
+/// to the last row the user saw, even one the agent has since withdrawn, not to whatever the live list now ends with
+/// (R-51AQN: the arrows navigate the displayed rows by identity).
+///
+/// Spec: from the three rows shown with Up on Farhelm's `/clear` (the top row) and that frame shown, the agent
+/// withdraws `cleanup`; an Up that beats the next shown frame lands on the withdrawn `cleanup`, the last row the user
+/// saw, not on `clean`, which ends the live list; an Enter that beats the next frame then refuses, keeping `keep`
+/// queued and the draft `/cl`.
+#[gpui::test]
+fn up_wraps_over_the_rows_shown_not_a_list_shortened_since(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.clean_picked_over_three_shown_rows();
+    keys(h.cx, "up");
+    assert_eq!(
+        h.highlighted(),
+        Some(super::slash::Entry::Builtin(super::slash::Builtin::Clear)),
+        "the premise: Up from `clean` picked Farhelm's `/clear`, the top row"
+    );
+    test_support::show_next_frame(h.cx);
+    h.withdraw_cleanup_unseen();
+    h.cx.simulate_keystrokes("up");
+    settle(h.cx);
+    assert_eq!(
+        h.read(|view, _| view.slash_pick()),
+        Some(agent_row("cleanup")),
+        "Up wrapped to `cleanup`, the last row the user saw"
+    );
+    assert_eq!(h.highlighted(), None, "nothing live is highlighted");
+    h.cx.simulate_keystrokes("enter");
+    settle(h.cx);
+    assert!(h.sent().is_empty(), "no new conversation");
+    assert_eq!(h.read(|view, _| view.queued()), ["keep"]);
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/cl"));
+    assert!(h.has_element(CLEAR_REFUSAL_ID), "Enter refused the pick");
+}
+
+/// Why: the refusal of an arrow onto a withdrawn row asks the user to choose again, so choosing again must work: the
+/// refusal may not stick to the menu once another row is chosen over the list now shown (R-51AQN).
+///
+/// Spec: after that refusal, Up picks `clean`, the refusal goes, and Enter queues `/clean` behind `keep` with no new
+/// conversation. Whether Up stepped over the rows as first shown or the shorter list since is not this test's subject
+/// (both give `clean`); `down_moves_over_the_shorter_list_once_it_is_shown` covers that.
+#[gpui::test]
+fn after_refusing_an_arrow_onto_a_withdrawn_row_another_arrow_chooses_again(
+    cx: &mut TestAppContext,
+) {
+    let mut h = harness(cx);
+    h.clean_picked_over_three_shown_rows();
+    h.withdraw_cleanup_unseen();
+    h.down_then_enter_unseen();
+    assert!(
+        h.has_element(CLEAR_REFUSAL_ID),
+        "the premise: Enter refused"
+    );
+    keys(h.cx, "up");
+    assert!(
+        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "clean"),
+        "Up picked `clean`"
+    );
+    assert!(!h.has_element(CLEAR_REFUSAL_ID), "the refusal went");
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty(), "no new conversation");
+    assert_eq!(h.read(|view, _| view.queued()), ["keep", "/clean"]);
+}
+
+/// Why: the gate review of this change. The refusal of an unseen pick the agent withdrew lasts only while the row is
+/// gone: once the agent lists it again, the command the user aimed at exists, and Enter runs it even before a frame
+/// shows it back (R-51AQN).
+///
+/// Spec: after that refusal, the agent advertises `cleanup` again and, with no frame shown since, Enter queues
+/// `/cleanup` behind `keep`, with no new conversation.
+#[gpui::test]
+fn a_refused_pick_the_agent_lists_again_runs_before_it_is_shown(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.clean_picked_over_three_shown_rows();
+    h.withdraw_cleanup_unseen();
+    h.down_then_enter_unseen();
+    assert!(
+        h.has_element(CLEAR_REFUSAL_ID),
+        "the premise: Enter refused"
+    );
+    let mut meta = settings();
+    meta.commands.push(command("clean", None));
+    meta.commands.push(command("cleanup", None));
+    h.send(DirectAgentOutput::SessionMetaUpdated(meta));
+    assert!(h.editor_focused(), "the premise: the keys reach the editor");
+    h.cx.simulate_keystrokes("enter");
+    settle(h.cx);
+    assert!(h.sent().is_empty(), "no new conversation");
+    assert_eq!(h.read(|view, _| view.queued()), ["keep", "/cleanup"]);
+}
+
+/// Why: the gate review of this change. Escape is the user setting the menu aside, so it also ends the refusal of an
+/// unseen withdrawn pick: Enter then reads the draft as with any dismissed menu (R-51AQN), rather than refusing a pick
+/// the user can no longer see or change.
+///
+/// Spec: after that refusal, Escape and then Enter queue the draft `/cl` behind `keep`, with no new conversation and no
+/// refusal.
+#[gpui::test]
+fn escape_ends_the_refusal_of_an_unseen_withdrawn_pick(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.clean_picked_over_three_shown_rows();
+    h.withdraw_cleanup_unseen();
+    h.down_then_enter_unseen();
+    assert!(
+        h.has_element(CLEAR_REFUSAL_ID),
+        "the premise: Enter refused"
+    );
+    keys(h.cx, "escape");
+    assert!(!h.menu_open(), "the premise: Escape closed the menu");
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty(), "no new conversation");
+    assert_eq!(h.read(|view, _| view.queued()), ["keep", "/cl"]);
+    assert!(!h.has_element(CLEAR_REFUSAL_ID), "no refusal");
+}
+
+/// Why: the refusal of a withdrawn arrow pick rests on the user never having seen the menu settle on it. Once the agent
+/// advertises it again and a shown frame draws it highlighted, it is an ordinary pick, and a later withdrawal follows
+/// the rule for any highlighted row withdrawn later rather than refusing again (R-51AQN).
+///
+/// Spec: after that refusal, the agent advertises `cleanup` again and a frame shows it highlighted, which retires the
+/// refusal; the agent then withdraws it again, and an Enter that beats the next shown frame reads the draft, as for any
+/// highlighted row withdrawn later: `/cl` queued behind `keep`, no new conversation, no discard.
+#[gpui::test]
+fn a_stepped_onto_row_shown_again_is_an_ordinary_pick(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.clean_picked_over_three_shown_rows();
+    h.withdraw_cleanup_unseen();
+    h.down_then_enter_unseen();
+    assert!(
+        h.has_element(CLEAR_REFUSAL_ID),
+        "the premise: Enter refused"
+    );
+    let mut meta = settings();
+    meta.commands.push(command("clean", None));
+    meta.commands.push(command("cleanup", None));
+    h.send(DirectAgentOutput::SessionMetaUpdated(meta));
+    test_support::show_next_frame(h.cx);
+    assert_eq!(
+        h.read(|view, _| view.presented_highlight("/cl")),
+        Some(agent_row("cleanup")),
+        "the premise: a shown frame drew `cleanup` highlighted again"
+    );
+    assert!(!h.has_element(CLEAR_REFUSAL_ID), "the refusal went");
+    h.withdraw_cleanup_unseen();
+    h.cx.simulate_keystrokes("enter");
+    settle(h.cx);
+    assert!(h.sent().is_empty(), "no new conversation");
+    assert_eq!(h.read(|view, _| view.queued()), ["keep", "/cl"]);
+    assert!(!h.has_element(DISCARD_ID));
+}
+
+/// Why: the gate review of this change. With no arrow pick yet, Down started from the default the live rows gave, so a
+/// default row the agent withdrew unseen moved the start, and Down skipped the row below the highlight the user saw,
+/// landing on a command never highlighted on screen (R-51AQN: the arrows move over the rows last shown).
+///
+/// Spec: with the menu over `/fo` showing the agent's `foo`, `foo2` and `foo3`, `foo` highlighted by default and that
+/// frame shown, the agent withdraws `foo`; a Down that beats the next shown frame lands on `foo2`, the row after the
+/// highlight the user saw, not on `foo3`.
+#[gpui::test]
+fn down_with_no_pick_starts_from_the_highlight_shown(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let mut meta = settings();
+    for name in ["foo", "foo2", "foo3"] {
+        meta.commands.push(command(name, None));
+    }
+    h.attach(advertising(
+        snapshot(Vec::new(), turn_one(), Vec::new()),
+        meta,
+    ));
+    h.choose();
+    h.type_in("/fo");
+    assert_eq!(h.menu_rows().len(), 3, "the premise: three rows drawn");
+    assert!(
+        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "foo"),
+        "the premise: `foo` is the default highlight"
+    );
+    test_support::show_next_frame(h.cx);
+    assert_eq!(
+        h.read(|view, _| view.presented_highlight("/fo")),
+        Some(agent_row("foo")),
+        "the premise: the shown frame drew `foo` highlighted"
+    );
+    let mut meta = settings();
+    meta.commands.push(command("foo2", None));
+    meta.commands.push(command("foo3", None));
+    h.send(DirectAgentOutput::SessionMetaUpdated(meta));
+    assert_eq!(
+        h.read(|view, cx| view.slash_shown(cx).map(|shown| shown.entries.len())),
+        Some(2),
+        "the premise: the live list lost `foo`, so its default is now `foo2`"
+    );
+    assert_eq!(
+        h.read(|view, _| view.presented_rows("/fo")),
+        Some(3),
+        "the premise: no frame showing the shorter list went up"
+    );
+    assert!(h.editor_focused(), "the premise: the keys reach the editor");
+    // Raw keys: `keys` would show a frame first and put the shorter list on screen.
+    h.cx.simulate_keystrokes("down");
+    settle(h.cx);
+    assert_eq!(
+        h.read(|view, _| view.slash_pick()),
+        Some(super::slash::row_id(&super::slash::Entry::Agent {
+            name: "foo2".into(),
+            description: None,
+        }))
+    );
+}
+
+/// Why: binding the arrows to the rows shown has a second half the withdrawal tests do not reach: a row the agent adds
+/// is not stepped onto until a frame has shown it, so a quick Down never lands on a command the user has not seen
+/// (R-51AQN).
+///
+/// Spec: with the menu over `/cl` showing Farhelm's `/clear` and the agent's `clean`, Down on `clean` and that frame
+/// shown, the agent adds `cleanup`; a Down that beats the next shown frame wraps to Farhelm's `/clear`, the row after
+/// `clean` the user saw, not to the unseen `cleanup`.
+#[gpui::test]
+fn down_skips_a_row_added_since_the_shown_frame(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let mut meta = settings();
+    meta.commands.push(command("clean", None));
+    h.attach(advertising(
+        snapshot(Vec::new(), turn_one(), Vec::new()),
+        meta.clone(),
+    ));
+    h.choose();
+    h.type_in("/cl");
+    keys(h.cx, "down");
+    assert!(
+        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "clean"),
+        "the premise: Down picked `clean`"
+    );
+    test_support::show_next_frame(h.cx);
+    meta.commands.push(command("cleanup", None));
+    h.send(DirectAgentOutput::SessionMetaUpdated(meta));
+    assert_eq!(
+        h.read(|view, cx| view.slash_shown(cx).map(|shown| shown.entries.len())),
+        Some(3),
+        "the premise: the live list has `cleanup` after `clean`"
+    );
+    assert_eq!(
+        h.read(|view, _| view.presented_rows("/cl")),
+        Some(2),
+        "the premise: no frame showing `cleanup` went up"
+    );
+    assert!(h.editor_focused(), "the premise: the keys reach the editor");
+    // Raw keys: `keys` would show a frame first and put `cleanup` on screen.
+    h.cx.simulate_keystrokes("down");
+    settle(h.cx);
+    assert_eq!(
+        h.highlighted(),
+        Some(super::slash::Entry::Builtin(super::slash::Builtin::Clear))
+    );
+}
+
+/// Why: the spec review of this change. GPUI runs a frame request's shown-frame callbacks before it redraws a dirty
+/// window, so a frame drawn early for a key and replaced in that same request never goes up, yet its callback still
+/// runs. Admitting its rows then let a quick Down step over a list the user never saw and wrap onto Farhelm's `/clear`
+/// (R-51AQN, R-TS3VJ: a newly drawn frame alone cannot establish that the user saw it).
+///
+/// Spec: from the three rows shown with Down on `clean`, the agent withdraws `cleanup` and a frame drawing the shorter
+/// list is drawn but not yet shown; the agent lists `cleanup` again, and only then does the frame request run its
+/// callbacks, before redrawing the three rows. A Down before the following frame steps over the three rows the user saw
+/// and lands on `cleanup`, not on Farhelm's `/clear`.
+#[gpui::test]
+fn down_ignores_a_frame_replaced_before_it_went_up(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.clean_picked_over_three_shown_rows();
+    h.withdraw_cleanup_unseen();
+    // The shorter list is drawn, which leaves that frame's shown-frame callback waiting for the next frame request.
+    // Asking for the rows draws again but registers no second callback, since they equal the ones just drawn.
+    assert_eq!(
+        h.menu_rows().len(),
+        2,
+        "the premise: a frame drawing the shorter list was drawn"
+    );
+    let mut meta = settings();
+    meta.commands.push(command("clean", None));
+    meta.commands.push(command("cleanup", None));
+    let view = h.view.clone();
+    let callbacks = h.cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.output_now(DirectAgentOutput::SessionMetaUpdated(meta), cx)
+        });
+        window.simulate_next_frame(cx)
+    });
+    assert!(
+        callbacks >= 1,
+        "the premise: the frame request ran the shorter list's callback"
+    );
+    settle(h.cx);
+    assert_eq!(
+        h.read(|view, _| view.presented_rows("/cl")),
+        Some(3),
+        "the callback for the frame that never went up admitted nothing"
+    );
+    assert_eq!(
+        h.read(|view, cx| view.slash_shown(cx).map(|shown| shown.entries.len())),
+        Some(3),
+        "the premise: the live list has `cleanup` back"
+    );
+    assert!(h.editor_focused(), "the premise: the keys reach the editor");
+    // Raw keys: `keys` would show a frame first and run the redrawn frame's callback.
+    h.cx.simulate_keystrokes("down");
+    settle(h.cx);
+    assert!(
+        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "cleanup"),
+        "Down landed on `cleanup`, the row after `clean` the user saw"
+    );
+}
+
+/// Why: binding the arrows to the rows shown must not freeze them on an old list: once a frame showing the shorter list
+/// is up, it is what the user saw, and a deliberate Down onto Farhelm's `/clear` there still runs it (R-51AQN).
+///
+/// Spec: from the same start, with `cleanup` withdrawn and a frame showing the two remaining rows on screen, Down from
+/// `clean` wraps to Farhelm's `/clear`, and Enter runs it: a new conversation, the queue dropped, the chip kept.
+#[gpui::test]
+fn down_moves_over_the_shorter_list_once_it_is_shown(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.clean_picked_over_three_shown_rows();
+    h.withdraw_cleanup_unseen();
+    keys(h.cx, "down");
+    assert_eq!(
+        h.highlighted(),
+        Some(super::slash::Entry::Builtin(super::slash::Builtin::Clear))
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+    assert!(h.read(|view, _| view.queued().is_empty()));
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
+}
+
 /// Withdrawing a command leaves only the destructive row, which must still take an explicit choice (R-51AQN).
 #[gpui::test]
 fn a_withdrawn_agent_clear_never_runs_the_builtin(cx: &mut TestAppContext) {
@@ -10925,6 +11446,149 @@ fn a_withdrawn_agent_clear_never_runs_the_builtin(cx: &mut TestAppContext) {
     assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
     assert!(h.read(|view, _| view.queued().is_empty()));
     assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
+}
+
+/// Why: the gate review of this change. A recalled prompt stays a prompt until edited (R-P8XKC), and its own row is no
+/// pick that can go missing: the arrows landing back on it and the agent withdrawing it before any frame shows that
+/// highlight must not turn the unseen-pick refusal on the prompt the user recalled (R-51AQN, "a recalled or put-back
+/// prompt's own row aside").
+///
+/// Spec: with the agent's `clean` and `cleaner` advertised, `/clean` in the transcript, a turn running and `keep`
+/// queued, Up twice, End, a space and Backspace reopen the menu over `/clean` with its own row highlighted; Down onto
+/// `cleaner` goes up on screen, an Up that beats the next shown frame lands back on `clean`, the agent withdraws `clean`
+/// before a frame shows that highlight, and Enter queues `/clean` behind `keep` with no refusal and no new
+/// conversation.
+#[gpui::test]
+fn a_recalled_prompts_own_row_withdrawn_unseen_still_sends_the_prompt(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let mut meta = settings();
+    meta.commands.push(command("clean", None));
+    meta.commands.push(command("cleaner", None));
+    h.attach(advertising(
+        snapshot(vec![user_prompt("/clean")], turn_one(), Vec::new()),
+        meta,
+    ));
+    h.choose();
+    h.submit("keep");
+    keys(h.cx, "up up end");
+    h.type_in(" ");
+    keys(h.cx, "backspace");
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clean"));
+    assert!(
+        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "clean"),
+        "the premise: the reopened menu highlights the prompt's own row"
+    );
+    keys(h.cx, "down");
+    test_support::show_next_frame(h.cx);
+    assert_eq!(
+        h.read(|view, _| view.presented_highlight("/clean")),
+        Some(agent_row("cleaner")),
+        "the premise: a shown frame drew `cleaner` highlighted"
+    );
+    assert!(h.editor_focused(), "the premise: the keys reach the editor");
+    h.cx.simulate_keystrokes("up");
+    settle(h.cx);
+    assert_eq!(
+        h.read(|view, _| view.slash_pick()),
+        Some(agent_row("clean")),
+        "the premise: Up landed back on the prompt's own row"
+    );
+    let mut meta = settings();
+    meta.commands.push(command("cleaner", None));
+    h.send(DirectAgentOutput::SessionMetaUpdated(meta));
+    assert_eq!(
+        h.read(|view, _| view.presented_highlight("/clean")),
+        Some(agent_row("cleaner")),
+        "the premise: no shown frame drew the arrow's pick on `clean`"
+    );
+    h.cx.simulate_keystrokes("enter");
+    settle(h.cx);
+    assert!(h.sent().is_empty(), "no new conversation");
+    assert_eq!(h.read(|view, _| view.queued()), ["keep", "/clean"]);
+    assert!(!h.has_element(CLEAR_REFUSAL_ID), "no refusal");
+}
+
+/// Why: the gate review of this change. An unseen arrow pick that a close loses becomes an ordinary lost pick: a view
+/// made again from the kept draft knows the pick but not that it was unseen, and Enter then follows the lost-pick rule,
+/// which refuses only Farhelm's or the agent's `/clear` standing in for the pick (R-51AQN, the PR 5 history entry).
+///
+/// Spec: from the three rows shown with Down on `clean`, a Down that beats the next shown frame picks the live
+/// `cleanup`, which the agent withdraws before a frame shows it; a new view for the same session opens on `/cl` with
+/// its menu closed and `cleanup` as its lost pick, and Enter reads the draft: `/cl` goes out as a prompt, with no
+/// refusal and no new conversation.
+#[gpui::test]
+fn an_unseen_pick_lost_with_the_view_is_an_ordinary_lost_pick(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.clean_picked_over_three_shown_rows();
+    h.cx.simulate_keystrokes("down");
+    settle(h.cx);
+    assert_eq!(
+        h.read(|view, _| view.slash_pick()),
+        Some(agent_row("cleanup")),
+        "the premise: Down picked `cleanup`"
+    );
+    h.withdraw_cleanup_unseen();
+    h.remount();
+    let mut meta = settings();
+    meta.commands.push(command("clean", None));
+    h.attach(advertising(snapshot(Vec::new(), None, Vec::new()), meta));
+    h.choose();
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/cl"));
+    assert!(!h.menu_open(), "the premise: the new view's menu is closed");
+    assert_eq!(
+        h.read(|view, cx| view.lost_pick(cx)),
+        Some(agent_row("cleanup")),
+        "the premise: the kept draft carried the pick"
+    );
+    assert!(h.editor_focused(), "the premise: the keys reach the editor");
+    keys(h.cx, "enter");
+    assert!(!h.has_element(CLEAR_REFUSAL_ID), "no refusal");
+    let sent = h.sent();
+    assert!(
+        matches!(sent.as_slice(), [(DirectAgentInput::SendPrompt { text, .. }, true)] if text == "/cl"),
+        "only the draft went out, as a prompt: {sent:?}"
+    );
+}
+
+/// Why: the gate review of this change. The refusal of an unseen arrow pick is for a row the agent withdrew; a live
+/// pick whose menu ran out of room before any frame showed it highlighted is a hidden pick, which Enter refuses only in
+/// the hidden-menu cases (the agent's `/clear`, or Farhelm's `/clear` in place of another pick) and otherwise treats as
+/// a closed menu (R-51AQN). Refusing it would also ask the user to choose again in a menu the arrows cannot reach.
+///
+/// Spec: from the three rows shown with Down on `clean`, a Down that beats the next shown frame picks the live
+/// `cleanup`, and the pane shrinks until the menu is not drawn, with no frame shown in between; Enter then reads the
+/// draft as with the menu closed: `/cl` queued behind `keep`, no new conversation, no refusal.
+#[test]
+fn an_unseen_live_pick_in_a_hidden_menu_is_no_withdrawn_pick() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.clean_picked_over_three_shown_rows();
+        assert!(h.editor_focused(), "the premise: the keys reach the editor");
+        h.cx.simulate_keystrokes("down");
+        settle(h.cx);
+        assert!(
+            matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "cleanup"),
+            "the premise: Down picked the live `cleanup`"
+        );
+        let anchor = test_support::bounds(h.cx, super::slash::ANCHOR_ID);
+        let below = PANE.1 - f32::from(anchor.top());
+        h.resize(below + 40.);
+        assert!(
+            !test_support::drawn(h.cx, super::slash::MENU_ID),
+            "the premise: the menu is hidden for want of room"
+        );
+        assert!(h.menu_open(), "the premise: hidden, not closed");
+        assert_eq!(
+            h.read(|view, _| view.presented_highlight("/cl")),
+            Some(agent_row("clean")),
+            "the premise: no shown frame drew `cleanup` highlighted"
+        );
+        h.cx.simulate_keystrokes("enter");
+        settle(h.cx);
+        assert!(h.sent().is_empty(), "no new conversation");
+        assert_eq!(h.read(|view, _| view.queued()), ["keep", "/cl"]);
+        assert!(!h.has_element(CLEAR_REFUSAL_ID), "no refusal");
+    });
 }
 
 /// The choice still exists when a question and the editor's chips leave no room for the menu. Enter must

@@ -255,3 +255,19 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   choice if reconnecting lost the selection; keep the draft and attachments); telling the closes apart by whether the
   editor is still drawn, and keeping a lost pick with the draft so a view made again keeps it, are executor decisions
   within that scope.
+- 2026-12-14 (R-51AQN): with the slash-command menu open, Up and Down move the highlight over the rows last shown for
+  the draft (on screen, not merely drawn, R-TS3VJ; before any frame for the draft has gone up, the rows drawn now), not
+  over the rows the agent advertises at the key. A row the agent added since is skipped until a frame shows it. A row it
+  withdrew since is still stepped onto. An arrow's pick the agent withdraws before a shown frame has drawn it
+  highlighted, whether gone when the arrow reached it or just after, is refused by Enter whatever the draft reads as,
+  keeping the draft, chips and queue and asking the user to choose again. Before, the agent withdrawing the row below
+  the highlight just before Down made Down step over the shortened list and wrap onto Farhelm's `/clear`, which a quick
+  Enter ran, discarding the queued prompts. Source: PR 5 of the `slash-command-selection` plan, executing the triage
+  decision on `trailing-slash-arrow-clear.md` (use the rows you saw; if your intended choice has gone away, leave the
+  queue alone), whose completion criterion and planned rule text both say to refuse the pick. Refusing only an arrow's
+  pick no shown frame drew highlighted, while a row the user saw highlighted and the agent withdrew later keeps the
+  2026-12-11 rule (Enter reads the draft, with its two `/clear` refusals), is an executor decision within that scope:
+  the user never saw the menu settle on the row they aimed at, so the typed filter was never what they chose to send. A
+  close that loses such a pick (the editor going, and with it a view made again) leaves an ordinary lost pick
+  (2026-12-14 above), which Enter refuses only in the cases it refuses a hidden pick: the agent's `/clear`, or Farhelm's
+  `/clear` standing in for it.

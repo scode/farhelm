@@ -12,6 +12,15 @@
 //! the user closed it, and which agent command name Farhelm last wrote into the draft (Tab's completion, or the leading
 //! name of a recalled or put-back prompt) while the draft still holds it ([`Slash`], [`Completed`]).
 //!
+//! The arrows are the one exception to reading the rows afresh: they step over the rows the user was last shown for
+//! this draft ([`Presented`]), not the rows as the agent advertises them now. The agent can withdraw a row between a
+//! frame going up and the next key, and GPUI draws a dirty frame to dispatch a key before anyone sees it (R-TS3VJ), so
+//! stepping over the live rows could move the highlight onto a row the user never saw there, Farhelm's `/clear`
+//! included. An arrow's pick the agent withdraws before any shown frame has drawn it highlighted (already gone at the
+//! key, or gone just after) stays the pick, withdrawn, and Enter refuses it rather than reading the draft
+//! ([`Slash::unseen_pick`], R-51AQN): the user pressed the arrow to reach a command, never to send the filter they
+//! typed, and never saw where it landed.
+//!
 //! ## What a command does
 //!
 //! A row the user runs (Enter, a click) becomes a [`Run`]. Farhelm's `/clear` discards waiting prompts and asks
@@ -50,6 +59,9 @@
 
 use farhelm_proto::direct_agent::{ConfigCategory, ConfigChoice, ConfigOption, SessionMeta};
 use farhelm_proto::text::{escaped, is_presentation_unsafe};
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use gpui::{
     AnyElement, App, AppContext as _, Context, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _,
@@ -61,6 +73,7 @@ use crate::components::{HoverHelp, OptionRow, Role, Vertical};
 use crate::focus::Mark;
 use crate::host_text::{HostSentence, HostText};
 use crate::layers::{self, Anchor, LayerId, Popover};
+use crate::prompt;
 use crate::theme::{self, metrics};
 
 // ---- Words and ids -------------------------------------------------------------------------------------------------
@@ -748,10 +761,10 @@ impl Completed {
 
 // ---- The open menu's state -----------------------------------------------------------------------------------------
 
-/// The menu's state besides the draft: its layer, its anchor, the highlighted row, the agent command name Farhelm wrote
-/// into the draft ([`Completed`]), whether the user closed the menu, and a pick the menu lost when it closed without
-/// them ([`LostPick`]). Owned by the view; none of it outlives the view except the completed command and the pick
-/// (open or lost), which the kept draft carries (`drafts::PromptDraft`).
+/// The menu's state besides the draft: its layer, its anchor, the rows it last showed ([`Presented`]), the highlighted
+/// row, the agent command name Farhelm wrote into the draft ([`Completed`]), whether the user closed the menu, and a
+/// pick the menu lost when it closed without them ([`LostPick`]). Owned by the view; none of it outlives the view
+/// except the completed command and the pick (open or lost), which the kept draft carries (`drafts::PromptDraft`).
 #[derive(Default)]
 pub(crate) struct Slash {
     /// The open menu's layer, as last opened. The layer manager closes it on its own (Escape, a press outside, its
@@ -759,6 +772,9 @@ pub(crate) struct Slash {
     layer: Option<LayerId>,
     /// The ask bar and editor's container, refreshed every frame the editor is drawn.
     anchor: Option<Anchor>,
+    /// The rows the open menu's latest shown frame drew ([`Presented`]), written by the menu's view once that frame is
+    /// on screen. A new cell for every menu opened, so a frame of a menu since closed never writes into this one.
+    presented: Presented,
     /// The anchor the open menu was opened on: the one the layer manager watches and closes the menu with, kept apart
     /// from [`Slash::anchor`] (the latest drawn) so [`Slash::follow`] asks about the very anchor that closed it.
     opened_on: Option<Anchor>,
@@ -769,6 +785,15 @@ pub(crate) struct Slash {
     /// again ([`Shown::highlighted`]). Every edit drops it, since the rows change with the text, except that a menu an
     /// edit opens over an intact completed agent command highlights that command ([`Completed`]).
     pub(crate) highlighted: Option<SharedString>,
+    /// The row an arrow last moved the highlight to, until a shown frame ([`Presented`]) draws it highlighted. If the
+    /// agent withdraws it before then, whether it was already gone when the arrow stepped onto it or went just after,
+    /// Enter refuses the pick ([`Slash::unseen_pick_held`]) rather than reading the draft as it does for a pick the
+    /// user saw highlighted and the agent withdrew later (R-51AQN): the user never saw where the arrow landed, and
+    /// pressed it to reach a command, not to send the filter they typed. It counts only while [`Slash::highlighted`]
+    /// is still that row. Whatever moves or drops the highlight other than an arrow clears it, and so does a shown
+    /// frame drawing it highlighted ([`Slash::note_seen`]). A close that loses the pick ([`Slash::lose`]) clears it
+    /// too, and the kept draft does not carry it: the lost pick then follows the rule for any lost pick.
+    pub(crate) unseen_pick: Option<SharedString>,
     /// The agent command name Farhelm last wrote into the draft (Tab's completion, or the leading name of a prompt that
     /// went out and was recalled or put back, [`put_back`]), while the draft still bears it out. Unlike the highlight
     /// it survives the menu closing (by the completion itself, Escape, or anything else) and edits after the name, and
@@ -841,7 +866,9 @@ impl Slash {
             return;
         };
         let view = cx.weak_entity();
-        let menu = cx.new(|cx| SlashMenu::new(view, cx));
+        self.presented = Presented::default();
+        let presented = self.presented.clone();
+        let menu = cx.new(|cx| SlashMenu::new(view, presented, cx));
         let container = cx.focus_handle();
         self.layer = layers::open_popover(
             Popover::floating(menu, container, anchor.clone()),
@@ -876,6 +903,7 @@ impl Slash {
         }
         self.opened_on = None;
         self.highlighted = None;
+        self.unseen_pick = None;
     }
 
     /// Notice a menu the layer manager closed on its own, and say why. Called as the view draws, so the first frame
@@ -909,6 +937,7 @@ impl Slash {
             return Some(Closed::WithAnchor);
         }
         self.highlighted = None;
+        self.unseen_pick = None;
         self.dismissed = true;
         Some(Closed::ByUser)
     }
@@ -918,6 +947,54 @@ impl Slash {
     pub(crate) fn lose(&mut self, pick: Option<SharedString>, draft: String) {
         self.lost = pick.map(|row| LostPick { row, draft });
         self.highlighted = None;
+        self.unseen_pick = None;
+    }
+
+    /// Whether the highlight is an arrow's pick that no shown frame for `draft` has drawn highlighted
+    /// ([`Slash::unseen_pick`]): once the agent has withdrawn it, a pick Enter refuses whatever the draft reads as. It
+    /// does not look at the live rows, so the caller checks the withdrawal itself; a live pick in a menu hidden for want
+    /// of room is no such pick and follows the hidden-menu rules. An admitted shown frame that highlights it answers
+    /// no at once, before the view's next draw retires the marker ([`Slash::note_seen`]), so a key in between never
+    /// refuses a pick such a frame showed (a frame that went up but was not admitted is another matter: [`Presented`]).
+    /// The check that the highlight is still the marked row is a backstop: every write to [`Slash::highlighted`] sets
+    /// or clears the marker with it.
+    pub(crate) fn unseen_pick_held(&self, draft: &str) -> bool {
+        self.unseen_pick.is_some()
+            && self.unseen_pick == self.highlighted
+            && !self.shown_highlighted(draft, self.unseen_pick.as_ref())
+    }
+
+    /// Retire the arrow's unseen mark once a shown frame for `draft` has drawn its pick highlighted. Called on every
+    /// draw: a frame that drops the row again is drawn before its own rows are admitted, so the draw in between always
+    /// sees the frame that showed the pick, and a later withdrawal is then an ordinary one.
+    pub(crate) fn note_seen(&mut self, draft: &str) {
+        if self.unseen_pick.is_some() && self.shown_highlighted(draft, self.unseen_pick.as_ref()) {
+            self.unseen_pick = None;
+        }
+    }
+
+    /// Whether the latest shown frame for `draft` drew `row` highlighted. Borrows the shown rows rather than copying
+    /// them, since the view asks on every draw while an unseen pick stands.
+    fn shown_highlighted(&self, draft: &str, row: Option<&SharedString>) -> bool {
+        row.is_some()
+            && self
+                .presented
+                .0
+                .borrow()
+                .as_ref()
+                .is_some_and(|rows| rows.draft == draft && rows.highlighted.as_ref() == row)
+    }
+
+    /// The rows, and the highlight among them, that the open menu's latest shown frame drew for `draft`; `None` when no
+    /// frame showing this draft's rows has gone up yet (the user typed since, or the menu just opened). What the arrows
+    /// step over ([`Presented`]).
+    pub(crate) fn presented_rows(&self, draft: &str) -> Option<Rows> {
+        self.presented
+            .0
+            .borrow()
+            .as_ref()
+            .filter(|rows| rows.draft == draft)
+            .cloned()
     }
 
     /// The row a menu that closed with its anchor lost, if `draft` is still the text it was picked over.
@@ -931,10 +1008,56 @@ impl Slash {
 
 // ---- The open menu's view ------------------------------------------------------------------------------------------
 
-/// What the open menu draws, read from the view's draft and the agent's advertised state at this draw: its rows, and
-/// the index of the highlighted one. `None` when there are no rows, or when the row the user picked has been withdrawn
-/// since. Enter usually reads the typed text then. It must never substitute Farhelm's `/clear` for the user's pick.
+/// The rows one menu frame drew: the draft they were listed for, each row's id ([`row_id`]) in the menu's order, and
+/// the id of the row it drew highlighted. The highlight belongs with the rows because an arrow with no pick of its own
+/// yet starts from the highlight the user saw: the default the live rows give can since have moved (the default row
+/// withdrawn, or a value command's active choice changed), and stepping from it would skip the row the user expected.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Rows {
+    draft: String,
+    pub(crate) ids: Vec<SharedString>,
+    pub(crate) highlighted: Option<SharedString>,
+}
+
+impl Rows {
+    /// The rows a menu frame drawing `shown` lists.
+    fn of(shown: &Shown) -> Self {
+        Rows {
+            draft: shown.draft.clone(),
+            ids: shown.entries.iter().map(row_id).collect(),
+            highlighted: shown.selected().map(row_id),
+        }
+    }
+}
+
+/// The rows the user was last shown, shared between [`Slash`] (which the arrows read through
+/// [`Slash::presented_rows`]) and the menu's view (which writes it). The view records a frame's rows only once that
+/// frame is on screen ([`prompt::when_shown`]), never when it is merely drawn: GPUI draws a dirty frame to dispatch a
+/// key (R-TS3VJ), and a frame drawn for an agent's withdrawal just before Down would otherwise count as seen. A shown
+/// frame's rows take effect at the frame request after it goes up, about a frame later. Until a frame for the current
+/// draft has taken effect, the arrows step over the rows as drawn now, which are then the only rows there are for that
+/// draft.
+///
+/// [`prompt::when_shown`] alone is not exact enough for this: a frame drawn early for a key runs its callback in the
+/// next frame request, which then redraws a dirty window and shows that instead. So a frame's rows are admitted only
+/// when a draw at that moment would list the same rows ([`SlashMenu::record`]); otherwise the rows held here stay those
+/// of the last frame admitted, never ones drawn at a key and replaced before they went up.
+///
+/// "Equal rows at the callback" stands in for "this frame, or one listing the same rows, went up", and it errs both
+/// ways at the edges. A frame that did go up is not admitted when the agent changed its rows within the frame before
+/// its callback, so the rows held can be older than the last frame shown and an arrow's pick withdrawn in that window
+/// stays unseen (Enter refuses it, the safe side). A frame replaced in the same request by a redraw that hides the menu
+/// for want of room is admitted though nothing went up, since the callback runs before that redraw and cannot know it
+/// will draw no menu. Both need the agent or a resize to land within one frame of a key.
+#[derive(Clone, Default)]
+struct Presented(Rc<RefCell<Option<Rows>>>);
+
+/// What the open menu draws, read from the view's draft and the agent's advertised state at this draw: the draft, its
+/// rows, and the index of the highlighted one. `None` when there are no rows, or when the row the user picked has been
+/// withdrawn since. Enter usually reads the typed text then. It must never substitute Farhelm's `/clear` for the user's
+/// pick.
 pub(crate) struct Shown {
+    pub(crate) draft: String,
     pub(crate) entries: Vec<Entry>,
     pub(crate) highlighted: Option<usize>,
 }
@@ -951,6 +1074,11 @@ impl Shown {
 pub(crate) struct SlashMenu {
     view: WeakEntity<DirectAgentView>,
     scroll: ScrollHandle,
+    /// Where this menu's frames record their rows once shown ([`Presented`]), shared with the view's [`Slash`].
+    presented: Presented,
+    /// The rows this menu last drew, so that only a frame with other rows or another highlight asks to learn when it
+    /// is shown: a frame with the same ones changes nothing the arrows read, and a turn redraws the menu once a second.
+    drawn: Option<Rows>,
     /// The row last scrolled into view. The list scrolls only when the highlight moves, so a wheel scroll is not pulled
     /// back on the next redraw (and a turn's once-a-second redraw moves nothing).
     scrolled_to: Option<usize>,
@@ -959,21 +1087,53 @@ pub(crate) struct SlashMenu {
 }
 
 impl SlashMenu {
-    fn new(view: WeakEntity<DirectAgentView>, cx: &mut Context<Self>) -> Self {
+    fn new(
+        view: WeakEntity<DirectAgentView>,
+        presented: Presented,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let redraw = view
             .upgrade()
             .map(|entity| cx.observe(&entity, |_, _, cx| cx.notify()));
         SlashMenu {
             view,
+            presented,
+            drawn: None,
             scroll: ScrollHandle::new(),
             scrolled_to: None,
             _redraw: redraw,
         }
     }
+
+    /// Note the rows this frame draws, and once a frame with other rows than the last is shown, make them the rows the
+    /// arrows step over ([`Presented`]). Frames go up in the order they were drawn, so the latest shown wins.
+    fn record(&mut self, shown: &Shown, window: &Window) {
+        let rows = Rows::of(shown);
+        if self.drawn.as_ref() == Some(&rows) {
+            return;
+        }
+        self.drawn = Some(rows.clone());
+        let presented = self.presented.clone();
+        let view = self.view.clone();
+        prompt::when_shown(window, move |cx| {
+            // GPUI runs this at the start of a frame request and only then redraws a dirty window, so the frame
+            // drawn for `rows` can still be replaced before it goes up: one drawn early for a key, with the agent
+            // changing its rows again before the next frame. The rows a draw now would list tell: when they differ,
+            // this request draws them over `rows`, which the user never saw, and that draw's own callback admits
+            // its rows a frame later. Until then the arrows keep the rows shown before.
+            let current = view
+                .upgrade()
+                .and_then(|view| view.read(cx).slash_shown(cx))
+                .map(|shown| Rows::of(&shown));
+            if current.as_ref() == Some(&rows) {
+                *presented.0.borrow_mut() = Some(rows);
+            }
+        });
+    }
 }
 
 impl Render for SlashMenu {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(view) = self.view.upgrade() else {
             return div().into_any_element();
         };
@@ -1001,6 +1161,7 @@ impl Render for SlashMenu {
         let Some(shown) = view.read(cx).slash_shown(cx) else {
             return list.into_any_element();
         };
+        self.record(&shown, window);
         if shown.entries.is_empty() {
             let dim = theme::color(theme::palette(cx).fg_1);
             return list

@@ -1,7 +1,7 @@
 +++
 summary = "The prompt: the one way to ask a question; answers act on the frozen value the question showed; centered, anchored and inline presentations; fallible answers."
 depends = ["crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/layers"]
-implements = ["destructive-consent","keyboard-focus","desktop-chrome-and-ui","helm-connection"]
+implements = ["destructive-consent","keyboard-focus","desktop-chrome-and-ui","helm-connection","terminal-tabs"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/prompt_tests.rs"
@@ -44,9 +44,10 @@ never on what is current when the answer arrives.
 - R-DRQ71: No new generic precondition protocol on the helm or supervisor.
 - R-DT3YT: A control that asks a question or sends a request acts on what was shown: its handlers carry the drawn
   session key, row, skip preference and command-determining state.
-- R-TS3VJ: `prompt::when_shown` admits an action snapshot only once its frame is shown, not merely drawn; a handler for
-  a drawn but not yet shown frame may have to refuse the press, the tab close chord included while its close button is
-  enabled (R-M0DN7).
+- R-TS3VJ: `prompt::when_shown` admits an action snapshot only once its frame is shown, not merely drawn; a frame that a
+  same-request redraw replaces still gets its callback, so what a callback admits must also hold for that redraw
+  (detail); a handler for a drawn but not yet shown frame may have to refuse the press, the tab close chord included
+  while its close button is enabled (R-M0DN7).
 - R-2TZ5M: Live state may refuse a missing or unavailable target, the tab close chord's included while its close button
   is enabled; question and request use the snapshot that admitted the press.
 
@@ -167,6 +168,13 @@ enforced_by: review
 The prompt's `when_shown` signal admits an action snapshot after presentation. GPUI can draw a dirty frame before
 dispatching a key, so a handler for a newly drawn, not yet shown, frame may have to refuse the press. It is the one
 frame callback the prompt holds an exception for, and the focus coordinator uses it for menu highlights too.
+
+The callback runs at the start of the next frame request, before GPUI redraws a window that changed since, so a frame
+drawn early for a key and replaced in that request still gets its callback though it never goes up. What the callback
+admits must therefore still hold for the redraw that goes up in that frame's place, with no input between: a snapshot
+kept with the frame's own handlers is replaced with them, a record keyed by what was drawn (the reword's wording
+version) counts only for that key, and other state kept across frames is admitted only when a draw at the callback would
+give the same (the slash menu's shown rows, R-51AQN).
 
 The shell tab close chord is such a handler: a press aimed at a tab drawn but not yet shown is refused even while that
 tab's close button is enabled (R-M0DN7).

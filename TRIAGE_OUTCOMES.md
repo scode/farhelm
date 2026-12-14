@@ -1,20 +1,5 @@
 # Triage outcomes
 
-## trailing-slash-arrow-clear.md
-
-- Outcome: `fix spec+code`.
-- Assessment: When a direct agent removes the command below your highlight, quick Down then Enter can discard queued
-  prompts. Confirmed in code. Down uses the shortened list and wraps to Farhelm’s /clear. Enter trusts that selection
-  before the screen updates. R-5NHH8 allows early input generally. R-51AQN protects an existing pick but leaves this
-  navigation case unclear.
-- Decision: Use the rows you saw. If your intended choice has gone away, leave the queue alone. The maintainer requires
-  “a gate on actual complexity”.
-- Completion criteria: Make R-51AQN explicitly bind navigation to the displayed rows. If the intended row disappeared,
-  refuse the pick and preserve the queue. Test withdrawal between display and Down. If execution reveals significant
-  complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
-  line-count gate.
-- Execution: planned in `plans/queue/slash-command-selection.md`.
-
 ## trailing-slash-scrolled-clear.md
 
 - Outcome: `fix code`.
