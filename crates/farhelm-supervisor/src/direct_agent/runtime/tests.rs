@@ -82,6 +82,43 @@ fn output_is_reassembled_into_whole_lines() {
     );
 }
 
+/// Why: output lost from the agent host's shared journal before the
+/// protocol starts (a noisy checkout preparation can overflow it,
+/// `crates/agent-host/CONTRACT.md`, R-02TNB, R-G7KCV) used to fail the run
+/// before its handshake began, for good: a failed run is never begun. The user
+/// should still learn that output was lost (`CONTRACT/direct-agents.md`,
+/// R-VVYHG).
+///
+/// Specified: a fresh core told of a gap before `begin` shows an output
+/// gap and stays starting; `begin` then sends `initialize`, and the
+/// answers to it and to `session/new` open the session.
+#[test]
+fn a_gap_before_begin_is_shown_and_the_handshake_still_runs() {
+    let mut core = core();
+    core.on_gap(0, 4_096, 1);
+    assert!(
+        core.take_fresh()
+            .contains(&DirectAgentOutput::OutputGap { omitted: None })
+    );
+    assert_eq!(core.status().phase, DriverPhase::NotStarted);
+
+    core.begin(2);
+    assert_eq!(core.status().phase, DriverPhase::Starting);
+    assert_eq!(
+        core.checkpoint_body().runtime.intents.len(),
+        1,
+        "begin queued initialize"
+    );
+    let at = core.offset();
+    assert_eq!(at, 4_096, "premise: the gap moved the read position on");
+    stdout(
+        &mut core,
+        b"{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"agentCapabilities\":{}}}\n{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"sessionId\":\"s1\"}}\n",
+        3,
+    );
+    assert_eq!(core.status().phase, DriverPhase::Ready);
+}
+
 /// Why: what a launch prints on stderr before the agent speaks (a managed
 /// checkout's progress) is the user's only view of it, while the agent's
 /// own stderr logging later must not flood the transcript; and a run that

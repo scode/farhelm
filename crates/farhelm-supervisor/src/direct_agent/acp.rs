@@ -3540,6 +3540,21 @@ impl DirectAgentDriver for AcpDriver {
         now_ms: u64,
         out: &mut Effects,
     ) {
+        // A gap before `begin` is no loss to the protocol: nothing was
+        // sent, so no answer can be among the lost bytes, and the agent
+        // host's journal is shared with stderr under one cap, which a
+        // noisy checkout preparation can overflow before the agent says
+        // anything (`crates/agent-host/CONTRACT.md`, R-02TNB, R-G7KCV).
+        // The runtime has already noted the gap in the transcript.
+        //
+        // Returning before the stride is deliberate too: outbound messages
+        // are write-ahead (`runtime.rs` module docs, "Delivery of outbound
+        // messages"), so a stored `NotStarted` means no supervisor sent
+        // anything or minted a tool call ID that the stride would have to
+        // step over. A phase that has begun keeps the stride below.
+        if self.state.phase == Phase::NotStarted {
+            return;
+        }
         // Before the phase match: a gap during a clear returns early
         // below, but the run goes on minting after it ([`GAP_CALL_STRIDE`]).
         self.state.next_call = self.state.next_call.saturating_add(GAP_CALL_STRIDE);
