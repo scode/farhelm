@@ -15,11 +15,12 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
 
 **Experimental, and marked as such**
 
-- R-X7A0R: Directly integrated agents are experimental and marked so: prominently in the launcher (an amber Experimental
-  badge wherever the user chooses the agent and on Restart with's held agent, with "Experimental" in each badged place's
-  accessible name, plus a non-focusable amber warning callout note below the agent chips or held agent when selected;
-  exclusions and wording in detail), quietly in open sessions (the Agent tab's exp chip, a dim first-line notice, and ·
-  exp on the status line), and on their own Settings → Agents page; the agent CLI listing gains no field (R-WF3TF).
+- R-X7A0R: Directly integrated agents are experimental and marked so: prominently in the launcher (an Experimental badge
+  — amber at rest, inverse contrast on accent-filled selected chips or highlighted rows — wherever the user chooses the
+  agent and on Restart with's held agent, with "Experimental" in each badged place's accessible name, plus a
+  non-focusable amber warning callout note below the agent chips or held agent when selected; exclusions and wording in
+  detail), quietly in open sessions (the Agent tab's exp chip, a dim first-line notice, and · exp on the status line),
+  and on their own Settings → Agents page; the agent CLI listing gains no field (R-WF3TF).
 - R-GB343: A directly integrated session's main surface is the direct-agent surface, not a terminal; its shell tabs are
   ordinary terminals in the session's directory.
 
@@ -63,15 +64,16 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
 The launcher is where a user chooses the agent, so its marking is prominent. The places where the user chooses the agent
 are the agent's chip, its search results in the wide and narrow layouts (the agent type, its catalog and past-launch
 models, and templates that choose it), the model list's rows that name it, and recent setups that ran it; Restart with
-also badges its held agent. Post-selection text that names the agent (the initial prompt's placeholder and note, the
-model field's hint, More options, the YOLO question, the main action's name) carries no badge, since the form already
-marks the choice on the chip (or held agent) and in the callout below it (even when a tall scrolling body scrolls them
-above the pinned footer). Because the badge is a warning, each badged place also says "Experimental" in its accessible
-name (R-R6TZG). In Restart with the held agent stands where the agent chips stand, so the callout sits below it. The
-callout says the integration is early, not yet expected to give a good experience and may change or break between
-releases, and points to an agent in terminal mode for everyday work; it is a note rather than an alert, since it says
-nothing new after it appears, and takes no Tab stop (R-E3V4R). Its words name no agent, since what is experimental comes
-from the agent type alone (R-48XTJ).
+also badges its held agent. On an accent-filled selected chip or highlighted row, the Experimental badge uses inverse
+contrast styling instead of amber so it stays readable against the selection fill (R-QXVGM). Post-selection text that
+names the agent (the initial prompt's placeholder and note, the model field's hint, More options, the YOLO question, the
+main action's name) carries no badge, since the form already marks the choice on the chip (or held agent) and in the
+callout below it (even when a tall scrolling body scrolls them above the pinned footer). Because the badge is a warning,
+each badged place also says "Experimental" in its accessible name (R-R6TZG). In Restart with the held agent stands where
+the agent chips stand, so the callout sits below it. The callout says the integration is early, not yet expected to give
+a good experience and may change or break between releases, and points to an agent in terminal mode for everyday work;
+it is a note rather than an alert, since it says nothing new after it appears, and takes no Tab stop (R-E3V4R). Its
+words name no agent, since what is experimental comes from the agent type alone (R-48XTJ).
 
 In an open session the marking stays quiet: it costs no steady-state height in the session view (R-HD5JQ) and keeps its
 top row's fit (R-57121). The empty-fleet Welcome pane leaves experimental agents out (R-TSY1J). The agent CLI says so

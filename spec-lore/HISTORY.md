@@ -1495,6 +1495,13 @@ retired: R-0TFT7
   `docs(spec): tighten oversized summary bullets` (#5463) had written after the approval; the approved wording replaces
   it. The same approval's selected-row color exception is the next entry; source: maintainer approval at planning of the
   `experimental-agent-labels` plan, PR 01
+- 2026-12-13 (R-X7A0R, R-QXVGM): the maintainer approved, word for word, an exception to the launcher's amber
+  Experimental badge: on an accent-filled selected chip or highlighted row the badge takes inverse contrast styling (the
+  selected template tag's ink, edge and wash) instead of amber. The launcher had drawn it that way since the badge was
+  added, because amber cannot be read on the selection fill, while both rules still said the badge is amber; the
+  maintainer chose recording the exception over an opaque amber pill on selected surfaces, since the inverse styling
+  matches the launcher's other selected tags and a chosen chip's badge sits right above the amber warning callout;
+  source: maintainer approval at planning of the `experimental-agent-labels` plan, PR 02
 
 ## Agent CLI
 
