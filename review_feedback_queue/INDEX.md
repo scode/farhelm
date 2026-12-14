@@ -165,6 +165,41 @@ consequences.
   command, resume command, agent choices, and prompt/wrapper approval scope without moving them to detail (borderline
   `highest`/`other`).
 
+- [`trailing-config-bundle-unbounded-snapshot-brick.md`](trailing-config-bundle-unbounded-snapshot-brick.md) — Unbounded
+  decoded collections (notably launch_templates omitting TEMPLATE_FIELDS_CAP) can exceed the 64 MiB UI channel frame cap
+  and permanently brick the desktop UI, plus decode_templates skips manifest/field invariants (borderline
+  `highest`/`high`).
+
+- [`trailing-config-bundle-unpack-oom-bomb.md`](trailing-config-bundle-unpack-oom-bomb.md) — Unbounded gzip/tar
+  extended-header decompression in config bundle unpack() allows OOM bomb (borderline `highest`/`high`).
+
+- [`trailing-config-export-uncheck-creds-while-save-open.md`](trailing-config-export-uncheck-creds-while-save-open.md) —
+  Unchecking "Include credentials (unencrypted)" while the modeless Save panel is open still exports all saved
+  credentials in plaintext.
+
+- [`trailing-config-import-recipe-build-toctou.md`](trailing-config-import-recipe-build-toctou.md) — Recipe
+  build/rebuild admission TOCTOU across configuration import can build with pre-import recipe and revoked API key
+  (borderline `highest`/`high`/`other`).
+
+- [`trailing-import-colliding-ssh-host-keeps-grants-and-creds.md`](trailing-import-colliding-ssh-host-keeps-grants-and-creds.md)
+  — Importing an SSH host whose identity matches this machine strips its identity without clearing its permission grants
+  or credential choices.
+
+- [`trailing-put-back-spaced-command-unescaped.md`](trailing-put-back-spaced-command-unescaped.md) — Recalling or
+  putting back a spaced agent command leaves bidi and invisible characters unescaped in the prompt editor (borderline
+  `highest`/`high`; overlaps `trailing-slash-hidden-recall.md` / `prompt-history-drafts.md` PR 01 on Part 2).
+
+- [`trailing-slash-menu-click-on-unshown-frame.md`](trailing-slash-menu-click-on-unshown-frame.md) — Slash menu click
+  handler (`press_slash_menu`/`click_slash_entry`) accepts clicks on a dirty, unshown frame where `/clear` shifted under
+  the pointer.
+
+- [`trailing-slash-menu-release-after-tab-inert-park.md`](trailing-slash-menu-release-after-tab-inert-park.md) — Slash
+  menu click release still fires after switching tabs, going inert, or parking the session before the next frame.
+
+- [`trailing-slash-pick-wiped-on-mouse-down-switch.md`](trailing-slash-pick-wiped-on-mouse-down-switch.md) — Clicking
+  another session or shell tab wipes the kept slash pick before the switch occurs, letting Enter run Farhelm's `/clear`
+  on return.
+
 ## High priority: material UX degradation
 
 - [`trailing-direct-agent-inert-surface-leaks-focus-and-links.md`](trailing-direct-agent-inert-surface-leaks-focus-and-links.md)
@@ -242,6 +277,34 @@ consequences.
   `shut_down_agent_host` (`service/core/direct_agents.rs:2606-2615`) discards `AgentConnection::shutdown()`'s `bool` via
   `.map(drop)`, treating a displaced close without `Goodbye` as confirmed shutdown across Delete, Restart, and rollback
   (borderline `high`/`other`).
+
+- [`trailing-config-import-modeless-open-panel.md`](trailing-config-import-modeless-open-panel.md) — Interacting with
+  Settings while the modeless Open file panel is up can open the import question over another section or Close prompt,
+  leave the visible page blank, and hide the import outcome/warning.
+
+- [`trailing-deferred-catchup-early-publish.md`](trailing-deferred-catchup-early-publish.md) — Deferred catch-up
+  publishes an uncaught-up direct-agent core as Connected without the removed replaying guard, and R-K32D7's exception
+  rationale is false.
+
+- [`trailing-direct-agent-scroller-missing-hover-modality.md`](trailing-direct-agent-scroller-missing-hover-modality.md)
+  — Direct-agent transcript scroller omits InputModalityIndependent hover mode, so any key press drops hover, breaks
+  Escape dismissal, disables wheel/output hover tracking, and lowers raised refusals.
+
+- [`trailing-failed-retired-yolo-write-silently-dropped.md`](trailing-failed-retired-yolo-write-silently-dropped.md) —
+  Failed YOLO 'don't ask again' host write after a draft edit is silently dropped in the launcher and leaks raw refusal
+  to Hosts panel (borderline `high`/`other`, elevated from `other`).
+
+- [`trailing-launcher-role-label-missing-aria-value.md`](trailing-launcher-role-label-missing-aria-value.md) — Launcher
+  Role::Label nodes for Restart with's held agent, retired-agent summary, and model hint omit aria_value /
+  with_live_value(), leaving them silent on macOS VoiceOver and Linux AT-SPI (borderline `high`/`other`).
+
+- [`trailing-launcher-start-recents-slot-keyed.md`](trailing-launcher-start-recents-slot-keyed.md) — Empty-field recent
+  setups in launcher start pane remain slot-keyed (`launcher-recent-{index}`), allowing mid-press shift clicks and stale
+  hover tooltips.
+
+- [`trailing-sweep-roots-misses-host-ended.md`](trailing-sweep-roots-misses-host-ended.md) — Guarded Delete still
+  refuses a signal-ended tab whose aborted runtime reads unavailable because SessionHosts::sweep_roots misses
+  !tab.host_ended (borderline `high`/`other`).
 
 ## Other: correctness, diagnostics, cleanup, or convenience
 
@@ -585,3 +648,226 @@ consequences.
 - [`trailing-hosts-terminal-split-breaks-grid-and-agent-kind-routing.md`](trailing-hosts-terminal-split-breaks-grid-and-agent-kind-routing.md)
   — Spec manifests: `#5461` omitted `hosts/terminal` from `depends` in `grid/CONTRACT.md` (`grid_stream.rs`) and
   `agent_kind/CONTRACT.md` (`agent_screen.rs`), breaking terminal-runtime contract routing.
+
+- [`trailing-acp-meta-unbounded-checkpoint-budget.md`](trailing-acp-meta-unbounded-checkpoint-budget.md) —
+  AcpState::meta (and restored plan) has no byte budget live or on restore, letting large advertised settings push
+  checkpoints past CHECKPOINT_BUDGET (wiping transcript) or MAX_CHECKPOINT (bricking the runtime).
+
+- [`trailing-boat-tests-renew-toctou-usable-members.md`](trailing-boat-tests-renew-toctou-usable-members.md) —
+  boat-tests.ts runRenew does not re-check usable members under the second pool lock.
+
+- [`trailing-bounded-cmd-ended-skips-kill-group.md`](trailing-bounded-cmd-ended-skips-kill-group.md) —
+  run_until_answered leaves same-group descendants running when the probe exits without answering.
+
+- [`trailing-carried-run-link-gone-window.md`](trailing-carried-run-link-gone-window.md) —
+  DirectAgentHandle::carried_run() can still return a gone host's transcript and conversation in the window between
+  set_link(Link::Gone) and drop_core_and_viewers().
+
+- [`trailing-checkout-bytes-lower-bound-single-title.md`](trailing-checkout-bytes-lower-bound-single-title.md) —
+  checkout_bytes_lower_bound omits mirroring single-sided title/github_checkout.title that create_in_session_sandbox
+  copies before computing client_identity.
+
+- [`trailing-checkpoint-launch-plan-unbounded.md`](trailing-checkpoint-launch-plan-unbounded.md) — Checkpoint restore
+  bounds StartupStep::Prompt to 64 KiB but leaves LaunchPlan fields (initial_prompt, cwd, system_prompt_append)
+  completely unbounded.
+
+- [`trailing-codex-custom-bare-ddash-swallows-args.md`](trailing-codex-custom-bare-ddash-swallows-args.md) — Codex
+  Custom flags with a bare -- swallow {farhelm_args} (profile, effort, trust, hooks, endpoint, --no-daemon) and resume.
+
+- [`trailing-codex-home-probe-hangs-on-error.md`](trailing-codex-home-probe-hangs-on-error.md) — Home probe hangs for
+  full 30s timeout and misreports TimedOut when app-server answers id 0 without a usable codexHome.
+
+- [`trailing-codex-row-gone-cleanup-strands-profile-record.md`](trailing-codex-row-gone-cleanup-strands-profile-record.md)
+  — Row-gone cleanup paths call remove_profile_best_effort, permanently stranding .codex-profile records in
+  state_dir/launch on transient unlink errors.
+
+- [`trailing-config-bundle-nonpositive-host-id.md`](trailing-config-bundle-nonpositive-host-id.md) — decode_hosts()
+  accepts non-positive hosts.id (including 0), colliding with Place::remap_host_id's unmapped sentinel 0.
+
+- [`trailing-config-bundle-quick-check-skips-unique.md`](trailing-config-bundle-quick-check-skips-unique.md) —
+  open_untrusted() uses PRAGMA quick_check, allowing corrupted UNIQUE indexes to pass inspect and fail apply as HTTP 500
+  Storage.
+
+- [`trailing-config-bundle-repo-case-normalization.md`](trailing-config-bundle-repo-case-normalization.md) —
+  decode_repositories() validates via parse_github_repo() without canonicalizing to lowercase, allowing duplicate
+  case-variant repository history rows.
+
+- [`trailing-config-export-wrong-read-error-msg.md`](trailing-config-export-wrong-read-error-msg.md) — Export write
+  failures and non-UTF-8 destination refusals report 'the file could not be read'.
+
+- [`trailing-config-import-blocker-dup-id.md`](trailing-config-import-blocker-dup-id.md) — Duplicate ElementId in import
+  blocker list panics debug builds and drops a11y nodes in release builds.
+
+- [`trailing-config-replaced-stale-refusals.md`](trailing-config-replaced-stale-refusals.md) —
+  SettingsDialog::configuration_replaced leaves stale switch/radio refusals and lacks a generation guard for in-flight
+  spare/trust/hook reads.
+
+- [`trailing-config-update-clears-deferred-effort-unknown.md`](trailing-config-update-clears-deferred-effort-unknown.md)
+  — config_option_update during startup clears unknown on deferred launch effort before the model change answers,
+  letting effort be skipped.
+
+- [`trailing-conversation-fits-allows-none-ready.md`](trailing-conversation-fits-allows-none-ready.md) —
+  conversation_fits() returns true for session_id == None in Ready/Configuring, so a restored pre-#5556 session opened
+  without a sessionId still sends null.
+
+- [`trailing-custom-agent-discard-while-busy.md`](trailing-custom-agent-discard-while-busy.md) — Custom agent footer
+  Discard runs restore() while a save or delete is in flight.
+
+- [`trailing-delete-skips-live-direct-host-without-record.md`](trailing-delete-skips-live-direct-host-without-record.md)
+  — Delete skips ending entry.direct's live agent host when no .host launch record matches its socket.
+
+- [`trailing-direct-agent-keep-place-assumes-prefix-trim.md`](trailing-direct-agent-keep-place-assumes-prefix-trim.md) —
+  DirectAgentView::keep_place assumes prefix-only trims after trims began keeping startup notices at the top.
+
+- [`trailing-direct-agent-second-click-refused-file-silent.md`](trailing-direct-agent-second-click-refused-file-silent.md)
+  — A second stationary click on a covered or clipped file link in a direct-agent transcript clears the refusal and
+  stays silent instead of refusing again.
+
+- [`trailing-direct-close-if-drops-retained-core-status.md`](trailing-direct-close-if-drops-retained-core-status.md) —
+  close_if() builds ClosingReading without the retained published CoreStatus after drop_core_and_viewers(), bypassing
+  run_id agreement in stopped_direct_refusal().
+
+- [`trailing-direct-lines-feed-overlong-whole-json.md`](trailing-direct-lines-feed-overlong-whole-json.md) — Lines::feed
+  re-buffers and can accept trailing JSON objects from discarded overlong stdout lines.
+
+- [`trailing-direct-restore-overwrites-history-browse-draft.md`](trailing-direct-restore-overwrites-history-browse-draft.md)
+  — Reattach settling self.restore while mid-history-walk on an empty attachment-only prompt overwrites the kept draft
+  and leaves self.history active.
+
+- [`trailing-drift-codex-home-login-shell-escape.md`](trailing-drift-codex-home-login-shell-escape.md) — Private-home
+  Codex drift cases regress CODEX_HOME isolation when login-shell startup files export CODEX_HOME.
+
+- [`trailing-drop-core-discards-stderr-tail.md`](trailing-drop-core-discards-stderr-tail.md) — drop_core_and_viewers()
+  discards stderr_tail so never-started launch errors lose their stderr excerpt if the host goes away or becomes
+  unusable before classification.
+
+- [`trailing-e2e-codex-tests-leak-real-codex-home.md`](trailing-e2e-codex-tests-leak-real-codex-home.md) — Ordinary E2E
+  Codex tests using harness() leak orphaned profile files into real CODEX_HOME when login-shell startup files export
+  CODEX_HOME.
+
+- [`trailing-host-creds-done-stale-reload.md`](trailing-host-creds-done-stale-reload.md) — Host credentials
+  Outcome::Done reloads from the reply body without catching up to a newer store push.
+
+- [`trailing-host-creds-error-resurrects.md`](trailing-host-creds-error-resurrects.md) — Host credentials refusal error
+  is only hidden by filter and resurrects on edit-back or later store push.
+
+- [`trailing-host-process-test-pre-exec-alloc.md`](trailing-host-process-test-pre-exec-alloc.md) — pre_exec closure in
+  host_process test allocates via io::Error::other, violating async-signal-safety.
+
+- [`trailing-initial-tab-attach-ignores-fault.md`](trailing-initial-tab-attach-ignores-fault.md) — Restoring a shell tab
+  whose first messages keep failing to decode never settles restoration because initial_tab_attach ignores self.fault.
+
+- [`trailing-launcher-recent-footer-missing-live-value.md`](trailing-launcher-recent-footer-missing-live-value.md) —
+  Recent setup footer labels for Custom approval flags and wrapper prefix omit with_live_value(), leaving Role::Label
+  silent in AccessKit on macOS and Linux.
+
+- [`trailing-launcher-reset-choices-missing-busy-guard.md`](trailing-launcher-reset-choices-missing-busy-guard.md) —
+  Launcher::reset_choices lacks the busy guard for in-flight YOLO/hook writes on pre-redraw clicks.
+
+- [`trailing-launcher-template-heading-id-collision.md`](trailing-launcher-template-heading-id-collision.md) —
+  Empty-field template rows (`launcher-template-{name}`) can collide with sibling `launcher-template-heading` element
+  ID.
+
+- [`trailing-load-resume-skip-session-result.md`](trailing-load-resume-skip-session-result.md) — session/resume and
+  session/load still use parse() instead of session_result(), bypassing opening sessionId validation when another field
+  is malformed.
+
+- [`trailing-model-enter-empty-leaves-stale-row-error.md`](trailing-model-enter-empty-leaves-stale-row-error.md) —
+  Pressing Enter on an empty model field after #5504's stale-row refusal closes the list while leaving STALE_ROW stuck
+  under the field.
+
+- [`trailing-open-tab-refuses-connecting-after-claim.md`](trailing-open-tab-refuses-connecting-after-claim.md) —
+  open_tab can immediately refuse a connecting direct-agent runtime without waiting when a Restart or reconnect switches
+  the runtime after the pre-claim wait.
+
+- [`trailing-prompt-contract-manifest-overdeclare.md`](trailing-prompt-contract-manifest-overdeclare.md) — Manifest
+  over-declaration: prompt/CONTRACT.md adds whole-part `terminal-tabs` to `implements` instead of
+  `implements_rules = ["R-M0DN7"]`.
+
+- [`trailing-quick-switcher-hints-missing-aria-value.md`](trailing-quick-switcher-hints-missing-aria-value.md) — Quick
+  switcher header (and footer) hint labels omit aria_value, leaving Role::Label silent in AccessKit on Linux and macOS.
+
+- [`trailing-r-5pk8w-still-promises-probe-isolation.md`](trailing-r-5pk8w-still-promises-probe-isolation.md) — R-5PK8W
+  summary still promises automatic updates cannot starve probes after #5512 narrowed R-WWEPC.
+
+- [`trailing-r-c6p0z-still-scopes-non-restartable.md`](trailing-r-c6p0z-still-scopes-non-restartable.md) — R-C6P0Z in
+  CONTRACT/durability-and-upgrades.md still scopes interrupted-card Replace with to non-restartable legacy sessions.
+
+- [`trailing-r-dk175-omits-r-jv4t2-exception.md`](trailing-r-dk175-omits-r-jv4t2-exception.md) —
+  CONTRACT/keyboard-focus.md R-DK175 enumerates its exceptions (R-M8STH, R-W310D) while omitting R-JV4T2
+  (shortcut-opened Rename returns to terminal via ReturnTo::Home).
+
+- [`trailing-r-ey4z6-stale-agent-clone-remedy.md`](trailing-r-ey4z6-stale-agent-clone-remedy.md) — R-EY4Z6 in
+  CONTRACT/durability-and-upgrades.md was made stale by changing agent clone's legacy-session remedy to name Clone only.
+
+- [`trailing-r-w310d-lists-duplicate-outside-editor.md`](trailing-r-w310d-lists-duplicate-outside-editor.md) —
+  CONTRACT/templates.md R-W310D lists Duplicate as an example of a control outside the editor, contradicting code,
+  R-1AB5B, and leave_tests.rs.
+
+- [`trailing-rename-body-no-scroll-stop.md`](trailing-rename-body-no-scroll-stop.md) — Rename dialog's scrollable body
+  (escaped current title / unavailability / refusal) has no keyboard scroll stop.
+
+- [`trailing-rename-host-sentence-missing-live-value.md`](trailing-rename-host-sentence-missing-live-value.md) —
+  Rename's escaped current-title label omits with_live_value(), leaving Role::Label value empty in AccessKit on Linux
+  and macOS.
+
+- [`trailing-reopened-direct-runtime-drops-adopted-process.md`](trailing-reopened-direct-runtime-drops-adopted-process.md)
+  — Reopening a direct-agent runtime after a failed Delete or Restart drops adopted_process, disabling signal fallback
+  on retries.
+
+- [`trailing-restore-modes-quadratic-before-validate.md`](trailing-restore-modes-quadratic-before-validate.md) —
+  AcpDriver::restore deduplicates state.meta.modes with O(N^2) Vec::contains before SessionMeta::validate() bounds the
+  list length.
+
+- [`trailing-settings-secret-error-resurrection.md`](trailing-settings-secret-error-resurrection.md) — Credential editor
+  (and sibling TensorlakeKey) filter refusal errors at render time by secret string equality instead of edit revision,
+  resurrecting dismissed errors and retaining an extra copy of the secret.
+
+- [`trailing-spec-for-check16-bare-basename-false-positive.md`](trailing-spec-for-check16-bare-basename-false-positive.md)
+  — spec-for Check 16 bare-basename fallback misattributes runtime/external filenames to unrelated repo files.
+
+- [`trailing-spec-for-strip-cfg-test-parsing.md`](trailing-spec-for-strip-cfg-test-parsing.md) — spec-for Check 17
+  strip_cfg_test mishandles struct-pattern match arms, `<` operators, and nested `#![cfg(test)]`.
+
+- [`trailing-stopped-host-auto-start-after-release-await.md`](trailing-stopped-host-auto-start-after-release-await.md) —
+  `AttemptOutcome::Stopped` (`manager.rs:5072-5104`) spawns automatic `change_with_manager(..., true)` after
+  `release_shared_connections(&row).await` without checking `taken_nudge` or `incarnation` (`likely`, side lead from
+  `DR6`).
+
+- [`trailing-supervisor-transcript-push-pins-past-overbudget.md`](trailing-supervisor-transcript-push-pins-past-overbudget.md)
+  — Transcript::push pins later small startup notices past an over-budget notice, punching a hole during trim.
+
+- [`trailing-tab-spaced-choice-command-menu-and-draft.md`](trailing-tab-spaced-choice-command-menu-and-draft.md) —
+  Tab-completing or editing a spaced /model or /effort agent command leaves Farhelm's choice menu open unhighlighted and
+  saves a stale lost pick (uncovered remainder beyond `trailing-slash-tab-setting.md` /
+  `direct-agent-slash-menu-origin.md` PR 16).
+
+- [`trailing-templates-close-macos-add-menu-focus.md`](trailing-templates-close-macos-add-menu-focus.md) — Clicking
+  Templates Close on macOS while focus is in the inline "+ Add field" menu returns focus to the dialog container on Keep
+  editing/Escape.
+
+- [`trailing-transcript-links-left-stale-dismissed-bounds.md`](trailing-transcript-links-left-stale-dismissed-bounds.md)
+  — TranscriptLinks::left checks stale drawn bounds of a dismissed disclosure without checking whether its layer is
+  open, mistaking another overlay for a self-covering display.
+
+- [`trailing-tunnel-close-failure-blank-host.md`](trailing-tunnel-close-failure-blank-host.md) — Persisted tunnel close
+  failure renders a blank host name when returning without HostView and before snapshot loads.
+
+- [`trailing-tunnel-consent-refusal-leaks-to-templates.md`](trailing-tunnel-consent-refusal-leaks-to-templates.md) —
+  Refused tunnel consent save is never forgotten from OpKey::preferences(), leaking into an open Templates dialog.
+
+- [`trailing-tunnel-consent-refusal-missing-aria-value.md`](trailing-tunnel-consent-refusal-missing-aria-value.md) —
+  Tunnel consent refusal inside warning omits aria_value needed by macOS assistive technology (R-R6TZG).
+
+- [`trailing-tunnel-open-clears-failures-before-consent.md`](trailing-tunnel-open-clears-failures-before-consent.md) —
+  Declining the tunnel consent warning clears an earlier undismissed tunnel failure notice.
+
+- [`trailing-tunnel-open-refusal-overwrites-busy.md`](trailing-tunnel-open-refusal-overwrites-busy.md) — Refused tunnel
+  open overwrites a busy refusal from a concurrent close or Cmd-click.
+
+- [`trailing-v3-golden-checkpoints-not-adopted.md`](trailing-v3-golden-checkpoints-not-adopted.md) — Format 3 golden
+  blobs for /clear and Restart are never adopted by a runtime, leaving R-AE47K unsatisfied for the current format.
+
+- [`trailing-wayland-multicursor-paste-escaped-command.md`](trailing-wayland-multicursor-paste-escaped-command.md) —
+  Wayland multi-cursor paste from another app over an escaped command name at a non-active cursor keeps Completed intact
+  (retained after `DR3` `DISAGREE`).

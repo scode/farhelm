@@ -1,6 +1,6 @@
 # Trailing code review checkpoint
 
-Last reviewed commit: `ed4d8a9e425a8ac22f1a643d9286606d8dddab8b`
+Last reviewed commit: `eb65f30ac97ace103892d916d4adaabb1ef9858b`
 
 This is the exclusive starting point for the next trailing code review of `main`. Advance it only after completing the
 procedure in `review_feedback_queue/.agents/trailing-review.md`, together with any resulting queue updates. A proposed
@@ -9,89 +9,92 @@ checkpoint reaches `main` only when its review-result PR is merged.
 This file holds only the checkpoint and the latest run's completion record. Earlier runs' records are in
 `review_feedback_queue/TRAILING_REVIEW_HISTORY.md`.
 
-## Review through ed4d8a9e
+## Review through eb65f30a
 
-The review covers `fca597bcf592c2bdb32b49cc7ac4c7c090312381..ed4d8a9e425a8ac22f1a643d9286606d8dddab8b`. Of 212 commits,
-84 touched product code, tests, executable tooling or the spec tree. The other 128 touched only excluded material. The
-inventory classifies all 1,505 per-commit paths. The 724 in scope (360 product code and tests, 329 spec tree, 35
-maintainer tooling) are preserved as per-commit patches (63,749 raw patch lines; 65,442 lines / 3,715,001 bytes with
-commit headers; 7 binary `.blob` direct-agent checkpoint v3 fixture patches paired with UTF-8 `.view.json` projections).
-The 781 excluded paths are review bookkeeping (353), plans and reports (240), history (78), release prose (44), ordinary
-documentation (31), workflow instructions (18) and TODO and flake records (17).
+The review covers `ed4d8a9e425a8ac22f1a643d9286606d8dddab8b..eb65f30ac97ace103892d916d4adaabb1ef9858b`. Of 235 commits
+(0 merge commits), 141 touched product code, tests, executable tooling or the spec tree. The other 94 touched only
+excluded material. The inventory classifies all 1,757 per-commit paths. The 813 in scope (529 product code and tests,
+257 spec tree, 27 maintainer tooling) are preserved as per-commit patches (82,682 lines / 4,485,705 bytes with commit
+headers; 0 binary patches). The 944 excluded paths are review bookkeeping (582), plans and reports (161), release prose
+(89), history (71), ordinary documentation (23), workflow instructions (10) and TODO and flake records (8).
 
-All 65,442 mandatory patch lines (3,715,001 bytes) matched the delivery audits with zero missing ranges, zero rejected
-packets and zero unfinished calls. Each Antigravity CLI (`agy -p`) session used `gemini-4-neon` at high effort. All 68
-turns completed across 20 functional groups. Every group synthesized on turn 2, then ran discovery passes until an
-explicit empty pass after its last cross-group input (reopened `acp-failed-and-flags` ran a second discovery cycle after
-`agent-run-adopt/f4` and `agent-run-delete` Turn 3 inputs). The search counts list newly verified findings per discovery
-pass. No open leads, unread ranges or pending cross-group inputs remained, and the run ended quiescent. These are source
-and contract checks only.
+All 82,682 mandatory patch lines (4,485,705 bytes) matched the delivery audits with zero missing ranges, zero rejected
+packets and zero unfinished calls. Four groups reported minor harmless `unrecognized` audit records that were inspected
+and carried no missed reads (`step_update:checkpoint` on `launcher-and-templates`, `codex-profile-service-and-cutover`
+and `tunnels-notices-and-consent`; one non-evidence `agy_envelope:run_command` on `maintainer-tooling-and-spec-for`).
+Each Antigravity CLI (`agy -p`) session used `gemini-4-neon` at high effort. All 80 turns completed across 25 functional
+groups. Every group synthesized on turn 2, then ran discovery passes until an explicit empty pass after its last
+cross-group input. The search counts list newly verified findings per discovery pass. No open leads, unread ranges or
+pending cross-group inputs remained, and the run ended quiescent. These are source and contract checks only.
 
-| Group                                                                                                                                         | Patch lines | `agy` session                        | Turns | New per search |
-| --------------------------------------------------------------------------------------------------------------------------------------------- | ----------: | ------------------------------------ | ----: | -------------- |
-| acp-approvals-mode — ACP launch/restart conversation & command approvals and Guarded-mode enforcement                                         |        3053 | ea0ebf90-6e77-4316-b2d1-fd7fe0dfe6ac |     3 | 0              |
-| acp-busy-order — Busy ACP session recoverability and viewer prompt/turn-start ordering                                                        |        3009 | f879843d-f961-472a-a245-46aa2435d084 |     3 | 0              |
-| queued-prompts — Queued prompt delivery: stale Escape/Ctrl+C, replacement-run isolation, session switch retention, unsent notes               |        3916 | 2e68a911-fda0-4193-9500-c04d59437cd2 |     4 | 2, 0           |
-| acp-clear-restart — ACP clear-and-restart recovery: reconnect persistence, clear/restart races, held prompts, replayed warnings               |        2503 | 0806fbf4-57cc-4c92-977b-e8fbac8999f9 |     3 | 0              |
-| agent-run-adopt — Direct-agent socket-folder validation and unconfirmed launch adoption                                                       |        4107 | b37fe254-e616-40a2-a7d8-22db416af02c |     4 | 1, 0           |
-| agent-run-delete — Direct-agent recorded-run checks before delete, unheld launch settle before restart, and restart reply summary             |        3569 | c2057a05-26e2-45f3-84f6-8d520e80edbb |     3 | 0              |
-| agent-run-reap — Direct-agent pinned-child process-tree reaping and restart consent recheck while stopping input                              |        4290 | 69adbf74-8acb-49ed-b8e7-e2921b4f8994 |     3 | 0              |
-| perm-stream-id — Direct-agent per-tool stream IDs and checkpoint v3 fixture/transcript migration                                              |        3676 | 1e035405-a523-4053-8036-4f11e248c647 |     3 | 0              |
-| perm-whole-action — Direct-agent permission request whole-action display before allow                                                         |        3467 | af71eeb8-4b13-4603-845c-df8abf9f7a00 |     3 | 0              |
-| perm-ui-input — Direct-agent permission UI consent: attachment-only send, fresh keypress, visible ask binding, multi-line drawer              |        3509 | 51a9e0a6-3a66-41a8-afb1-012e7e255a65 |     4 | 1, 0           |
-| perm-replay-restart — Direct-agent permission request trim survival, large tool/ask persistence across restarts, and replay command isolation |        2903 | c845f7fd-c23f-4763-b8bf-367477446a6e |     3 | 0              |
-| acp-failed-and-flags — Stopped failed Antigravity ACP sessions counting as ended, and hidden-character escaping in template custom flags      |        3572 | f56210c9-d01e-4b6c-8687-2e24075b17d3 |     5 | 0, 1, 0        |
-| notify-activity — Held-activity unread suppression, notify refusals and disconnect completion, blocked-mark and alert attention rules         |        2882 | 54a7642c-f6b5-4942-ab09-d665bdc7d16f |     3 | 0              |
-| reply-files-and-records — Reply file-path linking & oversize-file cards, xtask records tool hardening, and small CLI/installer/GUI copy fixes |        3673 | a0e462b4-cecd-4de0-8a5c-46f98d4c0836 |     3 | 0              |
-| spec-for-routing — spec-for routing & self-test gaps, shard target, check performance optimization, and --since delta routing                 |        2081 | b0ee9677-5f49-440b-91de-35c225826462 |     3 | 0              |
-| spec-for-disclosure — spec-for progressive disclosure (root summaries, rule index, expand), implements_rules blast radius, and --summaries    |        2865 | 1b53bfb7-4f23-4ac9-8b1e-279bb928d385 |     4 | 1, 0           |
-| spec-accuracy — Product and module spec accuracy corrections and summary obligations                                                          |        2889 | 11d21a77-1489-4e2a-945c-cf70aa864666 |     3 | 0              |
-| spec-citations — Module manifest additions (#5366), rule-ID citation alignment (#5397), and code-comment accuracy fixes                       |        2829 | 69363a86-f552-4d13-8859-07ca6eaa55c9 |     3 | 0              |
-| spec-mod-gui — Splitting GUI mega-hub spec modules (settings, launcher) and tightening GUI/desktop/root product spec summaries                |        3401 | af142384-829a-4228-9d06-8674ec338a85 |     4 | 1, 0           |
-| spec-mod-core — Splitting supervisor/core mega-hub spec modules (hosts, service/core) and tightening supervisor/helm/proto spec summaries     |        3248 | ae53f8c7-dac0-47ea-a146-c84e9f2db5c9 |     4 | 3, 0           |
+| Group                                                                                                                       | Patch lines | `agy` session                        | Turns | New per search |
+| --------------------------------------------------------------------------------------------------------------------------- | ----------: | ------------------------------------ | ----: | -------------- |
+| host-provisioning-core — Host provisioning run slots, combined environment launch budget, retargeted refusals, held sign-in |        3397 | 5c1eaf03-e9c1-4cde-a115-f330e09acb2c |     3 | 0              |
+| host-creds-and-regression-tests — SSH host credentials UI fixes and core regression tests                                   |        2920 | fe15bf26-d2d6-4469-8d2a-3b5f98e0d98d |     3 | 0              |
+| retired-cursor-and-experimental-labels — Retired Cursor polish and experimental agent labels / launcher choice stability    |        3820 | 51da3a5b-36b7-4d20-a3d4-60403436879d |     4 | 1, 0           |
+| launcher-and-templates — Launcher recent setups, YOLO consent saves/wake, and template editor binding                       |        3056 | a4752628-1990-42b3-ab60-178884a86531 |     4 | 1, 0           |
+| terminal-tabs-menus-streams — Terminal tabs, row/marked menus, file copy status, and undecodable stream stops               |        3661 | 48e13cc8-0192-4bbe-b89e-38bdd39e54e0 |     3 | 0              |
+| direct-agent-startup-replay — Direct-agent startup, replay notices, capped output, and cross-run isolation                  |        2698 | 5583cd3e-d793-4f47-bfa1-97c4a1ac104b |     4 | 2, 0           |
+| settings-close-and-search — Settings dialog close/discard/delete guards, custom-agent footer press, and search              |        3632 | a23ea259-fb0b-4cf1-9da3-13ef2f8d7a8d |     3 | 0              |
+| dialogs-focus-and-rename — Focus return from bulk/Templates questions, Rename escaping, Quick switcher, and Welcome         |        2012 | bf50134b-61c2-4cf8-966a-30f3423cde39 |     3 | 0              |
+| direct-agent-runtime-sync — Direct-agent runtime catch-up, leftover asks, pre-handshake gap, and host reachability          |        2871 | da44d9d3-dbfd-4696-984c-efd1e6ba786b |     3 | 0              |
+| direct-agent-runtime-hardening — Direct-agent huge settings cutover, broken input fail-fast, launch settings & ended state  |        3658 | 1f377199-6e94-400b-97ca-07cc4b5c60ff |     3 | 0              |
+| transcript-links-and-overlays — Direct-agent transcript link parity, overlay click refusal, and per-copy hover display      |        3972 | 364417a9-6607-412f-9f9f-5385e70e2310 |     4 | 1, 0           |
+| tunnels-notices-and-consent — Tunnel failure persistence, busy refusal on close, renamed host aliases, and consent wait     |        3554 | 7805667a-44d5-40dd-9595-54601e478b33 |     3 | 0              |
+| slash-command-submission — Slash command submission: tab-completed Enter, literal typed/pasted, and recalled prompts        |        3416 | 80b9ca20-c9cc-4b07-82de-0a1bc098eaf2 |     3 | 0              |
+| slash-menu-navigation-and-picks — Slash menu navigation, lost pick recovery, scrolled default, and click cancellation       |        4275 | fadafa50-b7a1-45f0-b144-917fef4d3aea |     3 | 0              |
+| direct-agent-delete-and-reclaim — Direct-agent delete of stopped hosts, startup reclaim, and leftover earlier runs          |        3760 | 36ea4f5c-3af4-4dbe-8e23-acd9c123deef |     3 | 0              |
+| direct-agent-stop-and-restart — Direct-agent stop exit codes, restart confirm/unwind, keeper pipes, activity & tab guards   |        3199 | 2520e47b-8783-49cd-9627-e366cb17ec5c |     3 | 0              |
+| config-bundle-store-export-load — Configuration bundle store: layout, proto, specs, export/scrub, untrusted SQLite load     |        3292 | 0cc3a781-8a59-459f-bd26-496ac76b43ab |     3 | 0              |
+| config-bundle-store-apply-tests — Configuration bundle store: destination blockers, apply/replace, and store unit tests     |        2511 | 4285ae38-b4ef-4611-93f8-a0aad58ea896 |     3 | 0              |
+| config-bundle-http — Configuration export/import HTTP endpoints, client transfers, and helm subsystem hooks                 |        3744 | a6d546ba-b466-443b-8cba-78150b86ddae |     3 | 0              |
+| config-bundle-gui — Settings configuration export and import UI                                                             |        3862 | 9ec4249d-8c6c-4388-93c1-ba2025b4ac0b |     4 | 1, 0           |
+| codex-profile-launch-compile — Codex per-session profile compilation: agent_kind, bounded_command, launch, and specs        |        3935 | 67fac591-f8b6-43d6-90bb-3f04f1eb8d1e |     3 | 0              |
+| codex-profile-service-and-cutover — Codex profile supervisor service integration and helm/GUI cutover off -c                |        3436 | f7fc82f4-8447-4edc-9298-db8594c68648 |     3 | 0              |
+| codex-profile-e2e-and-drift — Codex profile E2E tests, drift harness updates, and profile spec updates                      |        2584 | 6a19d1b0-6c92-4e97-b77c-824d2c32dc52 |     3 | 0              |
+| direct-agent-test-gaps — Direct-agent, agent-host, /clear checkpoint, and fake-ACP test gaps                                |        2384 | 23834089-27b0-4789-af22-237fcc13fb24 |     3 | 0              |
+| maintainer-tooling-and-spec-for — spec-for routing warnings & exemption, and maintainer harness tooling fixes               |        3033 | 869b104f-9c59-4908-9368-a40c13c280bf |     3 | 0              |
 
-Reviewers logged 74 active findings and 119 set-aside candidates (zero withdrawn, zero open leads). Consolidation
-yielded 68 deduplicated verified finding groups (merging `perm-whole-action/f2` into `perm-stream-id/f1`,
-`perm-whole-action/f8` into `perm-stream-id/f2`, `perm-ui-input/f2` into `perm-whole-action/l1`,
-`perm-replay-restart/f2` into `perm-ui-input/l1`, `perm-ui-input/f3` into `perm-replay-restart/l1`, and
-`agent-run-adopt/f4` into `acp-failed-and-flags/f3`, plus corroborating candidates `agent-run-reap/c5` into
-`acp-failed-and-flags/f2` and `agent-run-reap/c7` into `agent-run-delete/f3`), zero unverified-after-investigation
-groups and 117 excluded candidate groups, with zero undispositioned, stale or conflicting records.
+Reviewers logged 82 active findings and 170 set-aside candidates (zero withdrawn, zero open leads). Consolidation
+yielded 82 deduplicated verified finding groups, zero unverified-after-investigation groups and 170 excluded candidate
+groups, with zero undispositioned, stale or conflicting records.
 
-Two fresh-context independent drop-check consultations (outside `persistent-review`, using `gemini-4-neon` at high
-effort) judged all 7 entries in `register.json` (`DR1`–`DR7`):
+Three fresh-context independent drop-check consultations (outside `persistent-review`, using native `research` subagents
+inheriting `gemini-4-neon` at high effort) judged all 6 entries in `register.json` (`DR1`–`DR6`):
 
-- `AGREE` (dropped / kept excluded): `DR1` (`acp-clear-restart/l1`, spec-accepted by `R-BPTZ2`/`R-BWGME`/`R-BQ832`),
-  `DR2` (`agent-run-adopt/f3`, spec-accepted by `R-4RH4T`), `DR4` (`perm-whole-action/f7`, fully covered by
-  `trailing-direct-agent-transcript-memory-and-drawer-bugs.md` `g21/f3` and unlanded
-  `plans/queue/direct-agent-surface-and-composer.md` PR 06/07), and `DR7` (`agent-run-delete/c3`, spec-accepted
-  candidate under `R-ZHVGQ`/`R-CYAAA`/`R-BQ832`).
-- `DISAGREE` (retained and recorded in `highest`): `DR3` (`perm-whole-action/f6`, `R-2G0T3` states what is ignored
-  without stating why), `DR5` (`perm-whole-action/f3`, >4 MiB `tool_call`/`tool_call_update` permission route is
-  uncovered by `plans/queue/direct-agent-clear-recovery.md` PR 02; only the `session/load` sub-part is covered), and
-  `DR6` (`acp-failed-and-flags/f2`, `plans/queue/direct-agent-runtime-stability.md` PR 05 does not cover
-  `DirectStatus::agent_running()` arm order or `Link::Closed`/`close_if`).
+- `AGREE` (dropped / kept excluded): `DR1` (`codex-profile-service-and-cutover/f2`, both container/sandbox wrapper home
+  and trusted-project `<project>/.codex/config.toml` precedence spec-accepted under `R-ANTM3`/`R-T7RS3`/`R-V0VJX` and
+  `spec-lore/HISTORY.md`), `DR2` (`codex-profile-service-and-cutover/f3`, pre-0.47.0-rc.6 saved Guarded Codex sessions
+  gaining `approvals_reviewer = "auto_review"` spec-accepted under `R-ANTM3`/`R-T7RS3`/`R-46AQ9` and
+  `spec-lore/HISTORY.md`), `DR4` (`direct-agent-startup-replay/f5`, retracted `high` finding revised to refuted
+  candidate at L13 confirmed across all `self.slash.lost` consumers), `DR5` (`direct-agent-stop-and-restart/f2`, exact
+  duplicate of existing `trailing-failed-direct-restart-drops-pinned-child.md`), and `DR6` (`host-provisioning-core/f2`,
+  filtered under `FILTER.md`, "Rare, self-correcting glitches and imprecise diagnostics").
+- `DISAGREE` (retained and recorded in `other`): `DR3` (`slash-command-submission/f3`, `R-51AQN` describes the
+  implemented predicate without stating the Wayland cross-application multi-cursor gap as accepted; `slash.rs:720-722`
+  is a code comment, not spec acceptance).
+- Side lead from `DR6` consultation: while verifying `AttemptOutcome::Stopped`, the consultant noticed that
+  `crates/farhelm-helm/src/manager.rs:5072-5104` spawns automatic `change_with_manager(..., true)` after
+  `release_shared_connections(&row).await` without re-checking `taken_nudge` or `incarnation`. Because the owning
+  primary group (`host-provisioning-core`) was already closed, this lead was recorded as a `likely` `other` finding
+  (`trailing-stopped-host-auto-start-after-release-await.md`) per `review_feedback_queue/.agents/recording.md`.
 
-Three non-`highest` findings were dropped without requiring the `highest` drop check: `agent-run-delete/f1` (`other`,
-covered by `trailing-direct-agent-startup-reclaim-and-record-handling.md` `g16/f11` and unlanded
-`plans/queue/direct-agent-supervisor-lifecycle.md`), `perm-ui-input/f1` (`other`, covered by
-`trailing-direct-agent-composer-attachments-and-refusals.md` `g20/l3`, `trailing-blank-send-notes.md`, and unlanded
-`plans/queue/direct-agent-surface-and-composer.md` PR 06/08), and `agent-run-adopt/f2` (`other`, filtered under
-`FILTER.md`, "Rare, self-correcting glitches and imprecise diagnostics": suppressed duplicate warning log line only).
+The queue extends 0 existing items and adds 79 new items (9 `highest`, 7 `high`, 63 `other` — 78 from the primary review
+plus 1 `likely` side lead from `DR6`). Per the unattended bucketing rule, uncertain buckets were placed in the higher
+bucket with the uncertainty recorded in each feedback file: `highest`/`high` for `config-bundle-store-export-load/l1`,
+`config-bundle-store-export-load/l4`, and `slash-command-submission/l1`; `highest`/`high`/`other` for
+`config-bundle-http/f2`; and `high`/`other` for `launcher-and-templates/f1` (elevated from reviewer's
+`other (could be high ...)`), `retired-cursor-and-experimental-labels/l7`, and `terminal-tabs-menus-streams/f1`.
+Partially overlapping findings whose existing queue items are already planned were recorded separately with their
+overlap noted rather than mutating already-planned items (`slash-command-submission/l1` vs
+`trailing-slash-hidden-recall.md` / `plans/queue/prompt-history-drafts.md` PR 01; `slash-command-submission/f2` vs
+`trailing-slash-tab-setting.md` / `plans/queue/direct-agent-slash-menu-origin.md` PR 16).
 
-The queue extends 1 existing item (`trailing-sentinel-error-misclassifies-retained-failure.md`, `highest`, with
-`acp-failed-and-flags/f3` and `agent-run-adopt/f4`) and adds 61 new items (14 `highest`, 4 `high`, 43 `other`). Per the
-unattended bucketing rule, uncertain buckets were placed in the higher bucket with the uncertainty recorded in each
-feedback file: `highest`/`high` for `acp-approvals-mode/l1`, `queued-prompts/f3`, `acp-failed-and-flags/f2`
-(`highest`/`high`/`other`), and `acp-failed-and-flags/f5`; `highest`/`other` for `perm-stream-id/f2` +
-`perm-whole-action/f8`, `perm-whole-action/l1` + `perm-ui-input/f2`, and `spec-mod-gui/f1`; and `high`/`other` for
-`queued-prompts/f1`, `queued-prompts/f4`, and `agent-run-delete/f3`.
-
-Private run `201be36a-7d6a-4d2b-a40b-2796a9d28d62` holds `inventory.tsv`, `in-scope-commits.json`, `commits-all.txt`,
-`current.json`, `dispositions.jsonl`, `consolidated.json`, `register.json` (7 entries),
-`check-1-supervisor-lifecycle.md` (session `967903b0-f2ac-48ef-9835-2c68764a90ad`), and `check-2-perm-whole-action.md`
-(session `01b29a92-251d-47bb-bd34-5e47164dad21`). Each group directory holds `source.patch`, `manifest.json`,
-`brief.md`, `findings.jsonl`, `record.json`, `progress.md`, `conversation_id` and the turn prompts, streams, replies and
-`turnN.audit.json` reports (the highest turn is the final audit and empty discovery pass). Cumulative primary reviewer
-usage across the 20 sessions (latest `result.usage` per session) was 14,222,135 uncached input tokens, 503,999,834
-cache-read tokens and 2,290,944 output tokens (1,409,938 thinking).
+Private run `16ae1f02-0598-42d8-b35f-9d7d4037c8cf` holds `inventory.tsv`, `in-scope-commits.json`, `commits-all.txt`,
+`groups-plan.json`, `current.json`, `dispositions.jsonl`, `consolidated.json`, `register.json` (6 entries),
+`drop-check-verdicts.json` (sessions `89968a9a-fa23-44f1-9389-dfc242526a4e`, `a85be8a5-d03f-40a4-897b-6adcf0d58d1f`,
+`f8cc2f07-915b-49ec-b693-94d40abb3c73`), and `metrics-summary.json`. Each group directory holds `source.patch`,
+`manifest.json`, `brief.md`, `findings.jsonl`, `record.json`, `progress.md`, `conversation_id` and the turn prompts,
+streams, replies and `turnN.audit.json` reports (the highest turn is the final audit and empty discovery pass).
+Cumulative primary reviewer usage across the 25 sessions (latest `result.usage` per session) was 14,794,739 uncached
+input tokens, 565,664,650 cache-read tokens and 2,578,317 output tokens (1,608,625 thinking).
