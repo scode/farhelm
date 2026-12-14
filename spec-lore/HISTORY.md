@@ -494,6 +494,11 @@ retired: R-976QA
   the Name field, against the approved R-1AB5B, which names a macOS click from Model as staying in the editor, and
   against the code; behavior is unchanged; source: spec-compliance review at the landing of the
   `settings-dialogs-and-focus` plan.
+- 2026-12-13 (R-K8WN2): the maintainer approved, word for word, adding the tunnel consent warning to the dialogs whose
+  empty space keeps focus on the control in use. The warning's Allow became fallible: it keeps the warning up until the
+  consent save is stored and shows a refusal inside it, and a fallible centered answer needs the rule (R-X70QV); source:
+  the maintainer's triage decision of 2026-12-12 (outcome `trailing-tunnel-consent-save.md`), with the rule wording
+  approved in the `tunnels-and-transcript-links` plan's planning answers of 2026-12-13.
 
 ## Input that arrives before the screen catches up
 

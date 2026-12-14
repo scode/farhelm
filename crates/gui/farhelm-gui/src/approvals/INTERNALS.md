@@ -30,9 +30,9 @@ what each kind of card shows is the product part's.
 
 **The tunnel warning**
 
-- R-CJBKS: The UI keeps an accepted tunnel warning's action claim until its consent save finishes, even if its source
-  view retires; the existing source check then suppresses opening once that source is gone (for a Cmd-click, the
-  session's tunnel state, which an open or close in flight keeps alive, R-G4KWT).
+- R-CJBKS: The tunnel warning stays open as a fallible centered prompt while its consent save runs, and the preferences
+  operation key keeps its claim until the save finishes even if its subject retires early; a retired source or early
+  close suppresses the follow-up open.
 
 ## Rules
 
@@ -107,12 +107,17 @@ test:region_tests.rs::a_short_window_gives_the_region_the_whole_window_without_w
 
 ### R-CJBKS: An accepted warning keeps its claim until consent is saved
 
-The warning's Allow closes it before the consent save comes back, and the claim of the press it answered lasts until
-that save finishes, whether or not the view that asked is still there. Today that claim is the consent save itself,
-under the preferences' operation key: a card's Tunnel and open asks no second warning while any preferences save is out
-(`crates/gui/farhelm-gui/src/approvals/tunnel.rs`). When the save finishes, the opening runs only if its source is still
-current: a card sends its answer only while its request still waits, and a Cmd-click in a terminal or a directly
-integrated agent's transcript opens only while the session's tunnel state still exists, which its views and any open or
-close for it still in flight keep alive (R-G4KWT; `crates/gui/farhelm-gui/src/terminal/tunnels.rs`).
+The tunnel warning is a fallible centered prompt (R-GYPW2, R-VMEW7, R-X70QV): Allow keeps the warning open with frozen
+answers until the consent save settles, showing any save failure inside the dialog with retry and closing on success, or
+closing early if its subject retires or the UI resets (R-PT006). While that consent save is in flight (including after
+an early close when its subject retired), the preferences operation key holds the claim so an approval card's Tunnel and
+open asks no second warning while any preferences save is out. When the save succeeds, the follow-up open runs only if
+the warning did not close early and its source is still current (a card's request still waits, or the session's tunnel
+state still exists, which its views and any open or close for it still in flight keep alive, R-G4KWT).
 
-enforced_by: test:tunnel_tests.rs::a_press_while_the_consent_is_being_saved_asks_nothing, review
+enforced_by: test:tunnel_tests.rs::a_press_after_a_warning_closed_mid_save_asks_nothing,
+test:tunnel_tests.rs::a_press_while_the_consent_is_being_saved_says_another_action_is_waiting,
+test:tunnel_tests.rs::a_cancelled_warning_or_a_refused_consent_answers_nothing,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_refused_consent_save_shows_in_the_warning_and_allow_tries_again,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_warning_closed_with_its_session_mid_save_opens_nothing,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_warning_closed_from_outside_mid_save_opens_nothing

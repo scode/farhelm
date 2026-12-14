@@ -15,21 +15,23 @@
 //! The tunnel switch is not symmetric (R-Z0J91: consent is "off until accepted"):
 //!
 //! - **On** asks the tunnel security warning, the terminal's own question
-//!   ([`crate::terminal::tunnels::ask_consent`]), which saves the consent on Allow. The switch shows the stored choice
-//!   throughout, also while that save is in flight, since nothing the dialog holds is being saved; it turns on when the
-//!   helm pushes the stored consent. Cancel saves nothing and leaves nothing to say. Whatever held focus when the
-//!   warning opened gets it back: the switch when a key press or a click on Linux focused it, but not after a click on
-//!   a Mac, where a click leaves a checkbox unfocused.
+//!   ([`crate::terminal::tunnels::ask_consent`]), which saves the consent on Allow and stays up over Settings until
+//!   that save answers. The switch shows the stored choice throughout, also while that save is in flight, since nothing
+//!   the dialog holds is being saved; it turns on when the helm pushes the stored consent. A refused save shows inside
+//!   the warning, which arms Allow again, not under the switch. Cancel saves nothing and leaves nothing to say.
+//!   Whatever held focus when the warning opened gets it back: the switch when a key press or a click on Linux focused
+//!   it, but not after a click on a Mac, where a click leaves a checkbox unfocused.
 //! - **Off** needs no warning and saves `false` at once like any switch, showing off while the save is in flight. The
 //!   helm closes every open tunnel when it stores it.
 //!
 //! The old switch held its stored value while either save ran ("No optimistic checked state can stand in for an
 //! acknowledgment"); here only turning it on does, since turning it off is a draft's save like any switch's.
 //!
-//! Either way a refusal shows the helm's words under the switch, as the old switch did, until the next press that sends
-//! or asks. A press while another Settings save holds the preference row's key sends and asks nothing, and says so
-//! ([`super::refused`]); the warning is not shown for a press whose consent could not be saved. A refusal that arrives
-//! after Settings has closed is shown nowhere, as for every Settings save; the old app put it in its tunnel notice.
+//! An off save's refusal shows the helm's words under the switch, as the old switch did, until the next press that
+//! sends or asks. A press while another Settings save holds the preference row's key sends and asks nothing, and says
+//! so ([`super::refused`]); the warning is not shown for a press whose consent could not be saved. A refusal that
+//! arrives after Settings has closed is shown nowhere, as for every Settings save; the old app put it in its tunnel
+//! notice.
 //!
 //! The switch is drawn only where tunnels open, the Mac ([`shown_on`]), as the old one was drawn only in the Mac app
 //! (`native_desktop`, which the browser interface lacked). On Linux the terminal offers no tunnel, and the switch's
@@ -201,7 +203,8 @@ pub(super) struct TunnelConsent {
     /// Turning tunnels off: while that save is in flight its draft holds `false`, which the switch shows. Turning them
     /// on has no draft, since the warning's own save is the terminal's, not the dialog's.
     pub(super) off: Draft<bool>,
-    /// The helm's words for the last press's failed save, in either direction, until the next press that sends or asks.
+    /// The helm's words for the last off press's failed save, until the next press that sends or asks. Turning tunnels
+    /// on never sets it: the warning shows its own save's refusal inside itself.
     pub(super) failure: Option<HostText>,
     /// Kept by the dialog, like a switch's, so the switch stays the same control across section switches. The warning
     /// returns focus to whatever held it when it opened, which is this switch only when the press focused it (see the
@@ -239,7 +242,7 @@ pub(super) fn tunnels_off_command() -> Result<Command, PathError> {
     choices::patch(TUNNEL_FIELD, serde_json::Value::Bool(false))
 }
 
-/// The tunnel switch with its help, after a failed save the helm's words under it, and the line saying why a press
+/// The tunnel switch with its help, after a failed off save the helm's words under it, and the line saying why a press
 /// sent nothing (`refused`, [`choices::busy_line`]), in one group as the other switches are (`.setting-group`).
 /// `on_toggle` is what a toggle does with the new value.
 pub(super) fn tunnel_switch(

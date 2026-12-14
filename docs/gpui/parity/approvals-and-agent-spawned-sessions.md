@@ -251,9 +251,10 @@ docs media
   and a card pressed meanwhile said "Another tunnel action is still waiting". While the old warning was up its backdrop
   covered every card, and a card's own buttons were disabled during its own action, so the old words appeared only while
   another action was checking consent or finishing. The GPUI card says so only while a tunnel warning is up, whoever
-  asked it, the window in which the old app took no press at all: here the cards stay usable beside the warning, and a
-  press on any card, the one that asked included, gets the words. Pressed while the consent save is still out, or while
-  this request's answer is on its way, it does nothing and says nothing; pressed while another card's Tunnel and open
-  answer is out, it goes ahead (`approvals::tunnel_tests`).
+  asked it, its consent save out or not, the window in which the old app took no press at all: here the cards stay
+  usable beside the warning, and a press on any card, the one that asked included, gets the words. Pressed while a
+  consent save is still out after its warning closed early (its request ended, or a Cmd-click's session was left), or
+  while this request's answer is on its way, it does nothing and says nothing; pressed while another card's Tunnel and
+  open answer is out, it goes ahead (`approvals::tunnel_tests`).
 - The card's long-text boxes (commands, prompts, wrapper words) have hover help naming them, as every control in the
   GPUI app needs; the old boxes were tab stops without it.

@@ -28,7 +28,6 @@ use super::answers::{ARM_DELAY, Arming};
 use super::model::TunnelOffer;
 use super::tunnel::{Pressed, offer, tunnel_and_open};
 use crate::focus::Mark;
-use crate::host_text::HostText;
 use crate::terminal::tunnels::{self, Tunnels};
 use crate::test_support::{
     self, any_open, click, focused, is_open, meta, one_command, settle, started,
@@ -139,22 +138,20 @@ fn fixture(
     (helm, window, arming, tunnels)
 }
 
-/// Press Tunnel and open on the link card, with a mark taken now; the refusal of the consent save, if one is heard.
-fn press(
-    cx: &mut VisualTestContext,
-    arming: &Entity<Arming>,
-) -> (Pressed, std::rc::Rc<std::cell::RefCell<Option<HostText>>>) {
-    let refused = std::rc::Rc::new(std::cell::RefCell::new(None));
-    let heard = refused.clone();
+/// Press Tunnel and open on the link card, with a mark taken now.
+fn press(cx: &mut VisualTestContext, arming: &Entity<Arming>) -> Pressed {
     let arming = arming.clone();
     let pressed = cx.update(|window, cx| {
         let mark = Mark::take(cx);
-        tunnel_and_open(&link(), &arming, &mark, window, cx, move |reason, _| {
-            *heard.borrow_mut() = Some(reason);
-        })
+        tunnel_and_open(&link(), &arming, &mark, window, cx)
     });
     settle(cx);
-    (pressed.expect("the press started"), refused)
+    pressed.expect("the press started")
+}
+
+/// The words of a refused consent save, as the warning draws them inside itself, when it does.
+fn consent_refusal(cx: &mut VisualTestContext) -> Option<String> {
+    test_support::label(cx, tunnels::CONSENT_REFUSAL_ID)
 }
 
 /// The path of the answer route for the link request.
@@ -180,7 +177,7 @@ fn tunnel_and_open_is_offered_in_the_mac_app_only() {
 fn with_consent_the_answer_goes_at_once_and_the_tunnels_are_read_again(cx: &mut TestAppContext) {
     let (mut helm, cx, arming, _tunnels) = fixture(cx, true);
     let _other = cx.update(|_, cx| Tunnels::for_session("another-session", cx));
-    let (pressed, _) = press(cx, &arming);
+    let pressed = press(cx, &arming);
     assert_eq!(pressed, Pressed::Sent);
     let (id, body) = one_command(&mut helm, Method::Post, &answer_path());
     assert_eq!(body, json!({ "answer": "tunnel_and_open" }));
@@ -204,7 +201,7 @@ fn with_consent_the_answer_goes_at_once_and_the_tunnels_are_read_again(cx: &mut 
     );
     settle(cx);
 
-    let (pressed, _) = press(cx, &arming);
+    let pressed = press(cx, &arming);
     assert_eq!(pressed, Pressed::Sent, "premise: a second press is sent");
     let (id, _) = one_command(&mut helm, Method::Post, &answer_path());
     helm.reply(id, 409, Some(json!("the tunnel could not be opened")));
@@ -220,7 +217,7 @@ fn with_consent_the_answer_goes_at_once_and_the_tunnels_are_read_again(cx: &mut 
 #[gpui::test]
 fn without_consent_the_warning_is_asked_and_its_allow_sends_the_answer(cx: &mut TestAppContext) {
     let (mut helm, cx, arming, _tunnels) = fixture(cx, false);
-    let (pressed, _) = press(cx, &arming);
+    let pressed = press(cx, &arming);
     assert_eq!(pressed, Pressed::Asking);
     assert!(any_open(cx), "the tunnel warning is up");
     let raised = cx.update(|window, cx| layers::top_is_above_approval_region(window, cx));
@@ -240,8 +237,11 @@ fn without_consent_the_warning_is_asked_and_its_allow_sends_the_answer(cx: &mut 
 }
 
 /// Cancelling the warning answers nothing: the request keeps waiting on its card. A refused consent save answers
-/// nothing either, and the card hears why. Specified: Cancel sends nothing; after Allow, a 409 to the save reaches the
-/// press's refusal callback with the helm's words, and no answer is sent.
+/// nothing either (the helm would refuse the answer without consent, R-MDZQ8), and the warning that asked shows why
+/// inside itself with Allow armed again (R-GYPW2), so the user can try again without pressing the card again.
+/// Specified: Cancel sends nothing; after Allow, a 409 to the save leaves the warning up with the helm's words in it
+/// and sends no answer; Allow again saves again, and once that save is taken the warning closes and the answer goes
+/// out.
 #[gpui::test]
 fn a_cancelled_warning_or_a_refused_consent_answers_nothing(cx: &mut TestAppContext) {
     let (mut helm, cx, arming, _tunnels) = fixture(cx, false);
@@ -250,16 +250,27 @@ fn a_cancelled_warning_or_a_refused_consent_answers_nothing(cx: &mut TestAppCont
     assert!(!any_open(cx), "premise: the warning closed");
     assert!(helm.commands().is_empty(), "Cancel sent nothing");
 
-    let (_, refused) = press(cx, &arming);
+    press(cx, &arming);
     click(cx, "prompt-confirm");
     let (save, _) = one_command(&mut helm, Method::Put, "/api/preferences");
     helm.reply(save, 409, Some(json!("preferences are read-only")));
     settle(cx);
+    assert!(any_open(cx), "the warning stays up");
     assert_eq!(
-        *refused.borrow(),
-        Some(HostText::from_host("preferences are read-only"))
+        consent_refusal(cx).as_deref(),
+        Some("preferences are read-only"),
+        "with the helm's words inside it"
     );
     assert!(helm.commands().is_empty(), "no answer after a refused save");
+
+    click(cx, "prompt-confirm");
+    let (save, body) = one_command(&mut helm, Method::Put, "/api/preferences");
+    assert_eq!(body, json!({ "tunnel_consent": true }), "Allow saves again");
+    helm.reply(save, 204, None);
+    settle(cx);
+    assert!(!any_open(cx), "the taken save closes the warning");
+    let (_, body) = one_command(&mut helm, Method::Post, &answer_path());
+    assert_eq!(body, json!({ "answer": "tunnel_and_open" }));
 }
 
 /// The warning goes with its request, as the old app retired a card's warning when its card vanished: an Allow after
@@ -268,7 +279,7 @@ fn a_cancelled_warning_or_a_refused_consent_answers_nothing(cx: &mut TestAppCont
 #[gpui::test]
 fn the_warning_goes_with_its_request(cx: &mut TestAppContext) {
     let (mut helm, cx, arming, _tunnels) = fixture(cx, false);
-    let (pressed, _) = press(cx, &arming);
+    let pressed = press(cx, &arming);
     assert_eq!(pressed, Pressed::Asking, "premise: the warning is up");
     helm.push(CollectionChanges {
         collection: Collection::Approvals,
@@ -290,9 +301,9 @@ fn the_warning_goes_with_its_request(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_press_while_a_tunnel_warning_is_up_asks_nothing_and_says_why(cx: &mut TestAppContext) {
     let (mut helm, cx, arming, _tunnels) = fixture(cx, false);
-    let (pressed, _) = press(cx, &arming);
+    let pressed = press(cx, &arming);
     assert_eq!(pressed, Pressed::Asking, "premise: the warning is up");
-    let (again, _) = press(cx, &arming);
+    let again = press(cx, &arming);
     assert_eq!(again, Pressed::AnotherTunnelAction);
     assert_eq!(
         again.reason(),
@@ -305,11 +316,11 @@ fn a_press_while_a_tunnel_warning_is_up_asks_nothing_and_says_why(cx: &mut TestA
 
     let settings = cx.update(|window, cx| {
         let mark = Mark::take(cx);
-        tunnels::ask_consent(&mark, window, cx, |_, _| {})
+        tunnels::ask_consent(&mark, window, cx)
     });
     settle(cx);
     assert!(settings.is_some(), "premise: Settings' warning is up");
-    let (over, _) = press(cx, &arming);
+    let over = press(cx, &arming);
     assert_eq!(
         over,
         Pressed::AnotherTunnelAction,
@@ -341,7 +352,7 @@ fn the_warning_opens_over_a_dialog_and_outlives_its_close(cx: &mut TestAppContex
         focused(cx, &inside),
         "premise: the unrelated dialog holds focus"
     );
-    let (pressed, _) = press(cx, &arming);
+    let pressed = press(cx, &arming);
     assert_eq!(
         pressed,
         Pressed::Asking,
@@ -364,24 +375,71 @@ fn the_warning_opens_over_a_dialog_and_outlives_its_close(cx: &mut TestAppContex
     assert_eq!(body, json!({ "answer": "tunnel_and_open" }));
 }
 
-/// The warning closes on Allow before its consent save comes back, so a press in between would pass every other
-/// check and ask a second warning for a consent already being saved. Specified: after Allow, with the save not yet
-/// answered, a press reports [`Pressed::Nothing`] and opens nothing; once the save is taken, the one answer goes out.
+/// The warning stays up while its Allow's consent save is out, and a press meanwhile would otherwise ask a second
+/// warning for a consent already being saved; the warning is still up, so the card says so, as for any warning that is
+/// up. Specified: after Allow, with the save not yet answered, the warning is still up, a press reports
+/// [`Pressed::AnotherTunnelAction`] and opens nothing more (the top layer is still the first warning); once the save is
+/// taken the warning closes and the one answer goes out.
 #[gpui::test]
-fn a_press_while_the_consent_is_being_saved_asks_nothing(cx: &mut TestAppContext) {
+fn a_press_while_the_consent_is_being_saved_says_another_action_is_waiting(
+    cx: &mut TestAppContext,
+) {
     let (mut helm, cx, arming, _tunnels) = fixture(cx, false);
-    let (pressed, _) = press(cx, &arming);
+    let pressed = press(cx, &arming);
     assert_eq!(pressed, Pressed::Asking, "premise: the warning is up");
+    let warning = cx.update(|window, cx| layers::top_layer(window, cx));
     click(cx, "prompt-confirm");
     let (save, _) = one_command(&mut helm, Method::Put, "/api/preferences");
-    assert!(!any_open(cx), "premise: Allow closed the warning");
-    let (again, _) = press(cx, &arming);
-    assert_eq!(again, Pressed::Nothing);
+    assert!(any_open(cx), "the warning stays up while its save is out");
+    let again = press(cx, &arming);
+    assert_eq!(again, Pressed::AnotherTunnelAction);
+    assert_eq!(
+        cx.update(|window, cx| layers::top_layer(window, cx)),
+        warning,
+        "no second warning"
+    );
+    helm.reply(save, 204, None);
+    settle(cx);
+    assert!(!any_open(cx), "the taken save closes the warning");
+    let (_, body) = one_command(&mut helm, Method::Post, &answer_path());
+    assert_eq!(body, json!({ "answer": "tunnel_and_open" }));
+}
+
+/// R-CJBKS: a warning can close before its consent save answers (here a Cmd-click's, whose tunnel state goes when the
+/// session's views go), and the save runs on under the preferences key. Until it answers, a card's press would pass
+/// every other check and ask a second warning for a consent already being saved, so the key's claim holds it back; and
+/// the save's success must not run the closed warning's follow-up. Specified: a Cmd-click's warning is asked for the
+/// asking session and its Allow sends the consent save; the session's tunnel state is dropped and the warning closes;
+/// a press then reports [`Pressed::Nothing`] and opens nothing; once the save is taken, nothing more is sent.
+#[gpui::test]
+fn a_press_after_a_warning_closed_mid_save_asks_nothing(cx: &mut TestAppContext) {
+    let (mut helm, cx, arming, tunnels) = fixture(cx, false);
+    cx.update(|window, cx| {
+        let mark = Mark::take(cx);
+        tunnels.update(cx, |tunnels, cx| {
+            tunnels.open("http://localhost:5173/".into(), &mark, window, cx)
+        });
+    });
+    settle(cx);
+    assert!(any_open(cx), "premise: the Cmd-click's warning is up");
+    click(cx, "prompt-confirm");
+    let (save, _) = one_command(&mut helm, Method::Put, "/api/preferences");
+    drop(tunnels);
+    settle(cx);
+    assert!(
+        !any_open(cx),
+        "premise: the warning closed with its tunnel state"
+    );
+
+    let pressed = press(cx, &arming);
+    assert_eq!(pressed, Pressed::Nothing);
     assert!(!any_open(cx), "no second warning");
     helm.reply(save, 204, None);
     settle(cx);
-    let (_, body) = one_command(&mut helm, Method::Post, &answer_path());
-    assert_eq!(body, json!({ "answer": "tunnel_and_open" }));
+    assert!(
+        helm.commands().is_empty(),
+        "nothing follows the closed warning's save"
+    );
 }
 
 /// With consent recorded, Tunnel and open opens nothing and answers at once, over a dialog as anywhere: cards stay
@@ -391,7 +449,7 @@ fn with_consent_a_press_over_a_dialog_is_sent(cx: &mut TestAppContext) {
     let (mut helm, cx, arming, _tunnels) = fixture(cx, true);
     let inside = cx.update(|_, cx| cx.focus_handle().tab_stop(true));
     test_support::open_dialog(cx, vec![("dialog-control", inside.clone())], &inside);
-    let (pressed, _) = press(cx, &arming);
+    let pressed = press(cx, &arming);
     assert_eq!(pressed, Pressed::Sent);
     let (_, body) = one_command(&mut helm, Method::Post, &answer_path());
     assert_eq!(body, json!({ "answer": "tunnel_and_open" }));
@@ -409,7 +467,7 @@ fn a_press_during_the_pause_does_nothing(cx: &mut TestAppContext) {
             cx,
         )
     });
-    let (pressed, _) = press(cx, &arming);
+    let pressed = press(cx, &arming);
     assert_eq!(pressed, Pressed::Nothing);
     assert!(!any_open(cx));
     assert!(helm.commands().is_empty());

@@ -1329,8 +1329,7 @@ pub(super) fn settings_edited(state: &SceneState, window: &mut Window, cx: &mut 
                 let step = draft.step.clone();
                 window.defer(cx, move |window, cx| {
                     let mark = Mark::take(cx);
-                    if crate::terminal::tunnels::ask_consent(&mark, window, cx, |_, _| {}).is_some()
-                    {
+                    if crate::terminal::tunnels::ask_consent(&mark, window, cx).is_some() {
                         step.set(DraftStep::Done);
                     }
                 });

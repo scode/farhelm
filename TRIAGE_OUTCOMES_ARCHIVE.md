@@ -56830,3 +56830,43 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `kpqqnsqtqlrkptsyvzpwtznyzqtnupmk`, bookmark
   `plan/tunnels-and-transcript-links/08-repeated-hover`,
   [#5573](https://github.com/scode/farhelm/pull/5573/changes).
+
+## trailing-tunnel-consent-save.md
+
+- Outcome: `fix spec+code`.
+- Assessment: Confirmed on main (04a8d5a6) as a real spec-vs-spec conflict and code behavior. In
+  `crates/gui/farhelm-gui/src/terminal/tunnels.rs:414-421` (`Tunnels::open`) and `745-752` (`ask_consent_about` for
+  Settings and approval cards), the "Allow tunnels from remote sessions?" dialog uses `prompt::ask`
+  (`prompt.rs:1462-1498`, `Action::Once`), which closes the dialog immediately on Allow before `save_consent`
+  (`PUT /api/preferences` with `{"tunnel_consent": true}`, `tunnels.rs:677-710`) settles. If the preferences save fails
+  (helm store error or `NotStarted::Busy`), `allow_then_open` (`tunnels.rs:713-720`) reports the error to `Tunnels::say`
+  (shown in the tunnel notice over the terminal/transcript) rather than inside the dialog, with no in-dialog retry.
+  Contract conflict: (1) `crates/gui/farhelm-gui/src/prompt/CONTRACT.md` R-GYPW2 (lines 359-363) requires that "An
+  answer whose action can fail keeps its question open, every answer frozen, until the action reports how it went:
+  success closes the question as any answer does, and failure shows the reason inside it and arms the answers again"
+  (with R-VMEW7 focus rules and R-X70QV `ask_fallible` + `keeps_focus_on_empty_click`), and `CONTRACT/global.md` R-0GZCQ
+  states "a dialog never closes as though a failed operation succeeded"; (2) however,
+  `crates/gui/farhelm-gui/src/approvals/INTERNALS.md` R-CJBKS (lines 109-115) explicitly states "The warning's Allow
+  closes it before the consent save comes back", and `crates/gui/farhelm-gui/src/terminal/attached/tests.rs:6506-6530`
+  (`a_second_allow_while_consent_is_still_saving_says_so`) pins that close-before-save flow—without justifying an
+  exception to R-GYPW2 or R-0GZCQ. Not covered by `plans/queue/link-and-tunnel-consent.md` (its "Must honor" lists
+  R-CJBKS unchanged), `BUGS.md`, or `review_feedback_queue/FILTER.md`.
+- Decision: Accepted Q3 per-item recommendation (`fix spec+code`: The app already has a standard fallible-dialog
+  mechanism built for exactly this kind of preference-saving confirmation (like the YOLO and host-removal dialogs);
+  using it here resolves the spec conflict, gives in-dialog retry on failure, and naturally prevents overlapping
+  warnings while a save is in flight.) on the 2026-12-12 triage page (submission 1). The maintainer requires an
+  actual-complexity gate.
+- Completion criteria: If `fix spec+code`: convert the shared tunnel consent dialog
+  (`terminal/tunnels.rs::consent_question`, `open`, `ask_consent_about`) to a fallible centered prompt
+  (`keeps_focus_on_empty_click` + `prompt::ask_fallible`) so it stays open with frozen answers while
+  `PUT /api/preferences` is in flight, shows save failures inside the dialog with retry (per R-GYPW2, R-VMEW7, R-X70QV),
+  closes on save success (leaving any subsequent tunnel-open failure to the session's tunnel notice per R-14Z7Z),
+  updates `approvals/INTERNALS.md` R-CJBKS and the busy-consent test accordingly, and adds regression coverage for a
+  failed consent save and retry on the transcript path. If `fix spec`: document the deliberate close-before-save
+  exception and its rationale in `prompt/CONTRACT.md` R-GYPW2 and `approvals/INTERNALS.md` R-CJBKS, noting where each
+  caller surfaces a failed consent save. If execution reveals significant complexity the plan didn’t anticipate, use
+  `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and
+  its index entry.
+- Execution: Fixed as decided. Change `lsnxzqtympmnvutnusmwuuppxzrsmmsx`, bookmark
+  `plan/tunnels-and-transcript-links/09-tunnel-consent-save`,
+  [#5580](https://github.com/scode/farhelm/pull/5580/changes).

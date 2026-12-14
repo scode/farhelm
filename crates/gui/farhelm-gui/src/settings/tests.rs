@@ -2802,33 +2802,44 @@ fn the_tunnel_switch_turns_on_only_through_the_warning(cx: &mut TestAppContext) 
     assert_eq!(tunnel_failure(cx), None);
 }
 
-/// A refused consent save must not look like consent (R-ZAXXN: a failed save is reported
-/// beside its control), and the old switch showed the helm's own words. Specified: Allow's save refused leaves the
-/// switch off with the helm's words under it as an alert; the next click, which asks again, takes the line away.
+/// A refused consent save must not look like consent (R-ZAXXN: a failed save is reported, and the switch shows what
+/// the helm stores), and the warning that asked is fallible (R-GYPW2): it stays up with the helm's own words inside it
+/// and Allow armed again, rather than closing and leaving the words under the switch. Specified: Allow's save refused
+/// leaves the warning up with the helm's words and focus moved to Cancel (nothing was pressed meanwhile, R-HJR7J), the
+/// switch off and no failure line under it; Allow again sends a second save, and once the helm stores it the warning
+/// closes and the switch is on.
 #[gpui::test]
-fn a_refused_allow_leaves_the_switch_off_with_the_helms_words(cx: &mut TestAppContext) {
+fn a_refused_allow_shows_the_helms_words_in_the_warning_and_leaves_the_switch_off(
+    cx: &mut TestAppContext,
+) {
     let (mut helm, cx) = show_terminal(cx, &Preferences::default());
     click(cx, TUNNELS);
     click(cx, "prompt-confirm");
     let (id, _) = one_save(&mut helm);
     helm.reply(id, 503, Some(json!("fixture consent refusal")));
     settle(cx);
-    assert_eq!(switch_on(cx, TUNNELS), Some(false));
+    assert!(warning_up(cx), "the warning stays up");
     assert_eq!(
-        tunnel_failure(cx),
-        Some((
-            Some(Role::Alert),
-            Some("fixture consent refusal".to_string())
-        ))
+        label_of(cx, crate::terminal::tunnels::CONSENT_REFUSAL_ID).as_deref(),
+        Some("fixture consent refusal"),
+        "with the helm's words inside it"
     );
-    assert!(
-        bounds(cx, super::terminal::TUNNEL_ERROR_ID).top() >= bounds(cx, TUNNELS).bottom(),
-        "the line is below the switch"
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("prompt-cancel"),
+        "focus moved to Cancel, as the user did nothing meanwhile"
     );
+    assert_eq!(switch_on(cx, TUNNELS), Some(false));
+    assert_eq!(tunnel_failure(cx), None, "and none under the switch");
 
-    click(cx, TUNNELS);
-    assert!(warning_up(cx), "the premise: the click asked again");
-    assert_eq!(tunnel_failure(cx), None, "the new press took the line away");
+    click(cx, "prompt-confirm");
+    let (id, body) = one_save(&mut helm);
+    assert_eq!(body, json!({ "tunnel_consent": true }), "Allow saves again");
+    push(&mut helm, &consent_row(true), cx);
+    helm.reply(id, 204, None);
+    settle(cx);
+    assert!(!warning_up(cx), "the stored save closes the warning");
+    assert_eq!(switch_on(cx, TUNNELS), Some(true));
 }
 
 /// R-Z0J91: Settings "can turn it off, closing existing tunnels", with no warning; and the goal's rule for every saved
@@ -2919,11 +2930,12 @@ fn turning_tunnels_off_during_another_save_sends_nothing_and_says_why(cx: &mut T
 }
 
 /// The press checks the key before asking, but a save can still start while the warning is up, and Allow's own save is
-/// then refused before it is sent: the user accepted the warning, so the switch must say that nothing was saved rather
-/// than nothing at all. Specified: with the warning up and a save started on the preference row's key meanwhile, Allow
-/// sends nothing and the busy line shows under the switch as an alert, the switch still off.
+/// then refused before it is sent: the user accepted the warning, so it must say that nothing was saved rather than
+/// nothing at all, and say it where the user pressed (R-GYPW2, R-NFHE1's save lead-in). Specified: with the warning up
+/// and a save started on the preference row's key meanwhile, Allow sends nothing, the warning stays up showing the
+/// busy line, the switch is still off and nothing shows under it.
 #[gpui::test]
-fn an_allow_whose_save_meets_another_says_so_under_the_switch(cx: &mut TestAppContext) {
+fn an_allow_whose_save_meets_another_says_so_in_the_warning(cx: &mut TestAppContext) {
     let (mut helm, cx) = show_terminal(cx, &Preferences::default());
     click(cx, TUNNELS);
     assert!(warning_up(cx), "the premise: the warning is up");
@@ -2939,14 +2951,14 @@ fn an_allow_whose_save_meets_another_says_so_under_the_switch(cx: &mut TestAppCo
 
     click(cx, "prompt-confirm");
     assert_eq!(sent(&mut helm), [], "Allow's save could not start");
-    assert_eq!(switch_on(cx, TUNNELS), Some(false));
+    assert!(warning_up(cx), "the warning stays up");
     assert_eq!(
-        tunnel_failure(cx),
-        Some((
-            Some(Role::Alert),
-            Some("Not saved: another operation was in progress. Try again.".to_string())
-        ))
+        label_of(cx, crate::terminal::tunnels::CONSENT_REFUSAL_ID).as_deref(),
+        Some("Not saved: another operation was in progress. Try again."),
+        "saying why inside it"
     );
+    assert_eq!(switch_on(cx, TUNNELS), Some(false));
+    assert_eq!(tunnel_failure(cx), None, "and nothing under the switch");
 }
 
 // ---- Appearance ----------------------------------------------------------------------------------------------------
@@ -5028,10 +5040,13 @@ fn input_after_a_waiting_close_cancels_it(cx: &mut TestAppContext) {
 }
 
 /// The tunnel switch's two saves go through their own paths (off saves at once, on through the warning's Allow), and
-/// each is one of the switches a close must wait for. Specified: with consent stored, turning tunnels off and
-/// pressing Escape keeps Settings open with nothing asked; the helm's push and answer close it. Then, in a new opening
-/// with no consent, Allow's save out and Escape keep Settings open; the helm's refusal keeps it open with the switch's
-/// failure line and nothing asked.
+/// neither may be cut off by closing Settings (R-NR1D5). The off save is a switch's save, which a close waits for. Allow's
+/// save keeps its warning up over Settings until it answers (R-GYPW2), and the busy warning holds Escape (R-YC8V2), so
+/// Settings stays open under it (R-56SP9) and a refusal is shown in the warning, where it can be retried. Specified:
+/// with consent stored, turning tunnels off and pressing Escape keeps Settings open with nothing asked; the helm's push
+/// and answer close it. Then, in a new opening with no consent, Allow's save out and Escape keep both the warning and
+/// Settings open; the helm's refusal keeps them open with its words in the warning and nothing under the switch; Cancel
+/// closes the warning and leaves Settings open.
 #[gpui::test]
 fn a_close_waits_for_either_tunnel_save(cx: &mut TestAppContext) {
     let (mut helm, cx) = show_terminal(cx, &consent_row(true));
@@ -5054,15 +5069,21 @@ fn a_close_waits_for_either_tunnel_save(cx: &mut TestAppContext) {
     let (allow, body) = one_save(&mut helm);
     assert_eq!(body, json!({ "tunnel_consent": true }));
     keys(cx, "escape");
-    assert!(any_open(cx), "Escape waits for Allow's save");
+    assert!(warning_up(cx), "the busy warning holds Escape");
+    assert!(drawn(cx, TUNNELS), "and Settings stays open under it");
     helm.reply(allow, 503, Some(json!("fixture consent refused")));
     settle(cx);
-    assert!(any_open(cx), "the refusal keeps Settings open");
-    assert!(!drawn(cx, "prompt"), "and asks nothing");
-    assert!(
-        tunnel_failure(cx).is_some(),
-        "with the switch's failure line"
+    assert!(warning_up(cx), "the refusal keeps the warning up");
+    assert_eq!(
+        label_of(cx, crate::terminal::tunnels::CONSENT_REFUSAL_ID).as_deref(),
+        Some("fixture consent refused"),
+        "with the helm's words inside it"
     );
+    assert!(drawn(cx, TUNNELS), "over Settings");
+    assert_eq!(tunnel_failure(cx), None, "and nothing under the switch");
+    click(cx, "prompt-cancel");
+    assert!(!warning_up(cx), "Cancel closed the warning");
+    assert!(drawn(cx, TUNNELS), "and left Settings open");
 }
 
 /// The hook setup switch saves through its own route, not the preference row, yet under the same key, so a close must

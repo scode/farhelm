@@ -5839,6 +5839,208 @@ fn a_cmd_click_asks_the_warning_then_opens_the_tunnel_through_the_helm(cx: &mut 
     assert!(!h.notice_drawn(), "nothing failed");
 }
 
+impl Harness<'_> {
+    /// On a Mac without consent, Cmd-click the offered address at `on` and press the warning's Allow: the id of the
+    /// consent save Allow sent, with the premises checked (the warning asked, and Allow sent exactly that save).
+    fn allow_tunnels(&mut self, on: gpui::Point<gpui::Pixels>) -> u64 {
+        self.click_with(on, cmd());
+        assert!(
+            self.cx.debug_bounds("prompt").is_some(),
+            "the premise: the Cmd-click asked the warning"
+        );
+        click(self.cx, "prompt-confirm");
+        let save = self.helm.commands();
+        assert_eq!(
+            save.iter()
+                .map(|c| (c.method, c.path.as_str(), c.body.clone()))
+                .collect::<Vec<_>>(),
+            [(
+                farhelm_helm_client::Method::Put,
+                "/api/preferences",
+                Some(serde_json::json!({ "tunnel_consent": true }))
+            )],
+            "the premise: Allow sent the consent save"
+        );
+        save[0].id
+    }
+
+    /// The words of a refused consent save, as the warning draws them inside itself, when it does.
+    fn consent_refusal(&mut self) -> Option<String> {
+        test_support::label(self.cx, crate::terminal::tunnels::CONSENT_REFUSAL_ID)
+    }
+
+    /// Store the consent save `save` as the helm does (its push of the stored preference, then its answer, R-6XCCZ) and
+    /// answer any tunnel read the push made due, so the commands left are the ones the stored save brought.
+    fn store_consent(&mut self, save: u64) -> Vec<farhelm_helm_client::fake::FakeCommand> {
+        self.tunnel_consent(true);
+        let pushed = self.helm.commands();
+        self.helm.reply(save, 204, None);
+        settle(self.cx);
+        let after = self.helm.commands();
+        for read in pushed
+            .iter()
+            .filter(|c| c.method == farhelm_helm_client::Method::Get)
+        {
+            self.helm.reply(
+                read.id,
+                200,
+                Some(serde_json::json!({
+                    "available": true,
+                    "host_name": "build-box",
+                    "consent": true,
+                    "tunnels": [],
+                })),
+            );
+        }
+        settle(self.cx);
+        after
+    }
+}
+
+/// Why: R-GYPW2 and R-0GZCQ: Allow's consent save can fail, and a dialog must not close as though it succeeded. The
+/// warning is the one place the user is deciding about tunnels, so the helm's reason belongs inside it, with Allow
+/// ready to press again, rather than in a notice over the transcript after the warning has gone (the transcript's
+/// Cmd-click shares the terminal's warning, R-KJ5VF). A refused save must open nothing: consent is off until the helm
+/// stores it (R-Z0J91).
+///
+/// Spec: on a Mac without consent, Cmd-click and Allow send the consent save; while it is out the warning stays up and
+/// a second Allow sends nothing. The helm refuses it: the warning stays up with the helm's words inside it, focus stays
+/// on the re-armed Allow (the second press was input on the busy warning, which counts as moving on, R-53Q3V), nothing
+/// is opened and the session's tunnel notice holds nothing.
+/// Allow again sends a second save; once the helm stores it the warning closes and the address goes to the helm's open
+/// route as printed.
+#[gpui::test]
+fn a_refused_consent_save_shows_in_the_warning_and_allow_tries_again(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let on = h.tunnel_offered();
+    let save = h.allow_tunnels(on);
+    assert!(
+        h.cx.debug_bounds("prompt").is_some(),
+        "the warning stays up while its save is out"
+    );
+    click(h.cx, "prompt-confirm");
+    assert_eq!(h.helm.commands(), [], "a second Allow waits for the first");
+
+    h.helm
+        .reply(save, 500, Some(serde_json::json!("the store is read-only")));
+    settle(h.cx);
+    test_support::redraw(h.cx);
+    assert!(
+        h.cx.debug_bounds("prompt").is_some(),
+        "a refused save leaves the warning up"
+    );
+    assert_eq!(
+        h.consent_refusal().as_deref(),
+        Some("the store is read-only"),
+        "with the helm's words inside it"
+    );
+    assert_eq!(
+        test_support::focused_id(h.cx).as_deref(),
+        Some("prompt-confirm"),
+        "and focus left on the re-armed Allow, as the second press counts as moving on"
+    );
+    assert_eq!(h.helm.commands(), [], "nothing is opened");
+    assert_eq!(h.cx.opened_url(), None);
+    assert_eq!(h.tunnel_notice(), None, "and nothing goes to the notice");
+    assert!(!h.notice_drawn());
+
+    click(h.cx, "prompt-confirm");
+    let retry = h.helm.commands();
+    assert_eq!(
+        retry
+            .iter()
+            .map(|c| (c.path.as_str(), c.body.clone()))
+            .collect::<Vec<_>>(),
+        [(
+            "/api/preferences",
+            Some(serde_json::json!({ "tunnel_consent": true }))
+        )],
+        "Allow is armed again and saves again"
+    );
+    let open = h.store_consent(retry[0].id);
+    assert!(
+        h.cx.debug_bounds("prompt").is_none(),
+        "the stored save closes the warning"
+    );
+    assert_eq!(
+        open.iter()
+            .map(|c| (c.method, c.path.as_str(), c.body.clone()))
+            .collect::<Vec<_>>(),
+        [(
+            farhelm_helm_client::Method::Post,
+            "/api/sessions/s1/tunnels/open",
+            Some(serde_json::json!({ "url": LOOPBACK_URL }))
+        )],
+        "and the address goes to the helm"
+    );
+}
+
+/// Why: R-CJBKS and R-PT006: the warning is about the session's tunnel state, so it closes, unanswered, when the user
+/// leaves the session and its views go, even with Allow's save out. That save still runs to its answer under the
+/// preferences key, but the Allow was given for a warning that is gone, so a stored save must not open a tunnel for
+/// a session the user has left.
+///
+/// Spec: on a Mac without consent, Cmd-click and Allow send the consent save; with a view of session s2 shown in place
+/// of s1's, s1's view is gone and the warning closes; the helm then stores the save, and no open is sent for s1.
+#[gpui::test]
+fn a_warning_closed_with_its_session_mid_save_opens_nothing(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let on = h.tunnel_offered();
+    let save = h.allow_tunnels(on);
+    let old = h.view.downgrade();
+    h.show_other_session("s2");
+    assert!(
+        h.cx.update(|_, _| old.upgrade().is_none()),
+        "the premise: s1's view is gone"
+    );
+    assert!(
+        h.cx.debug_bounds("prompt").is_none(),
+        "the warning closed with s1's tunnel state"
+    );
+    let after = h.store_consent(save);
+    assert!(
+        after
+            .iter()
+            .all(|c| c.path != "/api/sessions/s1/tunnels/open"),
+        "the stored save opens nothing: {:?}",
+        after.iter().map(|c| c.path.as_str()).collect::<Vec<_>>()
+    );
+    assert_eq!(h.cx.opened_url(), None);
+}
+
+/// Why: R-CJBKS: what follows a stored consent save runs only while the warning that asked it is still up. Leaving the
+/// session also drops the tunnel state the open would go to ([`a_warning_closed_with_its_session_mid_save_opens_nothing`]),
+/// so that test cannot tell this rule from the state's own absence. Here the warning's layer is closed the way its
+/// subject going or a reset closes it, while the session's tunnel state lives on: an Allow for a warning that is gone
+/// still must not open a tunnel.
+///
+/// Spec: on a Mac without consent, Cmd-click and Allow send the consent save; the warning's layer is closed from
+/// outside while the transcript stays shown; the helm then stores the save, and no open is sent.
+#[gpui::test]
+fn a_warning_closed_from_outside_mid_save_opens_nothing(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let on = h.tunnel_offered();
+    let save = h.allow_tunnels(on);
+    let warning =
+        h.cx.update(|window, cx| crate::layers::top_layer(window, cx))
+            .expect("the premise: the warning is the top layer");
+    h.cx.update(|window, cx| crate::layers::close(warning, window, cx));
+    settle(h.cx);
+    assert!(
+        h.cx.debug_bounds("prompt").is_none(),
+        "the premise: the warning closed"
+    );
+    let after = h.store_consent(save);
+    assert!(
+        after
+            .iter()
+            .all(|c| c.path != "/api/sessions/s1/tunnels/open"),
+        "the stored save opens nothing: {:?}",
+        after.iter().map(|c| c.path.as_str()).collect::<Vec<_>>()
+    );
+    assert_eq!(h.cx.opened_url(), None);
+}
+
 /// Why: R-Z0J91 makes consent one shared preference, so once given anywhere a Cmd-click needs no second warning; and
 /// R-0GZCQ and R-14Z7Z want a failed open shown in a notice that a later read does not put away, which the transcript
 /// lacked until now (R-CZFGC shares the terminal's tunnels, so it must show their notice too).

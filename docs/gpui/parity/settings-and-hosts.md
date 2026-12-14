@@ -270,11 +270,11 @@ Replacing tests, in `crates/gui/farhelm-gui/src/settings/tests.rs` unless named 
   `the_terminal_section_offers_the_link_choices_with_their_risks` (the switch, its name, role, place and help),
   `the_tunnel_switch_turns_on_only_through_the_warning` (Cancel saves nothing and returns focus to what held it, the
   switch under the Linux click rule; Allow saves only `tunnel_consent: true`, with no optimistic copy),
-  `a_refused_allow_leaves_the_switch_off_with_the_helms_words`,
+  `a_refused_allow_shows_the_helms_words_in_the_warning_and_leaves_the_switch_off`,
   `turning_tunnels_off_saves_at_once_and_a_refusal_restores_on`,
   `a_tunnel_press_during_another_save_asks_nothing_and_says_why`,
   `turning_tunnels_off_during_another_save_sends_nothing_and_says_why`, and
-  `an_allow_whose_save_meets_another_says_so_under_the_switch`. The warning itself, its words and its save are the
+  `an_allow_whose_save_meets_another_says_so_in_the_warning`. The warning itself, its words and its save are the
   terminal area's (`docs/gpui/parity/terminal.md`). Pending: focus after a mouse press and Cancel on a Mac, where the
   click leaves the switch unfocused and focus goes back to what held it before; the tests decide focus by Linux's rule.
 - Terminal's **File types to open with Cmd-click** field, which no browser spec covered (it was the desktop app's only),
@@ -1599,10 +1599,11 @@ Where the port does not match the old app, and why. Each stays until the work na
   value in both directions while a request ran. Here turning it off is a draft's save like any switch's, which shows the
   value being saved (the area's no-optimistic-copy rule allows a pending value only as the draft); turning it on still
   shows the stored value until the helm pushes consent.
-- **When Allow's save meets another preference save, the busy line shows under the tunnel switch.** The press checks the
-  preference row's key before asking, so this happens only when a save starts while the warning is up. The words are
+- **When Allow's save meets another preference save, the busy line shows inside the tunnel warning.** The press checks
+  the preference row's key before asking, so this happens only when a save starts while the warning is up. The words are
   Settings' own busy line ("Not saved: another operation was in progress. Try again."), which the terminal area's tunnel
-  entry point gives as its refusal text.
+  warning shows as its refusal text, with Allow armed again; a refusal of Allow's save by the helm shows there too,
+  never under the switch.
 - **A tunnel switch refusal that arrives after Settings has closed is shown nowhere.** The old app's tunnel controller
   put such a failure in its global tunnel notice when no control was left to show it. A close waits for the switch's
   save (R-NR1D5), so this happens only when Settings goes without one, as when its window closes. Then, as for every

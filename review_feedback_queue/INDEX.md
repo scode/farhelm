@@ -506,10 +506,6 @@ consequences.
 - [`trailing-startup-completed-upload.md`](trailing-startup-completed-upload.md) — A file can finish uploading after
   setup fails without showing where it went.
 
-- [`trailing-tunnel-consent-save.md`](trailing-tunnel-consent-save.md) — The tunnel question closes before Allow is
-  saved, so a failed save leaves no way to retry in the dialog. The tunnel and prompt rules disagree about when to
-  close.
-
 - [`trailing-startup-empty-history.md`](trailing-startup-empty-history.md) — After setup fails and empties history, Down
   can stop restoring your draft. Reopening the view can still recover it.
 

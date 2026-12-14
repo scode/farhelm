@@ -24,7 +24,12 @@
 //!   Linux too.
 //! - **Consent.** The first tunnel asks the security warning ([`consent_question`]); Allow saves the shared
 //!   `tunnel_consent` preference, and only then is the tunnel opened. Whether to ask is read from the pushed
-//!   preference at the click, so a consent given or withdrawn in Settings counts at once.
+//!   preference at the click, so a consent given or withdrawn in Settings counts at once. The warning is a fallible
+//!   centered question ([`ask_consent_about`], R-GYPW2, R-X70QV): it stays up with its answers frozen while the save
+//!   is out, shows a refused save (the helm's words, or the store's busy line) inside itself with Allow armed again,
+//!   and closes only once the save is stored. What follows a stored save (here the open) runs only if the warning was
+//!   still up then: a warning that closed early, with the state that asked it or on a reset (R-PT006), opens nothing
+//!   (R-CJBKS). A failure of the open itself still goes to the notice below (R-14Z7Z).
 //! - **Opening.** `POST /api/sessions/{id}/tunnels/open` with the link as printed. The helm picks the local port, opens
 //!   the browser at `127.0.0.1:<port>` itself with the rest of the URL kept, and reuses a tunnel already open for the
 //!   same target. The GUI opens nothing. The command goes through the operation store on the session's tunnel key
@@ -45,7 +50,9 @@
 //!   answers, so returning meanwhile shows the same pending state and the answer lands in it
 //!   ([`Tunnels::for_session`]). Both are kept under the UI session, so a reset starts them over.
 //! - **Settings' switch** asks the same warning through [`ask_consent`] and saves the same preference, and so does an
-//!   approval card's Tunnel and open ([`ask_consent_about`]), whose warning goes with the card's request.
+//!   approval card's Tunnel and open ([`ask_consent_about`]), whose warning goes with the card's request. All three
+//!   openers share one question and one save; only what follows a stored save differs (the open, the card's answer, or
+//!   nothing for Settings, whose switch follows the pushed consent).
 //!
 //! The list takes focus as it opens, on Close all. Tab and Shift-Tab walk its controls and go on out of it, which closes
 //! it without moving focus back; Escape closes it and returns focus to where it was before the list opened (R-Z7T07,
@@ -55,7 +62,9 @@ use farhelm_grid_model::tunnel_port;
 use farhelm_helm_client::{ApiPath, Method};
 use farhelm_input_mapping::Platform;
 use farhelm_proto::ui_channel::{PREFERENCES_KEY, Preferences};
+use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
+use std::rc::Rc;
 
 use farhelm_proto::ui_channel::{HostView, SessionRow};
 use gpui::{
@@ -531,6 +540,9 @@ impl Tunnels {
     /// Open `url` through a tunnel, as a Cmd-click on its link asks: after the security warning when consent has not
     /// been given, otherwise at once. `mark` is the click's, so a warning never opens after the user moved on. Only
     /// called for a link [`Tunnels::destination`] offered a tunnel for, so the helm already confirmed a remote host.
+    ///
+    /// The warning is [`ask_consent_about`]'s: a refused consent save shows inside it, not in this state's notice, and
+    /// the open is sent only once the save is stored with the warning still up and this state still alive.
     pub(crate) fn open(
         &mut self,
         url: String,
@@ -545,20 +557,12 @@ impl Tunnels {
         }
         let tunnels = cx.weak_entity();
         // The warning is about the session's tunnel state: it closes, unanswered, once that state goes, which is when
-        // the session's views go unless an open or close still in flight keeps it a while longer.
+        // the session's views go unless an open or close still in flight keeps it a while longer. A consent save does
+        // not keep it: the save runs on without it, and its success then opens nothing (R-CJBKS).
         let subject = Subject::of(&cx.entity());
-        let warning = prompt::ask(
-            consent_question(url),
-            Some(subject),
-            mark,
-            move |url, _, cx| allow_then_open(tunnels, url, cx),
-            window,
-            cx,
-        );
-        // Its box above the approval cards, as the old warning was however opened (`layers::above_approval_region`).
-        if let Some(warning) = warning {
-            layers::above_approval_region(warning, window, cx);
-        }
+        ask_consent_about(Some(subject), mark, window, cx, move |cx| {
+            let _ = tunnels.update(cx, |tunnels, cx| tunnels.send_open(url, cx));
+        });
     }
 
     /// Send the open command for `url` on the session's tunnel key; a refusal goes to the notice, a success re-reads.
@@ -697,7 +701,7 @@ impl Tunnels {
     ///
     /// [`Tunnels::close`] cleared the kept failures as the run started, and the run collects its own lines apart from
     /// them, so whatever is kept now was said during the run and not dismissed: a Cmd-click refused as busy (no gesture
-    /// checks for a close under way), or a consent save refused after its warning was answered. Replacing them with the
+    /// checks for a close under way), also one sent once its warning's consent was stored. Replacing them with the
     /// run's lines would put that refusal away, before it was ever drawn if the run ended before the next paint, though
     /// nothing newer started (R-14Z7Z, R-97RYH). So the run's lines come first, as the run started before anything it
     /// overlapped, and the kept ones after them; all stay until dismissed or the next open or close starts.
@@ -836,15 +840,28 @@ pub(crate) fn session_host_name(session: &str, cx: &App) -> Option<HostText> {
 }
 
 /// Save the shared consent (`PUT /api/preferences`, `tunnel_consent: true`) on the preferences key, and tell `done`
-/// whether it was stored: the helm's refusal, or that another preferences save is still in flight, as the reason.
-/// With no UI session (the app is between connections) nothing is sent and `done` is never called: the reset that
-/// ended the session already put up its own notice, and its dialogs, this question among them, are gone.
+/// whether it was stored. `done` is called exactly once on every path, with a "Not saved:" reason when nothing was
+/// stored: the helm's refusal, another preferences save still in flight, or a save that could not be sent at all (no
+/// UI session, a store a reset retired, a request that does not build). The warning waiting on it is fallible, and an
+/// attempt nothing settles would leave it frozen until its subject goes or a reset closes it. A reset normally closes
+/// the warning before any of the unsent cases can be reached, and settling an attempt whose question is gone does
+/// nothing, so reporting them costs nothing and does not rest on that order.
+///
+/// The save is the operation store's, not the warning's: it runs to its reply even if the warning that asked it has
+/// closed meanwhile, and the preferences key stays claimed until then (R-CJBKS).
 fn save_consent(cx: &mut App, done: impl FnOnce(Result<(), HostText>, &mut App) + 'static) {
-    let (Some(operations), Ok(command)) = (
-        session::current_operations(cx),
-        crate::settings::preference_command(json!({ "tunnel_consent": true })),
-    ) else {
+    let Some(operations) = session::current_operations(cx) else {
+        done(Err(not_saved(None)), cx);
         return;
+    };
+    let command = match crate::settings::preference_command(json!({ "tunnel_consent": true })) {
+        Ok(command) => command,
+        // The route is a constant, so this is a bug report.
+        Err(error) => {
+            tracing::debug!(?error, "tunnel consent save not built");
+            done(Err(not_saved(Some(&NotStarted::Path(error)))), cx);
+            return;
+        }
     };
     // The completion is handed over to whichever of the two paths runs: the reply, or the refusal to start.
     let done = std::rc::Rc::new(std::cell::RefCell::new(Some(done)));
@@ -860,74 +877,119 @@ fn save_consent(cx: &mut App, done: impl FnOnce(Result<(), HostText>, &mut App) 
             }
         })
     });
-    match started {
-        Ok(()) => {}
-        // Another preferences save is in flight (an earlier Allow, or a Settings change): say so rather than nothing.
-        Err(NotStarted::Busy(_)) => {
-            if let Some(done) = done.borrow_mut().take() {
-                // A save's lead-in and the store's shared reason, as every save the store refuses as busy words it.
-                let reason = format!("Not saved: {}", NotStarted::BUSY_REASON);
-                done(Err(HostText::from_host(reason)), cx);
-            }
+    // Another preferences save in flight (an earlier Allow, or a Settings change), a retired store or an unbuildable
+    // path: each is said rather than nothing.
+    if let Err(not_started) = started {
+        tracing::debug!(?not_started, "tunnel consent was not saved");
+        if let Some(done) = done.borrow_mut().take() {
+            done(Err(not_saved(Some(&not_started))), cx);
         }
-        Err(not_started) => tracing::debug!(?not_started, "tunnel consent was not saved"),
     }
 }
 
-/// After Allow: save consent, then open `url`. A refused save shows in the notice and opens nothing.
-fn allow_then_open(tunnels: WeakEntity<Tunnels>, url: String, cx: &mut App) {
-    save_consent(cx, move |saved, cx| {
-        let _ = tunnels.update(cx, |tunnels, cx| match saved {
-            Ok(()) => tunnels.send_open(url, cx),
-            Err(reason) => tunnels.say(reason, cx),
-        });
-    });
+/// Why a consent save was not sent, after a save's lead-in, in the words Settings' custom agent editor gives the same
+/// cases; a busy key gets the store's shared reason, as every save the store refuses as busy words it (R-NFHE1). `None`
+/// is no UI session at all.
+fn not_saved(not_started: Option<&NotStarted>) -> HostText {
+    let reason = match not_started {
+        Some(NotStarted::Busy(_)) => NotStarted::BUSY_REASON,
+        Some(NotStarted::Retired) => "the connection to the helm was reset. Try again.",
+        Some(NotStarted::Path(_)) => "Farhelm could not build the request.",
+        None => "Farhelm is disconnected from the helm. Try again after it reconnects.",
+    };
+    HostText::from_host(format!("Not saved: {reason}"))
 }
 
 /// Settings' way into the tunnel warning, for its switch (R-Z0J91: tunnels stay off "until they accept the warning"):
-/// ask the warning now, unless the user moved on since `mark`, and on Allow save the shared consent and tell `done`
-/// whether it was stored. Cancel, Escape and closing the question save nothing and call nothing. Focus returns to what
-/// held it when the question opened (the switch). Turning tunnels off needs no warning and is Settings' own save.
-pub(crate) fn ask_consent(
-    mark: &Mark,
-    window: &mut Window,
-    cx: &mut App,
-    done: impl FnOnce(Result<(), HostText>, &mut App) + 'static,
-) -> Option<LayerId> {
-    ask_consent_about(None, mark, window, cx, done)
+/// ask the warning now, unless the user moved on since `mark`; its Allow saves the shared consent, and a refusal shows
+/// inside the warning ([`ask_consent_about`]). Nothing follows a stored save here: the helm pushes the stored consent
+/// before it answers (R-6XCCZ), and the switch follows the push. Cancel, Escape and closing the question save nothing.
+/// Focus returns to what held it when the question opened (the switch). Turning tunnels off needs no warning and is
+/// Settings' own save.
+pub(crate) fn ask_consent(mark: &Mark, window: &mut Window, cx: &mut App) -> Option<LayerId> {
+    ask_consent_about(None, mark, window, cx, |_| {})
 }
 
-/// [`ask_consent`] for an approval card's Tunnel and open: the warning goes when `subject` (the card's request) does,
-/// as the old app retired a card's warning when its card vanished, so an Allow can never save consent for a request
-/// that no longer waits. Focus returns to the card's button.
+/// The tunnel warning every opener asks (a Cmd-click through [`Tunnels::open`], Settings through [`ask_consent`], an
+/// approval card's Tunnel and open), as one fallible centered question (R-GYPW2, R-VMEW7, R-X70QV): Allow saves the
+/// shared consent ([`save_consent`]) and keeps the warning up, every answer frozen, until the save answers. A refusal,
+/// the helm's or the store's busy line while another preferences save is out, shows inside the warning and arms its
+/// answers again, so Allow can be pressed again; nothing retries by itself (R-9VCZC). A stored save closes the warning
+/// and then runs `stored`, the opener's follow-up, at most once.
+///
+/// `subject`, when given, closes the warning when it goes (a card's request, the Cmd-click's tunnel state), as the old
+/// app retired a card's warning when its card vanished, so an Allow can never save consent for a request that no
+/// longer waits. A reset closes it too. Either close may come while the save is out: the save still runs to its
+/// answer, under the preferences key while the UI session lasts (R-CJBKS), but `stored` does not run, even when that
+/// answer is a success, since the user's Allow was for a warning that is gone (R-PT006). That is checked here, on the
+/// warning's own layer, rather than left to each follow-up's own source check.
+///
+/// Focus starts on Cancel (R-4PAGG), and returns to where it was when the warning opened. The box is drawn above the
+/// approval cards (R-4PRNS), so the card that asked cannot cover it.
 pub(crate) fn ask_consent_about(
     subject: Option<Subject>,
     mark: &Mark,
     window: &mut Window,
     cx: &mut App,
-    done: impl FnOnce(Result<(), HostText>, &mut App) + 'static,
+    stored: impl FnOnce(&mut App) + 'static,
 ) -> Option<LayerId> {
-    let warning = prompt::ask(
-        consent_question(()),
+    // Both are shared with every Allow, as a refused save's retry runs the answer's action again with a new attempt:
+    // the warning's layer, known once it opens, and the follow-up, taken by the one save that succeeds.
+    let layer: Rc<Cell<Option<LayerId>>> = Rc::default();
+    let stored = Rc::new(Cell::new(Some(stored)));
+    let asked = Rc::clone(&layer);
+    let warning = prompt::ask_fallible(
+        consent_question(),
         subject,
         mark,
-        move |(), _, cx| save_consent(cx, done),
+        move |(), attempt, window, cx| {
+            let (layer, stored, handle) = (
+                Rc::clone(&asked),
+                Rc::clone(&stored),
+                window.window_handle(),
+            );
+            save_consent(cx, move |saved, cx| match saved {
+                Ok(()) => {
+                    // Asked before the attempt settles, since its success closes the warning: still up here means it
+                    // is this answer that closes it.
+                    let up = layer.get().is_some_and(|layer| {
+                        handle
+                            .update(cx, |_, window, cx| layers::is_open(layer, window, cx))
+                            .unwrap_or(false)
+                    });
+                    attempt.succeeded(cx);
+                    if up && let Some(stored) = stored.take() {
+                        stored(cx);
+                    }
+                }
+                Err(reason) => attempt.failed(refusal_line(&reason), cx),
+            });
+        },
         window,
         cx,
     );
-    // Its box above the approval cards, so the card that asked cannot cover it (`layers::above_approval_region`).
     if let Some(warning) = warning {
+        layer.set(Some(warning));
         layers::above_approval_region(warning, window, cx);
     }
     warning
 }
 
-/// The security warning asked before the first tunnel opens, whose Allow acts on `frozen`: R-NM54E's
+/// The element id of a refused consent save's line inside the warning, which tests find it by.
+pub(crate) const CONSENT_REFUSAL_ID: &str = "tunnel-consent-refused";
+
+/// What the warning shows when its consent save is refused: `reason` as it came, the helm's words or the store's busy
+/// line, with no words of the app's before them, as the old notice and Settings' switch showed it.
+fn refusal_line(reason: &HostText) -> HostSentence {
+    HostSentence::new(CONSENT_REFUSAL_ID).host(reason)
+}
+
+/// The security warning asked before the first tunnel opens: R-NM54E's
 /// consequences in the old dialog's words. The old dialog's third paragraph, about links from other
 /// `127.0.0.1` pages into the standalone helm, is left out: it was about the browser interface, which is gone. Focus
 /// starts on Cancel, since Allow widens what a remote page can do on this Mac. Shift-Tab reaches the warning's
 /// text so a keyboard user can scroll it even when the dialog can only show the first few lines.
-pub(crate) fn consent_question<T: Clone + 'static>(frozen: T) -> Question<T> {
+pub(crate) fn consent_question() -> Question<()> {
     let allow = Answer::new(
         "Allow tunnels",
         HoverHelp::tooltip("Allow tunnels from remote sessions; Settings can turn them off again"),
@@ -937,7 +999,7 @@ pub(crate) fn consent_question<T: Clone + 'static>(frozen: T) -> Question<T> {
     // including the value AccessKit uses for static text on the Mac. The summary comes first, above the scroll stop.
     let paragraph =
         |id: &'static str, words: &'static str| HostSentence::new(id).text(words).with_live_value();
-    Question::new("Allow tunnels from remote sessions?", allow, frozen)
+    Question::new("Allow tunnels from remote sessions?", allow, ())
         .summary(paragraph(
             "tunnel-trust",
             "Remote pages share this Mac's local browser trust",
@@ -959,6 +1021,9 @@ pub(crate) fn consent_question<T: Clone + 'static>(frozen: T) -> Question<T> {
         ))
         .scroll_stop("Tunnel risks")
         .starts_on_cancel()
+        // R-K8WN2 lists the warning among the dialogs whose empty space keeps focus on the control in use, and a
+        // fallible answer needs the rule (R-X70QV): a click there during the save leaves focus on the busy Allow.
+        .keeps_focus_on_empty_click()
 }
 
 /// Every opener must expose the complete warning before the answers. A title and two working buttons alone let a

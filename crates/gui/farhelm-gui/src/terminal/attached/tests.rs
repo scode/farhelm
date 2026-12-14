@@ -6673,9 +6673,11 @@ fn a_second_open_while_one_is_in_flight_says_so(cx: &mut TestAppContext) {
 }
 
 /// Allow is only half the answer: if the helm refuses to store consent, no tunnel may open, and the user must hear
-/// why. Specified: a refused consent save shows the helm's words in the notice and sends no open.
+/// why where they gave it (R-GYPW2, R-0GZCQ): the warning is fallible, so the refusal shows inside it rather than in
+/// the terminal's tunnel notice after the warning has gone. Specified: a refused consent save leaves the warning up
+/// with the helm's words inside it, sends no open and puts nothing in the notice.
 #[gpui::test]
-fn a_refused_consent_save_shows_why_and_opens_nothing(cx: &mut TestAppContext) {
+fn a_refused_consent_save_shows_why_in_the_warning_and_opens_nothing(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.on_a_mac();
     h.attach_showing(LOOPBACK_LINE);
@@ -6700,7 +6702,16 @@ fn a_refused_consent_save_shows_why_and_opens_nothing(cx: &mut TestAppContext) {
     );
     settle(h.cx);
     assert_eq!(h.helm.commands(), [], "no open");
-    assert_eq!(h.tunnel_notice().as_deref(), Some("the store is read-only"));
+    assert!(
+        h.cx.debug_bounds("prompt").is_some(),
+        "the warning stays up"
+    );
+    assert_eq!(
+        test_support::label(h.cx, tunnels::CONSENT_REFUSAL_ID).as_deref(),
+        Some("the store is read-only"),
+        "with the helm's words inside it"
+    );
+    assert_eq!(h.tunnel_notice(), None, "and nothing in the notice");
 }
 
 /// A failed read must not cost the offer for as long as the terminal is open, nor be sent again every frame while
@@ -6783,11 +6794,15 @@ fn dismissing_the_tunnel_notice_does_not_reach_the_terminal(cx: &mut TestAppCont
     assert_eq!(h.sent(), [], "and the program heard nothing of the press");
 }
 
-/// Allow can meet another preferences save still in flight (an earlier Allow whose answer has not come, or a Settings
-/// change); the click must then say so rather than do nothing. Specified: with one consent save unanswered, a second
-/// Allow sends nothing more and the notice gives a save's busy line ("Not saved: " and the store's shared reason).
+/// Allow can meet another preferences save still in flight (a Settings change, or an agent's preference write), and
+/// the press must then say so rather than do nothing; the warning is where the user pressed, so it says so there, in a
+/// save's busy words (R-NFHE1), and Allow can be pressed again once that save is done. While Allow's own save is out
+/// the warning's answers are frozen, so a second Allow cannot send a second save. Specified: with an outside
+/// preferences save unanswered, Allow sends nothing, the warning stays up showing "Not saved: " and the store's shared
+/// reason, and the tunnel notice stays empty; after that save answers, Allow sends the consent save; a further Allow
+/// while it is out sends nothing; once it is stored the warning closes and the open is sent.
 #[gpui::test]
-fn a_second_allow_while_consent_is_still_saving_says_so(cx: &mut TestAppContext) {
+fn allow_meeting_another_preference_save_says_so_in_the_warning(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.on_a_mac();
     h.attach_showing(LOOPBACK_LINE);
@@ -6796,22 +6811,67 @@ fn a_second_allow_while_consent_is_still_saving_says_so(cx: &mut TestAppContext)
     let on = h.at_cell(12, 0);
     h.rest_on(on);
     h.answer_tunnel_read(true);
+    let started = h.cx.update(|_, cx| {
+        let operations = crate::session::current_operations(cx).expect("the premise: a UI session");
+        let command = crate::settings::preference_command(serde_json::json!({ "compact": true }))
+            .expect("the path builds");
+        operations.update(cx, |operations, cx| {
+            operations.start(
+                &crate::operations::OpKey::preferences(),
+                command,
+                cx,
+                |_, _| {},
+            )
+        })
+    });
+    assert!(started.is_ok(), "the premise: the outside save is out");
+    let outside = h.helm.commands();
+    assert_eq!(outside.len(), 1, "the premise: only the outside save");
     test_support::show_next_frame(h.cx);
     h.click_with(on, cmd());
     click(h.cx, "prompt-confirm");
-    assert_eq!(
-        h.helm.commands().len(),
-        1,
-        "the premise: the first consent save is out"
+    assert_eq!(h.helm.commands(), [], "Allow's save could not start");
+    assert!(
+        h.cx.debug_bounds("prompt").is_some(),
+        "the warning stays up"
     );
-    h.rest_on(on);
-    test_support::show_next_frame(h.cx);
-    h.click_with(on, cmd());
-    click(h.cx, "prompt-confirm");
-    assert_eq!(h.helm.commands(), [], "no second save");
     assert_eq!(
-        h.tunnel_notice().as_deref(),
-        Some("Not saved: another operation was in progress. Try again.")
+        test_support::label(h.cx, tunnels::CONSENT_REFUSAL_ID).as_deref(),
+        Some("Not saved: another operation was in progress. Try again."),
+        "saying why inside it"
+    );
+    assert_eq!(h.tunnel_notice(), None, "not in the notice");
+
+    h.helm.reply(outside[0].id, 204, None);
+    settle(h.cx);
+    click(h.cx, "prompt-confirm");
+    let save = h.helm.commands();
+    assert_eq!(
+        save.iter()
+            .map(|c| (c.path.as_str(), c.body.clone()))
+            .collect::<Vec<_>>(),
+        [(
+            "/api/preferences",
+            Some(serde_json::json!({ "tunnel_consent": true }))
+        )],
+        "Allow again sends the consent save"
+    );
+    click(h.cx, "prompt-confirm");
+    assert_eq!(h.helm.commands(), [], "a further Allow waits for it");
+    h.tunnel_consent(true);
+    let reads = h.helm.commands();
+    h.helm.reply(save[0].id, 204, None);
+    settle(h.cx);
+    assert!(
+        h.cx.debug_bounds("prompt").is_none(),
+        "the stored save closes the warning"
+    );
+    let open = h.helm.commands();
+    assert_eq!(
+        open.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(),
+        ["/api/sessions/s1/tunnels/open"],
+        "and the open is sent; the pushed consent's reads were {:?}",
+        reads.iter().map(|c| c.path.as_str()).collect::<Vec<_>>()
     );
 }
 
@@ -8037,23 +8097,23 @@ fn a_rows_close_button_closes_only_its_tunnel(cx: &mut TestAppContext) {
 }
 
 /// Settings' tunnel switch turns tunnels on only through the same warning (R-Z0J91: consent is "off until accepted"),
-/// so the terminal area offers it a way in. Specified: the warning's box is drawn above the approval cards;
-/// Allow saves `tunnel_consent: true` and reports the save as stored; Cancel saves nothing and reports nothing.
+/// so the terminal area offers it a way in, and that warning is the fallible one every opener shares (R-GYPW2): it must
+/// not close before the helm has stored the consent. Specified: the warning's box is drawn above the approval cards;
+/// Cancel saves nothing; Allow saves `tunnel_consent: true` and leaves the warning up until the helm answers, and the
+/// helm's answer closes it.
 #[gpui::test]
 fn settings_way_into_the_warning_saves_consent_only_on_allow(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach_showing("hello");
-    let saved: Rc<RefCell<Vec<Result<(), String>>>> = Rc::default();
-    let record = saved.clone();
-    h.cx.update(|window, cx| {
-        let mark = focus::Mark::take(cx);
-        tunnels::ask_consent(&mark, window, cx, move |result, _| {
-            record
-                .borrow_mut()
-                .push(result.map_err(|reason| reason.raw().to_string()));
+    // Settings' call, with a mark taken now.
+    fn ask(h: &mut Harness<'_>) {
+        h.cx.update(|window, cx| {
+            let mark = focus::Mark::take(cx);
+            tunnels::ask_consent(&mark, window, cx)
         });
-    });
-    settle(h.cx);
+        settle(h.cx);
+    }
+    ask(&mut h);
     let raised =
         h.cx.update(|window, cx| crate::layers::top_is_above_approval_region(window, cx));
     assert!(
@@ -8062,17 +8122,12 @@ fn settings_way_into_the_warning_saves_consent_only_on_allow(cx: &mut TestAppCon
     );
     click(h.cx, "prompt-cancel");
     assert_eq!(h.helm.commands(), [], "Cancel saves nothing");
-    assert!(saved.borrow().is_empty(), "and reports nothing");
-    let record = saved.clone();
-    h.cx.update(|window, cx| {
-        let mark = focus::Mark::take(cx);
-        tunnels::ask_consent(&mark, window, cx, move |result, _| {
-            record
-                .borrow_mut()
-                .push(result.map_err(|reason| reason.raw().to_string()));
-        });
-    });
-    settle(h.cx);
+    assert!(
+        h.cx.debug_bounds("prompt").is_none(),
+        "and closes the warning"
+    );
+
+    ask(&mut h);
     click(h.cx, "prompt-confirm");
     let save = h.helm.commands();
     assert_eq!(
@@ -8084,9 +8139,16 @@ fn settings_way_into_the_warning_saves_consent_only_on_allow(cx: &mut TestAppCon
             Some(serde_json::json!({ "tunnel_consent": true }))
         )]
     );
+    assert!(
+        h.cx.debug_bounds("prompt").is_some(),
+        "the warning stays up while Allow's save is out"
+    );
     h.helm.reply(save[0].id, 204, None);
     settle(h.cx);
-    assert_eq!(*saved.borrow(), [Ok(())], "Allow's save is reported stored");
+    assert!(
+        h.cx.debug_bounds("prompt").is_none(),
+        "the stored save closes it"
+    );
 }
 
 // ---- The dimmed, inert terminal ----------------------------------------------------------------------------------
