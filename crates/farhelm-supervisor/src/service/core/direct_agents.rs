@@ -3119,14 +3119,25 @@ impl Supervisor {
         let old = entry.direct.clone();
         let old_status = old.as_ref().map(DirectAgentHandle::status);
         let named_given = named.is_some();
+        // The stored capture and the runtime's report are each read back
+        // through the kind's own check for that form (R-V4QDG): a value this
+        // build cannot use (a reserved locator, a malformed id) is treated as
+        // no conversation, never handed to the agent to resume.
+        let kind = entry.snapshot.kind;
         let conversation = named
             .map(|named| named.conversation)
-            .or_else(|| snapshot.captured_conversation.clone())
+            .or_else(|| {
+                snapshot
+                    .captured_conversation
+                    .clone()
+                    .filter(|value| crate::agent_kind::accepts_stored_conversation(kind, value))
+            })
             .or_else(|| {
                 old_status
                     .as_ref()
                     .and_then(|status| status.core.as_ref())
                     .and_then(|core| core.conversation.clone())
+                    .filter(|value| crate::agent_kind::accepts_reported_conversation(kind, value))
             });
         let Some(conversation) = conversation else {
             return Err(RequestError::new(
@@ -3176,7 +3187,6 @@ impl Supervisor {
         // closed, so the new host carries what the run said up to the close;
         // this one stands in when that later read is of another
         // conversation.
-        let kind = entry.snapshot.kind;
         let recordable = move |id: &str| crate::agent_kind::accepts_reported_conversation(kind, id);
         let decided = restart_carry(
             old.as_ref().map(DirectAgentHandle::carried_run),
@@ -3780,6 +3790,13 @@ impl Supervisor {
     ) {
         let id = &entry.info.id;
         let generation = aborted.map_or(entry.generation, |(generation, _)| generation);
+        // The stop check and the start happen under the session map's lock,
+        // which the orderly stop holds while it sets `stopping` (R-4TAK1): a
+        // runtime started here is then either refused because the stop has
+        // begun or in the map before the stop closes what the map holds.
+        // Checked before taking the lock, a stop could begin in between and
+        // close the map without this runtime, which would then outlive it.
+        let mut sessions = self.sessions.lock().await;
         let direct = entry
             .direct
             .as_ref()
@@ -3810,7 +3827,6 @@ impl Supervisor {
                 entry.run.launch_boot_ended,
             ),
         };
-        let mut sessions = self.sessions.lock().await;
         let republished = super::relaunched_entry_with(
             entry,
             entry.info.clone(),
@@ -3850,10 +3866,12 @@ impl Supervisor {
         info.agent_kind = launch.agent_kind();
         info.launch = launch.clone();
         info.status = farhelm_proto::SessionStatus::Unknown;
+        // Under the session map's lock, for the reason
+        // `reopen_previous_runtime` gives (R-4TAK1).
+        let mut sessions = self.sessions.lock().await;
         let direct = socket
             .filter(|_| !self.hosts_stopping())
             .map(|socket| self.start_direct_runtime(id, generation, launch.agent_kind(), socket));
-        let mut sessions = self.sessions.lock().await;
         let published = super::relaunched_entry_with(
             entry,
             info,
@@ -4260,5 +4278,108 @@ mod listed_status_tests {
             core: Some(core),
         };
         assert!(listed_status(&connected) != listed_status(&lost));
+    }
+}
+
+#[cfg(test)]
+mod stop_ordering_tests {
+    use super::super::tests::{StateDir, dummy_exe, entry_with};
+    use super::super::{SessionEntry, Supervisor};
+    use crate::direct_agent::runtime::Link;
+    use crate::direct_agent::{DirectAgentHandle, DirectStatus};
+    use crate::store::LastOutcome;
+    use std::sync::Arc;
+    use std::sync::atomic::Ordering;
+
+    /// Which of the two paths that republish a session's runtime after a
+    /// failed Restart or Delete a case drives.
+    #[derive(Debug, Clone, Copy)]
+    enum Republish {
+        /// `reopen_previous_runtime`: a fresh runtime on the previous host.
+        Previous,
+        /// `publish_ambiguous_direct_restart`: a runtime on the new host a
+        /// failed Restart could not confirm ended.
+        Ambiguous,
+    }
+
+    /// Why: an orderly stop sets `stopping` under the session map's lock and
+    /// then closes every runtime the map holds (R-4TAK1). Both republish
+    /// paths used to check `stopping` and start their runtime before taking
+    /// that lock, so a stop beginning in between closed the map without the
+    /// new runtime, which was then published and left running past the stop.
+    ///
+    /// Specified: while the test holds the session map's lock, each path is
+    /// started and allowed to run until it waits on that lock; the test then
+    /// sets `stopping`, as the stop does under that lock, and releases it.
+    /// The republished entry has no runtime.
+    ///
+    /// The single-threaded runtime is the premise that the path really runs
+    /// up to its lock wait before `stopping` is set: each `yield_now` hands
+    /// the thread to the spawned task, which a multi-threaded runtime would
+    /// not guarantee, and a path that had not run yet would see the flag
+    /// either way.
+    #[farhelm_testtrace::test(flavor = "current_thread")]
+    async fn a_runtime_republished_as_the_stop_begins_is_not_started() {
+        for path in [Republish::Previous, Republish::Ambiguous] {
+            let state = StateDir::new();
+            let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+                .await
+                .expect("supervisor");
+            let old = DirectAgentHandle::reporting(DirectStatus {
+                link: Link::Connected,
+                core: None,
+            });
+            let mut entry = entry_with(None, LastOutcome::Running);
+            entry.direct = Some(old);
+            let entry: Arc<SessionEntry> = Arc::new(entry);
+            sup.sessions
+                .lock()
+                .await
+                .insert("s1".to_string(), Arc::clone(&entry));
+            let socket = state.path().join("agents").join("abcdefgh");
+
+            let held = sup.sessions.lock().await;
+            let task = tokio::spawn({
+                let sup = Arc::clone(&sup);
+                let entry = Arc::clone(&entry);
+                async move {
+                    match path {
+                        Republish::Previous => sup.reopen_previous_runtime(&entry, None).await,
+                        Republish::Ambiguous => {
+                            let launch = entry.info.launch.clone();
+                            sup.publish_ambiguous_direct_restart(
+                                &entry,
+                                &launch,
+                                2,
+                                None,
+                                Some(&socket),
+                            )
+                            .await;
+                        }
+                    }
+                }
+            });
+            // On this single-threaded test runtime, each yield lets the
+            // spawned path run until it waits on the lock held above; the
+            // fixed paths wait before deciding anything.
+            for _ in 0..8 {
+                tokio::task::yield_now().await;
+            }
+            // Sanity only: neither the fixed nor the broken path can finish
+            // while the lock is held, since both insert under it.
+            assert!(
+                !task.is_finished(),
+                "{path:?}: it cannot finish under the lock"
+            );
+            sup.stopping.store(true, Ordering::SeqCst);
+            drop(held);
+            task.await.expect("the republish task");
+
+            let published = sup.sessions.lock().await["s1"].clone();
+            assert!(
+                published.direct.is_none(),
+                "{path:?}: no runtime is started once the stop has begun"
+            );
+        }
     }
 }

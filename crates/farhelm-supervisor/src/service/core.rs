@@ -454,7 +454,26 @@ pub struct SupervisorTimeouts {
     /// Here so a test can hold the fence and reach the refusal without
     /// waiting out the production bound.
     pub seal_delete_wait: Duration,
+    /// See [`TAB_OPEN_CONNECT_WAIT`]: how long opening a tab waits for a
+    /// directly integrated agent's runtime that is still connecting to its
+    /// agent host. Here so a test of a runtime that never connects reaches
+    /// the refusal without waiting out the production bound.
+    pub tab_open_connect_wait: Duration,
 }
+
+/// How long opening a terminal tab waits for a directly integrated agent's
+/// runtime that is still connecting to its agent host to answer whether that
+/// host still runs (R-HHQBD).
+///
+/// A runtime connects and adopts its host asynchronously after a create or
+/// a reload (and adopts it again after a reconnect), and until it has,
+/// nothing says whether the host is running,
+/// gone (the restart gap) or unreadable. Admitting the open then could start a
+/// shell beside a host that has ended; refusing at once would fail a tab
+/// opened right after a session appears. One connection attempt's own deadline
+/// ([`crate::hosts::client::CONNECT_DEADLINE`]) is the bound: a runtime still
+/// connecting after it is treated as a host that cannot be read.
+pub const TAB_OPEN_CONNECT_WAIT: Duration = crate::hosts::client::CONNECT_DEADLINE;
 
 /// How long an environment Delete ([`ControlMsg::DeleteSessionOrSeal`]) may
 /// wait for the locks it needs before deciding anything: the session's agent
@@ -484,6 +503,7 @@ impl Default for SupervisorTimeouts {
             delete_host_end: super::session_hosts::DELETE_HOST_END_BUDGET,
             orphan_reclaim: ORPHAN_RECLAIM_BUDGET,
             seal_delete_wait: SEAL_DELETE_ADMISSION_WAIT,
+            tab_open_connect_wait: TAB_OPEN_CONNECT_WAIT,
         }
     }
 }
@@ -15225,6 +15245,29 @@ impl Supervisor {
         self: &Arc<Self>,
         session_id: &str,
     ) -> Result<TabInfo, RequestError> {
+        // A directly integrated agent's runtime still connecting has not yet
+        // said whether its host runs (R-HHQBD), so the open waits for its
+        // answer, up to a bound, BEFORE taking the session's lifecycle claim:
+        // the wait only reads, and under the claim a runtime stuck connecting
+        // would hold the session's Stop, Delete and Restart behind every
+        // queued tab open for the whole bound each. The gate below reads the
+        // link again under the claim, without waiting.
+        let pending = self
+            .sessions
+            .lock()
+            .await
+            .get(session_id)
+            .and_then(|entry| entry.direct.clone());
+        if let Some(direct) = pending {
+            let mut watch = direct.subscribe_status();
+            let _ = tokio::time::timeout(
+                self.timeouts.tab_open_connect_wait,
+                watch.wait_for(|status| {
+                    !matches!(status.link, crate::direct_agent::runtime::Link::Connecting)
+                }),
+            )
+            .await;
+        }
         let lifecycle = self.lifecycle_locks.claim(session_id).await;
         // Checked after the claim: a seal is decided under the deleted
         // session's own claim, and that session is the only one a sealed
@@ -15249,11 +15292,13 @@ impl Supervisor {
                 ),
             )
         };
-        let unreadable = |reason: &dyn std::fmt::Display| {
+        // `host` names what the agent runs in: a terminal agent's terminal
+        // host, or a directly integrated agent's agent host.
+        let unreadable = |host: &str, reason: &dyn std::fmt::Display| {
             RequestError::new(
                 ErrorKind::Conflict,
                 format!(
-                    "session {}'s agent terminal host cannot be read ({reason}), so no \
+                    "session {}'s {host} cannot be read ({reason}), so no \
                      terminal tab can be opened beside it",
                     truncate_for_error(session_id)
                 ),
@@ -15265,8 +15310,9 @@ impl Supervisor {
         // advice; and one that cannot be read is "could not tell" (the
         // plan's D-16), which refuses rather than open a tab beside it. A
         // directly integrated agent's host answers the same question through
-        // its runtime's link: connected or connecting takes tabs, gone or
-        // closed is the restart gap.
+        // its runtime's link: connected takes tabs, gone or closed is the
+        // restart gap. A runtime still connecting after the wait above has
+        // not answered, which is "could not tell" too.
         let agent = match (&entry.terminal, &entry.direct) {
             (Some(agent), _) => {
                 match agent.liveness() {
@@ -15274,21 +15320,26 @@ impl Supervisor {
                     | crate::hosts::Liveness::Exited { .. } => {}
                     crate::hosts::Liveness::Gone => return Err(restart_first()),
                     crate::hosts::Liveness::Unavailable { reason, .. } => {
-                        return Err(unreadable(&reason));
+                        return Err(unreadable("agent terminal host", &reason));
                     }
                 }
                 Some(agent.clone())
             }
             (None, Some(direct)) => {
                 match direct.status().link {
-                    crate::direct_agent::runtime::Link::Connecting
-                    | crate::direct_agent::runtime::Link::Connected => {}
+                    crate::direct_agent::runtime::Link::Connected => {}
+                    crate::direct_agent::runtime::Link::Connecting => {
+                        return Err(unreadable(
+                            "agent host",
+                            &"Farhelm is still connecting to it; try again shortly",
+                        ));
+                    }
                     crate::direct_agent::runtime::Link::Gone
                     | crate::direct_agent::runtime::Link::Closed => {
                         return Err(restart_first());
                     }
                     crate::direct_agent::runtime::Link::Unavailable { reason, .. } => {
-                        return Err(unreadable(&reason));
+                        return Err(unreadable("agent host", &reason));
                     }
                 }
                 None

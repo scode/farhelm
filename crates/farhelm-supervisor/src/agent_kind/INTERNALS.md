@@ -96,8 +96,9 @@ until the harness crate exists.
   path never costs capture.
 - R-JRR28: Only Claude's positional policy stores a transcript locator; Muse, Antigravity and custom agents keep plain
   IDs.
-- R-V4QDG: A raw Claude report is accepted only as a plain ID, so a hook cannot submit a `claude:` token; a stored value
-  may be either form.
+- R-V4QDG: Every kind checks a raw report with `accepts_reported_conversation` and a stored value read back with
+  `accepts_stored_conversation`, so a Claude hook cannot submit a `claude:` token while a stored Claude value may be
+  either form.
 - R-HW1VY: Claude's transcript is never verified as a record: it has no locator vendor and does not verify its resume
   target.
 - R-MY1TD: Bare Claude IDs stored by older builds stay resumable; a capture moving from bare ID to locator for the same
@@ -525,7 +526,10 @@ review
 A raw report is checked with `accepts_reported_conversation`; a stored value read back is checked with
 `accepts_stored_conversation`.
 
-enforced_by: review
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::a_direct_agent_offers_resume_only_for_a_conversation_its_kind_accepts,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_direct_restart_resumes_no_conversation_its_kind_refuses,
+review
 
 ### R-HW1VY: Claude's transcript is not a record
 
@@ -722,7 +726,8 @@ Beyond R-HW0AW: those paths are restart offers, template substitution and report
 
 Why: a malformed locator must be refused as a locator, not fall through and be accepted as an ID.
 
-enforced_by: test:crates/farhelm-supervisor/src/agent_kind/mod.rs::malformed_reserved_prefixes_reject_without_decoding
+enforced_by: test:crates/farhelm-supervisor/src/agent_kind/mod.rs::malformed_reserved_prefixes_reject_without_decoding,
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::a_direct_agent_offers_resume_only_for_a_conversation_its_kind_accepts
 
 ### R-ZQWWJ: OMP's header parser is its own
 

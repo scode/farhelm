@@ -57786,3 +57786,56 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: Fixed as decided. Change `umrzslwq`, bookmark
   `plan/direct-agent-supervisor-lifecycle/08-direct-agent-supervisor-status`, [#5579](https://github.com/scode/farhelm/pull/5579/changes).
+
+## trailing-direct-agent-supervisor-tab-restart-lock-bugs.md
+
+- Outcome: `fix code`.
+- Assessment: All 3 of 3 sub-items exist in code on main (04a8d5a6), with one reachability nuance in sub-item 3: 1.
+  (g15/f7) Confirmed: crates/farhelm-supervisor/src/service/core.rs:14691-14704 (open_tab) admits both Link::Connecting
+  and Link::Connected for direct-agent entries. Because reload starts direct runtimes asynchronously in Link::Connecting
+  (and connect_with / checkpoint adoption can take up to REFUSAL_WINDOW 3 s or CONNECT_DEADLINE 5 s), calling open_tab
+  during that window opens a shell tab beside a gone (restart-gap) or unreadable direct-agent host, violating
+  crates/farhelm-supervisor/src/service/core/host_launch/CONTRACT.md R-HHQBD ("Opening a tab requires the agent's host
+  (terminal host or agent host) to still run (its program or its final screen or transcript); an ended host is the
+  restart gap and an unreadable one refuses the open"). Also confirmed minor wording nit at core.rs:14665 ("agent
+  terminal host" for direct agents). Fix has a design choice: bounded brief wait for Link::Connecting to settle vs
+  immediate refusal while unadopted. 2. (g16/f1) Confirmed:
+  crates/farhelm-supervisor/src/service/core/direct_agents.rs:2161-2202 (reopen_previous_runtime) and 2210-2241
+  (publish_ambiguous_direct_restart) check !self.hosts_stopping() and call start_direct_runtime BEFORE acquiring
+  self.sessions.lock().await, unlike publishable_direct (lines 1001-1010) and checkpoint_hosts_for_exit_with_slots
+  (which sets stopping = true under self.sessions.lock().await). Directly violates direct_agent/INTERNALS.md R-4TAK1
+  ("The stop sets `stopping` under the session map's lock before it closes anything, so a create or Restart that
+  publishes a runtime afterwards must close it at publication (`publishable_direct`)"). 3. (g17/f7) Partly confirmed /
+  nuanced: - Confirmed: crates/farhelm-supervisor/src/agent_kind/mod.rs:2330-2338 (IntegrationSnapshot::restart_offer)
+  short-circuits StreamKind::DirectAgent to Some(_) => RestartOffer::Resume without calling accepts_stored_conversation
+  (contradicting agent_kind/INTERNALS.md R-V4QDG and R-HN4DH, and leaving AgentKind::AntigravityAcp at line 2400
+  unreachable dead code). - Confirmed: crates/farhelm-supervisor/src/service/core/direct_agents.rs:1716-1724
+  (restart_direct_session) uses snapshot.captured_conversation and old_status.core.conversation without filtering
+  through accepts_stored_conversation / accepts_reported_conversation, and acp.rs:893-898 (opened) stores raw
+  result.session_id without calling adapter.accepts_conversation (unlike new_conversation_opened for /clear at
+  acp.rs:1379, which does validate). - Nuance on reachability: in shipped callers (service/core.rs:13017-13067), if
+  record_direct_conversation refused to store a raw ID and no prior capture exists, snapshot.restart_offer is
+  NotCaptured and core.rs refuses plain Restart and unnamed Restart with BEFORE calling restart_direct_session (while
+  named Restart with uses named.conversation, not old_status.core.conversation). Thus the unvalidated in-memory fallback
+  is blocked by the caller's offer gate today, though invalid/reserved stored values bypass both restart_offer and
+  restart_direct_session. None of the 3 sub-items is fixed on main, in BUGS.md, covered by FILTER.md, or covered by any
+  unlanded plan in plans/queue/.
+- Decision: Accepted Q2 per-item recommendation (`fix code`: All three are small, clean guard fixes that bring the code
+  into compliance with existing supervisor rules; waiting briefly when opening a tab on a still-connecting direct agent
+  avoids spurious failures right after creating a session while still refusing gone or unreadable hosts.) on the
+  2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
+- Completion criteria: 1. In service/core.rs::open_tab (lines 14691-14704), do not admit Link::Connecting
+  unconditionally (R-HHQBD): either wait briefly (bounded) on direct.subscribe_status() for Link::Connecting to resolve
+  (refusing as unreadable if still connecting) or refuse Link::Connecting when unadopted; also fix the "agent terminal
+  host" wording at line 14665 for direct agents. 2. In service/core/direct_agents.rs::reopen_previous_runtime (lines
+  2161-2202) and publish_ambiguous_direct_restart (lines 2210-2241), check self.hosts_stopping() (or route through
+  publishable_direct) while holding self.sessions.lock().await before inserting the runtime (R-4TAK1). 3. In
+  agent_kind/mod.rs::IntegrationSnapshot::restart_offer (lines 2330-2338), validate captured with
+  accepts_stored_conversation(self.kind, id) before returning RestartOffer::Resume (R-V4QDG, R-HN4DH), and in
+  direct_agents.rs::restart_direct_session (lines 1716-1724) filter snapshot.captured_conversation with
+  accepts_stored_conversation and old_status.core.conversation with accepts_reported_conversation. Add focused unit
+  tests for all three guards. If execution reveals significant complexity the plan didn’t anticipate, use `queue block`
+  on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index
+  entry.
+- Execution: Fixed as decided. Change `tkpokmuw`, bookmark
+  `plan/direct-agent-supervisor-lifecycle/09-direct-agent-supervisor-tab`, [#5585](https://github.com/scode/farhelm/pull/5585/changes).
