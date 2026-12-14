@@ -139,8 +139,9 @@ the helm store (`crates/farhelm-helm/src/store.rs`, `crates/farhelm-helm/src/sto
   in the identity-change transaction.
 - R-MBK41: Each structured launch stores its accepted canonical destination beside the submitted spelling; browse may
   refine legacy unknown paths but never an accepted-create destination.
-- R-S3MJX: Only the helm's bounded create-admission transaction records an accepted repository; a peer's display
-  metadata cannot supply one.
+- R-S3MJX: Apart from a confirmed configuration import replacing the helm-wide repository history (R-YQD2C), only the
+  helm's bounded create-admission transaction records an accepted repository; a peer's display metadata cannot supply
+  one.
 - R-FHEFS: A fresh checkout keeps its actual cwd in history for diagnostics only; the folder-suggestion projection skips
   it.
 - R-SDCQG: Structured recent setups group by destination kind, canonical repository and the complete agent selection,
@@ -149,7 +150,8 @@ the helm store (`crates/farhelm-helm/src/store.rs`, `crates/farhelm-helm/src/sto
 **Repository history**
 
 - R-8RHAP: The helm-wide repository history is bounded; new entries need a user-initiated checkout, follow create
-  admission order, and survive host removal and adoption.
+  admission order, and survive host removal and adoption; a confirmed configuration import replaces the whole history
+  with the bundle's (R-YQD2C).
 - R-V97RC: Later creates inside an existing session-owned environment (Replace, an agent's create) record no history.
 
 ## Rules
@@ -588,7 +590,8 @@ enforced_by: review
 
 ### R-8RHAP: Helm-wide repository history
 
-The history is helm-wide, not per host.
+The history is helm-wide, not per host. A confirmed configuration import replaces the whole history with the bundle's
+(R-YQD2C).
 
 enforced_by:
 test:crates/farhelm-helm/src/store.rs::global_checkout_repository_history_uses_new_admissions_and_survives_host_removal,

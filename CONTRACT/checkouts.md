@@ -224,7 +224,8 @@ checkouts-trash part.
 
 **Repository suggestions**
 
-- R-WX9YP: Only successful user-initiated managed-checkout launches add new repository suggestions.
+- R-WX9YP: Only successful user-initiated managed-checkout launches add new repository suggestions; a confirmed
+  configuration import replaces the whole history with the file's (R-YQD2C).
 - R-4F17H: The helm shares repository history across all destinations, newest first, including new environments and
   offline hosts; removing a host keeps its repositories.
 - R-B4VPF: The launcher filters repository history as you type and always offers a valid manually entered pair.
@@ -946,11 +947,15 @@ test:crates/farhelm-supervisor/src/service/teardown.rs::deleting_an_unresolved_p
 
 ### R-WX9YP: Which launches add suggestions
 
-Agent-requested or failed launches add none.
+Agent-requested or failed launches add none. A confirmed configuration import replaces the history with the one the file
+carries, so it can bring suggestions no launch here made and drops this machine's earlier ones, the removed hosts'
+included (R-YQD2C).
 
 enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::only_user_checkouts_teach_global_repository_history
 
 ### R-4F17H: One shared repository history
+
+An import replaces the whole history (R-WX9YP).
 
 enforced_by:
 test:crates/farhelm-helm/src/store.rs::global_checkout_repository_history_uses_new_admissions_and_survives_host_removal,

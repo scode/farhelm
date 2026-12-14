@@ -42,6 +42,13 @@
 //!   used by supervisor transport, provisioning and credential delivery.
 //!   Registry access is resolved afresh for each operation, so a place host's
 //!   editable destination cannot become a stale container route.
+//! - Configuration bundles (`crate::store::config_bundle`) decide what moves
+//!   between machines through exhaustive methods only: host kinds through
+//!   `HostKind::config_bundle_role` (environment hosts never travel) and
+//!   `HostKind::removal_deletes_machine` (they block an import), recipe state
+//!   through a full destructure of [`recipes::RecipeState`] (it never travels)
+//!   and [`recipes::RecipeState::needs_cleanup`] (it blocks an import), and
+//!   stored places through [`farhelm_proto::Place::remap_host_id`].
 //!
 //! [`crate::provisioning::service::ProvisioningService`] owns the shared launch
 //! task: pending row, progress, private artifact, durable admission, credentials,

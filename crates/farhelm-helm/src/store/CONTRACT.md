@@ -6,12 +6,23 @@ summary = "helm.db: where it lives and what it holds, WAL/NORMAL with FULL for t
 depends = ["crates/farhelm-common","crates/farhelm-helm/src/client","crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/tensorlake","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/store"]
 wire_depends = ["crates/farhelm-supervisor"]
 implements = ["durability-and-upgrades","environments-credentials","harness-claude","settings-and-preferences","session-list","sessions-restart","destructive-consent","terminal-links","open-url-and-tunnels","file-links","hosts-provisioning","terminal-core","app-updates","feedback-announcements-help","desktop-chrome-and-ui","agent-integration","launch-agent-options","templates-quick-launch","session-view","hosts-connection","templates","launcher-flow","harness-grok","agent-cli-approvals","agent-cli-launch","session-status-row","session-identity","environments-sandbox-sessions","environments-containers","tensorlake-hosts","harness-cursor","checkouts","notifications-notices","notifications-alerts"]
+implements_rules = ["R-2CQ24", "R-XYM7C"]
 mixed = ["crates/farhelm-helm/src/store"]
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "size"
+reason = "the configuration bundle rules (R-YDKKK, R-XQSR9, R-YQD2C) took the file past 15.0 KB by under 0.5 KB after condensing; moving them to a submodule is left for spec maintenance"
 
 [[owns]]
 path = "crates/farhelm-helm/src/store.rs"
 tag = "permanent"
 reason = "module file beside its directory"
+
+[[owns]]
+path = "crates/farhelm-helm/src/store/config_bundle.rs"
+tag = "permanent"
+reason = "configuration bundle export, validation and import over helm.db (R-YDKKK, R-XQSR9, R-YQD2C)"
 
 [[owns]]
 path = "crates/farhelm-helm/tests/fixtures/helm-v26.sql"
@@ -35,9 +46,10 @@ what it holds, and how durable a write is once it returns.
   sign-in tables, the shared preference row and more (list in detail).
 - R-ZVRRD: Ordinary read-write connections use `synchronous=NORMAL` only after reading back an actual WAL mode, else
   keep FULL (exceptions: R-7D4YH, R-P98PP); losing the last commits on an OS crash or power loss is accepted.
-- R-7D4YH: Trust-revoking writes, including every save of an ordinary SSH host's credential choices, and the environment
-  seal run at FULL (EXTRA under a rollback journal) before acknowledgement and then restore the prior sync. Unrelated
-  preference patches stay NORMAL in WAL mode (list in detail).
+- R-7D4YH: Trust-revoking writes, including every save of an ordinary SSH host's credential choices and every
+  configuration bundle import, and the environment seal run at FULL (EXTRA under a rollback journal) before
+  acknowledgement and then restore the prior sync. Unrelated preference patches stay NORMAL in WAL mode (list in
+  detail).
 - R-0MBZD: On macOS, FULL and EXTRA writes are durable only to the drive's cache because SQLite does not request
   `F_FULLFSYNC` (accepted gap).
 - R-GTAAP: First-contact identity recording may stay at NORMAL sync, since a lost copy is relearned from the
@@ -51,6 +63,16 @@ what it holds, and how durable a write is once it returns.
 - R-KYHFQ: `hosts.credentials_json` stores ordinary SSH host credential choices by name (valid JSON, appended without
   rebuilding `hosts`; unreadable values list empty and keep last delivered files); identity adoption clears choices and
   state-file stamps in the same transaction (detail).
+
+**Configuration bundles**
+
+- R-YDKKK: An export is a `.tar.gz` of `manifest.json` and a scrubbed, compacted `helm.db` copy without installation
+  identity, runtime state or environment hosts; secrets only on opt-in (detail).
+- R-XQSR9: Loading a bundle unpacks it under caps, migrates and decodes it only in a private temporary copy, refuses
+  schema 0 or newer, and refuses with fixed text that names no bundle value but the manifest's validated version
+  (detail).
+- R-YQD2C: An import replaces portable configuration in one transaction, keeping this installation's identity, own host
+  and its grants, and per-install state; environment hosts, recipe artifacts or live work block it (detail).
 
 ## Rules
 
@@ -79,12 +101,15 @@ enforced_by: test:crates/farhelm-helm/src/store.rs::open_selects_durability_by_o
 The writes are host removal, every save of an ordinary SSH host's credential choices (including clearing them), all five
 host permission setters (host commands, managing sessions on the agent's own host, YOLO and both browser-link
 permissions), preference patches that set or clear tunnel consent, saving an agent's hook-setup consent
-(`set_agent_hook_setup`), and, though it revokes no trust, recording an environment seal (`remember_environment_seal`).
+(`set_agent_hook_setup`), the transaction that replaces the configuration from a bundle (`apply_config_bundle`, which
+can revoke every SSH host's grants, every credential and tunnel consent at once, R-YQD2C), and, though it revokes no
+trust, recording an environment seal (`remember_environment_seal`).
 
 Why: so a power loss cannot restore acknowledged trust revocations, and so a saved seal survives a power loss and a
 restarted helm can still finish the destruction (R-J8BDP), subject to the macOS limit in R-0MBZD.
 
-enforced_by: test:crates/farhelm-helm/src/store.rs::trust_revocations_commit_with_full_sync, review
+enforced_by: test:crates/farhelm-helm/src/store.rs::trust_revocations_commit_with_full_sync,
+test:crates/farhelm-helm/src/store/config_bundle.rs::an_import_commits_at_full_sync, review
 
 ### R-0MBZD: The macOS durability limit
 
@@ -139,3 +164,95 @@ it anyway.
 enforced_by: test:crates/farhelm-helm/src/store.rs::schema_108_adds_host_credential_choices_with_nothing_selected,
 test:crates/farhelm-helm/src/store.rs::adoption_clears_host_credential_choices_and_delivery_records,
 test:crates/farhelm-helm/src/store.rs::adoption_drops_a_malformed_delivery_record_instead_of_failing
+
+### R-YDKKK: What a configuration bundle holds
+
+The manifest names the format (`farhelm-config-bundle`, layout version 1), the exporting build's version, the schema
+version of the database beside it, whether credentials are included, and the launch templates that were bound to the
+exporting machine's own host. Both members are regular files at mode 0600.
+
+Never exported: the registry namespace, the creation build, entry UUIDs, the exporting machine's own host identity and
+permission grants, credential incarnations, sign-in, session, viewer-state, launch, folder and environment history,
+Podman claim, notice and announcement rows, environment hosts, recipe state, provider and delivery columns, and the
+per-install preferences (last selection, visit history, last container host, What's new baseline, welcome, the retired
+workspace-trust memory and tunnel consent). SSH hosts keep their identities, so the importing helm verifies each and
+offers Take over. A template bound to an environment host is bound to the unmatchable `host-not-exported`. App-level
+files and the Tensorlake SSH key are never part of a bundle. An export over the import caps is refused.
+
+Without credentials, the named credential catalog is deleted, recipes and SSH hosts keep their API endpoint base URLs
+but name no token, the ntfy token and topic are removed with alerts off (keeping the blocked-agent choice, R-8FHWR), and
+the Tensorlake API key is removed. With credentials, secrets stay and each credential's incarnation is replaced by a
+placeholder. The scrub deletes under `secure_delete` and the copy is then compacted, so no removed value survives in
+free pages or statistics.
+
+Why: a moved configuration must not make two installations look alike, and the file may leave the user's control.
+
+enforced_by:
+test:crates/farhelm-helm/src/store/config_bundle.rs::an_export_holds_exactly_a_manifest_and_a_scrubbed_database,
+test:crates/farhelm-helm/src/store/config_bundle.rs::a_bundle_without_credentials_carries_no_secret_or_identity_bytes,
+test:crates/farhelm-helm/src/store/config_bundle.rs::a_bundle_with_credentials_carries_secrets_but_no_identity,
+test:crates/farhelm-helm/src/store/config_bundle.rs::exporting_without_credentials_keeps_the_legacy_blocked_instruction,
+test:crates/farhelm-helm/src/store/config_bundle.rs::an_export_the_import_would_refuse_is_refused,
+test:crates/farhelm-helm/src/store/config_bundle.rs::every_table_and_column_is_classified,
+test:crates/farhelm-helm/src/store/config_bundle.rs::every_carried_column_is_written_by_an_import
+
+### R-XQSR9: Loading an untrusted bundle
+
+A bundle is input from another machine. Loading (shared by inspection and import) accepts at most 64 MiB of bundle, 256
+KiB of manifest and 128 MiB of database, and exactly the two members as regular files by exact name. The database is
+opened from a private temporary directory, without create, in defensive mode with untrusted schema functions off; it
+must pass a quick check and hold no trigger or view. Its schema version must match the manifest; 0 or newer is refused
+before any confirmation, an older one is migrated on the temporary copy only, and the result must equal a freshly
+created schema.
+
+Records are checked with the live write paths' validators, templates and custom agents as stored rows load (R-WQSFF,
+R-SN1KA, R-7K330), except that a template's session name kind is held to R-E1FN4. Refused: an environment host, anything
+but one row for the exporting machine, two hosts under one name, an override for a host the bundle lacks, and a manifest
+claiming no credentials over a database holding any secret or reference to one. With a confirmed digest, any other
+bundle is refused before unpacking (R-MSEN9). Refusals are fixed sentences that name no bundle value but the manifest's
+`farhelm_version` (validated as printable ASCII of at most 64 bytes) and no decoder or SQLite diagnostic (R-TD045); a
+state folder that is not valid UTF-8 is refused by name (R-039HR).
+
+enforced_by: test:crates/farhelm-helm/src/store/config_bundle.rs::hostile_archives_and_databases_are_refused,
+test:crates/farhelm-helm/src/store/config_bundle.rs::bundles_with_inconsistent_hosts_or_references_are_refused,
+test:crates/farhelm-helm/src/store/config_bundle.rs::a_manifest_without_credentials_must_match_its_database,
+test:crates/farhelm-helm/src/store/config_bundle.rs::refusals_never_echo_bundle_values,
+test:crates/farhelm-helm/src/store/config_bundle.rs::newer_and_zero_schemas_are_refused_before_confirmation,
+test:crates/farhelm-helm/src/store/config_bundle.rs::an_older_bundle_is_migrated_on_a_temporary_copy,
+test:crates/farhelm-helm/src/store/config_bundle.rs::an_import_refuses_a_bundle_other_than_the_confirmed_one,
+test:crates/farhelm-helm/src/store/config_bundle.rs::template_name_kinds_are_checked_as_writers_check_them, review
+
+### R-YQD2C: Importing replaces the configuration
+
+One immediate transaction at FULL sync (R-7D4YH) replaces preferences, every ordinary SSH host, checkout settings and
+overrides, launch templates, custom agents, credentials, recipes, ntfy and Tensorlake settings and recent GitHub
+repositories. This machine's own row keeps its ID, entry UUID, identity and permission grants (they judged another
+install, R-SFYZQ) and takes the bundle's alias and appearance. An automatic remote update choice the bundle leaves unset
+keeps the destination's (R-6V7AK). Replaced SSH hosts take their dependent rows with them, and groups they empty are
+retired (R-C17C9). Imported SSH hosts get new entry UUIDs and keep their identities, except one equal to this machine's,
+which arrives without one. Host references move to the destination's IDs: checkout overrides follow their host,
+templates bound to the exporting machine's own host are bound to this machine's identity (or the fixed
+`unidentified-local-host` before it has one), and a container place whose host did not travel points at host 0, which no
+registry row ever has, so it stays inapplicable (R-RHA5A). Credentials get new incarnations at revision 1; a bundle
+without credentials clears the destination's. Recipe state starts empty, the checkout revision moves past the
+destination's, tunnel consent is reset, and the waiting-alert cache is updated in the same database call.
+
+It refuses while the destination has an environment host or a recipe whose state needs cleanup, when the caller reports
+live work, and as busy unless the SSH hosts it would delete are exactly those the caller locked; unused Podman probe
+claims do not block. Another Farhelm version's bundle needs the user's explicit acceptance. The result names what the
+running helm must reconcile (module docs).
+
+enforced_by:
+test:crates/farhelm-helm/src/store/config_bundle.rs::import_keeps_this_machine_and_replaces_its_remote_hosts,
+test:crates/farhelm-helm/src/store/config_bundle.rs::an_unset_remote_update_choice_keeps_the_destinations_saved_one,
+test:crates/farhelm-helm/src/store/config_bundle.rs::import_keeps_per_install_preferences_and_resets_tunnel_consent,
+test:crates/farhelm-helm/src/store/config_bundle.rs::import_moves_host_references_onto_the_destination,
+test:crates/farhelm-helm/src/store/config_bundle.rs::local_templates_bind_to_an_unmatchable_host_before_this_machine_has_an_identity,
+test:crates/farhelm-helm/src/store/config_bundle.rs::an_imported_host_claiming_this_machine_arrives_without_its_identity,
+test:crates/farhelm-helm/src/store/config_bundle.rs::an_import_without_credentials_clears_them_on_the_destination,
+test:crates/farhelm-helm/src/store/config_bundle.rs::an_import_with_credentials_mints_fresh_incarnations,
+test:crates/farhelm-helm/src/store/config_bundle.rs::grandfathered_templates_and_custom_agents_survive_a_move,
+test:crates/farhelm-helm/src/store/config_bundle.rs::import_prunes_groups_emptied_by_replaced_hosts,
+test:crates/farhelm-helm/src/store/config_bundle.rs::environment_hosts_and_recipe_artifacts_block_an_import_but_probe_claims_do_not,
+test:crates/farhelm-helm/src/store/config_bundle.rs::an_import_refuses_when_the_remote_hosts_changed_since_they_were_locked,
+test:crates/farhelm-helm/src/store/config_bundle.rs::a_version_mismatch_needs_explicit_acceptance

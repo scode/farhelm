@@ -29,6 +29,11 @@ environment host row (R-SQ5AE) are stated here.
   transaction.
 - R-SQ5AE: The store forgets a Tensorlake or Podman environment host row only when handed an `environment::Destroyed`
   proof for that row, and refuses to retarget such a row.
+- R-3F6RH: The configuration bundle's classification of every table, column and stored Rust type is the one place an
+  export's contents are decided; a new table or column, or a new field of a stored type it lists, does not build or test
+  until it is classified, and a carried column the import does not write fails a test.
+- R-JVDBW: Configuration export holds the live connection only for `VACUUM INTO`; bundle copies live in private scratch
+  directories beside `helm.db`, removed when the operation ends and never swept at start-up.
 
 ## Rules
 
@@ -115,3 +120,35 @@ refused at the store as well (`DestinationManaged`); no proof permits one, since
 corrected.
 
 enforced_by: test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::the_store_refuses_to_lose_a_sandbox, review
+
+### R-3F6RH: One classification decides what travels
+
+`store::config_bundle` lists every table as portable, installation-bound or SQLite bookkeeping, and every column of a
+portable table as carried (the import writes the bundle's value), reset (the export writes a fixed value and the import
+keeps or mints its own), or handled specially (a secret, an identity, a host reference, an order the import renumbers,
+or a host permission grant, which travels only on SSH rows). Export refuses a database holding a table the list does not
+name, and a test compares the list with a fresh database's `sqlite_master` and `pragma_table_info`. The import's
+statements are written by hand, so a second test checks that every carried column is named in the statements the import
+runs for its table. The stored Rust shapes an export or import rewrites (`Preferences`, the ntfy and Tensorlake
+settings, `StoredHostCredentials`, `StoredEndpoint`, `Recipe`, `RecipeState`) are destructured without `..`, and host
+kinds and container places are decided only through `HostKind::config_bundle_role`, `HostKind::removal_deletes_machine`
+and `Place::remap_host_id` (R-48XTJ), so a new field, kind or place fails to compile until someone decides whether it
+travels. Template fields and custom agent definitions travel as whole JSON values and are not destructured.
+
+Why: a column added for one feature must not start leaving the machine, or stop arriving, without anyone deciding so.
+
+enforced_by: test:crates/farhelm-helm/src/store/config_bundle.rs::every_table_and_column_is_classified,
+test:crates/farhelm-helm/src/store/config_bundle.rs::every_carried_column_is_written_by_an_import, review
+
+### R-JVDBW: Bundle work stays off the live connection
+
+`VACUUM INTO` copies a consistent snapshot, committed WAL content included, under the connection lock; scrubbing,
+compaction and packing run on the copy afterwards, and loading never touches the live database. Copies go in a fresh
+mode-0700 directory beside `helm.db`, on the state directory's private filesystem rather than a shared temporary
+directory, and are removed when the operation ends. A crash can leave one behind; only an explicit export or import
+creates them, so no start-up sweep is added (R-CH45P, R-7NVTN). A state directory path that is not valid UTF-8 is
+refused before an export's copy or a load's scratch database is opened (R-039HR).
+
+enforced_by:
+test:crates/farhelm-helm/src/store/config_bundle.rs::an_export_holds_exactly_a_manifest_and_a_scrubbed_database,
+test:crates/farhelm-helm/src/store/config_bundle.rs::a_state_folder_that_is_not_utf8_is_refused_by_name, review

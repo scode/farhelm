@@ -1699,7 +1699,7 @@ fn validate_root_path(path: &str) -> anyhow::Result<()> {
 
 /// Validate before a write so HTTP can distinguish a user's refused value
 /// from database failures, while CLI and client setters keep one contract.
-fn validate_root(root: &str) -> anyhow::Result<()> {
+pub(crate) fn validate_root(root: &str) -> anyhow::Result<()> {
     validate_root_path(root)?;
     if root.len() > MAX_ROOT_BYTES {
         anyhow::bail!(
@@ -1714,7 +1714,7 @@ fn validate_root(root: &str) -> anyhow::Result<()> {
 /// An empty command is valid: disabling inheritance is a stored setting.
 /// A NUL byte is refused here because no process argument can carry one:
 /// saved, it would only surface after every later clone, as a failed hook.
-fn validate_post_clone(command: &str) -> anyhow::Result<()> {
+pub(crate) fn validate_post_clone(command: &str) -> anyhow::Result<()> {
     if command.contains('\0') {
         anyhow::bail!("post-clone command contains a NUL character, which no shell can run");
     }
