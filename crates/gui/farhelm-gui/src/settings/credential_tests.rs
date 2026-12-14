@@ -240,6 +240,43 @@ fn a_close_waits_for_a_credential_delete(cx: &mut TestAppContext) {
     assert!(!any_open(cx), "the done Delete let the close go on");
 }
 
+/// The refusal is the reason the close in [`a_close_waits_for_a_credential_delete`] waits at all (R-NR1D5), so it needs
+/// its own check: a close that went on over a refused Delete would hide the helm's reason the moment it arrived.
+/// Specified: with the Delete of `free` out and Sessions shown, Escape keeps Settings open and asks nothing; the
+/// helm's refusal then stops the close and brings Credentials back with the editor open on its reason, still asking
+/// nothing.
+#[gpui::test]
+fn a_refused_credential_delete_stops_the_close_that_waited_for_it(cx: &mut TestAppContext) {
+    const REFUSAL: &str = "a recipe uses this credential";
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    show_credentials(
+        &mut helm,
+        cx,
+        json!([entry("free", "endpoint_token", 1, &[])]),
+    );
+    press(cx, "credential-edit-free");
+    press(cx, "credential-delete");
+    let (delete, method, _, _) = one_command(&mut helm);
+    assert_eq!(method, Method::Delete, "the premise: the Delete is out");
+    // Away from Credentials, so the refusal has to bring the editor back rather than find it already shown.
+    click_section(cx, Section::Sessions);
+    assert_eq!(
+        super::tests::heading(cx).as_deref(),
+        Some("Sessions"),
+        "the premise: the editor is out of view"
+    );
+    keys(cx, "escape");
+    assert!(any_open(cx), "Escape waits for the Delete");
+    assert!(!drawn(cx, "prompt"), "the wait asks nothing");
+    helm.reply(delete, 409, Some(json!(REFUSAL)));
+    settle(cx);
+    assert!(any_open(cx), "the refusal stopped the close");
+    assert!(!drawn(cx, "prompt"), "and asked nothing");
+    assert_eq!(super::tests::heading(cx).as_deref(), Some("Credentials"));
+    assert!(drawn(cx, "credential-editor"), "the editor is back in view");
+    assert_eq!(label_of(cx, "credential-error").as_deref(), Some(REFUSAL));
+}
+
 /// A replacement the helm saved but did not deliver everywhere closes its editor, and the overview lists the hosts it
 /// missed. A close that went on would hide that list the moment it appeared, so whether the save ran from the close
 /// question or from the editor's own Save with Close pressed meanwhile, Settings stays open on the overview. Specified:
