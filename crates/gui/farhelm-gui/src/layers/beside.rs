@@ -51,7 +51,7 @@ use super::tooltip::{
     Drawn, DrawnRing, HelpPlacement, HelpTarget, POINTER_OFFSET, ShownTooltip, TallSide,
     TooltipSide,
 };
-use super::{Anchor, AnchorBounds, stack};
+use super::{Anchor, AnchorBounds, PaintedCovers, stack};
 use crate::theme;
 
 /// The nearest help comes to a window edge (`EDGE`, tooltip.js line 125).
@@ -406,6 +406,10 @@ pub(super) struct PlacedBeside {
     /// fallback, once a resting hover's window narrows) does not keep reporting the last one.
     painted: Rc<Cell<Option<DrawnRing>>>,
     card: AnyElement,
+    /// The window's record of what display-only surfaces paint over link displays, to which each prepaint that places
+    /// the card adds the card and its notch (R-PKRA3). The ring is left out: it is a 1-pixel line around the control
+    /// the help is about.
+    covers: PaintedCovers,
 }
 
 /// What a [`PlacedBeside`] places its card against.
@@ -440,6 +444,7 @@ impl PlacedBeside {
         focus: Option<FocusHandle>,
         card: gpui::Div,
         palette: &theme::Palette,
+        covers: PaintedCovers,
     ) -> Self {
         let fill = theme::color(palette.bg_2);
         let border = theme::color(palette.border);
@@ -472,6 +477,7 @@ impl PlacedBeside {
             side: shown.side.clone(),
             painted: shown.ring.clone(),
             card: card.into_any_element(),
+            covers,
         }
     }
 
@@ -481,6 +487,7 @@ impl PlacedBeside {
         focus: FocusHandle,
         card: gpui::Div,
         panels: Vec<(AnchorBounds, AnchorBounds)>,
+        covers: PaintedCovers,
     ) -> Self {
         PlacedBeside {
             against: Against::Focused(focus),
@@ -489,6 +496,7 @@ impl PlacedBeside {
             side: shown.side.clone(),
             painted: shown.ring.clone(),
             card: card.into_any_element(),
+            covers,
         }
     }
 
@@ -498,6 +506,7 @@ impl PlacedBeside {
         shown: &ShownTooltip,
         card: gpui::Div,
         panels: Vec<(AnchorBounds, AnchorBounds)>,
+        covers: PaintedCovers,
     ) -> Self {
         PlacedBeside {
             against: Against::Ordinary {
@@ -509,6 +518,7 @@ impl PlacedBeside {
             side: shown.side.clone(),
             painted: shown.ring.clone(),
             card: card.into_any_element(),
+            covers,
         }
     }
 
@@ -659,6 +669,7 @@ impl Element for PlacedBeside {
         let offset = placed.origin - bounds.origin;
         let offset = point(offset.x.round(), offset.y.round());
         window.with_element_offset(offset, |window| self.card.prepaint(window, cx));
+        self.covers.add(Bounds::new(bounds.origin + offset, size));
         let (Some(notch_y), Some(target), Against::Beside { notches, ring, .. }) =
             (placed.notch_y, tracked, &mut self.against)
         else {
@@ -676,6 +687,8 @@ impl Element for PlacedBeside {
         notch.layout_as_root(square, window, cx);
         let corner = point(edge - across / 2., notch_y.round() - across / 2.);
         notch.prepaint_at(corner, window, cx);
+        self.covers
+            .add(Bounds::new(corner, gpui::size(across, across)));
         if let Some(ring) = ring {
             let size = target.bounds.size.map(AvailableSpace::Definite);
             ring.layout_as_root(size, window, cx);

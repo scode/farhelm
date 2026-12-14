@@ -30,6 +30,12 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   it the layer manager draws the popover not at all, deciding against the anchor in the frame being drawn, so the slash
   menu needs no frame of its own to re-measure (that frame had needed a lint exception outside the exception owners,
   R-6ZC3N); source: executor decision in the `acp-slash-commands` plan, answering the stack's spec-compliance review.
+- 2026-12-13 (R-3EVZS, R-PKRA3): R-3EVZS, which recorded that a display-only surface over a link disclosure (the
+  sequence pill, the launch pill, a tooltip) did not refuse the click, a known gap against R-7RPY1 and R-M5XPE, was
+  removed when the layer manager began counting those surfaces' painted bounds as a cover; R-PKRA3 now states the cover
+  check; source: triage outcome `trailing-tunnel-overlay.md`, executed in the `tunnels-and-transcript-links` plan.
+
+retired: R-3EVZS
 
 ## The old app's z-order
 

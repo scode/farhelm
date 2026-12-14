@@ -127,10 +127,13 @@
 //! which draws the overlay, while cached views below it replay. A whole-window refresh would instead re-render every
 //! cached view, which on a 200-row session list is every row each time the pointer crosses a control.
 //!
-//! Terminal destination panels ask [`pointer_covers`] whether a later surface blocks input over any of their bounds.
-//! Pass-through and display-only surfaces leave that hit test alone. The popover supplies the surface, while each
-//! menu supplies its items. Session row menus use the shared menu item component. The tooltip's own deviations and
-//! gaps are in the [`tooltip`] submodule's NOTE.
+//! Link destination panels, a terminal's and a direct-agent transcript's, ask [`pointer_covers`] whether another
+//! surface covers any of their bounds (R-PKRA3): a later surface that blocks input there, or one of the display-only
+//! surfaces drawn above the popovers (the launch pill, the sequence pill, the tooltip), whose painted bounds each frame
+//! records ([`PaintedCovers`]). A pass-through popover leaves the check alone, and the raised link refusal stays off
+//! the panel instead of counting (R-2B4KQ). The popover supplies the surface, while each menu supplies its items.
+//! Session row menus use the shared menu item component. The tooltip's own deviations and gaps are in the [`tooltip`]
+//! submodule's NOTE.
 //!
 //! # The z-order ladder
 //!
@@ -168,7 +171,7 @@
 //! 9. **The tooltip** ([`tooltip`]). Old: `.farhelm-tooltip` at 50 (line 2258), "above every panel and modal backdrop,
 //!    the approval cards included", its card appended to the page's body (`tooltip.js` line 388).
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -242,6 +245,10 @@ pub struct LayerStack {
     terminal_refusal: Option<ShownPill>,
     /// One counter across the slots so a [`PillId`] always names a single pill.
     next_pill_id: u64,
+    /// Where the launch pill, the sequence pill and the tooltip were painted in the last frame drawn, which the
+    /// link-cover check counts ([`pointer_covers`]). A frame's record, apart from the slots: hiding a pill leaves it
+    /// recorded until the next frame is drawn without it.
+    display_only: PaintedCovers,
     /// The approval region installed in this window, if any ([`install_approval_region`]). Kept apart from `layers`,
     /// as the pill is, so that nothing that walks the layers for focus, Escape or "is anything open" counts it.
     region: Option<Region>,
@@ -480,6 +487,7 @@ pub fn attach<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Attachmen
         launch_pill: None,
         terminal_refusal: None,
         next_pill_id: 0,
+        display_only: PaintedCovers::default(),
         region: None,
         tooltip: None,
         by_focus: None,
@@ -1838,11 +1846,26 @@ pub fn is_open(id: LayerId, window: &Window, cx: &App) -> bool {
     stack(window, cx).is_some_and(|stack| stack.read(cx).layers.iter().any(|layer| layer.id == id))
 }
 
-/// Whether later surfaces block pointer input over any of a rendered panel's hitbox. GPUI supplies the order and
-/// clipping, so every occluding surface counts without having to register a second set of layer bounds. `None`
-/// means the panel's hitbox no longer belongs to the last rendered frame.
-pub(crate) fn pointer_covers(panel: HitboxId, window: &Window) -> Option<bool> {
-    panel.is_occluded(window)
+/// Whether another surface covers any of a link display's panel in the last rendered frame (R-PKRA3): a later surface
+/// that blocks pointer input over the panel's hitbox, or a display-only surface painted above the popovers over
+/// `bounds`, the panel's painted bounds in that frame. `None` means the panel's hitbox no longer belongs to the last
+/// rendered frame, whatever covers it.
+///
+/// GPUI supplies the blocking surfaces' order and clipping, so every occluding surface counts without registering a
+/// second set of layer bounds. The display-only surfaces ask for no pointer input (R-FQ0R9), so GPUI's hit test cannot
+/// see them, and their bounds come from the frame's own record instead ([`PaintedCovers`]), which a press that hides
+/// the sequence pill before this is asked leaves as the user saw it.
+pub(crate) fn pointer_covers(
+    panel: HitboxId,
+    bounds: Bounds<Pixels>,
+    window: &Window,
+    cx: &App,
+) -> Option<bool> {
+    let blocked = panel.is_occluded(window)?;
+    Some(
+        blocked
+            || stack(window, cx).is_some_and(|stack| stack.read(cx).display_only.overlaps(bounds)),
+    )
 }
 
 /// Whether any dialog or popover is open in `window`. The display-only slots never count as open layers.
@@ -2038,6 +2061,13 @@ pub(crate) fn last_opened_weak<T: 'static>(cx: &App) -> Option<WeakEntity<T>> {
 /// any of this. Nothing in it can hold focus either: it opens no layer, and no control in it may be focus-tracked, so
 /// its keys come from the feature's own capture, not from the view. All of this holds for a launch pill's view too
 /// ([`show_launch_pill`]).
+///
+/// The view says itself where it paints over link displays: each box it draws visibly (the sequence pill's capsule
+/// and its candidate list) holds a [`display_only_part`] child, and [`pointer_covers`] counts those boxes and nothing
+/// else of the view (R-PKRA3). The layer manager does not record the view's own bounds, because a pill's view pads
+/// its visible boxes with transparent clearance (the sequence pill's sides, its lowered top on a Mac, its gap above
+/// the launcher's bottom bar), and a link display in that clearance is in plain view. A pill view that marks nothing
+/// covers nothing.
 pub struct Pill {
     /// What the pill draws. The feature updates it in place (a notify on its view redraws it, as any view) rather than
     /// showing a new pill for every change.
@@ -2205,6 +2235,11 @@ const LAUNCH_PILL_INSET: Pixels = px(20.);
 /// (`.launch-request-pending`). One overlap is kept as the old app had it: the launch pill at the window's bottom and
 /// the sequence pill on the main area's bottom edge (while the launcher is open) can overlap, and the sequence pill
 /// then covers it.
+///
+/// Unlike a [`Pill`]'s, the launch pill's view is recorded whole as covering any link display under it (R-PKRA3): the
+/// slot draws it at its own size, and each launch pill view (`launcher::pill`) is its visible capsule, with no
+/// clearance around it. A launch pill view that padded its visible box would need to mark it with
+/// [`display_only_part`] instead, as a [`Pill`] does.
 pub fn show_launch_pill(view: AnyView, window: &mut Window, cx: &mut App) -> Option<PillId> {
     let stack = stack(window, cx)?;
     let id = stack.update(cx, |stack, cx| {
@@ -2414,6 +2449,9 @@ impl LayerStack {
 pub fn overlay(window: &Window, cx: &App) -> Option<AnyElement> {
     let stack = stack(window, cx)?;
     let stack = stack.read(cx);
+    // This frame records afresh what its display-only surfaces paint, as each is prepared below; a surface this frame
+    // does not draw leaves no record from an earlier one.
+    stack.display_only.clear();
     let cues = stack.cues.draw(cx);
     #[cfg(feature = "agent")]
     let recording = crate::demo_video::overlay(window, cx);
@@ -2623,7 +2661,7 @@ pub fn overlay(window: &Window, cx: &App) -> Option<AnyElement> {
         // Rung 3 of the ladder: above every layer but a raised one. Display only, as the pill below is.
         let placed = PlacedLate {
             place: LateBox::WindowBottom,
-            child: launch.view.clone().into_any_element(),
+            child: stack.display_only.recording(launch.view.clone()),
         };
         overlay = overlay.child(gpui::deferred(placed).with_priority(launch_depth));
     }
@@ -2634,7 +2672,8 @@ pub fn overlay(window: &Window, cx: &App) -> Option<AnyElement> {
         };
         overlay = overlay.child(gpui::deferred(placed).with_priority(region_depth));
     }
-    // These wrappers take no input, so a press on either pill reaches what it covers.
+    // These wrappers take no input, so a press on either pill reaches what it covers. The refusal is not recorded as
+    // covering a link display: it is raised only while its link's display is held back (R-2B4KQ).
     if let Some(refusal) = &stack.terminal_refusal {
         let placed = PlacedLate {
             place: LateBox::AtAnchor(refusal.anchor.clone()),
@@ -2648,6 +2687,7 @@ pub fn overlay(window: &Window, cx: &App) -> Option<AnyElement> {
                 anchor: pill.anchor.clone(),
                 placement: pill.placement,
             },
+            // The view marks its own visible boxes ([`Pill`]'s NOTE); its whole bounds include clearance.
             child: pill.view.clone().into_any_element(),
         };
         overlay = overlay.child(gpui::deferred(placed).with_priority(pill_depth));
@@ -2679,19 +2719,20 @@ pub fn overlay(window: &Window, cx: &App) -> Option<AnyElement> {
                 Vec::new()
             }
         };
+        let covers = stack.display_only.clone();
         let placed = match (shown.placement, focus) {
             (HelpPlacement::Ordinary | HelpPlacement::Below, Some(focus)) => {
-                beside::PlacedBeside::around(shown, focus, card, vertical_panels())
+                beside::PlacedBeside::around(shown, focus, card, vertical_panels(), covers)
             }
             (HelpPlacement::Ordinary | HelpPlacement::Below, None) => {
-                beside::PlacedBeside::ordinary(shown, card, vertical_panels())
+                beside::PlacedBeside::ordinary(shown, card, vertical_panels(), covers)
             }
             (placement, focus) => {
                 let edges = beside::HelpEdges {
                     inline: stack.help_edges.clone(),
                     panels: panels().map(|(_, surface)| surface.clone()).collect(),
                 };
-                beside::PlacedBeside::new(shown, placement, edges, focus, card, palette)
+                beside::PlacedBeside::new(shown, placement, edges, focus, card, palette, covers)
             }
         };
         overlay = overlay.child(gpui::deferred(placed).with_priority(tooltip_depth));
@@ -3092,6 +3133,150 @@ impl Element for PlacedLate {
         if *placed {
             self.child.paint(window, cx);
         }
+    }
+}
+
+// ---- What the display-only surfaces paint over link displays --------------------------------------------------------
+
+/// Where the display-only surfaces drawn above the popovers (the launch pill, the sequence pill and the tooltip) were
+/// painted in the last frame drawn, which [`pointer_covers`] counts as covering a link display under them (R-PKRA3).
+/// These surfaces ask for no pointer input (R-FQ0R9), so GPUI's hit test, which finds every other cover, cannot see
+/// them.
+///
+/// Only what is visibly painted counts, so a link display beside a surface, in clear view, is not refused: the launch
+/// pill's view whole through [`PaintedCovers::recording`], since it is its capsule; the sequence pill's capsule and
+/// candidate list through the [`display_only_part`] each holds, not the view's padded bounds; the tooltip's card and
+/// notch as it is placed, not its 1-pixel focus ring. Each box is its rectangle, rounded corners included.
+///
+/// It is a record of frames, not of the slots: [`overlay`] empties it as each frame is built, and each surface adds
+/// its bounds as that frame is prepared, so between frames, when input arrives, it holds what the user saw. That
+/// matters at the press that ends an armed sequence: a window-wide capture listener hides the pill (R-APRGK), a
+/// terminal's or transcript's own capture listener asks whether its link display was covered (R-5MHWF), and nothing
+/// orders the two, while the frame the user pressed in had the pill over the display either way. (The main view draws
+/// the sequence's listener last, so today it runs after the surface's.)
+///
+/// The launch pill's rung is under a raised layer's, yet it still counts over every link display: a display is a
+/// popover opened from the page, and while the one raised layer (the tunnel warning, R-XNZ0F) is up, its veil keeps the
+/// page from taking the hover that would open one over it.
+#[derive(Clone, Default)]
+struct PaintedCovers(Rc<RefCell<Vec<Bounds<Pixels>>>>);
+
+impl PaintedCovers {
+    /// Forget the last frame's record, as a new frame is built.
+    fn clear(&self) {
+        self.0.borrow_mut().clear();
+    }
+
+    /// Record that a display-only surface painted over `bounds` in the frame being prepared.
+    fn add(&self, bounds: Bounds<Pixels>) {
+        self.0.borrow_mut().push(bounds);
+    }
+
+    /// Whether anything recorded overlaps `bounds` by more than a shared edge.
+    fn overlaps(&self, bounds: Bounds<Pixels>) -> bool {
+        self.0
+            .borrow()
+            .iter()
+            .any(|painted| painted.intersects(&bounds))
+    }
+
+    /// `view`, recording its bounds here as each frame is prepared ([`RecordPainted`]).
+    fn recording(&self, view: AnyView) -> AnyElement {
+        RecordPainted {
+            child: view.into_any_element(),
+            into: self.clone(),
+        }
+        .into_any_element()
+    }
+}
+
+/// A child that records its parent's painted box as covering any link display under it ([`pointer_covers`],
+/// R-PKRA3): how a [`Pill`]'s view marks each box it draws visibly (the sequence pill's capsule and candidate list),
+/// leaving the clearance around them uncounted ([`Pill`]'s NOTE). It asks for no pointer input and paints nothing.
+///
+/// The parent must be positioned (`relative()` or `absolute()`), and `border` is the width of the parent's border: an
+/// absolutely placed child is laid out inside its parent's border, so the recorder reaches out by that much to cover
+/// the whole box as painted, border included.
+///
+/// Use it only inside a view shown through [`show_pill`] or [`show_launch_pill`]: anywhere else it would claim a cover
+/// over links that nothing above them paints.
+pub(crate) fn display_only_part(border: Pixels) -> impl IntoElement {
+    canvas(
+        |bounds, window, cx| {
+            if let Some(stack) = stack(window, cx) {
+                stack.read(cx).display_only.add(bounds);
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top(-border)
+    .left(-border)
+    .right(-border)
+    .bottom(-border)
+}
+
+/// A launch pill's view, recording its bounds in a [`PaintedCovers`] as each frame is prepared. It lays out as its child,
+/// sharing the child's layout node, so wrapping a view changes nothing about where or how the view is drawn.
+struct RecordPainted {
+    child: AnyElement,
+    into: PaintedCovers,
+}
+
+impl IntoElement for RecordPainted {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for RecordPainted {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.into.add(bounds);
+        self.child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.paint(window, cx);
     }
 }
 

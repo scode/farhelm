@@ -874,6 +874,36 @@ pub(crate) fn linux_content_area() -> Bounds<Pixels> {
     )
 }
 
+/// Whether, in a fresh [`frame`], the element with id `upper` is drawn over the one with id `lower`: each is exposed
+/// exactly once, and `upper` later. The frame's record is filled in the order elements are prepared, which for the
+/// layer manager's overlays is the z-order ladder's.
+pub(crate) fn drawn_over(cx: &mut VisualTestContext, upper: &str, lower: &str) -> bool {
+    let nodes = frame(cx);
+    let index = |id: &str| {
+        let mut found = nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, node)| node.element_id.as_deref() == Some(id));
+        let (index, _) = found.next().unwrap_or_else(|| panic!("{id} was drawn"));
+        assert!(found.next().is_none(), "{id} was exposed only once");
+        index
+    };
+    index(upper) > index(lower)
+}
+
+/// Arm the quick-launch sequence as its prefix does in the main view, its pill centered over `anchor` as the main view
+/// centers it over the main area, and draw it; returns the pill's capsule as drawn. A press ends the sequence only in
+/// a window that draws [`crate::templates::watch_sequence_presses`], as the main view does.
+pub(crate) fn arm_sequence(cx: &mut VisualTestContext, anchor: Anchor) -> Bounds<Pixels> {
+    cx.update(|window, cx| crate::templates::begin_sequence(Some(anchor), window, cx));
+    redraw(cx);
+    assert!(
+        drawn(cx, "sequence-pill"),
+        "the premise: the sequence is armed and its pill drawn"
+    );
+    bounds(cx, "sequence-capsule")
+}
+
 /// Tests of the shared helpers above, one per helper, appended with it.
 mod shared_helper_tests {
     use gpui::{IntoElement as _, ParentElement as _, TestAppContext, div};
@@ -1246,6 +1276,63 @@ mod shared_helper_tests {
             *ran.borrow(),
             ["beta"],
             "after it, Enter confirmed the new value"
+        );
+    }
+
+    /// Link-cover tests prove that a display-only surface was really drawn over a link's display with this helper, so
+    /// it must tell the two orders apart rather than merely find both elements.
+    /// Specified: of two exposed elements drawn one after the other, the later is over the earlier and not the reverse.
+    #[gpui::test]
+    fn drawn_over_reads_the_order_elements_are_drawn_in(cx: &mut TestAppContext) {
+        use gpui::{Role, StatefulInteractiveElement as _};
+
+        let exposed = |id: &'static str| div().id(id).role(Role::Status).size(px(20.));
+        let cx = open(cx, move |_, _| {
+            div()
+                .child(exposed("drawn-first"))
+                .child(exposed("drawn-later"))
+                .into_any_element()
+        });
+        assert!(super::drawn_over(cx, "drawn-later", "drawn-first"));
+        assert!(!super::drawn_over(cx, "drawn-first", "drawn-later"));
+    }
+
+    /// Terminal and transcript tests arm the quick-launch sequence through this helper and take its capsule as the
+    /// area the pill hides, so it must leave the sequence armed and return the capsule where it was drawn.
+    /// Specified: with a UI session up (a sequence arms only then), arming over an anchor draws the sequence pill, and
+    /// the capsule returned is the one drawn, centered across the anchor.
+    #[gpui::test]
+    fn arm_sequence_draws_the_pill_and_returns_its_capsule(cx: &mut TestAppContext) {
+        use crate::layers::Anchor;
+        use std::cell::RefCell;
+
+        let (mut helm, _connection) = super::started(cx);
+        helm.connect(Vec::new());
+        cx.run_until_parked();
+        let anchors: Rc<RefCell<Option<Anchor>>> = Rc::new(RefCell::new(None));
+        let out = anchors.clone();
+        // [`super::open`] would bootstrap the app a second time, so the scene is opened as it opens one.
+        let (_, cx) = super::open_view(cx, move |window, cx| super::Scene {
+            draw: Box::new(move |window, cx| {
+                let anchor = Anchor::for_element("arm-check-anchor", window, cx);
+                out.replace(Some(anchor.clone()));
+                div()
+                    .debug_selector(|| "arm-check-area".into())
+                    .w(px(600.))
+                    .h(px(300.))
+                    .child(anchor.track())
+                    .into_any_element()
+            }),
+            root: crate::root::attach(window, cx),
+        });
+        let anchor = anchors.borrow().clone().expect("the scene was drawn");
+        let capsule = super::arm_sequence(cx, anchor);
+        assert!(super::drawn(cx, "sequence-pill"), "the sequence is armed");
+        assert_eq!(capsule, super::bounds(cx, "sequence-capsule"));
+        let area = super::bounds(cx, "arm-check-area");
+        assert!(
+            (capsule.center().x - area.center().x).abs() <= px(1.),
+            "the capsule {capsule:?} is centered across the anchor {area:?}"
         );
     }
 }

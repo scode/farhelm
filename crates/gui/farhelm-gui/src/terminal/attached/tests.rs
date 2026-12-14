@@ -62,6 +62,9 @@ struct Pane {
     deletes: Rc<Cell<usize>>,
     /// An actual drawn anchor for coverage fixtures, so their popovers go through the ordinary layer manager.
     cover_anchor: Option<layers::Anchor>,
+    /// The anchor over the whole window, as last drawn: where the approval region is placed, and where a test centers
+    /// an armed quick-launch sequence's pill, as the main view centers it over the main area.
+    pane_anchor: Option<layers::Anchor>,
     root: root::Attachment,
 }
 
@@ -79,6 +82,7 @@ impl Pane {
             size: Rc::new(Cell::new(PANE)),
             deletes: Rc::new(Cell::new(0)),
             cover_anchor: None,
+            pane_anchor: None,
             root: root::attach(window, cx),
         }
     }
@@ -88,6 +92,7 @@ impl Render for Pane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let anchor = layers::Anchor::for_element("terminal-test-pane-anchor", window, cx);
         crate::approvals::region::set_pane(anchor.clone(), cx);
+        self.pane_anchor = Some(anchor.clone());
         let cover_anchor = layers::Anchor::for_element("terminal-test-cover-anchor", window, cx);
         self.cover_anchor = Some(cover_anchor.clone());
         let (width, height) = self.size.get();
@@ -112,6 +117,11 @@ impl Render for Pane {
             .flex()
             .flex_col()
             .on_action(move |_: &DeleteSession, _, _| deletes.set(deletes.get() + 1))
+            // The armed quick-launch sequence's window-wide press listener, which ends the sequence on any press. The
+            // main view draws it last; drawn first here, its capture listener runs before the terminal's, so a press
+            // hides the pill before the terminal asks whether the link's display was covered, the order the cover
+            // check must not depend on (R-PKRA3). With no sequence armed it does nothing.
+            .child(crate::templates::watch_sequence_presses())
             .children(pill)
             .child(
                 div()
@@ -5032,6 +5042,72 @@ fn adjacent_and_pass_through_popovers_do_not_refuse_a_link(cx: &mut TestAppConte
         h.click_at(on);
         assert_eq!(h.cx.opened_url().as_deref(), Some(uri));
     }
+}
+
+/// Why this matters: R-7RPY1 refuses a click while another Farhelm surface covers the link's destination display,
+/// which is the user's only view of where the click goes. The quick-launch sequence pill is drawn above every popover
+/// but takes no pointer input, so the cover check, which asked GPUI's hit test only, could not see it, and a click went
+/// through while the pill hid part of the display (R-PKRA3; the review finding `trailing-tunnel-overlay.md`, from the
+/// direct-agent transcript, which `direct_agent/tests.rs` covers). The press also ends the armed sequence and hides the
+/// pill before the terminal asks (the test pane draws the sequence's press listener first), and the frame the user
+/// pressed in had the pill over the display all the same (a click cancels a sequence, as the quick-launch rules say;
+/// R-5MHWF).
+///
+/// Specified: with every row a hyperlink to one long address and a sequence armed, its pill overlapping the display of
+/// the lowest row above the pill, a click on that row ends the sequence, opens nothing and is refused with the
+/// "covered" explanation. Moving to another cell of the link opens its display again with no pill over it, and a click
+/// there opens the address.
+#[gpui::test]
+fn a_sequence_pill_over_a_link_display_refuses_the_click(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let uri = format!("https://example.com/{}", "a-long-path-".repeat(12));
+    let text = "x".repeat(70);
+    let rows: Vec<serde_json::Value> = (0..FITTED.1)
+        .map(|row| serde_json::json!([row, {"w":false,"r":[[0,70,text,[0,-1,-1],0]]}]))
+        .collect();
+    h.attach_rows(serde_json::json!(rows), serde_json::json!([["1", uri]]));
+    h.choose(&h.owner.clone());
+    let anchor = h.cx.update(|_, cx| h.pane.read(cx).pane_anchor.clone());
+    let capsule = test_support::arm_sequence(h.cx, anchor.expect("the pane drew its anchor"));
+    let row = (0..FITTED.1)
+        .filter(|&row| h.at_cell(30, row).y < capsule.top())
+        .last()
+        .expect("the premise: a row sits above the pill");
+    let on = h.at_cell(30, row);
+    h.rest_on(on);
+    let display = test_support::bounds(h.cx, "terminal-link-disclosure");
+    assert!(
+        display.intersects(&capsule),
+        "the premise: the pill's capsule {capsule:?} overlaps the display {display:?}"
+    );
+    assert!(
+        test_support::drawn_over(h.cx, "sequence-pill", "terminal-link-disclosure"),
+        "the premise: the pill is drawn over the display"
+    );
+
+    h.click_at(on);
+    assert!(
+        !test_support::drawn(h.cx, "sequence-pill"),
+        "the press ended the sequence"
+    );
+    assert_eq!(h.cx.opened_url(), None, "the click opens nothing");
+    assert_eq!(
+        test_support::label(h.cx, "terminal-link-refusal").as_deref(),
+        Some(Hidden::Covered.link_words()),
+        "and says why"
+    );
+
+    // The control: the same link's display with no pill over it lets the click through, so the refusal came from the
+    // pill.
+    let within = h.at_cell(31, row);
+    h.rest_on(within);
+    assert_eq!(
+        h.disclosure_shown(),
+        (true, false),
+        "the premise: the display is open again"
+    );
+    h.click_at(within);
+    assert_eq!(h.cx.opened_url().as_deref(), Some(uri.as_str()));
 }
 
 /// Why this matters: a program's hyperlink covers its whole label, often a long one (a path, a title), and a user who

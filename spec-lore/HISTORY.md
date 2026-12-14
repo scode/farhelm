@@ -1156,6 +1156,12 @@ retired: R-M5WZD
   terminal's rules route it; source: the triage page of 2026-12-12, which accepted latest-click-wins, and the
   maintainer's planning answers of 2026-12-13 for the `terminal-tabs-menus-and-streams` plan (triage outcome
   `trailing-copy-skipped-claims-newer-copy-that-failed.md`)
+- 2026-12-13 (R-7RPY1, R-M5XPE): the maintainer approved, word for word, dropping the known gap that let a click through
+  when a display-only surface (the quick-launch sequence pill, the launch pill, a keyboard-focus tooltip) covered a
+  link's destination display, and naming those surfaces among the covers that refuse a click or a file transfer. The
+  layer manager now counts their painted bounds as covering the display (R-PKRA3), and the module rule that recorded the
+  gap was retired; source: the maintainer's triage decision of 2026-12-12 (outcome `trailing-tunnel-overlay.md`), with
+  the rule wording approved in the `tunnels-and-transcript-links` plan's planning answers of 2026-12-13.
 
 ## Notifications and alerts
 

@@ -69,7 +69,7 @@ open-url-and-tunnels part.
 - R-EFMN6: Hovering an OSC 8 hyperlink first shows its exact target in full, wrapped not shortened, with its host
   emphasized.
 - R-7RPY1: The hover discloses the target only while fully visible and uncovered; a click (or a Cmd-click tunnel open)
-  without that is refused with an explanation (known gap: display-only surfaces, R-3EVZS).
+  without that is refused with an explanation.
 - R-5V0FF: A hover too large to show beside the pointer is held back until the pointer moves to another cell, so a click
   on the link is refused.
 - R-2VP7A: Plain printed URLs need no hover disclosure, because what is shown is what opens (apart from the
