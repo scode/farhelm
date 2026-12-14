@@ -950,9 +950,10 @@ impl Core {
     /// The host will deliver nothing more on `stream`. Ignored while the
     /// output is deferred, like an exit ([`Self::on_exited`]), and repeated
     /// by the host on every read in the same way. Stdout's closing hands
-    /// the driver its last, unterminated line, which is a step: without
-    /// room for it the output is deferred here, and the closing comes again
-    /// once it is read anew.
+    /// the driver its last, unterminated line once the session has opened,
+    /// which is a step: without room for it the output is deferred here,
+    /// and the closing comes again once it is read anew. Before the session
+    /// opens, that line goes unread (see below), so nothing defers.
     pub(crate) fn on_stream_closed(&mut self, stream: Stream, now_ms: u64) {
         if self.deferred {
             return;
@@ -962,13 +963,31 @@ impl Core {
                 if self.stdout_closed {
                     return;
                 }
-                if self.stdout.has_last_line() && !self.step_room() {
+                let opened = !matches!(
+                    self.driver.phase(),
+                    DriverPhase::NotStarted | DriverPhase::Starting
+                );
+                if opened && self.stdout.has_last_line() && !self.step_room() {
                     self.defer_at(self.offset);
                     return;
                 }
                 self.stdout_closed = true;
                 self.dirty = true;
-                if let Some(line) = self.stdout.finish() {
+                // An unterminated last line is read only once the run is
+                // past starting (the handshake done, the session open and
+                // the launch's settings applied). Before that, it could
+                // finish starting and make the run ready with no stream left
+                // to take a prompt: viewers would see ready and send what
+                // they queued into a refusal, and the driver would send the
+                // launch prompt and held prompts to an agent that cannot
+                // answer. So it goes unread, and the run stays starting until
+                // its exit or the grace fails it (R-ZE9PQ, with what that
+                // knowingly loses as its accepted gap). A run past starting
+                // reads the line and keeps its grace (R-8SQ2T).
+                let last = self.stdout.finish();
+                if let Some(line) = last
+                    && opened
+                {
                     self.on_stdout_line(&line, now_ms);
                 }
                 // Whether the agent still lives is known only once its exit

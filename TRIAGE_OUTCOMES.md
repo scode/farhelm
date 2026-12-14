@@ -3770,34 +3770,6 @@
   its index entry.
 - Execution: planned in `plans/queue/direct-agent-surface-and-composer.md`.
 
-## trailing-ready-after-closure.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed in
-  crates/farhelm-supervisor/src/direct_agent/runtime.rs:529-531,687-702,797-800,1055-1058,1326-1333 and
-  crates/farhelm-supervisor/src/direct_agent/acp.rs:893-921,1060-1073. In Core::on_stream_closed(Stream::Stdout), line
-  693 sets self.stdout_closed = true — making self.ended() return true so Core::on_input() immediately refuses every
-  input with "the agent is no longer running" (lines 798-800) — before flushing an unterminated final stdout line at
-  lines 695-696. If that final line completes startup with no further step or launch prompt, the driver transitions to
-  DriverPhase::Ready while self.error remains None during the 5-second CLOSED_OUTPUT_GRACE_MS window (R-8SQ2T), so
-  direct_agent_phase() returns DirectAgentPhase::Ready and publishes PhaseChanged { Ready }. The desktop app then shows
-  green ready and sends its oldest locally queued prompt, which the supervisor immediately refuses (leaving it showing
-  sending… under R-A70GF's accepted gap until Exited or the 5-second grace expires and closes the pane, dropping the
-  queue and naming that first prompt). Whether any installed ACP agent emits an unterminated final opening JSON-RPC line
-  before closing stdout is unverified. R-0STE1 states ready shows "once it takes prompts", while R-8SQ2T and R-ZE9PQ
-  keep an already-ready session in Ready during the 5-second grace.
-- Decision: Accepted Q2 per-item recommendation (`fix code`: A tiny guard in the supervisor prevents falsely flashing
-  Ready and releasing a queued prompt into an immediate refusal while preserving the five-second grace for sessions that
-  had already opened normally.) on the 2026-12-12 triage page (submission 1). The maintainer requires an
-  actual-complexity gate.
-- Completion criteria: In crates/farhelm-supervisor/src/direct_agent/runtime.rs, prevent a run that has not yet become
-  Ready from announcing DirectAgentPhase::Ready once self.stdout_closed is already true (keeping an already-Ready run's
-  5-second grace behavior under R-8SQ2T/R-ZE9PQ intact). Add a runtime unit test feeding a final unterminated opening
-  response at Stdout StreamClosed while the process stays alive through the grace period, verifying no Ready phase
-  change is published. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that
-  plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/direct-agent-startup-and-replay.md`.
-
 ## trailing-tunnel-consent-save.md
 
 - Outcome: `fix spec+code`.

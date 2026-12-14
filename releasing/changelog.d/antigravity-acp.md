@@ -62,6 +62,10 @@ names the new run's request, never a request the earlier run left waiting under 
 Curator context, not for the entry: after a Restart, a thought the user opened or folded keeps that state when the
 session is reopened later, also once the earlier run has aged out of the transcript.
 
+Curator context, not for the entry: an agent that closes its output just as it opens the conversation never reads
+as ready, so a queued prompt is not sent only to be refused; its start fails, at once if the agent exits and after five
+seconds if it keeps running.
+
 Curator context, not for the entry: an echo of the user's own message from the agent outside a conversation load shows
 as a dim "unhandled user_message_chunk" note rather than as a prompt. No current Antigravity version is known to send
 one.

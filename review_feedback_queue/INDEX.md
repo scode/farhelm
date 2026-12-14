@@ -621,9 +621,6 @@ consequences.
 - [`trailing-startup-completed-upload.md`](trailing-startup-completed-upload.md) — A file can finish uploading after
   setup fails without showing where it went.
 
-- [`trailing-ready-after-closure.md`](trailing-ready-after-closure.md) — The editor can announce Ready and release
-  queued work after the agent has already stopped accepting prompts.
-
 - [`trailing-tunnel-consent-save.md`](trailing-tunnel-consent-save.md) — The tunnel question closes before Allow is
   saved, so a failed save leaves no way to retry in the dialog. The tunnel and prompt rules disagree about when to
   close.
