@@ -120,8 +120,8 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
   explaining the classification.
 - R-V6G9Y: The YOLO question is inline with no Close; answers read Cancel, guarded, permanent, one-time; Cancel has
   initial focus (exception in detail).
-- R-M95NG: A one-time YOLO answer applies to the refusing connection for identity-less hosts; a verified installation
-  can keep it through a wake or reconnect to that same installation.
+- R-M95NG: On an identity-less host a YOLO answer applies only to the refusing connection; on a verified installation,
+  both the one-time answer and Stop asking can survive a wake or a seen reconnect to that same installation.
 - R-W3WBW: "Stop asking" first sets the host to start YOLO sessions without asking, then retries; if the setting fails,
   nothing starts.
 - R-Y0FQK: If the launch changed before a YOLO answer could start it, nothing starts and the launcher says why (wording
@@ -531,15 +531,18 @@ test:crates/gui/farhelm-gui/src/launcher/yolo_tests.rs::a_yolo_refusal_asks_the_
 test:crates/gui/farhelm-gui/src/launcher/yolo_tests.rs::the_plain_replace_question_leaves_focus_once_the_user_moved_on,
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::the_yolo_question_does_not_open_as_a_layer
 
-### R-M95NG: Which connection a one-time answer covers
+### R-M95NG: Which connection a YOLO answer covers
 
 This applies to New, Clone, Replace with and Restart with. On a host that reports no installation identity, after a wake
-or reconnect the user launches again to answer for the new connection. A verified installation can keep the one-time
-answer through a wake or reconnect to that same installation.
+or reconnect the user launches again to answer for the new connection. On a verified installation, both the one-time
+answer and Stop asking can carry through a wake (of a suspended host or a stopped container, R-0AXBD) or a reconnect to
+that same installation once the launcher has shown it; Stop asking saves the host setting on the helm first, then wakes
+and launches (R-W3WBW).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::an_unverified_yolo_answer_cannot_follow_a_reconnect,
 test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::new_keeps_one_yolo_confirmation_through_wake,
+test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::new_stop_asking_carries_through_wake,
 test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_stale_yolo_answer_cannot_wake_a_replacement_installation
 
 ### R-W3WBW: Stop asking
