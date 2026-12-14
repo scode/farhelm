@@ -131,8 +131,9 @@ rule here names the shared type or function every side uses, so no side keeps it
   else the old type's custom model clears; a borrowed catalog is read but never owned, and a model survives a switch
   between a borrower and its lender (list in detail).
 - R-Q9RWS: The fold refuses inapplicable fields, retired agent choices or declarations (R-WQSFF and R-SN1KA), ownerless
-  agent choices, model IDs the catalog reserves, unsupported effort/permission, undeclarable command agents, fixed or
-  unknown hosts. Any refusal leaves the launcher unchanged (list in detail).
+  agent choices, model IDs the catalog reserves, unsupported effort/permission, an initial prompt while the selected
+  agent type is retired, undeclarable command agents, fixed or unknown hosts. Any refusal leaves the launcher unchanged
+  (list in detail).
 - R-1Z1R5: The helm's `farhelm spawn` keeps its strict host flag (no equal-value removal there).
 - R-M72RW: The protocol crate's eligibility fold judges ⚡ marking, hints, and agent writes from the active kind only,
   except any retired agent choice or declaration on either kind fails even if overridden later (R-WQSFF, R-SN1KA;
@@ -393,14 +394,17 @@ test:crates/farhelm-proto/src/launcher.rs::a_custom_model_survives_switching_bet
 
 Beyond R-94924, `apply_template` refuses a field that does not apply to the active launch kind, a retired agent type on
 either tab, an agent-launch choice with no agent type (except a single-owner model), an ID reserved by the model
-catalog, an effort or permission the agent type does not offer, a host the caller holds fixed, or a host no known
-install has (a host row in the identity-mismatch phase does not count, exactly as for the create default). On the
-Command tab it also refuses a shell or directly integrated agent such as Antigravity (ACP) as a declaration (R-YHNGN).
+catalog, an effort or permission the agent type does not offer, an initial prompt while the agent type in effect after
+the template's own agent choice is retired (the launcher shows no prompt box for a retired selection, so the prompt
+would go unseen), a host the caller holds fixed, or a host no known install has (a host row in the identity-mismatch
+phase does not count, exactly as for the create default). On the Command tab it also refuses a shell or directly
+integrated agent such as Antigravity (ACP) as a declaration (R-YHNGN).
 
 enforced_by: test:crates/farhelm-proto/src/launcher.rs::a_field_that_does_not_apply_refuses_the_template_naming_it,
 test:crates/farhelm-proto/src/launcher.rs::a_cursor_template_requires_repair_before_save_or_application,
 test:crates/farhelm-proto/src/launcher.rs::an_old_grok_template_requires_repair_before_save_or_application,
-test:crates/farhelm-proto/src/launcher.rs::a_command_template_cannot_declare_a_direct_agent, review
+test:crates/farhelm-proto/src/launcher.rs::a_command_template_cannot_declare_a_direct_agent,
+test:crates/farhelm-proto/src/launcher.rs::a_template_prompt_is_refused_while_a_retired_agent_is_selected, review
 
 ### R-1Z1R5: Spawn's fixed host stays strict
 

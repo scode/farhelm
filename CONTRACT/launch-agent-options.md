@@ -56,7 +56,7 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
   and the user keeps the flags limited to permissions.
 - R-P2C21: Custom words persist in templates and recent setups, are editable in Clone/Replace with/Restart with (except
   retired agents, whose saved Custom words show read-only in the saved-launch summary until switched to an offered
-  agent), reused by plain Restart/Replace, and cleared on agent-type change (details in detail).
+  agent), reused by plain Restart/Replace, and cleared on an agent-type change in a launcher draft (details in detail).
 
 **Models**
 
@@ -302,8 +302,9 @@ Templates and recent setups keep the Custom words; Clone, Replace with and Resta
 agents; plain Restart or Replace reuses the stored command. For retired agents (such as Cursor and old Grok), Clone and
 Replace with show the saved Custom words read-only in the saved-launch summary and keep the launch refused until the
 user switches to an offered agent or to Command; switching to an offered agent clears Custom and its words. Changing
-agent type clears Custom and its words, even when the new agent type also offers Custom; a later template setting
-another permission clears them. Custom never becomes the remembered default permission.
+agent type in a launcher draft clears Custom and its words, even when the new agent type also offers Custom (the
+Templates editor and `farhelm agent template edit` keep them as saved fields, R-8RFZD); a later template setting another
+permission clears them. Custom never becomes the remembered default permission.
 
 Why: the words belong to the previous agent type's command line, and a retired agent cannot launch with edited flags.
 

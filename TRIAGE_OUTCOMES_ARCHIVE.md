@@ -54559,3 +54559,40 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `oowxlrxnrzyqxsxquxmvqntnnywmyzuw`, bookmark
   `plan/retired-cursor-polish/07-cursor-bulk-refusal`,
   [#5498](https://github.com/scode/farhelm/pull/5498/changes).
+
+## trailing-cursor-hidden-template-prompt.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on main (04a8d5a6), affecting both Cursor and retired Grok (old). In
+  crates/gui/farhelm-gui/src/launcher/view.rs:2098-2118, while a retired harness is selected (e.g., Clone or Replace
+  with of a Cursor or old Grok session), the launcher renders a read-only summary and returns early before drawing the
+  Initial prompt box, escaped invisible-formatting notice, or Clear button (:2133-2180). Applying a prompt-only template
+  (sets fields.prompt without fields.agent) calls farhelm_proto::launcher::apply_template
+  (crates/farhelm-proto/src/launcher.rs:1003-1021), which checks only `harness.supports_initial_prompt(false)`—still
+  `true` for Cursor and Grok (crates/farhelm-proto/src/launch.rs:351-368)—and therefore accepts and installs the prompt
+  into draft.prompt (crates/gui/farhelm-gui/src/templates/apply.rs:233-238), even though launcher/request.rs:542-549
+  treats prompt as inactive for retired harnesses and templates/fields.rs:201-214 marks Field::Prompt unoffered for
+  retired harnesses. Then focusing a supported replacement agent chip and pressing Enter runs `choose(index)` (retaining
+  draft.prompt) and `on_enter` (`launcher.press`) synchronously in one key event
+  (crates/gui/farhelm-gui/src/components/radio_group.rs:583-593, launcher/view/choices.rs:385-391,466-482), sending
+  `active_prompt()` on the newly selected agent with no intervening frame ever showing the prompt or R-C4JRZ's escaped
+  read-only warning for invisible formatting. Not covered by plans/queue/visible-control-actions.md PR 05
+  (`trailing-replace-before-repair-shown.md`, which preserves deliberate Enter on a choice button under R-YPHS5) or
+  FILTER.md. Could plausibly be raised to `highest` only if bypassing R-C4JRZ's invisible-formatting disclosure before
+  sending a prompt to an agent is judged a security concern; left in `other` because the user must deliberately apply a
+  saved template and press Enter on a replacement chip, and YOLO/Guarded gates still apply.
+- Decision: Accepted Q4 per-item recommendation (`fix code`: Refusing an initial prompt when the resulting selected
+  agent is retired is a small, clean fix that aligns template application with the launcher's own prompt-support checks,
+  protects both Cursor and old Grok clones, and ensures an initial prompt (including invisible formatting) is never sent
+  unseen.) on the 2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
+- Completion criteria: In crates/farhelm-proto/src/launcher.rs (`apply_template`), refuse `fields.prompt` atomically
+  naming "initial prompt" when the resulting selected harness is retired (`harness.is_retired()`), matching R-94924,
+  `active_prompt()`, and `Field::Prompt.offered()` (while still allowing a template that switches to a live agent in the
+  same template to set a prompt). Add regression tests in crates/farhelm-proto/src/launcher.rs and
+  crates/gui/farhelm-gui/src/templates/apply_tests.rs covering prompt-only template application onto a retired
+  Cursor/old-Grok Clone draft alongside a template that both replaces the retired agent and supplies a prompt. If
+  execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
+  and continue the drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `nluuqynwznswzrqxvuzpouxvqotxztsl`, bookmark
+  `plan/retired-cursor-polish/08-cursor-hidden-template-prompt`,
+  [#5499](https://github.com/scode/farhelm/pull/5499/changes).
