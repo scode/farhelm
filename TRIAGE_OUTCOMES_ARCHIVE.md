@@ -57120,3 +57120,38 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   Credentials with the editor drawn and the helm's reason in its error line. Change `oprsvpmwpmzrqtopwrmnwoxwknrzonnp`,
   bookmark `plan/core-regression-tests/09-credential-delete-refusal-close`,
   [#5569](https://github.com/scode/farhelm/pull/5569/changes).
+
+## trailing-custom-agent-delete-close-untested.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on main (04a8d5a6). In crates/gui/farhelm-gui/src/settings/custom_agents.rs:595-629, the Delete
+  completion handler calls `editor.save_receipt.settled_other(refused, cx)` before retiring the editor on
+  `Outcome::Done` or recording the error on `Outcome::Refused`, while the catalog-push path also handles
+  `deleted_while_deleting`. However, the only test issuing a custom-agent Delete
+  (creating_and_deleting_a_custom_agent_follows_the_catalog in crates/gui/farhelm-gui/src/settings/tests.rs:633-668)
+  pushes the catalog removal, settles, asserts Settings already closed, and only then sends the 204 Delete reply — so it
+  exercises only the push-first path, leaving both (a) reply-before-push close resume and (b) refused-Delete staying
+  open on the agent's page with `custom-agent-error` completely untested. Furthermore, the test no longer asserts the
+  post-Delete Settings page state (Add custom agent heading / removed nav entry) in a flow that keeps Settings open, and
+  the comment at tests.rs:633 still says "Changes and Reply arrive together" even though the test settles between them.
+  Related rules: R-NR1D5 (CONTRACT/settings-and-preferences.md), R-4EZSC / R-FCTN5
+  (crates/gui/farhelm-gui/src/settings/INTERNALS.md), R-X0YPF (CONTRACT/harness-custom.md). No runtime tests were
+  executed.
+- Decision: Accepted Q7 per-item recommendation (`fix code`: The reply-first completion and refused-Delete paths are the
+  core of the Delete completion handler, and restoring the dropped post-Delete page checks alongside them is a small,
+  clean addition to the existing Settings tests.) on the 2026-12-12 triage page (submission 1). The maintainer requires
+  an actual-complexity gate.
+- Completion criteria: In crates/gui/farhelm-gui/src/settings/tests.rs: (1) add a test where Escape/Close waits during a
+  custom-agent Delete whose 204 reply arrives before any catalog push, asserting Settings closes cleanly with no prompt;
+  (2) add a test where the Delete is refused while a close waits, asserting Settings stays open on the agent's page with
+  `custom-agent-error` and no prompt; (3) restore the post-Delete page assertions (Add custom agent heading and removed
+  nav item) in a Delete flow that keeps Settings open; and (4) update the stale comment at line 633. If execution
+  reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and
+  continue the drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided (fix code): three new Settings tests start from a registered custom agent with an unsaved
+  edit and its Delete out. A close waiting on the Delete goes on at its done reply before any catalog push. A refused
+  Delete stops the close and brings the agent's page back with the helm's reason, the edit and no question. With
+  Settings left open, a done Delete shows Add custom agent and the push that follows removes the agent's navigation
+  entry. The stale "arrive together" comment in the existing lifecycle test now says what it exercises. Change
+  `vyurwmtwlowvmlylrykpruqvyowyyzpt`, bookmark `plan/core-regression-tests/10-custom-agent-delete-close`,
+  [#5572](https://github.com/scode/farhelm/pull/5572/changes).
