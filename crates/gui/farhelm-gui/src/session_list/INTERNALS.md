@@ -70,7 +70,8 @@ pins and drags under the display hold, the attention list, and the quick switche
 - R-XTJN0: In naming dialogs the field and Close are laid out in reversed child order, so Close is drawn at the field's
   right and the keyboard keeps its Close-first traversal (Close, field, Cancel, Save).
 - R-Q7T27: Session Rename reads its context line from the current store row and draws it in the header's detail slot.
-- R-NNG26: A naming dialog's body appears only for a refusal or unavailability, and it scrolls that message.
+- R-NNG26: A naming dialog's body appears only for an escaped current title (when escaping changes it), unavailability,
+  or a refusal, and scrolls that content.
 - R-4THBT: A naming dialog opened before its session row arrives shows the supplied draft at once and adds the context
   line when the row arrives.
 
@@ -311,11 +312,13 @@ draws it in the control header's detail slot.
 
 enforced_by: review
 
-### R-NNG26: A naming dialog's body is only for a refusal
+### R-NNG26: A naming dialog's body is only for an escaped title, unavailability or a refusal
 
 Refines R-HT9A2.
 
-enforced_by: test:rename/tests.rs::a_refusal_keeps_the_draft_and_shows_the_helms_words_escaped
+enforced_by: test:rename/tests.rs::a_refusal_keeps_the_draft_and_shows_the_helms_words_escaped,
+test:rename/tests.rs::a_title_with_hidden_characters_is_also_shown_escaped,
+test:rename/tests.rs::an_ordinary_title_gets_no_escaped_line_or_body
 
 ### R-4THBT: A naming dialog can open before its row
 

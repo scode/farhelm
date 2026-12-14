@@ -329,10 +329,6 @@ consequences.
   the test meant to prove a confirmed Tailscale Uninstall signs in on the connection it just verified would still pass
   if it used the planning-time connection.
 
-- [`trailing-rename-dialog-no-escaped-title-view.md`](trailing-rename-dialog-no-escaped-title-view.md) — Since
-  fb80d7dd61 the Rename dialog shows a session title only in the raw editable field, so zero-width or direction-changing
-  characters an agent or the CLI put in it are no longer visible there.
-
 - [`trailing-welcome-dialog-advertises-inert-cmd-n.md`](trailing-welcome-dialog-advertises-inert-cmd-n.md) — Help >
   Welcome shows a ⌘N key hint beside Start a session, but ⌘N is inert while the dialog is open.
 

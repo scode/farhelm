@@ -158,6 +158,15 @@ impl HostText {
         &self.raw
     }
 
+    /// Whether the drawn spelling differs from the host's own text: for an ordinary value, whether it holds a character
+    /// the escaping makes visible (an invisible or direction-changing one, say, or a literal `<U+` that would pass for an
+    /// escape). A view that otherwise shows only an editable raw copy uses this to decide whether an escaped view is
+    /// needed at all, so ordinary text is not shown twice. An identity's spelling escapes more (spaces, non-ASCII
+    /// letters), so for one this is true more often.
+    pub fn is_escaped(&self) -> bool {
+        self.presentation.as_ref() != &*self.raw
+    }
+
     /// The escaped presentation, for this module's elements only.
     fn presentation(&self) -> SharedString {
         self.presentation.clone()

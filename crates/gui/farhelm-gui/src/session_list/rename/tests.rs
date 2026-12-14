@@ -625,6 +625,91 @@ fn a_refusal_keeps_the_draft_and_shows_the_helms_words_escaped(cx: &mut TestAppC
     );
 }
 
+// ---- The current title, escaped ------------------------------------------------------------------------------------
+
+/// R-HT9A2 and R-NNG26: the field holds the raw title, the one Save sends, and draws a zero-width space as nothing and
+/// a right-to-left override by reordering the text, so a title carrying either would look ordinary while the user
+/// renames it. R-07RYQ wants such characters made visible wherever host text appears. Specified: with a's title
+/// "fix", U+200B, "bug", U+202E, "x", the shortcut opens Rename with that raw title in the field, and the dialog has
+/// a body whose line is named "Current title: fix<U+200B>bug<U+202E>x" and holds neither raw character.
+#[gpui::test]
+fn a_title_with_hidden_characters_is_also_shown_escaped(cx: &mut TestAppContext) {
+    let (_helm, cx) = open_main(cx, fleet("fix\u{200B}bug\u{202E}x"));
+    keys(cx, RENAME);
+    assert_eq!(
+        field(cx),
+        "fix\u{200B}bug\u{202E}x",
+        "the field edits the raw title"
+    );
+    let body = cx
+        .debug_bounds("rename-body")
+        .expect("the dialog has a body");
+    let nodes = frame(cx);
+    let line = node(&nodes, "rename-current-title").expect("the escaped title is drawn");
+    assert_eq!(
+        line.label.as_deref(),
+        Some("Current title: fix<U+200B>bug<U+202E>x")
+    );
+    assert!(
+        line.bounds.top() >= body.top() && line.bounds.bottom() <= body.bottom(),
+        "the line {:?} is in the body {body:?}",
+        line.bounds
+    );
+}
+
+/// R-HT9A2's line follows the current title, as the untouched draft does: a title the helm changes while Rename is open
+/// (from the command line or an agent) can gain or lose a hidden character, and the line must then appear or go, or
+/// it would disclose a title the session no longer has. Specified: Rename opened on a's ordinary title "old" has no
+/// line; a push titling a "old" with U+200B appended draws the line "Current title: old<U+200B>"; a push back to "old"
+/// removes the line and the body.
+#[gpui::test]
+fn the_escaped_line_follows_a_pushed_title(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_main(cx, fleet("old"));
+    keys(cx, RENAME);
+    assert!(
+        node(&frame(cx), "rename-current-title").is_none(),
+        "the premise: an ordinary title has no line"
+    );
+
+    push(
+        &mut helm,
+        only(&[session("a").title("old\u{200B}"), session("b")]),
+        &[],
+        cx,
+    );
+    assert_eq!(
+        field(cx),
+        "old\u{200B}",
+        "the premise: the untouched draft followed"
+    );
+    assert_eq!(
+        node(&frame(cx), "rename-current-title").and_then(|line| line.label.clone()),
+        Some("Current title: old<U+200B>".into())
+    );
+
+    push(
+        &mut helm,
+        only(&[session("a").title("old"), session("b")]),
+        &[],
+        cx,
+    );
+    assert_eq!(field(cx), "old", "the premise: the draft followed back");
+    assert!(node(&frame(cx), "rename-current-title").is_none());
+    assert!(cx.debug_bounds("rename-body").is_none(), "no body");
+}
+
+/// R-HT9A2 and R-NNG26: the escaped line appears only when escaping changes the title, so an ordinary rename keeps
+/// the bare field and footer with no body (the layout the dialog had before). Specified: with a's title "old", the
+/// shortcut opens Rename with no current-title line and no body.
+#[gpui::test]
+fn an_ordinary_title_gets_no_escaped_line_or_body(cx: &mut TestAppContext) {
+    let (_helm, cx) = open_main(cx, fleet("old"));
+    keys(cx, RENAME);
+    assert_eq!(field(cx), "old", "the premise: Rename is open on a");
+    assert!(node(&frame(cx), "rename-current-title").is_none());
+    assert!(cx.debug_bounds("rename-body").is_none(), "no body");
+}
+
 // ---- The session going away ----------------------------------------------------------------------------------------
 
 /// R-SPGRC: a complete, authoritative listing that no longer contains the source disables submission without

@@ -1339,32 +1339,6 @@
   plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/core-regression-tests.md`.
 
-## trailing-rename-dialog-no-escaped-title-view.md
-
-- Outcome: `fix spec+code`.
-- Assessment: Confirmed from source at 04a8d5a6. crates/gui/farhelm-gui/src/session_list/rename.rs:540-650 renders only
-  the raw-seeded TextInput ("rename-title"), session_context (agent, host, directory, status—no title), and
-  unavailability/refusal notices; no escaped rendering of the current title appears anywhere in the dialog. Neither
-  Farhelm nor GPUI Kit's text input escapes invisible/bidi characters in the editing field. Spec tension: R-07RYQ
-  (CONTRACT/security.md:380-395) requires host-supplied text to be escaped "wherever the text appears" (with raw PTY
-  output as the only listed exception, and R-C4JRZ in CONTRACT/session-creation.md showing comparable protection for
-  invisible characters in template prompts), while R-3K9DF (crates/gui/farhelm-gui/src/components/CONTRACT.md:160-179)
-  states host text yields its raw value for editing and operations (with only the direct-agent composer slash-command
-  exception), and R-HT9A2 (CONTRACT/sessions-lifecycle.md:234-240) describes the current Rename layout without a
-  separate current-title line. Platform font shaping of specific invisible/bidi code points was not observed live.
-- Decision: Accepted Q3 per-item recommendation (`fix spec+code`: Showing an escaped current-title line only when the
-  title actually contains invisible or directional characters preserves the clean layout for ordinary titles while
-  honoring the rule that hidden host-supplied characters never go unseen.) on the 2026-12-12 triage page (submission 1).
-  The maintainer requires an actual-complexity gate.
-- Completion criteria: Restore an escaped view of the current title in the Rename dialog
-  (crates/gui/farhelm-gui/src/session_list/rename.rs) whenever escaping changes it (so ordinary titles stay uncluttered
-  while titles carrying invisible or direction-changing characters stay visibly disclosed), update R-HT9A2
-  (CONTRACT/sessions-lifecycle.md) to reflect that conditional escaped line, and add a regression test with a title
-  containing U+200B / U+202E. If execution reveals significant complexity the plan didn’t anticipate, use `queue block`
-  on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index
-  entry.
-- Execution: planned in `plans/queue/settings-dialogs-and-focus.md`.
-
 ## trailing-welcome-dialog-advertises-inert-cmd-n.md
 
 - Outcome: `fix code`.
