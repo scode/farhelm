@@ -9,9 +9,9 @@ copy holds, and how a row's links are found and followed.
 
 **Prompts**
 
-- R-89Q4W: Beyond R-ATSYP, flush the oldest queued prompt only when live, usable, ready, not ended, with nothing in
-  flight or supervisor-held, and either mid-turn-capable with no pending ask or no turn/pending-turn running; switching
-  sessions does not block it.
+- R-89Q4W: Beyond R-ATSYP, flush the oldest queued prompt only when live, usable, ready, not ended, nothing in flight or
+  supervisor-held (gap in detail), and either mid-turn-capable with no pending ask or no turn/pending-turn running;
+  switching sessions does not block it.
 - R-DBDAA: Beyond R-ATSYP, fresh-press Escape retracts only the newest shown local prompt (stale is a no-op); Ctrl+C
   clears draft text first; else either cancels an active/in-flight/ready-relayed turn once or arms one startup-gap
   interrupt (discard rules in detail).
@@ -21,8 +21,7 @@ copy holds, and how a row's links are found and followed.
 - R-W4Y0S: A drawer the user folded or opened keeps that state as its call finishes and through a reattach's rebuild
   (exceptions after lost output: detail).
 - R-Q76YA: Follow newest rows via explicit state (bottom/clamp/End/pill/send/`/clear` sets; upward scroll clears);
-  otherwise count appended rows on `↓ N new lines` and preserve viewport offset when rows leave above (accepted gaps in
-  detail).
+  otherwise count appended rows on `↓ N new lines` and preserve viewport offset when rows leave above (gaps in detail).
 - R-9AFFA: Trim oldest items to three-quarters past 8192 items or 2 MiB (keeping newest and excluding waiting permission
   requests, which resolve to one line); rebuild rows on generation bumps, reusing unchanged index entries (detail).
 
@@ -92,7 +91,11 @@ The gate also stays closed while a snapshot shows prompts the supervisor holds f
 unless a clear discards it and a fresh snapshot replaces the list (R-BWGME). Dispatch alone never releases the gate.
 While the agent starts, a `UserPrompt` settles a held prompt only once its `TurnStarted` follows: one without (a load's
 replay, R-6A50T) is history, and taking a held prompt with the same text off the list would let the gate open while the
-supervisor still holds it.
+supervisor still holds it. Accepted gap: the launch prompt is sent apart from the held list, and its `UserPrompt` and
+`TurnStarted` match a held prompt by text alone (ignoring attachments); when a prompt held while the agent starts has
+the launch prompt's exact text, the launch prompt takes it off this list early, so the view treats the supervisor's held
+queue as empty and may send locally queued prompts on to the supervisor beyond the reach of Escape, while every prompt
+is still delivered once and in order.
 
 When the session's metadata says the agent takes a prompt mid-turn (`SessionMeta::mid_turn_prompts`), the running turn
 and `turn_pending` do not close the gate, as the supervisor ends the open turn there (R-S4ME6); a pending permission

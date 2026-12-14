@@ -345,11 +345,9 @@ impl Transcript {
     /// Take a sent prompt off the held list. The supervisor sends what it holds in order, so the prompt sent is the
     /// first held one with its text.
     ///
-    /// Accepted gap: the launch prompt is sent apart from the held list, and its `UserPrompt` and `TurnStarted` look
-    /// like a held prompt's. When a prompt held while the agent starts has the launch prompt's exact text, the launch
-    /// prompt takes it off this list, so the view reads the supervisor's queue as empty early and sends the user's own
-    /// queued prompts on to the supervisor, where Escape can no longer take them back. Each is still delivered once and
-    /// in order. Telling them apart needs the supervisor's held list at Ready, which the wire does not carry.
+    /// Matching by text alone lets the launch prompt, which the supervisor sends apart from the held list, settle a
+    /// held prompt with the same text early: the accepted gap in R-89Q4W. Telling them apart needs the supervisor's
+    /// held list at Ready, which the wire does not carry.
     fn settle_held(&mut self, text: &str) {
         if let Some(held) = self.held.iter().position(|held| held.text == text) {
             self.held.remove(held);
