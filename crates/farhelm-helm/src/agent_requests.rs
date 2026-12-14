@@ -18077,13 +18077,18 @@ mod tests {
     /// carries the request. On that card, an answer pairing Tailscale with an
     /// unusable destination is refused and leaves the card answerable; the
     /// same destination without Tailscale is accepted, and the reply reports
-    /// the user's choice (here Tailscale switched off), not the request.
+    /// the user's choice (here Tailscale switched off), not the request. An
+    /// Allow with Tailscale on is accepted with 204 and reported as a
+    /// Tailscale host, both for a Tailscale request approved as asked and for
+    /// a plain request the user switched to Tailscale.
     ///
     /// Why: a card for a destination the dialog's probe must refuse would ask
     /// the user to approve something guaranteed to fail. The helm checks the
     /// user's edit too rather than trusting the client to have done so, and
     /// the reply is the agent's only way to learn that the user unticked
-    /// Tailscale before adding the host.
+    /// Tailscale before adding the host. Approving with Tailscale on is the
+    /// feature's main path; without it covered, a validation that refused
+    /// every Tailscale answer would pass the refusals above.
     #[farhelm_testtrace::test]
     async fn host_add_tailscale_is_checked_before_the_card_and_answered_by_the_user() {
         let (h, local, _) = host_fleet().await;
@@ -18169,6 +18174,66 @@ mod tests {
                 assert!(!tailscale, "the reply reports the user's choice");
             }
             other => panic!("expected accepted add, got {other:?}"),
+        }
+
+        // The path the feature exists for: Allow with Tailscale on. A Tailscale request approved as asked, and a plain
+        // one the user switched to Tailscale, both report Tailscale accepted, since the user's choice is what the
+        // client then adds.
+        for (requested, answered) in [(true, "user@tailnet"), (false, "user@plain")] {
+            assert!(
+                h.state.approvals.list().is_empty(),
+                "premise: no card is left from the previous answer"
+            );
+            let handler = HelmAgentRequests::for_state(&h.state);
+            let task = tokio::spawn(async move {
+                handler
+                    .handle(
+                        origin,
+                        "local-live",
+                        AgentVerb::HostAdd {
+                            destination: answered.into(),
+                            alias: None,
+                            tailscale: requested,
+                        },
+                    )
+                    .await
+            });
+            let card = await_card(&h, &task).await;
+            assert_eq!(
+                card.action,
+                ApprovalAction::HostAdd {
+                    destination: answered.into(),
+                    alias: None,
+                    tailscale: requested,
+                },
+                "premise: the card carries the request"
+            );
+            assert_eq!(
+                host_add_answer(
+                    h.router(),
+                    card.id.clone(),
+                    serde_json::json!({"answer":"allow", "host_add":{"destination":answered, "tailscale":true}}),
+                )
+                .await,
+                axum::http::StatusCode::NO_CONTENT,
+                "requested tailscale={requested}"
+            );
+            match task.await.unwrap() {
+                AgentOutcome::Ok {
+                    reply:
+                        AgentReply::HostAddAccepted {
+                            destination,
+                            tailscale,
+                        },
+                } => {
+                    assert_eq!(destination, answered);
+                    assert!(
+                        tailscale,
+                        "requested tailscale={requested}: the user chose Tailscale"
+                    );
+                }
+                other => panic!("expected accepted add, got {other:?}"),
+            }
         }
         assert_eq!(h.store.list_hosts().await.unwrap().len(), before);
     }

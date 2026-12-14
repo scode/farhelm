@@ -880,29 +880,6 @@
   continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/maintainer-harness-tooling.md`.
 
-## trailing-tailscale-approved-path-untested.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed on main (04a8d5a6). In crates/farhelm-helm/src/agent_requests.rs:17655-17739,
-  host_add_tailscale_is_checked_before_the_card_and_answered_by_the_user sends only two Allow answers:
-  `{destination: "ssh://user@dev", tailscale: true}` (400 Bad Request) and
-  `{destination: "ssh://user@dev", tailscale: false}` (204 No Content -> `HostAddAccepted { tailscale: false }`).
-  Searching crates/farhelm-helm/src/agent_requests.rs and approvals.rs for `"tailscale":true` / `tailscale: true`
-  confirms no helm test posts an Allow with `tailscale: true` and a valid destination. Shipped code in
-  approvals.rs:779-794 and agent_requests.rs:3709 correctly validates and forwards `tailscale: true`. Product rules
-  R-BMVF5 and R-5VGK6 (CONTRACT/agent-cli-launch.md) require accepting edited Tailscale choices and reporting when
-  approved as a Tailscale host. No runtime tests were executed.
-- Decision: Accepted Q7 per-item recommendation (`fix code`: The happy path of approving a Tailscale host addition is
-  the primary path of the feature, and covering it takes only a small addition to the existing helm test.) on the
-  2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
-- Completion criteria: Extend host_add_tailscale_is_checked_before_the_card_and_answered_by_the_user (or add a sibling
-  test) in crates/farhelm-helm/src/agent_requests.rs to approve a valid Tailscale host-add card with `tailscale: true`
-  (including approving a non-Tailscale request with `tailscale: true` if helpful), asserting HTTP 204 and
-  `AgentReply::HostAddAccepted { tailscale: true, .. }`. If execution reveals significant complexity the plan didn’t
-  anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the
-  feedback file and its index entry.
-- Execution: planned in `plans/queue/core-regression-tests.md`.
-
 ## trailing-claude-refused-start-command-restart-untested.md
 
 - Outcome: `fix code`.
