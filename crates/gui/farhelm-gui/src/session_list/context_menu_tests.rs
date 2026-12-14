@@ -409,9 +409,10 @@ fn shift_f10_on_a_marked_row_opens_the_marked_menu_beside_it(cx: &mut TestAppCon
 /// longer offers it for, or it would act on a single mark as a batch. The metadata actions must stay the same across
 /// each change, so that only this rule can close the menu. Specified: with a and b running with their terminals gone
 /// (which offers Restart/Replace) and marked, the marked menu a right press on b opened offers Restart/Replace and Mark
-/// unread; once the helm lists a with its terminal back, a still offering Mark unread, the menu is gone. Opened again
-/// by a right press on a, with b with its terminal gone, it is gone once the helm stops listing b, which leaves a's
-/// mark alone.
+/// unread, and it stays open when the helm lists b with only a new title and a newer activity stamp it has already seen
+/// (live sessions update constantly, and a menu that closed on every listing would vanish under the pointer); once the
+/// helm lists a with its terminal back, a still offering Mark unread, the menu is gone. Opened again by a right press on
+/// a, with b with its terminal gone, it is gone once the helm stops listing b, which leaves a's mark alone.
 #[gpui::test]
 fn a_marked_context_menu_closes_when_its_lifecycle_actions_change(cx: &mut TestAppContext) {
     let (mut fake, _list, cx) = open_list(
@@ -437,10 +438,31 @@ fn a_marked_context_menu_closes_when_its_lifecycle_actions_change(cx: &mut TestA
         drawn(cx, "session-marked-menu-unread"),
         "premise: Mark unread is offered"
     );
+    // The control: a listing that renames b and moves its activity stamp (and its seen mark with it, so b stays read)
+    // changes neither the marks nor the actions the menu offers, so the menu must survive it. Without this, a menu
+    // that closed on every push would pass the closing checks below. The new title shows the push landed.
+    let renamed_b = || {
+        session("b")
+            .terminal_missing()
+            .title("b renamed")
+            .activity(150)
+            .seen(Some(150))
+    };
+    push(&mut fake, &["a", "b"], &[(renamed_b(), 0)], cx);
+    assert_eq!(
+        label_of(cx, "session-row-b").as_deref(),
+        Some("b renamed"),
+        "premise: the update reached the list"
+    );
+    assert!(
+        drawn(cx, MENU_ID),
+        "an update that changes no offered action leaves the menu open"
+    );
+    assert!(drawn(cx, MENU_START_ID), "still offering Restart/Replace");
     push(
         &mut fake,
         &["a", "b"],
-        &[(session("a"), 0), (session("b").terminal_missing(), 0)],
+        &[(session("a"), 0), (renamed_b(), 0)],
         cx,
     );
     assert!(
@@ -451,10 +473,7 @@ fn a_marked_context_menu_closes_when_its_lifecycle_actions_change(cx: &mut TestA
     push(
         &mut fake,
         &["a", "b"],
-        &[
-            (session("a").terminal_missing(), 0),
-            (session("b").terminal_missing(), 0),
-        ],
+        &[(session("a").terminal_missing(), 0), (renamed_b(), 0)],
         cx,
     );
     let at = on_row(cx, "a");

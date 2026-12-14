@@ -56931,3 +56931,30 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   setup check named the confirmed pin's provisioning ControlPath, after checking that the planning pin's socket differs.
   Change `twomtspnzwplxyknzvyuvxwokkrqysrm`, bookmark `plan/core-regression-tests/02-pinned-uninstall-test-cannot`,
   [#5552](https://github.com/scode/farhelm/pull/5552/changes).
+
+## trailing-marked-menu-close-test-no-stays-open-control.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on main (04a8d5a6). In crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs:359-415,
+  a_marked_context_menu_closes_when_its_lifecycle_actions_change opens the right-press marked menu (menu_lifecycle =
+  true), pushes a listing change that changes lifecycle actions and asserts `!drawn(cx, MENU_ID)`, then reopens and
+  pushes a listing leaving only one mark and asserts `!drawn(cx, MENU_ID)`. It never pushes a non-changing listing (e.g.
+  unchanged rows or an updated activity timestamp) and asserts `drawn(cx, MENU_ID)`. Checked all occurrences of MENU_ID
+  and menu_lifecycle across crates/gui/farhelm-gui/src/session_list/ (marking.rs, marking_tests.rs, bulk_tests.rs,
+  context_menu_tests.rs, attention/tests.rs): no test exercises `menu_lifecycle == true` staying open across a push.
+  Shipped code in marking.rs:561-604 (`marks_projected`) implements the condition properly. Related product rule:
+  R-3VDST in CONTRACT/session-list.md. No runtime tests were executed.
+- Decision: Accepted Q7 per-item recommendation (`fix code`: Adding one non-changing push and a stays-open assertion to
+  the existing test is a few lines of work and prevents a regression that would make the menu vanish under the user's
+  pointer whenever live sessions update.) on the 2026-12-12 triage page (submission 1). The maintainer requires an
+  actual-complexity gate.
+- Completion criteria: In a_marked_context_menu_closes_when_its_lifecycle_actions_change
+  (crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs), push a session-listing update that keeps the same
+  marked rows and offered lifecycle/metadata actions (e.g. changing only an activity stamp) before the first changing
+  push, and assert that the marked menu remains drawn. If execution reveals significant complexity the plan didn’t
+  anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the
+  feedback file and its index entry.
+- Execution: Fixed as decided (fix code): the marked-menu lifecycle test now pushes a listing that renames a marked row
+  and moves its activity stamp, keeping its read state and every offered action, and asserts the menu stays open before
+  the changing pushes that close it. Change `qxwzvknqvpnlzmvsywvvnwqlnupplywv`, bookmark
+  `plan/core-regression-tests/03-marked-menu-close-test`, [#5554](https://github.com/scode/farhelm/pull/5554/changes).

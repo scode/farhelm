@@ -286,9 +286,6 @@ consequences.
   — Maintainer tooling: if a screen capture is killed mid-publication and the agent is upgraded before the rerun, the
   capture tool never repairs the half-written version directory.
 
-- [`trailing-marked-menu-close-test-no-stays-open-control.md`](trailing-marked-menu-close-test-no-stays-open-control.md)
-  — Test gap: the marked right-press menu's close test would pass if the menu closed on every helm update.
-
 - [`trailing-tailscale-approved-path-untested.md`](trailing-tailscale-approved-path-untested.md) — Test gap: no helm
   test covers an agent's approved Tailscale host add being reported back to the agent as Tailscale.
 
