@@ -1339,29 +1339,6 @@
   plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/core-regression-tests.md`.
 
-## trailing-wayland-submit-overtakes-field-paste.md
-
-- Outcome: `fix spec`.
-- Assessment: Confirmed from source at 04a8d5a6 for the mechanism; real-world frequency with a responsive clipboard
-  owner was not measured. Clipboard::read (vendor/gpui-pre-linux/src/linux/wayland/clipboard.rs:689-699) returns None
-  for another application's clipboard selection, forcing GPUI Kit's text input onto its async read_async background-pipe
-  path. TextInput (crates/gui/farhelm-gui/src/components/text_input.rs:592-596) emits TextInputEvent::Submitted
-  immediately on InputEvent::PressEnter without checking for or awaiting an in-flight paste. SignInForm
-  (crates/gui/farhelm-gui/src/sign_in_form.rs:43-49, 84-149) immediately reads field.text(cx), submits the pre-paste
-  value, and marks the field read-only so the arriving paste is dropped. R-5W6NH (CONTRACT/terminal-links.md:34-35,
-  177-182) states in summary "On Wayland, keys typed during a paste fetch may arrive before the pasted text, and a
-  text-field paste is dropped if the field is edited or left first (accepted)" and in detail lists typing, cursor move,
-  leaving, or pasting again, without explicitly naming Enter/submit overtaking a paste.
-- Decision: Accepted Q3 per-item recommendation (`fix spec`: The async paste lives inside the third-party text-input
-  library and exists specifically so slow Wayland clipboard owners cannot freeze the desktop app; spelling out submit
-  alongside the already-accepted key-ordering rule is much simpler unless real-world password-manager pastes are
-  observed failing.) on the 2026-12-12 triage page (submission 1).
-- Completion criteria: Clarify R-5W6NH (CONTRACT/terminal-links.md) to state explicitly that pressing Enter or
-  submitting a form while a Wayland text-field paste is still being fetched can overtake the paste and submit the prior
-  text (dropping the late paste if the field becomes read-only or closes), matching the existing accepted key-ordering
-  tradeoff for Wayland responsiveness (R-4YZ96). Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/settings-dialogs-and-focus.md`.
-
 ## trailing-marked-menu-close-test-no-stays-open-control.md
 
 - Outcome: `fix code`.
