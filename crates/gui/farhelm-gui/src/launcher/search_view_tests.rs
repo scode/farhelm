@@ -2563,30 +2563,190 @@ fn an_experimental_agents_models_are_badged_wide_and_narrow(cx: &mut TestAppCont
     }
 }
 
+/// Two experimental models whose long IDs differ only at the end, and a past launch's model with a long ID, stay
+/// distinguishable in the narrow popover: each result paints its whole ID, its agent suffix and its whole badge, none of
+/// them cut to an ellipsis or clipped (R-X7A0R, R-W091R). Why this matters: a narrow badged result used to cut its
+/// words' tail beside the badge, so two such models drew identically, a user could not tell which one a click would
+/// pick, and a past launch's model lost the "past launch" note that says where it came from. Only real glyph widths
+/// say where a line runs out, so this runs on the real text system (R-VE9DD).
+///
+/// Specified, at the minimum window size with Antigravity (ACP) chosen in `/tmp`, a catalog offering two Antigravity
+/// models whose IDs share a prefix of more than a hundred characters and end in `alpha` and `beta`, and a past
+/// Antigravity (ACP) launch with the same prefix ending in `gamma`: typing `gemini` lists the two catalog models, and
+/// typing on to the past launch's whole ID lists it; each result's words run past one line (the premise: otherwise a tail cut would not show), and each paints a text line
+/// holding its whole ID and one holding its agent suffix ("Antigravity (ACP)", plus "past launch" for `gamma`), both
+/// unclipped, along with the whole badge.
+#[test]
+fn long_experimental_model_ids_stay_whole_in_the_narrow_results() {
+    use super::recents_view_tests::{chosen, history, launched};
+    use super::view_tests::{fixture_hosts, launcher_with_hosts, paints_words_whole, shows_badge};
+
+    let acp = LaunchHarness::AntigravityAcp;
+    let prefix = format!("gemini-{}", "shared-prefix-".repeat(8));
+    let ids = [format!("{prefix}alpha"), format!("{prefix}beta")];
+    let past = format!("{prefix}gamma");
+    let catalog = serde_json::Value::Array(
+        ids.iter()
+            .map(|id| serde_json::json!({"id": id, "family": "neon", "harness": "antigravity", "efforts": ["low"]}))
+            .collect(),
+    );
+    super::view_tests::with_real_text_system(|cx| {
+        let mut draft = LaunchDraft::new(Some(1), "/tmp".into(), None);
+        draft.choose_harness(acp, None, None);
+        let (mut helm, cx) = launcher_with_hosts(cx, draft, fixture_hosts(&[0]));
+        answer_history_and_catalog(
+            &mut helm,
+            cx,
+            &history(vec![launched(
+                "/tmp",
+                &chosen(acp, Some(&past), None, None),
+            )]),
+            &catalog,
+        );
+        cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+        settle(cx);
+        assert!(
+            !test_support::drawn(cx, "launcher-command-pane"),
+            "the premise: the narrow layout"
+        );
+        assert!(
+            search_focused(cx),
+            "the premise: the command field has focus"
+        );
+        // Three results this tall overflow the popover's height, so the past launch is checked on a query of its own:
+        // extending `gemini` to its whole ID lists it alone, instead of scrolled partly out of view.
+        let passes = [
+            (
+                "gemini",
+                vec![
+                    (&ids[0], "Antigravity (ACP)"),
+                    (&ids[1], "Antigravity (ACP)"),
+                ],
+            ),
+            (&past["gemini".len()..], vec![(&past, "past launch")]),
+        ];
+        for (typed, cases) in passes {
+            type_in(cx, typed);
+            for (id, suffix) in cases {
+                let (row, _) = result_starting(cx, &format!("Model: {id}"))
+                    .unwrap_or_else(|| panic!("{id} is listed"));
+                assert!(
+                    runs_past_one_line(cx, &row, id),
+                    "the premise: {id}'s words do not fit one line: {:?}",
+                    super::view_tests::texts_under(cx, &row)
+                );
+                assert!(
+                    paints_words_whole(cx, &row, id)
+                        && paints_words_whole(cx, &row, suffix)
+                        && shows_badge(cx, &row),
+                    "{id} paints its whole ID, {suffix} and badge: {:?}",
+                    super::view_tests::painted_under(cx, &row)
+                );
+            }
+        }
+    });
+}
+
+/// The template half of the case above: two experimental templates whose long names differ only at the end stay
+/// distinguishable in the narrow `tl:` results, each painting its whole name and its whole badge (R-X7A0R, R-W091R).
+/// Why this matters: template rows build their words apart from model rows, and a template name may run to 128 bytes,
+/// so a narrow badged template row could cut away the only part that tells two templates apart. Real glyph widths
+/// decide where the line runs out (R-VE9DD).
+///
+/// Specified, at the minimum window size with templates choosing Antigravity (ACP) whose names share a prefix of more
+/// than a hundred characters and end in `alpha` and `beta`: typing `tl:acp-shared` lists a result for each, each
+/// result's name runs past one line (the premise), and each paints a text line holding its whole name, unclipped,
+/// along with the whole badge.
+#[test]
+fn long_experimental_template_names_stay_whole_in_the_narrow_results() {
+    use super::view_tests::{paints_words_whole, shows_badge};
+
+    let prefix = format!("acp-{}", "shared-prefix-".repeat(8));
+    let names = [format!("{prefix}alpha"), format!("{prefix}beta")];
+    super::view_tests::with_real_text_system(|cx| {
+        let (mut helm, cx) = launcher_with_these_templates(
+            cx,
+            templates_choosing(&[
+                (&names[0], LaunchHarness::AntigravityAcp),
+                (&names[1], LaunchHarness::AntigravityAcp),
+            ]),
+            LaunchDraft::new(Some(1), "~".into(), None),
+        );
+        answer_catalog(&mut helm, cx, Some(serde_json::json!([])));
+        cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+        settle(cx);
+        assert!(
+            !test_support::drawn(cx, "launcher-command-pane"),
+            "the premise: the narrow layout"
+        );
+        type_in(cx, "tl:acp-shared");
+        for name in &names {
+            let (row, _) = result_starting(cx, &format!("Template: {name}"))
+                .unwrap_or_else(|| panic!("{name} is listed"));
+            assert!(
+                runs_past_one_line(cx, &row, name),
+                "the premise: {name} does not fit one line: {:?}",
+                super::view_tests::texts_under(cx, &row)
+            );
+            assert!(
+                paints_words_whole(cx, &row, name) && shows_badge(cx, &row),
+                "{name} paints its whole name and badge: {:?}",
+                super::view_tests::painted_under(cx, &row)
+            );
+        }
+    });
+}
+
+/// Whether the text line under `row` that holds `words` was laid out over more than one line, measured against the
+/// badge's own one-line text. The long-name tests need this as their premise: a name that fits on one line passes
+/// whether the row wraps or cuts its tail, so without it a wider popover or a narrower font would leave those tests
+/// unable to catch the cut they exist for. A line cut to an ellipsis no longer holds `words`, so it counts as not
+/// wrapped, and the premise fails with the painted lines in the message instead of the main assertion.
+fn runs_past_one_line(cx: &mut VisualTestContext, row: &str, words: &str) -> bool {
+    let texts = super::view_tests::texts_under(cx, row);
+    let height =
+        |found: Option<&gpui::DriverText>| found.map(|text| text.bounds.size.height.as_f32());
+    let words_height = height(texts.iter().find(|text| text.text.contains(words)));
+    let badge_height = height(
+        texts
+            .iter()
+            .find(|text| text.text.as_ref() == super::words::EXPERIMENTAL_BADGE),
+    );
+    matches!((words_height, badge_height), (Some(words), Some(badge)) if words > 1.5 * badge)
+}
+
 /// A templates collection holding `acp-review`, which chooses Antigravity (ACP), and `codex-review`, which chooses
 /// Codex, for the experimental template test.
 fn experimental_templates() -> farhelm_proto::ui_channel::CollectionState {
-    use farhelm_proto::launcher::{LaunchTemplate, TemplateFields};
-    use farhelm_proto::ui_channel::{Collection, CollectionState, KeyedEntry};
-    let all = [
+    templates_choosing(&[
         ("acp-review", LaunchHarness::AntigravityAcp),
         ("codex-review", LaunchHarness::Codex),
-    ]
-    .map(|(name, agent)| LaunchTemplate {
-        name: name.into(),
-        fields: TemplateFields {
-            agent: Some(agent),
-            ..TemplateFields::default()
-        },
-    });
+    ])
+}
+
+/// A templates collection holding one template per `(name, agent)` pair, in that order, each choosing only its agent
+/// type: the fixture for tests about how a template's row marks the agent it chooses.
+fn templates_choosing(all: &[(&str, LaunchHarness)]) -> farhelm_proto::ui_channel::CollectionState {
+    use farhelm_proto::launcher::{LaunchTemplate, TemplateFields};
+    use farhelm_proto::ui_channel::{Collection, CollectionState, KeyedEntry};
+    let names: Vec<&str> = all.iter().map(|(name, _)| *name).collect();
     CollectionState {
         collection: Collection::Templates,
-        meta: test_support::meta(&["acp-review", "codex-review"]),
+        meta: test_support::meta(&names),
         entries: all
             .iter()
-            .map(|template| KeyedEntry {
-                key: template.name.clone(),
-                value: serde_json::to_value(template).unwrap(),
+            .map(|(name, agent)| {
+                let template = LaunchTemplate {
+                    name: (*name).into(),
+                    fields: TemplateFields {
+                        agent: Some(*agent),
+                        ..TemplateFields::default()
+                    },
+                };
+                KeyedEntry {
+                    key: template.name.clone(),
+                    value: serde_json::to_value(&template).unwrap(),
+                }
             })
             .collect(),
     }

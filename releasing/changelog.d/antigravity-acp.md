@@ -364,3 +364,9 @@ connection to the agent's host dropped while `/clear` was opening the new conver
 could be lost, and Farhelm's warning that it may not have been delivered disappeared when the new conversation started, so
 nothing said the prompt was gone. The new conversation now shows that warning, one per lost prompt or message. Farhelm
 still does not send the prompt again on its own; send it again if the agent did not act on it.
+
+The plan `experimental-agent-labels` amends the launcher marking above (context for curation, probably too small to
+list on its own): in a narrow launcher window, a search result for an experimental template or model with a long name
+used to cut off its end to make room for the Experimental badge, so two long names that differ only at the end could
+look identical, and a long model id could lose its "(Antigravity (ACP), past launch)" note. Such a result now keeps
+its whole name on screen and the badge moves below it when the line is full.

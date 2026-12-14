@@ -4297,7 +4297,7 @@ fn painted_whole(text: &gpui::DriverText) -> bool {
 }
 
 /// Every text line a fresh frame painted under the element drawn as `id` (itself included), in paint order.
-fn texts_under(cx: &mut VisualTestContext, id: &str) -> Vec<gpui::DriverText> {
+pub(super) fn texts_under(cx: &mut VisualTestContext, id: &str) -> Vec<gpui::DriverText> {
     let nodes = test_support::frame(cx);
     let Some(root) = nodes
         .iter()

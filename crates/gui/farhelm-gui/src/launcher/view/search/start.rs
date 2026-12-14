@@ -705,7 +705,7 @@ pub(super) fn typed_choice(
     let title = div().truncate().text_ellipsis_middle().child(title);
     // A result standing for an experimental integration (its agent type, a model of it, a template or past launch
     // that chooses it) carries the amber badge after its words, the same badge the narrow results draw
-    // (`super::badged`), so wide and narrow agree (R-X7A0R, R-W091R). The pane is narrow, and a highlighted row also
+    // (`super::badged_wrapping`), so wide and narrow agree (R-X7A0R, R-W091R). The pane is narrow, and a highlighted row also
     // gives room to the Enter cap, so the badge wraps under the words rather than squeezing them: an ellipsis there
     // would cut the agent's own name and leave the badge warning about a name nobody can read.
     let title = if row.experimental(launcher.store.read(cx).collections()) {

@@ -1142,13 +1142,13 @@ fn draw_search_rows(
                     Row::Recent { entry, placement } => {
                         recent_lines(&id, entry, placement, selected, query, palette, collections)
                     }
-                    Row::Template(_) => badged(
+                    Row::Template(_) => badged_wrapping(
                         words.underline_template_matches(query),
                         row.experimental(collections),
                         selected,
                         palette,
                     ),
-                    _ => badged(
+                    _ => badged_wrapping(
                         words.underline_matches(query),
                         row.experimental(collections),
                         selected,
@@ -1244,11 +1244,42 @@ impl Launcher {
     }
 }
 
-/// A result's words followed by the amber Experimental badge when the row stands for an experimental integration
-/// (R-X7A0R), or the words alone, drawn as before, when it does not. Beside a badge the words truncate and the badge
-/// never shrinks, so a long line gives up its own words to the ellipsis before it hides the warning; on the selected
-/// row's accent fill the badge takes its inverted look. The row's accessible name says the badge's word separately
-/// ([`Row::label`]).
+/// The narrow popover's result row: its words followed by the amber Experimental badge when the row stands for an
+/// experimental integration (R-X7A0R), or the words alone when it does not. The words wrap as an unbadged row's do and
+/// the badge wraps under them when the line is full, so nothing is cut away.
+///
+/// Why not [`badged`]: its tail ellipsis cut the end of a long template name or model ID, and two experimental results
+/// that differ only there (a model ID can run to 256 bytes before its agent suffix) drew identically in a narrow window.
+/// Middle truncation, which the wide pane uses for its words, cannot guarantee the distinguishing part survives: IDs
+/// can differ anywhere, and the model row's words end with an agent suffix such as " (Antigravity (ACP), past launch)"
+/// that takes part of the kept tail. The wide pane's experimental title wraps its badge the same way
+/// (`start::typed_choice`), so the badge sits the same way in both layouts (R-W091R).
+fn badged_wrapping(
+    words: impl IntoElement,
+    experimental: bool,
+    selected: bool,
+    palette: &theme::Palette,
+) -> AnyElement {
+    if !experimental {
+        return words.into_any_element();
+    }
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(6.))
+        .min_w_0()
+        .child(div().min_w_0().child(words))
+        .child(warn_badge(EXPERIMENTAL_BADGE, selected, palette))
+        .into_any_element()
+}
+
+/// A list row's words followed by the amber Experimental badge when the row stands for an experimental integration
+/// (R-X7A0R), or the words alone, drawn as before, when it does not: for the rows that stay on one line, in the model
+/// list and the wide start column. Beside a badge the words truncate and the badge never shrinks, so a long line gives
+/// up its own words to the ellipsis before it hides the warning; on the selected row's accent fill the badge takes its
+/// inverted look. The row's accessible name says the badge's word separately ([`Row::label`]). Narrow search results
+/// wrap instead ([`badged_wrapping`]).
 pub(super) fn badged(
     words: impl IntoElement,
     experimental: bool,

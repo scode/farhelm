@@ -579,9 +579,6 @@ consequences.
   — Direct-agent view leaks paste/timer tasks on retire, grows `seen_asks`/thoughts unbounded, normalizes away
   whitespace/CRLF in diffs, overwrites plan/meta on rebuild, and mis-toggles reused tool-call drawers.
 
-- [`trailing-experimental-results-clipped.md`](trailing-experimental-results-clipped.md) — Long experimental template
-  names and model IDs can look identical in narrow search results, even on hover.
-
 - [`trailing-experimental-recents-direction.md`](trailing-experimental-recents-direction.md) — Recent setups and saved
   Cursor summaries can mix the experimental warning with right-to-left text from saved settings (also check retired Grok
   (old) during triage).
