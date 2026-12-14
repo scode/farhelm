@@ -14,4 +14,4 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [landing 833f2a] `core-regression-tests.md` — Close helm, supervisor, and desktop Settings/UI regression test gaps
 - [pending] `direct-agent-test-gaps.md` — Close direct-agent, agent-host, and /clear test and fixture gaps (after `direct-agent-supervisor-lifecycle.md`)
 - [pending] `delete-leftover-agent-runs.md` — Let Delete and Replace stop verified unreachable leftover earlier agent runs automatically
-- [in-flight f9964d] `config-export-import.md` — Export and import Farhelm configuration between laptops
+- [complete] `config-export-import.md` — Export and import Farhelm configuration between laptops
