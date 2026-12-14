@@ -21,6 +21,12 @@
 //! - **While the host write is out**, the launcher holds still: Escape, Close and Cancel keep it open, and Launch does
 //!   nothing, so the only launch is the one the answer sends. Edits can retire the question and a reconnect can change
 //!   the launch's preconditions. The host-setting answer stays bound to its shown question and request.
+//! - **The hold outlives the question.** An edit retires the question but not its write, so the launcher counts the
+//!   writes it started (`Launcher::yolo_writes_in_flight`) and keeps holding until each reply arrives: closing earlier
+//!   would drop the launcher before it could say that the host's setting changed (R-JGR7C, R-Y0FQK). Template
+//!   shortcuts are the exception: they wait only for the open question's write ([`Launcher::yolo_question_in_flight`]),
+//!   because once an edit retired the question its write can no longer launch, so a template applied meanwhile cannot
+//!   race it.
 //!
 //! Plain Replace shares the question and supplies its own actions. Its
 //! guarded button composes a guarded replacement when the saved agent offers it.
@@ -281,8 +287,20 @@ impl Launcher {
             .filter(|inline| inline.is_open(cx))
     }
 
-    /// Whether the permanent answer's host write is out, during which the launcher refuses to be dismissed.
+    /// Whether a permanent answer's host write is out, during which the launcher refuses to be dismissed, cancelled or
+    /// launched. True from the write's start until its reply, even when an edit retired the question that started it
+    /// meanwhile: the reply still has to say whether the host's setting changed, and it needs the launcher for that.
+    ///
+    /// A reset of the connection drops the write's reply, so after one this can stay true for good; that is harmless,
+    /// because the reset also closes the launcher whatever its dismissal hook says (R-KD04V) and nothing reuses it.
     pub(in crate::launcher) fn yolo_in_flight(&self, cx: &gpui::App) -> bool {
+        self.yolo_writes_in_flight > 0 || self.yolo_question_in_flight(cx)
+    }
+
+    /// Whether the open question's own host write is out. Narrower than [`Launcher::yolo_in_flight`]: it turns false
+    /// once an edit retires the question, though the write runs on. Template shortcuts wait only for this, since a
+    /// retired question's write can no longer launch and so cannot race a template applied meanwhile.
+    pub(in crate::launcher) fn yolo_question_in_flight(&self, cx: &gpui::App) -> bool {
         self.yolo_inline(cx)
             .is_some_and(|inline| inline.in_flight(cx))
     }
@@ -351,6 +369,29 @@ pub(in crate::launcher) struct Owner {
 }
 
 impl Owner {
+    /// Count a started host write on the launcher, which holds still until [`Owner::write_settled`] for it. Plain
+    /// Replace has no launcher to hold.
+    fn write_started(&self, cx: &mut App) {
+        if let Some(launcher) = &self.launcher {
+            let _ = launcher.update(cx, |launcher, cx| {
+                launcher.yolo_writes_in_flight += 1;
+                cx.notify();
+            });
+        }
+    }
+
+    /// Release the hold [`Owner::write_started`] took. It goes before the reply's outcome is acted on, so whatever that
+    /// outcome draws (a refusal, the saved-setting notice, a launch) already sees the launcher released. Saturating: a
+    /// reply can never come without its start, but an underflow here would wrap into a launcher that never closes again.
+    fn write_settled(&self, cx: &mut App) {
+        if let Some(launcher) = &self.launcher {
+            let _ = launcher.update(cx, |launcher, cx| {
+                launcher.yolo_writes_in_flight = launcher.yolo_writes_in_flight.saturating_sub(1);
+                cx.notify();
+            });
+        }
+    }
+
     /// Report what a stale answer accomplished. Once the host write succeeded, its effect matters even if the
     /// launcher would now refuse for a more specific reason. Leave any newer question or pending launch alone.
     fn stale_permanent_answer(&self, ask: &YoloAsk, setting_saved: bool, cx: &mut App) {
@@ -566,6 +607,7 @@ fn stop_asking_then_launch(
                 let Some(attempt) = settling.take() else {
                     return;
                 };
+                on_reply.write_settled(cx);
                 match &settled.outcome {
                     Outcome::Refused(refusal) => {
                         // The old answer trimmed the helm's closing period, which the sentence supplies itself.
@@ -596,24 +638,29 @@ fn stop_asking_then_launch(
             },
         )
     });
-    if let Err(not_started) = started
-        && let Some(attempt) = pending.take()
-    {
-        // The store's one wording for a busy key, its closing period dropped for the sentence's own.
-        let reason = match not_started {
-            crate::operations::NotStarted::Busy(_) => {
-                crate::operations::NotStarted::BUSY_REASON.trim_end_matches('.')
+    match started {
+        Err(not_started) => {
+            // A write that never started holds nothing: only a started one is counted, so there is nothing to release.
+            if let Some(attempt) = pending.take() {
+                // The store's one wording for a busy key, its closing period dropped for the sentence's own.
+                let reason = match not_started {
+                    crate::operations::NotStarted::Busy(_) => {
+                        crate::operations::NotStarted::BUSY_REASON.trim_end_matches('.')
+                    }
+                    crate::operations::NotStarted::Retired
+                    | crate::operations::NotStarted::Path(_) => "the request could not be sent",
+                };
+                attempt.failed(
+                    stop_asking_failed(&ask.host_name, &HostText::from_host(reason)),
+                    cx,
+                );
             }
-            crate::operations::NotStarted::Retired | crate::operations::NotStarted::Path(_) => {
-                "the request could not be sent"
-            }
-        };
-        attempt.failed(
-            stop_asking_failed(&ask.host_name, &HostText::from_host(reason)),
-            cx,
-        );
-    } else {
-        // The owner may draw itself busy while the write is out; the question refreshes only itself.
-        (owner.redraw)(cx);
+        }
+        Ok(()) => {
+            // The reply arrives from a later task, never inside `start`, so this count always precedes its release.
+            owner.write_started(cx);
+            // The owner may draw itself busy while the write is out; the question refreshes only itself.
+            (owner.redraw)(cx);
+        }
     }
 }

@@ -334,10 +334,13 @@ fn a_press_asks_before_creating_a_sandbox_with_cancel_focused(cx: &mut TestAppCo
     );
 }
 
-/// A delayed host write still needs to disclose its effect when the user has moved on to a billed sandbox.
-/// Its reply leaves the new confirmation in place and sends neither the old launch nor the new one.
+/// A delayed host write still needs to disclose its effect when the user has moved on to a billed sandbox. Moving the
+/// draft to New sandbox retires the YOLO question, but the launcher holds Launch until the write's reply (R-JGR7C):
+/// a launch that went ahead could close the launcher before the reply said that the host's setting changed
+/// (R-Y0FQK). Specified: while the write is out, Launch on New sandbox asks nothing and sends nothing; the reply shows
+/// the saved setting and sends neither the old launch nor a new one; only a Launch after it asks the sandbox question.
 #[gpui::test]
-fn a_saved_yolo_setting_stays_visible_beside_a_new_sandbox_question(cx: &mut TestAppContext) {
+fn a_new_sandbox_launch_waits_for_the_saved_yolo_setting(cx: &mut TestAppContext) {
     let account = usable();
     let (mut helm, cx) = window_with_more(
         cx,
@@ -369,19 +372,35 @@ fn a_saved_yolo_setting_stays_visible_beside_a_new_sandbox_question(cx: &mut Tes
     };
 
     assert!(press_in_new_sandbox(&mut helm, cx, &account).is_empty());
-    let question = Some("Create a sandbox for this session?");
-    assert_eq!(name_of(cx, "prompt").as_deref(), question);
-    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    assert_eq!(
+        name_of(cx, "prompt"),
+        None,
+        "Launch asked nothing while the write is out"
+    );
+    assert_eq!(
+        name_of(cx, "launcher-refusal"),
+        None,
+        "nothing refused the press: the write's hold is what kept it from asking"
+    );
     helm.reply(write.id, 200, Some(json!({})));
     settle(cx);
 
-    assert_eq!(name_of(cx, "prompt").as_deref(), question);
-    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
     assert!(
         name_of(cx, "launcher-yolo-setting-saved")
             .is_some_and(|words| words.contains("now starts YOLO sessions without asking"))
     );
-    assert!(answer_with(&mut helm, cx, Some(&account), keep_create).is_empty());
+    assert!(
+        answer_with(&mut helm, cx, Some(&account), keep_create).is_empty(),
+        "the reply sent neither the old launch nor a new one"
+    );
+    test_support::click(cx, "launcher-launch");
+    assert!(environment_creates(&mut helm, cx, &account).is_empty());
+    assert_eq!(
+        name_of(cx, "prompt").as_deref(),
+        Some("Create a sandbox for this session?"),
+        "once the write settled, Launch asked the sandbox question"
+    );
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
 }
 
 /// R-1FQYB: "Cancel creates nothing"; the old Cancel's help, "create no sandbox and keep the
