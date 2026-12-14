@@ -1896,6 +1896,14 @@ async fn handle_attach(
                 snapshot: Box::new(snapshot),
                 events,
             },
+            // The host can go between the check above and the attach;
+            // a gone host is refused as not found, with the way out, like
+            // one found gone before (R-ZE9PQ), not as one to retry.
+            Err(_) if handle.status().host_missing() => {
+                let error = missing_agent_host(&entry);
+                reply_error(tx, req_id, error.kind, error.message).await;
+                return;
+            }
             Err(refusal) => {
                 reply_error(tx, req_id, ErrorKind::Unavailable, refusal.0).await;
                 return;

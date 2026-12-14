@@ -23,7 +23,7 @@ reclaim do with agent hosts.
 **Viewers**
 
 - R-05KGH: Take a viewer's snapshot and receiver in one lock, only while connected; replace the channel on re-adoption,
-  transcript replay, checkpointed conversation clear, nonempty queue discard or a host refused for good.
+  transcript replay, checkpointed `/clear`, nonempty queue discard or a host refused for good or gone.
 
 **The checkpoint body**
 
@@ -126,7 +126,9 @@ viewers anyway; a viewer attached meanwhile would hold a snapshot that is alread
 unusable for good (a checkpoint it cannot read, a tag that is not its session's) will never read it again, so no
 re-adoption ends those viewers: it drops the core and replaces the channel then. Its published status keeps the core's
 last report, which holds the run's YOLO latch (`CONTRACT.md`, R-3CZP5) and any exit or failure already recorded; the
-link makes the rest read as unknown.
+link makes the rest read as unknown. A host that is gone sends nothing more either, so the runtime drops the core and
+replaces the channel once its link reads gone, and an attach is refused from then on; a Restart then carries no
+transcript (`crates/farhelm-supervisor/src/service/core/host_launch/CONTRACT.md`, R-KTME5).
 
 A conversation clear (R-BWGME) empties the transcript in the step that takes the agent's answer naming the new
 conversation, and replaces the channel once the host has accepted a checkpoint holding that step, so the events the step
@@ -140,6 +142,7 @@ their receivers until that answer and on a refusal.
 enforced_by: test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_readoption_ends_its_viewers,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_host_that_becomes_unusable_ends_its_viewers,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_dropped_core_still_says_its_agent_continues_no_conversation,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_host_that_goes_away_ends_its_viewers_and_drops_the_run,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::the_phase_reaches_viewers_through_snapshots_and_live_changes_alone,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_transcript_replay_ends_the_viewers_attached_before_it,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_discard_refreshes_the_queue_and_keeps_the_question,
@@ -194,11 +197,11 @@ The conversation is the one a named Restart with gives (R-RG0ME), else the captu
 capture has not been committed yet; with none of these, Restart is refused (R-S249S). Refusals come before anything
 stops: a switch between a directly integrated agent and a terminal agent, and a runtime that cannot tell whether its
 agent runs. One still connecting or reconnecting, which includes catching up with the host's output after its checkpoint
-(R-K32D7), is refused with "try again shortly", as Stop refuses it. A runtime whose host went before it served the core
-it restored (R-K32D7) carries only what it served before (nothing, when it never served a core), and Restart goes ahead
-from the captured or named conversation. A runtime whose agent named a cleared conversation that no checkpoint the host
-accepted holds yet when its host went carries no transcript and no conversation: nothing will save that switch, so the
-clear ended with the host (`CONTRACT.md`, R-BWGME). A runtime held back because its host's socket directory is refused
+(R-K32D7), is refused with "try again shortly", as Stop refuses it. A runtime whose host is gone carries no transcript
+(`crates/farhelm-supervisor/src/service/core/host_launch/CONTRACT.md`, R-KTME5), and Restart goes ahead from the
+captured or named conversation. A runtime whose agent named a cleared conversation that no checkpoint the host accepted
+holds yet when its host went carries no transcript and no conversation: nothing will save that switch, so the clear
+ended with the host (`CONTRACT.md`, R-BWGME). A runtime held back because its host's socket directory is refused
 (R-9K9QQ) is refused too, but waiting does not change that, so Restart and Stop check the directory again when asked
 and, while it is refused, name it and what is wrong with it instead; one that cannot be checked at all is reported as
 such, with the error. A Restart that names no conversation is refused when the runtime's conversation is not the one it

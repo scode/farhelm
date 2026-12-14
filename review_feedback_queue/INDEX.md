@@ -188,10 +188,6 @@ consequences.
 
 ## High priority: material UX degradation
 
-- [`trailing-direct-agent-gone-host-leaves-viewers-stuck.md`](trailing-direct-agent-gone-host-leaves-viewers-stuck.md) —
-  When a direct-agent host exits as Gone, its runtime task returns without closing attached viewers or clearing cached
-  state, leaving open views frozen with endless 'try again shortly' refusals.
-
 - [`trailing-direct-agent-unbounded-live-events-detach-viewers.md`](trailing-direct-agent-unbounded-live-events-detach-viewers.md)
   — Direct-agent event fitting leaves session metadata, plan entries, and tool-call paths unbounded, allowing live
   events past 1 MiB to detach every attached viewer with a stream error. A large settings list can hide the discard

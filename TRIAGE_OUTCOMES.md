@@ -640,41 +640,6 @@
   its index entry.
 - Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
 
-## trailing-direct-agent-gone-host-leaves-viewers-stuck.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed on current main (04a8d5a6). In
-  `crates/farhelm-supervisor/src/direct_agent/runtime.rs:1949-1952`, `run()` handles `Ended::Gone` with
-  `set_link(&shared, Link::Gone); return;` without acquiring `shared.state.lock()`, clearing `state.core`, or replacing
-  `state.viewers` (unlike `close_shared()` at runtime.rs:1986-1998 and `serve()` re-adoption at runtime.rs:2200-2201).
-  Because `DirectAgentHandle` stays in `SessionEntry::direct` holding `Arc<Shared>`,
-  `state.viewers: broadcast::Sender<DirectAgentOutput>` remains alive indefinitely. Consequently: 1. Any
-  already-attached `DirectSender` (service/direct_stream.rs:138-155) stays blocked on `self.events.recv()` forever,
-  never seeing `RecvError::Closed` and never detaching the viewer, so the viewer never re-attaches to receive
-  `missing_agent_host` (service/handlers.rs:1803-1811). 2. Any viewer input hits `DirectAgentHandle::input()`
-  (runtime.rs:1795-1799), which sees `link != Link::Connected` and returns
-  `"the agent's host is not connected right now; try again shortly"` forever. 3. In `DirectAgentHandle::attach()`
-  (runtime.rs:1765-1787), the `Link::Gone => "the agent's host is gone"` branch (line 1783) is only inside the `None =>`
-  arm of `match &state.core`. If `Ended::Gone` fires between `handle_attach`'s `!handle.status().host_missing()` check
-  (handlers.rs:1806) and `handle.attach()` (handlers.rs:1812), `attach()` returns `Ok` with the stale snapshot and dead
-  channel instead of refusing (contradicting R-ZE9PQ). Note: `watch_direct_status` DOES see `host_missing()` flip to
-  `true` and marks `SessionsChanged`, so the session list updates even while open viewers stay frozen. Not covered by
-  plans/queue/, BUGS.md, or FILTER.md (frozen viewer state persists until manually closed/reopened). Needs maintainer
-  decision rather than clearly_settled because R-05KGH / R-ZE9PQ do not literally name `Ended::Gone` viewer detachment,
-  and there is a minor detail on whether `handle.attach()` should distinguish `Gone` (NotFound) from `Unavailable` and
-  how it shares cleanup with `Ended::Unusable` (u_idx=15).
-- Decision: Accepted Q1 per-item recommendation (`fix code`: Closing the viewer channel and clearing cached state on
-  host death is a few lines matching how runtime shutdown already works, and immediately prevents permanently frozen
-  session views.) on the 2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
-- Completion criteria: On `Ended::Gone` in `crates/farhelm-supervisor/src/direct_agent/runtime.rs::run()`, lock
-  `shared.state`, clear `state.core = None`, and replace `state.viewers = broadcast::channel(1).0` before returning (and
-  check `link == Link::Gone` in `DirectAgentHandle::attach()` so concurrent attaches are refused cleanly rather than
-  returning a stale snapshot). Add a runtime test attaching a viewer to a live host, killing/ending the host, and
-  asserting the viewer's receiver observes `RecvError::Closed` and subsequent `handle.attach()` calls fail. If execution
-  reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and
-  continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/direct-agent-runtime-stability.md`.
-
 ## trailing-direct-agent-unbounded-live-events-detach-viewers.md
 
 - Outcome: `fix code`.

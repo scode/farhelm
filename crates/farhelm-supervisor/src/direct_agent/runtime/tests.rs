@@ -5103,6 +5103,71 @@ async fn a_host_that_becomes_unusable_ends_its_viewers() {
     drop(host.dir);
 }
 
+/// Why: a host that goes away (killed, or ended by another client) sends
+/// no more events, and no re-adoption will replace the runtime's channel.
+/// Its viewers used to wait on that channel forever, never told the host
+/// was gone, and an attach could still be handed the old snapshot
+/// (R-05KGH, R-ZE9PQ). The run goes with them: a Restart of a session
+/// whose host is gone starts with no transcript (R-BQ832; host_launch
+/// R-KTME5), and the session still reads Exited (R-N0Z5E).
+///
+/// Specified: when the host is shut down under a runtime with an attached
+/// viewer, the runtime reads the host as gone, the viewer's live receiver
+/// closes, a new attach is refused, the session reads Exited, and a
+/// Restart would carry no transcript and no conversation.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_that_goes_away_ends_its_viewers_and_drops_the_run() {
+    let host = host(SH_AGENT, launch(Some("hello"))).await;
+    let handle = DirectAgentHandle::start(host.config.clone());
+    until(&handle, "the launch turn to finish", |status| {
+        session(status) == SessionStatus::Idle
+    })
+    .await;
+    let (snapshot, mut live) = handle.attach().expect("attach");
+    let shown = transcript_of(&snapshot);
+    assert!(
+        !shown.is_empty(),
+        "premise: the viewer was shown a transcript"
+    );
+    let ended = AgentConnection::connect_with(&host.config.socket, ClientDeadlines::default())
+        .await
+        .expect("take the host over")
+        .0
+        .shutdown()
+        .await
+        .expect("end the agent host");
+    assert!(
+        ended,
+        "premise: the host acknowledged its shutdown (if not, the runtime may have \
+         reconnected and taken the host back before it was sent)"
+    );
+    until(&handle, "the runtime to read its host as gone", |status| {
+        status.host_missing()
+    })
+    .await;
+    let closed = tokio::time::timeout(WAIT, async {
+        loop {
+            match live.recv().await {
+                Err(broadcast::error::RecvError::Closed) => return,
+                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+            }
+        }
+    })
+    .await;
+    assert!(closed.is_ok(), "the viewer was not ended");
+    let refusal = handle.attach().expect_err("a new attach is refused");
+    assert!(refusal.0.contains("gone"), "{}", refusal.0);
+    assert!(
+        matches!(session(&handle.status()), SessionStatus::Exited { .. }),
+        "a gone host reads Exited"
+    );
+    let carried = handle.carried_run();
+    assert!(carried.transcript.is_empty(), "{:?}", carried.transcript);
+    assert_eq!(carried.conversation, None);
+    handle.close();
+    drop(host.dir);
+}
+
 /// Why: a closed runtime serves nobody; a viewer left attached would wait
 /// on a stream that never moves again instead of seeing the session end.
 ///

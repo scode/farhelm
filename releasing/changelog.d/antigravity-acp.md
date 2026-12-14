@@ -431,3 +431,8 @@ periodic refresh. When the host turned out to be unusable for good (a newer Farh
 views stayed attached to a transcript that no longer moved, and opening the session again showed that stale transcript
 instead of saying why it could not be shown. The session now reads Unknown while its host cannot be reached, its views
 close when the host becomes unusable, and opening it says the host is unavailable.
+
+The plan `direct-agent-runtime-stability` fixes open Antigravity (ACP) session views that froze when the session's
+agent host went away (context for curation): the view stayed open on a transcript that no longer moved, and anything
+typed into it was answered with "try again shortly" for good. The view now closes, and opening the session again says
+the agent's host is gone, with the way out. A Restart after that starts without the earlier transcript.

@@ -261,8 +261,9 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 **Viewers and other agents**
 
 - R-ZE9PQ: Attach serves one snapshot, `ReplayComplete`, then live events, only while connected to the host (refused
-  before takeover otherwise, with the link's reason); detach viewers on re-adoption, a host refused for good, Restart,
-  transcript replacement, or nonempty `/clear` discard; phase changes are live-only (ordering in detail).
+  before takeover otherwise, with the link's reason, or as not found with the way out once the host is gone); detach
+  viewers on re-adoption, a host refused for good or gone, Restart, transcript replacement, or nonempty `/clear`
+  discard; phase changes are live-only (ordering in detail).
 - R-HCKBW: Hold the attachments lock from ownership check through delivery; runtime refusals warn without closing
   (bounded backlog, R-1RGP7), non-direct input closes the attachment, and cancel acts at most once per open turn; once a
   cancel is sent on the open turn its pending and later permission requests are answered cancelled, and a turn that
@@ -852,14 +853,14 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::a_clear_opens_a_fresh_conversati
 ### R-ZE9PQ: Serving viewers
 
 The snapshot and the live events after it are taken together, so nothing falls between them. A viewer that falls more
-than the runtime's backlog behind, whose runtime re-adopts its host, whose host becomes unusable for good, whose
-transcript a `session/load` replay or a conversation clear (R-BWGME) replaces, or whose supervisor discards a nonempty
-queue for that clear, is detached (and attaches again when the host can still serve). A Restart detaches the viewers
-before it closes the runtime they watch, so no attachment outlives the run its snapshot named (R-6A50T). An attach to a
-session whose agent host has ended, or that no runtime here drives, is refused as not found, with the way out, like an
-attach to a missing terminal; one whose host is disconnected, reconnecting, still being caught up with or unusable is
-refused as unavailable, with the link's reason. The agent exiting ends no attachment. Takeover, pause and stall work as
-for a terminal's attachment (R-CQ5K5).
+than the runtime's backlog behind, whose runtime re-adopts its host, whose host goes away or becomes unusable for good,
+whose transcript a `session/load` replay or a conversation clear (R-BWGME) replaces, or whose supervisor discards a
+nonempty queue for that clear, is detached (and attaches again when the host can still serve). A Restart detaches the
+viewers before it closes the runtime they watch, so no attachment outlives the run its snapshot named (R-6A50T). An
+attach to a session whose agent host has ended, or that no runtime here drives, is refused as not found, with the way
+out, like an attach to a missing terminal; one whose host is disconnected, reconnecting, still being caught up with or
+unusable is refused as unavailable, with the link's reason. The agent exiting ends no attachment. Takeover, pause and
+stall work as for a terminal's attachment (R-CQ5K5).
 
 The snapshot carries where the agent's protocol session stands (R-MG4R6's phase): starting until the session opens and
 its startup configuration steps finish (a model or effort the agent refuses or does not offer is a warning, not a
@@ -894,6 +895,7 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_attac
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::closing_the_runtime_ends_its_viewers,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_host_that_becomes_unusable_ends_its_viewers,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_attach_is_served_only_while_connected,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_host_that_goes_away_ends_its_viewers_and_drops_the_run,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_discard_refreshes_the_queue_and_keeps_the_question,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_transcript_replay_ends_the_viewers_attached_before_it,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_viewer_attached_before_a_load_replay_attaches_again,
