@@ -16,11 +16,12 @@ use serde_json::{Value, json};
 use super::Section;
 use super::recipe_tests::words as painted_words;
 use super::tests::{
-    available, drawn, heading, open_rail, open_rail_with, open_rail_with_hosts, open_settings,
-    painted, push_hosts, reach, section_button, sent, sent_reads,
+    ask_to_close_over_a_draft, available, drawn, finish_a_closing_checkout_save, heading,
+    open_rail, open_rail_with, open_rail_with_hosts, open_settings, painted, push_hosts, reach,
+    section_button, sent, sent_reads, start_a_closing_checkout_save, type_a_checkout_draft,
 };
 use crate::hosts::tests::{aliased, connected, host, hosts};
-use crate::test_support::{click, focused_id, keys, settle};
+use crate::test_support::{any_open, click, focused_id, keys, settle};
 
 // ---- Helpers -------------------------------------------------------------------------------------------------------
 
@@ -629,6 +630,154 @@ fn a_leftover_delete_asks_sends_its_place_and_id_and_shows_a_refusal(cx: &mut Te
         !drawn(cx, "containers-leftover-0-delete"),
         "the deleted row stays gone"
     );
+}
+
+/// R-56SP9: a closing Save that finishes while a leftover's confirmed Delete is out leaves Settings open, so the
+/// Delete's outcome is shown where the person can read it. The Delete is the list's own inline work, not a layer
+/// (R-4F46F), so the check for a newer dialog that keeps Settings open did not see it, and Settings closed with the
+/// Delete still out, its failure shown to nobody.
+///
+/// Specified: with a leftover listed, a post-clone command typed on Checkouts, and Close and Save, the leftover's Delete
+/// is confirmed on Containers while the Save is out (the premise: its `DELETE` is out). The Save's done answer leaves
+/// Settings open on Containers; the Delete's refusal then shows its reason there.
+#[gpui::test]
+fn a_closing_save_keeps_settings_open_while_a_leftover_delete_is_out(cx: &mut TestAppContext) {
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    show_containers_with(
+        &mut helm,
+        cx,
+        &[],
+        json!([leftover("Interrupted launch", None)]),
+    );
+    let save = start_a_closing_checkout_save(&mut helm, cx);
+
+    click(cx, section_button(Section::Containers));
+    assert_eq!(
+        sent(&mut helm),
+        [],
+        "showing Containers again reads nothing"
+    );
+    click(cx, "containers-leftover-0-delete");
+    click(cx, "prompt-confirm");
+    let deletes = sent(&mut helm);
+    assert_eq!(
+        paths(&deletes),
+        [(Method::Delete, "/api/container-orphans".to_string())],
+        "the premise: the Delete is out while the Save is"
+    );
+
+    finish_a_closing_checkout_save(&mut helm, cx, save);
+    assert!(any_open(cx), "Settings stays open");
+    assert_eq!(heading(cx).as_deref(), Some("Containers"));
+    helm.reply(
+        deletes[0].id,
+        502,
+        Some(json!("container cleanup did not finish: fixture refusal")),
+    );
+    settle(cx);
+    assert!(
+        painted(cx).contains("container cleanup did not finish: fixture refusal"),
+        "the Delete's refusal is shown in the Settings that stayed open"
+    );
+}
+
+/// Confirm the Delete of the one leftover on the shown Containers page, returning the `DELETE`, unanswered.
+fn confirm_the_leftover_delete(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> FakeCommand {
+    click(cx, "containers-leftover-0-delete");
+    click(cx, "prompt-confirm");
+    let deletes = sent(helm);
+    assert_eq!(
+        paths(&deletes),
+        [(Method::Delete, "/api/container-orphans".to_string())],
+        "the premise: the Delete is out"
+    );
+    deletes.into_iter().next().unwrap()
+}
+
+/// R-56SP9: a leftover's Delete question holds a closing Save's close even when it was opened before the close, on a
+/// page the person has since left. The question is kept while another page is shown, so closing would dismiss it
+/// unanswered just the same. Settings stays on the page already shown rather than switching to the list's: a switch
+/// would move focus and clear a search after the person may have moved on (R-V4P1S).
+///
+/// Specified: with a leftover's Delete question opened on Containers, a post-clone command then typed on Checkouts, and
+/// Close and Save from there, the Save's done answer leaves Settings open on Checkouts; showing Containers again finds
+/// the question still waiting for its answer.
+#[gpui::test]
+fn a_closing_save_keeps_settings_open_under_a_question_left_on_another_page(
+    cx: &mut TestAppContext,
+) {
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    show_containers_with(
+        &mut helm,
+        cx,
+        &[],
+        json!([leftover("Interrupted launch", None)]),
+    );
+    click(cx, "containers-leftover-0-delete");
+    assert!(
+        drawn(cx, "prompt-confirm"),
+        "the premise: the Delete question is open"
+    );
+    let save = start_a_closing_checkout_save(&mut helm, cx);
+    assert_eq!(
+        heading(cx).as_deref(),
+        Some("Checkouts"),
+        "the premise: the close's Save runs from Checkouts"
+    );
+    finish_a_closing_checkout_save(&mut helm, cx, save);
+    assert!(any_open(cx), "Settings stays open");
+    assert_eq!(
+        heading(cx).as_deref(),
+        Some("Checkouts"),
+        "on the page already shown"
+    );
+    click(cx, section_button(Section::Containers));
+    assert_eq!(
+        sent(&mut helm),
+        [],
+        "showing Containers again reads nothing"
+    );
+    assert!(
+        drawn(cx, "prompt-confirm"),
+        "the question is still waiting for its answer"
+    );
+}
+
+/// R-56SP9 holds Settings open over a leftover Delete only when a closing Save finishes. An ordinary close does not
+/// wait for leftover cleanup (R-NR1D5), and the close question's Discard is the person's own answer, so neither may
+/// start waiting on it.
+///
+/// Specified: with a leftover's Delete confirmed and out, Close closes Settings at once and sends nothing. Opened again
+/// (the first Delete answered meanwhile) with a post-clone command typed on Checkouts and then a leftover's Delete
+/// confirmed and out on Containers, Close asks, and its Discard closes Settings too, sending nothing.
+#[gpui::test]
+fn an_ordinary_close_and_a_discard_do_not_wait_for_a_leftover_delete(cx: &mut TestAppContext) {
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    let listed = json!([leftover("Interrupted launch", None)]);
+    show_containers_with(&mut helm, cx, &[], listed.clone());
+    let first = confirm_the_leftover_delete(&mut helm, cx);
+    click(cx, "settings-close");
+    assert!(!any_open(cx), "Close does not wait for the Delete");
+    assert_eq!(sent(&mut helm), []);
+    // The helm answers in order, so the next opening's reads would queue behind this Delete.
+    helm.reply(
+        first.id,
+        502,
+        Some(json!("container cleanup did not finish: fixture refusal")),
+    );
+    settle(cx);
+
+    open_settings(cx);
+    type_a_checkout_draft(&mut helm, cx);
+    click(cx, section_button(Section::Containers));
+    let second = round(&mut helm, &[]);
+    helm.reply(second.leftovers, 200, Some(listed));
+    settle(cx);
+    confirm_the_leftover_delete(&mut helm, cx);
+    ask_to_close_over_a_draft(cx);
+    click(cx, "prompt-alternative-0");
+    assert!(!any_open(cx), "Discard does not wait for the Delete either");
+    assert_eq!(sent(&mut helm), []);
 }
 
 /// R-9W3V3: "A leftover that has a host row is removed through the ordinary confirmed whole-host Delete, with its actor

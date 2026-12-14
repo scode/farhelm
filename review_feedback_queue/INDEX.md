@@ -317,10 +317,6 @@ consequences.
 
 ## Other: correctness, diagnostics, cleanup, or convenience
 
-- [`trailing-close-save-closes-over-inline-delete-question.md`](trailing-close-save-closes-over-inline-delete-question.md)
-  — When a close-save finishes after the user opened an inline Delete question for a leftover Tensorlake sandbox or
-  Podman container, Settings closes and drops the unanswered question.
-
 - [`trailing-hook-log-parser-drops-identity-pair.md`](trailing-hook-log-parser-drops-identity-pair.md) — Test tooling
   only: the new hook-log reader misreads two kinds of hook line that do name a conversation, and a test now asserts that
   such a line names none.

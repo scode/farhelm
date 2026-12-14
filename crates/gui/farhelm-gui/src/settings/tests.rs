@@ -3880,6 +3880,65 @@ fn one_put(helm: &mut FakeHelm, path: &str) -> (u64, Value) {
     (sent[0].id, sent[0].body.clone().unwrap_or_default())
 }
 
+/// From an open Settings that has not shown Checkouts yet, show Checkouts (its reads answered) and type a post-clone
+/// command, leaving an unsaved draft there.
+pub(super) fn type_a_checkout_draft(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
+    click(cx, section_button(Section::Checkouts));
+    let reads = sent_reads(helm);
+    let paths: Vec<&str> = reads.iter().map(|(_, path)| path.as_str()).collect();
+    assert_eq!(
+        paths, CHECKOUT_READS,
+        "the premise: Checkouts read its routes"
+    );
+    helm.reply(reads[0].0, 200, Some(json!({ "root": null })));
+    helm.reply(reads[1].0, 200, Some(json!({ "command": null })));
+    helm.reply(reads[2].0, 200, Some(json!({ "enabled": true })));
+    settle(cx);
+    fill(cx, Field::PostClone.selector(), "make setup");
+}
+
+/// Press Close over an unsaved draft and check that it asks ("Save changes before closing?"), leaving the question
+/// open.
+pub(super) fn ask_to_close_over_a_draft(cx: &mut VisualTestContext) {
+    click(cx, "settings-close");
+    assert_eq!(
+        label_of(cx, "prompt").as_deref(),
+        Some("Save changes before closing?"),
+        "the premise: the draft makes Close ask"
+    );
+}
+
+/// Start a closing Save and leave it in flight: [`type_a_checkout_draft`], then Close and the question's Save. Returns
+/// the Save's `PUT`, unanswered, so a test can act in Settings, which stays usable meanwhile, before the close finishes
+/// ([`finish_a_closing_checkout_save`]).
+pub(super) fn start_a_closing_checkout_save(
+    helm: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+) -> u64 {
+    type_a_checkout_draft(helm, cx);
+    ask_to_close_over_a_draft(cx);
+    click(cx, "prompt-confirm");
+    one_put(helm, Field::PostClone.path()).0
+}
+
+/// Answer the closing Save [`start_a_closing_checkout_save`] left out as done. Its answer sends the field's read-back,
+/// which is left unanswered: the close does not wait for it.
+pub(super) fn finish_a_closing_checkout_save(
+    helm: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    save: u64,
+) {
+    helm.reply(save, 204, None);
+    settle(cx);
+    let reads = sent_reads(helm);
+    let paths: Vec<&str> = reads.iter().map(|(_, path)| path.as_str()).collect();
+    assert_eq!(
+        paths,
+        [Field::PostClone.path()],
+        "the premise: the Save was done, and only its read-back followed"
+    );
+}
+
 /// The accessible name of what is drawn under `id`, if anything is.
 pub(super) fn label_of(cx: &mut VisualTestContext, id: &str) -> Option<String> {
     frame(cx)

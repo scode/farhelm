@@ -160,6 +160,18 @@ impl Containers {
         section
     }
 
+    /// Whether a Delete here still needs the person: its question is open (drawn or kept while another page is shown)
+    /// or a confirmed Delete is out. A closing Save that finishes meanwhile leaves Settings open (R-56SP9), so the
+    /// question is not dismissed unanswered and a Delete still out is not closed over. An ordinary close does not wait
+    /// for this (R-NR1D5).
+    pub(super) fn delete_active(&self, cx: &App) -> bool {
+        self.deleting
+            || self
+                .question
+                .as_ref()
+                .is_some_and(|question| question.is_open(cx))
+    }
+
     /// Refresh: read the leftovers again and check every container host again (the module docs). Does nothing while a
     /// Delete is out, when Refresh is drawn unavailable.
     fn refresh(&mut self, cx: &mut Context<Self>) {
