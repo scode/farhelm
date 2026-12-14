@@ -54274,3 +54274,55 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `mkvrqutlssulylwkpoxspzknvsoxlyvv`, bookmark
   `plan/host-provisioning-and-creds-ui/05-ssh-creds-replacement-stale`,
   [#5440](https://github.com/scode/farhelm/pull/5440/changes).
+
+## trailing-ssh-creds-ui-draft-and-save-glitches.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on current main (04a8d5a6): all 4 bundled sub-items in
+  `crates/gui/farhelm-gui/src/hosts/settings/credentials.rs` still hold (4/4 open; none fixed or covered by
+  `plans/queue/host-credentials-and-cleanup.md`, except one minor sub-detail noted below): 1. `g06/l1` (stale untouched
+  drafts after refused save + undecodable 200 fallback): `pushed()` (`credentials.rs:346-349`) returns early while
+  `self.saving` is true, and `settled()` (`credentials.rs:529-558`) clears `self.saving` on `Outcome::Refused` (and
+  `Outcome::Accepted`) without re-syncing untouched drafts from `session::current_store(cx)`, violating `R-67WK1` and
+  `crates/gui/farhelm-gui/src/hosts/INTERNALS.md` R-VJ0D4 ("a host push replaces the choices the user has not touched
+  and keeps the ones they have"). At `credentials.rs:545`, an undecodable 200 reply also hardcodes `connected = false`
+  instead of reading the store's state (note: PR 08 in `plans/queue/host-credentials-and-cleanup.md` will replace
+  `connected`-inferred wording with explicit delivery confirmation, superseding that minor fallback detail, while
+  neither PR 06 nor PR 08 fixes untouched drafts staying stale after a refused save). 2. `g06/f5` (skipped redraw of
+  Save credentials): `pushed()` (`credentials.rs:358-371`) computes `changed` only from `self.github.follow(...)`,
+  `fields.mode.follow(...)`, and `fields.token.follow(...)`; `fields.url.follow(...)` returns `()` and never sets
+  `changed`, and a push matching a touched draft returns `false`, so `cx.notify()` is skipped and `render()`
+  (`credentials.rs:793-809`) leaves Save credentials showing the wrong active/busy state. 3. `g06/l2` (controls editable
+  while catalog is pending/failed, Save permanently busy): `save()` (`credentials.rs:468`) and `render()`
+  (`credentials.rs:809`) block Save when `!self.catalog.is_loaded()`, yet `agent_block()`
+  (`credentials.rs:644, 666-674`) only disables mode radios and URL inputs during `self.saving`, allowing edits that
+  Save silently ignores while closing triggers the discard confirmation (`unsaved()` at line 309). Has a genuine design
+  choice: allow Save while catalog is unloaded (matching `RecipeEditor::save`) vs lock mode radios and URL inputs until
+  loaded. 4. `g06/l3` (stale/contradictory error alerts): `self.error` (`credentials.rs:146`) is a bare
+  `Option<HostText>` cleared only when a new save request starts (`credentials.rs:515`), never on edits (`pick`,
+  `choose_mode`, URL edits, `pushed`), so reverting to stored leaves the red error stuck permanently with Save inactive;
+  and alternating between validation errors (`self.error`) and busy-key refusals (`self.refused`) renders both alerts
+  simultaneously (`credentials.rs:708-732`). Not covered by `BUGS.md`, `review_feedback_queue/FILTER.md`, or `TODO.md`
+  Planned. Per `review_feedback_queue/AGENTS.md`, "Priority buckets", the `highest` escalation noted for `g06/l1` (a
+  second client or CLI adopting/clearing credentials concurrently) is not established in the shipped single-UI
+  embedded-helm build.
+- Decision: Accepted Q3 per-item recommendation (`fix code`: All four are small, concrete UI defects in the same editor
+  file, and letting Save work when switching an agent to None or editing a base URL even if the credential catalog
+  failed to load matches the recipe editor and avoids stranding a user who wants to turn off an endpoint.) on the
+  2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
+- Completion criteria: Fix all four glitches in `crates/gui/farhelm-gui/src/hosts/settings/credentials.rs` with GPUI
+  regression tests in `crates/gui/farhelm-gui/src/hosts/settings/tests.rs`: (1) in `settled()` on
+  `Outcome::Refused`/`Outcome::Accepted`, re-sync untouched drafts from `session::current_store(cx)` via `pushed()` (and
+  coordinate any undecodable-200 fallback with PR 08 of `plans/queue/host-credentials-and-cleanup.md`); (2) in
+  `pushed()`, always notify when the host's stored `credentials` changed so Save credentials redraws for URL-only
+  changes and pushes matching touched drafts; (3) apply the chosen catalog-loading policy (recommended: allow Save
+  credentials when `!self.catalog.is_loaded()`, matching `RecipeEditor::save`, since token pickers stay disabled until
+  loaded and the helm validates retained names; alternatively lock mode radios and URL inputs until loaded); (4) pair
+  `self.error` with the drafted snapshot so edits clear stale validation/refusal errors, and clear `self.refused` on
+  validation error and `self.error` on `NotStarted::Busy`. Remove
+  `review_feedback_queue/trailing-ssh-creds-ui-draft-and-save-glitches.md` and its index entry. If execution reveals
+  significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
+  drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `ksoqzwkmxmyzypzkwtlzkuympupqrmqx`, bookmark
+  `plan/host-provisioning-and-creds-ui/06-ssh-creds-ui-draft`,
+  [#5444](https://github.com/scode/farhelm/pull/5444/changes).

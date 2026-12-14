@@ -14,6 +14,9 @@
 //! ([`open_with_folder`]) when the folder matters to them, and the Credentials tests ([`open_with_catalog`]) when the
 //! catalog does.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use farhelm_helm_client::Method;
 use farhelm_helm_client::fake::FakeHelm;
 use farhelm_proto::host_appearance::{HostColor, HostIcon};
@@ -1612,6 +1615,19 @@ fn assert_save_in_view(cx: &mut VisualTestContext) {
     );
 }
 
+/// Whether Save credentials takes focus and takes a press, from the frame drawn last; `None` when it is not drawn. An
+/// available Save does both; a busy one (R-7P3DR: nothing to save, or a save out) keeps focus and takes no press.
+fn save_state(cx: &mut VisualTestContext) -> Option<(bool, bool)> {
+    frame(cx)
+        .into_iter()
+        .find(|node| node.element_id.as_deref() == Some("host-credentials-save"))
+        .map(|node| (node.flags.focusable, node.flags.click))
+}
+
+/// What [`save_state`] says of an available Save, and of a busy one.
+const SAVE_READY: Option<(bool, bool)> = Some((true, true));
+const SAVE_BUSY: Option<(bool, bool)> = Some((true, false));
+
 /// Press Save credentials and return the one command it sent, which must be the host's credentials `PUT`: its id and
 /// body.
 fn save_credentials(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> (u64, Value) {
@@ -2044,6 +2060,250 @@ fn untouched_choices_follow_pushes_and_touched_ones_stay(cx: &mut TestAppContext
         label(cx, "host-credentials-error").as_deref(),
         Some("Claude Code API endpoint needs a base URL")
     );
+}
+
+/// Why this matters: R-67WK1 and R-VJ0D4 hold pushes back from the drafts only while a save is out. A refused save
+/// must then let the choices the user did not touch catch up with what the helm pushed meanwhile, or they keep showing
+/// the old value, and the next Save sends it back over the newer choice. The refusal's reason must survive that
+/// catch-up and later pushes the user had no part in (R-0GZCQ), and go once the host holds the drafted choices, which
+/// leaves nothing to save. Specified: with only the GitHub token chosen, Save sends; a push setting a Codex endpoint
+/// while the save is out reaches the store and leaves the drafts as sent; once the helm refuses the save, the Codex
+/// endpoint is drafted and shown in its URL field, the chosen GitHub token stays, and the refusal shows; a push that
+/// moves the untouched Claude Code choice keeps the refusal; a push storing exactly the drafted choices takes it away
+/// and leaves Save busy.
+#[gpui::test]
+fn a_refused_save_lets_untouched_choices_catch_up(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box_with_catalog(cx);
+    choose(
+        cx,
+        "host-credentials-github",
+        "host-credentials-github-option-ci-token",
+    );
+    let (id, _) = save_credentials(&mut helm, cx);
+    let codex = EndpointView {
+        base_url: "http://gateway.invalid:8081".into(),
+        token_credential: Some("home-endpoint".into()),
+    };
+    let pushed = HostCredentialsView {
+        codex: Some(codex.clone()),
+        ..Default::default()
+    };
+    let stored = pushed.clone();
+    push_build_box(&mut helm, move |host| host.credentials = Some(stored), cx);
+    assert_eq!(
+        stored_credentials(cx),
+        Some(pushed),
+        "the premise: the store holds the pushed Codex endpoint"
+    );
+    assert_eq!(
+        drafted(cx).codex,
+        None,
+        "the premise: while the save is out the drafts stay the ones sent"
+    );
+
+    helm.reply(id, 409, Some(json!("the credential ci-token is in use")));
+    settle(cx);
+    let shown = drafted(cx);
+    assert_eq!(
+        shown.codex,
+        Some(codex.clone()),
+        "the untouched choice caught up"
+    );
+    let section = section(cx);
+    assert_eq!(
+        cx.update(|_, cx| section
+            .read(cx)
+            .url_input_for_test(true)
+            .text(cx)
+            .to_string()),
+        "http://gateway.invalid:8081",
+        "its URL field shows it"
+    );
+    assert_eq!(
+        shown.github_token_credential.as_deref(),
+        Some("ci-token"),
+        "the touched choice stays for correction"
+    );
+    let refusal_shows = |cx: &mut VisualTestContext| {
+        label(cx, "host-credentials-error")
+            .is_some_and(|words| words.contains("the credential ci-token is in use"))
+    };
+    assert!(refusal_shows(cx), "the refusal shows");
+
+    let claude = EndpointView {
+        base_url: "http://claude.invalid:8082".into(),
+        token_credential: None,
+    };
+    let moved = HostCredentialsView {
+        claude: Some(claude.clone()),
+        codex: Some(codex),
+        ..Default::default()
+    };
+    push_build_box(&mut helm, move |host| host.credentials = Some(moved), cx);
+    assert_eq!(
+        drafted(cx).claude,
+        Some(claude),
+        "the premise: the untouched Claude Code choice followed the push"
+    );
+    assert!(
+        refusal_shows(cx),
+        "a push the user had no part in keeps the refusal"
+    );
+
+    let held = drafted(cx);
+    push_build_box(&mut helm, move |host| host.credentials = Some(held), cx);
+    assert_eq!(
+        save_state(cx),
+        SAVE_BUSY,
+        "the premise: the host holds the drafted choices"
+    );
+    assert!(
+        !drawn(cx, "host-credentials-error"),
+        "nothing is left to save, so the refusal went"
+    );
+}
+
+/// Why this matters: Save credentials is busy whenever there is nothing to save (R-7P3DR), which it judges from the
+/// stored choices as much as from the drafts. A push that only changes what is stored, to exactly the choices the user
+/// already made (another client saved the same), moves no draft; unless the section asks to be redrawn for it, Save
+/// stays drawn as ready until something else redraws the window, and a press on it then does nothing. In this fixture
+/// the window redraws anyway for the dialog's other parts, so the frame alone cannot show the missed redraw: the test
+/// counts the section's own notifications as well. Specified: with the choices made, Save is ready; once a push stores
+/// exactly those choices, the drafts are unchanged, the section has notified its observers, and Save is busy
+/// (focusable, taking no press).
+#[gpui::test]
+fn a_push_storing_the_drafted_choices_makes_save_busy(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box_with_catalog(cx);
+    make_chosen(cx);
+    assert_eq!(
+        save_state(cx),
+        SAVE_READY,
+        "the premise: the choices differ from the stored ones"
+    );
+    let section = section(cx);
+    let notified = Rc::new(Cell::new(0));
+    let counted = notified.clone();
+    let _observing =
+        cx.update(|_, cx| cx.observe(&section, move |_, _| counted.set(counted.get() + 1)));
+    push_build_box(&mut helm, |host| host.credentials = Some(chosen()), cx);
+    assert_eq!(
+        drafted(cx),
+        chosen(),
+        "the premise: the touched drafts stay"
+    );
+    assert!(notified.get() > 0, "the section asked to be redrawn");
+    assert_eq!(save_state(cx), SAVE_BUSY);
+}
+
+/// Why this matters: only the token pickers need the credential catalog. Switching an agent to None or editing its base
+/// URL needs none, and the helm checks every name a saved selection keeps (R-3W8WF), as it does for the recipe editor,
+/// whose Save does not wait for the catalog either. Save used to wait for it, so after a failed catalog read the user
+/// could change these choices but never save them, and a close asked to discard them. Specified: with Claude Code's API
+/// endpoint and the GitHub token stored and the catalog read failed, choosing None for Claude Code and pressing Save
+/// sends the selection with Claude Code `null` and the GitHub token kept.
+#[gpui::test]
+fn save_credentials_does_not_wait_for_the_catalog(cx: &mut TestAppContext) {
+    let mut listed = reference_hosts();
+    listed[1].credentials = Some(chosen());
+    let (mut helm, _, cx) = open_panel(cx, vec![hosts(&listed)]);
+    cx.simulate_resize(size(px(TALLER.0), px(TALLER.1)));
+    settle(cx);
+    click(cx, "host-menu-toggle-2");
+    click(cx, "host-menu-settings");
+    let sent = helm.commands();
+    assert_eq!(
+        sent.iter()
+            .map(|command| (command.method, command.path.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            (Method::Get, "/api/hosts/2/checkout-root"),
+            (Method::Get, "/api/credentials"),
+        ],
+        "the opening's reads"
+    );
+    helm.reply(sent[0].id, 200, Some(no_folder()));
+    helm.reply(sent[1].id, 500, Some(json!("the catalog is unavailable")));
+    settle(cx);
+    assert!(
+        drawn(cx, "host-credentials-load-error"),
+        "the premise: the catalog read failed"
+    );
+    assert_eq!(
+        drafted(cx),
+        chosen(),
+        "the premise: the stored choices show"
+    );
+
+    click(cx, "host-credentials-claude-mode-API endpoint");
+    keys(cx, "left");
+    assert_eq!(drafted(cx).claude, None, "the premise: None is chosen");
+    let (_, body) = save_credentials(&mut helm, cx);
+    assert_eq!(body["claude"], Value::Null);
+    assert_eq!(body["github_token_credential"], "ci-token");
+}
+
+/// Why this matters: R-0GZCQ puts a refused save's reason under the button, but a reason left standing after the user
+/// changed what it was about says something false; with the choices put back as stored it stood beside a busy Save for
+/// good. A press has one outcome, so the form's own refusal and a busy key's line must not both stand. Specified: after
+/// the helm refuses a save, a press while another save holds the host's key sends nothing and shows only the busy line;
+/// an API endpoint without a base URL is then refused here with only "Claude Code API endpoint needs a base URL"; and
+/// switching Claude Code back to None takes that reason away.
+#[gpui::test]
+fn a_reason_for_not_saving_lasts_only_while_it_applies(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box_with_catalog(cx);
+    choose(
+        cx,
+        "host-credentials-github",
+        "host-credentials-github-option-ci-token",
+    );
+    let (id, _) = save_credentials(&mut helm, cx);
+    helm.reply(id, 409, Some(json!("the credential ci-token is in use")));
+    settle(cx);
+    assert!(
+        label(cx, "host-credentials-error")
+            .is_some_and(|words| words.contains("the credential ci-token is in use")),
+        "the premise: the refusal shows"
+    );
+
+    click(cx, "host-yolo-without-asking");
+    let (yolo, _, _) = one_command(&mut helm);
+    assert_eq!(host_work(cx), Some(Work::Save), "the premise: in flight");
+    assert_save_in_view(cx);
+    click(cx, "host-credentials-save");
+    assert!(helm.commands().is_empty(), "the key held the save back");
+    assert_eq!(
+        label(cx, "host-credentials-save-busy").as_deref(),
+        Some(Refused::WORDS)
+    );
+    assert!(
+        !drawn(cx, "host-credentials-error"),
+        "the busy line is the press's only outcome"
+    );
+
+    choose_endpoint(cx, "host-credentials-claude-mode-None");
+    assert_save_in_view(cx);
+    click(cx, "host-credentials-save");
+    assert!(helm.commands().is_empty(), "the form refused it");
+    assert_eq!(
+        label(cx, "host-credentials-error").as_deref(),
+        Some("Claude Code API endpoint needs a base URL")
+    );
+    assert!(
+        !drawn(cx, "host-credentials-save-busy"),
+        "the form's refusal is the press's only outcome"
+    );
+
+    click(cx, "host-credentials-claude-mode-API endpoint");
+    keys(cx, "left");
+    assert_eq!(drafted(cx).claude, None, "the premise: None is chosen");
+    assert!(
+        !drawn(cx, "host-credentials-error"),
+        "the reason went with the choice it was about"
+    );
+
+    push_build_box(&mut helm, |host| host.yolo_without_asking = true, cx);
+    helm.reply(yolo, 200, None);
+    settle(cx);
 }
 
 /// Why this matters: R-DBKX9 has an editor leaving an unsaved draft stay and ask first, and R-KB711 sends both close

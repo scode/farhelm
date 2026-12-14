@@ -17,25 +17,35 @@
 //! - **Drafts follow pushes until touched** (R-67WK1, R-RBT5F). Each choice (the GitHub token, each agent's mode, URL
 //!   and token) is a draft of its own over the host's pushed [`HostView::credentials`]: an untouched one follows a push
 //!   (another client's save, an adoption that reset the host), a touched one keeps what the user chose. Switching an
-//!   agent to None and back keeps its endpoint fields (R-R7KJH).
+//!   agent to None and back keeps its endpoint fields (R-R7KJH). A save out holds every draft still, and the drafts
+//!   catch up with what was pushed meanwhile as soon as it settles without reloading them (R-VJ0D4). Any change to the
+//!   stored choices redraws the section, since Save's busy look compares the drafts with them (R-7P3DR), even when no
+//!   draft moves.
 //! - **The installation is fixed at opening** (R-KRECB). If the registry learns or replaces its identity while
 //!   settings are open, the user can still see their edits but has to reopen settings to choose for that installation.
 //! - **Save credentials sends the whole selection** (`PUT /api/hosts/{id}/credentials`, a complete replacement) as
 //!   [`Work::Save`] under the host's key ([`OpKey::host`]), so it and the dialog's other saves on the host wait for each
-//!   other; a press while another holds the key sends nothing and says so beside the button ([`Refused`]). The button is
-//!   busy, never disabled, while the save is out, so focus stays on it (R-7P3DR); the choices are unavailable then, and
-//!   the dialog stays open on Escape and on its Close controls until the helm answers (R-DBKX9, R-KB711; the dialog's
-//!   dismissal hook asks [`HostCredentialsSection::saving`]).
+//!   other; a press while another holds the key sends nothing and says so beside the button ([`Refused`]). It does not
+//!   wait for the credential catalog: only the token pickers need that (R-C5M7F), and the helm checks every name a
+//!   selection keeps (R-3W8WF), so a failed catalog read still lets the user switch an agent to None or change a base
+//!   URL and save it, as the recipe editor does. The button is busy, never disabled, while the save is out, so focus
+//!   stays on it (R-7P3DR); the choices are unavailable then, and the dialog stays open on Escape and on its Close
+//!   controls until the helm answers (R-DBKX9, R-KB711; the dialog's dismissal hook asks
+//!   [`HostCredentialsSection::saving`]).
 //! - **Unsaved choices are asked about.** With no save out, a dismissal while the drafts differ from the stored choices
 //!   the user changed them from ([`HostCredentialsSection::unsaved`]) makes the dialog ask whether to discard them
 //!   (R-DBKX9); the question is the dialog's, since only it can close itself.
 //! - **What a save says.** The form's own check (an API endpoint needs a base URL; the shared selection check the helm
 //!   also runs) refuses before sending. A refusal keeps every draft with the helm's words under the button
-//!   (R-0GZCQ). A done save reloads every draft and reports the delivery result for this save (R-KRECB). The host
-//!   may already have reconnected and tried again by the time the helm reads its state and warning. After an
-//!   identity change, the reply still describes that save (R-97RYH) but can't tell us what the installation now on
-//!   record received. The warning can say delivery was still in progress at the reply bound (R-WTKZZ, R-VGMBW),
-//!   so the line never rules out later delivery.
+//!   (R-0GZCQ). Either reason lasts only while it still applies: the user's change to any choice takes it away, since
+//!   it would otherwise blame choices they already corrected or put back, and so does a push that stores exactly the
+//!   drafted choices, which leaves nothing to save. A push that only moves an untouched draft carries the reason along,
+//!   since the user did nothing about it. A press has one outcome, so the form's reason and the busy key's line never
+//!   stand together. A done save reloads every draft and reports the delivery result for this save (R-KRECB). The host
+//!   may already have reconnected and tried again by the time the helm reads its state and warning. After an identity
+//!   change, the reply still describes that save (R-97RYH) but can't tell us what the installation now on record
+//!   received. The warning can say delivery was still in progress at the reply bound (R-WTKZZ, R-VGMBW), so the line
+//!   never rules out later delivery.
 
 use farhelm_helm_client::{ApiPath, Method, PathError};
 use farhelm_proto::credentials::{CredentialKind, check_credential_selections};
@@ -56,7 +66,7 @@ use crate::components::{
 };
 use crate::drafts::{Draft, DraftInput};
 use crate::host_text::{HostSentence, HostText};
-use crate::operations::{Command, OpKey, Outcome, Work};
+use crate::operations::{Command, NotStarted, OpKey, Outcome, Work};
 use crate::prompt::ActionFrame;
 use crate::session;
 use crate::settings::Refused;
@@ -211,9 +221,11 @@ pub(crate) struct HostCredentialsSection {
     codex: AgentFields,
     /// Whether Save credentials' request is out. The section, not a draft, holds it: one save covers every draft.
     saving: bool,
-    /// Why the last Save credentials did not save. The instruction to reopen a stale form is independent of the
-    /// request's outcome, since a refusal can arrive after the change of identity.
-    error: Option<HostText>,
+    /// Why the last Save credentials did not save, with the selection the drafts described when it was said: the
+    /// reason shows only while they still describe it ([`Self::error`]), so an edit takes it away and putting the
+    /// choices back as stored leaves no reason beside a busy Save. The instruction to reopen a stale form is
+    /// independent of the request's outcome, since a refusal can arrive after the change of identity.
+    error: Option<(HostText, HostCredentialsView)>,
     /// What the last done save said; see [`Saved`].
     saved: Option<Saved>,
     /// Whether the last press of Save credentials sent nothing because another save held the host's key.
@@ -351,8 +363,15 @@ impl HostCredentialsSection {
 
     /// The store changed: each untouched draft takes the host's pushed choice, a touched one keeps the user's
     /// (R-67WK1). While a save is out the drafts stay the ones being saved, but even then a change of identity
-    /// invalidates the form. The push can arrive before the reply.
+    /// invalidates the form. The push can arrive before the reply, so a save that settles without reloading the drafts
+    /// runs this again ([`Self::catch_up`]).
+    ///
+    /// Every push redraws, whether or not a draft moved. A push can change the stored choices while moving no draft (a
+    /// URL follows through its own field and reports no change; a touched draft ignores the push), yet Save's busy look
+    /// and [`Self::error`] read them (R-7P3DR). Telling such a push apart would need a copy of the stored choices, and
+    /// the section keeps none: the store is the one place they live (R-H800G).
     fn pushed(&mut self, store: &Entity<HelmStore>, window: &mut Window, cx: &mut Context<Self>) {
+        cx.notify();
         let Some(view) = store
             .read(cx)
             .collections()
@@ -364,24 +383,36 @@ impl HostCredentialsSection {
         if !self.identity_changed && view.identity != self.expected_identity {
             self.identity_changed = true;
             self.refused = Refused::default();
-            cx.notify();
         }
         if self.saving {
             return;
         }
-        let mut changed = self
-            .github
+        // A reason showing now is about the choices the user made. A draft this push moves was not their doing, so
+        // the reason is re-paired with the drafts as they end up rather than hidden (see [`Self::error`]).
+        let showing = self.error(cx).is_some();
+        self.github
             .follow(stored.github_token_credential.clone().unwrap_or_default());
         for agent in Agent::ALL {
             let endpoint = agent.stored(&stored);
             let draft = EndpointDraft::of(endpoint);
             let fields = self.agent_mut(agent);
-            changed |= fields.mode.follow(AgentMode::of(endpoint.is_some()));
-            changed |= fields.token.follow(draft.token_credential);
+            fields.mode.follow(AgentMode::of(endpoint.is_some()));
+            fields.token.follow(draft.token_credential);
             fields.url.follow(&draft.base_url, window, cx);
         }
-        if changed {
-            cx.notify();
+        if showing {
+            let now = self.drafted();
+            if let Some((_, about)) = self.error.as_mut() {
+                *about = now;
+            }
+        }
+    }
+
+    /// Bring the untouched drafts up to the store's choices now, as a push would: what a save that settled without a
+    /// reload owes the pushes it held back while it was out (R-VJ0D4).
+    fn catch_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(store) = session::current_store(cx) {
+            self.pushed(&store, window, cx);
         }
     }
 
@@ -472,11 +503,11 @@ impl HostCredentialsSection {
         ))
     }
 
-    /// The same checks make Save busy at draw time and refuse a press that beats the redraw.
+    /// The same checks make Save busy at draw time and refuse a press that beats the redraw. The catalog is not one of
+    /// them (see the module docs).
     fn can_save(&self, selection: &HostCredentialsView, cx: &App) -> bool {
         !self.saving
             && !self.identity_changed
-            && self.catalog.is_loaded()
             && self.listed(cx).is_some_and(|view| {
                 view.identity == self.expected_identity
                     && view
@@ -494,8 +525,10 @@ impl HostCredentialsSection {
         let body = match self.to_save(shown) {
             Ok(body) => body,
             Err(problem) => {
-                self.error = Some(HostText::from_host(problem));
+                self.error = Some((HostText::from_host(problem), shown.clone()));
                 self.saved = None;
+                // This press's outcome is the form's refusal; an earlier busy line no longer describes it.
+                self.refused.clear(SAVE);
                 cx.notify();
                 return;
             }
@@ -535,12 +568,20 @@ impl HostCredentialsSection {
                     self.agent(agent).url.input().set_read_only(true, cx);
                 }
             }
-            Err(not_started) => tracing::debug!(?not_started, "host credentials not saved"),
+            Err(not_started) => {
+                // The busy line `record` just placed is this press's outcome; an earlier reason no longer is.
+                if matches!(not_started, NotStarted::Busy(_)) {
+                    self.error = None;
+                }
+                tracing::debug!(?not_started, "host credentials not saved");
+            }
         }
         cx.notify();
     }
 
-    /// A committed save reloads the choices even if delivery failed. A refusal keeps the drafts for correction.
+    /// A committed save reloads the choices even if delivery failed. A refusal keeps the touched drafts for correction
+    /// and lets the untouched ones catch up with what was pushed while the save was out; its reason is paired with the
+    /// drafts as they stand after that.
     fn settled(&mut self, outcome: Outcome, window: &mut Window, cx: &mut Context<Self>) {
         self.saving = false;
         for agent in Agent::ALL {
@@ -568,9 +609,13 @@ impl HostCredentialsSection {
                     }
                 });
             }
-            Outcome::Refused(refusal) => self.error = Some(refusal.words),
-            // The route answers at once and never with 202; nothing is known to have been saved yet.
-            Outcome::Accepted(_) => {}
+            Outcome::Refused(refusal) => {
+                self.catch_up(window, cx);
+                self.error = Some((refusal.words, self.drafted()));
+            }
+            // The route answers at once and never with 202; nothing is known to have been saved yet, so the drafts
+            // are left as a refusal leaves them.
+            Outcome::Accepted(_) => self.catch_up(window, cx),
         }
         cx.notify();
     }
@@ -597,6 +642,19 @@ impl HostCredentialsSection {
         let _ = self.agent_mut(agent).mode.edit(mode);
         self.saved = None;
         cx.notify();
+    }
+
+    /// Why the last Save credentials did not save, while it still applies: the drafts describe the selection it was
+    /// about (the user's edits change that, a push that moves an untouched draft does not, see [`Self::pushed`]) and
+    /// differ from the stored choices (once the host holds them there is nothing left to save, and Save is busy). A host
+    /// the registry no longer lists has no stored choices to compare, so the reason stays.
+    fn error(&self, cx: &App) -> Option<&HostText> {
+        let drafted = self.drafted();
+        let stored = self.stored(cx);
+        self.error
+            .as_ref()
+            .filter(|(_, about)| *about == drafted && stored.as_ref() != Some(&drafted))
+            .map(|(reason, _)| reason)
     }
 
     /// A label over a control, at the dialog's label size.
@@ -727,9 +785,10 @@ impl HostCredentialsSection {
             .saved
             .as_ref()
             .filter(|_| !self.saving && !self.touched());
-        if self.error.is_some() || self.identity_changed {
+        let error = self.error(cx);
+        if error.is_some() || self.identity_changed {
             let mut sentence = HostSentence::new("host-credentials-error-text");
-            sentence = match &self.error {
+            sentence = match error {
                 Some(reason) => sentence.host(reason),
                 None => sentence.text("The host identity changed."),
             };

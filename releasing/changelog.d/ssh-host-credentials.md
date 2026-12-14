@@ -27,3 +27,5 @@ sudden loss of power can still undo a change held in the drive's cache.
 
 Host settings says the credentials were sent only when Farhelm can confirm delivery of the choices you saved.
 If the host reconnects during the save, you may see that delivery is unconfirmed even though the host is connected.
+Save credentials works even when the list of saved credentials could not be read, so you can still switch an agent
+to None or change a base URL; only the credential pickers wait for the list.

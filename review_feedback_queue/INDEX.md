@@ -523,11 +523,6 @@ consequences.
   stale `SyncCredentialFile` test comment, TUI `hook_snapshot` for ACP, `ZDOTDIR` leak and wrong rule citations in
   `direct_agents.rs`, untested fd handoff wrappers, and `FakeDirectAgent` divergence.
 
-- [`trailing-ssh-creds-ui-draft-and-save-glitches.md`](trailing-ssh-creds-ui-draft-and-save-glitches.md) — Host
-  settings' SSH credentials editor leaves untouched drafts stale after a refused save (would move to `highest` if
-  concurrent non-GUI saves/adopts are added), skips Save redraws, allows edits while catalog load fails, and keeps stale
-  error alerts.
-
 - [`trailing-ssh-creds-warning-masks-attention-and-update.md`](trailing-ssh-creds-warning-masks-attention-and-update.md)
   — An SSH host's credential warning downgrades red attention states (identity mismatch, ownership conflict, version
   skew) to amber and hides the 'Needs update' row and Update action in the attention list.
