@@ -133,3 +133,57 @@ follows the decision recorded for its finding.
   - a sentence about what the supervisor's transcript bound drops;
   - recording the false-ready fix's accepted gap.
 - Nothing needed your approval.
+
+### Landing
+
+#### What else landed, and how it met this plan
+
+Since this stack was based, main gained terminal-tabs-menus-and-streams, launcher-and-template-fixes,
+experimental-agent-labels, a batch of retired-agent fixes and two spec tool warnings. This was the round's only plan.
+The rebase conflicted only in the shared triage and review-queue records, where both sides were kept; the plan's own
+changes came through line for line.
+
+The one overlap was the desktop app's direct-agent view: main now treats a message it cannot decode on a direct agent's
+stream as a fault that restarts the stream, ending on the red "Agent stream error" band. This plan changes the
+transcript that view holds, not the stream. A restarted stream rebuilds the transcript from the supervisor's snapshot,
+so the plan's new transcript state starts fresh each time, and the plan changes no message format, so it cannot trigger
+that fault. The cross-plan review and the spec review both found no interaction.
+
+#### Reviews at landing
+
+The cross-plan review and the spec-compliance review (two shards) ran on the rebased stack. They found two pieces of
+rule text that said more than the code does. The landing corrected both:
+
+- The approved startup-output rule promised an omission notice whenever capped output fails. The report raised this
+  under "Things you should know" and as a follow-up needing your approval. The rule now says the notice comes when lines
+  are left out, which is what the code and the supervisor's own rule do. The landing made this edit rather than leaving
+  it: the guarantee you approved, that the failure reason still shows, is unchanged, and the review rules treat an
+  approval as protecting that guarantee rather than wording that overstates it. A history entry records the change. If
+  you want the broader wording back, that is a follow-up.
+- The supervisor's accepted gap for an unterminated last line said it goes unread "before the session opens" and that
+  the start then fails with the closed-output error. In fact it goes unread for the whole of starting (until the
+  session's settings are applied too), and an agent that exits then fails as one that ended before its session opened.
+  The rule and the matching code comment now say so. The report's account of that fix ("goes unread before the session
+  opens") is imprecise in the same way.
+
+Both were closed locally, with routing unchanged. So: reviewed, then corrected locally.
+
+#### Checks
+
+Checks run now, on the rebased stack before the landing's wording fixes:
+
+- `python3 -B scripts/spec-for check`: 0 errors; `cargo fmt --check`; `dprint check` on the changed Markdown files;
+  `python3 releasing/check-changelog.py format`; `python -B scripts/check-test-sleeps.py` (0 unexplained);
+  `python3 scripts/check-agents-md.py`: all pass.
+- On the arm64 Linux test worker: `cargo clippy` (workspace with all targets, and the shipped binaries) clean apart from
+  one warning already on main; `cargo build`; library tests through `python3 scripts/record-test-run.py` for the
+  supervisor (e73a5692, 1980 passed), the protocol crate (aace34af, 365 passed) and the desktop app (f171a776, 4097
+  passed); the end-to-end direct-agent module (e474b9f8, 21 passed). One of those end-to-end tests reported at runtime
+  that it skipped its check: the worker has no zsh, so the startup step was not checked under a zsh login shell.
+
+After the landing fixes only rule text, history and one code comment changed, checked with `spec-for check` (0 errors),
+`dprint check` and `cargo fmt --check`; the runs above still cover the code.
+
+Skipped: the GPUI goldens, because no golden scene draws the direct-agent transcript; the helm and helm client tests,
+because the plan changes neither; and the full test battery, desktop and browser suites, because the run above covers
+every crate the plan changes.
