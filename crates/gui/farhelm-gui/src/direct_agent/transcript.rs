@@ -129,12 +129,35 @@ pub(crate) const KEPT_STARTUP_BYTES: usize = 128 * 1024;
 /// What a drawer is, across rebuilds: a tool call by its stream ID, which names one call and is never given to another
 /// (R-5B6V2), a thought by its turn and its place among that turn's thoughts (thoughts have no ID of their own).
 ///
-/// A thought whose turn the model never saw start (a snapshot cut before its `TurnStarted`) has no turn (`None`), so
-/// its ordinal can never take the place of a real turn's thought and move a fold the user made there (R-W4Y0S).
+/// A turn is named by its number and its `TurnStarted`'s start time ([`TurnKey`]): a Restart's new run numbers its
+/// turns from 1 again, and once the earlier run and the separator age out of a snapshot, nothing else tells the two
+/// runs' turn 1 apart (R-W4Y0S). A thought whose turn the model never saw start (a snapshot cut before its
+/// `TurnStarted`) has no turn (`None`), so its ordinal can never take the place of a real turn's thought and move a fold
+/// the user made there.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum FoldKey {
     Tool(String),
-    Thought { turn: Option<u64>, ordinal: usize },
+    Thought {
+        turn: Option<TurnKey>,
+        ordinal: usize,
+    },
+}
+
+/// A turn as a thought's [`FoldKey`] names it: its number and the start time its `TurnStarted` carried, which together
+/// stay the same across runs and rebuilds where the number alone repeats.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct TurnKey {
+    pub(crate) turn: u64,
+    pub(crate) started_at_ms: u64,
+}
+
+impl From<ActiveTurn> for TurnKey {
+    fn from(turn: ActiveTurn) -> Self {
+        TurnKey {
+            turn: turn.turn,
+            started_at_ms: turn.started_at_ms,
+        }
+    }
 }
 
 /// One tool call as the transcript holds it: the latest title, locations and body, and how it ended once it has.
@@ -203,8 +226,12 @@ pub(crate) struct Transcript {
     /// The current run's highest turn number seen, by a `TurnStarted`, a `TurnFinished` or the snapshot's running
     /// turn; `None` before any. A Restart separator starts it over, as the new run numbers its turns from 1.
     last_turn: Option<u64>,
+    /// The current run's last turn whose start was seen, running or finished: the turn a thought between turns belongs
+    /// to ([`Transcript::current_turn`]). A finish of another turn (one whose start an output gap lost) clears it, and so
+    /// does a Restart separator.
+    last_started: Option<ActiveTurn>,
     /// How many thoughts each turn has had, for their fold keys (`None`: thoughts outside any turn seen).
-    thoughts: HashMap<Option<u64>, usize>,
+    thoughts: HashMap<Option<TurnKey>, usize>,
     /// Permission requests still waiting, oldest first, each whole as it arrived: the one copy of its action the ask
     /// bar draws and answers from (R-N40W8, R-2G0T3). They are not items, so no trim ([`MAX_ITEMS`],
     /// [`MAX_ITEM_BYTES`]) reaches them, however much output follows while one waits; each leaves only when the
@@ -572,6 +599,7 @@ impl Transcript {
                     turn,
                     started_at_ms,
                 });
+                self.last_started = self.turn;
                 self.push(Item::TurnStarted { turn });
             }
             DirectAgentOutput::TurnFinished {
@@ -581,6 +609,13 @@ impl Transcript {
                 self.last_turn = self.last_turn.max(Some(turn));
                 if self.turn.is_some_and(|active| active.turn == turn) {
                     self.turn = None;
+                }
+                // A thought after it belongs to no turn seen, not to an older one whose start was.
+                if self
+                    .last_started
+                    .is_some_and(|started| started.turn != turn)
+                {
+                    self.last_started = None;
                 }
                 self.push(Item::TurnFinished { turn, stop_reason });
             }
@@ -602,6 +637,7 @@ impl Transcript {
                     self.exited = false;
                     self.turn = None;
                     self.last_turn = None;
+                    self.last_started = None;
                     self.asks.clear();
                     self.seen_asks.clear();
                 }
@@ -617,9 +653,10 @@ impl Transcript {
         }
     }
 
-    /// The turn a thought belongs to: the running one, else the last one seen, else none (see [`FoldKey`]).
-    fn current_turn(&self) -> Option<u64> {
-        self.turn.map(|turn| turn.turn).or(self.last_turn)
+    /// The turn a thought belongs to: the running one, else the last one whose start was seen, else none (see
+    /// [`FoldKey`]).
+    fn current_turn(&self) -> Option<TurnKey> {
+        self.turn.or(self.last_started).map(TurnKey::from)
     }
 
     /// Change the tool call with `id` (its latest drawer, when the agent reported the call's start again) through
@@ -2310,11 +2347,115 @@ mod tests {
                     ordinal: 0
                 },
                 FoldKey::Thought {
-                    turn: Some(8),
+                    turn: Some(TurnKey {
+                        turn: 8,
+                        started_at_ms: 0
+                    }),
                     ordinal: 0
                 },
             ]
         );
+    }
+
+    /// Why: R-W4Y0S. A thought between turns belongs to the last turn whose start was seen. When an output gap lost a
+    /// later turn's start and only its finish came, a thought after it is no thought of that older turn: keyed under
+    /// it, it would take an ordinal there and could move a fold the user made on one of that turn's thoughts.
+    ///
+    /// Spec: after turn 1's start and finish, then turn 2's finish alone, a thought is keyed by no turn; one after turn
+    /// 1's finish alone is keyed under turn 1 and its start time.
+    #[test]
+    fn a_finish_without_its_start_leaves_the_next_thought_without_a_turn() {
+        let mut transcript = Transcript::default();
+        transcript.apply(DirectAgentOutput::TurnStarted {
+            turn: 1,
+            started_at_ms: 1_000,
+        });
+        let finished = |turn: u64| DirectAgentOutput::TurnFinished {
+            turn,
+            stop_reason: StopReason::EndTurn,
+            finished_at_ms: 2_000,
+        };
+        transcript.apply(finished(1));
+        transcript.apply(thought("after turn 1"));
+        transcript.apply(DirectAgentOutput::AssistantTextDelta {
+            text: "between".into(),
+        });
+        transcript.apply(finished(2));
+        transcript.apply(thought("after turn 2"));
+        let keys: Vec<_> = transcript.items().iter().filter_map(fold_key).collect();
+        assert_eq!(
+            keys,
+            [
+                FoldKey::Thought {
+                    turn: Some(TurnKey {
+                        turn: 1,
+                        started_at_ms: 1_000
+                    }),
+                    ordinal: 0
+                },
+                FoldKey::Thought {
+                    turn: None,
+                    ordinal: 0
+                },
+            ]
+        );
+    }
+
+    /// Why: R-W4Y0S. A Restart's new run numbers its turns from 1 again, so keyed by turn number alone, the new run's
+    /// turn 1 thoughts took ordinals after the earlier run's turn 1 thought; once the earlier run aged out of the
+    /// snapshot, a reattach's rebuild numbered them from 0, and the fold the user made on the new run's first thought
+    /// moved to its second (triage `trailing-thought-after-restart.md`).
+    ///
+    /// Spec: with the earlier run's turn 1 thought, the separator, and the new run's turn 1 (another start time) with
+    /// two thoughts, opening the new run's first thought keeps it open and the second folded after a rebuild from a
+    /// snapshot that holds only the new run's turn; the earlier run's thought stays folded in the first model.
+    #[test]
+    fn a_thought_fold_survives_a_rebuild_after_a_restart_reuses_its_turn_number() {
+        let started = |turn: u64, started_at_ms: u64| DirectAgentOutput::TurnStarted {
+            turn,
+            started_at_ms,
+        };
+        let new_run = vec![
+            started(1, 5_000),
+            thought("new first"),
+            DirectAgentOutput::AssistantTextDelta {
+                text: "between".into(),
+            },
+            thought("new second"),
+        ];
+        let mut whole = vec![started(1, 1_000), thought("earlier"), restarted()];
+        whole.extend(new_run.clone());
+        let thought_at = |transcript: &Transcript, text: &str| -> Item {
+            transcript
+                .items()
+                .iter()
+                .find(|item| matches!(item, Item::Thought { text: t, .. } if t == text))
+                .cloned()
+                .expect("the thought is there")
+        };
+        let mut transcript = Transcript::default();
+        transcript.apply(snapshot(whole));
+        let first = fold_key(&thought_at(&transcript, "new first")).expect("a drawer");
+        transcript.toggle(&first);
+        let opened = |transcript: &Transcript, text: &str| {
+            transcript.open(&thought_at(transcript, text)) == Some(true)
+        };
+        assert!(opened(&transcript, "new first"), "the premise: opened");
+        assert!(!opened(&transcript, "new second"));
+        assert!(!opened(&transcript, "earlier"));
+
+        transcript.apply(DirectAgentOutput::Snapshot(DirectAgentSnapshot {
+            earlier_omitted: true,
+            ..match snapshot(new_run) {
+                DirectAgentOutput::Snapshot(snapshot) => snapshot,
+                _ => unreachable!("snapshot() makes a snapshot"),
+            }
+        }));
+        assert!(
+            opened(&transcript, "new first"),
+            "the user's fold outlives the earlier run's ageing out"
+        );
+        assert!(!opened(&transcript, "new second"), "and stays its own");
     }
 
     /// Why: a run that failed or lost its session takes no more prompts, and what the supervisor held is dropped

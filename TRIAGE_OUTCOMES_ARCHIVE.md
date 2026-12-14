@@ -55671,3 +55671,34 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   gate. Remove the feedback file and its index entry.
 - Execution: Fixed as decided. Change `ukkrtqysxqqqkysxpluupolkzorqwpwl`, bookmark
   `plan/direct-agent-startup-and-replay/07-approval-replay-caption`.
+
+## trailing-thought-after-restart.md
+
+- Outcome: `fix spec+code`.
+- Assessment: Confirmed in
+  crates/gui/farhelm-gui/src/direct_agent/transcript.rs:122-125,194,257-298,401-410,504-509,819-855 and
+  crates/farhelm-supervisor/src/direct_agent/acp.rs:459. FoldKey::Thought { turn: Option<u64>, ordinal: usize } and
+  Transcript::thoughts do not separate runs across Restart, while AcpState::new() restarts turn numbering at 1
+  (next_turn: 1) and RESTART_SEPARATOR resets turn/last_turn without distinguishing runs. When a resumed run carries a
+  prior run's turn 1 with one thought (ordinal 0), the new run's turn 1 thoughts receive ordinals 1, 2, etc. Opening the
+  new run's first thought stores FoldKey::Thought { turn: Some(1), ordinal: 1 } => true. Once the earlier run's turn 1
+  ages out of the bounded snapshot (crates/farhelm-supervisor/src/direct_agent/transcript.rs:435-449) and the desktop
+  reconnects, rebuild() assigns the new run's turn 1 thoughts ordinals 0 and 1, collapsing the first thought and opening
+  the second. R-W4Y0S (crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md:160-165) currently states thoughts are keyed
+  by "a thought's turn and place" while promising "a snapshot's rebuild carries it over, so the defaults never undo a
+  choice." Fixing requires choosing a run-stable key (e.g., including TurnStarted's started_at_ms alongside turn and
+  ordinal, which avoids a wire change, vs. carrying a run ID) and updating R-W4Y0S accordingly.
+- Decision: Accepted Q2 per-item recommendation (`fix spec+code`: Using the turn's existing start timestamp alongside
+  turn number and ordinal is a small, wire-compatible fix that keeps the promise that reconnects never undo a user's
+  fold choice, and only needs a brief update to the internal fold rule.) on the 2026-12-12 triage page (submission 1).
+  The maintainer requires an actual-complexity gate.
+- Completion criteria: Update FoldKey::Thought and turn tracking in
+  crates/gui/farhelm-gui/src/direct_agent/transcript.rs so thought fold keys distinguish runs stably even after earlier
+  runs and the Restart separator age out of a snapshot (for example by pairing turn number with TurnStarted's
+  started_at_ms, or an equivalent run-stable key), update R-W4Y0S in
+  crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md to describe the key, and add a regression test rebuilding from a
+  suffix snapshot after a Restart with repeated turn numbers. If execution reveals significant complexity the plan
+  didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
+  Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `xttyqzmkulozxpxwrpsklyxlopsswtkv`, bookmark
+  `plan/direct-agent-startup-and-replay/08-thought-after-restart`.

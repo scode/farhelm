@@ -162,16 +162,20 @@ test:tests.rs::held_keys_still_copy_a_selection_and_close_the_menu
 ### R-W4Y0S: Folds are the user's
 
 Beyond R-P2FZ3 (a fold the user changes stays as they left it): the fold state lives in the transcript model keyed by
-the tool call's ID, which names one call (R-5B6V2), or a thought's turn and place, and a snapshot's rebuild carries it
-over, so the defaults never undo a choice. In R-5B6V2's exception and accepted cases after lost output, where a call
-shows under a new ID or two calls share one, a fold choice resets or carries over to the other call. A thought outside
-any turn (one from before the first `TurnStarted`, or whose turn the bound cut away) is keyed by no turn at all, so it
-never shares a key with a real turn's thought.
+the tool call's ID, which names one call (R-5B6V2), or a thought's run-stable turn identity (turn number paired with
+`TurnStarted`'s start timestamp) and its ordinal within that turn, and a snapshot's rebuild carries it over, so repeated
+turn numbers across Restart stay distinct even after earlier runs and the Restart separator age out of a snapshot and
+the defaults never undo a choice. In R-5B6V2's exception and accepted cases after lost output, where a call shows under
+a new ID or two calls share one, a fold choice resets or carries over to the other call. A thought outside any turn (one
+from before the first `TurnStarted`, or whose turn the bound cut away) is keyed by no turn at all, so it never shares a
+key with a real turn's thought.
 
 enforced_by: test:tests.rs::a_drawer_the_user_folded_stays_folded_when_its_call_finishes,
 test:tests.rs::distinct_calls_fold_apart_and_a_reported_again_call_folds_as_one,
 test:transcript.rs::a_snapshot_rebuilds_the_transcript_and_keeps_the_users_folds,
-test:transcript.rs::a_thought_cut_from_its_turn_never_takes_a_real_turns_key
+test:transcript.rs::a_thought_cut_from_its_turn_never_takes_a_real_turns_key,
+test:transcript.rs::a_thought_fold_survives_a_rebuild_after_a_restart_reuses_its_turn_number,
+test:transcript.rs::a_finish_without_its_start_leaves_the_next_thought_without_a_turn
 
 ### R-Q76YA: Following the newest rows
 

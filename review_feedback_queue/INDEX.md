@@ -621,9 +621,6 @@ consequences.
 - [`trailing-startup-completed-upload.md`](trailing-startup-completed-upload.md) — A file can finish uploading after
   setup fails without showing where it went.
 
-- [`trailing-thought-after-restart.md`](trailing-thought-after-restart.md) — Reconnecting after Restart can open a
-  different thought and collapse the one you were reading.
-
 - [`trailing-ready-after-closure.md`](trailing-ready-after-closure.md) — The editor can announce Ready and release
   queued work after the agent has already stopped accepting prompts.
 

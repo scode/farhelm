@@ -36,7 +36,8 @@ than a grid is R-HJEGZ.
 - R-6A50T: Attach catch-up is one snapshot naming the run (input reaches only that run; `unknown` matches none), phase,
   state, held prompts, pending permission requests with exact actions, and bounded transcript (while starting or failed,
   a bounded prefix of the current run's checkout-preparation notices pinned ahead of the newest suffix that fits),
-  followed by live events; no nested snapshot or replayed phase change (prompt/turn ordering and load replay in detail).
+  followed by live events; no nested snapshot or replayed phase change (prompt/turn ordering, a turn's unchanging start
+  time and load replay in detail).
 - R-BGGMT: A viewer draws a diff as changed lines only; permission request diffs drop only byte-identical surrounding
   lines so both draw identically (R-2G0T3); changing either side bumps the protocol (detail).
 
@@ -162,7 +163,9 @@ newest suffix while the phase is starting or failed — with `earlier_omitted` s
 between. The pinned notices come after the last Restart separator, so none the snapshot keeps follows them. It holds
 these within the output bound (R-7KWMV); what gives way first is the supervisor's (R-ZE9PQ). The phase is required: a
 viewer has no safe default for it. Every other event but a phase change can appear in its transcript, so a viewer
-renders replayed and live events alike.
+renders replayed and live events alike. A turn keeps the start time its `TurnStarted` carried for as long as it exists,
+across checkpoints and adoptions, and the snapshot's turn in progress carries that same time: a viewer tells a Restart's
+new turn from an earlier run's turn of the same number by it (R-W4Y0S).
 
 A phase change is live only. It tells a viewer that the phase changed since the snapshot or the change before it; in a
 transcript, replayed after the snapshot's own phase, it would set a stale one. A snapshot whose transcript holds one is
