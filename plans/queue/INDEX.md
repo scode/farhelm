@@ -7,7 +7,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight fe16fd] `codex-profile-launches.md` — Move Codex launches off the deprecated `-c` flag
 - [pending] `acp-supervisor-prompt-queue.md` — Move ACP prompt queueing into a single supervisor queue (after `acp-viewer-step-order.md`, `queued-prompt-delivery.md`, `clear-and-restart.md`)
 - [pending] `maintainer-harness-tooling.md` — Fix maintainer drift, brick-test, boat, and screenshot harnesses
-- [complete] `host-provisioning-and-creds-ui.md` — Fix host provisioning cap, sign-in freezes, and SSH credential UI
+- [landing 01faea] `host-provisioning-and-creds-ui.md` — Fix host provisioning cap, sign-in freezes, and SSH credential UI
 - [in-flight bb67c9] `settings-dialogs-and-focus.md` — Fix Settings closing, dialogs, Wayland paste spec, and focus-return loose ends
 - [in-flight 61fd1d] `launcher-and-template-fixes.md` — Fix launcher recent setups, YOLO confirmations, and template editor
 - [pending] `experimental-agent-labels.md` — Fix experimental agent labels, tooltips, and model dropdown UX
