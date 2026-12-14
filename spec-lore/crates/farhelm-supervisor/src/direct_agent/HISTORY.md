@@ -205,3 +205,10 @@ cited rule; nothing here is a current rule.
   its handshake. Restart's refusal of a replaying core, and its rule to carry nothing when the host went mid-replay,
   went with that state; source: triage of `trailing-direct-agent-connects-before-journal-replay`, plan
   direct-agent-runtime-stability, PR 03.
+- 2026-12-14 (R-ZE9PQ, R-05KGH, R-BQ832): a runtime whose agent host went away (killed, or ended by another client) only
+  set its link gone, so its viewers' channel stayed open: open views waited on events that never came, input was refused
+  with "try again shortly" for good, and an attach racing the host's end could be served the old snapshot. The runtime
+  now drops the core and replaces the channel once its link reads gone, and an attach is refused as not found, with the
+  way out. A Restart then carries no transcript, as R-KTME5 in host_launch already said; before, the kept core let a
+  Restart carry it; source: triage of `trailing-direct-agent-gone-host-leaves-viewers-stuck`, plan
+  direct-agent-runtime-stability, PR 06.

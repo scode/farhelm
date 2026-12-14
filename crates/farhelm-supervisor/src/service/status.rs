@@ -492,8 +492,10 @@ pub(crate) fn entry_restart_offer(
 /// withdrawn, so a Restart with a launch whose agent can continue still
 /// resumes it. The flag lives in the run's checkpointed driver state, so
 /// it holds again once a starting supervisor's runtime has adopted the
-/// host; until then, or when the host is gone, it reads `false` and the
-/// stored capture's own offer shows.
+/// host; until then it reads `false` and the stored capture's own offer
+/// shows. A runtime whose host is gone, or that found its host unusable
+/// for good, keeps what its dropped core knew, so it still answers as the
+/// run's agent did.
 ///
 /// The flag's change sends no sessions hint of its own: it only matters
 /// for a session with a capture an earlier run made, whose run is then a

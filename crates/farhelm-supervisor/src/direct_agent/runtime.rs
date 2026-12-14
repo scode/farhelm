@@ -2129,9 +2129,9 @@ struct SharedState {
     /// reused since never passes for the child.
     child: Option<ProcessRoot>,
     /// Whether the core this runtime dropped, on finding its host unusable
-    /// for good ([`drop_core_and_viewers`]), knew its agent continues no
-    /// conversation. Such a runtime never adopts a host again, so this
-    /// stays what that core knew, and the session list keeps not offering
+    /// for good or gone ([`drop_core_and_viewers`]), knew its agent
+    /// continues no conversation. Such a runtime never adopts a host again,
+    /// so this stays what that core knew, and the session list keeps not offering
     /// Restart (R-3XDE5) rather than offer one only to refuse it.
     continues_none: bool,
 }
@@ -2389,8 +2389,8 @@ impl DirectAgentHandle {
     /// batches of whole runtime steps ([`DirectEventBatch`]). Refused unless
     /// the runtime is connected to its host, with the link's reason. The
     /// receiver closes on re-adoption, transcript replacement, a `/clear`
-    /// discarding queued prompts, a host found unusable for good or runtime
-    /// closure. Reattach for the current transcript and queue (R-ZE9PQ).
+    /// discarding queued prompts, a host found unusable for good or gone, or
+    /// runtime closure. Reattach for the current transcript and queue (R-ZE9PQ).
     pub(crate) fn attach(
         &self,
     ) -> Result<(DirectAgentOutput, broadcast::Receiver<DirectEventBatch>), NotServing> {
@@ -2565,8 +2565,8 @@ impl DirectAgentHandle {
     /// (R-3XDE5; `service::status::continues_no_conversation`). `false`
     /// until a core is restored: the flag is in the checkpointed driver
     /// state, so a new runtime knows it only once it has adopted the host.
-    /// A runtime that found its host unusable for good keeps what its
-    /// dropped core knew (`SharedState::continues_none`).
+    /// A runtime whose host is gone, or that found it unusable for good,
+    /// keeps what its dropped core knew (`SharedState::continues_none`).
     /// Read here rather than in [`DirectStatus`], whose core status the
     /// format 1 golden views pin as they are.
     pub(crate) fn continues_no_conversation(&self) -> bool {
@@ -2781,7 +2781,16 @@ async fn run(shared: Arc<Shared>, config: RuntimeConfig) {
                 return;
             }
             Ended::Gone => {
+                // Nothing serves the host any more, so no event will reach
+                // its viewers again: they end now and attach again to be
+                // told the host is gone (R-05KGH, R-ZE9PQ). The link moves
+                // first, so an attach that comes between is refused rather
+                // than handed a channel about to end. The core goes with
+                // them: a Restart of a session whose host is gone carries
+                // no transcript (R-BQ832; `service/core/host_launch`
+                // `CONTRACT.md`, R-KTME5).
                 set_link(&shared, Link::Gone);
+                drop_core_and_viewers(&shared);
                 return;
             }
             Ended::Unusable {
@@ -2858,6 +2867,13 @@ fn drop_core_and_viewers(shared: &Shared) {
         .as_ref()
         .is_some_and(Core::continues_no_conversation);
     state.core = None;
+    end_receivers(&mut state);
+}
+
+/// Replace the viewers' channel, which closes every receiver of the old
+/// one, for a caller holding the state lock. Nothing is ever sent on the
+/// new one when the runtime will not serve again; it only stands in.
+fn end_receivers(state: &mut SharedState) {
     let (viewers, _) = broadcast::channel(1);
     state.viewers = viewers;
 }
@@ -2880,8 +2896,7 @@ fn close_shared(shared: &Shared) {
 /// caller wakes the task once the lock is released.
 fn mark_closed(state: &mut SharedState) {
     state.closed = true;
-    let (viewers, _) = broadcast::channel(1);
-    state.viewers = viewers;
+    end_receivers(state);
 }
 
 fn is_closed(shared: &Shared) -> bool {
