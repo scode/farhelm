@@ -140,6 +140,7 @@
 //! 1724470003 written conv-1 -<TAB>event=Stop
 //! 1724470004 acked conv-1 -<TAB>ignored
 //! 1724470000 write-failed No such file or directory (os error 2) conv-1 -
+//! 1724470000 bad-payload subagent-report conv-sub -
 //! 1724470000 timeout stdin
 //! ```
 //!
@@ -462,12 +463,15 @@ fn finish_report(credential: HookCredential, mut report: HookReport) -> Outcome 
 /// `None` when it names no sub-agent. Mirrors the supervisor's own check: a
 /// non-empty string marker is a sub-agent, an absent, `null` or empty one is
 /// none, and any other shape is refused rather than read as absent.
+///
+/// Every reason returned here must be listed in [`hook_report::SUBAGENT_REFUSAL_REASONS`]: the line logging it carries
+/// the identity pair, and the log reader splits that pair off a `bad-payload` line only after a listed reason.
 fn subagent_refusal(agent_id: Option<&serde_json::Value>) -> Option<&'static str> {
     match agent_id {
         None | Some(serde_json::Value::Null) => None,
         Some(serde_json::Value::String(marker)) if marker.is_empty() => None,
-        Some(serde_json::Value::String(_)) => Some("subagent-report"),
-        Some(_) => Some("agent-id-not-a-string"),
+        Some(serde_json::Value::String(_)) => Some(hook_report::SUBAGENT_REPORT),
+        Some(_) => Some(hook_report::AGENT_ID_NOT_A_STRING),
     }
 }
 
@@ -2160,6 +2164,11 @@ mod tests {
                 line.contains(&format!(" bad-payload {reason} conv-sub ")),
                 "line was {line:?}"
             );
+            // Tests read these lines through the supervisor's parser, which takes the identity pair only after a
+            // reason it knows; a refusal reason it does not list would leave the pair inside the detail.
+            let entry = hook_report::parse_log_line(&line).expect("a structured line");
+            assert_eq!(entry.detail, reason, "line was {line:?}");
+            assert_eq!(entry.about, Some(("conv-sub", "-")), "line was {line:?}");
         }
         assert!(
             !dir.path().join(hook_report::REPORTS_DIR).exists(),

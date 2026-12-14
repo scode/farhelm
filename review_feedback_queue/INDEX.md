@@ -282,10 +282,6 @@ consequences.
 
 ## Other: correctness, diagnostics, cleanup, or convenience
 
-- [`trailing-hook-log-parser-drops-identity-pair.md`](trailing-hook-log-parser-drops-identity-pair.md) — Test tooling
-  only: the new hook-log reader misreads two kinds of hook line that do name a conversation, and a test now asserts that
-  such a line names none.
-
 - [`trailing-screen-fixture-publication-unrecoverable-after-upgrade.md`](trailing-screen-fixture-publication-unrecoverable-after-upgrade.md)
   — Maintainer tooling: if a screen capture is killed mid-publication and the agent is upgraded before the rerun, the
   capture tool never repairs the half-written version directory.

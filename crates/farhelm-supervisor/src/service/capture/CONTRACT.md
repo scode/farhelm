@@ -1,6 +1,6 @@
 +++
 summary = "Conversation capture framework: only accepted reports introduce identities, report files and their drain, the five-step admission and default process attribution, ownership provenance and the offer gate, the per-launch identity hook and instructions pointer, the silent-hook warning."
-depends = ["crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/store"]
+depends = ["crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/store"]
 implements = ["sessions-restart","session-list","agent-integration","session-status-row","durability-and-upgrades","notifications-notices","harness-claude","harness-grok","session-creation","harness-codex","harness-omp","harness-muse","harness-antigravity","harness-custom"]
 
 [[owns]]
