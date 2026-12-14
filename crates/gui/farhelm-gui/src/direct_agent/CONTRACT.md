@@ -46,8 +46,9 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   editor in escaped spelling.
 - R-MVNCQ: The experimental notice and `· exp` come only from the session's launch harness being experimental, never
   from a harness's name.
-- R-P8XKC: Enter sends the prompt (completed attachments alone count), runs a closed-menu built-in, runs the open menu's
-  pick (R-51AQN exceptions in detail), or answers a waiting request when empty; Shift+Enter inserts a newline.
+- R-P8XKC: Enter sends the prompt (completed attachments alone count), runs a closed-menu built-in (an agent's command
+  Tab completed and not edited since goes to the agent as a click on its row would: detail), runs the open menu's pick
+  (R-51AQN exceptions in detail), or answers a waiting request when empty; Shift+Enter inserts a newline.
 - R-F20D9: Within R-P2FZ3/R-0STE1/R-0HQSX: running, failed, and non-read/search/fetch/think calls stay open (12-line
   body cap), thoughts start folded, answered asks leave one line, queued/`sending…` rows stay distinct from discard
   counts, startup notices hide on ready/lost, and closed surfaces replace the editor with a calm status line (header and
@@ -215,7 +216,11 @@ is open it runs the highlighted command or choice (R-QHC43) or follows R-51AQN w
 highlighted; with the menu closed, a one-line draft that starts with its slash and is exactly `/clear`, or `/model` or
 `/effort` with or without a value (trailing spaces aside), runs that built-in command, while any other `/something`, and
 a built-in's name with a line break (U+2028 and U+2029 included) or with spaces before its slash, is sent as a prompt as
-typed; and only with neither draft text nor completed attachments it answers a waiting permission request with the
+typed, except that an agent's command Tab completed is not typed text: until its name is edited or another row is
+picked, Enter sends it, with anything typed after it, as a click on its row would, even when the draft would otherwise
+read as a built-in (an agent's `clear ` completes to `/clear  `) and after the view is made again, and R-51AQN governs
+while a menu is open over it, once the agent withdraws it, or once what is typed after it brings up Farhelm's own
+choices. Only with neither draft text nor completed attachments does Enter answer a waiting permission request with the
 option Up and Down picked (R-N40W8). A completed attachment alone is a prompt for Enter, sent or queued as above.
 
 enforced_by: test:tests.rs::enter_sends_and_shift_enter_breaks_the_line,
@@ -223,6 +228,14 @@ test:tests.rs::a_hidden_agent_clear_never_runs_the_builtin,
 test:tests.rs::a_withdrawn_agent_clear_never_runs_the_builtin,
 test:tests.rs::a_missing_agent_clear_never_submits_the_partial_draft,
 test:tests.rs::a_withdrawn_agent_command_never_falls_back_to_clear,
+test:tests.rs::a_withdrawn_completed_agent_command_never_falls_back_to_clear,
+test:tests.rs::tab_then_enter_on_an_agent_command_does_what_a_click_on_it_does,
+test:tests.rs::a_view_made_again_keeps_what_tab_completed,
+test:tests.rs::a_value_typed_after_an_agent_model_command_belongs_to_farhelms_choices,
+test:tests.rs::a_menu_reopened_over_a_completed_agent_command_keeps_it_picked,
+test:tests.rs::a_hidden_menu_reopened_over_a_completed_agent_clear_refuses_until_dismissed,
+test:tests.rs::an_agent_command_named_like_a_choice_keeps_what_tab_completed,
+test:tests.rs::a_view_made_again_forgets_a_completion_the_user_replaced,
 test:tests.rs::the_arrows_move_the_menus_highlight_and_enter_or_a_click_runs_it,
 test:tests.rs::an_unknown_slash_command_and_an_agent_command_go_out_as_prompts,
 test:tests.rs::an_empty_editors_single_keys_and_arrows_answer_with_the_drawn_option,

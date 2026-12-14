@@ -4828,6 +4828,7 @@ impl Harness<'_> {
                 crate::drafts::PromptDraft {
                     text: text.into(),
                     attachments,
+                    completed: None,
                 },
                 cx,
             )
@@ -9414,6 +9415,345 @@ fn an_agent_command_named_as_a_built_in_is_listed_and_sent_to_the_agent(cx: &mut
     );
 }
 
+/// Why: an agent may advertise a command whose name ends in a space, and a review found that its `clear ` completed by
+/// Tab became Farhelm's `/clear` on Enter. The completion `/clear  ` closes the menu, which dropped the pick, and Enter's
+/// reading of the typed draft trims the spaces, so a pick the menu offered as a prompt for the agent discarded the
+/// queued prompts instead (R-51AQN, R-P8XKC, R-QHC43). Tab then Enter must do what a click on the row does.
+///
+/// Spec: with the agent advertising `clear ` and a turn running with `keep` queued, a click on the agent's `clear ` row
+/// queues the prompt `/clear `. Down and Tab on the same row leave `/clear  ` in the editor with the menu closed, and
+/// Enter queues the same prompt; so does Enter after a space typed after the completion, and after a history walk away
+/// from the completed draft and back. None of them sends anything or discards `keep`. Once the name itself is edited
+/// (two backspaces, then the same two spaces typed back), the draft is the user's own text again, and Enter runs
+/// Farhelm's `/clear`.
+#[gpui::test]
+fn tab_then_enter_on_an_agent_command_does_what_a_click_on_it_does(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let mut meta = settings();
+    meta.commands.push(command("clear ", None));
+    h.attach(advertising(
+        snapshot(Vec::new(), turn_one(), Vec::new()),
+        meta,
+    ));
+    h.choose();
+    h.submit("keep");
+    assert_eq!(h.read(|view, _| view.queued()), ["keep"]);
+    use super::slash::Entry;
+    let agents_clear =
+        |entry: Option<Entry>| matches!(entry, Some(Entry::Agent { name, .. }) if name == "clear ");
+
+    h.type_in("/cl");
+    assert_eq!(h.menu_rows().len(), 2, "{:?}", h.menu_rows());
+    h.click_row("direct-agent-slash-command-clear ");
+    let clicked = ["keep", "/clear "];
+    assert_eq!(
+        h.read(|view, _| view.queued()),
+        clicked,
+        "the click queued the agent's prompt"
+    );
+
+    // Tab, then Enter at once, after a space, and after a history walk away and back.
+    let mut queued = clicked.to_vec();
+    for (after, label) in [("", "Enter"), (" ", "a space"), ("walk", "a history walk")] {
+        h.type_in("/cl");
+        keys(h.cx, "down");
+        assert!(
+            agents_clear(h.highlighted()),
+            "{label}: the agent's row is picked"
+        );
+        keys(h.cx, "tab");
+        assert_eq!(
+            h.read(|view, cx| view.draft(cx)).as_deref(),
+            Some("/clear  "),
+            "{label}"
+        );
+        assert!(
+            !h.menu_open(),
+            "{label}: the premise: the completion closed the menu"
+        );
+        match after {
+            "" => {}
+            " " => h.type_in(" "),
+            "walk" => {
+                keys(h.cx, "up");
+                assert_eq!(
+                    h.read(|view, cx| view.draft(cx)).as_deref(),
+                    Some("/clear "),
+                    "{label}: the premise: the walk left the completed draft for the newest queued prompt"
+                );
+                keys(h.cx, "down");
+                assert_eq!(
+                    h.read(|view, cx| view.draft(cx)).as_deref(),
+                    Some("/clear  "),
+                    "{label}: the walk came back to the completed draft"
+                );
+            }
+            other => panic!("unknown step {other:?}"),
+        }
+        keys(h.cx, "enter");
+        queued.push("/clear ");
+        assert!(h.sent().is_empty(), "{label}: nothing ran");
+        assert_eq!(h.read(|view, _| view.queued()), queued, "{label}");
+        assert!(!h.has_element(DISCARD_ID), "{label}");
+    }
+
+    // Editing the name ends the completion for good: the same text typed back is the user's own.
+    h.type_in("/cl");
+    keys(h.cx, "down tab backspace backspace");
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
+    h.type_in("  ");
+    assert!(!h.menu_open());
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+    assert!(h.read(|view, _| view.queued().is_empty()));
+}
+
+/// Why: switching to another session and back makes the session view build the surface again (R-F8PMQ), and the gate
+/// review of the fix above found that the new view opened on the completed draft without the record of what Tab
+/// completed: the agent's `clear ` came back as `/clear  `, which Enter read as typed and ran as Farhelm's `/clear`,
+/// with no edit in between (R-51AQN, R-P8XKC).
+///
+/// Spec: with the agent advertising `clear ` and idle, `/cl`, Down and Tab leave `/clear  `; a view made again for the
+/// session opens on `/clear  ` with the menu closed, and Enter sends the prompt `/clear `, never a new conversation.
+#[gpui::test]
+fn a_view_made_again_keeps_what_tab_completed(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let mut meta = settings();
+    meta.commands.push(command("clear ", None));
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        meta.clone(),
+    ));
+    h.choose();
+    h.type_in("/cl");
+    keys(h.cx, "down tab");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/clear  ")
+    );
+    h.remount();
+    h.attach(advertising(snapshot(Vec::new(), None, Vec::new()), meta));
+    h.choose();
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/clear  "),
+        "the premise: the new view opened on the completed draft"
+    );
+    assert!(
+        !h.menu_open(),
+        "the premise: the restored draft opened no menu"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt("/clear ")]);
+}
+
+/// Why: an agent command named as a valued built-in completes to `/model`, and a value typed after it brings up
+/// Farhelm's model choices. The gate review found that the completion record still claimed that draft, so Enter set
+/// Farhelm's model while the choices were drawn and sent `/model pro` to the agent when they were dismissed or had no
+/// room: one draft, two meanings, decided by the window's height (R-51AQN).
+///
+/// Spec: with the agent advertising `model` and Farhelm's model choices `flash` and `pro`, `/mo`, Down to the agent's
+/// `model` row and Tab leave `/model`; ` pro` typed after it lists Farhelm's `pro`, and Enter sets the model to `pro`
+/// both with that menu drawn and after Escape has closed it.
+#[gpui::test]
+fn a_value_typed_after_an_agent_model_command_belongs_to_farhelms_choices(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let mut meta = SessionMeta {
+        config_options: vec![option(
+            "model",
+            ConfigCategory::Model,
+            "flash",
+            &[("flash", "Flash"), ("pro", "Pro")],
+        )],
+        ..SessionMeta::default()
+    };
+    meta.commands.push(command("model", None));
+    h.attach(advertising(snapshot(Vec::new(), None, Vec::new()), meta));
+    h.choose();
+    for dismissed in [false, true] {
+        h.type_in("/mo");
+        keys(h.cx, "down");
+        assert!(
+            matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "model"),
+            "the premise: the agent's row is picked"
+        );
+        keys(h.cx, "tab");
+        assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/model"));
+        h.type_in(" pro");
+        assert_eq!(
+            h.menu_rows(),
+            ["Pro (pro)"],
+            "the premise: Farhelm's choice shows"
+        );
+        if dismissed {
+            keys(h.cx, "escape");
+            assert!(!h.menu_open(), "the premise: Escape closed the menu");
+        } else {
+            assert!(h.menu_open(), "the premise: the menu is drawn");
+        }
+        keys(h.cx, "enter");
+        assert_eq!(
+            h.sent(),
+            [set_config("model", "pro")],
+            "dismissed: {dismissed}"
+        );
+    }
+}
+
+/// Why: a gate review found that an edit which leaves a completed agent command's name intact but opens the menu
+/// again (a Backspace over the space after it) dropped the highlight, so the reopened menu's default, Farhelm's own
+/// `/clear`, became what Enter ran while the menu was drawn, while the same draft sent the agent's prompt once the menu
+/// was dismissed or hidden: one draft, two meanings, the destructive one decided by the window's height (R-51AQN).
+///
+/// Spec: with `keep` queued and the agent's `clear` completed by Tab (the menu open on its row), a space and a
+/// Backspace leave `/clear` with the menu open again on the agent's row, and Enter queues the agent's prompt `/clear`
+/// behind `keep`, discarding nothing; the same edit then Escape and Enter queues it again.
+#[gpui::test]
+fn a_menu_reopened_over_a_completed_agent_command_keeps_it_picked(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.complete_agent_clear();
+    use super::slash::Entry;
+    let agents_clear =
+        |entry: Option<Entry>| matches!(entry, Some(Entry::Agent { name, .. }) if name == "clear");
+    h.type_in(" ");
+    assert!(!h.menu_open(), "the premise: the space closed the menu");
+    keys(h.cx, "backspace");
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
+    assert!(
+        h.menu_open(),
+        "the premise: the Backspace opened the menu again"
+    );
+    assert!(
+        agents_clear(h.highlighted()),
+        "the reopened menu has the agent's row picked: {:?}",
+        h.highlighted()
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), []);
+    assert_eq!(h.read(|view, _| view.queued()), ["keep", "/clear"]);
+    assert!(!h.has_element(DISCARD_ID));
+
+    // The same edit with the menu dismissed afterwards: still the agent's command.
+    h.type_in("/cl");
+    keys(h.cx, "down tab");
+    h.type_in(" ");
+    keys(h.cx, "backspace");
+    assert!(
+        h.menu_open(),
+        "the premise: the Backspace opened the menu again"
+    );
+    keys(h.cx, "escape");
+    assert!(!h.menu_open(), "the premise: Escape closed the menu");
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), []);
+    assert_eq!(
+        h.read(|view, _| view.queued()),
+        ["keep", "/clear", "/clear"]
+    );
+    assert!(!h.has_element(DISCARD_ID));
+}
+
+/// Why: names may hold spaces, and a gate review found that the rule handing a draft over to Farhelm's model choices
+/// once a value is typed after an agent's `model` also caught an agent command named `model x`, whose own completion
+/// `/model x ` already reads as such a query. Its record was gone the moment Tab wrote it, so Tab then Enter no longer
+/// did what a click on the row does (R-51AQN, R-P8XKC).
+///
+/// Spec: with the agent advertising `model x` and Farhelm's model choices `flash` and `pro`, `/mo`, Down to the agent's
+/// row and Tab leave `/model x `, and Enter sends the prompt `/model x`.
+#[gpui::test]
+fn an_agent_command_named_like_a_choice_keeps_what_tab_completed(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let mut meta = SessionMeta {
+        config_options: vec![option(
+            "model",
+            ConfigCategory::Model,
+            "flash",
+            &[("flash", "Flash"), ("pro", "Pro")],
+        )],
+        ..SessionMeta::default()
+    };
+    meta.commands.push(command("model x", None));
+    h.attach(advertising(snapshot(Vec::new(), None, Vec::new()), meta));
+    h.choose();
+    h.type_in("/mo");
+    keys(h.cx, "down");
+    assert!(
+        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "model x"),
+        "the premise: the agent's row is picked: {:?}",
+        h.highlighted()
+    );
+    keys(h.cx, "tab");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/model x ")
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt("/model x")]);
+}
+
+/// Why: the record of what Tab completed is kept with the draft so a view made again sends what the user picked
+/// (R-F8PMQ), and the kept copy must end where the live one does. A kept record that outlived an edit of the name, or
+/// an arrow choice of another row, would bring back a pick the user replaced, and a view made again would send the
+/// agent's prompt where the user had chosen Farhelm's `/clear` (R-51AQN).
+///
+/// Spec: with the agent advertising `clear `, Tab on its row, two Backspaces and the same two spaces typed back leave
+/// `/clear  `, and a view made again on it runs Farhelm's `/clear` on Enter. With the agent advertising `clear`, Tab
+/// on its row and Up to the built-in leave `/clear`, and a view made again on it runs Farhelm's `/clear` on Enter.
+#[gpui::test]
+fn a_view_made_again_forgets_a_completion_the_user_replaced(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let mut meta = settings();
+    meta.commands.push(command("clear ", None));
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        meta.clone(),
+    ));
+    h.choose();
+    h.type_in("/cl");
+    keys(h.cx, "down tab backspace backspace");
+    h.type_in("  ");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/clear  ")
+    );
+    h.remount();
+    h.attach(advertising(snapshot(Vec::new(), None, Vec::new()), meta));
+    h.choose();
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/clear  "),
+        "the premise: the new view opened on the edited draft"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+
+    let mut meta = settings();
+    meta.commands.push(command("clear", None));
+    h.send(DirectAgentOutput::SessionMetaUpdated(meta.clone()));
+    h.type_in("/cl");
+    keys(h.cx, "down tab");
+    assert!(
+        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "clear"),
+        "the premise: Tab completed the agent's row"
+    );
+    keys(h.cx, "up");
+    assert_eq!(
+        h.highlighted(),
+        Some(super::slash::Entry::Builtin(super::slash::Builtin::Clear)),
+        "the premise: Up chose the built-in"
+    );
+    h.remount();
+    h.attach(advertising(snapshot(Vec::new(), None, Vec::new()), meta));
+    h.choose();
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
+    assert!(
+        !h.menu_open(),
+        "the premise: the restored draft opened no menu"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+}
+
 /// A screen reader has the whole label. Check what someone looking at the fixed-width menu actually sees
 /// with the bundled font. Any cut must fall after the warning about lost work (R-569FE).
 #[test]
@@ -9551,6 +9891,56 @@ fn a_withdrawn_agent_command_never_falls_back_to_clear(cx: &mut TestAppContext) 
     h.check_stale_clear("/clear");
 }
 
+/// Why: an agent command Tab completed is the user's pick even once the menu has closed over it, so the agent
+/// withdrawing it must not let Enter read the draft as typed, where `/clear  ` would be Farhelm's `/clear` and discard
+/// the queue (R-51AQN's exception for withdrawn picks).
+///
+/// Spec: with `keep` queued, a chip attached and the agent's `clear ` completed by Tab (the menu closed) with one more
+/// space typed after it, the agent withdrawing `clear ` leaves two Enters sending nothing and saying the command is no
+/// longer shown, with the draft, chip and queue intact. Advertised again, the refusal goes and Enter queues the prompt
+/// `/clear ` behind `keep`. The space typed with the menu closed is an edit that leaves the name intact, and a gate
+/// review found it left a highlight behind that kept the refusal up after the command came back.
+#[gpui::test]
+fn a_withdrawn_completed_agent_command_never_falls_back_to_clear(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.pick_agent_command("clear ", "/cl");
+    keys(h.cx, "tab");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/clear  ")
+    );
+    assert!(
+        !h.menu_open(),
+        "the premise: the completion closed the menu"
+    );
+    h.type_in(" ");
+    assert!(!h.menu_open(), "the premise: the space opened no menu");
+    h.send(DirectAgentOutput::SessionMetaUpdated(settings()));
+    keys(h.cx, "enter enter");
+    assert!(h.sent().is_empty());
+    assert_eq!(h.read(|view, _| view.queued()), ["keep"]);
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/clear   ")
+    );
+    assert!(!h.has_element(DISCARD_ID));
+    assert_eq!(
+        test_support::label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
+        Some("That command is no longer shown. Choose again.")
+    );
+
+    // Advertised again, the command is the pick it was: the refusal goes, and Enter queues the agent's prompt.
+    let mut meta = settings();
+    meta.commands.push(command("clear ", None));
+    h.send(DirectAgentOutput::SessionMetaUpdated(meta));
+    assert!(!h.has_element(CLEAR_REFUSAL_ID), "the refusal went");
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty());
+    assert_eq!(h.read(|view, _| view.queued()), ["keep", "/clear "]);
+    assert!(!h.has_element(DISCARD_ID));
+}
+
 /// Withdrawing a command leaves only the destructive row, which must still take an explicit choice (R-51AQN).
 #[gpui::test]
 fn a_withdrawn_agent_clear_never_runs_the_builtin(cx: &mut TestAppContext) {
@@ -9572,7 +9962,8 @@ fn a_withdrawn_agent_clear_never_runs_the_builtin(cx: &mut TestAppContext) {
 }
 
 /// The choice still exists when a question and the editor's chips leave no room for the menu. Enter must
-/// refuse the hidden choice until dismissal, then honor the typed command without answering the question.
+/// refuse the hidden choice until dismissal, then send what Tab completed, the agent's own `/clear`, as a prompt
+/// (queued behind `keep`, with the chip), never Farhelm's `/clear` and never an answer to the question (R-51AQN).
 #[test]
 fn a_hidden_agent_clear_never_runs_the_builtin() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
@@ -9596,14 +9987,49 @@ fn a_hidden_agent_clear_never_runs_the_builtin() {
         keys(h.cx, "escape");
         assert!(!h.menu_open());
         keys(h.cx, "enter");
-        assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+        assert!(h.sent().is_empty(), "nothing ran: the prompt waits");
+        assert_eq!(h.read(|view, _| view.queued()), ["keep", "/clear"]);
         assert_eq!(
             h.read(|view, _| view.transcript().ask().cloned()),
             Some(ask)
         );
-        assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
+        assert!(
+            h.read(|view, _| view.chips()).is_empty(),
+            "the chip went with the prompt"
+        );
         assert!(!h.has_element(CLEAR_REFUSAL_ID));
         assert!(h.editor_focused());
+    });
+}
+
+/// Why: a gate review found that a menu an edit reopens over a completed agent `clear` decided Enter by whether it was
+/// drawn; the fix makes the reopened menu's pick the completed command, and this pins the hidden case, which must
+/// follow the hidden-pick refusal rather than run either `/clear` (R-51AQN).
+///
+/// Spec: with `keep` queued, a chip attached and the agent's `clear` completed by Tab, a space and a Backspace open
+/// the menu again over `/clear`; with no room to draw it, two Enters send nothing, keep the draft, chip and queue and
+/// say the command is no longer shown; after Escape, Enter queues the agent's prompt `/clear` behind `keep`.
+#[test]
+fn a_hidden_menu_reopened_over_a_completed_agent_clear_refuses_until_dismissed() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.complete_agent_clear();
+        h.type_in(" ");
+        keys(h.cx, "backspace");
+        assert!(
+            h.menu_open(),
+            "the premise: the Backspace opened the menu again"
+        );
+        let anchor = test_support::bounds(h.cx, super::slash::ANCHOR_ID);
+        h.resize(PANE.1 - f32::from(anchor.top()) + 40.);
+        assert!(!test_support::drawn(h.cx, super::slash::MENU_ID));
+        h.check_stale_clear("/clear");
+        keys(h.cx, "escape");
+        assert!(!h.menu_open());
+        keys(h.cx, "enter");
+        assert!(h.sent().is_empty(), "nothing ran: the prompt waits");
+        assert_eq!(h.read(|view, _| view.queued()), ["keep", "/clear"]);
+        assert!(!h.has_element(DISCARD_ID));
     });
 }
 
