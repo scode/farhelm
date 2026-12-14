@@ -1009,6 +1009,23 @@ pub fn apply_template(
                 "applies only to an agent launch".into(),
             ));
         }
+        // A retired agent still "supports" a prompt as a harness, but the
+        // launcher shows a retired selection as a read-only summary (R-P2C21)
+        // with no Initial prompt box (R-EJHF8). A prompt installed here would
+        // stay invisible, escaped warning included (R-C4JRZ), and Enter on a
+        // replacement agent chooses it and launches in one key press
+        // (R-YPHS5), so the prompt would reach the new agent unseen.
+        // Judging the selection after the agent fields above lets a
+        // template that switches to an offered agent still set a prompt.
+        if let Some(harness) = next.harness.filter(|harness| harness.is_retired()) {
+            return Err(refuse(
+                "initial prompt",
+                format!(
+                    "cannot go to {}, which Farhelm no longer offers. Choose another agent type first.",
+                    harness.display_name()
+                ),
+            ));
+        }
         if next
             .harness
             .is_some_and(|harness| !harness.supports_initial_prompt(false))
@@ -1925,6 +1942,55 @@ mod tests {
             } else {
                 assert_eq!(repaired.harness, Some(offered));
             }
+        }
+    }
+
+    /// A Clone or Replace with of a Cursor or old Grok session leaves the
+    /// retired agent selected, and the launcher shows that selection as a
+    /// read-only summary with no Initial prompt box. A template prompt accepted
+    /// there would sit unseen until Enter on a replacement agent sent it, so a
+    /// prompt-only template is refused whole, naming the initial prompt. A
+    /// template that also picks an offered agent leaves the retired one behind
+    /// and keeps its prompt.
+    #[test]
+    fn a_template_prompt_is_refused_while_a_retired_agent_is_selected() {
+        let context = context(&[], &[], false);
+        for (retired, offered) in [
+            (LaunchHarness::Cursor, LaunchHarness::Claude),
+            (LaunchHarness::Grok, LaunchHarness::GrokBuild),
+        ] {
+            let clone = LauncherState {
+                kind: Some(LauncherKind::Agent),
+                harness: Some(retired),
+                ..Default::default()
+            };
+            let prompt_only = template(
+                "prompt",
+                TemplateFields {
+                    prompt: Some("review this".into()),
+                    ..Default::default()
+                },
+            );
+            let refusal = apply_template(&clone, &prompt_only, &context).unwrap_err();
+            assert_eq!(refusal.template, "prompt");
+            assert_eq!(refusal.field, "initial prompt");
+            assert!(
+                refusal.reason.contains(retired.display_name())
+                    && refusal.reason.contains("Choose another agent type"),
+                "{refusal}"
+            );
+
+            let switching = template(
+                "switch",
+                TemplateFields {
+                    agent: Some(offered),
+                    prompt: Some("review this".into()),
+                    ..Default::default()
+                },
+            );
+            let applied = apply_template(&clone, &switching, &context).unwrap();
+            assert_eq!(applied.harness, Some(offered));
+            assert_eq!(applied.prompt.as_deref(), Some("review this"));
         }
     }
 

@@ -747,10 +747,6 @@ consequences.
 - [`trailing-ready-after-closure.md`](trailing-ready-after-closure.md) — The editor can announce Ready and release
   queued work after the agent has already stopped accepting prompts.
 
-- [`trailing-cursor-hidden-template-prompt.md`](trailing-cursor-hidden-template-prompt.md) — When cloning a Cursor
-  session, Enter on a replacement agent can send a template’s first message without showing it (also check retired Grok
-  (old) during triage).
-
 - [`trailing-tunnel-consent-save.md`](trailing-tunnel-consent-save.md) — The tunnel question closes before Allow is
   saved, so a failed save leaves no way to retry in the dialog. The tunnel and prompt rules disagree about when to
   close.

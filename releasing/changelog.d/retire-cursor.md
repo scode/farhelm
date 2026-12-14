@@ -13,3 +13,6 @@ templates and their shortcuts so you can edit them.
 When you restart or replace several marked sessions at once, a Cursor or old Grok session, or one from an older Farhelm,
 whose sandbox or container is suspended or stopped points you to Replace with instead of asking you to resume the
 environment first.
+
+In Clone and Replace with of a Cursor or old Grok session, a template that sets an initial prompt is refused until you
+choose another agent, so the prompt can't be sent without being shown.

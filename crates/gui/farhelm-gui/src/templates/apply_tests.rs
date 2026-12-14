@@ -899,6 +899,76 @@ fn check_retired_batch(retired: LaunchHarness, replacement: LaunchHarness) {
     }
 }
 
+/// A Clone of a Cursor or old Grok session keeps the retired agent selected, and the launcher shows it as a read-only
+/// summary with no Initial prompt box. A prompt-only template accepted there would sit unseen until Enter on a
+/// replacement agent chose it and launched in one key press, sending the message without its preview or the escaped
+/// warning for invisible formatting (R-C4JRZ). Specified: on such a Clone a prompt-only template is refused naming the
+/// initial prompt and leaves the draft as it was; a template that also picks an offered agent applies, and its prompt is
+/// the one the next request would send.
+#[test]
+fn a_template_prompt_is_refused_on_a_retired_agent_clone() {
+    let fixture = Fixture::new();
+    for (retired, offered) in [
+        (LaunchHarness::Cursor, LaunchHarness::Claude),
+        (LaunchHarness::Grok, LaunchHarness::GrokBuild),
+    ] {
+        let source = session(SessionLaunch::Agent {
+            custom_reporting: None,
+            selection: LaunchSelection {
+                custom_agent: None,
+                harness: retired,
+                model: None,
+                effort: None,
+                permissions: None,
+                permission_flags: None,
+                workspace_trust: None,
+                wrapper_prefix: None,
+                container: None,
+            },
+            start: vec!["agent".into(), "{farhelm_args}".into()],
+            resume: None,
+        });
+        let mut draft = LaunchDraft::clone_of(&source, Some(1));
+        assert_eq!(
+            draft.agent.harness,
+            Some(retired),
+            "the premise: Clone keeps the retired agent"
+        );
+        let before = draft.clone();
+        let prompt_only = template(
+            "message",
+            TemplateFields {
+                prompt: Some("from the template".into()),
+                ..TemplateFields::default()
+            },
+        );
+        let refusal = fixture.apply(&mut draft, &[prompt_only]).unwrap_err();
+        assert!(
+            refusal.contains("message")
+                && refusal.contains("initial prompt")
+                && refusal.contains("Choose another agent type"),
+            "{retired:?}: {refusal}"
+        );
+        assert_eq!(draft, before, "{retired:?}: nothing applied");
+
+        let switching = template(
+            "switch",
+            TemplateFields {
+                agent: Some(offered),
+                prompt: Some("from the template".into()),
+                ..TemplateFields::default()
+            },
+        );
+        fixture.apply(&mut draft, &[switching]).unwrap();
+        assert_eq!(draft.agent.harness, Some(offered));
+        assert_eq!(
+            draft.active_prompt(),
+            Some("from the template"),
+            "{retired:?}"
+        );
+    }
+}
+
 /// A template whose field does not apply is refused naming the field, and nothing from it is applied (R-94924). Within
 /// a batch, a later refusal takes back nothing because nothing was applied yet: one press, one pick or one completed
 /// sequence is one refusal unit.

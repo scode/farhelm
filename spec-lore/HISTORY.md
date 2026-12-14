@@ -955,7 +955,9 @@ retired: R-M5WZD
   refused until the user switches to an offered agent or to Command; switching to an offered agent clears them. Until
   then the rule promised those words were editable in Clone and Replace with without exception, while the launcher
   deliberately shows a retired agent's saved launch read-only; source: the maintainer's planning answers of 2026-12-13
-  for the `retired-cursor-polish` plan (triage outcome `trailing-cursor-custom-edit-rule.md`).
+  for the `retired-cursor-polish` plan (triage outcome `trailing-cursor-custom-edit-rule.md`). At that plan's landing
+  the same day, its agent-type clearing was scoped to launcher drafts so that it agrees with R-8RFZD's approved
+  Templates editor wording; this changed no behavior.
 - 2026-12-13 (R-8RFZD): the maintainer approved, word for word, scoping the clearing of choices and of a permission
   equal to the previous agent's default to switching agents in a launcher draft. The Templates editor keeps every saved
   row as an explicit field until the user changes or removes it, and `farhelm agent template edit` preserves the fields
