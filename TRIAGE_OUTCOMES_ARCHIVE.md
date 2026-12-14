@@ -57011,3 +57011,32 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   nothing. Change `qvslxxxynlymprlzxmvrtnzwqmtrukpk`, bookmark
   `plan/core-regression-tests/05-claude-refused-start-command`,
   [#5562](https://github.com/scode/farhelm/pull/5562/changes).
+
+## trailing-blocked-alert-master-switch-untested.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on main (04a8d5a6). In crates/farhelm-proto/src/ntfy.rs:262-264,
+  `Settings::sends_blocked_alerts` is `self.enabled && self.notify_blocked && !self.topic.is_empty()`, and
+  AlertKind::sends in crates/farhelm-helm/src/ntfy.rs:436-441 delegates `Self::Blocked` to it, matching R-0880Z
+  (CONTRACT/notifications-alerts.md:220-235). However,
+  waiting_alerts_need_the_master_switch_the_waiting_switch_and_a_topic (crates/farhelm-proto/src/ntfy.rs:650-673) tests
+  only `sends_waiting_alerts()`, and blocked_alerts_follow_their_switch_and_carry_the_reason
+  (crates/farhelm-helm/src/ntfy_tests.rs:1010-1055) keeps both the master switch and waiting switch on throughout (and
+  the later grace-period / quiet-hours tests in ntfy_tests.rs at lines 2001, 2038, 2352 also keep the master switch on).
+  Thus no test verifies that `sends_blocked_alerts` returns false when the master switch is off or topic is empty, or
+  true when waiting alerts are off. No runtime tests were executed.
+- Decision: Accepted Q7 per-item recommendation (`fix code`: Extending the small switch-gating unit test takes only a
+  few lines and directly guards a privacy-relevant gate that prevents agent-written reasons from being posted to ntfy
+  when alerts are switched off.) on the 2026-12-12 triage page (submission 1). The maintainer requires an
+  actual-complexity gate.
+- Completion criteria: Extend the switch-gating unit tests in crates/farhelm-proto/src/ntfy.rs (beside
+  waiting_alerts_need_the_master_switch_the_waiting_switch_and_a_topic) to cover `Settings::sends_blocked_alerts`: true
+  with master on, blocked on, waiting off, and topic set; false when master is off, blocked is off, or topic is empty.
+  Optionally also exercise master-off in the helm sender tests in crates/farhelm-helm/src/ntfy_tests.rs. If execution
+  reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and
+  continue the drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided (fix code): a new switch-gating unit test pins that blocked alerts go out with the master
+  switch, the blocked switch and a topic, whatever the waiting switch, and not when any of the three is missing. The
+  optional helm sender check was not added; the helm delegates its blocked gate to this one method. Change
+  `psvunlmvzplnswypqonwwrwuswkyokqy`, bookmark `plan/core-regression-tests/06-blocked-alert-master-switch`,
+  [#5564](https://github.com/scode/farhelm/pull/5564/changes).
