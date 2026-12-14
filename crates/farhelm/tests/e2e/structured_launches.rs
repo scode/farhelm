@@ -59,6 +59,13 @@ impl FakeHarness {
         self.bin.path().join("grok")
     }
 
+    /// The fixture's own `cursor-agent`, by absolute path. A command that names
+    /// it this way cannot start an installed Cursor, whatever PATH the
+    /// session's shell ends up with.
+    pub(crate) fn cursor_program(&self) -> std::path::PathBuf {
+        self.bin.path().join("cursor-agent")
+    }
+
     /// Replace the executable while its previous child is answering input.
     /// Only a probe of this replacement leaves the returned marker, so an
     /// unrelated refusal can't satisfy a pre-stop compatibility check.
@@ -858,7 +865,7 @@ fn assert_forwarded(argv: &str, selection: &LaunchSelection) {
 /// out of the reusable command, even when the saved selection omits permission.
 /// The caller restarts the supervisor on the resulting database.
 pub(crate) async fn launch_saved_cursor(h: &Harness, fixture: &FakeHarness) -> SessionInfo {
-    let program = fixture.bin.path().join("cursor-agent");
+    let program = fixture.cursor_program();
     let launch: farhelm_proto::SessionLaunch = serde_json::from_value(serde_json::json!({
         "kind": "agent",
         "selection": {"harness": "cursor", "model": "composer-2.5", "wrapper_prefix": ["env"]},

@@ -371,9 +371,6 @@ consequences.
 - [`trailing-codex-reviewer-drift-control.md`](trailing-codex-reviewer-drift-control.md) — The Codex isolation check
   rejects Guarded launches before it can test isolation.
 
-- [`trailing-cursor-test-real-program.md`](trailing-cursor-test-real-program.md) — A replacement test can start the
-  installed Cursor program if shell startup changes the search path (also check retired Grok (old) during triage).
-
 - [`trailing-clear-setting-reply-lost.md`](trailing-clear-setting-reply-lost.md) — Losing a setting reply can disable
   clearing until the session restarts.
 

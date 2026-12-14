@@ -1613,34 +1613,6 @@
   plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/maintainer-harness-tooling.md`.
 
-## trailing-cursor-test-real-program.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed on main (04a8d5a6), conditional on the test environment. In
-  crates/farhelm/tests/e2e/agent_listing_real_stack.rs:704-710,
-  retired_cursor_sessions_survive_adoption_without_permitting_new_launches starts the restarted supervisor overriding
-  only HOME and SHELL (not clearing/overriding BASH_ENV), and at :875-882 replaces the Cursor command with bare
-  `"cursor-agent --model 'user choice'"` through bash -c. Because
-  crates/farhelm-supervisor/src/service/core/host_launch.rs:112-120,141-170 intentionally inherits BASH_ENV (per
-  CONTRACT/session-creation.md R-C35HY) and supervisor launch prepends the farhelm binary directory to PATH (R-HV33S),
-  an inherited BASH_ENV that prepends a vendor bin dir or a sibling `cursor-agent` in the target binary dir would
-  resolve before the fixture's `.bash_profile` wrapper and launch the real executable instead of the fake. Notably,
-  commit 65877eaec (#5306) added FakeHarness::grok_environment() (crates/farhelm/tests/e2e/structured_launches.rs:39-55)
-  specifically to guard Grok tests against both BASH_ENV and a sibling binary, but did not update the Cursor test. Test
-  isolation issue only; no product defect.
-- Decision: Accepted Q7 per-item recommendation (`fix code`: It is a tiny, zero-risk test-isolation fix that brings the
-  Cursor test up to the same bar the Grok Build 2.x test already uses and prevents accidental execution of a real CLI
-  during local test runs.) on the 2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity
-  gate.
-- Completion criteria: In crates/farhelm/tests/e2e/agent_listing_real_stack.rs
-  (retired_cursor_sessions_survive_adoption_without_permitting_new_launches), prevent the plain replacement command from
-  resolving a host-installed `cursor-agent`: either quote the fixture's absolute fake `cursor-agent` path (as
-  `launch_saved_cursor` does) or sanitize `BASH_ENV` and assert no sibling `cursor-agent` exists next to `farhelm_bin()`
-  (matching `FakeHarness::grok_environment()`), while preserving the plain-command basename and argv assertions. If
-  execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
-  and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/core-regression-tests.md`.
-
 ## trailing-clear-setting-reply-lost.md
 
 - Outcome: `fix code`.
