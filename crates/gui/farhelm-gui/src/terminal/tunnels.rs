@@ -7,7 +7,8 @@
 //! reference commit `24bc0580`. Here's the TLDR of the mechanics:
 //!
 //! - **What the helm says.** [`Tunnels`] holds the session's tunnel snapshot, `GET /api/sessions/{id}/tunnels`: whether
-//!   the session's host is remote (`available`), the host's name, and the open listeners. It is not pushed state, so it
+//!   the session's host is remote (`available`), the host's name (shown only while the pushed registry does not list
+//!   the host, so a rename shows at once, [`Tunnels::host`]), and the open listeners. It is not pushed state, so it
 //!   is read with an ordinary GET (R-SHJD9): as a session on a remote host opens, so its pill
 //!   lists its tunnels at once ([`Tunnels::stale`]); the first time the pointer rests on a loopback link on a Mac, for
 //!   any other session ([`Tunnels::request`]), again on the next such hover after a read that failed with nothing to
@@ -70,6 +71,7 @@ use crate::assets::{Icon, TERMINAL_FONT};
 use crate::components::{Button, HoverHelp, IconButton, MenuItem, Tier};
 use crate::focus::{self, Mark};
 use crate::host_text::{self, HostSentence, HostText};
+use crate::hosts::identity;
 use crate::layers::{self, Anchor, LayerId, Popover, Subject};
 use crate::operations::{self, Command, NotStarted, OpKey, Outcome, Work};
 use crate::prompt::{self, Answer, Question};
@@ -105,7 +107,9 @@ pub(crate) struct Snapshot {
     /// Whether the session's host is remote, so its loopback links are offered tunnels. The helm decides it from the
     /// host's kind, not its connectivity: an offline remote host still counts.
     pub(crate) available: bool,
-    /// The host's display name, as the hint and the pill name it. Host text.
+    /// The helm's display name for the session's host when this listing was read. Host text. The hint, the pill, the
+    /// list and the notice name the host by the pushed registry instead, which follows a rename at once, and fall back
+    /// to this only while the registry does not list the session's host ([`Tunnels::host`]).
     pub(crate) host_name: String,
     /// The open listeners, in the helm's order (local port, then remote port).
     pub(crate) tunnels: Vec<Listener>,
@@ -183,7 +187,21 @@ struct Kept {
     /// said while a close ran follows the close's lines, [`Tunnels::end_close`]), until dismissed or the next action
     /// starts. A read, successful or not, leaves these alone (R-14Z7Z). Kept here rather than in [`Tunnels`] because
     /// a reply that arrives after the last view went has nowhere else to stay until the user comes back.
-    failures: Vec<HostText>,
+    failures: Vec<Failure>,
+}
+
+/// One line of the last tunnel action's failures ([`Kept::failures`]), as [`Tunnels::notice`] draws it.
+#[derive(Clone)]
+enum Failure {
+    /// Words shown as they are: the helm's refusal of an open, or the busy refusal.
+    Said(HostText),
+    /// A tunnel that did not close, and why. Kept as the tunnel rather than as a written line, so the line names the
+    /// host by its name when the notice is drawn ([`Tunnels::host`]): a host renamed while the notice shows is renamed
+    /// in it too, as everywhere outside host details (R-SD8RV).
+    Close {
+        listener: Listener,
+        reason: HostText,
+    },
 }
 
 /// Run `change` on `session`'s entry in [`SessionTunnels`] for the current UI session, made with `live` as its live
@@ -402,11 +420,17 @@ impl Tunnels {
     /// What the notice says, a line per failure: the last read's failure first, then the last action's; empty when
     /// there is nothing to say.
     pub(crate) fn notice(&self, cx: &App) -> Vec<HostText> {
-        self.read_error
-            .iter()
-            .chain(self.failures(cx).iter())
-            .cloned()
-            .collect()
+        let actions = self.failures(cx).iter().map(|failure| match failure {
+            Failure::Said(words) => words.clone(),
+            // The whole line is host text, escaped as one: the host's name and the helm's reason both come from the
+            // helm.
+            Failure::Close { listener, reason } => HostText::from_host(format!(
+                "{}: {}",
+                self.mapping_raw(listener, cx),
+                reason.raw()
+            )),
+        });
+        self.read_error.iter().cloned().chain(actions).collect()
     }
 
     /// Put the notice away, both kinds.
@@ -421,7 +445,7 @@ impl Tunnels {
     }
 
     /// The last action's failures, as kept for the session ([`Kept::failures`]).
-    fn failures<'a>(&self, cx: &'a App) -> &'a [HostText] {
+    fn failures<'a>(&self, cx: &'a App) -> &'a [Failure] {
         cx.try_global::<SessionTunnels>()
             .and_then(|kept| kept.0.read(cx))
             .and_then(|entries| entries.get(&self.session))
@@ -430,7 +454,7 @@ impl Tunnels {
 
     /// Replace the last action's failures with `failures`, kept for the session so a view made after this one goes
     /// still shows them, and redraw this state's views.
-    fn set_failures(&mut self, failures: Vec<HostText>, cx: &mut Context<Self>) {
+    fn set_failures(&mut self, failures: Vec<Failure>, cx: &mut Context<Self>) {
         let live = cx.weak_entity();
         keep(&self.session, live, cx, |kept| kept.failures = failures);
         cx.notify();
@@ -438,7 +462,7 @@ impl Tunnels {
 
     /// Replace the last action's failure with one line.
     fn say(&mut self, line: HostText, cx: &mut Context<Self>) {
-        self.set_failures(vec![line], cx);
+        self.set_failures(vec![Failure::Said(line)], cx);
     }
 
     /// Read the session's snapshot. A failed read shows in the notice; the snapshot already held stays.
@@ -478,8 +502,10 @@ impl Tunnels {
 
     /// The same decision drives the hover and both clicks on a terminal or transcript link (R-EAST9). A Mac needs
     /// the helm's answer only for [`tunnel_port`]'s loopback addresses. A local session gets an explicit negative
-    /// answer, so it can open those directly.
-    pub(crate) fn destination(&self, uri: &str, platform: Platform) -> Destination {
+    /// answer, so it can open those directly. The hint names the host as the pushed registry does now
+    /// ([`Tunnels::host`]), so a display drawn after a rename names the new name, and one drawn before it is drawn
+    /// again with it: the display compares its hint with this answer each frame.
+    pub(crate) fn destination(&self, uri: &str, platform: Platform, cx: &App) -> Destination {
         if platform != Platform::Mac {
             return Destination::Direct;
         }
@@ -495,7 +521,7 @@ impl Tunnels {
         Destination::Remote(
             HostSentence::new(HINT_ID)
                 .text(format!("This is port {port} on "))
-                .host(&HostText::from_host(snapshot.host_name.as_str()))
+                .host(&self.host(cx))
                 .text(
                     ", not on this Mac. ⌘-click to open it through a tunnel. A plain click opens it on this Mac.",
                 ),
@@ -579,7 +605,7 @@ impl Tunnels {
     /// A tunnel command answered.
     fn settled(&mut self, outcome: Outcome, cx: &mut Context<Self>) {
         if let Outcome::Refused(refusal) = outcome {
-            self.set_failures(vec![refusal.words], cx);
+            self.set_failures(vec![Failure::Said(refusal.words)], cx);
         }
         self.revision += 1;
         self.read(cx);
@@ -605,7 +631,7 @@ impl Tunnels {
     fn close_next(
         &mut self,
         mut queue: VecDeque<Listener>,
-        mut failures: Vec<HostText>,
+        mut failures: Vec<Failure>,
         cx: &mut Context<Self>,
     ) {
         let Some(listener) = queue.pop_front() else {
@@ -615,11 +641,12 @@ impl Tunnels {
             self.read(cx);
             return;
         };
-        let line = |reason: &str, tunnels: &Tunnels| {
-            HostText::from_host(format!("{}: {reason}", tunnels.mapping_raw(&listener)))
+        let line = |reason: &str| Failure::Close {
+            listener: listener.clone(),
+            reason: HostText::from_host(reason),
         };
         let Some(operations) = session::current_operations(cx) else {
-            failures.push(line("not connected to the helm", self));
+            failures.push(line("not connected to the helm"));
             return self.close_next(queue, failures, cx);
         };
         let Ok(path) = ApiPath::api(&["sessions", &self.session, "tunnels", &listener.id]) else {
@@ -643,14 +670,10 @@ impl Tunnels {
                 let outcome = settled.outcome.clone();
                 tunnels.update(cx, |tunnels, cx| {
                     match outcome {
-                        Outcome::Refused(refusal) => {
-                            let text = format!(
-                                "{}: {}",
-                                tunnels.mapping_raw(&closing),
-                                refusal.words.raw()
-                            );
-                            failures.push(HostText::from_host(text));
-                        }
+                        Outcome::Refused(refusal) => failures.push(Failure::Close {
+                            listener: closing.clone(),
+                            reason: refusal.words,
+                        }),
                         Outcome::Done(_) | Outcome::Accepted(_) => tunnels.forget(&closing.id, cx),
                     }
                     tunnels.close_next(queue, failures, cx);
@@ -666,8 +689,7 @@ impl Tunnels {
                 NotStarted::Retired | NotStarted::Path(_) => "not connected to the helm",
             };
             self.closing = false;
-            let line = line(reason, self);
-            self.end_close(vec![line], cx);
+            self.end_close(vec![line(reason)], cx);
         }
     }
 
@@ -679,7 +701,7 @@ impl Tunnels {
     /// run's lines would put that refusal away, before it was ever drawn if the run ended before the next paint, though
     /// nothing newer started (R-14Z7Z, R-97RYH). So the run's lines come first, as the run started before anything it
     /// overlapped, and the kept ones after them; all stay until dismissed or the next open or close starts.
-    fn end_close(&mut self, mut batch: Vec<HostText>, cx: &mut Context<Self>) {
+    fn end_close(&mut self, mut batch: Vec<Failure>, cx: &mut Context<Self>) {
         batch.extend(self.failures(cx).iter().cloned());
         self.set_failures(batch, cx);
     }
@@ -693,14 +715,15 @@ impl Tunnels {
         cx.notify();
     }
 
-    /// `listener`'s mapping as plain text, `:local → host:remote`, with the host's raw name: for a notice line, which
-    /// escapes it as a whole.
-    fn mapping_raw(&self, listener: &Listener) -> String {
-        let host = self
-            .snapshot
-            .as_ref()
-            .map_or("", |snapshot| snapshot.host_name.as_str());
-        format!(":{} → {host}:{}", listener.local_port, listener.remote_port)
+    /// `listener`'s mapping as plain text, `:local → host:remote`, with the host's raw name ([`Tunnels::host`]): for a
+    /// notice line, which escapes it as a whole.
+    fn mapping_raw(&self, listener: &Listener, cx: &App) -> String {
+        format!(
+            ":{} → {}:{}",
+            listener.local_port,
+            self.host(cx).raw(),
+            listener.remote_port
+        )
     }
 
     /// The open listeners, when the listing has been read; empty otherwise.
@@ -710,13 +733,21 @@ impl Tunnels {
             .map_or(&[], |snapshot| snapshot.tunnels.as_slice())
     }
 
-    /// The host's name as host text, for the pill and the list.
-    fn host(&self) -> HostText {
-        HostText::from_host(
-            self.snapshot
-                .as_ref()
-                .map_or("", |snapshot| snapshot.host_name.as_str()),
-        )
+    /// The session's host's name as host text, for the hint, the pill, the list and the notice: the pushed registry's
+    /// name for it now ([`session_host_name`]), so a rename shows at once in every view that draws it (R-SD8RV); the
+    /// name the last listing carried while the registry does not list the session's host; empty before any listing.
+    ///
+    /// Read from the store each time rather than kept (R-H800G). Drawing is what needs it, and a view that reads the
+    /// store while it draws is redrawn when the store changes (R-NY4Y2), so a rename needs no observer of its own
+    /// here.
+    fn host(&self, cx: &App) -> HostText {
+        session_host_name(&self.session, cx).unwrap_or_else(|| {
+            HostText::from_host(
+                self.snapshot
+                    .as_ref()
+                    .map_or("", |snapshot| snapshot.host_name.as_str()),
+            )
+        })
     }
 
     // ---- The list ------------------------------------------------------------------------------------------------
@@ -787,6 +818,21 @@ pub(crate) fn session_is_remote(session: &str, cx: &App) -> bool {
             .and_then(|row| collections.get::<HostView>(&HostView::key(row.host)))
             .is_some_and(|host| !host.is_local())
     })
+}
+
+/// `session`'s host's display name by the pushed state ([`identity::display_name`]): the session's row names its host
+/// entry by the registry's id for it, and the registry names that entry, so a rename or a new alias shows as soon as
+/// the helm pushes it. Never looked up by a name (R-G048R). `None` while the session or its host is not listed.
+///
+/// `session` is the session's key as the store files it, the full entry-bound reference (R-VQKYV), as for
+/// [`session_is_remote`].
+pub(crate) fn session_host_name(session: &str, cx: &App) -> Option<HostText> {
+    let store = session::current_store(cx)?;
+    let collections = store.read(cx).collections();
+    let row = collections.get::<SessionRow>(session)?;
+    collections
+        .get::<HostView>(&HostView::key(row.host))
+        .map(identity::display_name)
 }
 
 /// Save the shared consent (`PUT /api/preferences`, `tunnel_consent: true`) on the preferences key, and tell `done`
@@ -1099,7 +1145,7 @@ pub(crate) fn pill(
         return None;
     }
     let shrink_floor = (listeners.len() == 1).then_some(px(PILL_MIN_WIDTH));
-    let host = state.host();
+    let host = state.host(cx);
     let open = state
         .list
         .is_some_and(|list| layers::is_open(list, window, cx));
@@ -1220,7 +1266,7 @@ impl Render for TunnelList {
             return div().into_any_element();
         };
         let state = tunnels.read(cx);
-        let host = state.host();
+        let host = state.host(cx);
         let closing = state.closing;
         let listeners = state.listeners().to_vec();
         let heading = div()

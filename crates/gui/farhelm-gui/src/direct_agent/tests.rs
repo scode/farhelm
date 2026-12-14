@@ -6809,6 +6809,109 @@ fn an_open_display_takes_the_new_hint_when_the_tunnels_are_read_again(cx: &mut T
     h.assert_early_press_refused(on, Modifiers::none());
 }
 
+/// The pinned host list as the helm pushes it, with host 2, session `s1`'s host, named `host` (its alias, so the
+/// registry's display name). With it listed, the registry says `s1` is remote, so the view reads its tunnels as it
+/// opens, and the hint names the host by the registry.
+fn hosts_naming(host: &str) -> CollectionState {
+    let hosts: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../farhelm-helm/http-contract/host-list.json"
+    ))
+    .unwrap();
+    let entries: Vec<_> = hosts["hosts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|host_view| {
+            let mut host_view = host_view.clone();
+            if host_view["id"] == 2 {
+                host_view["alias"] = serde_json::json!(host);
+                host_view["name"] = serde_json::json!(host);
+            }
+            farhelm_proto::ui_channel::KeyedEntry {
+                key: farhelm_proto::ui_channel::HostView::key(host_view["id"].as_i64().unwrap()),
+                value: host_view,
+            }
+        })
+        .collect();
+    let keys: Vec<String> = entries.iter().map(|entry| entry.key.clone()).collect();
+    let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+    CollectionState {
+        collection: farhelm_proto::ui_channel::Collection::Hosts,
+        meta: test_support::meta(&keys),
+        entries,
+    }
+}
+
+/// Why: R-SD8RV makes a host's alias its name everywhere outside host details, and R-99F5K has the transcript's
+/// tunnel hint name the session's host as a terminal's does. The hint once named the host as the last tunnel listing
+/// had, which a rename does not read again, so a transcript kept the old name, which another host may have taken
+/// since, until a session switch or a consent change.
+///
+/// Spec: on a Mac, with `s1`'s host listed as `build-box` and the hint drawn open on a loopback address naming it, the
+/// helm pushes the host aliased `staging-box`; with nothing read from the helm again and no frame asked for by the test,
+/// the window draws the open hint naming `staging-box` (the surface keeps no observer of its own, so the push itself
+/// must redraw it), and a fresh hover's hint after the pointer left the address names it too.
+#[gpui::test]
+fn a_host_renamed_while_its_hint_shows_is_named_anew_at_once(cx: &mut TestAppContext) {
+    let mut h = harness_with(cx, vec![hosts_naming("build-box")]);
+    h.on_a_mac();
+    let on = h.loopback_reply();
+    h.answer_tunnel_read(true);
+    h.rest_on(on);
+    assert_eq!(
+        h.hint().as_deref(),
+        Some(LOOPBACK_HINT),
+        "the premise: the open hint names the host's old name"
+    );
+
+    let renamed = hosts_naming("staging-box");
+    h.helm.push(farhelm_proto::ui_channel::CollectionChanges {
+        collection: renamed.collection,
+        meta: renamed.meta,
+        upsert: renamed
+            .entries
+            .into_iter()
+            .filter(|entry| entry.key == farhelm_proto::ui_channel::HostView::key(2))
+            .collect(),
+        remove: Vec::new(),
+    });
+    assert_eq!(
+        test_support::last_label(h.cx, crate::terminal::tunnels::HINT_ID).as_deref(),
+        Some(LOOPBACK_HINT),
+        "the premise: until the push is delivered, the last frame still shows the old name"
+    );
+    // Only the push and its settling run here: the frame read next is one the window drew by itself, since the push
+    // invalidated what the last frame read from the store.
+    settle(h.cx);
+    let new_hint = "This is port 5173 on staging-box, not on this Mac. ⌘-click to open it through a tunnel. A \
+                    plain click opens it on this Mac.";
+    assert_eq!(
+        test_support::last_label(h.cx, crate::terminal::tunnels::HINT_ID).as_deref(),
+        Some(new_hint),
+        "the push alone redraws the open hint with the new name"
+    );
+    assert_eq!(
+        h.helm.commands(),
+        [],
+        "the rename reads nothing from the helm"
+    );
+
+    let transcript = test_support::bounds(h.cx, super::view::TRANSCRIPT_ID);
+    let off = gpui::point(transcript.center().x, transcript.bottom() - px(4.));
+    assert!(
+        !h.read(|view, _| view.links.on_link(0, off)),
+        "the premise: {off:?} is off the link"
+    );
+    h.rest_on(off);
+    assert_eq!(h.hint(), None, "the premise: off the address, no hint");
+    h.rest_on(on);
+    assert_eq!(
+        h.hint().as_deref(),
+        Some(new_hint),
+        "a fresh hover names the new name"
+    );
+}
+
 /// Why: R-CZFGC and R-WHJ9X: an inert surface (under the unreachable host's card) draws no link or tunnel overlay,
 /// since its controls are not to be used there; the tunnel notice's Dismiss is such a control.
 ///

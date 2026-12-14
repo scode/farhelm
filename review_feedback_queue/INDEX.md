@@ -488,9 +488,6 @@ consequences.
 - [`trailing-clear-discard-covered.md`](trailing-clear-discard-covered.md) — An upload error can cover the last line
   showing how many attachments the host discarded.
 
-- [`trailing-tunnel-stale-alias.md`](trailing-tunnel-stale-alias.md) — After a rename, a tunnel preview can still use
-  the old host name even if another host has taken it.
-
 - [`trailing-clear-gap-test.md`](trailing-clear-gap-test.md) — The recovery test can pass even if part of a cut-off
   message reaches the agent protocol reader.
 

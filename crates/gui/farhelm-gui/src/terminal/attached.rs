@@ -2678,7 +2678,7 @@ impl AttachedTerminal {
         let current = self
             .tunnels
             .read(cx)
-            .destination(&press.link.uri, self.platform);
+            .destination(&press.link.uri, self.platform, cx);
         if let Err(reason) = press.destination.check(current, press.visibility) {
             self.refusal = Some(reason.into());
             self.refusal_waits_for_hover = true;
@@ -2903,7 +2903,7 @@ impl AttachedTerminal {
         }
         self.tunnels
             .read(cx)
-            .destination(&link.uri, self.platform)
+            .destination(&link.uri, self.platform, cx)
             .hint()
     }
 
@@ -3896,7 +3896,10 @@ impl AttachedTerminal {
                 })
         });
         self.link_press = admitted.map(|link| LinkPress {
-            destination: self.tunnels.read(cx).destination(&link.uri, self.platform),
+            destination: self
+                .tunnels
+                .read(cx)
+                .destination(&link.uri, self.platform, cx),
             file_held_back: self
                 .held_back_file
                 .as_ref()

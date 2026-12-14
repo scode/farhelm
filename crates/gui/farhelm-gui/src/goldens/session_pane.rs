@@ -108,13 +108,14 @@ pub(super) fn session_toolbar_setup(state: &SceneState, window: &mut Window, cx:
     let connection = session::start(handle, events, None, cx);
     let panes = [(); 2].map(|()| cx.new(|cx| SessionPane::new(window, cx)));
     let row = idle("a").title("Review the build").host(2).tabs(1);
+    // The tunnel pill names the host as the registry does, so the registry carries the long name that the wide toolbar
+    // ellipsizes in the pill.
+    let mut host = environment_host(Provider::Container, suspended_at(TEST_NOW * 1000));
+    host.name = "build-environment.example.invalid".into();
     helm.connect(vec![
         listing(&["a"], &[row]),
         preferences(&["a"], Some("a")),
-        registry(&environment_host(
-            Provider::Container,
-            suspended_at(TEST_NOW * 1000),
-        )),
+        registry(&host),
     ]);
     // The session list normally restores the selection. This scene mounts only the panes.
     assert!(local_state::select("a", cx), "select the toolbar's session");
