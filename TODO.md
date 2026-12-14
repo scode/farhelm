@@ -319,7 +319,8 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 - **Back up and restore (or export and import) configuration.** Add the ability to back up and restore, or export and
   import, the configuration. The use case is running Farhelm (such as the desktop app) on a given laptop, setting up a
-  new laptop, and wanting to avoid reconfiguring everything (a manual process to start with).
+  new laptop, and wanting to avoid reconfiguring everything (a manual process to start with). Plan:
+  `plans/queue/config-export-import.md`.
 
 ## Plan follow-ups
 
@@ -481,6 +482,29 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
   Then sweep the repository once more for tmux, xterm.js, pane and old-terminal mentions and remove or reword whatever
   is left that does not belong to "phase 3". Recorded by the maintainer on 2026-11-18 from the plan's review.
+
+- **Reconsider how desktop app settings are stored (consider a separate SQLite database).** Right now, desktop-app-level
+  settings outside the helm live in JSON files (`desktop-client.json`, `desktop-window.json`) largely for historical
+  reasons rather than a deliberate design choice. Reassess moving desktop-app-level settings into a dedicated SQLite
+  database of their own — keeping it separate from `helm.db` so settings that logically belong only to the desktop app
+  (such as automatic updates and window state) are not forced into the helm's database — and decide whether any of them
+  should later participate in configuration export and import.
+
+- **Improve cross-version schema compatibility for configuration export and import.** The initial `config-export-import`
+  plan guarantees imports only between the exact same Farhelm version (cross-version imports warn of undefined behavior
+  and run `apply_schema` on a temporary copy if the user clicks through). Making cross-version export and import
+  genuinely supported is non-trivial for three main reasons:
+  - Exported `helm.db` copies are scrubbed (identity and runtime tables such as `registry_namespace`,
+    `helm_creation_build`, and `session_cache` are empty, and `Local.host_identity` is `NULL`), whereas `apply_schema`
+    migrations are written and tested against live `helm.db` files. Promising older-to-newer upgrades requires keeping
+    every future migration scrubbed-bundle-safe and maintaining historical scrubbed-bundle fixtures to test migrations
+    against.
+  - Semantic drift inside JSON columns (`launch_templates.fields_json`, `tensorlake_recipes.spec_json`,
+    `custom_agents.spec_json`, `ntfy_alerts.config`, `hosts.credentials_json`) can silently misread or drop settings
+    across two Farhelm releases that share the same `SCHEMA_VERSION`, without triggering any SQLite migration error.
+  - SQLite `apply_schema` upgrades are one-way, so importing a bundle from a newer Farhelm into an older one is never
+    supported by schema migration alone and would require an explicit interchange format or forward-compatible
+    versioning if downgrades are ever wanted.
 
 ### Drift test feature coverage
 
