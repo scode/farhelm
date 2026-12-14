@@ -17,6 +17,6 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight f4729e] `direct-agent-startup-and-replay.md` — Fix direct-agent Restart transcript carry, startup ordering, and replay notices (after `clear-and-restart.md`)
 - [pending] `direct-agent-slash-menu-origin.md` — Add ACP slash-menu origin labels, built-in precedence, and slash-menu polish (after `slash-command-selection.md`, `acp-supervisor-prompt-queue.md`)
 - [pending] `direct-agent-surface-and-composer.md` — Fix direct-agent inert veil, async paste, IME, and composer notices (after `acp-supervisor-prompt-queue.md`, `prompt-history-drafts.md`)
-- [pending] `core-regression-tests.md` — Close helm, supervisor, and desktop Settings/UI regression test gaps
+- [in-flight b83727] `core-regression-tests.md` — Close helm, supervisor, and desktop Settings/UI regression test gaps
 - [pending] `direct-agent-test-gaps.md` — Close direct-agent, agent-host, and /clear test and fixture gaps (after `direct-agent-supervisor-lifecycle.md`)
 - [pending] `delete-leftover-agent-runs.md` — Let Delete and Replace stop verified unreachable leftover earlier agent runs automatically
