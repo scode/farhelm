@@ -333,6 +333,8 @@ fn child_hook_argv(kind: AgentKind, inputs: &ChildInputs<'_>) -> anyhow::Result<
         session_id: inputs.session_id,
         supervisor_socket: Some(inputs.socket),
         extra_instructions: None,
+        generation: 1,
+        overrides: &farhelm_supervisor::agent_kind::ConfigOverrides::NONE,
     };
     integration
         .hook_argv(inputs.farhelm, &policy)

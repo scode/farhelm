@@ -53,7 +53,7 @@ pub(crate) async fn supervisor_reading_boot(
     let boot = boot
         .map(|id| id.map(str::to_string))
         .map_err(str::to_string);
-    Supervisor::new_with_seams(
+    crate::harness::new_supervisor(
         state,
         farhelm_bin().into(),
         SupervisorTimeouts::default(),
@@ -85,7 +85,7 @@ pub(crate) async fn harness_believing_boot(boot: &str) -> Harness {
     let slot = SLOTS.acquire().await.expect("semaphore is never closed");
     let state = farhelm_teststate::tempdir().expect("tempdir");
     let boot = boot.to_string();
-    let sup = Supervisor::new_with_seams(
+    let sup = crate::harness::new_supervisor(
         state.path(),
         farhelm_bin().into(),
         SupervisorTimeouts::default(),
@@ -449,7 +449,7 @@ async fn a_database_without_a_stored_boot_id_does_not_claim_a_reboot() {
 async fn a_crash_after_the_launching_record_leaves_evidence_and_stays_pending() {
     let slot = SLOTS.acquire().await.expect("semaphore is never closed");
     let state = farhelm_teststate::tempdir().expect("tempdir");
-    let sup1 = Supervisor::new_with_seams(
+    let sup1 = crate::harness::new_supervisor(
         state.path(),
         farhelm_bin().into(),
         SupervisorTimeouts::default(),

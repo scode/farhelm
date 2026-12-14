@@ -699,6 +699,7 @@ async fn spawn_supervisor_process(
     command
         .args(["supervisor", "run", "--state-dir"])
         .arg(state.path());
+    isolate_codex_home(&mut command, state.path());
     for key in removed {
         command.env_remove(key);
     }
@@ -1873,7 +1874,7 @@ pub(crate) async fn harness() -> Harness {
 /// built `farhelm` as its launch shim, outside any [`Harness`]: for a test
 /// that starts a supervisor again on a harness's state directory.
 pub(crate) async fn supervisor_on(state_dir: &std::path::Path) -> anyhow::Result<Arc<Supervisor>> {
-    Supervisor::new_with_seams(
+    new_supervisor(
         state_dir,
         farhelm_bin().into(),
         SupervisorTimeouts::default(),
@@ -2061,13 +2062,16 @@ pub(crate) async fn harness_with_timeouts(timeouts: SupervisorTimeouts) -> Harne
 /// points supplied too. Tests use these seams to control lifecycle boundaries
 /// and injected failures without altering the test runner's environment.
 /// Every entry point above funnels through here.
+///
+/// Every harness's sessions get a private `CODEX_HOME` unless the test
+/// chose one ([`new_supervisor`]).
 pub(crate) async fn harness_with_seams(
     timeouts: SupervisorTimeouts,
     seams: SupervisorSeams,
 ) -> Harness {
     let slot = SLOTS.acquire().await.expect("semaphore is never closed");
     let state = farhelm_teststate::tempdir().expect("tempdir");
-    let sup = Supervisor::new_with_seams(state.path(), farhelm_bin().into(), timeouts, seams)
+    let sup = new_supervisor(state.path(), farhelm_bin().into(), timeouts, seams)
         .await
         .expect("supervisor");
     let client = connect_client(&sup).await;
@@ -2077,6 +2081,75 @@ pub(crate) async fn harness_with_seams(
         state,
         _slot: slot,
     }
+}
+
+/// The one way the e2e suite builds an in-process supervisor:
+/// `Supervisor::new_with_seams` with [`with_private_codex_home`] applied.
+///
+/// Every construction goes through here, a restarted supervisor on a
+/// harness's state directory included, so no test can launch a Codex session
+/// against the developer's own Codex home. A test calling
+/// `Supervisor::new_with_seams` directly loses that guarantee; the one that
+/// does on purpose is the real-agent suite's `serving_supervisor`, whose
+/// cases run the user's logged-in Codex.
+pub(crate) async fn new_supervisor(
+    state_dir: &std::path::Path,
+    farhelm_exe: std::path::PathBuf,
+    timeouts: SupervisorTimeouts,
+    seams: SupervisorSeams,
+) -> anyhow::Result<Arc<Supervisor>> {
+    let seams = with_private_codex_home(seams, state_dir);
+    Supervisor::new_with_seams(state_dir, farhelm_exe, timeouts, seams).await
+}
+
+/// The private Codex home the suite gives the sessions of a supervisor on
+/// `state_dir` ([`with_private_codex_home`]), for a test that inspects it.
+pub(crate) fn private_codex_home(state_dir: &std::path::Path) -> std::path::PathBuf {
+    state_dir.join("codex-home")
+}
+
+/// `seams` with `CODEX_HOME` pointing into `state_dir` for every launch,
+/// unless the test already put one in `launch_env`.
+///
+/// A Codex launch with hooks on (the default) has its shim write a
+/// per-launch profile into Codex's home (R-T7RS3: the one Codex reports when
+/// asked, which the suite's stand-ins answer from `CODEX_HOME`, as Codex
+/// does; a launch whose question goes unanswered fails instead, and
+/// `FakeHarness::login_shell_seams` says which tests need a stand-in).
+/// Without this, every test that starts a Codex session, fake agent or not,
+/// would write into the developer's own Codex home and, unless it deletes
+/// the session, leave the file there. The
+/// launch environment is the supervisor's seam for exactly this, so the test
+/// process's environment stays untouched.
+fn with_private_codex_home(
+    mut seams: SupervisorSeams,
+    state_dir: &std::path::Path,
+) -> SupervisorSeams {
+    if !seams
+        .launch_env
+        .iter()
+        .any(|(name, _)| name == "CODEX_HOME")
+    {
+        seams.launch_env.push((
+            "CODEX_HOME".into(),
+            private_codex_home(state_dir).to_string_lossy().into_owned(),
+        ));
+    }
+    seams
+}
+
+/// Give a spawned `farhelm supervisor run` the suite's private Codex home
+/// for `state_dir`, before the fixture applies its own environment (which
+/// wins when it names `CODEX_HOME`).
+///
+/// A real supervisor process launches its sessions with the environment it
+/// was started with, so this is the process-fixture counterpart of
+/// [`with_private_codex_home`]; it sets the variable on the CHILD only.
+pub(crate) fn isolate_codex_home(
+    command: &mut tokio::process::Command,
+    state_dir: &std::path::Path,
+) {
+    command.env("CODEX_HOME", private_codex_home(state_dir));
 }
 
 /// Build a harness with private kind-named fixture executables and agent home.

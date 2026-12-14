@@ -148,9 +148,10 @@ enforced_by: review
 
 Beyond R-H4XZZ (an agent's conversation is identified only from the harness's own explicit, accepted report): Claude
 Code's `/clear`, Codex's `/new`, and Muse's `/clear` or `/new` can replace the conversation inside a live process. All
-three vendors fire a `SessionStart` hook whose payload carries that id and accept a hook supplied on the command line
-for a single launch, so Farhelm passes itself as that hook (`farhelm internal hook --vendor <adapter>`, which drops its
-report as a file for the supervisor to apply, R-NMAB1) and lets the agent state its own identity.
+three vendors fire a `SessionStart` hook whose payload carries that id and accept a hook supplied for a single launch
+(on the command line, or for Codex in the per-launch profile its command line names, R-46AQ9), so Farhelm passes itself
+as that hook (`farhelm internal hook --vendor <adapter>`, which drops its report as a file for the supervisor to apply,
+R-NMAB1) and lets the agent state its own identity.
 
 Why: so Resume does not return to the discarded conversation after the agent replaces it inside a live process.
 

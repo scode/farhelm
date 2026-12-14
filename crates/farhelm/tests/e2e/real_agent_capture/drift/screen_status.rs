@@ -147,6 +147,7 @@ async fn check_untrusted(
     let mut selection = ordinary_selection(harness, profile);
     selection.workspace_trust = None;
     let mut extra_config = None;
+    let mut seams = sampling_seams();
     // Codex's private home must outlive the supervisor and the Codex that reads it.
     let mut codex_home = None;
     match launch {
@@ -157,12 +158,13 @@ async fn check_untrusted(
         UntrustedLaunch::CodexPrivateHome => {
             let home = farhelm_teststate::tempdir().map_err(anyhow::Error::from)?;
             prepare_private_codex_home(home.path())?;
-            let entry = codex_home_entry(home.path())?;
+            // In the launch environment, not a wrapper prefix, so the per-launch profile the shim writes (with
+            // Farhelm's hooks) lands in the private home Codex reads (`codex_home_launch_env`).
+            seams.launch_env.push(codex_home_launch_env(home.path())?);
             // No model or effort: the dummy key is not a login any model accepts, and nothing here needs one, since
             // the question comes before the composer. The `base` probes launch this way too.
             selection.model = None;
             selection.effort = None;
-            selection.wrapper_prefix = Some(codex_home_prefix(&entry));
             codex_home = Some(home);
         }
         UntrustedLaunch::MuseGuarded => selection.permissions = Some(LaunchPermission::Guarded),
@@ -185,7 +187,7 @@ async fn check_untrusted(
         profile,
         selection,
         extra_config,
-        sampling_seams(),
+        seams,
         async |env, compiled| {
             // The fixture's workspace is a fresh directory no agent has seen, which is all Claude, Muse and
             // Antigravity need to ask. Codex asks only about a git repository, so it gets a new one inside it.

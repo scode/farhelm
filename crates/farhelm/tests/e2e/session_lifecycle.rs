@@ -2398,7 +2398,7 @@ async fn writer_never_reading_peer_does_not_hang_connection_shutdown() {
 async fn stdio_proxy_carries_a_real_session() {
     let _slot = SLOTS.acquire().await.expect("semaphore is never closed");
     let state = farhelm_teststate::tempdir().expect("tempdir");
-    let sup = Supervisor::new_with_seams(
+    let sup = crate::harness::new_supervisor(
         state.path(),
         farhelm_bin().into(),
         SupervisorTimeouts::default(),
@@ -2795,7 +2795,7 @@ async fn persisted_sessions_survive_a_supervisor_restart() {
 
     let h = h
         .restart_supervisor(|state| async move {
-            Supervisor::new_with_seams(
+            crate::harness::new_supervisor(
                 &state,
                 farhelm_bin().into(),
                 SupervisorTimeouts::default(),
@@ -2923,7 +2923,7 @@ async fn restart_gap_is_decided_per_session() {
 
     let h = h
         .restart_supervisor(|state| async move {
-            Supervisor::new_with_seams(
+            crate::harness::new_supervisor(
                 &state,
                 farhelm_bin().into(),
                 SupervisorTimeouts::default(),
@@ -4603,7 +4603,7 @@ async fn a_recorded_scope_survives_a_supervisor_restart_and_still_kills() {
     // test's assertion that the restart still kills through the cgroup
     // would flake for the identical reason `scope_gated_harness` exists to
     // prevent on the first supervisor. See `probed_scope_manager`'s docs.
-    let restarted = Supervisor::new_with_seams(
+    let restarted = crate::harness::new_supervisor(
         state.path(),
         farhelm_bin().into(),
         // Built by hand for the scope seam below rather than through

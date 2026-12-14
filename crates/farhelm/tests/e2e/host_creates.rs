@@ -370,7 +370,9 @@ async fn the_host_holds_no_credential_or_marker() {
 }
 
 /// A named Codex session recomposes its endpoint when it resumes the same thread. The real host passes the bearer
-/// through its child's environment without putting it in executable arguments or the shim's on-disk launch spec.
+/// through its child's environment without putting it in executable arguments, the shim's on-disk launch spec or the
+/// per-launch profile that carries the provider (R-T7RS3), and the user's own `config.toml` beside that profile stays
+/// byte-for-byte untouched.
 #[farhelm_testtrace::test]
 async fn codex_recipe_endpoint_follows_start_and_resume_without_serializing_the_bearer() {
     use farhelm_proto::{LaunchHarness, LaunchSelection, SessionLaunch};
@@ -401,10 +403,18 @@ async fn codex_recipe_endpoint_follows_start_and_resume_without_serializing_the_
         ),
     );
     // Restart replays old terminal history. Only the new agent can emit the resume witness after writing its argv.
+    // The endpoint gives every launch a profile, so the shim first runs this program as Codex's home probe
+    // (`app-server --listen stdio://`, R-T7RS3). It answers that the way Codex does, with the home it was given, before
+    // touching the argv witness, so the probe neither overwrites the witness nor sleeps out the probe's deadline.
     let agent = script(
         &owned.path().join("codex"),
         &format!(
-            "printf '%s\\0' \"$@\" > {}\n\
+            "if [ \"$1\" = app-server ]; then\n\
+             IFS= read -r _\n\
+             printf '{{\"id\":0,\"result\":{{\"codexHome\":\"%s\"}}}}\\n' \"$CODEX_HOME\"\n\
+             exit 0\n\
+             fi\n\
+             printf '%s\\0' \"$@\" > {}\n\
              if [ \"$1\" = resume ]; then printf '%s\\n' '{RESUMED}'; else printf '%s\\n' '{STARTED}'; fi\n\
              exec /bin/sleep 600",
             shell_words::quote(&argv_witness.to_string_lossy()),
@@ -415,7 +425,13 @@ async fn codex_recipe_endpoint_follows_start_and_resume_without_serializing_the_
         SupervisorSeams {
             agent_hooks: AgentHooks::None,
             launch_shell: Some(shell.to_string_lossy().into_owned()),
-            launch_env: vec![("HOME".into(), owned.path().to_string_lossy().into_owned())],
+            launch_env: vec![
+                ("HOME".into(), owned.path().to_string_lossy().into_owned()),
+                (
+                    "CODEX_HOME".into(),
+                    owned.path().join(".codex").to_string_lossy().into_owned(),
+                ),
+            ],
             ..host_seams()
         },
     )
@@ -446,22 +462,31 @@ async fn codex_recipe_endpoint_follows_start_and_resume_without_serializing_the_
         .unwrap();
         std::fs::rename(staged, &path).unwrap();
     };
-    let check = |host: &HostTerminal, base_url: &str, token: &str, resume: &[&str]| {
+    let check = |host: &HostTerminal,
+                 base_url: &str,
+                 token: &str,
+                 resume: &[&str],
+                 session_id: &str,
+                 generation: i64| {
         let spec_bytes = std::fs::read(&spec_witness).unwrap();
         let spec: LaunchSpec =
             serde_json::from_slice(&spec_bytes).expect("parse the actual launch spec");
         assert_eq!(spec.argv[0], agent.to_string_lossy());
         assert_eq!(&spec.argv[1..1 + resume.len()], resume);
+        let profile_name = format!("farhelm-{}-{generation}", session_id);
         assert_eq!(
-            &spec.argv[1 + resume.len()..1 + resume.len() + 4],
-            ["--no-daemon", "-c", "model_provider=farhelm", "-c"]
+            spec.argv[1 + resume.len()..],
+            ["--no-daemon", "--profile", profile_name.as_str()]
         );
-        let provider = spec.argv.last().unwrap();
+        let profile =
+            std::fs::read_to_string(config.with_file_name(format!("{profile_name}.config.toml")))
+                .expect("the shim wrote the launch's profile beside the user's config");
         assert!(
-            provider.contains(base_url),
-            "expected endpoint in {provider}"
+            profile.contains("model_provider = \"farhelm\""),
+            "{profile}"
         );
-        assert!(provider.contains(&format!("env_key=\"{CODEX_ENDPOINT_TOKEN_ENV}\"")));
+        assert!(profile.contains(base_url), "expected endpoint in {profile}");
+        assert!(profile.contains(&format!("env_key = \"{CODEX_ENDPOINT_TOKEN_ENV}\"")));
         let argv = std::fs::read_to_string(&argv_witness).unwrap();
         assert_eq!(
             argv.trim_end_matches('\0').split('\0').collect::<Vec<_>>(),
@@ -473,6 +498,10 @@ async fn codex_recipe_endpoint_follows_start_and_resume_without_serializing_the_
             assert!(
                 !json.contains(secret),
                 "the bearer leaked into the launch spec"
+            );
+            assert!(
+                !profile.contains(secret),
+                "the bearer leaked into the profile"
             );
             assert!(
                 !argv.contains(secret),
@@ -528,8 +557,10 @@ async fn codex_recipe_endpoint_follows_start_and_resume_without_serializing_the_
         .await
         .expect("create Codex session");
     let original = agent_host(&h, &session.id).await;
+    // The agent's line on the screen also shows its home probe answered: a probe without an answer refuses the launch
+    // before the agent starts.
     wait_for_screen(&original, STARTED).await;
-    check(&original, first_url, FIRST, &[]);
+    check(&original, first_url, FIRST, &[], &session.id, 0);
 
     // Supply the accepted conversation binding directly. Identity admission has separate tests; Restart still checks
     // the exact transcript before using its persistent ID.
@@ -548,7 +579,7 @@ async fn codex_recipe_endpoint_follows_start_and_resume_without_serializing_the_
         .record_conversation_for_test(&session.id, &format!("codex:{locator}"))
         .await;
     publish(second_url, SECOND);
-    check(&original, first_url, FIRST, &[]);
+    check(&original, first_url, FIRST, &[], &session.id, 0);
     h.client
         .restart_session(&session.id, true)
         .await
@@ -556,7 +587,20 @@ async fn codex_recipe_endpoint_follows_start_and_resume_without_serializing_the_
     let restarted = agent_host(&h, &session.id).await;
     assert_ne!(restarted.socket(), original.socket());
     wait_for_screen(&restarted, RESUMED).await;
-    check(&restarted, second_url, SECOND, &["resume", THREAD]);
+    check(
+        &restarted,
+        second_url,
+        SECOND,
+        &["resume", THREAD],
+        &session.id,
+        1,
+    );
+    assert!(
+        !config
+            .with_file_name(format!("farhelm-{}-0.config.toml", session.id))
+            .exists(),
+        "the Restart unlinks the profile of the launch it replaced"
+    );
     let pid = host_process(restarted.socket()).unwrap();
     end_runtime(&restarted, pid).await;
 }
@@ -1195,7 +1239,7 @@ async fn a_create_that_loses_to_delete_ends_its_host() {
             Ok(())
         })
     };
-    let sup = Supervisor::new_with_seams(
+    let sup = crate::harness::new_supervisor(
         state.path(),
         farhelm_bin().into(),
         SupervisorTimeouts::default(),
@@ -1799,7 +1843,7 @@ async fn deleting_a_session_fences_its_unbound_recorded_start() {
     let gate = fixture.path().join("gate");
     let work = farhelm_teststate::tempdir().expect("workdir");
     let runs = work.path().join("runs");
-    let sup = Supervisor::new_with_seams(
+    let sup = crate::harness::new_supervisor(
         state.path(),
         farhelm_bin().into(),
         SupervisorTimeouts::default(),
@@ -1893,7 +1937,7 @@ async fn stop_refuses_an_unconfirmed_start_and_leaves_it_for_delete() {
     let gate = fixture.path().join("gate");
     let work = farhelm_teststate::tempdir().expect("workdir");
     let runs = work.path().join("runs");
-    let sup = Supervisor::new_with_seams(
+    let sup = crate::harness::new_supervisor(
         state.path(),
         farhelm_bin().into(),
         SupervisorTimeouts::default(),
@@ -2019,7 +2063,7 @@ async fn stop_refuses_an_unconfirmed_start_and_leaves_it_for_delete() {
 async fn a_retry_of_a_create_interrupted_in_tmux_is_refused() {
     let state = farhelm_teststate::tempdir().expect("state");
     let work = farhelm_teststate::tempdir().expect("workdir");
-    let sup = Supervisor::new_with_seams(
+    let sup = crate::harness::new_supervisor(
         state.path(),
         farhelm_bin().into(),
         SupervisorTimeouts::default(),
@@ -2159,7 +2203,7 @@ async fn a_launch_error_keeps_the_host_record_of_a_live_host() {
     let slot = SLOTS.acquire().await.expect("semaphore is never closed");
     let state = farhelm_teststate::tempdir().expect("state");
     let work = farhelm_teststate::tempdir().expect("workdir");
-    let sup = Supervisor::new_with_seams(
+    let sup = crate::harness::new_supervisor(
         state.path(),
         farhelm_bin().into(),
         SupervisorTimeouts::default(),
@@ -2422,7 +2466,7 @@ async fn ending_a_host_whose_runtime_is_encoding_falls_back_in_bounded_time() {
             })
         })
     });
-    let sup = Supervisor::new_with_seams(
+    let sup = crate::harness::new_supervisor(
         state.path(),
         farhelm_bin().into(),
         SupervisorTimeouts::default(),

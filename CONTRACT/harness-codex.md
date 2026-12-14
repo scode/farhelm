@@ -1,6 +1,6 @@
 +++
 kind = "harness"
-scope = "Codex: flags, report pinning and ancestor correction, /clear confirmation, no shared background server, trust switch"
+scope = "Codex: flags, per-session profile, report pinning and ancestor correction, /clear confirmation, no shared background server, trust switch"
 +++
 
 # Codex
@@ -27,10 +27,19 @@ Muse and Pi trust switches too.
 - R-AFG7P: Codex trust markers `{codex:trusted-cwd}` and `{codex:untrusted-cwd}` are filled wherever one is a whole
   argument of a command launch's start or resume command.
 
+**Per-session profile**
+
+- R-T7RS3: Farhelm carries a Codex launch's own settings in a temporary Farhelm-named per-session profile,
+  `$CODEX_HOME/<name>.config.toml`, written `0600`, atomically and without following a symlink, and omitted when it
+  would be empty; it never edits the user's `config.toml` or writes a bearer token, and is unlinked best-effort on a
+  failed launch's unwind, Restart and Delete, with no startup sweep (precedence exceptions, and homes the probe cannot
+  see such as a container wrapper's, in detail). The home is the one Codex reports when the launch asks it (a command
+  launch asks plain `codex` on the session's PATH); a launch whose Codex does not answer fails visibly (detail).
+
 **Credentials**
 
 - R-V0VJX: Codex API endpoint supplies Farhelm's provider (ID `farhelm`) whenever Farhelm starts or resumes a Codex
-  session, including Restart and opening a saved conversation by ID.
+  session, including Restart and opening a saved conversation by ID (precedence exceptions in detail).
 - R-QRTWV: The Codex endpoint's optional bearer is kept in the private state file with Claude's credentials and goes
   into the environment of new sessions and terminal tabs.
 - R-0CBN3: A Codex command the user types into a tab uses the shell's ordinary Codex configuration, not Farhelm's
@@ -44,7 +53,9 @@ Muse and Pi trust switches too.
 
 - R-83YSA: The Codex, Muse and Pi Settings pages each offer their own off-by-default trust switch for hosts that follow
   Settings.
-- R-ZED3J: Granting trust to Codex, Muse or Pi leaves the agent's saved configuration unchanged.
+- R-ZED3J: Granting trust to Muse or Pi leaves the agent's saved configuration unchanged; granting trust to Codex writes
+  only to Farhelm's temporary per-session profile file in `$CODEX_HOME` and leaves the user's own
+  `$CODEX_HOME/config.toml` unchanged.
 - R-C8CGS: The Codex, Muse and Pi trust help explains that the repository's hooks, settings and commands may run as if
   the user had approved them.
 
@@ -127,13 +138,70 @@ enforced_by: review
 ### R-AFG7P: Codex trust markers in command launches
 
 This is the one exception to a command launch running as written, and it fills the markers exactly as a composed Codex
-agent launch does (R-B4ZCE).
+agent launch whose stored command carries them does (R-B4ZCE). A composed launch gets its selected workspace trust
+through its per-session profile as well (R-T7RS3), where a marker it still carries outranks the profile with the same
+value; a command launch gets no profile trust.
 
 enforced_by: review
+
+### R-T7RS3: Codex's per-session profile
+
+The profile's name is plain and Farhelm's own (`farhelm-<session>-<generation>`), so Codex accepts it as a `--profile`
+name and a Restart's new file never shares a path with the one it replaces. The profile holds the settings Farhelm adds
+to a launch that Codex has no undeprecated command-line flag for: the hooks, the reasoning effort and workspace trust
+the launch's stored selection names, and the custom endpoint a recipe or ordinary SSH host selects (the provider names
+the environment variable holding the token, never the token). A launch stored by an earlier Farhelm may also carry
+effort or trust as `-c` arguments; Codex ranks those above the profile, and they hold the same value as the selection
+(R-AFG7P).
+
+The home is the one Codex itself resolves, asked right before Codex starts: the launch runs its own program, behind its
+own wrapper prefix if it has one, as `app-server --listen stdio://`, sends one `initialize` request and reads
+`codexHome` from the reply (launch module, R-JNRYZ). So a wrapper prefix such as `env CODEX_HOME=…`, or a `codex`
+wrapper earlier on the session's `PATH`, gets the profile in the home it chose. The probe starts no model and needs no
+login to answer, though Codex may start network requests of its own while it runs (0.177.4 runs `git ls-remote` against
+GitHub for its plugin list, as a session start does too); it runs a separate app server, so a running background one is
+unaffected; it costs about a second, runs any wrapper a second time, and lets Codex create its own state files in that
+home, as the session then does anyway. A command launch's text is never read (R-V7NRR), so its probe runs plain `codex`
+on the session's `PATH`: exact for `codex … {farhelm_args}`, blind to a command that runs another program or sets
+`CODEX_HOME` inline. When Codex cannot be asked (no answer within its time limit, a wrapper that does not pass the
+subcommand through, a missing program, which for a command launch includes no `codex` on the session's `PATH`), the
+launch fails before Codex starts, writes no profile, and the session's error names the reason and what to check
+(R-EM332; the maintainer's call, `spec-lore/HISTORY.md`). The login shell's `$CODEX_HOME` would be right only when the
+command does not move the home, which Farhelm cannot tell, and a profile written there otherwise would start a session,
+Guarded or not, silently without its settings. Only a profile without a probe, which only a development build of the
+profile change writes, goes into the login shell's `$CODEX_HOME`, or `$HOME/.codex` when that is unset or empty. A
+probed home that cannot be written fails the launch (R-EM332). The shim writes the probed path on the host, so a wrapper
+that runs Codex where that path names another directory (a container or sandbox with its own `~/.codex`) fails the
+launch when the host cannot write that path, and otherwise runs without the profile's settings, as with a home the probe
+does not see (accepted, and for a Guarded session's later conversations confirmed by the maintainer;
+`spec-lore/HISTORY.md`). Farhelm does not probe Codex's version for `--profile`; an older Codex that refuses it fails to
+start (R-EM332). Codex 0.172.0 is the verified minimum for the flags and the profile file (the home probe's `codexHome`
+answer was verified on 0.177.4): it reads `<name>.config.toml` for `--profile <name>` (a malformed file fails the
+launch, a missing one is ignored) and accepts `--enable`, `--profile`, `--approve-for-me` and
+`--dangerously-bypass-hook-trust`.
+
+Codex 0.177.1 lets a trusted project's `<project>/.codex/config.toml` override settings the profile carries, including
+the reasoning effort, the hooks and the custom endpoint.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::codex_profile_carries_each_override_only_when_present,
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::codex_hooked_profile_composes_every_section_into_one_document,
+test:crates/farhelm-supervisor/src/launch.rs::publishing_a_profile_writes_only_its_own_regular_file,
+test:crates/farhelm-supervisor/src/launch.rs::the_shim_writes_the_profile_before_exec_and_refuses_an_unusable_home,
+test:crates/farhelm-supervisor/src/launch.rs::the_shim_writes_the_profile_where_the_probe_says_or_refuses_the_launch,
+test:crates/farhelm-supervisor/src/launch.rs::a_home_probe_follows_a_wrapper_that_moves_the_home,
+test:crates/farhelm-supervisor/src/service/core.rs::codex_profiles_carry_a_home_probe_of_the_launchs_own_program,
+test:crates/farhelm-supervisor/src/service/launch_artifacts.rs::profile_records_survive_the_sweep_and_go_with_their_file,
+review
 
 ### R-V0VJX: Farhelm's Codex provider
 
 This applies when a recipe or ordinary SSH host selects Codex API endpoint.
+
+Farhelm supplies the provider through its per-session Codex `--profile` (R-T7RS3), so a trusted project's
+`<project>/.codex/config.toml` can take precedence over it, and so can a command that points Codex at a home its probe
+does not see (R-T7RS3: a command launch's inline `CODEX_HOME=` or other program, or a wrapper that runs Codex with its
+own home in a container or sandbox).
 
 enforced_by:
 test:crates/farhelm/tests/e2e/host_creates.rs::codex_recipe_endpoint_follows_start_and_resume_without_serializing_the_bearer,
@@ -171,7 +239,8 @@ enforced_by: test:crates/gui/farhelm-gui/src/settings/tests.rs::trust_agents_are
 
 ### R-ZED3J: Trust per launch
 
-enforced_by: review
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::codex_profile_carries_each_override_only_when_present, review
 
 ### R-C8CGS: The trust switches' help
 

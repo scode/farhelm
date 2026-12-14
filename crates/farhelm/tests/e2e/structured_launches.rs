@@ -87,6 +87,16 @@ printf '%s\n' 'grok 1.0.106'
         marker
     }
 
+    /// How many times the fake `codex` has been run as Codex's home probe
+    /// (`app-server …`), answered or not.
+    pub(crate) fn codex_home_probes(&self) -> usize {
+        match std::fs::read_to_string(self.bin.path().join(CODEX_HOME_PROBES)) {
+            Ok(lines) => lines.lines().count(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => 0,
+            Err(error) => panic!("read the fake Codex's probe log: {error}"),
+        }
+    }
+
     /// Configure the fixture-owned login home to find these fake harnesses.
     ///
     /// The production launcher deliberately uses a login shell, which may
@@ -95,6 +105,46 @@ printf '%s\n' 'grok 1.0.106'
     /// the fake names out of the test process and the operator's home.
     pub(crate) fn login_home_with_fake_path(&self) -> std::ffi::OsString {
         self.login_home_with_setup("")
+    }
+
+    /// `seams` with sessions launched through this fixture's login shell: its
+    /// verified Bash, as both the supervisor's launch shell and the session's
+    /// `SHELL`, and its private login home, whose `PATH` finds the fake
+    /// executables by name ([`Self::login_home_with_fake_path`]).
+    ///
+    /// Any test that starts a Codex session with Farhelm's per-session
+    /// profile (hooks on, the default, are enough) needs this or its own
+    /// equivalent, even when its agent is not one of this fixture's fakes.
+    /// Before such a launch the shim asks Codex where its home is, and a
+    /// custom command's question goes to plain `codex` on the login shell's
+    /// `PATH` (R-3E2NR). Without a fixture login shell that question reaches
+    /// whatever `codex` the developer's own login shell finds, real Codex
+    /// included, or none at all, and a question nobody answers fails the
+    /// launch. This fixture's fake `codex` answers it the way Codex does
+    /// ([`CODEX_HOME_PROBE_ANSWER`]) and logs it
+    /// ([`Self::codex_home_probes`]), so a test can also show that the
+    /// question reached the fake.
+    pub(crate) fn login_shell_seams(&self, mut seams: SupervisorSeams) -> SupervisorSeams {
+        assert!(
+            !seams
+                .launch_env
+                .iter()
+                .any(|(name, _)| name == "HOME" || name == "SHELL"),
+            "premise: the test has not chosen its own login shell: {:?}",
+            seams.launch_env
+        );
+        let shell = self.bash_shell().to_string_lossy().into_owned();
+        seams.launch_env.extend([
+            (
+                "HOME".to_string(),
+                self.login_home_with_fake_path()
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+            ("SHELL".to_string(), shell.clone()),
+        ]);
+        seams.launch_shell = Some(shell);
+        seams
     }
 
     /// Set up the target environment after the system login profile has run.
@@ -283,6 +333,18 @@ printf '%s\n' 'grok 1.0.106'
     }
 }
 
+/// The fake `codex`'s answer to Codex's home probe: the one JSON-RPC line
+/// `codex app-server --listen stdio://` sends back for `initialize`, naming
+/// the home Codex itself would resolve from its environment. A wrapper that
+/// changes `CODEX_HOME` before running the fake therefore changes the answer,
+/// exactly as it would for the real program.
+const CODEX_HOME_PROBE_ANSWER: &str =
+    r#"printf '{"id":0,"result":{"codexHome":"%s"}}\n' "${CODEX_HOME:-$HOME/.codex}""#;
+
+/// The file in the fixture's executable directory where the fake `codex`
+/// logs one line per home probe.
+const CODEX_HOME_PROBES: &str = "codex.home-probes";
+
 /// Create the named fixture entry points without changing PATH.
 ///
 /// Each wrapper emits a monotonic, per-harness generation before handing its
@@ -324,13 +386,30 @@ fi"#;
         let counter = bin.path().join(format!("{name}.generation"));
         // A version probe precedes the first real invocation. Counting it
         // as a launch would hide both missing and duplicate generations.
-        let probe = if name == "grok" {
-            r#"if [ "$#" = 1 ] && [ "$1" = --version ]; then
+        // Codex's is the home probe a launch with a per-launch profile runs
+        // first (`app-server --listen stdio://`, R-T7RS3): answered the way
+        // Codex answers it, with the home Codex would resolve, so it neither
+        // counts as a launch nor holds the probe until its deadline. Each
+        // probe also leaves a line in `codex.home-probes`
+        // ([`FakeHarness::codex_home_probes`]), so a test can tell a probe
+        // that answered from one that never ran.
+        let probe = match name {
+            "grok" => r#"if [ "$#" = 1 ] && [ "$1" = --version ]; then
   printf '%s\n' 'grok 2.0.15 (f5c6f2a85b5a, public 1.0.106) [unified]'
   exit 0
 fi"#
-        } else {
-            ""
+            .to_string(),
+            "codex" => format!(
+                r#"if [ "$1" = app-server ]; then
+  printf 'probe\n' >> {}
+  IFS= read -r _
+  {answer}
+  exit 0
+fi"#,
+                shell_words::quote(&bin.path().join(CODEX_HOME_PROBES).to_string_lossy()),
+                answer = CODEX_HOME_PROBE_ANSWER,
+            ),
+            _ => String::new(),
         };
         std::fs::write(
             &executable,
@@ -1149,7 +1228,7 @@ async fn grok_build_retries_use_the_hook_consent_accepted_before_the_crash() {
 
         let h = h
             .restart_supervisor(|state| async move {
-                Supervisor::new_with_seams(
+                crate::harness::new_supervisor(
                     &state,
                     farhelm_bin().into(),
                     SupervisorTimeouts::default(),
@@ -1337,7 +1416,8 @@ async fn opencode_forwards_the_selected_model_and_named_start() {
 /// The create reply says nothing about exec. Wait for the host's exit
 /// record and let the supervisor classify any shim failure before reading
 /// the final status and the diagnostic left on the session's terminal.
-async fn opencode_failure(h: &Harness, id: &str) -> (SessionStatus, String) {
+/// Shared by the OpenCode refusals and the Codex home probe's.
+async fn failed_launch(h: &Harness, id: &str) -> (SessionStatus, String) {
     wait_for_dead_agent(&h.sup, h.state.path(), id).await;
     h.sup.reconcile_for_test().await;
     let ended = wait_for_non_live_status(&h.client, id, 30).await;
@@ -1374,7 +1454,7 @@ async fn opencode_leaves_existing_configuration_to_an_omitted_model() {
     let empty = vec!["env".into(), "OPENCODE_CONFIG_CONTENT=".into()];
     for prefix in [configured, empty] {
         let created = launch_opencode(&h, &fixture, Some("grok-4.6"), Some(prefix), false).await;
-        let (status, text) = opencode_failure(&h, &created.id).await;
+        let (status, text) = failed_launch(&h, &created.id).await;
         assert!(
             !text.contains("synthetic-secret"),
             "the terminal disclosed the setting"
@@ -1394,7 +1474,7 @@ async fn missing_opencode_only_exits_once_the_model_guard_runs() {
     let fixture = fake_harness();
     let h = opencode_harness(&fixture, None).await;
     let bare = launch_opencode(&h, &fixture, None, None, false).await;
-    let (status, _) = opencode_failure(&h, &bare.id).await;
+    let (status, _) = failed_launch(&h, &bare.id).await;
     let SessionStatus::Error { detail, .. } = status else {
         panic!("expected a shim exec failure, got {status:?}");
     };
@@ -1404,7 +1484,7 @@ async fn missing_opencode_only_exits_once_the_model_guard_runs() {
     );
 
     let guarded = launch_opencode(&h, &fixture, Some("grok-4.6"), None, false).await;
-    let (status, text) = opencode_failure(&h, &guarded.id).await;
+    let (status, text) = failed_launch(&h, &guarded.id).await;
     assert_eq!(
         status,
         SessionStatus::Exited {
@@ -1691,7 +1771,7 @@ async fn a_stored_direct_agent_session_without_a_conversation_refuses_a_plain_re
                 1
             );
             drop(conn);
-            Supervisor::new_with_seams(
+            crate::harness::new_supervisor(
                 &state,
                 farhelm_bin().into(),
                 SupervisorTimeouts::default(),

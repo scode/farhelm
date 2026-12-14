@@ -20,3 +20,12 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - undated (R-6E396): `--stdin-idle-limit-secs` shipped in the same release as Tensorlake host support, and new Podman
   environments carry a prepared helper, so every supported environment helper has the option; that is why passing it
   unconditionally on environment routes is safe; source: I0677.2.
+
+## Drift tests and the real vendor configuration
+
+- 2026-12-13 (R-J8PDG): the summary said drift tests never write Farhelm's hook files into the user's real vendor
+  configuration, broader than its reason, which is about persistent hook files that outlive a run. Once Codex's hooks
+  moved into a per-launch profile in the Codex home, the Codex cases that run against the user's real home write that
+  file there for the life of their session. The rule now covers only persistent hook files, the ones its reason is
+  about, and its detail says a per-launch file removed with its session is allowed; source: the `codex-profile-launches`
+  plan, whose approved per-session profile (R-T7RS3) is such a file.

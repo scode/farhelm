@@ -48,8 +48,21 @@ fn legacy_config() -> ContainerConfig {
 /// Both supervisors run without a user manager (`scopeless_seams`), so the
 /// tests' closing Delete does not depend on the restarted supervisor's
 /// systemd probe answering in time.
+///
+/// The first one also runs with hooks off. Its launch declares Codex but
+/// runs `true`, and a hooked Codex launch carries a per-session profile
+/// whose shim first asks the launch's program where Codex's home is; `true`
+/// cannot answer, which fails the launch. Nothing here is about hooks or
+/// the profile, so the launch carries neither and `true` simply runs.
 async fn legacy_session() -> (Harness, SessionInfo, farhelm_teststate::TestDir) {
-    let h = harness_with_seams(SupervisorTimeouts::default(), scopeless_seams()).await;
+    let h = harness_with_seams(
+        SupervisorTimeouts::default(),
+        SupervisorSeams {
+            agent_hooks: farhelm_supervisor::agent_kind::AgentHooks::None,
+            ..scopeless_seams()
+        },
+    )
+    .await;
     let cwd = farhelm_teststate::tempdir().unwrap();
     let session = h
         .client
@@ -99,7 +112,7 @@ async fn legacy_session() -> (Harness, SessionInfo, farhelm_teststate::TestDir) 
                 1
             );
             drop(conn);
-            Supervisor::new_with_seams(
+            crate::harness::new_supervisor(
                 &state,
                 farhelm_bin().into(),
                 SupervisorTimeouts::default(),

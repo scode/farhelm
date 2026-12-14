@@ -264,6 +264,117 @@ pub struct LaunchSpec {
     /// terminal launch, whose descriptors the shim leaves alone.
     #[serde(default)]
     pub protocol_stdio: bool,
+    /// A per-launch configuration file the shim writes into the agent's own
+    /// configuration home before exec, which the launch's arguments name
+    /// (today only Codex's `--profile`). The integration decided its
+    /// contents and its place (`agent_kind`); the shim only learns the home
+    /// (from the agent itself when the profile says how, else from the login
+    /// shell's environment) and writes it ([`LaunchProfile`]).
+    /// `None` (the serde default, every older spec, and every launch whose
+    /// integration had nothing to put in one) writes nothing. Skipped when
+    /// absent so a launch without one keeps its spec bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<LaunchProfile>,
+}
+
+/// One launch's configuration file in the agent's own configuration home,
+/// as the integration composed it, with nothing in it the shim must interpret.
+///
+/// Why the shim writes it rather than the supervisor: the home is whatever the
+/// agent's command resolves after the login shell's startup (`CODEX_HOME`,
+/// say), which is only known after shell startup, exactly as for the Claude
+/// trust edit (R-MJSN5); [`HomeProbe`] asks the agent itself. Why the fields
+/// are plain data rather than a harness enum: the shim stays ignorant of
+/// harnesses (R-48XTJ); every per-harness answer (the variable, the
+/// fallback, the probe, the name and the contents) comes from `agent_kind`
+/// and the supervisor's launch composition.
+///
+/// The contents are non-secret by contract: a bearer token never goes here,
+/// only the name of the environment variable that carries it (R-QRTWV). The
+/// written file is 0600 anyway, because it can hold the launch's hook command
+/// lines and the blocked-agent instruction.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LaunchProfile {
+    /// The environment variable that names the configuration home in the
+    /// login shell's environment, when set to a nonempty value.
+    pub home_env: String,
+    /// The home's path relative to `$HOME`, used when `home_env` is unset or
+    /// empty.
+    pub home_fallback: String,
+    /// The file's name inside the home: one plain path component, which the
+    /// shim refuses otherwise.
+    pub file_name: String,
+    /// The complete file contents.
+    pub contents: String,
+    /// How to ask the agent itself which home it will read, when the
+    /// integration knows a way ([`HomeProbe`]). When present, the shim writes
+    /// the file into the home the agent reports, and refuses the launch when
+    /// it gets no answer; `home_env`/`home_fallback` are then never consulted.
+    /// `None` (the serde default, and a spec written before the field
+    /// existed, which only a development build of the profile change can
+    /// leave) resolves the home from the login shell alone.
+    /// Skipped when absent so such a spec keeps its bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home_probe: Option<HomeProbe>,
+}
+
+/// A program the shim runs, right before writing a [`LaunchProfile`], to ask
+/// the agent which configuration home it will read: one JSON request line
+/// on the program's stdin, the home read from the first response line that
+/// carries one, and end of input only once that line has arrived.
+///
+/// Why a launch would ask rather than read the login shell's variable: the
+/// agent's own command can change the home after the login shell has set it
+/// (a wrapper prefix like `env CODEX_HOME=…`, or a wrapper script installed
+/// under the agent's name on `PATH`), and nothing the shim can see tells it
+/// so. An agent that finds no file under the name its arguments give may
+/// simply run without it, so a file written to the wrong home is a silent
+/// loss of everything in it. Running the launch's own command (prefix and
+/// program, with a request in place of its own arguments) is the one way to
+/// learn the home it will really use. What the program is and why it is
+/// safe to run is the integration's business (Codex's in
+/// `agent_kind/codex.rs`); the shim only runs the argv it is given.
+///
+/// The bounds: the program gets the agent's own environment and directory
+/// but never the session's credentials (it is not the agent and authorizes
+/// nothing), leads its own process group, has its stderr discarded and its
+/// stdout read up to [`HOME_PROBE_STDOUT_CAP`] until it answers, and has
+/// its group killed once it has answered and exited (or
+/// [`HOME_PROBE_EXIT_GRACE`] after the answer), or at [`HOME_PROBE_DEADLINE`]
+/// without an answer.
+///
+/// Any failure refuses the launch through the launch failure sentinel
+/// ([`launch_profile_path`]), and nothing is written. Without the agent's
+/// answer the shim cannot know where the agent will look, and guessing the
+/// login shell's home would bring back exactly the silent loss the probe
+/// exists to prevent: an agent whose command moved its home runs without its
+/// hooks, endpoint and, for a Guarded session, the approval settings that
+/// keep later conversations Guarded. A refusal the user can read and fix is
+/// better than a session that quietly runs without what it was launched
+/// with (R-T7RS3; the maintainer's call, `spec-lore/HISTORY.md`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HomeProbe {
+    /// The exact program and arguments to run, already wrapped in `bash -c`
+    /// when the launch's own command is (a raw wrapper prefix).
+    pub argv: Vec<String>,
+    /// The one request line written to the program's stdin, without its
+    /// newline. When it is a JSON object with an `id`, only a response line
+    /// carrying the same `id` counts as the answer.
+    pub request: String,
+    /// The JSON pointer (RFC 6901) naming the home in a response line, such
+    /// as `/result/codexHome`. Only a nonempty absolute path there counts.
+    pub home_pointer: String,
+    /// The agent's name for people, for the refusal a failed probe leaves
+    /// in the launch failure sentinel ([`home_probe_refusal`]).
+    pub agent_name: String,
+    /// What a person can do about a probe that got no answer, in the
+    /// integration's own words, which the refusal ends with. The shim cannot
+    /// word it itself: what the program must pass through (Codex's
+    /// `app-server`) is the integration's business, not the shim's
+    /// (R-48XTJ). Empty (the serde default) ends the refusal after its
+    /// reason.
+    #[serde(default)]
+    pub advice: String,
 }
 
 /// The descriptor the protocol pre-step parks a directly integrated agent's
@@ -975,6 +1086,24 @@ pub(crate) struct LaunchArtifacts {
     waypoint: PathBuf,
     handoff: PathBuf,
     host: PathBuf,
+    profile_record: PathBuf,
+}
+
+/// The extension of a launch's profile record ([`LaunchArtifacts::profile_record`]).
+///
+/// It names Codex because Codex is the only integration whose launches carry a
+/// [`LaunchProfile`] today; nothing reading the record depends on the harness,
+/// since the record holds only the written file's path.
+const PROFILE_RECORD_EXTENSION: &str = "codex-profile";
+
+/// Whether a launch-directory entry name is a profile record, which the
+/// startup sweep keeps and Delete unlinks the target of before removing it.
+/// Only the extension is checked; callers pair it with
+/// [`parse_launch_file_name`] for the owner.
+pub(crate) fn is_profile_record_name(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .is_some_and(|extension| extension == PROFILE_RECORD_EXTENSION)
 }
 
 impl LaunchArtifacts {
@@ -998,6 +1127,7 @@ impl LaunchArtifacts {
             waypoint: spec.with_extension("waypoint"),
             handoff: spec.with_extension("handoff"),
             host: spec.with_extension("host"),
+            profile_record: spec.with_extension(PROFILE_RECORD_EXTENSION),
         }
     }
 
@@ -1029,6 +1159,22 @@ impl LaunchArtifacts {
     /// starter by; it holds no credential.
     pub(crate) fn host(&self) -> &Path {
         &self.host
+    }
+
+    /// Where the shim records the absolute path of the [`LaunchProfile`] it
+    /// wrote for this launch, before writing the file itself, so that the
+    /// supervisor can unlink exactly that file once the launch is over
+    /// ([`unlink_recorded_profile`]) without knowing the agent's
+    /// configuration home. It holds no credential.
+    ///
+    /// Its lifetime differs from the shim's other evidence: settlement and the
+    /// startup sweep leave it alone (the file it names lives as long as the
+    /// launch's agent may), and it goes only once its file was unlinked, at a
+    /// failed launch's unwind, a Restart that superseded the launch, or the
+    /// session's Delete. Nothing sweeps the configuration home for files whose
+    /// record was lost (R-7NVTN).
+    pub(crate) fn profile_record(&self) -> &Path {
+        &self.profile_record
     }
 
     /// Unlink only a spec whose bytes the shim has already read, before parsing.
@@ -1137,12 +1283,22 @@ pub(crate) fn tab_host_record_path(state_dir: &Path, id: &str, tab_id: &str) -> 
 /// their launch. A terminal tab in a host leaves only its host record, named
 /// by its tab id rather than a generation ([`tab_host_record_path`]); the
 /// tab form is recognized for `.host` alone, since nothing else is ever
-/// written for a tab.
+/// written for a tab. A launch's profile record (`.codex-profile`,
+/// [`LaunchArtifacts::profile_record`]) is recognized too, so that Delete
+/// enumerates it; every caller that removes a recognized file must unlink the
+/// file it names first, and the startup sweep keeps it.
 pub fn parse_launch_file_name(name: &str) -> Option<(&str, LaunchFileOf<'_>)> {
     let (rest, extension) = name.rsplit_once('.')?;
     if !matches!(
         extension,
-        "json" | "status" | "waypoint" | "handoff" | "held" | "launched" | "host"
+        "json"
+            | "status"
+            | "waypoint"
+            | "handoff"
+            | "held"
+            | "launched"
+            | "host"
+            | PROFILE_RECORD_EXTENSION
     ) {
         return None;
     }
@@ -1439,6 +1595,41 @@ pub fn exec_launch_spec_with_seam(
             Ok(())
         });
     }
+    // After the directory entry and the trust edit, so a relative home
+    // resolves against the directory the agent starts in, and right before
+    // exec, so a refusal above leaves no file behind. Unlike the trust edit,
+    // a profile the launch's arguments name is not optional: the agent would
+    // run without its hooks or endpoint, so every failure to write it is a
+    // launch error. The home probe runs here too, in the directory and
+    // environment the agent is about to get, and a probe that gets no answer
+    // is a launch error as well: without it the file's place is a guess.
+    let written_profile = match &spec.profile {
+        Some(profile) => {
+            match write_launch_profile(&spec, profile, artifacts.profile_record(), seam) {
+                Ok(path) => Some(path),
+                Err(error) => {
+                    let report = record_launch_failure(status_path, format!("{error:#}"), seam);
+                    return error.context(report);
+                }
+            }
+        }
+        None => None,
+    };
+    // A launch that fails from here on never runs the agent that would read
+    // the profile, so the shim takes its own file back. Best effort: the
+    // supervisor's unwind retries from the record.
+    let discard_profile = || {
+        if let Some(path) = &written_profile {
+            match unlink_profile_file(path) {
+                Ok(true) => {}
+                Ok(false) => tracing::warn!(path = %path.display(),
+                    "the failed launch's profile is no longer a regular file; left in place"),
+                Err(error) => {
+                    tracing::warn!(%error, "could not remove the failed launch's profile")
+                }
+            }
+        }
+    };
 
     // No synthetic screen is written to the terminal before `exec`. The shim once
     // painted a "preamble" here — the previous run's captured last screen,
@@ -1471,6 +1662,7 @@ pub fn exec_launch_spec_with_seam(
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
             // Starting on top of an occupied path could let an earlier
             // attempt qualify input for this launch.
+            discard_profile();
             let report = record_launch_failure(
                 status_path,
                 format!("creating launch handoff: {error}"),
@@ -1491,6 +1683,7 @@ pub fn exec_launch_spec_with_seam(
     if marked_handoff && let Err(error) = std::fs::remove_file(handoff) {
         tracing::warn!(%error, "could not clear the failed launch's handoff marker");
     }
+    discard_profile();
     let report = format!(
         "exec_failed argv0={} errno={}: {err}",
         spec.argv[0],
@@ -1498,6 +1691,473 @@ pub fn exec_launch_spec_with_seam(
     );
     let report = record_launch_failure(status_path, report, seam);
     anyhow::Error::from(err).context(report)
+}
+
+// ---- Per-launch profiles ----------------------------------------------------------
+//
+// A launch's [`LaunchProfile`] is written by the shim into the agent's own
+// configuration home and removed by the supervisor once the launch is over.
+// The two sides never share the home's location: the shim learns it (from the
+// agent itself when the profile says how to ask, else the login shell) and
+// records the exact path it wrote in
+// the launch directory ([`LaunchArtifacts::profile_record`]), and the
+// supervisor unlinks only what
+// a record names. The user's own configuration (Codex's `config.toml`) is
+// never opened: the shim writes one file of the integration's own name and
+// the supervisor removes only that file.
+
+/// The prefix every launch profile's file name carries, whichever harness
+/// composed it.
+///
+/// The profile lands in a directory the user owns, beside their own files,
+/// and the supervisor later unlinks whatever path a record in its state
+/// directory names. Requiring the prefix on both sides means a bad file name
+/// from an integration, or a corrupted record, can never make the shim
+/// overwrite or the supervisor remove a file that is not Farhelm's
+/// (`config.toml`, say); R-T7RS3 promises a Farhelm-named file anyway.
+pub(crate) const PROFILE_FILE_PREFIX: &str = "farhelm-";
+
+/// Where the profile file of a launch without a probe goes: `<home>/<file_name>`, with
+/// the home taken from the login shell's environment as the agent itself would see it.
+///
+/// Only a profile without a [`HomeProbe`] comes here: one written before the
+/// probe existed, or one whose integration knows no way to ask. A profile
+/// with a probe never falls back to this; a failed probe refuses the launch
+/// ([`launch_profile_path`]).
+///
+/// `lookup` reads one environment variable and `cwd` is the directory the
+/// shim has entered; both are inputs so tests can pin every case without
+/// touching the test process's own environment.
+///
+/// The home is `profile.home_env` when that is set and nonempty, resolved
+/// against `cwd` when relative (the agent starts in the same directory), and
+/// otherwise `$HOME/<home_fallback>`, which requires an absolute `HOME`.
+/// Returns the reason when it refuses. Refusals cover a home or `HOME`
+/// that is not valid UTF-8 (R-039HR: converting one would write somewhere the
+/// agent never looks), an unusable `HOME`, a file name that is not one plain
+/// path component, and one that does not start with [`PROFILE_FILE_PREFIX`].
+pub(crate) fn resolve_profile_path(
+    profile: &LaunchProfile,
+    lookup: impl Fn(&str) -> Option<std::ffi::OsString>,
+    cwd: &Path,
+) -> Result<PathBuf, String> {
+    let name = profile_file_name(profile)?;
+    let home = match lookup(&profile.home_env).filter(|value| !value.is_empty()) {
+        Some(value) => {
+            let value = value.into_string().map_err(|value| {
+                format!(
+                    "{} ({}) is not valid UTF-8; Farhelm supports only UTF-8 paths",
+                    profile.home_env,
+                    Path::new(&value).display()
+                )
+            })?;
+            cwd.join(value)
+        }
+        None => {
+            let home = lookup("HOME")
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| {
+                    format!(
+                        "neither {} nor HOME is set, so the launch profile has no home",
+                        profile.home_env
+                    )
+                })?
+                .into_string()
+                .map_err(|value| {
+                    format!(
+                        "HOME ({}) is not valid UTF-8; Farhelm supports only UTF-8 paths",
+                        Path::new(&value).display()
+                    )
+                })?;
+            let home = PathBuf::from(home);
+            if !home.is_absolute() {
+                return Err(format!(
+                    "HOME ({}) is not absolute, so the launch profile has no home",
+                    home.display()
+                ));
+            }
+            home.join(&profile.home_fallback)
+        }
+    };
+    Ok(home.join(name))
+}
+
+/// The profile's file name, refused unless it is one plain path component
+/// starting with [`PROFILE_FILE_PREFIX`], wherever its home comes from.
+fn profile_file_name(profile: &LaunchProfile) -> Result<&str, String> {
+    let name = profile.file_name.as_str();
+    if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\0']) {
+        return Err(format!(
+            "the launch profile's file name {name:?} is not a plain file name"
+        ));
+    }
+    if !name.starts_with(PROFILE_FILE_PREFIX) {
+        return Err(format!(
+            "the launch profile's file name {name:?} does not start with {PROFILE_FILE_PREFIX:?}"
+        ));
+    }
+    Ok(name)
+}
+
+// ---- Asking the agent for its home ------------------------------------------------
+//
+// A [`HomeProbe`] runs the launch's own command, with a request in place of
+// the agent's arguments, so the profile lands in the home the agent will
+// really read even when its command changes the home after the login shell
+// (the type's docs say why that matters). The probe is a precondition with a
+// hard budget: an agent that does not answer within it is not launched, and
+// the launch failure sentinel says why and what to check. Falling back to
+// the login shell's home instead would be right only when the command does
+// not move the home, which is exactly what the shim cannot tell.
+
+/// How long the shim waits for a home probe's answer before killing its
+/// process group and refusing the launch; an answered probe's exit grace
+/// never runs past it either. Codex itself answers in about a second, but
+/// the probe runs through the session's wrapper, and one that starts a
+/// container or fetches Codex first can take far longer. Missing the
+/// deadline refuses the launch, so it is sized for those wrappers rather
+/// than for Codex; what it bounds is how long a probe that will never
+/// answer delays the session's error.
+const HOME_PROBE_DEADLINE: Duration = Duration::from_secs(30);
+
+/// The most stdout a home probe may print before its answer. The answer is
+/// one short line, after at most a few notifications; a program printing
+/// more than this is not answering the request.
+const HOME_PROBE_STDOUT_CAP: usize = 64 * 1024;
+
+/// How long a home probe that has answered gets to exit on its own once its
+/// stdin closes, before its process group is killed anyway. Codex exits at
+/// once at the end of its input; the grace only spares it being killed
+/// while it shuts down, and caps what a wrapper that lingers can cost.
+const HOME_PROBE_EXIT_GRACE: Duration = Duration::from_secs(2);
+
+/// Why a home probe gave no usable home, worded to sit inside the refusal's
+/// "could not ask <agent> where its configuration folder is (…)"
+/// ([`home_probe_refusal`]). None of these carry the program's output, which
+/// the refusal never prints: it can be anything a wrapper chose to say.
+#[derive(Debug, PartialEq, Eq)]
+enum HomeProbeFailure {
+    /// The program could not be started (missing, not executable).
+    NotStarted(String),
+    /// Running or reading it failed after the start.
+    Failed(String),
+    /// It was still running at the deadline.
+    TimedOut,
+    /// It printed more than [`HOME_PROBE_STDOUT_CAP`].
+    TooMuchOutput,
+    /// It exited without a response line naming a usable home.
+    NoAnswer,
+}
+
+impl std::fmt::Display for HomeProbeFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            HomeProbeFailure::NotStarted(error) => write!(f, "it could not be started: {error}"),
+            HomeProbeFailure::Failed(error) => write!(f, "running it failed: {error}"),
+            HomeProbeFailure::TimedOut => write!(
+                f,
+                "it did not answer within {} seconds",
+                HOME_PROBE_DEADLINE.as_secs()
+            ),
+            HomeProbeFailure::TooMuchOutput => f.write_str("it printed far more than an answer"),
+            HomeProbeFailure::NoAnswer => f.write_str("it exited without naming a usable folder"),
+        }
+    }
+}
+
+/// The command a home probe runs: the launch's environment contract for
+/// every child the shim starts ([`launch_child_command`]: PATH, session
+/// markers, scrubbed authority), plus the agent's own extra environment and
+/// `PWD`, exactly as [`agent_command_with_browser`] gives the agent.
+///
+/// What it deliberately lacks is what only the agent may hold: the session
+/// token and the supervisor socket, which authorize spawns against the
+/// supervisor. The probe is not the agent, and a wrapper it runs through
+/// must not get a credential the user never meant it to see twice. No
+/// `BROWSER` fallback either: the probe opens nothing.
+fn home_probe_command(probe: &HomeProbe, spec: &LaunchSpec) -> std::process::Command {
+    let mut command = launch_child_command(&probe.argv[0], spec);
+    command
+        .args(&probe.argv[1..])
+        .envs(spec.env.iter().map(|(name, value)| (name, value)));
+    if let Some(directory) = &spec.working_directory {
+        command.env("PWD", directory);
+    }
+    command
+}
+
+/// Run `command` as `probe` describes and return the home it reports, or why
+/// it reported none, within `deadline`.
+///
+/// `command` is [`home_probe_command`]'s in production; tests pass their own
+/// deadline so a hang costs them a fraction of a second. The request goes to
+/// the program's stdin, which stays open until a stdout line answers it
+/// ([`run_until_answered`] says why Codex needs that) and is closed then, so
+/// a program that serves until the end of its input exits on its own. The
+/// program runs as its own process group, which is killed and reaped
+/// however the probe ends, so nothing it started outlives the probe. Its
+/// exit status is not consulted: the answer line is self-identifying
+/// (matching `id`, absolute path), and a program that printed one and then
+/// exited unhappily still answered.
+///
+/// [`run_until_answered`]: crate::bounded_command::run_until_answered
+async fn ask_profile_home(
+    probe: &HomeProbe,
+    command: std::process::Command,
+    deadline: Duration,
+) -> Result<PathBuf, HomeProbeFailure> {
+    use crate::bounded_command::{Asked, Ended, run_until_answered};
+    let mut command = tokio::process::Command::from(command);
+    let mut request = probe.request.clone().into_bytes();
+    request.push(b'\n');
+    let deadline = tokio::time::Instant::now() + deadline;
+    let asked = run_until_answered(
+        &mut command,
+        &request,
+        deadline,
+        HOME_PROBE_EXIT_GRACE,
+        HOME_PROBE_STDOUT_CAP,
+        |stdout| reported_home(stdout, &probe.request, &probe.home_pointer),
+    )
+    .await;
+    match asked {
+        Ok(Asked::Answered(home)) => Ok(home),
+        Ok(Asked::Unanswered(Ended::Exited(_))) => Err(HomeProbeFailure::NoAnswer),
+        Ok(Asked::Unanswered(Ended::TimedOut)) => Err(HomeProbeFailure::TimedOut),
+        Ok(Asked::Unanswered(Ended::OutputOverCap)) => Err(HomeProbeFailure::TooMuchOutput),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Err(HomeProbeFailure::NotStarted(error.to_string()))
+        }
+        Err(error) => Err(HomeProbeFailure::Failed(error.to_string())),
+    }
+}
+
+/// The home in the first line of `stdout` that answers `request`: a JSON
+/// value whose `id` matches the request's (when the request has one) and
+/// whose `pointer` names a nonempty absolute path with no NUL.
+///
+/// Lines that are not JSON, answer something else, or name a relative or
+/// empty path are skipped, so log lines or notifications before the answer
+/// do no harm. A relative home is refused rather than resolved: the program
+/// that reported it ran in the session directory, but nothing says the
+/// agent's notion of "relative" is that directory.
+fn reported_home(stdout: &[u8], request: &str, pointer: &str) -> Option<PathBuf> {
+    let request_id = serde_json::from_str::<serde_json::Value>(request)
+        .ok()
+        .and_then(|request| request.get("id").cloned());
+    stdout.split(|&byte| byte == b'\n').find_map(|line| {
+        let response: serde_json::Value = serde_json::from_slice(line).ok()?;
+        if let Some(id) = &request_id
+            && response.get("id") != Some(id)
+        {
+            return None;
+        }
+        let home = response.pointer(pointer)?.as_str()?;
+        let path = Path::new(home);
+        (path.is_absolute() && !home.contains('\0')).then(|| path.to_path_buf())
+    })
+}
+
+/// [`ask_profile_home`] from the synchronous shim, with the production
+/// deadline and command. Like [`shim_grok_version_ok`], it runs on a private
+/// current-thread runtime that is dropped before the shim execs.
+fn shim_profile_home(probe: &HomeProbe, spec: &LaunchSpec) -> Result<PathBuf, HomeProbeFailure> {
+    // A spec is data from disk; an empty argv must not reach the indexing in
+    // `home_probe_command`.
+    if probe.argv.is_empty() {
+        return Err(HomeProbeFailure::NotStarted("it has no program".into()));
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| HomeProbeFailure::Failed(error.to_string()))?;
+    runtime.block_on(ask_profile_home(
+        probe,
+        home_probe_command(probe, spec),
+        HOME_PROBE_DEADLINE,
+    ))
+}
+
+/// The launch failure a home probe without a usable answer leaves in the
+/// launch failure sentinel, which is the error the user sees on the session:
+/// which agent could not be asked, why, and the integration's advice.
+///
+/// Worded for the person who has to fix it, not for Farhelm: it says the
+/// session was not started rather than that a file could not be written,
+/// because the profile never got as far as a write.
+fn home_probe_refusal(probe: &HomeProbe, failure: &HomeProbeFailure) -> String {
+    let agent = &probe.agent_name;
+    let refusal = format!(
+        "Farhelm could not ask {agent} where its configuration folder is ({failure}), \
+         so it did not start this session without its settings."
+    );
+    match probe.advice.trim() {
+        "" => refusal,
+        advice => format!("{refusal} {advice}"),
+    }
+}
+
+/// Where this launch's profile goes: the home the agent reports when the
+/// profile carries a [`HomeProbe`], else the login shell's home
+/// ([`resolve_profile_path`]).
+///
+/// A probe that gets no usable answer refuses the launch with
+/// [`home_probe_refusal`] and never falls back to the login shell's home
+/// (the probe's docs say why). A probed home is used as given (it is
+/// absolute UTF-8 by construction, being a JSON string); whether it can be
+/// written is [`publish_launch_profile`]'s question, and a failure there is
+/// a launch error like any other.
+///
+/// Every refusal happens before [`publish_launch_profile`] records or writes
+/// anything, so a refused launch leaves no profile and no record for the
+/// supervisor's cleanup to follow.
+fn launch_profile_path(
+    spec: &LaunchSpec,
+    profile: &LaunchProfile,
+    cwd: &Path,
+) -> anyhow::Result<PathBuf> {
+    let unusable =
+        |reason: String| anyhow::anyhow!("Farhelm could not write this launch's profile: {reason}");
+    let Some(probe) = &profile.home_probe else {
+        return resolve_profile_path(profile, |name| std::env::var_os(name), cwd).map_err(unusable);
+    };
+    let name = profile_file_name(profile).map_err(unusable)?;
+    shim_profile_home(probe, spec)
+        .map(|home| home.join(name))
+        .map_err(|failure| anyhow::anyhow!(home_probe_refusal(probe, &failure)))
+}
+
+/// Write `profile` for this launch and return the path written.
+///
+/// The home comes from [`launch_profile_path`]: the agent's answer to the
+/// profile's probe, or, for a profile without one, the login shell's
+/// environment. Its refusals (a failed probe among them) come back as they
+/// are, since they already say what went wrong in the user's terms.
+///
+/// The record at `record` is written first, so that whatever happens to the
+/// profile write a later cleanup knows which file to look for; a launch whose
+/// record cannot be written is refused rather than leaving a file nothing will
+/// ever remove. The profile itself is a 0600 file staged beside its
+/// destination and renamed over it (`files::overwrite_private_file_sync`),
+/// so a reader sees the whole old file or the whole new one and the write
+/// never follows a symlink. Anything at the destination that is not a
+/// regular file (a symlink, a directory) is refused instead of replaced: the
+/// name is Farhelm's, and something else holding it is not Farhelm's to
+/// remove. The home is created (0700) when missing.
+fn write_launch_profile(
+    spec: &LaunchSpec,
+    profile: &LaunchProfile,
+    record: &Path,
+    seam: &dyn crate::files::FaultSeam,
+) -> anyhow::Result<PathBuf> {
+    let cwd = std::env::current_dir().context("reading the session directory")?;
+    let path = launch_profile_path(spec, profile, &cwd)?;
+    publish_launch_profile(profile, &path, record, seam).with_context(|| {
+        format!(
+            "Farhelm could not write this launch's profile {}",
+            path.display()
+        )
+    })?;
+    Ok(path)
+}
+
+/// The I/O half of [`write_launch_profile`], for an already resolved `path`.
+fn publish_launch_profile(
+    profile: &LaunchProfile,
+    path: &Path,
+    record: &Path,
+    seam: &dyn crate::files::FaultSeam,
+) -> anyhow::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+
+    let text = path
+        .to_str()
+        .context("the profile path is not valid UTF-8")?;
+    let home = path.parent().context("the profile path has no directory")?;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(home)
+        .with_context(|| format!("creating {}", home.display()))?;
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if !metadata.file_type().is_file() => {
+            anyhow::bail!("something other than a regular file is already there")
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(anyhow::Error::from(error).context("checking what is there")),
+    }
+    crate::files::overwrite_private_file_sync(record, text.as_bytes(), seam)
+        .with_context(|| format!("recording it at {}", record.display()))?;
+    crate::files::overwrite_private_file_sync(path, profile.contents.as_bytes(), seam)
+        .context("writing it")?;
+    Ok(())
+}
+
+/// Unlink a launch profile file, only if it is a regular file.
+///
+/// `Ok(true)` means no file is left: it was unlinked, or was already absent.
+/// `Ok(false)` means something other than a regular file (a symlink, a
+/// directory) holds the path and was left alone: the name was Farhelm's, but
+/// whatever replaced the file is not. Used by the shim for its own failed
+/// launch and by [`unlink_recorded_profile`].
+pub(crate) fn unlink_profile_file(path: &Path) -> std::io::Result<bool> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_file() => match std::fs::remove_file(path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+            _ => Ok(true),
+        },
+        Ok(_) => Ok(false),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(error) => Err(error),
+    }
+}
+
+/// Unlink the profile file a launch's record names, leaving the record.
+///
+/// `Ok` means nothing more can be done for that file, so the caller may
+/// remove the record: the record or the file is already gone, the file was
+/// unlinked, or what the record names cannot be acted on (a record that is not
+/// an absolute UTF-8 path, a file name without [`PROFILE_FILE_PREFIX`], or
+/// something other than a regular file at the path), which is logged and
+/// left. `Err` is an I/O failure a later attempt may get past, so the caller
+/// keeps the record for it.
+///
+/// Blocking; the supervisor calls it on the blocking pool.
+pub(crate) fn unlink_recorded_profile(record: &Path) -> Result<(), String> {
+    let bytes = match std::fs::read(record) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(format!("reading {}: {error}", record.display())),
+    };
+    let target = match String::from_utf8(bytes) {
+        Ok(text) if Path::new(&text).is_absolute() => PathBuf::from(text),
+        _ => {
+            tracing::warn!(record = %record.display(),
+                "a launch profile record names no absolute path; nothing to remove");
+            return Ok(());
+        }
+    };
+    // The shim only ever writes a prefixed name, so a record naming anything
+    // else was not written by it, and the file is not Farhelm's to remove.
+    if !target
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with(PROFILE_FILE_PREFIX))
+    {
+        tracing::warn!(record = %record.display(), path = %target.display(),
+            "a launch profile record names a file that is not Farhelm's; leaving it");
+        return Ok(());
+    }
+    match unlink_profile_file(&target) {
+        Ok(true) => Ok(()),
+        Ok(false) => {
+            tracing::warn!(path = %target.display(),
+                "leaving a launch profile path that is no longer a regular file");
+            Ok(())
+        }
+        Err(error) => Err(format!("removing {}: {error}", target.display())),
+    }
 }
 
 // ---- Grok Build version at Restart and at exec ------------------------------------
@@ -3369,6 +4029,7 @@ mod tests {
             container: None,
             env: Vec::new(),
             protocol_stdio: false,
+            profile: None,
         };
         let browser_override = |command: &std::process::Command| {
             command
@@ -3441,6 +4102,7 @@ mod tests {
             container: None,
             env: vec![("PWD".into(), "/wrong".into())],
             protocol_stdio: false,
+            profile: None,
         };
         let output = agent_command(&spec).output().unwrap();
         assert!(output.status.success(), "{output:?}");
@@ -3477,6 +4139,7 @@ mod tests {
             container: None,
             env: Vec::new(),
             protocol_stdio: false,
+            profile: None,
         };
         std::fs::write(&spec_path, serde_json::to_vec(&spec).unwrap()).unwrap();
         run_exec_failure_child(&spec_path, "real");
@@ -3593,6 +4256,7 @@ mod tests {
             container: None,
             env: Vec::new(),
             protocol_stdio: false,
+            profile: None,
         };
         std::fs::write(&spec_path, serde_json::to_vec(&spec).unwrap()).unwrap();
 
@@ -3657,6 +4321,7 @@ mod tests {
             container: None,
             env: Vec::new(),
             protocol_stdio: false,
+            profile: None,
         };
         assert!(
             !directory.exists(),
@@ -3702,6 +4367,7 @@ mod tests {
             container: None,
             env: Vec::new(),
             protocol_stdio,
+            profile: None,
         };
         let prompt = |protocol_stdio| {
             git_preparation_command(&spec(protocol_stdio))
@@ -3758,6 +4424,7 @@ mod tests {
             container: None,
             env: Vec::new(),
             protocol_stdio: false,
+            profile: None,
         };
         std::fs::write(&spec_path, serde_json::to_vec(&spec).unwrap()).unwrap();
 
@@ -3864,6 +4531,7 @@ mod tests {
             container: None,
             env: Vec::new(),
             protocol_stdio: false,
+            profile: None,
         };
         let mut queued = serde_json::to_value(&spec).unwrap();
         queued["container"] =
@@ -3920,6 +4588,7 @@ mod tests {
             container: None,
             env: Vec::new(),
             protocol_stdio: false,
+            profile: None,
         };
         std::fs::write(&spec_path, serde_json::to_vec(&spec).unwrap()).unwrap();
 
@@ -3961,6 +4630,7 @@ mod tests {
             container: None,
             env: Vec::new(),
             protocol_stdio: false,
+            profile: None,
         };
         std::fs::write(&spec_path, serde_json::to_vec(&spec).unwrap()).unwrap();
 
@@ -4097,6 +4767,7 @@ mod tests {
                 "/opt/farhelm/bin/farhelm".to_string(),
             )],
             protocol_stdio: false,
+            profile: None,
         };
         let value_of = |command: &std::process::Command| {
             command
@@ -4136,6 +4807,7 @@ mod tests {
             container: None,
             env: Vec::new(),
             protocol_stdio: false,
+            profile: None,
         };
         let command = agent_command(&spec);
         let env = command
@@ -4662,6 +5334,7 @@ exec sleep 60
                 container: None,
                 env: Vec::new(),
                 protocol_stdio: false,
+                profile: None,
             };
             std::fs::write(&self.spec_path, serde_json::to_vec(&spec).unwrap()).unwrap();
             self.spec_path.clone()
@@ -8549,6 +9222,888 @@ esac
         assert_eq!(
             preparation_lock_path(&state),
             Path::new("/state/checkout-preparation/wc-1.lock")
+        );
+    }
+
+    // ---- Per-launch profiles ----
+
+    /// A profile fixture shaped like Codex's: `CODEX_HOME`, falling back to
+    /// `$HOME/.codex`, with one Farhelm-named file.
+    fn codex_like_profile(contents: &str) -> LaunchProfile {
+        LaunchProfile {
+            home_env: "CODEX_HOME".to_string(),
+            home_fallback: ".codex".to_string(),
+            file_name: "farhelm-s1-2.config.toml".to_string(),
+            contents: contents.to_string(),
+            home_probe: None,
+        }
+    }
+
+    /// Spec: the profile's home is the login shell's `CODEX_HOME` when set and
+    /// nonempty (relative to the session directory when relative), otherwise
+    /// `$HOME/.codex`; a non-UTF-8 home or `HOME`, a missing or relative
+    /// `HOME`, a file name that is not one plain component, and one that does
+    /// not start with `farhelm-` are refused with a reason.
+    ///
+    /// Why: the agent resolves its home the same way from the same shell, so
+    /// any other answer writes a file it never reads; a non-UTF-8 path
+    /// would have to be converted lossily, landing somewhere else (R-039HR);
+    /// and the home holds the user's own files, which only the prefix keeps a
+    /// wrong integration name from overwriting.
+    #[farhelm_testtrace::test]
+    fn profile_path_follows_the_agents_own_home_resolution() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+
+        let cwd = Path::new("/work/project");
+        let profile = codex_like_profile("");
+        let resolve = |vars: &[(&str, OsString)]| {
+            resolve_profile_path(
+                &profile,
+                |name| {
+                    vars.iter()
+                        .find(|(key, _)| *key == name)
+                        .map(|(_, value)| value.clone())
+                },
+                cwd,
+            )
+        };
+        let file = "farhelm-s1-2.config.toml";
+
+        assert_eq!(
+            resolve(&[("CODEX_HOME", "/codex".into()), ("HOME", "/home/u".into())]),
+            Ok(PathBuf::from("/codex").join(file))
+        );
+        assert_eq!(
+            resolve(&[("CODEX_HOME", "rel".into())]),
+            Ok(cwd.join("rel").join(file)),
+            "a relative home resolves against the session directory"
+        );
+        assert_eq!(
+            resolve(&[("CODEX_HOME", "".into()), ("HOME", "/home/u".into())]),
+            Ok(PathBuf::from("/home/u/.codex").join(file)),
+            "an empty home counts as unset"
+        );
+        assert_eq!(
+            resolve(&[("HOME", "/home/u".into())]),
+            Ok(PathBuf::from("/home/u/.codex").join(file))
+        );
+
+        let not_utf8 = OsString::from_vec(vec![b'/', 0xff]);
+        for (vars, reason) in [
+            (vec![("CODEX_HOME", not_utf8.clone())], "CODEX_HOME"),
+            (vec![("HOME", not_utf8)], "HOME"),
+            (vec![], "neither CODEX_HOME nor HOME"),
+            (vec![("HOME", OsString::from("relative"))], "not absolute"),
+        ] {
+            let refused = resolve(&vars).expect_err("refused");
+            assert!(refused.contains(reason), "{refused}");
+        }
+
+        for name in [
+            "",
+            ".",
+            "..",
+            "a/b",
+            "a\0b",
+            "config.toml",
+            "work.config.toml",
+        ] {
+            let profile = LaunchProfile {
+                file_name: name.to_string(),
+                ..codex_like_profile("")
+            };
+            assert!(
+                resolve_profile_path(&profile, |_| Some("/codex".into()), cwd).is_err(),
+                "{name:?}"
+            );
+        }
+    }
+
+    /// Spec: publishing a profile creates a missing home `0700`, writes the
+    /// record (the profile's path) and then the profile as 0600 files, replaces an
+    /// earlier file of the same name, never touches the user's own
+    /// `config.toml` beside it, and refuses rather than follows a symlink (or
+    /// anything else that is not a regular file) at the profile's path.
+    ///
+    /// Why: the home is the user's own configuration directory. A symlink
+    /// there would let the write land on, or later the cleanup remove,
+    /// whatever it points to, and the record is what lets every later cleanup
+    /// find the file at all.
+    #[farhelm_testtrace::test]
+    fn publishing_a_profile_writes_only_its_own_regular_file() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("codex-home");
+        let path = home.join("farhelm-s1-2.config.toml");
+        let record = tmp.path().join("s1.2.codex-profile");
+        let seam = crate::files::RealFs;
+
+        publish_launch_profile(&codex_like_profile("first = 1\n"), &path, &record, &seam).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "first = 1\n");
+        assert_eq!(
+            std::fs::metadata(&home).unwrap().permissions().mode() & 0o777,
+            0o700,
+            "a missing home is created private"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&record).unwrap(),
+            path.to_str().unwrap()
+        );
+        for file in [&path, &record] {
+            assert_eq!(
+                std::fs::metadata(file).unwrap().permissions().mode() & 0o777,
+                0o600,
+                "{}",
+                file.display()
+            );
+        }
+
+        let config = home.join("config.toml");
+        std::fs::write(&config, "model = \"mine\"\n").unwrap();
+        publish_launch_profile(&codex_like_profile("second = 2\n"), &path, &record, &seam).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "second = 2\n");
+        assert_eq!(
+            std::fs::read_to_string(&config).unwrap(),
+            "model = \"mine\"\n"
+        );
+
+        let target = tmp.path().join("elsewhere");
+        std::fs::write(&target, "not Farhelm's").unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        let refused =
+            publish_launch_profile(&codex_like_profile("third = 3\n"), &path, &record, &seam)
+                .expect_err("a symlink at the profile path is refused");
+        assert!(
+            format!("{refused:#}").contains("other than a regular file"),
+            "{refused:#}"
+        );
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "not Farhelm's");
+        assert!(
+            std::fs::symlink_metadata(&path)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+    }
+
+    /// Spec: removing a recorded profile unlinks the regular file its record
+    /// names, treats an absent record or file as done, and leaves (and
+    /// reports as done) a symlink or other non-regular file at that path, and
+    /// a file whose name does not start with `farhelm-`; it never removes the
+    /// record itself.
+    ///
+    /// Why: the supervisor runs this on a failed launch, a superseding
+    /// Restart and Delete, against a directory the user owns. Following a
+    /// symlink planted at Farhelm's name would delete something that is not
+    /// Farhelm's, and the caller decides whether the record can go.
+    #[farhelm_testtrace::test]
+    fn removing_a_recorded_profile_touches_only_a_regular_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let record = tmp.path().join("s1.2.codex-profile");
+        let path = tmp.path().join("farhelm-s1-2.config.toml");
+        assert_eq!(unlink_recorded_profile(&record), Ok(()), "no record");
+
+        std::fs::write(&record, path.to_str().unwrap()).unwrap();
+        assert_eq!(unlink_recorded_profile(&record), Ok(()), "no file");
+        std::fs::write(&path, "x = 1\n").unwrap();
+        assert_eq!(unlink_recorded_profile(&record), Ok(()));
+        assert!(!path.exists());
+        assert!(record.exists(), "the record is the caller's to remove");
+
+        let target = tmp.path().join("target");
+        std::fs::write(&target, "kept").unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        assert_eq!(unlink_recorded_profile(&record), Ok(()));
+        assert!(
+            std::fs::symlink_metadata(&path)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "kept");
+
+        std::fs::write(&record, "relative/path").unwrap();
+        assert_eq!(
+            unlink_recorded_profile(&record),
+            Ok(()),
+            "a relative record is ignored"
+        );
+
+        // A record naming a regular file without Farhelm's prefix, such as
+        // the user's own `config.toml`, is done with and the file stays.
+        let users = tmp.path().join("config.toml");
+        std::fs::write(&users, "model = \"mine\"\n").unwrap();
+        std::fs::write(&record, users.to_str().unwrap()).unwrap();
+        assert_eq!(unlink_recorded_profile(&record), Ok(()));
+        assert_eq!(
+            std::fs::read_to_string(&users).unwrap(),
+            "model = \"mine\"\n"
+        );
+    }
+
+    /// Spec: a launch carrying a profile has it written before the agent
+    /// starts, at the login shell's `CODEX_HOME`, with its record beside the
+    /// spec; a non-UTF-8 `CODEX_HOME` refuses the launch through the
+    /// failure sentinel without running the agent; and a launch whose exec
+    /// fails takes its own profile back.
+    ///
+    /// Why: the agent's arguments name the profile, so an agent that started
+    /// without it would silently run without its hooks, effort, trust or
+    /// endpoint; a refusal has to reach the user the way every other launch
+    /// failure does; and a profile no agent will read should not stay in the
+    /// user's home. Driven through the real shim in a child process so the
+    /// home comes from that child's environment, never the test's.
+    #[farhelm_testtrace::test]
+    fn the_shim_writes_the_profile_before_exec_and_refuses_an_unusable_home() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let fixture = build_d1_fixture(None);
+        let home = fixture.tmp.path().join("codex-home");
+        let observed = fixture.tmp.path().join("observed");
+        fixture.install_script(
+            "fake-agent",
+            &format!(
+                "#!/bin/sh\n/bin/cat \"$CODEX_HOME/farhelm-s1-2.config.toml\" > '{}'\nprintf 'AGENT-RAN\\n'\n",
+                observed.display()
+            ),
+        );
+        let project = PathBuf::from(&fixture.preparation.cwd);
+        std::fs::create_dir_all(&project).unwrap();
+        fixture.write_spec();
+        let mut spec: LaunchSpec =
+            serde_json::from_slice(&std::fs::read(&fixture.spec_path).unwrap()).unwrap();
+        spec.preparation = None;
+        spec.working_directory = Some(project);
+        spec.profile = Some(codex_like_profile("hooks_line = 1\n"));
+        let artifacts = LaunchArtifacts::from_spec_path(&fixture.spec_path);
+        let written = home.join("farhelm-s1-2.config.toml");
+
+        std::fs::write(&fixture.spec_path, serde_json::to_vec(&spec).unwrap()).unwrap();
+        let (report, terminal, status) =
+            fixture.run_written_shim_in_child(None, &[("CODEX_HOME", home.as_os_str())], &[]);
+        assert!(
+            status.success() && report.is_empty(),
+            "{terminal}\n{report}"
+        );
+        assert!(terminal.contains("AGENT-RAN"), "{terminal}");
+        assert_eq!(
+            std::fs::read_to_string(&observed).unwrap(),
+            "hooks_line = 1\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(artifacts.profile_record()).unwrap(),
+            written.to_str().unwrap()
+        );
+        assert!(!home.join("config.toml").exists());
+        std::fs::remove_file(artifacts.handoff()).unwrap();
+        std::fs::remove_file(&written).unwrap();
+        std::fs::remove_file(artifacts.profile_record()).unwrap();
+        std::fs::remove_file(&observed).unwrap();
+
+        std::fs::write(&fixture.spec_path, serde_json::to_vec(&spec).unwrap()).unwrap();
+        let (report, terminal, status) = fixture.run_written_shim_in_child(
+            None,
+            &[("CODEX_HOME", std::ffi::OsStr::from_bytes(b"/tmp/\xff"))],
+            &[],
+        );
+        assert!(
+            !status.success() || !report.is_empty(),
+            "{terminal}\n{report}"
+        );
+        assert!(!terminal.contains("AGENT-RAN"), "{terminal}");
+        assert!(fixture.sentinel_contains("not valid UTF-8"), "{report}");
+        assert!(!observed.exists());
+        std::fs::remove_file(artifacts.status()).unwrap();
+
+        spec.argv = vec!["missing-agent-program".to_string()];
+        std::fs::write(&fixture.spec_path, serde_json::to_vec(&spec).unwrap()).unwrap();
+        let (_report, terminal, _status) =
+            fixture.run_written_shim_in_child(None, &[("CODEX_HOME", home.as_os_str())], &[]);
+        assert!(fixture.sentinel_contains("exec_failed"), "{terminal}");
+        assert!(!written.exists(), "a failed exec takes its profile back");
+    }
+
+    /// Spec: a spec without a profile serializes without the field, and one
+    /// written before the field existed reads as carrying none.
+    ///
+    /// Why: a supervisor upgrade can leave an older spec for a newer shim and
+    /// the other way round; neither may refuse or invent a profile.
+    #[farhelm_testtrace::test]
+    fn a_spec_without_a_profile_round_trips_through_older_readers() {
+        let fixture = build_d1_fixture(None);
+        fixture.write_spec();
+        let text = std::fs::read_to_string(&fixture.spec_path).unwrap();
+        assert!(!text.contains("\"profile\""), "{text}");
+        let spec: LaunchSpec = serde_json::from_str(&text).unwrap();
+        assert_eq!(spec.profile, None);
+    }
+
+    // ---- Home probes ----
+    //
+    // The stand-ins below play Codex's `app-server --listen stdio://`: small
+    // `/bin/sh` scripts in a temporary directory that the probe finds through
+    // the PATH in the spec's own environment (`LaunchSpec::env`), never
+    // through the test process's. Their paths are written into the scripts
+    // literally, so nothing depends on the test's environment either.
+
+    /// The request the stand-ins answer, shaped like Codex's `initialize`.
+    const PROBE_REQUEST: &str = r#"{"id":0,"method":"initialize","params":{}}"#;
+
+    /// The advice [`codex_like_probe`] carries, marked so a test can find
+    /// it at the end of the refusal a failed probe leaves.
+    const PROBE_ADVICE: &str = "PROBE-ADVICE: pass app-server through.";
+
+    /// A probe running `argv`, asking for `/result/codexHome`.
+    fn codex_like_probe(argv: &[&str]) -> HomeProbe {
+        HomeProbe {
+            argv: argv.iter().map(|word| word.to_string()).collect(),
+            request: PROBE_REQUEST.to_string(),
+            home_pointer: "/result/codexHome".to_string(),
+            agent_name: "Codex".to_string(),
+            advice: PROBE_ADVICE.to_string(),
+        }
+    }
+
+    /// A launch spec whose agent environment puts `path` first on PATH (the
+    /// system directories after it, for `bash` and `env`) and adds `env`.
+    fn probe_spec(dir: &Path, path: &Path, env: &[(&str, &str)]) -> LaunchSpec {
+        let mut spec_env = vec![(
+            "PATH".to_string(),
+            format!("{}:/usr/bin:/bin", path.display()),
+        )];
+        spec_env.extend(
+            env.iter()
+                .map(|(name, value)| (name.to_string(), value.to_string())),
+        );
+        LaunchSpec {
+            argv: vec!["codex".to_string()],
+            working_directory: Some(dir.to_path_buf()),
+            scope_waypoint_expected: false,
+            status_file: dir.join("s1.2.status"),
+            session_id: "s1".to_string(),
+            session_token: "probe-must-not-see-this".to_string(),
+            supervisor_sock: dir.join("supervisor.sock"),
+            farhelm_bin_dir: dir.join("farhelm-bin"),
+            browser_command: None,
+            preparation: None,
+            claude_workspace_trust: false,
+            require_grok_build: false,
+            container: None,
+            env: spec_env,
+            protocol_stdio: false,
+            profile: None,
+        }
+    }
+
+    /// Write an executable `/bin/sh` script `name` into `dir`.
+    fn stand_in(dir: &Path, name: &str, body: &str) -> PathBuf {
+        stand_in_run_by(dir, name, "/bin/sh", body)
+    }
+
+    /// Write an executable script `name` into `dir` that `interpreter` runs,
+    /// for the stand-in that needs Bash's `read -t`.
+    fn stand_in_run_by(dir: &Path, name: &str, interpreter: &str, body: &str) -> PathBuf {
+        std::fs::create_dir_all(dir).unwrap();
+        let path = dir.join(name);
+        std::fs::write(&path, format!("#!{interpreter}\n{body}")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        path
+    }
+
+    /// A stand-in body that reads its request line and answers with
+    /// `$CODEX_HOME`, as Codex reports the home it resolved. Like Codex, it
+    /// answers before its input ends: the probe closes stdin only after the
+    /// answer, so a stand-in that waited for end of input first would hang
+    /// until the deadline.
+    const REPORTS_CODEX_HOME: &str = "IFS= read -r _\n\
+         printf '{\"id\":0,\"result\":{\"codexHome\":\"%s\"}}\\n' \"$CODEX_HOME\"\n";
+
+    /// Run `probe` for `spec` the way the shim does, with `deadline`.
+    async fn probe_home(
+        probe: &HomeProbe,
+        spec: &LaunchSpec,
+        deadline: Duration,
+    ) -> Result<PathBuf, HomeProbeFailure> {
+        ask_profile_home(probe, home_probe_command(probe, spec), deadline).await
+    }
+
+    /// Spec: a home probe writes its request line and a newline to the
+    /// program's stdin and nothing after it, runs the program with only the
+    /// recipe's arguments and with the agent's extra environment but without
+    /// the session token or supervisor socket, and returns the home from the
+    /// first line that answers the request's `id`, skipping log lines and
+    /// answers to other ids.
+    ///
+    /// Why: the request is the whole conversation (the stand-in copies
+    /// everything that reaches its stdin until the probe closes it); the
+    /// probe is not the agent, so a wrapper it runs through must never get
+    /// the session's credentials; and the reply to the request is the only
+    /// line whose `codexHome` means anything.
+    #[farhelm_testtrace::test]
+    async fn a_home_probe_sends_one_request_and_reads_its_answer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join("bin");
+        let received = tmp.path().join("received");
+        let seen = tmp.path().join("seen");
+        stand_in(
+            &bin,
+            "codex",
+            &format!(
+                "IFS= read -r request\n\
+                 printf '%s\\n' \"$request\" > '{received}'\n\
+                 printf '%s|%s|%s|%s\\n' \"$*\" \"${{FARHELM_SESSION_TOKEN-unset}}\" \
+                 \"${{FARHELM_SUPERVISOR_SOCK-unset}}\" \"$PROBE_MARK\" > '{seen}'\n\
+                 echo 'Codex is starting'\n\
+                 printf '{{\"id\":7,\"result\":{{\"codexHome\":\"/not/this\"}}}}\\n'\n\
+                 printf '{{\"id\":0,\"result\":{{\"codexHome\":\"/probed/home\"}}}}\\n'\n\
+                 /bin/cat >> '{received}'\n",
+                received = received.display(),
+                seen = seen.display()
+            ),
+        );
+        let spec = probe_spec(tmp.path(), &bin, &[("PROBE_MARK", "from-spec")]);
+        let probe = codex_like_probe(&["codex", "app-server", "--listen", "stdio://"]);
+
+        let home = probe_home(&probe, &spec, Duration::from_secs(10)).await;
+        assert_eq!(home, Ok(PathBuf::from("/probed/home")));
+        assert_eq!(
+            std::fs::read_to_string(&received).unwrap(),
+            format!("{PROBE_REQUEST}\n")
+        );
+        assert_eq!(
+            std::fs::read_to_string(&seen).unwrap(),
+            "app-server --listen stdio://|unset|unset|from-spec\n"
+        );
+    }
+
+    /// Spec: a home probe keeps the program's stdin open until it has the
+    /// answer, and closes it once it has: a program that answers only while
+    /// its input is still open is answered, and then exits on its own at
+    /// the end of its input instead of being killed.
+    ///
+    /// Why: this is how real Codex 0.177.4 behaves. Its app server races the
+    /// shutdown that end of input starts against its reply to `initialize`,
+    /// and a probe that closed stdin right after the request lost that race
+    /// in 7 of 25 measured runs, so the launch fell back to the login
+    /// shell's home at random. The stand-in makes the race deterministic: it
+    /// answers only if no second line and no end of input arrives within a
+    /// second, then serves until end of input and leaves a mark on the way
+    /// out. The mark shows the probe closed stdin after the answer; a probe
+    /// that never closed it would get no mark, since the stand-in would be
+    /// killed after the post-answer grace instead.
+    #[farhelm_testtrace::test]
+    async fn a_home_probe_answers_a_program_that_needs_its_stdin_open() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join("bin");
+        let home = tmp.path().join("codex-home");
+        let finished = tmp.path().join("finished");
+        stand_in_run_by(
+            &bin,
+            "codex",
+            "/bin/bash",
+            &format!(
+                "IFS= read -r request\n\
+                 if IFS= read -r -t 1 _; then exit 0\n\
+                 elif [ $? -gt 128 ]; then\n\
+                 printf '{{\"id\":0,\"result\":{{\"codexHome\":\"%s\"}}}}\\n' \"$CODEX_HOME\"\n\
+                 /bin/cat > /dev/null\n\
+                 : > '{finished}'\n\
+                 fi\n",
+                finished = finished.display()
+            ),
+        );
+        let spec = probe_spec(tmp.path(), &bin, &[("CODEX_HOME", home.to_str().unwrap())]);
+        let probe = codex_like_probe(&["codex", "app-server", "--listen", "stdio://"]);
+
+        assert_eq!(
+            probe_home(&probe, &spec, Duration::from_secs(10)).await,
+            Ok(home)
+        );
+        assert!(
+            finished.exists(),
+            "the stand-in answered but never saw the end of its input"
+        );
+    }
+
+    /// Spec: a probe follows whatever the launch's command does to the home
+    /// after the login shell: a raw wrapper prefix that sets `CODEX_HOME`
+    /// (run through `bash -c`, as the launch composes it), and a `codex`
+    /// wrapper script earlier on PATH that sets it before running the real
+    /// program; in both the reported home is the wrapper's, not the login
+    /// shell's.
+    ///
+    /// Why: these are the two ways a user points Codex at another home that
+    /// the login shell's `CODEX_HOME` cannot see, and the reason the probe
+    /// exists: a profile written to the login shell's home would be ignored
+    /// by Codex without a word.
+    #[farhelm_testtrace::test]
+    async fn a_home_probe_follows_a_wrapper_that_moves_the_home() {
+        let tmp = tempfile::tempdir().unwrap();
+        let login_home = tmp.path().join("login-home");
+        let real = tmp.path().join("real");
+        stand_in(&real, "codex", REPORTS_CODEX_HOME);
+        let spec = probe_spec(
+            tmp.path(),
+            &real,
+            &[("CODEX_HOME", login_home.to_str().unwrap())],
+        );
+
+        let prefixed = tmp.path().join("prefix-home");
+        let line = format!(
+            "env CODEX_HOME={} 'codex' 'app-server' '--listen' 'stdio://'",
+            farhelm_proto::text::shell_quote(prefixed.to_str().unwrap())
+        );
+        let probe = codex_like_probe(&["bash", "-c", &line]);
+        assert_eq!(
+            probe_home(&probe, &spec, Duration::from_secs(10)).await,
+            Ok(prefixed),
+            "a wrapper prefix"
+        );
+
+        let wrapped = tmp.path().join("wrapper-home");
+        let wrappers = tmp.path().join("wrappers");
+        stand_in(
+            &wrappers,
+            "codex",
+            &format!(
+                "CODEX_HOME='{}'\nexport CODEX_HOME\nexec '{}' \"$@\"\n",
+                wrapped.display(),
+                real.join("codex").display()
+            ),
+        );
+        let spec = probe_spec(
+            tmp.path(),
+            &wrappers,
+            &[("CODEX_HOME", login_home.to_str().unwrap())],
+        );
+        let probe = codex_like_probe(&["codex", "app-server", "--listen", "stdio://"]);
+        assert_eq!(
+            probe_home(&probe, &spec, Duration::from_secs(10)).await,
+            Ok(wrapped),
+            "a wrapper on PATH"
+        );
+    }
+
+    /// Spec: a probe that gives no usable home fails with a reason and
+    /// never with the program's output: garbage, a relative or empty home,
+    /// an answer to another `id`, or an exit without answering is no
+    /// answer; more than the stdout cap is too much output; a missing
+    /// program is not started.
+    ///
+    /// Why: each of these is a wrapper or an agent that cannot be asked
+    /// (a wrapper that swallows subcommands, an older or foreign program),
+    /// and each must refuse the launch rather than write somewhere made up;
+    /// the refusal is what the user sees on the session, so it must say why
+    /// without echoing whatever an unknown program printed.
+    #[farhelm_testtrace::test]
+    async fn a_home_probe_without_a_usable_answer_says_why() {
+        let tmp = tempfile::tempdir().unwrap();
+        let answer = |home: &str| {
+            format!(
+                "IFS= read -r _\nprintf '{{\"id\":0,\"result\":{{\"codexHome\":\"{home}\"}}}}\\n'\n"
+            )
+        };
+        let flood = format!(
+            "IFS= read -r _\nhead -c {} /dev/zero\n",
+            HOME_PROBE_STDOUT_CAP + 1
+        );
+        for (name, body, expected) in [
+            (
+                "garbage",
+                "IFS= read -r _\necho 'SECRET-OUTPUT not json'\n".to_string(),
+                HomeProbeFailure::NoAnswer,
+            ),
+            (
+                "relative",
+                answer("relative/home"),
+                HomeProbeFailure::NoAnswer,
+            ),
+            ("empty", answer(""), HomeProbeFailure::NoAnswer),
+            (
+                "other-id",
+                "IFS= read -r _\nprintf '{\"id\":1,\"result\":{\"codexHome\":\"/x\"}}\\n'\n"
+                    .to_string(),
+                HomeProbeFailure::NoAnswer,
+            ),
+            ("silent", "exit 0\n".to_string(), HomeProbeFailure::NoAnswer),
+            ("flood", flood, HomeProbeFailure::TooMuchOutput),
+        ] {
+            let bin = tmp.path().join(name);
+            stand_in(&bin, "codex", &body);
+            let spec = probe_spec(tmp.path(), &bin, &[]);
+            let probe = codex_like_probe(&["codex", "app-server", "--listen", "stdio://"]);
+            let failure = probe_home(&probe, &spec, Duration::from_secs(10))
+                .await
+                .expect_err(name);
+            assert_eq!(failure, expected, "{name}");
+            assert!(!failure.to_string().contains("SECRET-OUTPUT"), "{name}");
+        }
+
+        let spec = probe_spec(tmp.path(), &tmp.path().join("empty-bin"), &[]);
+        let probe = codex_like_probe(&["no-such-codex", "app-server"]);
+        let failure = probe_home(&probe, &spec, Duration::from_secs(10))
+            .await
+            .expect_err("a missing program");
+        assert!(
+            matches!(failure, HomeProbeFailure::NotStarted(_)),
+            "{failure:?}"
+        );
+    }
+
+    /// Whether `pid` has terminated: gone, or a zombie awaiting a reaper
+    /// that is not this test (see `bounded_command`'s tests for why a
+    /// zombie counts).
+    fn probe_process_terminated(pid: i32) -> bool {
+        let out = std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid.to_string()])
+            .output()
+            .expect("run ps");
+        let stat = String::from_utf8_lossy(&out.stdout);
+        let stat = stat.trim();
+        stat.is_empty() || stat.starts_with('Z')
+    }
+
+    /// Spec: a probe still running at its deadline fails as timed out, and
+    /// its whole process group, including a descendant that holds its
+    /// stdout open, is killed.
+    ///
+    /// Why: a wrapper can hang (waiting on input it will never get, say),
+    /// and the launch must go on without it; a descendant left behind would
+    /// outlive the probe inside the user's session. The descendant's pid is
+    /// published before the deadline can pass (the deadline is long next to
+    /// a fork), and the test checks that premise before judging the kill.
+    #[farhelm_testtrace::test]
+    async fn a_hung_home_probe_times_out_and_leaves_nothing_running() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join("bin");
+        let pidfile = tmp.path().join("descendant.pid");
+        let staged = tmp.path().join("descendant.pid.tmp");
+        stand_in(
+            &bin,
+            "codex",
+            &format!(
+                "sleep 300 &\necho $! > '{staged}'\nmv '{staged}' '{pidfile}'\nwait\n",
+                staged = staged.display(),
+                pidfile = pidfile.display()
+            ),
+        );
+        let spec = probe_spec(tmp.path(), &bin, &[]);
+        let probe = codex_like_probe(&["codex", "app-server", "--listen", "stdio://"]);
+        let started = std::time::Instant::now();
+        let failure = probe_home(&probe, &spec, Duration::from_millis(1500))
+            .await
+            .expect_err("a hung probe");
+        assert_eq!(failure, HomeProbeFailure::TimedOut);
+        assert!(started.elapsed() < Duration::from_secs(10));
+        let pid: i32 = std::fs::read_to_string(&pidfile)
+            .unwrap_or_else(|error| {
+                panic!(
+                    "the stand-in never published its descendant's pid before the deadline \
+                     ({error}; staged {})",
+                    staged.exists()
+                )
+            })
+            .trim()
+            .parse()
+            .expect("a whole pid");
+        let gone_by = std::time::Instant::now() + Duration::from_secs(5);
+        while !probe_process_terminated(pid) {
+            assert!(
+                std::time::Instant::now() < gone_by,
+                "descendant {pid} survived the probe's group kill"
+            );
+            // sleep-ok: polling interval while the signalled descendant dies.
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    /// Spec: through the real shim, a profile with a probe is written into
+    /// the home the probe reports, not the login shell's `CODEX_HOME`, and
+    /// its record names that path. When the probe gives no answer the launch
+    /// is refused: the agent never runs, the failure sentinel says which
+    /// agent could not be asked, why, and ends with the probe's advice, no
+    /// profile is written anywhere (the login shell's home included), no
+    /// profile record is left for cleanup to follow, nothing is written to
+    /// the session's hook log, and the probe's output reaches neither the
+    /// terminal nor the sentinel.
+    ///
+    /// Why: the probed home is where the agent will look, so the file and
+    /// the record that lets Restart and Delete remove it must both point
+    /// there. Without an answer the shim cannot know that place, and the
+    /// login shell's home is only right when nothing moved it; writing there
+    /// anyway would start a session that may silently lack its hooks,
+    /// endpoint and Guarded settings, so the failure has to be the visible
+    /// one every other launch failure is (R-JNRYZ; the maintainer's call,
+    /// `spec-lore/HISTORY.md`). A profile without a probe still resolves
+    /// from the login shell, which
+    /// `the_shim_writes_the_profile_before_exec_and_refuses_an_unusable_home`
+    /// pins.
+    #[farhelm_testtrace::test]
+    fn the_shim_writes_the_profile_where_the_probe_says_or_refuses_the_launch() {
+        let fixture = build_d1_fixture(None);
+        let login_home = fixture.tmp.path().join("login-home");
+        let probed_home = fixture.tmp.path().join("probed-home");
+        fixture.install_script(
+            "codex",
+            &format!(
+                "#!/bin/sh\nIFS= read -r _\n\
+                 printf '{{\"id\":0,\"result\":{{\"codexHome\":\"{}\"}}}}\\n'\n",
+                probed_home.display()
+            ),
+        );
+        fixture.install_script(
+            "garbling-codex",
+            "#!/bin/sh\nIFS= read -r _\necho SECRET-OUTPUT\n",
+        );
+        fixture.install_script("fake-agent", "#!/bin/sh\nprintf 'AGENT-RAN\\n'\n");
+        let project = PathBuf::from(&fixture.preparation.cwd);
+        std::fs::create_dir_all(&project).unwrap();
+        fixture.write_spec();
+        let mut spec: LaunchSpec =
+            serde_json::from_slice(&std::fs::read(&fixture.spec_path).unwrap()).unwrap();
+        spec.preparation = None;
+        spec.working_directory = Some(project);
+        spec.profile = Some(LaunchProfile {
+            home_probe: Some(codex_like_probe(&[
+                "codex",
+                "app-server",
+                "--listen",
+                "stdio://",
+            ])),
+            ..codex_like_profile("probed = 1\n")
+        });
+        let artifacts = LaunchArtifacts::from_spec_path(&fixture.spec_path);
+        let file = "farhelm-s1-2.config.toml";
+
+        std::fs::write(&fixture.spec_path, serde_json::to_vec(&spec).unwrap()).unwrap();
+        let (report, terminal, status) =
+            fixture.run_written_shim_in_child(None, &[("CODEX_HOME", login_home.as_os_str())], &[]);
+        assert!(
+            status.success() && report.is_empty(),
+            "{terminal}\n{report}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(probed_home.join(file)).unwrap(),
+            "probed = 1\n"
+        );
+        assert!(!login_home.join(file).exists(), "{terminal}");
+        assert_eq!(
+            std::fs::read_to_string(artifacts.profile_record()).unwrap(),
+            probed_home.join(file).to_str().unwrap()
+        );
+        assert!(!terminal.contains("could not ask"), "{terminal}");
+        std::fs::remove_file(artifacts.handoff()).unwrap();
+        std::fs::remove_file(artifacts.profile_record()).unwrap();
+        std::fs::remove_file(probed_home.join(file)).unwrap();
+
+        // The same launch, asking a program that takes the request and
+        // answers garbage, as a wrapper that swallows `app-server` would.
+        if let Some(profile) = &mut spec.profile {
+            profile.home_probe = Some(codex_like_probe(&["garbling-codex", "app-server"]));
+        }
+        std::fs::write(&fixture.spec_path, serde_json::to_vec(&spec).unwrap()).unwrap();
+        let (report, terminal, status) =
+            fixture.run_written_shim_in_child(None, &[("CODEX_HOME", login_home.as_os_str())], &[]);
+        assert!(
+            !status.success() || !report.is_empty(),
+            "a failed probe refuses the launch:\n{terminal}\n{report}"
+        );
+        assert!(
+            !terminal.contains("AGENT-RAN"),
+            "the agent never ran: {terminal}"
+        );
+        let sentinel = std::fs::read_to_string(artifacts.status()).unwrap_or_default();
+        let refusal = format!(
+            "Farhelm could not ask Codex where its configuration folder is ({}), so it did not \
+             start this session without its settings. {PROBE_ADVICE}",
+            HomeProbeFailure::NoAnswer
+        );
+        assert_eq!(sentinel, refusal, "the sentinel is the refusal, whole");
+        assert!(
+            !login_home.join(file).exists() && !probed_home.join(file).exists(),
+            "no profile anywhere: {terminal}"
+        );
+        assert!(
+            !artifacts.profile_record().exists(),
+            "no record for cleanup to follow"
+        );
+        // The spec's socket sits in the fixture's directory, so that is the
+        // state directory a hook-log write would have used.
+        let log = fixture
+            .tmp
+            .path()
+            .join("hook-log")
+            .join(format!("{}.log", spec.session_id));
+        assert!(!log.exists(), "nothing goes to the hook log");
+        assert!(
+            !terminal.contains("SECRET-OUTPUT") && !sentinel.contains("SECRET-OUTPUT"),
+            "{terminal}\n{sentinel}"
+        );
+    }
+
+    /// Spec: a profile without `home_probe` reads as before and serializes
+    /// without the field; one with it round-trips unchanged.
+    ///
+    /// Why: a spec is written by one binary and read by another, and must
+    /// neither gain a probe nor lose one on the way; a probe written without
+    /// `advice` still decodes (as empty advice), since `advice` came later
+    /// than the probe itself.
+    #[farhelm_testtrace::test]
+    fn a_profile_home_probe_round_trips_and_defaults_to_none() {
+        let plain = codex_like_profile("x = 1\n");
+        let text = serde_json::to_string(&plain).unwrap();
+        assert!(!text.contains("home_probe"), "{text}");
+        let old: LaunchProfile = serde_json::from_str(
+            r#"{"home_env":"CODEX_HOME","home_fallback":".codex","file_name":"farhelm-a","contents":""}"#,
+        )
+        .unwrap();
+        assert_eq!(old.home_probe, None);
+
+        let probed = LaunchProfile {
+            home_probe: Some(codex_like_probe(&["bash", "-c", "env X=1 'codex'"])),
+            ..plain
+        };
+        let text = serde_json::to_string(&probed).unwrap();
+        assert_eq!(
+            serde_json::from_str::<LaunchProfile>(&text).unwrap(),
+            probed
+        );
+
+        let without_advice: HomeProbe = serde_json::from_str(
+            r#"{"argv":["codex"],"request":"{}","home_pointer":"/result/codexHome","agent_name":"Codex"}"#,
+        )
+        .unwrap();
+        assert_eq!(without_advice.advice, "");
+    }
+
+    /// Spec: a refusal for a probe with no advice ends after its first
+    /// sentence, with no trailing space; one with advice appends it after a
+    /// single space.
+    ///
+    /// Why: `advice` is optional (empty is its serde default), and the
+    /// refusal is the session's whole error text, so the empty case must
+    /// still read as a finished message rather than one cut off mid-thought.
+    #[farhelm_testtrace::test]
+    fn a_refusal_without_advice_ends_after_the_reason() {
+        let plain = HomeProbe {
+            advice: String::new(),
+            ..codex_like_probe(&["codex"])
+        };
+        assert_eq!(
+            home_probe_refusal(&plain, &HomeProbeFailure::TimedOut),
+            "Farhelm could not ask Codex where its configuration folder is (it did not answer \
+             within 30 seconds), so it did not start this session without its settings."
+        );
+        let advised = HomeProbe {
+            advice: "Check the wrapper.".to_string(),
+            ..plain
+        };
+        assert!(
+            home_probe_refusal(&advised, &HomeProbeFailure::NoAnswer)
+                .ends_with("without its settings. Check the wrapper."),
         );
     }
 }

@@ -339,8 +339,9 @@ const PROBE_COMPOSER: &[&str] = &["ask codex to do anything"];
 ///   choice of server.
 ///
 /// The private home holds a dummy API key, so the probes need no vendor login and spend no turn, and the probes' Codex
-/// processes and the private server never read or write the real `~/.codex`, beyond what R-J8PDG requires: both
-/// sessions set `CODEX_HOME` to the private home, overriding whatever the supervisor's environment would give them.
+/// processes and the private server never read or write the real `~/.codex`, beyond what R-J8PDG requires: the
+/// supervisor's launch environment gives every session `CODEX_HOME` set to the private home, ahead of the login
+/// shell (`codex_home_launch_env`), and the control's own command names it again.
 async fn codex_command_tree_probe(kind: LaunchHarness) -> DriftResult {
     let profile = profile(kind).expect("the probe runs only for a supported agent");
     // The home must outlive the server, which runs from a copy of the CLI inside it.
@@ -354,15 +355,20 @@ async fn codex_command_tree_probe(kind: LaunchHarness) -> DriftResult {
         effort: None,
         permissions: None,
         permission_flags: None,
-        wrapper_prefix: Some(codex_home_prefix(&home_entry)),
+        wrapper_prefix: None,
         container: None,
         workspace_trust: None,
     };
-    with_drift_supervisor_hooks(
+    let seams = SupervisorSeams {
+        agent_hooks: AgentHooks::None,
+        launch_env: vec![codex_home_launch_env(home.path())?],
+        ..SupervisorSeams::default()
+    };
+    with_drift_supervisor_using(
         &profile,
         selection,
         None,
-        AgentHooks::None,
+        seams,
         async |env, launch| {
             let positive = env.work.join("positive");
             let negative = env.work.join("negative");

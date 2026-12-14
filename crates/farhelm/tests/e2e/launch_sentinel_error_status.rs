@@ -351,7 +351,7 @@ async fn a_reload_classified_error_session_keeps_its_terminal_for_attach_and_del
     // branch.
     let h = h
         .restart_supervisor(|state| async move {
-            Supervisor::new_with_seams(
+            crate::harness::new_supervisor(
                 &state,
                 farhelm_bin().into(),
                 SupervisorTimeouts::default(),

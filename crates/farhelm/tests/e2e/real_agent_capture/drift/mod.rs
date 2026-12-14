@@ -1487,20 +1487,26 @@ fn prepare_private_codex_home(home: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The `CODEX_HOME=<home>` environment entry that gives a Codex launch the private home. A home that is not UTF-8 is
-/// refused rather than converted lossily (R-039HR): a replaced character would name another directory, possibly none,
-/// and Codex would then fall back to a home of its own choosing.
-fn codex_home_entry(home: &Path) -> anyhow::Result<String> {
+/// The `CODEX_HOME` launch environment entry (`SupervisorSeams::launch_env`) that gives every launch of a drift
+/// supervisor the private home. A home that is not UTF-8 is refused rather than converted lossily (R-039HR): a replaced
+/// character would name another directory, possibly none, and Codex would then fall back to a home of its own choosing.
+///
+/// The home goes into the launch environment, which the login shell and so the launch shim start with, rather than
+/// into an `env CODEX_HOME=…` wrapper prefix. The shim asks Codex for its home before writing the per-launch profile
+/// (R-T7RS3), and that probe would follow a wrapper too; the launch environment gives the login shell, the probe and
+/// Codex the same private home without any case composing a wrapper, so the profile lands where Codex reads it.
+fn codex_home_launch_env(home: &Path) -> anyhow::Result<(String, String)> {
     let home = home
         .to_str()
         .ok_or_else(|| anyhow::anyhow!("the private CODEX_HOME path is not UTF-8"))?;
-    Ok(format!("CODEX_HOME={home}"))
+    Ok(("CODEX_HOME".into(), home.into()))
 }
 
-/// The launch prefix that gives a Farhelm Codex launch the private home: `env` and the `CODEX_HOME=<home>` entry,
-/// quoted as one raw shell word (R-NQHRB), so a path with spaces or `$` cannot split or expand.
-fn codex_home_prefix(home_entry: &str) -> Vec<String> {
-    vec!["env".into(), shell_words::quote(home_entry).into_owned()]
+/// The `CODEX_HOME=<home>` entry as it appears in a process environment (`/proc/<pid>/environ`) and in an `env`
+/// command, for checking that a Codex process got the private home and for the `base` negative control's command.
+fn codex_home_entry(home: &Path) -> anyhow::Result<String> {
+    let (name, value) = codex_home_launch_env(home)?;
+    Ok(format!("{name}={value}"))
 }
 
 /// Make `work` a new, empty git repository: a fresh workspace Codex has never seen, which it asks about trusting.
@@ -2244,22 +2250,26 @@ mod tests {
         assert_eq!(first_whole_word(b"", &["-c"]), None);
     }
 
-    /// A Codex launch reaches its private home only through the `CODEX_HOME` entry, passed as a raw shell word. A home
-    /// that splits, expands or loses a character would point Codex at another home: the user's real one, or one where the
-    /// `base` category's shared server under test is not running. Specified: the entry names the path exactly; Farhelm's launch prefix is `env` and the entry as one
-    /// shell word, even with spaces and `$`; a non-UTF-8 home is refused. The `base` negative control's own quoting is
-    /// specified with the control (`the_negative_control_is_the_checked_launch_without_no_daemon`).
+    /// A Codex launch reaches its private home only through the `CODEX_HOME` launch environment entry. A home that loses
+    /// a character would point Codex, and the shim's per-launch profile, at another home: the user's real one, or one
+    /// where the `base` category's shared server under test is not running. Specified: the launch environment entry
+    /// names exactly `CODEX_HOME` and the path, spaces and `$` included, and the environ entry checked against the Codex
+    /// process is the same `CODEX_HOME=<path>`; a non-UTF-8 home is refused. The `base` negative control's own quoting
+    /// is specified with the control (`the_negative_control_is_the_checked_launch_without_no_daemon`).
     #[farhelm_testtrace::test]
     fn the_private_codex_home_reaches_codex_as_one_exact_word() {
         use std::os::unix::ffi::OsStrExt as _;
         let home = Path::new("/tmp/fh-it.x/a home $HOME");
-        let entry = codex_home_entry(home).unwrap();
-        assert_eq!(entry, "CODEX_HOME=/tmp/fh-it.x/a home $HOME");
         assert_eq!(
-            shell_words::split(&codex_home_prefix(&entry).join(" ")).unwrap(),
-            ["env", entry.as_str()]
+            codex_home_launch_env(home).unwrap(),
+            ("CODEX_HOME".to_string(), home.to_str().unwrap().to_string())
+        );
+        assert_eq!(
+            codex_home_entry(home).unwrap(),
+            "CODEX_HOME=/tmp/fh-it.x/a home $HOME"
         );
         let not_utf8 = Path::new(std::ffi::OsStr::from_bytes(b"/tmp/fh-it.x/\xff"));
+        assert!(codex_home_launch_env(not_utf8).is_err());
         assert!(codex_home_entry(not_utf8).is_err());
     }
 }

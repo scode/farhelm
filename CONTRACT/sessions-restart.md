@@ -16,7 +16,7 @@ part.
 
 - R-75ND8: Restart relaunches the agent in the same working directory and resumes the session's own conversation; it
   always preserves the conversation, except R-KFY26's missing Claude transcript and R-X7AK4 (accepted tracking gaps:
-  R-BPTZ2, R-J0AV3, R-GC9N8, R-WB6GW; evidence loss: R-XH7Z4).
+  R-BPTZ2, R-J0AV3, R-GC9N8, R-WB6GW, R-T7RS3; evidence loss: R-XH7Z4).
 - R-3XDE5: Restart is offered only when Farhelm knows the agent type, has captured the conversation and can resume it;
   otherwise Restart is unavailable, never a fresh start or another command (only R-KFY26 runs a fresh command, see also
   R-X7AK4).
@@ -71,7 +71,7 @@ part.
   matching conversation and transcript it selected if a clear completes after that decision. It still refuses a mismatch
   already visible at the decision.
 - R-Q6EV7: A new conversation Farhelm never learns of, leaving it undiscoverable long term, is a defect, except where an
-  accepted gap names it (R-WB6GW).
+  accepted gap names it (R-WB6GW, R-T7RS3).
 - R-J0AV3: When tracking silently stops updating under a recorded conversation, resuming that conversation is an
   accepted consequence of the underlying bug, not a separate defect.
 - R-GC9N8: A conversation learned just before an OS crash or power loss may be forgotten; Restart may then have nothing
@@ -111,10 +111,14 @@ part.
 
 - R-5JTFV: Conversation capture uses the agent's record directories read-only.
 - R-AHMF8: Farhelm changes an agent's configuration only for the opt-in Claude trust edit, the opt-in Grok and
-  Antigravity hook files and four automatic edits (R-BEPWX, R-DJAXT, R-3TB7V, R-XM628); where Farhelm owns the agent's
-  setup, such as a host it bootstraps with an agent configuration for the user, the limit does not apply.
+  Antigravity hook files, four automatic edits (R-BEPWX, R-DJAXT, R-3TB7V, R-XM628) and Codex's temporary Farhelm-named
+  per-session profile files in `$CODEX_HOME`, which leave `$CODEX_HOME/config.toml` untouched and are unlinked
+  best-effort on unwind, Restart and Delete (crash leftovers accepted); where Farhelm owns the agent's setup, such as a
+  host it bootstraps with an agent configuration for the user, the limit does not apply.
 - R-TMZS8: A hook passed on the command line for one launch is allowed because it writes nothing the vendor owns and
-  cannot outlive its launch; vendor-owned state is the boundary.
+  cannot outlive its launch; vendor-owned state is the boundary. Codex's temporary Farhelm-named per-session profile
+  file in `$CODEX_HOME` is an allowed exception: it leaves the user's own `config.toml` untouched and is unlinked
+  best-effort on unwind, Restart and Delete (crash leftovers accepted, R-7NVTN).
 
 **Checking agent files**
 
@@ -154,8 +158,8 @@ part.
 R-3VMY2 says exactly which conversation that is. Restart always means the conversation is preserved. A Claude session
 whose reported transcript does not exist has nothing to resume and starts fresh (R-KFY26). Grok Build 2.x itself can
 open a new conversation after a visible failure (R-X7AK4). The accepted tracking gaps under which Restart may resume an
-earlier conversation or none are R-BPTZ2, R-J0AV3, R-GC9N8 and R-WB6GW; R-XH7Z4 only lets capture evidence go once the
-session cannot resume, bounded by R-0ASFV.
+earlier conversation or none are R-BPTZ2, R-J0AV3, R-GC9N8, R-WB6GW and R-T7RS3; R-XH7Z4 only lets capture evidence go
+once the session cannot resume, bounded by R-0ASFV.
 
 enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::a_restart_runs_the_filled_resume_command,
 test:crates/farhelm/tests/e2e/restart_with_resume.rs::an_interrupted_hook_reported_session_resumes_its_conversation
@@ -165,9 +169,9 @@ test:crates/farhelm/tests/e2e/restart_with_resume.rs::an_interrupted_hook_report
 Restart is offered for an agent launch of an agent type with conversation reporting, or a command launch that declared
 such an agent type and opted into Resume. When Farhelm knows it cannot resume, Restart is unavailable rather than
 starting fresh or running some other command; Replace or Replace with is how such a session starts over. A Restart that
-silently loses the conversation is a bug, not a fallback, apart from the accepted cases R-BPTZ2, R-J0AV3, R-GC9N8 and
-R-WB6GW name. Only R-KFY26 runs a fresh command. Grok Build 2.x may itself open a new conversation after a visible
-failure (R-X7AK4).
+silently loses the conversation is a bug, not a fallback, apart from the accepted cases R-BPTZ2, R-J0AV3, R-GC9N8,
+R-WB6GW and R-T7RS3 name. Only R-KFY26 runs a fresh command. Grok Build 2.x may itself open a new conversation after a
+visible failure (R-X7AK4).
 
 enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::only_a_resume_offer_relaunches,
 test:crates/farhelm-supervisor/src/agent_kind/mod.rs::the_restart_offer_reflects_exactly_what_could_honestly_be_run
@@ -351,8 +355,11 @@ enforced_by: review
 ### R-Q6EV7: Never learning a conversation is a defect
 
 This is separate from the brief window of R-BPTZ2. The session-tracking notifications (the notifications-notices part)
-mitigate failures to learn a conversation. The one accepted exception is Codex conversations started through MCP or
-recorded with an unknown source (R-WB6GW).
+mitigate failures to learn a conversation. The accepted exceptions are Codex conversations started through MCP or
+recorded with an unknown source (R-WB6GW), and a Codex session that never runs the hooks Farhelm's per-session profile
+carries (R-T7RS3): its trusted project's own configuration overrides them, or its command points Codex at a home the
+profile's probe did not see (a command launch's inline `CODEX_HOME=` or other program, or a wrapper that runs Codex with
+its own home in a container or sandbox).
 
 enforced_by: review
 
@@ -515,6 +522,12 @@ missing home-directory trust entry (R-DJAXT); on upgrade, one cleanup each of th
 delivery left in Claude's settings (R-3TB7V) and of Farhelm's old endpoint entries in Codex's (R-XM628). Each only adds
 a missing entry or removes what Farhelm itself left behind, and choices already in the file win.
 
+Codex's temporary per-session profile files are allowed automatic writes as well (R-T7RS3): each is a Farhelm-named file
+in `$CODEX_HOME` beside the user's `$CODEX_HOME/config.toml`, which stays untouched, and is unlinked best-effort when
+its launch is unwound, restarted or deleted. A crash before that can leave one behind (accepted). The file goes into the
+home Codex reports when the launch asks it (R-T7RS3); asking runs Codex itself, which may create its own state files in
+that home just as the session starting next does, and edits no configuration.
+
 Where Farhelm owns the agent's setup, such as a host it bootstraps with an agent configuration for the user, this limit
 does not apply: the configuration there is Farhelm's to write.
 
@@ -528,6 +541,11 @@ The vendor owns configuration files, conversation records and trust state. The h
 the report it delivers is written to a file in Farhelm's own state directory and from there lands in Farhelm's own
 database, and every run leaves a line in Farhelm's own hook log. Vendor-owned state is the boundary R-5JTFV, R-AHMF8 and
 this rule protect.
+
+Codex's per-session profile (R-T7RS3) is the exception: Codex's command-line overrides for hooks are deprecated, so its
+hooks go into a Farhelm-named file in `$CODEX_HOME` until the launch is unwound, restarted or deleted. The user's own
+`config.toml` stays untouched, and the file is unlinked best-effort on unwind, Restart and Delete; a crash can leave one
+behind (accepted, R-7NVTN).
 
 enforced_by: review
 

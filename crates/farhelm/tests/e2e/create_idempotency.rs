@@ -214,7 +214,7 @@ pub(crate) async fn handoff_to_new_supervisor_with_seams(
     }
     drop(sup);
     wait_for_state_dir_claim_release(state, deadline).await;
-    let replacement = Supervisor::new_with_seams(
+    let replacement = crate::harness::new_supervisor(
         state,
         farhelm_bin().into(),
         SupervisorTimeouts::default(),
@@ -400,7 +400,7 @@ async fn concurrent_creates_under_one_intent_key_yield_one_session() {
     let entered = Arc::clone(&launch_entered);
     let held_key = Arc::clone(&first_holds_key);
     let waiting = Arc::clone(&contender_waiting);
-    let sup = Supervisor::new_with_seams(
+    let sup = crate::harness::new_supervisor(
         state.path(),
         farhelm_bin().into(),
         SupervisorTimeouts::default(),
@@ -559,7 +559,7 @@ async fn deleting_a_pending_create_frees_its_key_without_relaunching_its_identit
     let state = farhelm_teststate::tempdir().expect("tempdir");
     let state_dir = state.path().to_path_buf();
     let work = farhelm_teststate::tempdir().expect("workdir");
-    let sup1 = Supervisor::new_with_seams(
+    let sup1 = crate::harness::new_supervisor(
         state.path(),
         farhelm_bin().into(),
         SupervisorTimeouts::default(),
@@ -665,7 +665,7 @@ async fn retry_after_a_crash_at(stage: CreateStage) -> CrashScene {
     let state = farhelm_teststate::tempdir().expect("tempdir");
     let state_dir = state.path().to_path_buf();
     let work = farhelm_teststate::tempdir().expect("workdir");
-    let sup1 = Supervisor::new_with_seams(
+    let sup1 = crate::harness::new_supervisor(
         state.path(),
         farhelm_bin().into(),
         SupervisorTimeouts::default(),
@@ -869,7 +869,7 @@ async fn a_reboot_does_not_turn_a_never_launched_intent_into_a_created_one() {
     let slot = SLOTS.acquire().await.expect("semaphore is never closed");
     let state = farhelm_teststate::tempdir().expect("tempdir");
     let work = farhelm_teststate::tempdir().expect("workdir");
-    let sup1 = Supervisor::new_with_seams(
+    let sup1 = crate::harness::new_supervisor(
         state.path(),
         farhelm_bin().into(),
         SupervisorTimeouts::default(),
@@ -965,7 +965,7 @@ async fn a_settled_tilde_create_replays_after_home_becomes_unusable() {
         .join("ws")
         .canonicalize()
         .expect("canonical workdir");
-    let sup1 = Supervisor::new_with_seams(
+    let sup1 = crate::harness::new_supervisor(
         state.path(),
         farhelm_bin().into(),
         SupervisorTimeouts::default(),
@@ -1055,7 +1055,7 @@ async fn a_settled_tilde_create_replays_after_home_becomes_unusable() {
 async fn a_keyed_tilde_refusal_replays_after_the_home_appears() {
     let slot = SLOTS.acquire().await.expect("semaphore is never closed");
     let state = farhelm_teststate::tempdir().expect("tempdir");
-    let sup1 = Supervisor::new_with_seams(
+    let sup1 = crate::harness::new_supervisor(
         state.path(),
         farhelm_bin().into(),
         SupervisorTimeouts::default(),
@@ -1169,7 +1169,7 @@ async fn a_pending_tilde_create_retries_from_the_stored_expansion() {
     let home = farhelm_teststate::tempdir().expect("home");
     let workdir = home.path().join("ws");
     std::fs::create_dir(&workdir).expect("workdir");
-    let sup1 = Supervisor::new_with_seams(
+    let sup1 = crate::harness::new_supervisor(
         state.path(),
         farhelm_bin().into(),
         SupervisorTimeouts::default(),

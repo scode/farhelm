@@ -1245,7 +1245,7 @@ async fn interrupted_session_resumes_its_conversation(structured: bool) {
     let structured_options = structured
         .then(|| "--model claude-fable-5 --effort high --dangerously-skip-permissions".to_string());
     let conversation = {
-        let sup = Supervisor::new_with_seams(
+        let sup = crate::harness::new_supervisor(
             state.path(),
             farhelm_bin().into(),
             // Built by hand (not `harness()`) for the boot-id seam below.
@@ -1383,7 +1383,7 @@ async fn interrupted_session_resumes_its_conversation(structured: bool) {
     // The reboot: the terminal hosts die with the machine, and the next supervisor reads a
     // different boot id.
     end_all_terminals(state.path()).await;
-    let sup = Supervisor::new_with_seams(
+    let sup = crate::harness::new_supervisor(
         state.path(),
         farhelm_bin().into(),
         SupervisorTimeouts::default(),
@@ -1584,7 +1584,7 @@ async fn an_interrupted_hook_reported_session_resumes_its_conversation() {
 
     let work = farhelm_teststate::tempdir().expect("workdir");
     let session = {
-        let sup = Supervisor::new_with_seams(
+        let sup = crate::harness::new_supervisor(
             state.path(),
             farhelm_bin().into(),
             SupervisorTimeouts::default(),
@@ -1654,7 +1654,7 @@ async fn an_interrupted_hook_reported_session_resumes_its_conversation() {
     // The reboot: the terminal hosts die with the machine, and the next supervisor reads a
     // different boot id.
     end_all_terminals(state.path()).await;
-    let sup = Supervisor::new_with_seams(
+    let sup = crate::harness::new_supervisor(
         state.path(),
         farhelm_bin().into(),
         SupervisorTimeouts::default(),

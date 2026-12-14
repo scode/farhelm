@@ -180,7 +180,7 @@ type ServeFailure = std::sync::Arc<std::sync::Mutex<Option<String>>>;
 async fn remote_supervisor() -> RemoteSupervisor {
     let slot = SLOTS.acquire().await.expect("semaphore is never closed");
     let state = farhelm_teststate::tempdir().expect("state dir");
-    let sup = Supervisor::new_with_seams(
+    let sup = crate::harness::new_supervisor(
         state.path(),
         farhelm_bin().into(),
         SupervisorTimeouts::default(),

@@ -26,8 +26,10 @@ Besides `supervisor.sock` (R-55NEN) and the store, the supervisor keeps in the s
 - `<state_dir>/hook-reports/<session>/`, each session's waiting report files.
 - `<state_dir>/launch/`, holding one 0600 JSON spec per launch named `<session>.<generation>.json`, plus a `.status`
   failure sentinel, an empty `.waypoint` that proves a scoped command reached its wrapper step, a `.handoff` mark, the
-  session hold's `.held` and `.launched` marks for a launch in the Mac app's version layout, and a `.host` launch record
-  for a launch in a host; a terminal tab in a host leaves only its own record, `<session>.tab-<tab id>.host`.
+  session hold's `.held` and `.launched` marks for a launch in the Mac app's version layout, a `.host` launch record for
+  a launch in a host, and a 0600 `.codex-profile` record naming the per-launch profile file its shim wrote outside the
+  state directory (the launch module, R-1C96D); a terminal tab in a host leaves only its own record,
+  `<session>.tab-<tab id>.host`.
 - `<state_dir>/agent-credentials` and `<state_dir>/github-token` (each mode 0600), Farhelm's managed launch credentials
   and GitHub token, present only once a helm has delivered them; they stay until a helm removes them (R-42X20, the
   agent-credentials shared contract).

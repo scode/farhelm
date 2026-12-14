@@ -2,6 +2,7 @@
 summary = "Everything pure the supervisor knows per agent harness: the kind seam and integration snapshot, argv/hook/locator grammar, record verification, screen readers (activity, permission footers, workspace trust), reporter assets, Claude workspace-trust edits, persistent hook files."
 depends = ["crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service/capture","crates/farhelm-terminal-emulator","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/store","crates/farhelm-common","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/grid","crates/farhelm-supervisor/src/service","crates/terminal-host","crates/farhelm-proto/src/grid"]
 implements = ["agent-integration","session-status-row","launch-agent-options","sessions-restart","harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-goose","harness-pi","harness-cursor","harness-opencode","harness-custom","harness-shells","session-creation","notifications-notices","notifications-alerts","environments-credentials","direct-agents","process-cleanup","security"]
+implements_rules = ["R-BZABV"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/asset-js-tests/mock-child-process.mjs"
@@ -66,7 +67,7 @@ reason = "70 rule summaries come to 11.0 KB, over the 3.0 KB summary cap for a m
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "18 rule summaries come to 3.2 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
+reason = "19 rule summaries come to 3.6 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 +++
 
 # Agent kinds
@@ -89,6 +90,9 @@ run. The map of where each per-harness answer lives is the module docs of
 - R-9YE65: Antigravity's `{antigravity:trusted-cwd}` is filled only in a structured Antigravity launch's trust option
   and stays literal in a command launch.
 - R-ZW5KV: Codex's `{farhelm_args}` always starts with `--no-daemon`, even when its hook is disabled or skipped.
+- R-46AQ9: Codex's `{farhelm_args}` carries its hooks, a structured launch's effort and trust overrides and the custom
+  endpoint a recipe or SSH host selects in a per-launch profile the shim writes before exec, only when non-empty; argv
+  holds only `--no-daemon`, `--dangerously-bypass-hook-trust`, `--enable hooks` and `--profile <name>`.
 - R-FMHBT: Every spawn re-expands the stored `{farhelm_args}`, so an existing Codex agent session or declared-Codex
   command session (excluding legacy sessions, R-89EZQ) gains `--no-daemon` at its next start, restart or resume; a
   running process keeps its old command.
@@ -149,8 +153,13 @@ in any launch that contains one, a command launch included.
 
 Why: a command copied from a composed Codex launch keeps working.
 
+A composed Codex launch also gets its selected trust in its per-launch profile (R-46AQ9), for the same directory
+resolved the same way on the target host; where its stored command still carries a marker, that marker's `-c` argument
+outranks the profile and holds the same value.
+
 enforced_by:
 test:crates/farhelm-supervisor/src/agent_kind/mod.rs::cwd_fills_every_matching_slot_and_only_whole_elements,
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::codex_overrides_come_from_the_stored_selection_alone,
 test:crates/farhelm-supervisor/src/agent_kind/mod.rs::codex_project_trust_uses_the_final_cwd_as_one_config_argument,
 review
 
@@ -174,6 +183,21 @@ passed explicitly because the hook flags keep Codex off the shared server only a
 with hooks off and which a future Codex could change.
 
 enforced_by: test:crates/farhelm-supervisor/src/agent_kind/mod.rs::codex_no_daemon_preserves_the_hook_decision
+
+### R-46AQ9: Codex's per-launch profile
+
+Beyond R-T7RS3 (the profile's lifecycle in `$CODEX_HOME`): the settings go into a profile because Codex deprecated its
+`-c` overrides. The integration returns them as a generic `LaunchSpec.profile` payload, which the shim writes knowing
+nothing of Codex. The effort and trust overrides are always the stored selection's: no command is read for them, a
+structured launch's included (R-V7NRR). A launch an earlier helm stored can still carry the same settings as `-c`
+arguments; Codex ranks those above the profile, and the helm compiled both from one selection, so they agree. The
+profile's name carries the session and generation, so a Restart never reuses its predecessor's path.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::codex_profile_carries_each_override_only_when_present,
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::codex_hooked_profile_composes_every_section_into_one_document,
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::codex_overrides_come_from_the_stored_selection_alone,
+test:crates/farhelm-supervisor/src/service/core.rs::farhelm_args_expand_at_the_placeholder_per_kind_phase_and_setting
 
 ### R-FMHBT: Existing sessions gain the flag at their next spawn
 

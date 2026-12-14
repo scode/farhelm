@@ -10,7 +10,7 @@
 
 use crate::boot_id_durable_outcome::listed;
 use crate::harness::*;
-use crate::hook_identity::{ServeTask, wait_for_after_from};
+use crate::hook_identity::{ServeTask, wait_for_after_from, wait_for_hook_log_words};
 use farhelm_supervisor::hook_report::{ReportAdmission, parse_log_line};
 
 /// A copied executable is only the filesystem fallback for filesystems that
@@ -32,6 +32,24 @@ fn native_codex_image(dir: &std::path::Path) -> std::path::PathBuf {
             image
         }
     }
+}
+
+/// Seams for a supervisor that launches these tests' Codex sessions:
+/// `seams` with `fixture`'s login shell, whose fake `codex` answers the
+/// question Farhelm asks Codex about its configuration home before every
+/// launch that carries a per-session profile.
+///
+/// These sessions are custom commands declaring Codex, with hooks on, so
+/// each launch asks plain `codex` on the login shell's `PATH` (R-3E2NR);
+/// the native image the command itself runs is never asked. Without the
+/// fixture's login shell that question would go to whatever `codex` the
+/// developer has installed, or to none, which fails the launch
+/// ([`crate::structured_launches::FakeHarness::login_shell_seams`]).
+fn codex_seams(
+    fixture: &crate::structured_launches::FakeHarness,
+    seams: SupervisorSeams,
+) -> SupervisorSeams {
+    fixture.login_shell_seams(seams)
 }
 
 /// A terminal event can end anywhere inside a fixture write. Only a newline
@@ -309,7 +327,12 @@ async fn assert_resident_launcher(h: &Harness, id: &str, transcript: &[u8]) {
 /// target through the configured launcher rather than launching fresh.
 #[farhelm_testtrace::test]
 async fn resident_codex_launcher_captures_and_resumes_its_child() {
-    let h = harness().await;
+    let fixture = crate::structured_launches::fake_harness();
+    let h = harness_with_seams(
+        SupervisorTimeouts::default(),
+        codex_seams(&fixture, SupervisorSeams::default()),
+    )
+    .await;
     let serving = ServeTask::spawn(&h.sup, h.state.path()).await;
     let work = farhelm_teststate::tempdir().unwrap();
     let records = farhelm_teststate::tempdir().unwrap();
@@ -345,6 +368,13 @@ async fn resident_codex_launcher_captures_and_resumes_its_child() {
     );
     wait_for_marker_line(&mut stream, &mut seen, 0, "CODEX-LAUNCHER:").await;
     assert_resident_launcher(&h, &session.id, &seen).await;
+    // The launch's question about Codex's home went to the fixture's fake
+    // `codex`, not to one the developer has installed ([`codex_seams`]).
+    assert_eq!(
+        fixture.codex_home_probes(),
+        1,
+        "the fake answered the probe"
+    );
     let root = marker_id(&seen, "CODEX-CONVERSATION READY:");
     wait_for_offer(&h.client, &session.id, farhelm_proto::RestartOffer::Resume).await;
     let before = durable_binding(h.state.path(), &session.id).await;
@@ -429,7 +459,12 @@ async fn child_first_codex_capture_corrects_and_resumes_the_parent() {
         ("report-startup", "CODEX-STARTUP-REPORTED:"),
         ("stop", "CODEX-STOP:"),
     ] {
-        let h = harness().await;
+        let fixture = crate::structured_launches::fake_harness();
+        let h = harness_with_seams(
+            SupervisorTimeouts::default(),
+            codex_seams(&fixture, SupervisorSeams::default()),
+        )
+        .await;
         let serving = ServeTask::spawn(&h.sup, h.state.path()).await;
         let work = farhelm_teststate::tempdir().unwrap();
         let records = farhelm_teststate::tempdir().unwrap();
@@ -531,7 +566,12 @@ async fn child_first_codex_capture_corrects_and_resumes_the_parent() {
 /// recorded parent takes it over and leaves a correction notice.
 #[farhelm_testtrace::test]
 async fn a_shell_child_can_report_first_until_its_codex_parent_reports() {
-    let h = harness().await;
+    let fixture = crate::structured_launches::fake_harness();
+    let h = harness_with_seams(
+        SupervisorTimeouts::default(),
+        codex_seams(&fixture, SupervisorSeams::default()),
+    )
+    .await;
     let serving = ServeTask::spawn(&h.sup, h.state.path()).await;
     let work = farhelm_teststate::tempdir().expect("working directory");
     let records = farhelm_teststate::tempdir().expect("private Codex records");
@@ -666,17 +706,21 @@ async fn a_shell_child_can_report_first_until_its_codex_parent_reports() {
 /// rebind its exact file to a different persistent thread.
 #[farhelm_testtrace::test]
 async fn nested_native_codex_reports_cannot_replace_the_foreground_conversation() {
+    let fixture = crate::structured_launches::fake_harness();
     let h = harness_with_seams(
         SupervisorTimeouts::default(),
-        SupervisorSeams {
-            faults: FaultHooks {
-                create_crash: Some(crate::boot_id_durable_outcome::crash_at(
-                    CreateStage::DuringLaunch,
-                )),
-                ..FaultHooks::default()
+        codex_seams(
+            &fixture,
+            SupervisorSeams {
+                faults: FaultHooks {
+                    create_crash: Some(crate::boot_id_durable_outcome::crash_at(
+                        CreateStage::DuringLaunch,
+                    )),
+                    ..FaultHooks::default()
+                },
+                ..SupervisorSeams::default()
             },
-            ..SupervisorSeams::default()
-        },
+        ),
     )
     .await;
     let serving = ServeTask::spawn(&h.sup, h.state.path()).await;
@@ -727,9 +771,14 @@ async fn nested_native_codex_reports_cannot_replace_the_foreground_conversation(
     assert!(failure.to_string().contains("simulated crash"), "{failure}");
 
     // A list would reconcile the unfinished launch and erase the boundary this
-    // check is about. The hook's diagnostic line is written only after its
+    // check is about. The hook's `written` line is appended only after its
     // report is on disk; observe that witness without asking the supervisor to
     // publish the entry, then inspect the durable row and the drop directory.
+    //
+    // The witness is that line, not the log file existing: the log has other
+    // writers (the list in `hook_report`'s "per-session hook log" section), so
+    // a wait that ended on the file could end on another writer's line before
+    // the hook has reported.
     let store = SessionStore::open(&h.state.path().join("supervisor.db"), false)
         .await
         .expect("open owned store");
@@ -740,11 +789,7 @@ async fn nested_native_codex_reports_cannot_replace_the_foreground_conversation(
         "the injected crash must leave exactly one launching row"
     );
     let id = rows[0].id.clone();
-    wait_for_file(
-        &h.state.path().join("hook-log").join(format!("{id}.log")),
-        30,
-    )
-    .await;
+    wait_for_hook_log_words(h.state.path(), &id, "written", 1).await;
     let row = store
         .session(&id)
         .await
@@ -787,30 +832,36 @@ async fn nested_native_codex_reports_cannot_replace_the_foreground_conversation(
         state.path(),
         sup,
         client,
-        SupervisorSeams {
-            faults: FaultHooks {
-                codex_report_gate: Some(Arc::new({
-                    let armed = Arc::clone(&report_armed);
-                    let entered = Arc::clone(&report_entered);
-                    let release = Arc::clone(&report_release);
-                    move || {
-                        let entered = Arc::clone(&entered);
-                        let release = Arc::clone(&release);
-                        let pause = armed.swap(false, std::sync::atomic::Ordering::SeqCst);
-                        Box::pin(async move {
-                            if pause {
-                                entered.notify_one();
-                                tokio::time::timeout(Duration::from_secs(5), release.notified())
+        codex_seams(
+            &fixture,
+            SupervisorSeams {
+                faults: FaultHooks {
+                    codex_report_gate: Some(Arc::new({
+                        let armed = Arc::clone(&report_armed);
+                        let entered = Arc::clone(&report_entered);
+                        let release = Arc::clone(&report_release);
+                        move || {
+                            let entered = Arc::clone(&entered);
+                            let release = Arc::clone(&release);
+                            let pause = armed.swap(false, std::sync::atomic::Ordering::SeqCst);
+                            Box::pin(async move {
+                                if pause {
+                                    entered.notify_one();
+                                    tokio::time::timeout(
+                                        Duration::from_secs(5),
+                                        release.notified(),
+                                    )
                                     .await
                                     .expect("the owned report interleaving must be released");
-                            }
-                        })
-                    }
-                })),
-                ..FaultHooks::default()
+                                }
+                            })
+                        }
+                    })),
+                    ..FaultHooks::default()
+                },
+                ..SupervisorSeams::default()
             },
-            ..SupervisorSeams::default()
-        },
+        ),
     )
     .await;
     let serving = ServeTask::spawn(&sup, state.path()).await;
@@ -1671,11 +1722,11 @@ async fn nested_native_codex_reports_cannot_replace_the_foreground_conversation(
         Some(serde_json::json!("SessionStart"))
     );
     assert_eq!(enriching.hook_event_name, Some(serde_json::json!("Stop")));
-    let sup = Supervisor::new_with_seams(
+    let sup = crate::harness::new_supervisor(
         state.path(),
         farhelm_bin().into(),
         SupervisorTimeouts::default(),
-        SupervisorSeams::default(),
+        codex_seams(&fixture, SupervisorSeams::default()),
     )
     .await
     .unwrap();

@@ -108,6 +108,7 @@ impl HostStack {
             .args(["supervisor", "run"])
             .arg("--state-dir")
             .arg(&self.state);
+        crate::harness::isolate_codex_home(&mut command, &self.state);
         if let Some(tmux) = &self.tmux_env {
             command.env("FARHELM_TMUX", tmux);
         }
