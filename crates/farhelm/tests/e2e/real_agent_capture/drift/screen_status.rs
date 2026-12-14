@@ -445,6 +445,18 @@ struct Observation {
     screen: String,
 }
 
+impl Observation {
+    /// The agent at rest: an anchored Idle reading, listed Idle, with no trust flag. One predicate for every check that
+    /// waits for rest, so a trust flag stuck after a turn cannot pass the end-of-turn check while the plain idle check
+    /// would refuse it.
+    fn is_idle(&self) -> bool {
+        self.reading == anchored(ScreenState::Idle)
+            && self.status == SessionStatus::Idle
+            && !self.workspace_trust_prompt
+            && !self.claude_trust_prompt
+    }
+}
+
 /// The changes a case's polls saw, printed as they happen: each new pair of reading and listed status, with the time
 /// since the first poll and the screen's last rows. A failure names only the last poll, and a state that came and went
 /// between two checks (a frame the reader did not recognize, say) shows up only here. Polls run at `pace()`'s cadence,
@@ -679,17 +691,12 @@ impl<'t, 'c> Session<'t, 'c> {
         Ok(())
     }
 
-    /// The agent at rest: an anchored Idle reading, listed Idle, with no trust flag.
+    /// The agent at rest ([`Observation::is_idle`]).
     async fn idle(&mut self, what: &str) -> DriftResult {
         self.wait_for(
             SCREEN_LIMIT,
             &format!("{what} read as Idle and listed Idle"),
-            |seen| {
-                seen.reading == anchored(ScreenState::Idle)
-                    && seen.status == SessionStatus::Idle
-                    && !seen.workspace_trust_prompt
-                    && !seen.claude_trust_prompt
-            },
+            Observation::is_idle,
         )
         .await?;
         println!("{what}: Idle");
@@ -812,8 +819,7 @@ impl<'t, 'c> Session<'t, 'c> {
             TURN_LIMIT,
             "the end of the turn read as Idle and listed Idle",
             |seen| {
-                seen.reading == anchored(ScreenState::Idle)
-                    && seen.status == SessionStatus::Idle
+                seen.is_idle()
                     && reply.is_none_or(|reply| reply_on_screen(&seen.screen, reply))
                     && finished.is_none_or(Path::exists)
             },
@@ -859,4 +865,29 @@ fn screen_status_covers_every_harness_with_screen_or_trust_rules() {
     }
     // The premise that the supervisor names something to check at all.
     assert!(!HARNESSES.is_empty());
+}
+
+/// The end-of-turn check once lacked the trust flags the plain idle check refuses, so a trust prompt flagged after a
+/// turn could pass as the turn's end. Specified: an anchored Idle reading listed Idle is at rest only with neither
+/// trust flag raised; a Waiting listing or an unanchored reading is not at rest.
+#[farhelm_testtrace::test]
+fn rest_requires_both_trust_flags_down() {
+    let seen =
+        |reading: Reading, status: SessionStatus, workspace: bool, claude: bool| Observation {
+            reading,
+            status,
+            workspace_trust_prompt: workspace,
+            claude_trust_prompt: claude,
+            screen: String::new(),
+        };
+    let idle = || anchored(ScreenState::Idle);
+    assert!(seen(idle(), SessionStatus::Idle, false, false).is_idle());
+    assert!(!seen(idle(), SessionStatus::Idle, true, false).is_idle());
+    assert!(!seen(idle(), SessionStatus::Idle, false, true).is_idle());
+    assert!(!seen(idle(), SessionStatus::Waiting, false, false).is_idle());
+    let unanchored = Reading {
+        state: ScreenState::Idle,
+        anchored: false,
+    };
+    assert!(!seen(unanchored, SessionStatus::Idle, false, false).is_idle());
 }

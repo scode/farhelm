@@ -553,35 +553,6 @@
   feedback file and its index entry.
 - Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
 
-## trailing-drift-and-screen-test-gaps.md
-
-- Outcome: `fix code`.
-- Assessment: All 3 of 3 sub-items confirmed on main (04a8d5a6): (1) g02/f1: in
-  crates/farhelm/tests/e2e/real_agent_capture/drift/subagent_rejection.rs:788-826, native_phase polls up to NATIVE_LIMIT
-  (180 s) via settled_snapshot(env, id) without calling term.check(&screen, true).await?, so an agent crash/exit or
-  refusal stalls for the full 3 minutes before failing with a generic missing-script/missing-witness timeout. (2)
-  g02/f2: OMP_HELPER_SOURCE (subagent_rejection.rs:478-489) loops over (SIGTERM, SIGKILL), calls os.killpg(pid, sig),
-  polls os.waitpid(pid, os.WNOHANG)[0], and breaks out of both loops once direct child pid is reaped—skipping SIGKILL
-  for any surviving descendants in process group pid that ignored SIGTERM (contradicting lines 430-434 "Nothing it
-  starts outlives it (R-NVVVC)"; systemd scope teardown on session Delete still acts as outer backstop on systemd
-  hosts). (3) g02/f3: Session::idle_after (crates/farhelm/tests/e2e/real_agent_capture/drift/screen_status.rs:804-820)
-  documents "Idle as [Self::idle] reads it, with the turn's evidence present", but checks only seen.reading ==
-  anchored(ScreenState::Idle) && seen.status == SessionStatus::Idle, omitting !seen.workspace_trust_prompt &&
-  !seen.claude_trust_prompt that Session::idle (lines 679-690) asserts.
-- Decision: Accepted Q6 per-item recommendation (`fix code`: All three fixes are small and clean, make drift failures
-  faster to diagnose, keep the helper cleanup honest, and ensure stuck trust flags after a turn cannot slip past the
-  screen-status drift check.) on the 2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity
-  gate.
-- Completion criteria: (1) Call term.check(&term.host.screen_tail(SCREEN_BYTES).to_lowercase(), true).await? in
-  native_phase's polling loop in crates/farhelm/tests/e2e/real_agent_capture/drift/subagent_rejection.rs; (2) in
-  OMP_HELPER_SOURCE (same file), probe os.killpg(pid, 0) after reaping pid on SIGTERM and escalate to SIGKILL if any
-  process-group member remains (handling ChildProcessError on waitpid); (3) include !seen.workspace_trust_prompt &&
-  !seen.claude_trust_prompt in Session::idle_after (or share an is_idle predicate with Session::idle) in
-  crates/farhelm/tests/e2e/real_agent_capture/drift/screen_status.rs. If execution reveals significant complexity the
-  plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-  Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/maintainer-harness-tooling.md`.
-
 ## trailing-direct-agent-ime-and-escape-focus-bugs.md
 
 - Outcome: `fix spec+code`.
