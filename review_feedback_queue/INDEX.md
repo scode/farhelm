@@ -249,10 +249,6 @@ consequences.
   tooling: the rotation drift driver accepts the slash-menu row as the typed command's echo, so Enter can fire on a
   partial or different command.
 
-- [`trailing-brick-override-launch-after-quit-fatal.md`](trailing-brick-override-launch-after-quit-fatal.md) —
-  Maintainer tooling: in a brick-test override pass, the managed launch right after the harness's own Quit is fatal
-  while the old app is still exiting.
-
 - [`trailing-brick-managed-envelope-feedback-guard.md`](trailing-brick-managed-envelope-feedback-guard.md) — Maintainer
   tooling: the brick test's 'do not send feedback yet' guard is only in the plain instructions, not the managed ones
   live runs use, while Welcome now offers Send feedback.

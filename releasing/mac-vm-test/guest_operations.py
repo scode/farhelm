@@ -752,6 +752,10 @@ print(json.dumps(dict(cli=r.stdout.strip(),authentication_metadata='private regu
             if stopped['desktop_running']:
                 if check in ('p2-announcements', 'reopen'):
                     raise ObservationNotReady('wait for the candidate app to exit after native Quit')
+                # The structured override Quit only presses the key, so the app can still be exiting when the tester
+                # launches: wait for it, as reopen does. Without that Quit, a running app is the tester's mistake.
+                if operation == 'launch_override' and 'override_quit' in self.completed:
+                    raise ObservationNotReady('wait for the app to exit after the native Quit')
                 raise RuntimeError('quit the app normally through native UI before managed launch')
             logs = self.pass_dir / 'managed-logs'
             logs.mkdir(mode=0o700, exist_ok=True)
