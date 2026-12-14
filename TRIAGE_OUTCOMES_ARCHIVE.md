@@ -55477,7 +55477,8 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
   drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: Fixed as decided. Change `nvoxorlklxvszrkrznnkyvmpvsvsmnom`, bookmark
-  `plan/direct-agent-startup-and-replay/01-direct-agent-restart-carries`.
+  `plan/direct-agent-startup-and-replay/01-direct-agent-restart-carries`,
+  [#5532](https://github.com/scode/farhelm/pull/5532/changes).
 
 ## trailing-prompt-echo-acknowledgment.md
 
@@ -55509,7 +55510,8 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   `UserPrompt`. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: Fixed as decided. Change `nzqzzmlkkwpnxzunyvtuywrxkkqmnqwp`, bookmark
-  `plan/direct-agent-startup-and-replay/02-prompt-echo-acknowledgment`.
+  `plan/direct-agent-startup-and-replay/02-prompt-echo-acknowledgment`,
+  [#5533](https://github.com/scode/farhelm/pull/5533/changes).
 
 ## trailing-launch-prompt-same-text.md
 
@@ -55538,7 +55540,8 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   or if `fix code` is chosen instead, distinguish launch-prompt delivery from held-prompt settlement and compare
   attachments. Remove the feedback file and its index entry.
 - Execution: Fixed as decided. Change `yorksolskoymtwkpwsxwxxrsnuqwnxxy`, bookmark
-  `plan/direct-agent-startup-and-replay/03-launch-prompt-same-text`.
+  `plan/direct-agent-startup-and-replay/03-launch-prompt-same-text`,
+  [#5534](https://github.com/scode/farhelm/pull/5534/changes).
 
 ## trailing-replay-startup-notices.md
 
@@ -55577,7 +55580,8 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   setup failure. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: Fixed as decided. Change `pukovxolnklzryrmsmurrpwvnqzwvuny`, bookmark
-  `plan/direct-agent-startup-and-replay/04-replay-startup-notices`.
+  `plan/direct-agent-startup-and-replay/04-replay-startup-notices`,
+  [#5535](https://github.com/scode/farhelm/pull/5535/changes).
 
 ## trailing-checkout-hook-output.md
 
@@ -55609,7 +55613,8 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index
   entry.
 - Execution: Fixed as decided. Change `vtkzxzommosnotklrnwrluvrvzrvzowz`, bookmark
-  `plan/direct-agent-startup-and-replay/05-checkout-hook-output`.
+  `plan/direct-agent-startup-and-replay/05-checkout-hook-output`,
+  [#5536](https://github.com/scode/farhelm/pull/5536/changes).
 
 ## trailing-ready-scroll-position.md
 
@@ -55639,7 +55644,8 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   that frame (or, if `fix code` is chosen, preserve `since_draw` in `transcript.rs:577` when `folded != 0` happens on an
   item appended after `mark_drawn` and add a regression test). Remove the feedback file and its index entry.
 - Execution: Fixed as decided. Change `krznvzpmlvxxmtytnrznzmylzronwylq`, bookmark
-  `plan/direct-agent-startup-and-replay/06-ready-scroll-position`.
+  `plan/direct-agent-startup-and-replay/06-ready-scroll-position`,
+  [#5538](https://github.com/scode/farhelm/pull/5538/changes).
 
 ## trailing-approval-replay-caption.md
 
@@ -55670,7 +55676,8 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count
   gate. Remove the feedback file and its index entry.
 - Execution: Fixed as decided. Change `ukkrtqysxqqqkysxpluupolkzorqwpwl`, bookmark
-  `plan/direct-agent-startup-and-replay/07-approval-replay-caption`.
+  `plan/direct-agent-startup-and-replay/07-approval-replay-caption`,
+  [#5539](https://github.com/scode/farhelm/pull/5539/changes).
 
 ## trailing-thought-after-restart.md
 
@@ -55701,4 +55708,35 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
   Remove the feedback file and its index entry.
 - Execution: Fixed as decided. Change `xttyqzmkulozxpxwrpsklyxlopsswtkv`, bookmark
-  `plan/direct-agent-startup-and-replay/08-thought-after-restart`.
+  `plan/direct-agent-startup-and-replay/08-thought-after-restart`,
+  [#5540](https://github.com/scode/farhelm/pull/5540/changes).
+
+## trailing-ready-after-closure.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed in
+  crates/farhelm-supervisor/src/direct_agent/runtime.rs:529-531,687-702,797-800,1055-1058,1326-1333 and
+  crates/farhelm-supervisor/src/direct_agent/acp.rs:893-921,1060-1073. In Core::on_stream_closed(Stream::Stdout), line
+  693 sets self.stdout_closed = true — making self.ended() return true so Core::on_input() immediately refuses every
+  input with "the agent is no longer running" (lines 798-800) — before flushing an unterminated final stdout line at
+  lines 695-696. If that final line completes startup with no further step or launch prompt, the driver transitions to
+  DriverPhase::Ready while self.error remains None during the 5-second CLOSED_OUTPUT_GRACE_MS window (R-8SQ2T), so
+  direct_agent_phase() returns DirectAgentPhase::Ready and publishes PhaseChanged { Ready }. The desktop app then shows
+  green ready and sends its oldest locally queued prompt, which the supervisor immediately refuses (leaving it showing
+  sending… under R-A70GF's accepted gap until Exited or the 5-second grace expires and closes the pane, dropping the
+  queue and naming that first prompt). Whether any installed ACP agent emits an unterminated final opening JSON-RPC line
+  before closing stdout is unverified. R-0STE1 states ready shows "once it takes prompts", while R-8SQ2T and R-ZE9PQ
+  keep an already-ready session in Ready during the 5-second grace.
+- Decision: Accepted Q2 per-item recommendation (`fix code`: A tiny guard in the supervisor prevents falsely flashing
+  Ready and releasing a queued prompt into an immediate refusal while preserving the five-second grace for sessions that
+  had already opened normally.) on the 2026-12-12 triage page (submission 1). The maintainer requires an
+  actual-complexity gate.
+- Completion criteria: In crates/farhelm-supervisor/src/direct_agent/runtime.rs, prevent a run that has not yet become
+  Ready from announcing DirectAgentPhase::Ready once self.stdout_closed is already true (keeping an already-Ready run's
+  5-second grace behavior under R-8SQ2T/R-ZE9PQ intact). Add a runtime unit test feeding a final unterminated opening
+  response at Stdout StreamClosed while the process stays alive through the grace period, verifying no Ready phase
+  change is published. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that
+  plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `mkxlxrvsrrtrxypnzrktzypyulqmkvpk`, bookmark
+  `plan/direct-agent-startup-and-replay/09-ready-after-closure`,
+  [#5541](https://github.com/scode/farhelm/pull/5541/changes).

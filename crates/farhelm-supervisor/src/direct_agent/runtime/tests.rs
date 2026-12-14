@@ -3403,6 +3403,60 @@ fn the_phase_reaches_viewers_through_snapshots_and_live_changes_alone() {
     );
 }
 
+/// Why: R-ZE9PQ, R-0STE1. An agent whose stdout closes right after its
+/// session-opening reply, with no newline after it, gave that reply only as
+/// the stream closed; read then, it made the run ready with no stream left
+/// to take a prompt, so viewers saw ready and sent what they had queued
+/// into an immediate refusal (triage `trailing-ready-after-closure.md`).
+///
+/// Specified: a start whose last opening line arrives unterminated and is
+/// followed by stdout closing tells viewers no phase change and still reads
+/// starting through the grace, also as a core restored from its checkpoint
+/// then; once the grace passes with no exit, it reads failed, and a core
+/// restored from its checkpoint reads the same.
+#[test]
+fn an_opening_cut_off_by_a_closed_stdout_never_reads_ready() {
+    let mut core = core();
+    core.begin(1);
+    let opening = OPENED.strip_suffix(b"\n").expect("ends in a newline");
+    let at = core.offset();
+    core.on_output(at, Stream::Stdout, opening, 2);
+    assert_eq!(
+        phase_of(&core.snapshot()),
+        DirectAgentPhase::Starting,
+        "the premise: the opening reply waits for its line's end"
+    );
+    core.take_fresh();
+
+    core.on_stream_closed(Stream::Stdout, 10);
+    assert_eq!(phase_changes(&core.take_fresh()), []);
+    core.settle_closed_output(10 + CLOSED_OUTPUT_GRACE_MS - 1);
+    assert_eq!(phase_changes(&core.take_fresh()), []);
+    assert_eq!(phase_of(&core.snapshot()), DirectAgentPhase::Starting);
+    let during = from_checkpoint(core.checkpoint_body(), core.offset());
+    assert_eq!(
+        phase_of(&during.snapshot()),
+        DirectAgentPhase::Starting,
+        "re-adopted during the grace, the run still reads starting"
+    );
+
+    core.settle_closed_output(10 + CLOSED_OUTPUT_GRACE_MS);
+    assert_eq!(
+        phase_changes(&core.take_fresh()),
+        [DirectAgentPhase::Failed]
+    );
+    let restored =
+        checkpoint::decode(&checkpoint::encode(core.checkpoint_body())).expect("decodes");
+    let (driver, protocol) = crate::direct_agent::restore_driver(
+        AgentKind::AntigravityAcp,
+        &restored.protocol,
+        restored.driver.clone(),
+    )
+    .expect("a driver");
+    let restored = Core::restore(restored, core.offset(), driver, protocol);
+    assert_eq!(phase_of(&restored.snapshot()), DirectAgentPhase::Failed);
+}
+
 /// Why: R-8SQ2T's closed protocol stream is the one way a session that
 /// opened stops taking prompts while its agent still runs. A viewer must
 /// not call that a failed start, which would claim the session never
