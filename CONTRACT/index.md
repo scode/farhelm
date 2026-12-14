@@ -527,6 +527,11 @@ reason = "43 rules covering web link clicks, hover disclosure, link-text warning
 file = "CONTRACT/terminal-links.md"
 kind = "summary"
 reason = "43 rule summaries come to 7.0 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
+
+[[allowance]]
+file = "CONTRACT/settings-and-preferences.md"
+kind = "size"
+reason = "the configuration export and import rules (R-5YFKT, R-818J3) took the part just past the 25 KB budget after trimming; one reviewable promise per rule, not folded to fit"
 +++
 
 # Farhelm product spec

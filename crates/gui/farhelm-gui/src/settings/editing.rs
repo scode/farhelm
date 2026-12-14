@@ -914,8 +914,9 @@ impl SettingsDialog {
     /// dialog cannot see them; a closing Save checks this instead (R-56SP9). Only the closing Save does: it finishes on
     /// its own after the person may have moved on, while a waiting close gives up once they move on, and the close
     /// question's Discard is their own answer, given while the modal question kept the lists out of reach.
-    /// [`Self::close_busy`] leaves it out, so an ordinary close does not wait for leftover cleanup (R-NR1D5).
-    fn leftover_delete_active(&self, cx: &App) -> bool {
+    /// [`Self::close_busy`] leaves it out, so an ordinary close does not wait for leftover cleanup (R-NR1D5). An import
+    /// is refused while it holds, since the import drops those lists' pages (R-818J3).
+    pub(super) fn leftover_delete_active(&self, cx: &App) -> bool {
         self.tensorlake_section
             .as_ref()
             .is_some_and(|section| section.read(cx).leftover_delete_active(cx))
@@ -1084,9 +1085,22 @@ impl SettingsDialog {
 
     /// Whether a close must wait before it asks or closes: a draft saving, a Test or Clear holding a form, a credential
     /// or custom agent Delete out, the save loop running, or any save of the preference row (the switches outside
-    /// forms, and writers outside Settings). Recipe Build, Rebuild and Delete, Containers' and Tensorlake's leftover
-    /// work and Create SSH key do not hold it: they carry on, or tell their own outcome, without the dialog.
+    /// forms, and writers outside Settings) ([`SettingsDialog::forms_busy`]), or a configuration export, inspection or
+    /// import out on the Export & import page ([`super::transfer::Transfer::holds_close`]). Recipe Build, Rebuild and
+    /// Delete, Containers' and Tensorlake's leftover work and Create SSH key do not hold it: they carry on, or tell
+    /// their own outcome, without the dialog.
     pub(super) fn close_busy(&self, cx: &App) -> bool {
+        self.forms_busy(cx)
+            || self
+                .transfer
+                .as_ref()
+                .is_some_and(|transfer| transfer.read(cx).holds_close())
+    }
+
+    /// Whether any Settings save, Test, Clear or Delete is out: [`SettingsDialog::close_busy`]'s answer without the
+    /// Export & import page. A configuration import is refused while these are out rather than resetting a form under
+    /// its own reply, and asks it from inside that page's update, which is why this never reads the page.
+    pub(super) fn forms_busy(&self, cx: &App) -> bool {
         self.save_loop.is_some()
             || self.loaded(cx).iter().any(|edit| edit.holds_close(cx))
             || session::current_operations(cx).is_some_and(|operations| {
@@ -1095,6 +1109,49 @@ impl SettingsDialog {
                     .in_flight(&OpKey::preferences())
                     .is_some()
             })
+    }
+
+    /// One sentence naming every loaded form or editor with unsaved changes, after `lead`, under the sentence id `id`;
+    /// `None` when there are none. Each custom agent draft is named on its own, by the name the person knows it by (a
+    /// host value, so a sentence part of its own), and every other kind of form once. The close question and the
+    /// configuration import question name the drafts at stake this way.
+    pub(super) fn unsaved_sentence(
+        &self,
+        id: &'static str,
+        lead: &'static str,
+        cx: &App,
+    ) -> Option<HostSentence> {
+        let edits = self.edits(cx);
+        if edits.is_empty() {
+            return None;
+        }
+        Some(self.name_edits(&edits, HostSentence::new(id).text(lead), cx))
+    }
+
+    /// `sentence` followed by the names of `edits`, as [`SettingsDialog::unsaved_sentence`] names them.
+    fn name_edits(&self, edits: &[Edit], mut sentence: HostSentence, cx: &App) -> HostSentence {
+        let mut named: Vec<&'static str> = Vec::new();
+        let mut parts = 0;
+        for edit in edits {
+            if !matches!(edit, Edit::CustomAgent(..)) {
+                if named.contains(&edit.name()) {
+                    continue;
+                }
+                named.push(edit.name());
+            }
+            if parts > 0 {
+                sentence = sentence.text(", ");
+            }
+            parts += 1;
+            sentence = match edit {
+                Edit::CustomAgent(Section::CustomAgent(id), view) => {
+                    sentence.host(&custom_agents::close_name(id, view.read(cx), cx))
+                }
+                Edit::CustomAgent(..) => sentence.text("Add custom agent"),
+                _ => sentence.text(edit.name()),
+            };
+        }
+        sentence
     }
 
     /// All three close routes ask the same question about the loaded drafts, including the ones hidden by search or
@@ -1123,30 +1180,12 @@ impl SettingsDialog {
         if edits.is_empty() {
             return Dismissal::Close;
         }
-        // One line names every affected form: each custom agent draft on its own, by the name the person knows it by
-        // (a host value, so a sentence part of its own), and every other kind of form once.
-        let mut unsaved = HostSentence::new("settings-close-unsaved").text("Unsaved: ");
-        let mut named: Vec<&'static str> = Vec::new();
-        let mut parts = 0;
-        for edit in &edits {
-            if !matches!(edit, Edit::CustomAgent(..)) {
-                if named.contains(&edit.name()) {
-                    continue;
-                }
-                named.push(edit.name());
-            }
-            if parts > 0 {
-                unsaved = unsaved.text(", ");
-            }
-            parts += 1;
-            unsaved = match edit {
-                Edit::CustomAgent(Section::CustomAgent(id), view) => {
-                    unsaved.host(&custom_agents::close_name(id, view.read(cx), cx))
-                }
-                Edit::CustomAgent(..) => unsaved.text("Add custom agent"),
-                _ => unsaved.text(edit.name()),
-            };
-        }
+        // One line names every affected form ([`SettingsDialog::name_edits`]).
+        let unsaved = self.name_edits(
+            &edits,
+            HostSentence::new("settings-close-unsaved").text("Unsaved: "),
+            cx,
+        );
         // Show the affected page only when there is one; with several, stay where the person is.
         let section = edits[0].section();
         if edits.iter().all(|edit| edit.section() == section) {

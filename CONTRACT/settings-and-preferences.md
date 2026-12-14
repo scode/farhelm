@@ -50,8 +50,8 @@ error rule and its full list of best-effort exceptions are in the global part.
 
 **The Settings dialog**
 
-- R-AP3N5: The rail's gear opens Settings, whose sidebar has General, Where sessions run and Agents groups (list in
-  detail); App shows only with an active updater.
+- R-AP3N5: The rail's gear opens Settings, whose sidebar has General, Where sessions run, Agents and Custom agents
+  groups (list in detail); App shows only with an active updater.
 - R-N04HD: Settings section icons sit on blue, teal or orchid tiles by group; the selected row uses the solid selection
   fill; page headings stay above the scroll (heading contents and Notifications' sub-headings in detail).
 - R-4YYYY: Settings keeps one height capped by the window, fixed header, footer and search; at 620px wide or less it
@@ -77,8 +77,8 @@ error rule and its full list of best-effort exceptions are in the global part.
   field and section, and keeps its footer visible; section buttons follow the platform's normal Tab rules.
 - R-2743Q: Switches outside forms save at once; forms have one footer Save and Discard on pages with unsaved changes
   (the recipe and credential editors' actions too); Checkouts saves folder then command.
-- R-NR1D5: Closing Settings first waits for an outstanding save, Test, Clear or Delete; a refusal keeps it open, and any
-  input meanwhile cancels the close (exceptions in detail).
+- R-NR1D5: Closing Settings first waits for an outstanding save, Test, Clear or Delete, or a configuration export or
+  import inspection; a refusal keeps it open, and any input meanwhile cancels the close (exceptions in detail).
 - R-NS0X3: Closing Settings with unsaved changes asks once, naming the affected forms, with **Keep editing**,
   **Discard** and **Save** (page shown in detail).
 - R-MBG7X: A saving close sends saves one at a time; the first failure, a credential replacement that missed hosts while
@@ -94,6 +94,16 @@ error rule and its full list of best-effort exceptions are in the global part.
   notices to let someone move on early.
 - R-32JTB: Waiting for a helm round trip after Save or similar before Settings closes or an editor is left is accepted,
   not a defect.
+
+**Export & import**
+
+- R-5YFKT: Settings → Export & import saves this helm's configuration to a file and replaces it from one, to move to
+  another machine; credentials go in only behind an unencrypted opt-in, only same-version imports are guaranteed, and an
+  import whose outcome is unknown is reported as one that may have replaced the configuration.
+- R-818J3: An import is refused while a Settings save, Test, Clear or Delete a close waits for, a leftover list's Delete
+  question or Delete, a launch or a host-registry change is in flight, a launch is refused while an import is out, a
+  path that is not valid UTF-8 is refused before sending, and a blocker only a deletion clears withholds the confirming
+  answer.
 
 ## Rules
 
@@ -153,7 +163,8 @@ The command line and the agent skill are a fully supported surface alongside the
 write must not undo a change an agent or the command line made while that view was open. The view's display may lag
 until the next interaction.
 
-Exceptions: GUI saves of launch templates and of number-key bindings are last-write-wins (R-TSDZ2).
+Exceptions: GUI saves of launch templates and of number-key bindings are last-write-wins (R-TSDZ2); and an explicit
+confirmed configuration import, which replaces all portable configuration (R-5YFKT).
 
 enforced_by: review
 
@@ -247,10 +258,11 @@ enforced_by: review
 ### R-AP3N5: The Settings sections
 
 The gear at the foot of the host rail opens a settings dialog. Its left sidebar groups **Sessions**, **Appearance**,
-**Terminal**, **Notifications**, **Credentials** and **App** under **General**; App appears only in a desktop app whose
-updater is active. **Where sessions run** holds **Hosts**, **Checkouts**, **Containers**, **Recipes** and
-**Tensorlake**. **Agents** has a page for every launch agent, and an agent without controls has a page that says so.
-Bash and Zsh are shell choices, not agent pages.
+**Terminal**, **Notifications**, **Credentials**, **Export & import** and **App** under **General**; App appears only in
+a desktop app whose updater is active. **Where sessions run** holds **Hosts**, **Checkouts**, **Containers**,
+**Recipes** and **Tensorlake**. **Agents** has a page for every launch agent, and an agent without controls has a page
+that says so. Bash and Zsh are shell choices, not agent pages. **Custom agents** has a page for each registered custom
+agent and **+ Add custom agent**.
 
 Why: an agent without controls still has a page so users looking for that agent can find it and know they have reached
 the right place.
@@ -345,8 +357,9 @@ test:crates/gui/farhelm-gui/src/settings/tests.rs::one_checkout_save_writes_both
 ### R-NR1D5: Closing waits for outstanding work
 
 Closing, from Escape or either Close control, first waits for a save, Test, Clear or Delete still out, a switch's save
-included. Recipe builds and deletes, leftover cleanup and Create SSH key carry on by themselves and do not hold it. A
-refusal among the awaited operations keeps Settings open on its page, and any input in the meantime cancels that close.
+included, and for a configuration export or the helm's inspection of a file to import (R-5YFKT). Recipe builds and
+deletes, leftover cleanup and Create SSH key carry on by themselves and do not hold it. A refusal among the awaited
+operations keeps Settings open on its page, and any input in the meantime cancels that close.
 
 enforced_by: test:crates/gui/farhelm-gui/src/settings/tests.rs::escape_waits_for_a_switch_save_then_closes,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::a_refused_switch_save_keeps_a_waiting_close_open_on_its_page,
@@ -420,3 +433,47 @@ Making someone wait for that round trip after Save or a similar action, before S
 accepted, not a defect.
 
 enforced_by: review
+
+### R-5YFKT: Export & import
+
+**Export configuration…** saves the file R-CC2S1 describes through the Save panel. Saved credentials go in only when
+**Include credentials (unencrypted)** is checked; it starts unchecked each time Settings opens, and while checked a
+danger banner says the file is not encrypted, what it holds, and to delete it after the move. The page warns that only
+same-version imports are guaranteed.
+
+**Import configuration…** has the helm inspect a file from the Open panel and asks first (R-D49ES), starting on Cancel
+(R-4PAGG). Its confirming answer is **Replace configuration**, or, when another version wrote the file, **Try to import
+it anyway** under a blunt warning. A confirmed import replaces the configuration as R-CC2S1 says (blockers and Take over
+included) and resets tunnel consent, closing open tunnels (R-Z0J91). Once an import may have replaced it, the question
+closes and other pages read it again, dropping the drafts it named; when the helm's answer leaves it unknown whether the
+import committed (a lost connection, a server error), the page says the configuration may have been replaced, never that
+nothing was imported.
+
+Why: moving to a new laptop otherwise means redoing every host, template, recipe and agent by hand.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::export_asks_where_to_save_and_sends_the_credentials_choice,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_same_version_import_starts_on_cancel_and_sends_the_inspected_digest,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_version_mismatch_warns_bluntly_and_only_its_answer_accepts_the_mismatch,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::an_import_that_may_have_replaced_the_configuration_says_so_and_closes_the_question,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::the_credentials_checkbox_starts_unchecked_each_time_settings_opens,
+review
+
+### R-818J3: What refuses a configuration import
+
+**Import configuration…** and the question's confirming answer refuse, with the reason, while a Settings save, Test,
+Clear or Delete that a close of Settings waits for (R-NR1D5), a launch or a host-registry change is in flight (R-0762X);
+while an import is out, the launcher refuses a launch in turn. An inline Delete question open in the Containers or
+Tensorlake leftover list, or a Delete it started that is still out, refuses them too, since the import drops those pages
+and would dismiss the question unanswered (R-2805S, R-56SP9). A file or destination path that is not valid UTF-8 is
+refused before sending. If the user moves on during the inspection, no question opens and the page says so (R-51X61). A
+recipe build or Delete does not refuse the press; the helm's inspection names it as work to wait for (R-TV26A). A
+blocker only a deletion clears (a sandbox, a container, a recipe's built images or unfinished work) withholds the
+confirming answer, since the open question leaves no way to delete it (R-D49ES).
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::an_import_is_refused_at_the_answer_and_at_the_press_while_other_work_is_out,
+test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::an_import_is_refused_while_a_leftover_delete_question_is_open,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_path_that_is_not_utf8_is_refused_before_anything_is_sent,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_blocker_the_user_must_delete_withholds_the_confirming_answer,
+review

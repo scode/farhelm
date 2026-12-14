@@ -102,7 +102,7 @@ parts = ["sessions-restart","agent-integration","agent-cli-core","harness-claude
 
 [[docs]]
 page = "website/src/content/docs/docs/how-it-works/security-model.md"
-parts = ["global","security","direct-agents","open-url-and-tunnels"]
+parts = ["global","security","direct-agents","open-url-and-tunnels","environments-credentials","durability-and-upgrades"]
 
 [[docs]]
 page = "website/src/content/docs/docs/how-it-works/the-pieces.md"
@@ -146,7 +146,7 @@ parts = ["hosts-ui","sessions-lifecycle","sessions-delete","checkouts-trash","se
 
 [[docs]]
 page = "website/src/content/docs/docs/using/settings.md"
-parts = ["tensorlake-hosts","environments-recipes","environments-credentials","environments-containers","app-updates","destructive-consent","sessions-delete","checkouts","notifications-alerts","terminal-links","file-links","desktop-chrome-and-ui","settings-and-preferences","direct-agents","harness-grok","agent-integration","open-url-and-tunnels"]
+parts = ["tensorlake-hosts","environments-recipes","environments-credentials","environments-containers","app-updates","destructive-consent","sessions-delete","checkouts","notifications-alerts","terminal-links","file-links","desktop-chrome-and-ui","settings-and-preferences","direct-agents","harness-grok","agent-integration","open-url-and-tunnels","durability-and-upgrades","security","keyboard-focus","launcher-flow"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/start-a-session.mdx"
@@ -158,7 +158,7 @@ parts = ["environments-sandbox-sessions","durability-and-upgrades","sessions-lif
 
 [[docs]]
 page = "website/src/content/docs/docs/using/tensorlake-sandboxes.md"
-parts = ["tensorlake-hosts","environments-recipes","environments-credentials","environments-sandbox-sessions","agent-cli-environments"]
+parts = ["tensorlake-hosts","environments-recipes","environments-credentials","environments-sandbox-sessions","agent-cli-environments","durability-and-upgrades"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/update-and-uninstall.md"

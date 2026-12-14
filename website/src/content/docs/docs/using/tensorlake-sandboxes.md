@@ -46,6 +46,11 @@ first sandbox setup or snapshot build.
 You can also save, test or clear the same API key in Settings → **Credentials**, where it is labelled **Tensorlake API
 key**. Both places show whether a key is saved; neither shows its value again.
 
+A [configuration export](/docs/using/settings/#export--import) carries the key only when you check **Include credentials
+(unencrypted)**, and then in plain text. Importing a file without credentials clears the key saved on the machine you
+import into. Farhelm refuses an import while a sandbox it created still exists or a recipe still has built snapshots or
+unfinished work, so delete those first.
+
 ## Save named credentials
 
 Settings → **Credentials** has lists for GitHub tokens and API endpoint tokens. Each has a name you choose, fixed once

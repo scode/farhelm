@@ -34,6 +34,10 @@
 //!   its [`Work`] variant, so that no other work can be superseded by accident.
 //! - Dropping a waiter never cancels the helm's work. The command is on the channel once [`Operations::start`]
 //!   returns, and nothing here ever sends a cancel: a retired store drops only its own waiting (R-S6GA7).
+//! - A request run through [`Operations::run`] rather than sent as a command (Settings' configuration import, a file
+//!   upload through the helm client's transfers) is no exception to R-1ZM6T: its waiting task owns the helm client's
+//!   transfer, so a reset that drops the task drops the transfer, but an upload not yet sent whole is never applied
+//!   (R-BX66A) and one sent whole runs to its end on the helm (R-TV26A).
 //! - A completion asks the focus coordinator. [`Settled::user_moved_on`] says whether the user pressed a key or
 //!   clicked since the work started (the [`Mark`] is taken at the start). When they have, the completion moves no
 //!   focus, opens no dialog and switches no session (R-V4P1S). Closing its own subject is not on that list: a
@@ -218,6 +222,16 @@ pub enum Work {
     /// the environment through host removal's path, but it creates no session and adds or replaces no registry entry,
     /// and the old app put neither lane through the launch and registry exclusion.
     EnvironmentDelete,
+    /// Settings → Export & import's confirmed configuration import (`POST /api/config/import`), in flight on the one
+    /// import key ([`OpKey::config_import`]) for as long as the request is out. The request travels through the
+    /// helm client's file transfer, not as a helm command, so it goes through [`Operations::run`], whose task the
+    /// store owns: the key is freed when the transfer settles, whether or not Settings is still open. Not
+    /// supersedable: the answer authorizes one inspected file, and while one import is out the page offers no second
+    /// and the store refuses another on the key.
+    ///
+    /// It changes the host registry: the import replaces every remote SSH host, so while it is out the launcher
+    /// refuses a launch, and it in turn is refused while a launch is out (R-0762X). It creates no session.
+    ImportConfig,
 }
 
 /// The two halves of R-0762X, "Launches and host-registry changes exclude each other". Each side refuses
@@ -274,6 +288,7 @@ impl Work {
             Work::Resume => Lane::Unordered,
             Work::StopAndSuspend => Lane::Unordered,
             Work::EnvironmentDelete => Lane::Unordered,
+            Work::ImportConfig => Lane::Ordered,
         }
     }
 
@@ -316,6 +331,7 @@ impl Work {
             Work::Resume => false,
             Work::StopAndSuspend => false,
             Work::EnvironmentDelete => false,
+            Work::ImportConfig => false,
         }
     }
 
@@ -358,6 +374,7 @@ impl Work {
             Work::Resume => false,
             Work::StopAndSuspend => false,
             Work::EnvironmentDelete => false,
+            Work::ImportConfig => true,
         }
     }
 }
@@ -400,6 +417,8 @@ enum Key {
     Tab(String, String),
     /// A recipe of the helm's shared catalog, by its name, which the helm never changes after creation.
     Recipe(String),
+    /// Settings → Export & import's one configuration import at a time ([`OpKey::config_import`]).
+    ConfigImport,
 }
 
 impl OpKey {
@@ -511,6 +530,14 @@ impl OpKey {
     /// stays while that source goes on.
     pub fn recipe(name: &str) -> OpKey {
         OpKey(Key::Recipe(name.to_owned()))
+    }
+
+    /// The one configuration import: Settings → Export & import's confirmed import ([`Work::ImportConfig`]). One key
+    /// for every import, because the helm runs one import at a time anyway and the Settings section that starts it is
+    /// the only place an import comes from. The key exists so the import shows as host-registry work to the launcher
+    /// and the Hosts panel (R-0762X); nothing draws a refusal from it, since the import's question shows its own.
+    pub(crate) fn config_import() -> OpKey {
+        OpKey(Key::ConfigImport)
     }
 }
 
@@ -1259,6 +1286,49 @@ impl Operations {
         } else if entry.setup_sign_in.take().is_some() {
             cx.notify();
         }
+    }
+
+    /// Send a request that does not travel as a helm command (Settings' configuration import goes through the helm
+    /// client's file transfers) as `work` on `key`, and wait for it here, as [`Operations::start`] waits for a command.
+    ///
+    /// Admitted like a start, so `request` is called, and sends, only once `key` is free; while it is out the key
+    /// reads as `work` in flight, and when it answers the key is free again before `on_settled` gets the answer. The
+    /// store owns the waiting task, not the view that asked, so the key is freed when the request ends even if that
+    /// view is gone by then (a hold the view released itself would stay held until a reset). A reset drops the task
+    /// with every other, and `on_settled` then never runs.
+    pub(crate) fn run<F: std::future::Future + 'static>(
+        &mut self,
+        key: &OpKey,
+        work: Work,
+        request: impl FnOnce() -> F,
+        cx: &mut Context<Operations>,
+        on_settled: impl FnOnce(F::Output, &mut App) + 'static,
+    ) -> Result<(), NotStarted> {
+        self.admit(key)?;
+        let reply = request();
+        let settling = key.clone();
+        let task = cx.spawn(async move |operations, cx| {
+            let result = reply.await;
+            cx.update(|cx| {
+                // As in `settle`: removing the entry drops this running task's own handle, which cancels only a next
+                // poll, and the completion must see the key free.
+                let _ = operations.update(cx, |operations, cx| {
+                    operations.in_flight.remove(&settling);
+                    cx.notify();
+                });
+                on_settled(result, cx);
+            });
+        });
+        self.in_flight.insert(
+            key.clone(),
+            InFlight {
+                work,
+                _task: Some(task),
+                setup_sign_in: None,
+            },
+        );
+        cx.notify();
+        Ok(())
     }
 
     /// The reset retired this store's UI session: drop every waiting task and recorded failure, and start nothing

@@ -90,7 +90,8 @@ pub(super) fn prefix(work: Work) -> Option<&'static str> {
         // A probe, a setup, a host's removal, Update and uninstall are host work, never on a session's key, so no row
         // line ever names them; tunnel work has a key of its own, a launch is the launcher's, on a launch key, and an
         // approval answer is on its request's key, whose card shows its refusal. A tab's close is on the tab's key,
-        // whose refusal the tab strip shows.
+        // whose refusal the tab strip shows. A configuration import is on its own key, and its question shows its
+        // refusal.
         Work::Rename
         | Work::Delete(_)
         | Work::EnvironmentDelete
@@ -109,7 +110,8 @@ pub(super) fn prefix(work: Work) -> Option<&'static str> {
         | Work::AdoptHost
         | Work::TakeOverHost { .. }
         | Work::TrashDelete
-        | Work::TabClose => None,
+        | Work::TabClose
+        | Work::ImportConfig => None,
     }
 }
 
@@ -234,7 +236,8 @@ fn waiting(work: Work) -> Option<(&'static str, &'static str)> {
         | Work::Suspend
         | Work::Resume
         | Work::StopAndSuspend
-        | Work::EnvironmentDelete => None,
+        | Work::EnvironmentDelete
+        | Work::ImportConfig => None,
     }
 }
 

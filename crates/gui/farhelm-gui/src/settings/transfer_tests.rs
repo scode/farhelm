@@ -1,0 +1,969 @@
+//! Tests of Settings → Export & import over the helm client's fake transfers: what each button asks the system's file
+//! panels and the helm, the import question built from the helm's inspection, what refuses an import and what it holds,
+//! and what Settings does once an import has replaced the configuration.
+//!
+//! The native Save and Open panels are answered through GPUI's path prompt hook (`App::set_path_prompt_hook`), which
+//! the test installs before pressing a button: the hook records what the app asked for and answers at once, so a test
+//! sees both the suggested file name and the transfer that followed. The transfers go to a [`FakeTransfers`] served
+//! through the connection before the first snapshot, the same path the terminal's attachment tests use.
+
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use farhelm_helm_client::TransferError;
+use farhelm_helm_client::fake::transfers::{FakeAnswer, FakeTransfer, FakeTransfers};
+use farhelm_proto::gui_api::config_bundle::{
+    ConfigBundleCounts, ConfigBundleInspection, ConfigImportBlocker, ConfigImportResult,
+};
+use farhelm_proto::ui_channel::Preferences;
+use gpui::{PathPrompt, TestAppContext, VisualTestContext, px, size};
+
+use super::Section;
+use super::choices::Choice;
+use super::tests::{
+    DIALOG_BODY, click_section, heading, label_of, open_rail_serving, open_settings, sent,
+    shows_whole,
+};
+use super::transfer::{CREDENTIALS_ID, EXPORT_ID, IMPORT_ID, OUTCOME_ID};
+use crate::actions::THIS_PLATFORM;
+use crate::operations::{OpKey, Work};
+use crate::session;
+use crate::test_support::{any_open, bounds, click, focused_id, frame, keys, settle};
+use farhelm_input_mapping::Platform;
+
+// ---- Helpers -------------------------------------------------------------------------------------------------------
+
+/// What the app asked the system's file panels, in order: `Save <suggested name>` or `Open`.
+type Asked = Rc<RefCell<Vec<String>>>;
+
+/// Answer every file panel with `answer`, recording what was asked in the returned list. `None` stands for the user
+/// cancelling the panel.
+fn answer_panels(cx: &mut VisualTestContext, answer: Option<PathBuf>) -> Asked {
+    let asked: Asked = Rc::default();
+    let record = asked.clone();
+    cx.update(|_, cx| {
+        cx.set_path_prompt_hook(move |prompt| {
+            record.borrow_mut().push(match &prompt {
+                PathPrompt::Open(_) => "Open".to_owned(),
+                PathPrompt::Save { suggested_name, .. } => {
+                    format!("Save {}", suggested_name.clone().unwrap_or_default())
+                }
+            });
+            answer.clone().map(|path| vec![path])
+        })
+    });
+    asked
+}
+
+/// Settings open at Export & import, over a helm with default preferences, with the test's side of the transfers.
+fn open_transfer(cx: &mut TestAppContext) -> (FakeTransfers, &mut VisualTestContext) {
+    let (fake, served) = FakeTransfers::new();
+    let (_helm, cx, _gear) =
+        open_rail_serving(cx, &Preferences::default(), Vec::new(), Some(served));
+    open_settings(cx);
+    click_section(cx, Section::Transfer);
+    (fake, cx)
+}
+
+/// An inspection the helm might give: written by `exported`, inspected by a helm running `current`.
+fn inspection(exported: &str, current: &str) -> ConfigBundleInspection {
+    ConfigBundleInspection {
+        bundle_sha256: "ab".repeat(32),
+        exported_version: exported.to_owned(),
+        current_version: current.to_owned(),
+        schema_version: 1,
+        includes_credentials: false,
+        counts: ConfigBundleCounts {
+            ssh_hosts: 2,
+            launch_templates: 3,
+            recipes: 1,
+            custom_agents: 0,
+            credentials: 0,
+        },
+        blockers: Vec::new(),
+    }
+}
+
+/// The file the Open panel answers with in the import tests.
+fn bundle_file() -> PathBuf {
+    PathBuf::from("/fixture/moving/farhelm-configuration.tar.gz")
+}
+
+/// Press Import configuration…, have the Open panel answer [`bundle_file`], and answer the helm's inspection with
+/// `inspected`. Returns what the panels were asked.
+fn import_and_inspect(
+    fake: &mut FakeTransfers,
+    cx: &mut VisualTestContext,
+    inspected: ConfigBundleInspection,
+) -> Asked {
+    let asked = answer_panels(cx, Some(bundle_file()));
+    click(cx, IMPORT_ID);
+    settle(cx);
+    let mut started = fake.take();
+    assert_eq!(started.len(), 1, "one inspection: {started:?}");
+    match started.remove(0) {
+        FakeTransfer::InspectConfigImport { file, answer } => {
+            assert_eq!(file, bundle_file());
+            answer.answer(Ok(inspected));
+        }
+        other => panic!("expected an inspection, got {other:?}"),
+    }
+    settle(cx);
+    asked
+}
+
+/// The one import the GUI started since the last call: its digest, its version consent and its answer.
+fn one_import(fake: &mut FakeTransfers) -> (String, bool, FakeAnswer<ConfigImportResult>) {
+    let mut started = fake.take();
+    assert_eq!(started.len(), 1, "one import: {started:?}");
+    match started.remove(0) {
+        FakeTransfer::ImportConfig {
+            file,
+            expected_sha256,
+            allow_version_mismatch,
+            answer,
+        } => {
+            assert_eq!(file, bundle_file(), "the import sends the inspected file");
+            (expected_sha256, allow_version_mismatch, answer)
+        }
+        other => panic!("expected an import, got {other:?}"),
+    }
+}
+
+/// What a successful import of [`inspection`]'s counts answers.
+fn imported() -> ConfigImportResult {
+    ConfigImportResult {
+        imported: inspection("x", "x").counts,
+        removed_ssh_hosts: 0,
+    }
+}
+
+/// The work held on the import's key.
+fn import_work(cx: &mut VisualTestContext) -> Option<Work> {
+    cx.update(|_, cx| {
+        session::current_operations(cx)
+            .expect("a UI session")
+            .read(cx)
+            .in_flight(&OpKey::config_import())
+    })
+}
+
+/// Every accessible name drawn now.
+fn labels(cx: &mut VisualTestContext) -> Vec<String> {
+    frame(cx)
+        .into_iter()
+        .filter_map(|node| node.label.map(|label| label.to_string()))
+        .collect()
+}
+
+/// Focus the Settings search field through its shortcut and type `query`.
+fn search(cx: &mut VisualTestContext, query: &str) {
+    keys(
+        cx,
+        match THIS_PLATFORM {
+            Platform::Mac => "cmd-f",
+            Platform::Linux => "ctrl-f",
+        },
+    );
+    cx.simulate_input(query);
+    settle(cx);
+}
+
+// ---- Export ----------------------------------------------------------------------------------------------------------
+
+/// R-5YFKT: the export must go where the user chose and include credentials only when they opted in, since an
+/// unencrypted file of secrets the user did not ask for is the risk this page exists to avoid. Specified: the section
+/// is listed as Export & import; Export configuration… asks the Save panel with a file name carrying this build's
+/// version, and with the checkbox untouched sends an export without credentials to the chosen path; once answered, the
+/// line under the buttons names that path. Checking the box draws the not-encrypted banner, and the next export sends
+/// `include_credentials: true` and its line reminds the user to delete the file.
+#[gpui::test]
+fn export_asks_where_to_save_and_sends_the_credentials_choice(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_transfer(cx);
+    assert_eq!(
+        label_of(cx, "settings-heading").as_deref(),
+        Some("Export & import")
+    );
+    let destination = PathBuf::from("/fixture/out/config.tar.gz");
+    let asked = answer_panels(cx, Some(destination.clone()));
+    click(cx, EXPORT_ID);
+    settle(cx);
+    assert_eq!(
+        *asked.borrow(),
+        [format!(
+            "Save farhelm-configuration-{}.tar.gz",
+            farhelm_proto::BUILD_VERSION
+        )]
+    );
+    let mut started = fake.take();
+    let FakeTransfer::ExportConfig {
+        include_credentials,
+        destination: sent_to,
+        answer,
+    } = started.remove(0)
+    else {
+        panic!("expected an export");
+    };
+    assert!(!include_credentials, "credentials stay out unless opted in");
+    assert_eq!(sent_to, destination);
+    answer.answer(Ok(()));
+    settle(cx);
+    let line = label_of(cx, OUTCOME_ID).expect("the export's outcome line");
+    assert!(line.starts_with("Exported to "), "{line}");
+    assert!(line.contains("config.tar.gz"), "{line}");
+
+    assert!(label_of(cx, "settings-transfer-credentials-warning").is_none());
+    click(cx, CREDENTIALS_ID);
+    let warning = label_of(cx, "settings-transfer-credentials-warning")
+        .expect("checking the box draws the not-encrypted banner");
+    assert!(warning.starts_with("Not encrypted."), "{warning}");
+    click(cx, EXPORT_ID);
+    settle(cx);
+    let FakeTransfer::ExportConfig {
+        include_credentials,
+        answer,
+        ..
+    } = fake.take().remove(0)
+    else {
+        panic!("expected a second export");
+    };
+    assert!(include_credentials, "the opt-in reaches the request");
+    answer.answer(Ok(()));
+    settle(cx);
+    let line = label_of(cx, OUTCOME_ID).expect("the second export's line");
+    assert!(line.contains("delete it"), "{line}");
+}
+
+/// R-4EZSC and R-NR1D5: a close asked while the export is out must wait for it, or closing would drop the request and
+/// the user would never learn whether the file was written. Specified: with an export in flight, Escape leaves Settings
+/// open; once the export answers, Settings closes on its own.
+#[gpui::test]
+fn a_close_waits_for_an_export_in_flight(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_transfer(cx);
+    answer_panels(cx, Some(PathBuf::from("/fixture/out/config.tar.gz")));
+    click(cx, EXPORT_ID);
+    settle(cx);
+    let FakeTransfer::ExportConfig { answer, .. } = fake.take().remove(0) else {
+        panic!("expected an export");
+    };
+    keys(cx, "escape");
+    assert!(any_open(cx), "Settings waits for the export");
+    answer.answer(Ok(()));
+    settle(cx);
+    assert!(
+        !any_open(cx),
+        "the waiting close went on once the export answered"
+    );
+}
+
+/// R-NR1D5 and R-FCTN5: a failed export that stops a waiting close keeps Settings open on Export & import, which tells
+/// the person why only if the line under the buttons is on screen. That line is the page's last, below the import
+/// card, so a page shown from its top, as coming back from another page shows it, can leave it below the fold.
+/// Specified: with Include credentials checked (its warning makes the page taller) and an export started, the window
+/// made 560 pixels tall, Sessions shown and Escape pressed; when the export fails, Settings stays open on Export &
+/// import with the line under the buttons wholly inside the body's visible part.
+#[gpui::test]
+fn a_failed_export_that_stops_a_close_is_scrolled_into_view(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_transfer(cx);
+    click(cx, CREDENTIALS_ID);
+    settle(cx);
+    answer_panels(cx, Some(PathBuf::from("/fixture/out/config.tar.gz")));
+    click(cx, EXPORT_ID);
+    settle(cx);
+    let FakeTransfer::ExportConfig { answer, .. } = fake.take().remove(0) else {
+        panic!("expected an export");
+    };
+    // Shrunk only now: `click` aims at the center of a control's last drawn bounds, and in the short window the Export
+    // button sits below the body's visible part, where that click reaches nothing and no export starts.
+    cx.simulate_resize(size(px(720.), px(560.)));
+    settle(cx);
+    click_section(cx, Section::Sessions);
+    keys(cx, "escape");
+    assert!(any_open(cx), "the premise: Escape waits for the export");
+    answer.answer(Err(TransferError::Lost(
+        "fixture connection closed".to_owned(),
+    )));
+    settle(cx);
+    assert!(any_open(cx), "the failure keeps Settings open");
+    assert_eq!(heading(cx).as_deref(), Some("Export & import"));
+    assert!(
+        shows_whole(cx, OUTCOME_ID, DIALOG_BODY),
+        "the outcome line {:?} is inside the body's visible part {:?}",
+        bounds(cx, OUTCOME_ID),
+        bounds(cx, DIALOG_BODY)
+    );
+}
+
+/// R-818J3: the helm's API carries paths as UTF-8, and a path that is not would reach it mangled or not at all; the
+/// page must say so instead of sending anything. Specified: when the Save or the Open panel answers with a path that is
+/// not valid UTF-8, no transfer starts and the line under the buttons says why.
+#[cfg(unix)]
+#[gpui::test]
+fn a_path_that_is_not_utf8_is_refused_before_anything_is_sent(cx: &mut TestAppContext) {
+    use std::os::unix::ffi::OsStringExt as _;
+    let (mut fake, cx) = open_transfer(cx);
+    let path = PathBuf::from(std::ffi::OsString::from_vec(
+        b"/fixture/conf\xff.tar.gz".to_vec(),
+    ));
+    for button in [EXPORT_ID, IMPORT_ID] {
+        answer_panels(cx, Some(path.clone()));
+        click(cx, button);
+        settle(cx);
+        assert!(fake.take().is_empty(), "{button}: nothing is sent");
+        let line = label_of(cx, OUTCOME_ID).expect("the refusal's line");
+        assert!(line.contains("not valid UTF-8"), "{button}: {line}");
+    }
+}
+
+// ---- The import question ---------------------------------------------------------------------------------------------
+
+/// R-D49ES and R-4PAGG: the answer must authorize exactly the file the helm inspected, and a stray Enter must keep the
+/// configuration, because the import cannot be undone. Specified: Import configuration… asks the Open panel; once the
+/// helm's inspection answers with the same version on both sides, the question "Replace this Farhelm's configuration?"
+/// opens with focus on Cancel; its Replace configuration sends the inspected file with the inspection's digest and no
+/// version consent, holding the import's key as an import while it is out; the helm's answer closes the question,
+/// releases the key and leaves a line saying what was imported.
+#[gpui::test]
+fn a_same_version_import_starts_on_cancel_and_sends_the_inspected_digest(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_transfer(cx);
+    let inspected = inspection("1.2.3", "1.2.3");
+    let digest = inspected.bundle_sha256.clone();
+    let asked = import_and_inspect(&mut fake, cx, inspected);
+    assert_eq!(*asked.borrow(), ["Open"]);
+    assert_eq!(
+        label_of(cx, "prompt").as_deref(),
+        Some("Replace this Farhelm's configuration?")
+    );
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    assert_eq!(
+        label_of(cx, "prompt-confirm").as_deref(),
+        Some("Replace configuration")
+    );
+    assert!(label_of(cx, "settings-import-mismatch").is_none());
+
+    click(cx, "prompt-confirm");
+    settle(cx);
+    let (sha, mismatch, answer) = one_import(&mut fake);
+    assert_eq!(sha, digest);
+    assert!(!mismatch, "a same-version answer accepts no mismatch");
+    assert_eq!(import_work(cx), Some(Work::ImportConfig));
+    answer.answer(Ok(imported()));
+    settle(cx);
+    assert!(
+        label_of(cx, "prompt").is_none(),
+        "success closes the question"
+    );
+    assert_eq!(import_work(cx), None, "the key is released");
+    let line = label_of(cx, OUTCOME_ID).expect("the import's line");
+    assert!(line.starts_with("Imported 2 remote SSH hosts"), "{line}");
+    assert!(line.contains("show Take over in Hosts"), "{line}");
+}
+
+/// R-5YFKT: the line after an import tells the user to take over the remote SSH hosts it brought; with none, that
+/// advice would send them looking for hosts that are not there. Specified: an import that brought no remote SSH host
+/// leaves a line that names what came in and says nothing about Take over.
+#[gpui::test]
+fn an_import_without_ssh_hosts_says_nothing_about_take_over(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_transfer(cx);
+    import_and_inspect(&mut fake, cx, inspection("1.2.3", "1.2.3"));
+    let mut result = imported();
+    result.imported.ssh_hosts = 0;
+    click(cx, "prompt-confirm");
+    settle(cx);
+    let (_, _, answer) = one_import(&mut fake);
+    answer.answer(Ok(result));
+    settle(cx);
+    let line = label_of(cx, OUTCOME_ID).expect("the import's line");
+    assert!(line.starts_with("Imported 0 remote SSH hosts"), "{line}");
+    assert!(!line.contains("Take over"), "{line}");
+}
+
+/// R-D49ES: a refusal must keep the question open with the helm's reason, so the user learns why (here, the file
+/// changed after it was inspected) instead of seeing the question vanish. Specified: when the helm refuses the import
+/// with 409 and its words, the question stays open, shows those words, and the import's key is released.
+#[gpui::test]
+fn a_refused_import_keeps_the_question_open_with_the_helms_reason(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_transfer(cx);
+    import_and_inspect(&mut fake, cx, inspection("1.2.3", "1.2.3"));
+    click(cx, "prompt-confirm");
+    settle(cx);
+    let (_, _, answer) = one_import(&mut fake);
+    answer.answer(Err(TransferError::Refused {
+        status: 409,
+        message: "the file changed after it was inspected".to_owned(),
+    }));
+    settle(cx);
+    assert!(label_of(cx, "prompt").is_some(), "the question stays open");
+    let reason = label_of(cx, "settings-import-refusal").expect("the refusal's reason");
+    assert!(
+        reason.contains("the file changed after it was inspected"),
+        "{reason}"
+    );
+    assert_eq!(import_work(cx), None);
+}
+
+/// R-5YFKT and R-D49ES: importing a file another version wrote is unsupported, so the user must see that plainly, and
+/// only the answer under that warning may tell the helm to accept the mismatch. Specified: an inspection whose versions
+/// differ opens "Replace configuration from a different version?" with the unsupported-version banner, focus on Cancel,
+/// and the confirming answer Try to import it anyway, which sends `allow_version_mismatch: true`.
+#[gpui::test]
+fn a_version_mismatch_warns_bluntly_and_only_its_answer_accepts_the_mismatch(
+    cx: &mut TestAppContext,
+) {
+    let (mut fake, cx) = open_transfer(cx);
+    import_and_inspect(&mut fake, cx, inspection("1.1.0", "1.2.3"));
+    assert_eq!(
+        label_of(cx, "prompt").as_deref(),
+        Some("Replace configuration from a different version?")
+    );
+    let banner = label_of(cx, "settings-import-mismatch").expect("the unsupported-version banner");
+    assert!(
+        banner.starts_with("Unsupported version — undefined behavior may result."),
+        "{banner}"
+    );
+    assert!(
+        banner.contains("1.1.0") && banner.contains("1.2.3"),
+        "{banner}"
+    );
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    assert_eq!(
+        label_of(cx, "prompt-confirm").as_deref(),
+        Some("Try to import it anyway")
+    );
+    click(cx, "prompt-confirm");
+    settle(cx);
+    let (_, mismatch, _answer) = one_import(&mut fake);
+    assert!(
+        mismatch,
+        "the mismatch question's answer accepts the mismatch"
+    );
+}
+
+/// R-07RYQ: the bundle's version and the names the helm reports are text another machine wrote; drawn raw, a
+/// right-to-left override or a terminal escape could disguise what the user is agreeing to. Specified: an inspection
+/// whose exported version and blocker names hold such characters opens a question where they appear only escaped
+/// (`<U+202E>`), and no accessible name anywhere carries the raw characters.
+#[gpui::test]
+fn bundle_metadata_and_blocker_names_reach_the_question_escaped(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_transfer(cx);
+    let mut inspected = inspection("1.0\u{202e}exe", "1.2.3");
+    inspected.blockers = vec![
+        ConfigImportBlocker::EnvironmentHost {
+            name: "box\u{202e}gpj".to_owned(),
+        },
+        ConfigImportBlocker::RecipeArtifacts {
+            recipe: "rust\u{1b}[31m".to_owned(),
+        },
+        ConfigImportBlocker::Busy {
+            what: "a host being set up".to_owned(),
+        },
+    ];
+    import_and_inspect(&mut fake, cx, inspected);
+    assert!(
+        label_of(cx, "prompt").is_some(),
+        "the premise: the question opened"
+    );
+    let drawn = labels(cx);
+    assert!(
+        drawn.iter().any(|label| label.contains("1.0<U+202E>exe")),
+        "the version appears escaped: {drawn:?}"
+    );
+    assert!(
+        drawn.iter().any(|label| label.contains("box<U+202E>gpj")),
+        "the blocker's name appears escaped: {drawn:?}"
+    );
+    assert!(
+        drawn
+            .iter()
+            .all(|label| !label.contains('\u{202e}') && !label.contains('\u{1b}')),
+        "no raw control characters: {drawn:?}"
+    );
+}
+
+/// R-D49ES: the question must say which unsaved Settings drafts the import discards, since confirming drops them
+/// without the close question ever asking. Specified: with an unsaved draft on Add custom agent, the question's line
+/// names "Add custom agent".
+#[gpui::test]
+fn the_import_question_names_unsaved_drafts_it_discards(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_transfer(cx);
+    click_section(cx, Section::AddCustomAgent);
+    super::tests::fill(cx, "custom-agent-name", "Fixture Agent");
+    click_section(cx, Section::Transfer);
+    import_and_inspect(&mut fake, cx, inspection("1.2.3", "1.2.3"));
+    let line = label_of(cx, "settings-import-unsaved").expect("the unsaved drafts line");
+    assert!(line.contains("Add custom agent"), "{line}");
+}
+
+/// R-51X61: a question must not open over what the user went on to do while the helm was checking the file; it would
+/// take the keys they are typing. Specified: when a key is pressed after the Open panel answered and before the
+/// inspection answers, no question opens and the line under the buttons says the file was not imported.
+#[gpui::test]
+fn moving_on_while_the_file_is_checked_opens_no_question(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_transfer(cx);
+    answer_panels(cx, Some(bundle_file()));
+    click(cx, IMPORT_ID);
+    settle(cx);
+    let FakeTransfer::InspectConfigImport { answer, .. } = fake.take().remove(0) else {
+        panic!("expected an inspection");
+    };
+    keys(cx, "tab");
+    answer.answer(Ok(inspection("1.2.3", "1.2.3")));
+    settle(cx);
+    assert!(label_of(cx, "prompt").is_none(), "no question opens");
+    let line = label_of(cx, OUTCOME_ID).expect("the page says why");
+    assert!(line.starts_with("Not imported: you went on"), "{line}");
+}
+
+// ---- What refuses an import and what it holds -----------------------------------------------------------------------
+
+/// R-818J3 and R-0762X: an import replaces every remote SSH host, so it must not race a launch, and a launch must not
+/// start while it runs. Specified: while a launch is held in the operation store, Import configuration… opens no panel
+/// and says a session is starting; once the launch is gone the import goes ahead, and while its request is out the
+/// store reports host-registry work in flight, which is what refuses the launcher's Launch.
+#[gpui::test]
+fn an_import_is_refused_during_a_launch_and_refuses_launches_while_it_runs(
+    cx: &mut TestAppContext,
+) {
+    let (mut fake, cx) = open_transfer(cx);
+    let launch = OpKey::new_launch();
+    let hold = launch.clone();
+    cx.update(|_, cx| {
+        session::current_operations(cx)
+            .expect("a UI session")
+            .update(cx, |operations, cx| {
+                operations.hold(&hold, Work::Launch, cx)
+            })
+            .expect("the launch is held");
+    });
+    let asked = answer_panels(cx, Some(bundle_file()));
+    click(cx, IMPORT_ID);
+    settle(cx);
+    assert!(
+        asked.borrow().is_empty(),
+        "no panel opens while a launch is out"
+    );
+    let line = label_of(cx, OUTCOME_ID).expect("the refusal's line");
+    assert!(line.contains("a session is starting"), "{line}");
+
+    cx.update(|_, cx| {
+        session::current_operations(cx)
+            .expect("a UI session")
+            .update(cx, |operations, cx| operations.release(&launch, cx));
+    });
+    import_and_inspect(&mut fake, cx, inspection("1.2.3", "1.2.3"));
+    click(cx, "prompt-confirm");
+    settle(cx);
+    let (_, _, answer) = one_import(&mut fake);
+    assert!(
+        cx.update(|_, cx| crate::hosts::host_change_in_flight(cx)),
+        "the launcher sees host-registry work while the import is out"
+    );
+    answer.answer(Ok(imported()));
+    settle(cx);
+    assert!(!cx.update(|_, cx| crate::hosts::host_change_in_flight(cx)));
+}
+
+/// R-5YFKT and R-YBFYG: after an import, a page Settings had already loaded would otherwise keep showing, and saving,
+/// the configuration that was just replaced. Specified: Checkouts, read before the import, reads its routes again when
+/// shown after a successful import, and a draft left on Add custom agent is gone, so Close no longer asks about it.
+#[gpui::test]
+fn a_successful_import_makes_other_sections_read_again(cx: &mut TestAppContext) {
+    let (fake, served) = FakeTransfers::new();
+    let mut fake = fake;
+    let (mut helm, cx, _gear) =
+        open_rail_serving(cx, &Preferences::default(), Vec::new(), Some(served));
+    open_settings(cx);
+    click_section(cx, Section::Checkouts);
+    let reads: Vec<String> = sent(&mut helm).into_iter().map(|read| read.path).collect();
+    assert_eq!(
+        reads.len(),
+        3,
+        "the premise: Checkouts read its routes: {reads:?}"
+    );
+    click_section(cx, Section::AddCustomAgent);
+    super::tests::fill(cx, "custom-agent-name", "Fixture Agent");
+    click_section(cx, Section::Transfer);
+
+    import_and_inspect(&mut fake, cx, inspection("1.2.3", "1.2.3"));
+    click(cx, "prompt-confirm");
+    settle(cx);
+    let (_, _, answer) = one_import(&mut fake);
+    answer.answer(Ok(imported()));
+    settle(cx);
+    assert!(
+        label_of(cx, "prompt").is_none(),
+        "the premise: the import succeeded"
+    );
+
+    click_section(cx, Section::Checkouts);
+    let again: Vec<String> = sent(&mut helm).into_iter().map(|read| read.path).collect();
+    assert_eq!(again, reads, "Checkouts reads the imported configuration");
+    click(cx, "settings-footer-close");
+    settle(cx);
+    assert!(!any_open(cx), "no draft is left to ask about");
+}
+
+// ---- Search and the Sessions help ------------------------------------------------------------------------------------
+
+/// R-JTDBW and R-2KR14: someone moving to a new laptop searches for what they want to do, not for the page's name.
+/// Specified: searching "migrate" lists the page's three controls (the credentials checkbox, Export configuration… and
+/// Import configuration…) and nothing else, in the order the page draws them; Enter opens Export & import with focus on
+/// the first of them; and searching "migrate replaces" lists only the import button, whose help says what an import replaces.
+#[gpui::test]
+fn search_finds_export_and_import_by_what_it_is_for(cx: &mut TestAppContext) {
+    let (_fake, cx) = open_transfer(cx);
+    click_section(cx, Section::Sessions);
+    search(cx, "migrate");
+    let results = |cx: &mut VisualTestContext| -> Vec<String> {
+        frame(cx)
+            .into_iter()
+            .filter_map(|node| node.element_id.map(|id| id.to_string()))
+            .filter(|id| id.starts_with("settings-result-"))
+            .collect()
+    };
+    assert_eq!(
+        results(cx),
+        [CREDENTIALS_ID, EXPORT_ID, IMPORT_ID].map(|id| format!("settings-result-transfer-{id}"))
+    );
+    keys(cx, "enter");
+    settle(cx);
+    assert_eq!(
+        label_of(cx, "settings-heading").as_deref(),
+        Some("Export & import")
+    );
+    assert_eq!(focused_id(cx).as_deref(), Some(CREDENTIALS_ID));
+    search(cx, "migrate replaces");
+    assert_eq!(
+        results(cx),
+        [format!("settings-result-transfer-{IMPORT_ID}")]
+    );
+}
+
+/// R-0CP42 and R-HXPNJ: Skip session confirmations never skips the configuration import question, and its help must
+/// say so, or someone who turned it on could expect an import to replace everything without asking. Specified: the
+/// switch's help names configuration-import confirmations in both states, and searching those words finds the switch.
+#[gpui::test]
+fn the_skip_confirmations_help_names_configuration_import(cx: &mut TestAppContext) {
+    for on in [false, true] {
+        assert!(
+            Choice::SkipSessionConfirmations
+                .help(on)
+                .contains("configuration-import confirmations"),
+            "help with the switch {on}"
+        );
+    }
+    let (_fake, cx) = open_transfer(cx);
+    search(cx, "configuration-import");
+    let result = format!(
+        "settings-result-sessions-{}",
+        Choice::SkipSessionConfirmations.id()
+    );
+    assert!(
+        frame(cx)
+            .into_iter()
+            .any(|node| node.element_id.as_deref() == Some(result.as_str())),
+        "searching the help's words finds the switch"
+    );
+}
+
+// ---- After the helm answers an import --------------------------------------------------------------------------------
+
+/// Confirm the open import question and return the import's answer, checking that exactly one import was sent.
+fn confirm(fake: &mut FakeTransfers, cx: &mut VisualTestContext) -> FakeAnswer<ConfigImportResult> {
+    click(cx, "prompt-confirm");
+    settle(cx);
+    let (_, _, answer) = one_import(fake);
+    answer
+}
+
+/// R-5YFKT and R-YBFYG: when the helm's answer leaves it unknown whether the configuration was replaced (a 500 after it
+/// may have committed, a connection lost mid-import), saying "Not imported" could be false, and an open question would
+/// invite a second replacement of whatever the first one left. Specified: for a 500 and for a lost connection, the
+/// question closes, the import's key is released, the line under the buttons says the configuration may have been
+/// replaced and carries the helm's (or the helm client's) words and never "Not imported", and Settings drops the draft
+/// it would otherwise ask about, since its page reads what the helm now holds.
+#[gpui::test]
+fn an_import_that_may_have_replaced_the_configuration_says_so_and_closes_the_question(
+    cx: &mut TestAppContext,
+) {
+    let (mut fake, cx) = open_transfer(cx);
+    click_section(cx, Section::AddCustomAgent);
+    super::tests::fill(cx, "custom-agent-name", "Fixture Agent");
+    click_section(cx, Section::Transfer);
+    let failures = [
+        (
+            TransferError::Refused {
+                status: 500,
+                // Ends with a full stop, as the helm's sentences do: the line must not double it.
+                message: "the hosts could not be reconnected.".to_owned(),
+            },
+            "the hosts could not be reconnected. Settings shows",
+        ),
+        (
+            TransferError::Lost("the connection closed".to_owned()),
+            "the connection closed",
+        ),
+    ];
+    for (index, (error, words)) in failures.into_iter().enumerate() {
+        import_and_inspect(&mut fake, cx, inspection("1.2.3", "1.2.3"));
+        if index == 0 {
+            assert!(
+                label_of(cx, "settings-import-unsaved").is_some(),
+                "the premise: the question names the draft the import would drop"
+            );
+        }
+        confirm(&mut fake, cx).answer(Err(error));
+        settle(cx);
+        assert!(
+            label_of(cx, "prompt").is_none(),
+            "{words}: the question closes"
+        );
+        assert_eq!(import_work(cx), None, "{words}: the key is released");
+        let line = label_of(cx, OUTCOME_ID).expect("the page records the outcome");
+        assert!(
+            line.starts_with("The import may have replaced this Farhelm's configuration: "),
+            "{line}"
+        );
+        assert!(line.contains(words), "{line}");
+        assert!(!line.contains(".."), "{line}");
+        assert!(!line.contains("Not imported"), "{line}");
+    }
+    click(cx, "settings-footer-close");
+    settle(cx);
+    assert!(!any_open(cx), "the draft was dropped with its page");
+}
+
+/// R-D49ES and R-YBFYG: a refusal the helm gives before it changes anything must leave Settings as it was, drafts
+/// included, and must still be on record if the user cancels the question. Specified: after a 409 refusal, the page's
+/// line carries the same "Not imported:" reason as the question; cancelling the question leaves that line; and the
+/// draft on Add custom agent survives, so Close still asks about it.
+#[gpui::test]
+fn a_refusal_before_any_change_keeps_drafts_and_records_the_reason(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_transfer(cx);
+    click_section(cx, Section::AddCustomAgent);
+    super::tests::fill(cx, "custom-agent-name", "Fixture Agent");
+    click_section(cx, Section::Transfer);
+    import_and_inspect(&mut fake, cx, inspection("1.2.3", "1.2.3"));
+    confirm(&mut fake, cx).answer(Err(TransferError::Refused {
+        status: 409,
+        message: "a host is being set up".to_owned(),
+    }));
+    settle(cx);
+    click(cx, "prompt-cancel");
+    settle(cx);
+    assert!(label_of(cx, "prompt").is_none(), "the premise: cancelled");
+    let line = label_of(cx, OUTCOME_ID).expect("the reason stays on the page");
+    assert!(
+        line.starts_with("Not imported: a host is being set up"),
+        "{line}"
+    );
+    click(cx, "settings-footer-close");
+    settle(cx);
+    assert!(any_open(cx), "the draft survived, so Close asks about it");
+}
+
+/// R-818J3: the question may stay open for a while, and a launch or a Settings save started meanwhile must still keep
+/// the import from racing it. Specified: with the question open, a launch held in the operation store makes the
+/// confirming answer send nothing and say a session is starting, in the question and on the page; and with a
+/// preference save in flight, Import configuration… opens no panel and says Settings is still saving.
+#[gpui::test]
+fn an_import_is_refused_at_the_answer_and_at_the_press_while_other_work_is_out(
+    cx: &mut TestAppContext,
+) {
+    let (mut fake, cx) = open_transfer(cx);
+    import_and_inspect(&mut fake, cx, inspection("1.2.3", "1.2.3"));
+    let launch = OpKey::new_launch();
+    let held = launch.clone();
+    let hold = move |key: OpKey, work: Work, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            session::current_operations(cx)
+                .expect("a UI session")
+                .update(cx, |operations, cx| operations.hold(&key, work, cx))
+                .expect("the work is held");
+        });
+    };
+    hold(held, Work::Launch, cx);
+    click(cx, "prompt-confirm");
+    settle(cx);
+    assert!(fake.take().is_empty(), "nothing is sent");
+    let reason = label_of(cx, "settings-import-refusal").expect("the question's reason");
+    assert!(reason.starts_with("Not imported: "), "{reason}");
+    assert!(reason.contains("a session is starting"), "{reason}");
+    let line = label_of(cx, OUTCOME_ID).expect("the page's line");
+    assert!(line.starts_with("Not imported: "), "{line}");
+    assert!(line.contains("a session is starting"), "{line}");
+    click(cx, "prompt-cancel");
+    settle(cx);
+    cx.update(|_, cx| {
+        session::current_operations(cx)
+            .expect("a UI session")
+            .update(cx, |operations, cx| operations.release(&launch, cx));
+    });
+
+    hold(OpKey::preferences(), Work::Save, cx);
+    let asked = answer_panels(cx, Some(bundle_file()));
+    click(cx, IMPORT_ID);
+    settle(cx);
+    assert!(
+        asked.borrow().is_empty(),
+        "no panel opens while a save is out"
+    );
+    let line = label_of(cx, OUTCOME_ID).expect("the refusal's line");
+    assert!(line.contains("Settings is still saving"), "{line}");
+}
+
+/// R-4PAGG: a stray Enter on the question must keep the configuration, since an import cannot be undone. Specified:
+/// Enter with the question just opened closes it and sends no import.
+#[gpui::test]
+fn enter_on_the_import_question_keeps_the_configuration(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_transfer(cx);
+    import_and_inspect(&mut fake, cx, inspection("1.2.3", "1.2.3"));
+    keys(cx, "enter");
+    settle(cx);
+    assert!(label_of(cx, "prompt").is_none(), "Enter answered Cancel");
+    assert!(fake.take().is_empty(), "no import was sent");
+    assert_eq!(import_work(cx), None);
+}
+
+/// R-D49ES and R-818J3: a blocker only the user can clear (a sandbox or container to delete, a recipe's builds)
+/// cannot be dealt with while the question is open, so the question must not offer an answer that can only be refused;
+/// a blocker that clears by itself keeps the answer, which the helm checks again. Specified: with an environment-host
+/// blocker the confirming answer sends nothing and the group says to cancel and delete first; with only a Busy blocker
+/// the answer sends the import.
+#[gpui::test]
+fn a_blocker_the_user_must_delete_withholds_the_confirming_answer(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_transfer(cx);
+    let mut blocked = inspection("1.2.3", "1.2.3");
+    blocked.blockers = vec![ConfigImportBlocker::EnvironmentHost {
+        name: "sandbox-1".to_owned(),
+    }];
+    import_and_inspect(&mut fake, cx, blocked);
+    let group = labels(cx);
+    assert!(
+        group
+            .iter()
+            .any(|label| label.contains("cannot run until these are deleted")),
+        "{group:?}"
+    );
+    click(cx, "prompt-confirm");
+    settle(cx);
+    assert!(fake.take().is_empty(), "the withheld answer sends nothing");
+    click(cx, "prompt-cancel");
+    settle(cx);
+
+    let mut busy = inspection("1.2.3", "1.2.3");
+    busy.blockers = vec![ConfigImportBlocker::Busy {
+        what: "a host being set up".to_owned(),
+    }];
+    import_and_inspect(&mut fake, cx, busy);
+    let _answer = confirm(&mut fake, cx);
+}
+
+/// R-0762X: the hold on the import's key must end with the request, not with the page, or a Settings page dropped while
+/// an import is out would leave the launcher refusing every launch until the UI session reset. Specified: with an
+/// import out, dropping the Export & import page leaves the key held as an import until the helm answers, and the
+/// answer releases it.
+#[gpui::test]
+fn the_import_key_is_released_when_the_request_ends_even_without_the_page(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_transfer(cx);
+    import_and_inspect(&mut fake, cx, inspection("1.2.3", "1.2.3"));
+    let answer = confirm(&mut fake, cx);
+    let page = cx.update(|_, cx| {
+        let dialog =
+            crate::layers::last_opened::<super::SettingsDialog>(cx).expect("Settings is open");
+        dialog.update(cx, |dialog, _| dialog.transfer.take())
+    });
+    let page = page.expect("the page was made").downgrade();
+    settle(cx);
+    assert!(page.upgrade().is_none(), "the premise: the page is gone");
+    assert_eq!(import_work(cx), Some(Work::ImportConfig), "still out");
+    answer.answer(Ok(imported()));
+    settle(cx);
+    assert_eq!(import_work(cx), None, "the answer released the key");
+}
+
+// ---- Inspection, close and the checkbox ------------------------------------------------------------------------------
+
+/// R-NR1D5 and R-4EZSC: a close asked while the helm inspects the file must wait for it, and the question must then
+/// not open over a closing Settings (R-51X61). Specified: with an inspection out, Escape leaves Settings open; once the
+/// inspection answers, Settings closes and no question opens.
+#[gpui::test]
+fn a_close_waits_for_an_inspection_and_then_asks_nothing(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_transfer(cx);
+    answer_panels(cx, Some(bundle_file()));
+    click(cx, IMPORT_ID);
+    settle(cx);
+    let FakeTransfer::InspectConfigImport { answer, .. } = fake.take().remove(0) else {
+        panic!("expected an inspection");
+    };
+    keys(cx, "escape");
+    assert!(any_open(cx), "Settings waits for the inspection");
+    answer.answer(Ok(inspection("1.2.3", "1.2.3")));
+    settle(cx);
+    assert!(!any_open(cx), "Settings closed and no question opened");
+}
+
+/// R-5YFKT and R-07RYQ: an inspection the helm refuses must say so with the helm's words, and the file's name, which
+/// the user's file system holds, must reach the line and the question only escaped. Specified: a 422 refusal of a file
+/// whose name holds a right-to-left override leaves a "Could not read" line naming the file escaped with the helm's
+/// reason; a successful inspection of that file opens a question whose summary names it escaped.
+#[gpui::test]
+fn the_inspected_files_name_is_escaped_and_a_refused_inspection_says_why(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_transfer(cx);
+    let file = PathBuf::from("/fixture/moving/conf\u{202e}zg.rat.tar.gz");
+    for answer in [
+        Err(TransferError::Refused {
+            status: 422,
+            message: "this is not a Farhelm configuration file".to_owned(),
+        }),
+        Ok(inspection("1.2.3", "1.2.3")),
+    ] {
+        answer_panels(cx, Some(file.clone()));
+        click(cx, IMPORT_ID);
+        settle(cx);
+        let FakeTransfer::InspectConfigImport { answer: reply, .. } = fake.take().remove(0) else {
+            panic!("expected an inspection");
+        };
+        let refused = answer.is_err();
+        reply.answer(answer);
+        settle(cx);
+        let drawn = labels(cx);
+        assert!(
+            drawn.iter().all(|label| !label.contains('\u{202e}')),
+            "no raw override: {drawn:?}"
+        );
+        if refused {
+            let line = label_of(cx, OUTCOME_ID).expect("the inspection's line");
+            assert!(
+                line.starts_with("Could not read conf<U+202E>zg.rat.tar.gz"),
+                "{line}"
+            );
+            assert!(
+                line.contains("this is not a Farhelm configuration file"),
+                "{line}"
+            );
+        } else {
+            let summary =
+                label_of(cx, "settings-import-file").expect("the question names the file");
+            assert!(summary.contains("conf<U+202E>zg.rat.tar.gz"), "{summary}");
+        }
+    }
+}
+
+/// R-5YFKT: the credentials opt-in must be given afresh for each opening of Settings, so a box checked for one move is
+/// not still checked months later. Specified: the checkbox checked, Settings closed and opened again at Export &
+/// import shows it unchecked.
+#[gpui::test]
+fn the_credentials_checkbox_starts_unchecked_each_time_settings_opens(cx: &mut TestAppContext) {
+    let (_fake, cx) = open_transfer(cx);
+    assert_eq!(super::tests::switch_on(cx, CREDENTIALS_ID), Some(false));
+    click(cx, CREDENTIALS_ID);
+    assert_eq!(super::tests::switch_on(cx, CREDENTIALS_ID), Some(true));
+    keys(cx, "escape");
+    settle(cx);
+    assert!(!any_open(cx), "the premise: Settings closed");
+    open_settings(cx);
+    click_section(cx, Section::Transfer);
+    assert_eq!(super::tests::switch_on(cx, CREDENTIALS_ID), Some(false));
+}

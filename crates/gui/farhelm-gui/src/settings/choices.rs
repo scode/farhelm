@@ -354,8 +354,9 @@ impl Choice {
                 "Skip upgrade highlights. All windows on this helm use this choice."
             }
             Choice::CheckAnnouncements => self.tooltip(),
-            // R-0CP42: the help names both Deletes that always ask beside the YOLO, host and trash exclusions. One of
-            // them names every disposable-environment provider, so the sentence comes from the provider UI module.
+            // R-0CP42: the help names both Deletes that always ask beside the YOLO, host, trash and configuration-import
+            // exclusions (R-HXPNJ). One of them names every disposable-environment provider, so the sentence comes from
+            // the provider UI module.
             Choice::SkipSessionConfirmations => {
                 crate::environment_ui::skip_session_confirmations_help()
             }

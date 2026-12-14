@@ -178,7 +178,22 @@ pub(super) fn open_rail_with<'a>(
     preferences: &Preferences,
     more: Vec<CollectionState>,
 ) -> (FakeHelm, &'a mut VisualTestContext, FocusHandle) {
-    let (mut helm, _connection) = started(cx);
+    open_rail_serving(cx, preferences, more, None)
+}
+
+/// [`open_rail_with`], with the UI session's file transfers sent to `served` (a fake's handle) instead of a helm client,
+/// which the Export & import tests drive (`super::transfer_tests`). They must be served before the first snapshot,
+/// since the UI session takes them when the snapshot makes it.
+pub(super) fn open_rail_serving<'a>(
+    cx: &'a mut TestAppContext,
+    preferences: &Preferences,
+    more: Vec<CollectionState>,
+    served: Option<farhelm_helm_client::Transfers>,
+) -> (FakeHelm, &'a mut VisualTestContext, FocusHandle) {
+    let (mut helm, connection) = started(cx);
+    if let Some(served) = served {
+        cx.update(|cx| connection.update(cx, |connection, _| connection.serve_transfers(served)));
+    }
     let mut snapshot = vec![preferences_state(preferences)];
     snapshot.extend(more);
     helm.connect(snapshot);
@@ -1471,6 +1486,7 @@ fn the_dialog_lists_only_the_sections_this_build_has(cx: &mut TestAppContext) {
             ("Terminal".to_string(), Some(Toggled::False)),
             ("Notifications".to_string(), Some(Toggled::False)),
             ("Credentials".to_string(), Some(Toggled::False)),
+            ("Export & import".to_string(), Some(Toggled::False)),
             ("Where sessions run".to_string(), None),
             ("Hosts".to_string(), Some(Toggled::False)),
             ("Checkouts".to_string(), Some(Toggled::False)),
@@ -1519,6 +1535,7 @@ fn app_is_listed_under_general_while_the_desktop_updater_runs(cx: &mut TestAppCo
             "Terminal",
             "Notifications",
             "Credentials",
+            "Export & import",
             "App",
             "Hosts",
             "Checkouts",

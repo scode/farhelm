@@ -220,7 +220,9 @@ review
 Beyond R-8BYNK (no launch request keys or retry rules), the GUI side has no lost-reply reconciliation, request fences,
 or outcome-unknown reports for commands, and no tests for them. An upload cut off by a reset is not a command: the reset
 abandons its request, its outcome cannot be told, and the session's new agent terminal reports it (R-6YTCT); retrying is
-the user's.
+the user's. A configuration import is not a command either: it is the helm client's file transfer, which the operation
+store only waits on (`Operations::run`), and when its answer leaves it unknown whether the import committed, Settings
+says the configuration may have been replaced (R-5YFKT).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_reset_reports_a_cut_off_upload_in_the_new_agent_terminal,
@@ -360,9 +362,9 @@ review
 
 The key kinds cover sessions, session groups (and new-group creation), hosts, templates, preferences, pending launches
 and host adds (numbered, since neither has its ID yet), a session's tunnels, individual terminal tabs, approval
-requests, feedback submission, a host's trash, credentials, custom agents, and recipes. Keeping independent work
-(tunnels, tabs, trash) on separate key kinds prevents it from blocking session or host lifecycle actions, and keys of
-different kinds sharing an ID string stay independent.
+requests, feedback submission, a host's trash, credentials, custom agents, recipes, and configuration import. Keeping
+independent work (tunnels, tabs, trash) on separate key kinds prevents it from blocking session or host lifecycle
+actions, and keys of different kinds sharing an ID string stay independent.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/operations_tests.rs::work_on_a_host_and_a_template_keeps_its_own_busy_state_and_refusal,

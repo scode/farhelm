@@ -125,6 +125,11 @@ mod tensorlake_tests;
 mod terminal;
 #[cfg(test)]
 mod tests;
+mod transfer;
+#[cfg(test)]
+pub(crate) use transfer::{ask_import_for_golden, check_transfer_credentials_for_golden};
+#[cfg(test)]
+mod transfer_tests;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -640,6 +645,8 @@ pub(crate) enum Section {
     Notifications,
     /// The desktop app's own automatic-updates switch, listed only while its updater runs ([`Section::listed`]).
     App,
+    /// Export & import: saving this helm's configuration to a file and replacing it from one ([`transfer`]).
+    Transfer,
 }
 
 impl Section {
@@ -651,6 +658,7 @@ impl Section {
             Section::Terminal,
             Section::Notifications,
             Section::Credentials,
+            Section::Transfer,
             Section::App,
             Section::Hosts,
             Section::Checkouts,
@@ -687,7 +695,8 @@ impl Section {
             | Section::Agent(_)
             | Section::CustomAgent(_)
             | Section::AddCustomAgent
-            | Section::Notifications => true,
+            | Section::Notifications
+            | Section::Transfer => true,
         }
     }
 
@@ -715,6 +724,7 @@ impl Section {
             Section::AddCustomAgent => "settings-section-add-custom-agent",
             Section::Notifications => "settings-section-notifications",
             Section::App => "settings-section-app",
+            Section::Transfer => "settings-section-transfer",
         }
     }
 
@@ -735,6 +745,7 @@ impl Section {
             Section::AddCustomAgent => "+ Add custom agent",
             Section::Notifications => "Notifications",
             Section::App => "App",
+            Section::Transfer => "Export & import",
         }
     }
 
@@ -754,6 +765,7 @@ impl Section {
             Section::CustomAgent(_) | Section::AddCustomAgent => Icon::HarnessCustom,
             Section::Notifications => Icon::Bell,
             Section::App => Icon::App,
+            Section::Transfer => Icon::Document,
         }
     }
 
@@ -784,6 +796,7 @@ impl Section {
             Section::CustomAgent(_) | Section::AddCustomAgent => None,
             Section::Notifications => None,
             Section::App => None,
+            Section::Transfer => None,
         }
     }
 }
@@ -860,6 +873,9 @@ pub(crate) struct SettingsDialog {
     /// The Credentials section, made the first time it is shown in this opening; it reads the catalog then and each
     /// time it is shown again.
     credentials: Option<Entity<credentials::Credentials>>,
+    /// The Export & import section, made the first time it is shown in this opening ([`transfer`]). An import does not
+    /// reset it ([`SettingsDialog::configuration_replaced`]): it is the page the import was started from.
+    transfer: Option<Entity<transfer::Transfer>>,
     /// What this opening knows of the Tensorlake account, shared by every Tensorlake API key form in it (R-1TKV9: a
     /// save or clear in either form updates both); made with the first section that draws one, which reads it then.
     tensorlake: Option<Entity<TensorlakeAccount>>,
@@ -973,6 +989,7 @@ impl SettingsDialog {
             _updater: crate::desktop::updates::entity(cx)
                 .map(|updater| cx.observe(&updater, |_, _, cx| cx.notify())),
             credentials: None,
+            transfer: None,
             tensorlake: None,
             tensorlake_section: None,
             recipes: None,
@@ -1025,6 +1042,10 @@ impl SettingsDialog {
         self.shown = section.clone();
         if let Some(key) = section.custom_agent_key() {
             self.open_custom_editor(key, window, cx);
+        }
+        if section == Section::Transfer && self.transfer.is_none() {
+            let (dialog, window) = (cx.weak_entity(), self.window);
+            self.transfer = Some(cx.new(|cx| transfer::Transfer::new(dialog, window, cx)));
         }
         if section == Section::Containers && self.containers.is_none() {
             self.containers = Some(cx.new(containers::Containers::new));
@@ -1207,6 +1228,7 @@ impl SettingsDialog {
                 section.key_focus(cx)
             }
             Target::TensorlakeAsk => self.tensorlake_section.as_ref()?.read(cx).search_focus(cx),
+            Target::Transfer(control) => Some(self.transfer.as_ref()?.read(cx).focus(control)),
         }
     }
 
@@ -1868,7 +1890,50 @@ impl SettingsDialog {
                 .iter()
                 .map(|section| section.clone().into_any_element())
                 .collect(),
+            Section::Transfer => self
+                .transfer
+                .iter()
+                .map(|section| section.clone().into_any_element())
+                .collect(),
         }
+    }
+
+    /// A configuration import replaced what every lazily loaded section shows: forget each one, with its drafts, failure
+    /// lines and refused presses, so it is made again, and reads the imported configuration, the next time it shows
+    /// ([`SettingsDialog::show`]). The import question named the drafts this discards before the user confirmed, and
+    /// an import never starts while a save, Test, Clear or Delete of theirs is out (`forms_busy`).
+    ///
+    /// Work that carries on by itself and does not hold a close (a recipe build or delete, a container leftover's
+    /// cleanup, Create SSH key) is not waited for, and its page may be dropped here while it runs. That drops only the
+    /// page's wait for the answer, never the helm's work: the remade page reads the work's state from the helm, and the
+    /// helm refuses the import itself while a recipe still has unfinished work (R-CC2S1).
+    ///
+    /// The switches, Appearance and Terminal's link choice need nothing: they show the pushed preference row whenever
+    /// no save of theirs is out. The Export & import page itself stays, since it is the one the import came from.
+    fn configuration_replaced(&mut self, cx: &mut Context<Self>) {
+        self.checkout_fields = None;
+        self.spare = Configured::new();
+        self.ntfy = None;
+        self.file_types = None;
+        self.containers = None;
+        self.credentials = None;
+        self.tensorlake = None;
+        self.tensorlake_section = None;
+        self.recipes = None;
+        self.custom_agents.clear();
+        for trust in &mut self.trust {
+            trust.state = Configured::new();
+            trust.read_started = false;
+        }
+        for hook in &mut self.hooks {
+            hook.state = Configured::new();
+            hook.read_started = false;
+        }
+        self.tunnels.failure = None;
+        self.refused = Refused::default();
+        self.key_conflict = false;
+        self.focus_on = None;
+        cx.notify();
     }
 }
 

@@ -10,8 +10,9 @@ checkout fields, and agent trust. Section-specific internals live in `recipes/`,
 
 - R-4ZHP5: Closing Settings checks every loaded draft and runs each form's own Save in sequence, waiting for each; a
   refusal keeps Settings open on the failed form.
-- R-4EZSC: A close asked while a form's save, Test, Clear or editor Delete, a switch's save, or the close's own save
-  sequence is out waits instead of asking, and resumes only after the form's follow-up updates.
+- R-4EZSC: A close asked while a form's save, Test, Clear or editor Delete, a switch's save, the close's own save
+  sequence, or a configuration export or import inspection is out waits instead of asking, and resumes only after the
+  form's follow-up updates.
 - R-5QYXT: Settings switches record a refusal as soon as it arrives; only the operation store's notification resumes a
   waiting close for a preference save no Settings form owns.
 - R-FCTN5: A refusal met while waiting to close, or a credential replacement that missed hosts, keeps Settings open on
@@ -19,6 +20,12 @@ checkout fields, and agent trust. Section-specific internals live in `recipes/`,
   focus into the page.
 - R-1VRAE: Closing Settings waits for the spare row's save; the shared synchronous configuration-save fence makes a save
   that outlives the dialog finish before a reopened read can seed another edit.
+
+**Export & import**
+
+- R-YBFYG: The Export & import page owns its panel, export and inspection tasks; the operation store runs the import on
+  the import key and owns its wait, so the key is freed when the request ends even if the page goes, and an import that
+  may have committed resets every other lazily made section.
 
 **Footers and layout**
 
@@ -52,13 +59,36 @@ test:tests.rs::one_checkout_save_writes_both_changed_fields_in_order
 
 ### R-4EZSC: A close waits for work in flight
 
-A close asked while a form's save, Test, Clear or editor Delete, a switch's save, or that save sequence is out waits
-instead of asking. A form's own completion resumes it, after the form's follow-up updates, so the resumed close never
-sees a form between its reply and that follow-up.
+A close asked while a form's save, Test, Clear or editor Delete, a switch's save, that save sequence, or a configuration
+export or import inspection is out waits instead of asking. A form's own completion resumes it, after the form's
+follow-up updates, so the resumed close never sees a form between its reply and that follow-up; the Export & import
+page's completion resumes it the same way.
 
 enforced_by: test:tests.rs::a_folder_save_in_flight_holds_settings_open_until_done,
 test:tensorlake_tests.rs::a_close_waits_for_the_switch_and_a_test_on_a_clean_key_form,
-test:recipe_leave_tests.rs::a_close_while_the_save_is_out_waits_for_it
+test:recipe_leave_tests.rs::a_close_while_the_save_is_out_waits_for_it,
+test:transfer_tests.rs::a_close_waits_for_an_export_in_flight,
+test:transfer_tests.rs::a_close_waits_for_an_inspection_and_then_asks_nothing
+
+### R-YBFYG: The Export & import page's work
+
+The page (`transfer.rs`) owns the task of a pending panel, an export or an inspection, so closing Settings drops it;
+Settings cannot close during the import itself, whose question stays up until the helm answers. The import goes through
+the helm client's file transfers, not a helm command, yet the operation store runs it (`Operations::run`) on
+`OpKey::config_import()` as `Work::ImportConfig` for as long as it is out, which is what makes the launcher refuse a
+launch meanwhile (R-0762X). The store, not the page, owns its waiting task, so the key is freed when the request ends
+even if the page goes first. An import that succeeded, or whose answer leaves it unknown whether the helm committed it
+(a lost connection, a server error), drops the dialog's lazily made sections with their drafts, failure lines and
+refused presses (`SettingsDialog::configuration_replaced`) and closes the question; a refusal the helm gives before
+changing anything keeps them and the question. What the bundle reports and every local path reach the screen only as
+host text (R-07RYQ).
+
+enforced_by: test:transfer_tests.rs::a_successful_import_makes_other_sections_read_again,
+test:transfer_tests.rs::bundle_metadata_and_blocker_names_reach_the_question_escaped,
+test:transfer_tests.rs::the_inspected_files_name_is_escaped_and_a_refused_inspection_says_why,
+test:transfer_tests.rs::an_import_is_refused_during_a_launch_and_refuses_launches_while_it_runs,
+test:transfer_tests.rs::the_import_key_is_released_when_the_request_ends_even_without_the_page,
+test:transfer_tests.rs::a_refusal_before_any_change_keeps_drafts_and_records_the_reason
 
 ### R-5QYXT: Switch refusals and unowned preference saves
 
@@ -74,12 +104,13 @@ test:tests.rs::a_refused_switch_save_keeps_a_waiting_close_open_on_its_page
 The page it keeps open is scrolled so the refusal that stopped the close is in view, chosen by which refusal stopped it
 rather than by what the page shows. A refused switch or the Terminal link choice is revealed with its failure line under
 it, and a form whose words sit in the page (the file types list, a checkout field, a Tensorlake key) has its field
-revealed. ntfy's refusal and a failed Send test take the page's bottom. The recipe, credential and custom agent editors
-pin their refusals by the footer and scroll nothing. A credential save that a close sent or waits on and that missed
-hosts moves no focus into the page, where revealing a control could scroll the missed-host lines at the overview's top
-away: focus stays where it was, or goes to the footer's Close when it was in the closing editor, unless the user moved
-on since the close's latest press (R-8E0C9): the Close or Escape that asked, the question's Save, or a Close or Escape
-pressed again while it waits.
+revealed. ntfy's refusal and a failed Send test take the page's bottom, and a failed export or inspection on Export &
+import reveals the Import button from there, with the outcome line under it. The recipe, credential and custom agent
+editors pin their refusals by the footer and scroll nothing. A credential save that a close sent or waits on and that
+missed hosts moves no focus into the page, where revealing a control could scroll the missed-host lines at the
+overview's top away: focus stays where it was, or goes to the footer's Close when it was in the closing editor, unless
+the user moved on since the close's latest press (R-8E0C9): the Close or Escape that asked, the question's Save, or a
+Close or Escape pressed again while it waits.
 
 enforced_by: test:credential_tests.rs::missed_hosts_reported_while_closing_keep_settings_on_the_overview,
 test:credential_tests.rs::missed_hosts_from_a_close_stay_in_view_in_a_short_window,
@@ -92,7 +123,8 @@ test:tests.rs::a_refused_switch_below_the_fold_is_scrolled_into_view_when_it_sto
 test:tests.rs::a_refused_switch_mid_page_is_scrolled_into_view_when_it_stops_a_close,
 test:tests.rs::a_refused_link_choice_is_scrolled_into_view_when_it_stops_a_close,
 test:tests.rs::a_refused_checkout_command_is_scrolled_into_view_when_it_stops_a_close,
-test:tests.rs::a_waiting_close_shows_the_refused_sounds_switch_not_an_older_ntfy_error, review
+test:tests.rs::a_waiting_close_shows_the_refused_sounds_switch_not_an_older_ntfy_error,
+test:transfer_tests.rs::a_failed_export_that_stops_a_close_is_scrolled_into_view, review
 
 ### R-1VRAE: Closing waits for the spare row's save
 

@@ -1009,8 +1009,8 @@ pub(crate) fn skip_session_confirmations_help() -> &'static str {
     match ProviderKind::Tensorlake {
         ProviderKind::Tensorlake | ProviderKind::Podman => {
             "Stop, delete, replace, restart and close terminal tabs on the first click. Deleting a single session \
-             that has terminal tabs open, or any sandbox or container session, still asks. YOLO, host and trash \
-             confirmations follow their own rules."
+             that has terminal tabs open, or any sandbox or container session, still asks. YOLO, host, trash and \
+             configuration-import confirmations follow their own rules."
         }
     }
 }

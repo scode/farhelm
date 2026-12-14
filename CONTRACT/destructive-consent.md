@@ -227,11 +227,13 @@ enforced_by: review
 ### R-0CP42: Where the switch lives
 
 Beyond R-CR7XB (what the switch skips): the switch is in Settings' Sessions section, off by default. Its help names
-Stop, Delete, Replace, Restart and tab Close and notes the exclusions: YOLO, host and trash questions, deleting a single
-session with open terminal tabs (R-PAD9D), and deleting a sandbox or container session (R-KZ5JW).
+Stop, Delete, Replace, Restart and tab Close and notes the exclusions: YOLO, host, trash and configuration-import
+questions, deleting a single session with open terminal tabs (R-PAD9D), and deleting a sandbox or container session
+(R-KZ5JW).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/tests.rs::each_switch_saves_its_own_preference_field_under_the_preferences_key,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::the_skip_confirmations_help_names_configuration_import,
 review
 
 ### R-1PRZX: Confirmations come back only once saved
@@ -321,8 +323,9 @@ The answer authorizes only the file that was inspected: the import request carri
 `expected_sha256`, and the helm refuses a request whose bundle has a different digest before it takes any lock or
 changes anything. A version mismatch is imported only when the request sets `allow_version_mismatch`, which the desktop
 app offers only behind a blunt warning that importing across versions may result in undefined behavior; without it the
-helm refuses. A refused import keeps the question open with the helm's reason, so the user can wait out a blocker or
-pick another file.
+helm refuses. A refusal the helm gives before changing anything (the file, its digest or version, a blocker) keeps the
+question open with the helm's reason, so the user can wait out a blocker or cancel and pick another file; an answer that
+leaves it unknown whether the import committed closes the question instead (R-5YFKT).
 
 enforced_by:
 test:crates/farhelm-helm/src/config_routes_tests.rs::an_import_of_a_file_other_than_the_inspected_one_is_refused_before_any_lock,
