@@ -286,9 +286,6 @@ consequences.
   — Maintainer tooling: if a screen capture is killed mid-publication and the agent is upgraded before the rerun, the
   capture tool never repairs the half-written version directory.
 
-- [`trailing-restart-extra-instructions-untested.md`](trailing-restart-extra-instructions-untested.md) — Test gap: no
-  supervisor test pins that a Restart's blocked-agent instruction reaches the relaunched agent.
-
 - [`trailing-drift-runner-budget-too-short.md`](trailing-drift-runner-budget-too-short.md) — Maintainer tooling: the
   drift runner's fixed 720 s per case can kill a slow conversation-rotation or Codex base case before the test reports
   which step stalled.

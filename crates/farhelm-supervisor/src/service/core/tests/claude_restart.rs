@@ -660,3 +660,86 @@ async fn a_named_restart_runs_its_conversation_whatever_was_saved() {
         spec.argv
     );
 }
+
+/// Restart `id` through the control dispatcher, as the helm sends it, with `extra_instructions` for the relaunch, and
+/// require the success reply.
+///
+/// The extra instructions travel from the request through the handler, the Restart's relaunch plan and the spawn into
+/// `{farhelm_args}`, and only the control path covers the first of those handoffs: [`restart`] calls the supervisor
+/// directly, which starts below the handler.
+async fn restart_over_control(
+    sup: &Arc<Supervisor>,
+    id: &str,
+    req_id: u64,
+    extra_instructions: Option<&str>,
+) {
+    let reply = super::host_terminals::control_reply(
+        sup,
+        ControlMsg::RestartSession {
+            bulk: false,
+            setup_persistent_hooks: Default::default(),
+            extra_instructions: extra_instructions.map(str::to_string),
+            req_id,
+            named_start: None,
+            session_id: id.to_string(),
+            stop_if_running: true,
+            with: None,
+            expected_launch: None,
+        },
+    )
+    .await;
+    assert!(
+        matches!(reply, ControlMsg::SessionRestarted { req_id: got, .. } if got == req_id),
+        "the Restart succeeds: {reply:?}"
+    );
+}
+
+/// A Restart while the blocked-agent instruction setting is on must hand the relaunched agent the request's extra
+/// instructions (R-WZ1M0, R-6K6BY). Nothing else notices if they are dropped on the way: the agent simply starts
+/// without them. Specified: with instructions on (the supervisor's default), a Restart request carrying extra
+/// instructions relaunches Claude with a start hook that has `--extra-instructions` and that text right after its
+/// `--announce`, whether the Restart resumed the saved conversation or started fresh because nothing was saved. The
+/// text is the request's alone, never stored on the session: the launch before it carried none, and a later Restart
+/// that sends none relaunches without it.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_restart_hands_its_extra_instructions_to_the_relaunched_start_hook() {
+    const EXTRA: &str = "restart extra instructions mark";
+    let flag = format!(
+        "--announce --extra-instructions {}",
+        farhelm_proto::text::shell_quote(EXTRA)
+    );
+    for transcript in [Transcript::Saved, Transcript::Missing] {
+        let state = StateDir::new();
+        let session = claude_session(&state, transcript, Launch::Agent, None).await;
+        let (sup, id) = (&session.sup, session.id.as_str());
+        let words = |generation| spec_of(&state, id, generation).argv.join(" ");
+        let created = words(0);
+        assert!(
+            created.contains("--announce") && !created.contains("--extra-instructions"),
+            "the fixture premise: instructions are on, and the create sent no extra instructions: {created}"
+        );
+
+        restart_over_control(sup, id, 1, Some(EXTRA)).await;
+        let relaunched = spec_of(&state, id, 1);
+        assert_eq!(
+            ran_start(&relaunched),
+            transcript == Transcript::Missing,
+            "{transcript:?}: the fixture premise: the Restart took the resume or fresh path it was set up for"
+        );
+        assert!(
+            words(1).contains(&flag),
+            "{transcript:?}: the relaunched start hook carries the extra instructions: {:?}",
+            relaunched.argv
+        );
+
+        // A fresh start clears the capture, so only the resumed session offers another Restart to check this on.
+        if transcript == Transcript::Saved {
+            restart_over_control(sup, id, 2, None).await;
+            let again = words(2);
+            assert!(
+                again.contains("--announce") && !again.contains("--extra-instructions"),
+                "a later Restart without extra instructions relaunches without them: {again}"
+            );
+        }
+    }
+}
