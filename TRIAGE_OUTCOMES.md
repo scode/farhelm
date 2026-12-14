@@ -880,28 +880,6 @@
   continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/maintainer-harness-tooling.md`.
 
-## trailing-restart-extra-instructions-untested.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed on main (04a8d5a6). R-WZ1M0 (CONTRACT/agent-integration.md:412-421) and R-6K6BY
-  (crates/farhelm-supervisor/src/service/capture/CONTRACT.md:96-97) require sessions restarted while the blocked-agent
-  instruction setting is on to receive `extra_instructions`. Shipped code threads `extra_instructions` from
-  `ControlMsg::RestartSession` through handlers.rs, core.rs (`restart_session_named`, `RelaunchPlan`), host_restart.rs
-  (`relaunch_into_host`), and direct_agents.rs. Searching all tests across crates/ confirms that every supervisor and
-  e2e restart test still passes `extra_instructions: None`: only the helm test in
-  crates/farhelm-helm/src/sessions_tests.rs:4046-4067 checks that the helm sends it on RestartSession (against a fake
-  supervisor), while supervisor/e2e coverage with `Some(...)` exists only for CreateSession (hook_identity.rs:2897),
-  create retry (core.rs:17741), and pure expansion (agent_kind/mod.rs:3393, 3585). No runtime tests were executed.
-- Decision: Accepted Q7 per-item recommendation (`fix code`: A single focused supervisor or end-to-end test closes a
-  blind spot across several internal relaunch handoffs where dropping the instructions field would otherwise fail
-  completely silently.) on the 2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
-- Completion criteria: Add a supervisor test (or extend crates/farhelm/tests/e2e/hook_identity.rs) that restarts a
-  session with `extra_instructions: Some(...)` and asserts that the relaunched agent's injected start hook command
-  carries `--extra-instructions` with that text (and prints it after the pointer if tested end to end). If execution
-  reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and
-  continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/core-regression-tests.md`.
-
 ## trailing-drift-runner-budget-too-short.md
 
 - Outcome: `fix code`.
