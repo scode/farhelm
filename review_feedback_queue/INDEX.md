@@ -660,9 +660,6 @@ consequences.
 - [`trailing-mac-tunnel-click-test.md`](trailing-mac-tunnel-click-test.md) — The Cmd+Control test skips the Mac’s
   conversion of Control-click to a secondary click.
 
-- [`trailing-experimental-model-accessibility.md`](trailing-experimental-model-accessibility.md) — Screen readers can
-  miss which model the arrow keys highlighted.
-
 - [`trailing-launch-settings-description.md`](trailing-launch-settings-description.md) — Launch details show requested
   model and effort even if the agent fell back to different settings.
 
