@@ -26,7 +26,8 @@
 //! - The tests, grouped by what they cover: streaming and prompts, a fresh
 //!   conversation on the running agent (`/clear`), permission
 //!   requests across a viewer and a supervisor going away, the launch chain's
-//!   isolation of the protocol (under bash, and zsh where it is installed),
+//!   isolation of the protocol (under bash, zsh where it is installed, and
+//!   the launch scope wrapper where a user manager runs),
 //!   output lost while no supervisor reads, Restart (a viewer attached
 //!   before a load replay included), Stop and Delete, the startup reclaim of
 //!   orphaned agent hosts, and shell tabs beside a direct agent.
@@ -499,8 +500,8 @@ fn tool_started(events: &[DirectAgentOutput], title: &str) -> Option<String> {
 
 // ---- Streaming and prompts -------------------------------------------------------
 
-/// Spec (R-ZD519, R-N0Z5E): a create of an Antigravity (ACP) launch starts
-/// the agent in an agent host and opens its protocol session
+/// Spec (R-GB343, R-D4659, R-N0Z5E): a create of an Antigravity (ACP)
+/// launch starts the agent in an agent host and opens its protocol session
 /// (`initialize`, `session/new`, Guarded applied as a mode); the initial
 /// prompt is the first turn; a viewer's attach catches up with it and then
 /// streams a scripted turn's thought, edit tool call, plan and text live; a
@@ -1044,7 +1045,7 @@ async fn a_pending_permission_survives_a_viewer_disconnect() {
     wait_for_status(&h, &session.id, SessionStatus::Idle).await;
 }
 
-/// Spec (R-HADPJ, R-2FVZK): a permission request pending when the
+/// Spec (R-RRTQ6, R-2FVZK): a permission request pending when the
 /// supervisor goes away is still pending after the next supervisor adopts
 /// the agent host: the session lists as Waiting again, a viewer's catch-up
 /// shows the same request, and its answer reaches the agent the old
@@ -1137,6 +1138,78 @@ async fn the_protocol_survives_a_login_zsh() {
     login_shell_keeps_the_protocol_apart(zsh, ".zprofile").await;
 }
 
+/// Spec (R-HRGEV, R-SCDAF): with launch scopes on (the real user manager,
+/// else `SKIPPED`), a direct agent's launch runs through the scope wrapper
+/// (`farhelm internal launch-wrapped` and `systemd-run --user --scope`)
+/// and its protocol still works: the agent process lands in its launch's
+/// scope unit, answers its initial prompt, and takes a viewer's prompt as a
+/// live turn. Delete ends it.
+///
+/// Why: every other test in this suite runs without scopes
+/// ([`direct_harness`] says why), yet on Linux with a user manager this is
+/// the chain every direct agent takes in production. The protocol pipes
+/// are parked on descriptors 40 and 41 before the login shell and must
+/// survive two more programs here, the wrapper and `systemd-run`, before
+/// the shim takes them back; a wrapper that closed or redirected them would
+/// leave the agent with no protocol, and nothing else would notice.
+#[farhelm_testtrace::test]
+async fn the_protocol_survives_the_launch_scope_wrapper() {
+    let Some((h, _scopes)) =
+        scope_gated_harness("the_protocol_survives_the_launch_scope_wrapper").await
+    else {
+        return;
+    };
+    let fake = FakeAcp::new();
+    let session = create(&h, &fake, fake.launch(&[]), "text inside-the-scope").await;
+    wait_for_status(&h, &session.id, SessionStatus::Idle).await;
+
+    // Only `systemd-run --scope` puts a process in the launch's scope unit,
+    // and only the scoped launch (`launch-wrapped`) runs it, so this is the
+    // evidence the protocol below crossed the wrapper.
+    let agent = processes_naming(&fake.marker);
+    let [agent] = agent[..] else {
+        panic!("exactly one fake agent runs for this test: {agent:?}");
+    };
+    let unit = farhelm_supervisor::scope::unit_name(&session.id, 0).expect("a scope unit name");
+    let cgroup = std::fs::read_to_string(format!("/proc/{agent}/cgroup")).expect("read the cgroup");
+    assert!(
+        cgroup
+            .lines()
+            .any(|line| line.trim_end_matches('/').ends_with(&format!("/{unit}"))),
+        "the agent runs in its launch scope {unit}: {cgroup}"
+    );
+
+    let mut viewer = DirectViewer::connect(&h.sup).await;
+    viewer.attach(&session.id, 2).await;
+    assert!(
+        said(viewer.on(2)).contains("inside-the-scope"),
+        "{}",
+        viewer.text(2)
+    );
+    viewer
+        .input(
+            2,
+            &DirectAgentInput::SendPrompt {
+                text: "text through-the-wrapper".to_string(),
+                attachments: Vec::new(),
+            },
+        )
+        .await;
+    viewer
+        .until("the viewer's turn's end", |viewer| {
+            viewer.turns_finished(2) >= 1
+        })
+        .await;
+    let live = &viewer.on(2)[viewer.replayed[&2]..];
+    assert!(said(live).contains("through-the-wrapper"), "{live:?}");
+
+    h.client
+        .delete_session(&session.id)
+        .await
+        .expect("delete the scoped direct agent");
+    wait_until_pid_gone(agent, WAIT_SECS).await;
+}
+
 /// The absolute path of `shell` as `PATH` finds it, or `None` when it is
 /// not there.
 fn shell_on_path(shell: &str) -> Option<String> {
@@ -1168,6 +1241,14 @@ async fn login_shell_keeps_the_protocol_apart(shell: String, profile: &str) {
             launch_env: vec![
                 (
                     "HOME".to_string(),
+                    home.path().to_string_lossy().into_owned(),
+                ),
+                // zsh reads its startup files from `ZDOTDIR` when that is
+                // set, ignoring `HOME`; the launch inherits this process's
+                // environment, so an ambient `ZDOTDIR` would replace the
+                // test's noisy `.zprofile` with the developer's own.
+                (
+                    "ZDOTDIR".to_string(),
                     home.path().to_string_lossy().into_owned(),
                 ),
                 ("SHELL".to_string(), shell.clone()),
@@ -1204,7 +1285,7 @@ async fn login_shell_keeps_the_protocol_apart(shell: String, profile: &str) {
 
 // ---- Output lost while no supervisor reads ---------------------------------------
 
-/// Spec (R-AE47K, plan PR 3 "OutputGap"): output the agent host evicted
+/// Spec (R-VVYHG, plan PR 3 "OutputGap"): output the agent host evicted
 /// from its journal while no supervisor was reading is shown as an output
 /// gap, and the session recovers past it: the turn that overflowed finishes,
 /// its last text is shown, and the session lists as Idle.
@@ -1989,7 +2070,7 @@ async fn a_failed_run_guard_spares_a_replacement_even_when_it_fails_the_same_way
     assert!(h.client.list_sessions().await.unwrap().sessions.is_empty());
 }
 
-/// Spec (R-5JTFV, plan "final transcript viewable after exit/Stop"): Stop
+/// Spec (R-0HQSX, plan "final transcript viewable after exit/Stop"): Stop
 /// ends the agent, the session lists as exited, and a viewer attaching
 /// afterwards still sees the whole transcript, ending with the agent's
 /// exit; the agent host stays until the session is deleted.

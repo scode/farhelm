@@ -459,6 +459,86 @@ fn the_keeper_behind_the_protocol_pre_step_holds_no_protocol_pipe() {
     wait_until_released(&program, deadline, "after the shell exited");
 }
 
+/// A directly integrated agent's protocol crosses the hold step intact: the
+/// protocol pre-step parks the agent host's pipes on descriptors 40 and 41,
+/// the hold step becomes the login shell with them still open, and what the
+/// shell's startup prints or reads stays off them.
+///
+/// Why: in the Mac versioned layout the hold step sits between the pre-step
+/// and the login shell of every direct agent (R-AB3RT), and the end-to-end
+/// suite runs outside that layout, so it never crosses this step. A hold
+/// step that closed, redirected or marked close-on-exec the parked
+/// descriptors, or that let the shell's startup reach the protocol pipes,
+/// would leave every Mac direct agent without a protocol. Which processes
+/// may hold the pipes (the keeper may not) is
+/// `the_keeper_behind_the_protocol_pre_step_holds_no_protocol_pipe`'s.
+///
+/// Specified: the real pre-step in front of the real hold step, in the fake
+/// version layout, with the test's pipes as the pre-step's stdout and
+/// stdin. The shell stand-in, while the keeper holds the version, prints a
+/// line on its own stdout, reads its own stdin, then reads one line from
+/// descriptor 41 and answers on descriptor 40. The first line on the
+/// test's stdout pipe is that answer to the first line the test wrote, carrying
+/// the end of input the shell's own stdin read; nothing the shell printed
+/// on its stdout comes before it. The shell then exits successfully and
+/// the version is released.
+#[farhelm_testtrace::test]
+fn the_protocol_pipes_cross_the_hold_step_and_shell_startup_stays_off_them() {
+    let root = farhelm_teststate::tempdir().expect("isolated root");
+    let (program, spec) = fake_layout(root.path(), &session_id());
+    // The shell stand-in's own stdout and stdin are the pre-step's
+    // stand-ins; only descriptors 40 and 41 are the test's pipes. It
+    // reaches them through `/dev/fd` because a POSIX `sh` (dash) cannot
+    // name a descriptor above 9 in a redirection.
+    let script = "echo startup-noise\n\
+                  if read -r swallowed; then own=\"stdin-leaked:$swallowed\"; else own=stdin-was-empty; fi\n\
+                  read -r line < /dev/fd/41 || exit 3\n\
+                  printf 'answer:%s:%s\\n' \"$line\" \"$own\" > /dev/fd/40";
+    let mut child = ChildGuard(
+        Command::new(&program)
+            .args(["internal", "agent-stdio", "--"])
+            .arg(&program)
+            .args(["internal", "hold"])
+            .arg(&spec)
+            .args(["--", "/bin/sh", "-c", script, "sh"])
+            .env_remove("FARHELM_VERSION_LOCK_FD")
+            .env_remove("FARHELM_SESSION_ID")
+            .env_remove("FARHELM_AGENT_ID")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("start the pre-step"),
+    );
+    let deadline = Instant::now() + DEADLINE;
+    // The shell waits on descriptor 41 for the test's line, so the keeper is
+    // still holding the version here once it has started: that proves the
+    // window went through the hold step rather than straight to the shell.
+    while !version_is_held(&program) {
+        assert!(
+            Instant::now() < deadline,
+            "premise: the hold step's keeper never held the version"
+        );
+        // sleep-ok: polling interval while waiting for the keeper to start, bounded by the deadline above.
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // Two lines in one write: a shell whose stdin were the protocol pipe
+    // would swallow the first and still find the second on 41, so a leak
+    // shows as `stdin-leaked` in the answer rather than as a hang.
+    write!(child.stdin(), "from-the-host\nsecond\n").expect("write the protocol lines");
+    let stdout = child.0.stdout.take().expect("piped stdout");
+    let answer = read_line_by(stdout, deadline, "the protocol answer");
+    assert_eq!(
+        answer.as_deref(),
+        Some("answer:from-the-host:stdin-was-empty\n"),
+        "the shell read the test's line on 41, answered on 40, read only end of input on its \
+         own stdin, and printed nothing onto the protocol stdout"
+    );
+    assert!(child.wait_until(deadline, "the shell").success());
+    wait_until_released(&program, deadline, "after the shell exited");
+}
+
 /// A window whose version an install holds exclusively cannot start
 /// unprotected: the hold step refuses after the shared wait, records why in
 /// the launch's status file (so the session shows an error, not an ordinary

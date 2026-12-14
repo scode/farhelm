@@ -174,7 +174,8 @@ keeps its per-launch scope, and the host gets no systemd scope of its own: it li
 directly integrated agent's agent host is started the same way: its child runs the same launch command behind the
 protocol pre-step (R-HRGEV).
 
-enforced_by: test:crates/farhelm/tests/e2e/host_creates.rs::the_agent_in_a_host_keeps_its_launch_scope
+enforced_by: test:crates/farhelm/tests/e2e/host_creates.rs::the_agent_in_a_host_keeps_its_launch_scope,
+test:crates/farhelm/tests/e2e/direct_agents.rs::the_protocol_survives_the_launch_scope_wrapper
 
 ### R-YZJ61: Tag and terminal address
 

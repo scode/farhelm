@@ -120,8 +120,9 @@ the mac-bundle-layout shared contract; the user-visible install is the install-l
 
 **The session hold**
 
-- R-AB3RT: In the layout a session's agent terminal, or a directly integrated agent's host child, starts as
-  `<farhelm> internal hold <spec> -- <shell argv>` to hold the version through the login shell's startup.
+- R-AB3RT: In the layout a session's agent terminal starts as `<farhelm> internal hold <spec> -- <shell argv>`, and a
+  directly integrated agent's host child execs that hold step from its protocol pre-step (R-HRGEV), to hold the version
+  through the login shell's startup.
 - R-W3WFM: The hold step locks the version, starts a keeper and waits up to ten seconds for it, writes the `.held` mark,
   then execs the shell without the lock.
 - R-R602C: The keeper adopts the lock, detaches (double fork, own session, `/dev/null` streams, ignoring INT, QUIT, TSTP

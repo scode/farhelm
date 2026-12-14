@@ -3,10 +3,10 @@
 //! GUI tests drive a `FakeTerminal` in place of a real stream, because GPUI's deterministic test executor panics on
 //! anything that waits on tokio. The fake therefore restates the real stream's rules rather than running them: its
 //! states, when it shows a reconnect wait and an attempt, at what size each attach asks, and which requests each state
-//! ignores. Only `detach_stops` and the ladder's numbers are shared code. A rule changed in `terminal.rs`
-//! and not in the fake would leave every GUI test built on the fake passing against the old rule, so this test plays
-//! one script against both and requires them to agree, step by step, on what the GUI was shown and on what reached
-//! the helm.
+//! ignores. Only `detach_stops`, the ladder's numbers and the codec's encoding are shared code. A rule changed in
+//! `terminal.rs` and not in the fake would leave every GUI test built on the fake passing against the old rule, so this
+//! test plays one script against both and requires them to agree, step by step, on what the GUI was shown and on what
+//! reached the helm.
 //!
 //! NOTE: This compares the GUI's event feed, the size of every accepted attach and the resize sent as its socket
 //! opens, and which input reached the helm. Every attach takes the one terminal route, which the real side checks on
@@ -57,6 +57,9 @@ enum Step {
     /// Input stamped for the attachment before the newest one: what the GUI sends when it typed for an attachment the
     /// stream has since replaced.
     StaleInput(&'static str),
+    /// A group stamped for the newest attachment whose first part encodes and whose second (text over the grid's
+    /// bound) does not: the real stream encodes a group before writing any of it, so none of it reaches the helm.
+    UnencodableInput,
     Resize(u16, u16),
     TakeControl,
     ReconnectNow,
@@ -119,6 +122,9 @@ fn script() -> Vec<Step> {
         Input("live again"),
         // Typed for the attachment before the stall: dropped, although the stream is live.
         StaleInput("for the old screen"),
+        // A group with a part that does not encode: dropped whole, although the stream is live and the group is
+        // stamped for it.
+        UnencodableInput,
         // A refused reconnect waits for the user as well and ends the outage it was part of: after take-control, a
         // failed attempt announces a new one.
         DropLink,
@@ -189,6 +195,18 @@ fn text(data: &str) -> GridInput {
     GridInput::Text { data: data.into() }
 }
 
+/// The group [`Step::UnencodableInput`] sends: an encodable part, then text one byte over the grid's text input bound.
+fn unencodable_group() -> Vec<GridInput> {
+    let over = GridInput::Text {
+        data: "x".repeat(farhelm_proto::grid::GRID_MAX_TEXT_INPUT_BYTES + 1),
+    };
+    assert!(
+        over.encode().is_err(),
+        "the premise: the grid codec refuses text over its bound"
+    );
+    vec![text("beside the oversized part"), over]
+}
+
 /// The stamp of the newest attachment `events` announced, or 0 (no attachment) before the first.
 fn newest(events: &[TerminalEvent], stamp: &mut u64) {
     for event in events {
@@ -225,13 +243,13 @@ fn run_fake(steps: &[Step]) -> (Vec<Observed>, Vec<FakePhase>) {
             Some(Step::Detach(code)) => fake.detach(code, "why"),
             Some(Step::RefuseTabAttach) => fake.refuse_tab_attach("why"),
             Some(Step::Undecodable) => fake.protocol_fault(),
-            Some(step @ (Step::Input(data) | Step::StaleInput(data))) => {
-                let stamp = if matches!(step, Step::StaleInput(_)) {
-                    stamp - 1
-                } else {
-                    stamp
+            Some(step @ (Step::Input(_) | Step::StaleInput(_) | Step::UnencodableInput)) => {
+                let (stamp, group) = match step {
+                    Step::Input(data) => (stamp, vec![text(data)]),
+                    Step::StaleInput(data) => (stamp - 1, vec![text(data)]),
+                    _ => (stamp, unencodable_group()),
                 };
-                handle.input(Attachment(stamp), vec![text(data)]);
+                handle.input(Attachment(stamp), group);
                 seen.delivered = fake
                     .received()
                     .into_iter()
@@ -374,6 +392,13 @@ async fn run_real(steps: &[Step], expected: &[Observed], phases: &[FakePhase]) -
                 handle.resize(size.0, size.1);
                 seen.delivered = next_resize(open).await;
             }
+            // Also on a live socket, and shown handled the same way: nothing of the group may come before the resize.
+            Some(Step::UnencodableInput) => {
+                let open = socket.as_mut().unwrap();
+                handle.input(Attachment(stamp), unencodable_group());
+                handle.resize(size.0, size.1);
+                seen.delivered = next_resize(open).await;
+            }
             Some(Step::Input(data)) => {
                 handle.input(Attachment(stamp), vec![text(data)]);
                 if expected[index].delivered.is_some() {
@@ -501,10 +526,11 @@ fn attach_of(uri: &str) -> FakeAttach {
 /// retried, `Closed` last), which detaches stop the stream including an explicit initial tab refusal, that only a
 /// stopped or refused stream acts on take-control, the size each attach asks for (including a resize made
 /// while live), the resize that follows an attach whose query a resize overtook while it connected, input dropped
-/// while no attachment is live (with a socket open or not), and input stamped for an earlier attachment dropped while
-/// a later one is live. Each step's observations must be equal on both sides. Three short scripts after it pin an
-/// undecodable message as a protocol fault that ends the stream (R-6TMK4), before an attachment, on a live one and in
-/// a replay: each ends its stream, so none can go on to another step.
+/// while no attachment is live (with a socket open or not), input stamped for an earlier attachment dropped while
+/// a later one is live, and a live group with a part that does not encode dropped whole. Each step's observations must
+/// be equal on both sides. Three short scripts after it pin an undecodable message as a protocol fault that ends the
+/// stream (R-6TMK4), before an attachment, on a live one and in a replay: each ends its stream, so none can go on to
+/// another step.
 ///
 /// Not compared here: a close from any state but waiting for the user, the stream ending when the GUI drops every
 /// handle or its feed, and a proven link's drop (no step answers a ping). The fake's own tests and the real stream's

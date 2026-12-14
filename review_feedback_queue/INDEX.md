@@ -290,10 +290,6 @@ consequences.
   `subagent_rejection` omits liveness/refusal checks while polling, `omp-child.py` stops `SIGKILL` escalation once the
   direct child exits, and `screen_status::Session::idle_after` omits documented trust assertions.
 
-- [`trailing-direct-agent-test-and-helper-gaps.md`](trailing-direct-agent-test-and-helper-gaps.md) — Test/helper gaps:
-  stale `SyncCredentialFile` test comment, TUI `hook_snapshot` for ACP, `ZDOTDIR` leak and wrong rule citations in
-  `direct_agents.rs`, untested fd handoff wrappers, and `FakeDirectAgent` divergence.
-
 - [`trailing-direct-agent-ime-and-escape-focus-bugs.md`](trailing-direct-agent-ime-and-escape-focus-bugs.md) — Stale IME
   marked text after blur/exit locks out session shortcuts, ended direct-agent surfaces mishandle focus/scroll/Mac Copy,
   and idle Escape in an empty prompt editor blocks tooltip and focus-help dismissal. After setup fails, a selection left

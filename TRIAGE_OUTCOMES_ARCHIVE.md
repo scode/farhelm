@@ -57895,3 +57895,49 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `oplqznvuyqvmxmyxywvlytzmnuwmqtoz`, bookmark
   `plan/direct-agent-test-gaps/01-agent-host-accounting-and`,
   [Draft PR #5587](https://github.com/scode/farhelm/pull/5587/changes).
+
+## trailing-direct-agent-test-and-helper-gaps.md
+
+- Outcome: `fix code`.
+- Assessment: Verified on main (04a8d5a6). Bundled 6 sub-items; 5 of 6 fully confirmed and 1 of 6 partly confirmed (4 of
+  5 cited rule IDs are wrong, 1 is right): 1. [g05/f2, confirmed]
+  crates/farhelm-supervisor/src/service/request_modes.rs:193-203 still comments that the SyncCredentialFile conformance
+  case performs "A real write (with its fsyncs) into the fixture's own state directory", whereas
+  crates/farhelm-supervisor/src/service/handlers.rs:11287-11298 runs on an undeclared connection and asserts
+  ErrorKind::Unauthorized returned immediately by credential_files.rs:232-234 before validate() or spawn_blocking. 2.
+  [g12/f2, confirmed] crates/farhelm-supervisor/src/service/core.rs:32906-32921 hook_snapshot(AgentKind::AntigravityAcp)
+  passes "agy" to program_snapshot (core.rs:18646-18675), which returns AgentKind::Antigravity with resume_template
+  Some(["agy", "--conversation", "{conversation}"]); pre-existing AgentKind::Antigravity => "antigravity" also falls
+  through to AgentKind::Generic. No current test calls hook_snapshot(AgentKind::AntigravityAcp). 3. [g18/f2, confirmed]
+  crates/farhelm/tests/e2e/direct_agents.rs:1147-1169 login_shell_keeps_the_protocol_apart sets only HOME and SHELL in
+  launch_env, omitting ZDOTDIR; ambient ZDOTDIR leaks into zsh -l -i and breaks the_protocol_survives_a_login_zsh. 4.
+  [g18/f4, partly confirmed] In crates/farhelm/tests/e2e/direct_agents.rs, four rule-ID citations are genuinely
+  unrelated: R-5JTFV at line 1744 (stop_leaves_the_final_transcript_viewable), R-ZD519 at line 494
+  (a_direct_agent_starts_streams_and_takes_prompts_from_viewers_and_agents), R-HADPJ at line 1037
+  (a_pending_permission_survives_a_supervisor_restart), and R-AE47K at line 1197
+  (an_output_gap_while_no_supervisor_reads_is_recovered). However, R-2FVZK at line 1037 IS accurate:
+  CONTRACT/session-status-row.md:453-460 explicitly covers direct-agent status restoration after supervisor restart and
+  cites a_pending_permission_survives_a_supervisor_restart in enforced_by. 5. [g18/f5, confirmed] All tests in
+  crates/farhelm/tests/e2e/direct_agents.rs use scopeless_seams() (ScopeManager::disabled()), and no test in crates/
+  combines agent-stdio (protocol_stdio_command) with launch-wrapped/systemd-run --scope or Mac version-lock hold
+  (R-HRGEV). 6. [g19/f5, confirmed] crates/farhelm-helm-client/src/fake/terminal.rs:432-441 sets delivered solely from
+  phase and attachment without running Codec::encode, diverging from Stream::<C>::serve in
+  crates/farhelm-helm-client/src/terminal.rs:869-875 which drops the whole input group on encode failure. Runtime tests
+  were not run (read-only verification).
+- Decision: Accepted Q7 per-item recommendation (`fix code`: The four comment, citation, helper, and zsh-isolation fixes
+  are tiny cleanups, and tightening the desktop test fake plus adding launch-wrapper pipe-handoff tests closes concrete
+  regression blind spots (one of which already let a real pipe leak slip past tests).) on the 2026-12-12 triage page
+  (submission 1). The maintainer requires an actual-complexity gate.
+- Completion criteria: Update the stale SyncCredentialFile comment in
+  crates/farhelm-supervisor/src/service/request_modes.rs; fix hook_snapshot in
+  crates/farhelm-supervisor/src/service/core.rs so AgentKind::AntigravityAcp (and Antigravity) return matching
+  IntegrationSnapshots with resume_template: None for AntigravityAcp; add ZDOTDIR to launch_env in
+  login_shell_keeps_the_protocol_apart in crates/farhelm/tests/e2e/direct_agents.rs; replace the four mismatched rule-ID
+  citations (R-5JTFV, R-ZD519, R-HADPJ, R-AE47K) in direct_agents.rs while keeping R-2FVZK; add direct-agent protocol fd
+  handoff tests covering Linux launch-wrapped/systemd-run --scope (probed_scope_manager) and macOS hold; and check
+  Codec::encode in FakeStream::act (crates/farhelm-helm-client/src/fake/terminal.rs) with parity test coverage. If
+  execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
+  and continue the drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `wlrlvrqlxntvxlzslvsqmpvkrwkszovl`, bookmark
+  `plan/direct-agent-test-gaps/02-direct-agent-test-and`,
+  [Draft PR #5588](https://github.com/scode/farhelm/pull/5588/changes).
