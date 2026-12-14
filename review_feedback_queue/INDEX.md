@@ -665,10 +665,6 @@ consequences.
 - [`trailing-template-switch-custom-flags.md`](trailing-template-switch-custom-flags.md) — A saved template can carry
   one agent’s Custom permission flags into another agent’s command.
 
-- [`trailing-cursor-custom-edit-rule.md`](trailing-cursor-custom-edit-rule.md) — Clone and Replace with show a retired
-  agent’s Custom flags read-only despite the promise that you can edit them (also check retired Grok (old) during
-  triage).
-
 - [`trailing-experimental-show-all-index.md`](trailing-experimental-show-all-index.md) — When the model list arrives,
   pressing Enter on Show all can select a model and close the list.
 

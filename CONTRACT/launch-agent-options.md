@@ -54,8 +54,9 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
   literal previewed words with no expansion. Empty lists and incomplete quotes are refused.
 - R-RRFDG: Farhelm neither checks Custom flags' effect nor infers a safety mode; every Custom session counts as YOLO,
   and the user keeps the flags limited to permissions.
-- R-P2C21: Custom words persist in templates and recent setups, are editable in Clone/Replace with/Restart with, reused
-  by plain Restart/Replace, and cleared on agent-type change (details in detail).
+- R-P2C21: Custom words persist in templates and recent setups, are editable in Clone/Replace with/Restart with (except
+  retired agents, whose saved Custom words show read-only in the saved-launch summary until switched to an offered
+  agent), reused by plain Restart/Replace, and cleared on agent-type change (details in detail).
 
 **Models**
 
@@ -295,12 +296,14 @@ test:crates/farhelm-helm/src/yolo_guard.rs::custom_flags_require_the_yolo_gate_a
 
 ### R-P2C21: Where Custom words go
 
-Templates and recent setups keep the Custom words; Clone, Replace with and Restart with allow editing them; plain
-Restart or Replace reuses the stored command. Changing agent type clears Custom and its words, even when the new agent
-type also offers Custom; a later template setting another permission clears them. Custom never becomes the remembered
-default permission.
+Templates and recent setups keep the Custom words; Clone, Replace with and Restart with allow editing them for offered
+agents; plain Restart or Replace reuses the stored command. For retired agents (such as Cursor and old Grok), Clone and
+Replace with show the saved Custom words read-only in the saved-launch summary and keep the launch refused until the
+user switches to an offered agent or to Command; switching to an offered agent clears Custom and its words. Changing
+agent type clears Custom and its words, even when the new agent type also offers Custom; a later template setting
+another permission clears them. Custom never becomes the remembered default permission.
 
-Why: the words belong to the previous agent type's command line.
+Why: the words belong to the previous agent type's command line, and a retired agent cannot launch with edited flags.
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/custom_flags_tests.rs::clone_sends_the_stored_words_then_an_edits,
 test:crates/gui/farhelm-gui/src/launcher/custom_flags_tests.rs::replace_with_sends_the_stored_words_then_an_edits,
