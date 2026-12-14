@@ -13,9 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-slash-retry-clear.md`](trailing-slash-retry-clear.md) — Retrying a restored agent command named /clear can
-  start over and discard unrelated prompts.
-
 - [`trailing-slash-inert-clear.md`](trailing-slash-inert-clear.md) — A host outage can turn a selected agent command
   into a clear when you press Enter after reconnecting.
 

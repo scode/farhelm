@@ -9802,6 +9802,438 @@ fn a_recalled_prompt_shows_a_withdrawn_commands_name_escaped(cx: &mut TestAppCon
     assert_eq!(h.sent(), [send_prompt("/evil<U+202E>cmd old")]);
 }
 
+/// Why: an agent can advertise its own `clear`, and the prompt it ran comes back through the history as the plain text
+/// `/clear`. A trailing review found that Enter then read it as typed and ran Farhelm's `/clear`, discarding the prompt
+/// queued behind a running turn, where the user meant to send the agent's prompt again (R-P8XKC, R-51AQN).
+///
+/// Spec: with the agent's `clear` advertised, `/clear` in the transcript, a turn running and `keep` queued, Up twice
+/// shows `/clear` with the menu closed, and Enter queues it behind `keep`: nothing is sent and nothing discarded.
+#[gpui::test]
+fn a_recalled_agent_clear_stays_a_prompt(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let mut meta = settings();
+    meta.commands.push(command("clear", None));
+    h.attach(advertising(
+        snapshot(vec![user_prompt("/clear")], turn_one(), Vec::new()),
+        meta,
+    ));
+    h.choose();
+    h.submit("keep");
+    assert_eq!(h.read(|view, _| view.queued()), ["keep"]);
+    keys(h.cx, "up up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/clear"),
+        "the premise: Up walked past `keep` to the sent `/clear`"
+    );
+    assert!(!h.menu_open(), "the premise: a history walk opens no menu");
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty(), "nothing ran: the prompt waits");
+    assert_eq!(h.read(|view, _| view.queued()), ["keep", "/clear"]);
+    assert!(!h.has_element(DISCARD_ID));
+}
+
+/// Why: a recalled prompt is the prompt it was, whether or not the agent still advertises the command it ran. Read as
+/// typed once the command is gone, the agent's old `/clear` would run Farhelm's `/clear` (R-51AQN, R-3K9DF: a name no
+/// command claims goes out as shown).
+///
+/// Spec: with no command advertised and `/clear` in the transcript, Up shows `/clear`, and Enter sends it as a prompt.
+#[gpui::test]
+fn a_recalled_agent_clear_the_agent_withdrew_still_goes_as_a_prompt(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![user_prompt("/clear")], None, Vec::new()));
+    h.choose();
+    keys(h.cx, "up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/clear"),
+        "the premise: Up recalled the sent `/clear`"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt("/clear")]);
+}
+
+/// Why: only a prompt that went out comes back as a prompt. A draft cleared with Ctrl+C never went anywhere, and the
+/// user's own `/clear` must still run Farhelm's `/clear` when recalled, even beside the agent's `/clear` sent earlier
+/// with the same text (R-51AQN).
+///
+/// Spec: with the agent's `clear` advertised, `/clear` in the transcript and the agent idle, `/clear` typed and cleared
+/// with Ctrl+C comes back first on Up, and Enter on it runs Farhelm's `/clear`.
+#[gpui::test]
+fn a_typed_clear_cleared_and_recalled_still_runs_farhelms_clear(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let mut meta = settings();
+    meta.commands.push(command("clear", None));
+    h.attach(advertising(
+        snapshot(vec![user_prompt("/clear")], None, Vec::new()),
+        meta,
+    ));
+    h.choose();
+    h.type_in("/clear");
+    keys(h.cx, "ctrl-c");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some(""),
+        "the premise: Ctrl+C cleared the draft"
+    );
+    keys(h.cx, "up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/clear"),
+        "the premise: Up recalled the cleared draft"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+}
+
+/// Why: a prompt on its way when the link drops, and missing from the reattach's snapshot, is put back in the editor
+/// for the user to send again (R-A70GF). For the agent's own `clear` that text is `/clear`, and a trailing review found
+/// that Enter ran Farhelm's `/clear` on it, discarding the prompt queued behind it (R-P8XKC, R-51AQN).
+///
+/// Spec: with the agent's `clear` advertised and the agent idle, `/cl`, Down and Enter send the agent's `/clear`, and
+/// `keep` queues behind it; the link drops and the reattach's snapshot, with a turn running, holds neither. `/clear` is
+/// back in the editor with the menu closed and `keep` still queued, and Enter queues `/clear` behind `keep`: nothing is
+/// sent and nothing discarded.
+#[gpui::test]
+fn an_agent_clear_put_back_after_a_reattach_stays_a_prompt(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let mut meta = settings();
+    meta.commands.push(command("clear", None));
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        meta.clone(),
+    ));
+    h.choose();
+    h.type_in("/cl");
+    keys(h.cx, "down");
+    assert!(
+        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "clear"),
+        "the premise: Down picked the agent's row"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt("/clear")]);
+    h.submit("keep");
+    assert_eq!(h.read(|view, _| view.queued()), ["keep"]);
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), turn_one(), Vec::new()),
+        meta,
+    ));
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/clear"),
+        "the premise: the cut-off prompt is back in the editor"
+    );
+    assert!(!h.menu_open(), "the premise: the put-back opened no menu");
+    assert_eq!(
+        h.read(|view, _| view.queued()),
+        ["keep"],
+        "the premise: `keep` still waits"
+    );
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty(), "nothing ran: the prompt waits");
+    assert_eq!(h.read(|view, _| view.queued()), ["keep", "/clear"]);
+    assert!(!h.has_element(DISCARD_ID));
+}
+
+/// Why: the record a prompt that went out comes back with is what keeps it a prompt, and a draft cleared with Ctrl+C
+/// must not get one, or the user's own `/clear` would stop running Farhelm's. A prompt that reads as one of Farhelm's
+/// choice queries (an agent command named `model pro` sends `/model pro`) must keep its record over the query too, or
+/// Enter would set the model.
+///
+/// Spec: `put_back("/clear")` shows `/clear` with a record; `put_back_draft("/clear")` shows it with none; neither
+/// records a prompt without a leading name (`hello`, `/ x`). `put_back("/model pro")` keeps its record intact over
+/// `/model pro`, and with no command advertised Enter's reading of it is the prompt `/model pro`.
+#[test]
+fn a_prompt_that_went_out_comes_back_with_a_record_a_cleared_draft_without() {
+    use super::slash::{Run, put_back, put_back_draft};
+    let (shown, record) = put_back("/clear");
+    assert_eq!(shown, "/clear");
+    assert!(record.is_some_and(|record| record.intact("/clear")));
+    assert_eq!(put_back_draft("/clear"), ("/clear".to_owned(), None));
+    assert_eq!(put_back("hello"), ("hello".to_owned(), None));
+    assert_eq!(put_back("/ x"), ("/ x".to_owned(), None));
+    let (shown, record) = put_back("/model pro");
+    assert_eq!(shown, "/model pro");
+    let record = record.expect("a record for the choice-query prompt");
+    assert!(record.intact("/model pro"));
+    assert_eq!(
+        record.run("/model pro", &SessionMeta::default()),
+        Some(Run::Prompt("/model pro".to_owned()))
+    );
+}
+
+/// Why: a recalled prompt stays a prompt only until its name is edited; the user must still be able to turn it into
+/// Farhelm's own `/clear` by typing it (R-51AQN). A record that outlived the edit would make Farhelm's command
+/// unreachable from a recalled entry.
+///
+/// Spec: with the agent's `clear` advertised, `/clear` in the transcript and the agent idle, Up shows `/clear`; select
+/// all, `/clear` typed over it and Escape leave `/clear` with the menu closed, and Enter runs Farhelm's `/clear`.
+#[gpui::test]
+fn typing_over_a_recalled_agent_clear_hands_it_to_farhelms_clear(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let mut meta = settings();
+    meta.commands.push(command("clear", None));
+    h.attach(advertising(
+        snapshot(vec![user_prompt("/clear")], None, Vec::new()),
+        meta,
+    ));
+    h.choose();
+    keys(h.cx, "up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/clear"),
+        "the premise: Up recalled the sent `/clear`"
+    );
+    test_support::select_all_text(h.cx);
+    h.type_in("/clear");
+    keys(h.cx, "escape");
+    assert!(!h.menu_open(), "the premise: Escape closed the menu");
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+}
+
+/// Why: an edit that leaves a recalled prompt's name intact can open the menu over it, and the menu then highlights
+/// that name's row whether or not the agent still offers it. A code review found that for a command the agent had
+/// withdrawn Enter refused with "no longer shown", about a pick the user never made, where with the menu closed the
+/// same draft goes out as a prompt (R-P8XKC).
+///
+/// Spec: with no command advertised and `/clear` in the transcript, Up, End, a space and Backspace leave `/clear` with
+/// the menu open and drawn, and Enter sends `/clear` as a prompt with no refusal. The real text system lays the menu
+/// out, so the test can tell a drawn menu from one hidden for want of room.
+#[test]
+fn a_menu_reopened_over_a_recalled_withdrawn_command_still_sends_the_prompt() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(snapshot(vec![user_prompt("/clear")], None, Vec::new()));
+        h.choose();
+        keys(h.cx, "up end");
+        h.type_in(" ");
+        keys(h.cx, "backspace");
+        assert_eq!(
+            h.read(|view, cx| view.draft(cx)).as_deref(),
+            Some("/clear"),
+            "the premise: the name is intact"
+        );
+        assert!(h.menu_open(), "the premise: the edit opened the menu");
+        assert!(
+            test_support::drawn(h.cx, super::slash::MENU_ID),
+            "the premise: the menu is drawn"
+        );
+        keys(h.cx, "enter");
+        assert_eq!(h.sent(), [send_prompt("/clear")]);
+        assert!(!h.has_element(CLEAR_REFUSAL_ID));
+    });
+}
+
+/// Why: a menu hidden for want of room refuses a hidden agent `/clear` pick, since Enter cannot show what it would run
+/// (R-51AQN). A recalled prompt's own name is no such pick: a code review found that the exception for it reaches the
+/// hidden menu too, and a recalled agent `/clear` must go out as the prompt it is there, as with the menu drawn or
+/// closed, rather than refuse or run Farhelm's `/clear`.
+///
+/// Spec: with the agent's `clear` advertised and `/clear` in the transcript, Up, End, a space and Backspace reopen the
+/// menu over `/clear`; with the pane too short for one row it is open but not drawn, and Enter sends `/clear` as a
+/// prompt with no refusal.
+#[test]
+fn a_hidden_menu_reopened_over_a_recalled_agent_clear_still_sends_the_prompt() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let mut meta = settings();
+        meta.commands.push(command("clear", None));
+        h.attach(advertising(
+            snapshot(vec![user_prompt("/clear")], None, Vec::new()),
+            meta,
+        ));
+        h.choose();
+        keys(h.cx, "up end");
+        h.type_in(" ");
+        keys(h.cx, "backspace");
+        assert!(h.menu_open(), "the premise: the edit opened the menu");
+        let anchor = test_support::bounds(h.cx, super::slash::ANCHOR_ID);
+        h.resize(PANE.1 - f32::from(anchor.top()) + 40.);
+        assert!(h.menu_open(), "the premise: the menu is still open");
+        assert!(
+            !test_support::drawn(h.cx, super::slash::MENU_ID),
+            "the premise: the menu is hidden for want of room"
+        );
+        keys(h.cx, "enter");
+        assert_eq!(h.sent(), [send_prompt("/clear")]);
+        assert!(!h.has_element(CLEAR_REFUSAL_ID));
+    });
+}
+
+/// Why: the exception that sends a recalled prompt from a hidden menu covers only the prompt's own row. A highlight the
+/// user arrowed to another agent command is a choice they can no longer see, so a hidden menu refuses it as it refuses
+/// any such pick, rather than run it unseen or quietly send the prompt they moved away from (R-51AQN, R-P8XKC, R-G9KB0).
+///
+/// Spec: with the agent's `clear` and `clearer` advertised and `/clear` in the transcript, Up, End, a space and
+/// Backspace reopen the menu over `/clear`; the arrows move the highlight to `clearer`; with the pane too short for one
+/// row the menu is open but not drawn, and Enter sends nothing and says the command is no longer shown.
+#[test]
+fn a_hidden_menu_refuses_an_arrow_pick_of_another_row_over_a_recalled_prompt() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let mut meta = settings();
+        meta.commands.push(command("clear", None));
+        meta.commands.push(command("clearer", None));
+        h.attach(advertising(
+            snapshot(vec![user_prompt("/clear")], None, Vec::new()),
+            meta,
+        ));
+        h.choose();
+        keys(h.cx, "up end");
+        h.type_in(" ");
+        keys(h.cx, "backspace");
+        assert!(h.menu_open(), "the premise: the edit opened the menu");
+        let is_clearer = |entry: &Option<super::slash::Entry>| matches!(entry, Some(super::slash::Entry::Agent { name, .. }) if name == "clearer");
+        for _ in 0..3 {
+            if is_clearer(&h.highlighted()) {
+                break;
+            }
+            keys(h.cx, "down");
+        }
+        assert!(
+            is_clearer(&h.highlighted()),
+            "the premise: the arrows moved the highlight to `clearer`"
+        );
+        let anchor = test_support::bounds(h.cx, super::slash::ANCHOR_ID);
+        h.resize(PANE.1 - f32::from(anchor.top()) + 40.);
+        assert!(h.menu_open(), "the premise: the menu is still open");
+        assert!(
+            !test_support::drawn(h.cx, super::slash::MENU_ID),
+            "the premise: the menu is hidden for want of room"
+        );
+        keys(h.cx, "enter");
+        assert!(h.sent().is_empty(), "nothing ran and nothing was sent");
+        assert_eq!(
+            test_support::label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
+            Some("That command is no longer shown. Choose again.")
+        );
+        assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
+    });
+}
+
+/// Why: a recalled prompt stays a prompt until it is edited, and moving the menu's highlight is no edit. A spec review
+/// found that an arrow away from the prompt's own row and back ended its record, so Escape and Enter then ran
+/// Farhelm's `/clear` on the recalled agent `/clear` and discarded the queued prompt (R-P8XKC, R-51AQN).
+///
+/// Spec: with the agent's `clear` advertised, `/clear` in the transcript, a turn running and `keep` queued, Up twice,
+/// End, a space and Backspace reopen the menu over `/clear` with the agent's row highlighted; Down, Up, Escape and Enter
+/// queue `/clear` behind `keep`: nothing is sent and nothing discarded.
+#[gpui::test]
+fn the_arrows_never_end_a_recalled_prompt(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let mut meta = settings();
+    meta.commands.push(command("clear", None));
+    h.attach(advertising(
+        snapshot(vec![user_prompt("/clear")], turn_one(), Vec::new()),
+        meta,
+    ));
+    h.choose();
+    h.submit("keep");
+    keys(h.cx, "up up end");
+    h.type_in(" ");
+    keys(h.cx, "backspace");
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
+    assert!(
+        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "clear"),
+        "the premise: the reopened menu highlights the agent's row"
+    );
+    keys(h.cx, "down");
+    assert_eq!(
+        h.highlighted(),
+        Some(super::slash::Entry::Builtin(super::slash::Builtin::Clear)),
+        "the premise: Down moved the highlight to Farhelm's `/clear`"
+    );
+    keys(h.cx, "up escape");
+    assert!(!h.menu_open(), "the premise: Escape closed the menu");
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty(), "nothing ran: the prompt waits");
+    assert_eq!(h.read(|view, _| view.queued()), ["keep", "/clear"]);
+    assert!(!h.has_element(DISCARD_ID));
+}
+
+/// Why: a recalled prompt surviving the arrows must not outrank a row the user then chooses. The arrows move the
+/// menu's highlight, and Enter on a highlighted row runs that row, so the user can still deliberately choose Farhelm's
+/// `/clear` over a recalled agent `/clear` (R-P8XKC, R-51AQN). A record allowed to win over the highlight would quietly
+/// turn that choice into the agent's prompt.
+///
+/// Spec: with the agent's `clear` advertised, `/clear` in the transcript and the agent idle, Up, End, a space and
+/// Backspace reopen the menu over `/clear` with the agent's row highlighted; Down moves the highlight to Farhelm's
+/// `/clear`, and Enter runs it: a new conversation is requested and no prompt is sent.
+#[gpui::test]
+fn enter_on_a_row_arrowed_to_over_a_recalled_prompt_runs_that_row(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let mut meta = settings();
+    meta.commands.push(command("clear", None));
+    h.attach(advertising(
+        snapshot(vec![user_prompt("/clear")], None, Vec::new()),
+        meta,
+    ));
+    h.choose();
+    keys(h.cx, "up end");
+    h.type_in(" ");
+    keys(h.cx, "backspace");
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
+    assert!(
+        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "clear"),
+        "the premise: the reopened menu highlights the agent's row"
+    );
+    keys(h.cx, "down");
+    assert_eq!(
+        h.highlighted(),
+        Some(super::slash::Entry::Builtin(super::slash::Builtin::Clear)),
+        "the premise: Down moved the highlight to Farhelm's `/clear`"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+}
+
+/// Why: a prompt put back after a reattach is the draft from then on, and is kept with its record when the view is
+/// made again (R-F8PMQ). Kept without the record, the agent's `/clear` would read as typed in the new view and run
+/// Farhelm's `/clear`.
+///
+/// Spec: with the agent's `clear` advertised and the agent idle, `/cl`, Down and Enter send the agent's `/clear`; the
+/// link drops and the reattach's snapshot lacks it, so `/clear` is put back; a view made again opens on `/clear`, and
+/// Enter sends it as a prompt.
+#[gpui::test]
+fn a_put_back_agent_clear_stays_a_prompt_in_a_view_made_again(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let mut meta = settings();
+    meta.commands.push(command("clear", None));
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        meta.clone(),
+    ));
+    h.choose();
+    h.type_in("/cl");
+    keys(h.cx, "down enter");
+    assert_eq!(h.sent(), [send_prompt("/clear")]);
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        meta.clone(),
+    ));
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/clear"),
+        "the premise: the cut-off prompt is back in the editor"
+    );
+    h.remount();
+    h.attach(advertising(snapshot(Vec::new(), None, Vec::new()), meta));
+    h.choose();
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/clear"),
+        "the premise: the new view opened on the put-back prompt"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt("/clear")]);
+}
+
 /// Why: a draft cleared with Ctrl+C is kept for the history walk as the editor showed it, so a command Tab completed is
 /// already in its escaped spelling there. The escaping is not idempotent (a literal `<U+` gains an escape of its own),
 /// and the landing review of the fix above found that escaping such an entry again showed, and sent, a name no command

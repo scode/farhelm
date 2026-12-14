@@ -95,10 +95,12 @@
 //! waits for the very next event to confirm the turn unless the view already shows one (`DirectAgentView::cancel_turn`,
 //! R-DBDAA).
 //!
-//! Up on the editor's first line steps back through the prompt history (the transcript's prompts, the
-//! cleared drafts, then what is still on its way) and Down on its last line forward again, back to the draft the user
-//! left; typing ends the walk where it stands. The draft and its attachments outlive the view for the UI session's
-//! lifetime (`drafts::PromptDraft`), never across a reset.
+//! Up on the editor's first line steps back through the prompt history (the transcript's prompts, the cleared drafts,
+//! then what is still on its way) and Down on its last line forward again, back to the draft the user left; typing ends
+//! the walk where it stands. A prompt that went out comes back as a prompt, which Enter sends again until its leading
+//! name is edited, even when it reads as a built-in; a cleared draft comes back as the text it was (`slash::put_back`,
+//! R-51AQN). The draft and its attachments outlive the view for the UI session's lifetime (`drafts::PromptDraft`),
+//! never across a reset.
 //!
 //! A draft that starts with `/` on one line opens the slash-command menu ([`slash`] has the commands and the rows), and
 //! while it is open the menu takes some of these keys first: Up and Down move its highlight instead of walking the
@@ -1766,10 +1768,11 @@ impl DirectAgentView {
     }
 
     /// Enter runs the visible choice; failing that, sends the agent command whose name Farhelm wrote into the draft
-    /// (Tab's completion or a put-back prompt) while the draft still holds it ([`slash::Completed`]), as a click on its
-    /// row would; failing that, reads the draft as a command or prompt. Never substitute Farhelm's `/clear` for a
-    /// different pick or submit the draft for a hidden or withdrawn agent `/clear` (R-51AQN). With no draft
-    /// ([`Self::has_draft`]: neither text nor chips) Enter answers a waiting request with the option Up and Down
+    /// (Tab's completion, or a prompt that went out and was recalled or put back) while the draft still holds it
+    /// ([`slash::Completed`]), as a click on its row would; failing that, reads the draft as a command or prompt. Never
+    /// substitute Farhelm's `/clear` for a different pick or submit the draft for a hidden or withdrawn agent `/clear`
+    /// (R-51AQN), though a recalled or put-back prompt goes out as that prompt whatever its own row's state. With no
+    /// draft ([`Self::has_draft`]: neither text nor chips) Enter answers a waiting request with the option Up and Down
     /// picked. Chips alone are a prompt, sent or queued like any other (R-P8XKC).
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(composer) = &self.composer else {
@@ -1813,17 +1816,25 @@ impl DirectAgentView {
                     name: clear.name().into(),
                     description: None,
                 };
+                let by_completion = completed.and_then(|completed| completed.run(&text, meta));
+                // A prompt that went out and came back highlights its own name's row in a menu an edit opens over it,
+                // whether or not the agent still offers that row and whether or not the menu is drawn; it is no pick
+                // that can go missing, and Enter sends it as a prompt, as with the menu closed (R-P8XKC). An intact
+                // restored record always runs (`Completed::run`), so `by_completion` holds that prompt.
+                let restored_row = completed
+                    .filter(|completed| completed.restored())
+                    .map(slash::Completed::row_id);
                 let open_pick_gone = self
                     .slash
                     .highlighted
                     .as_ref()
                     .filter(|_| self.slash.is_open(window, cx))
+                    .filter(|picked| restored_row.as_ref() != Some(*picked))
                     .is_some_and(|picked| {
                         *picked == slash::row_id(&agent_clear)
                             || (typed == Run::NewConversation
                                 && *picked != slash::row_id(&Entry::Builtin(clear)))
                     });
-                let by_completion = completed.and_then(|completed| completed.run(&text, meta));
                 // A completed agent command the agent has since withdrawn is still a pick Farhelm's `/clear` must
                 // not stand in for, with the menu closed or not.
                 let completion_gone =
@@ -2231,13 +2242,12 @@ impl DirectAgentView {
             // Choosing another row with the arrows replaces a completed agent command as the pick (R-51AQN), in the
             // kept draft too, so a view made again does not bring the replaced pick back. An arrow that leaves the
             // highlight on the command's own row (a menu of that one row) leaves it the pick; one that moves away ends
-            // it, and coming back later is an arrow pick like any other, which Escape dismisses.
-            if self
-                .slash
-                .completed
-                .as_ref()
-                .is_some_and(|completed| Some(completed.row_id()) != highlighted)
-            {
+            // it, and coming back later is an arrow pick like any other, which Escape dismisses. A recalled or put-back
+            // prompt is no pick but the prompt it was, and only an edit ends that (R-P8XKC): an arrow merely moves the
+            // highlight, so Enter on a drawn row still runs that row, and Escape then Enter still sends the prompt.
+            if self.slash.completed.as_ref().is_some_and(|completed| {
+                !completed.restored() && Some(completed.row_id()) != highlighted
+            }) {
                 self.slash.completed = None;
                 self.keep_draft(cx);
             }
@@ -2278,23 +2288,24 @@ impl DirectAgentView {
     /// The prompt history, oldest first: the transcript's prompts, the drafts the user cleared, then the prompt on its
     /// way and the queued ones, with a repeat right after itself shown once. Each entry is as the editor shows it, with
     /// the record of a command name Farhelm wrote into it ([`slash::Completed`]), so that sending it again sends what it
-    /// meant: a cleared draft brings the record it had when cleared, and any other entry one for a leading name the
-    /// editor has to escape ([`slash::put_back`]). A repeat is one that matches in both: a raw name and the user's
-    /// literal notation for it look the same in the editor, and only the record says which of the two to send. So the
-    /// same prompt can show twice in a row when only its record's origin differs (a cleared draft Tab completed after
-    /// the same prompt sent); both send the same text.
+    /// meant: a cleared draft brings the record it had when cleared, a prompt that went out one that keeps it a prompt
+    /// ([`slash::put_back`]), and a cleared draft without a record stays typed text, recorded only where its leading
+    /// name had to be escaped ([`slash::put_back_draft`]). A repeat is one that matches in both: a raw name and the
+    /// user's literal notation for it look the same in the editor, and a sent `/clear` and a typed one too, and only
+    /// the record says which of the two to send or run. So the same text can show twice in a row when the two differ
+    /// that way, or only in their record's origin (a cleared draft Tab completed after the same prompt sent).
     fn history_entries(&self) -> Vec<(String, Option<slash::Completed>)> {
         let mut entries: Vec<(String, Option<slash::Completed>)> =
             self.transcript.prompts().map(slash::put_back).collect();
         // A cleared draft is already in the editor's spelling where Farhelm wrote a name, and escaping it again would
-        // change it (the escaping is not idempotent); any other cleared draft is read as a prompt would be, so a raw
-        // invisible character pasted into it still comes back escaped.
+        // change it (the escaping is not idempotent); any other cleared draft is shown as a prompt would be, so a raw
+        // invisible character pasted into it still comes back escaped, but stays typed text, since it never went out.
         entries.extend(
             self.cleared
                 .iter()
                 .map(|(text, completed)| match completed {
                     Some(completed) => (text.clone(), Some(completed.clone())),
-                    None => slash::put_back(text),
+                    None => slash::put_back_draft(text),
                 }),
         );
         entries.extend(
@@ -2378,10 +2389,11 @@ impl DirectAgentView {
         self.clear_refusal = None;
         self.slash.highlighted = None;
         self.follow_slash(true, window, cx);
-        // An agent command Tab completed whose name the edit left intact is still the pick, so a menu the edit opened
-        // again (a Backspace over the space after the name) highlights its row rather than the default, which may be
-        // Farhelm's own `/clear` (R-51AQN). Only an open menu gets it: a closed one holds no highlight, and the
-        // withdrawn-pick refusal reads one left behind as a pick still missing from the menu.
+        // An agent command Tab completed, or a recalled or put-back prompt, whose name the edit left intact is still
+        // the pick, so a menu the edit opened again (a Backspace over the space after the name) highlights its row
+        // rather than the default, which may be Farhelm's own `/clear` (R-51AQN). Only an open menu gets it: a closed
+        // one holds no highlight, and the withdrawn-pick refusal reads one left behind as a pick still missing from the
+        // menu (for Tab's pick; `submit` sends a recalled prompt whose row is missing as the prompt it is).
         if self.slash.is_open(window, cx)
             && let Some(completed) = &self.slash.completed
         {
@@ -3661,7 +3673,8 @@ impl DirectAgentView {
         if let Some(text) = self.restore.take() {
             if state.text(cx).is_empty() {
                 // In the editor's spelling: a prompt that ran an agent's command holds its raw name (R-TVR0D). The
-                // record says so, so that Enter sends the raw name again, as the prompt did the first time.
+                // record says so, so that Enter sends it again as the prompt it was, raw name included, and never as
+                // one of Farhelm's own commands its text may read as (R-51AQN).
                 let (shown, completed) = slash::put_back(&text);
                 self.slash.completed = completed;
                 state.set_text(shown, window, cx);

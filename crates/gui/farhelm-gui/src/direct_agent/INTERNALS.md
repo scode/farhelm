@@ -37,7 +37,8 @@ copy holds, and how a row's links are found and followed.
 
 - R-51AQN: Beyond R-QHC43, the never-focus slash popover opens only on user edits of a one-line `/` draft, holds
   highlight by row identity, and closes on Escape until next edit; built-ins never queue and `/clear` keeps chips
-  (withdrawn/hidden pick refusals in detail).
+  (withdrawn/hidden pick refusals in detail). A recalled or put-back submitted prompt stays a prompt until its leading
+  name is edited or what is typed after it brings up Farhelm's `model` or `effort` choices.
 
 **Keys, attachments, drafts and copy**
 
@@ -334,8 +335,8 @@ a click on a row leaves focus in the editor (R-1A6DV). It opens above one elemen
 capped to the room above it (R-JARBF), so it never covers a waiting request's details or options (R-N40W8), not even in
 the frame where a request's arrival raises the ask bar. Where not one row fits it is not drawn. Enter, Tab and the
 arrows then treat it as closed, except that Enter refuses a hidden agent `/clear` pick and never runs Farhelm's `/clear`
-in place of another hidden pick. Escape closes it as it would a drawn menu. It closes when the editor goes (an inert,
-failed, lost or ended surface).
+in place of another hidden pick (a recalled or put-back prompt's own name aside, which Enter sends as that prompt).
+Escape closes it as it would a drawn menu. It closes when the editor goes (an inert, failed, lost or ended surface).
 
 It opens only on the user's own edit that leaves a one-line draft starting with `/`, with that edit's mark (R-35JH4). A
 restored draft (R-F8PMQ), a prompt put back after a reattach and a history walk are not edits and never open it; the
@@ -372,6 +373,16 @@ withdrawn). Keep the draft, chips and queue intact and ask the user to choose ag
 shown again or the user edits, chooses another row or dismisses the menu, except that for a completed agent command it
 lasts until the agent advertises it again, its name is edited or another row is chosen.
 
+A submitted prompt (sent, on its way or queued) that comes back, through a history walk or put back after a reattach,
+keeps its intent as a prompt until its leading name is edited or, as after Tab, what is typed after it brings up
+Farhelm's own choices, even when its text names a built-in. The arrows do not end it: they move the menu's highlight,
+Enter on a drawn row runs that row, and once the menu is dismissed Enter sends the prompt, as it does once the menu is
+hidden unless the arrows left the highlight on a pick the hidden-menu refusal above covers (the agent's `/clear`, or any
+row but Farhelm's own while the draft reads as Farhelm's `/clear`). A menu an edit opens over its intact name, drawn or
+not, highlights that name's row, and Enter never refuses it as a missing pick: Enter sends it to the agent again, with
+the raw name while the agent advertises that command and as shown once it does not, never as Farhelm's `/clear` or
+another built-in. A draft cleared with Ctrl+C was never submitted and comes back as the text it was, so a `/clear` the
+user typed and cleared still runs Farhelm's `/clear`, unless Farhelm wrote its name (Tab, a history walk or a put-back).
 A history walk and a prompt put back after a reattach show a leading `/word` that holds an invisible or
 direction-changing character escaped, as Tab writes a command's name, whether or not the agent still advertises it, and
 that name, kept intact, is read back to the raw value when sent while the agent advertises it, as a name Tab inserted
@@ -435,7 +446,19 @@ test:tests.rs::typed_or_pasted_text_naming_an_agent_command_goes_out_as_written,
 test:tests.rs::a_recalled_literal_prompt_never_takes_a_lookalikes_raw_name,
 test:tests.rs::a_paste_over_a_completed_agent_command_goes_out_as_written,
 test:tests.rs::a_paste_ends_a_written_names_record_only_inside_the_name_or_spelling_it,
-test:tests.rs::a_paste_the_editor_cannot_read_yet_still_ends_a_written_names_record
+test:tests.rs::a_paste_the_editor_cannot_read_yet_still_ends_a_written_names_record,
+test:tests.rs::a_recalled_agent_clear_stays_a_prompt,
+test:tests.rs::a_recalled_agent_clear_the_agent_withdrew_still_goes_as_a_prompt,
+test:tests.rs::a_typed_clear_cleared_and_recalled_still_runs_farhelms_clear,
+test:tests.rs::an_agent_clear_put_back_after_a_reattach_stays_a_prompt,
+test:tests.rs::a_prompt_that_went_out_comes_back_with_a_record_a_cleared_draft_without,
+test:tests.rs::typing_over_a_recalled_agent_clear_hands_it_to_farhelms_clear,
+test:tests.rs::a_menu_reopened_over_a_recalled_withdrawn_command_still_sends_the_prompt,
+test:tests.rs::a_hidden_menu_reopened_over_a_recalled_agent_clear_still_sends_the_prompt,
+test:tests.rs::a_hidden_menu_refuses_an_arrow_pick_of_another_row_over_a_recalled_prompt,
+test:tests.rs::the_arrows_never_end_a_recalled_prompt,
+test:tests.rs::enter_on_a_row_arrowed_to_over_a_recalled_prompt_runs_that_row,
+test:tests.rs::a_put_back_agent_clear_stays_a_prompt_in_a_view_made_again
 
 ### R-K1HWE: Where the answer keys are read
 
