@@ -1292,3 +1292,58 @@ waiting order this plan did not set out to build.
 Cover the exception with a test: a sign-in answered while another host's automatic update runs starts that host's update
 without waiting for the first to finish, and without taking a shared slot. The other six PRs are unaffected, as the
 question says.
+
+## Blocked
+
+Blocked while landing on 2026-12-14 (claim 01faea).
+
+### Landing blocked: may an automatic update start early when a sign-in check succeeds without being answered?
+
+The landing monitor blocked this plan at landing. None of its PRs merged, and main holds none of its work. The monitor
+rebased the whole stack onto the current main and pushed it (#5425 to #5447), with two small reviewed fixes to spec
+wording that need no action. The next executor should build on the pushed stack and not rebase again. One question is
+left.
+
+#### Background
+
+Automatic background updates run one host at a time, in a slot of their own, so the helm's background update work stays
+at one host at a time and never takes a slot needed by work the user starts. When an SSH host needs the user to sign in
+before its update can run, the planning Decision of 2026-12-13 lets that host's update start straight away once the user
+answers the sign-in question, beside any automatic update already running on another host. Without that exception, the
+answered sign-in's connection would lapse (after about a minute) while the host waited its turn, and the user would be
+asked the same question again. The rule text the plan delivered (R-R4XDT) and the related rules about update slots name
+only that case: a sign-in the user has just answered.
+
+#### What the landing found
+
+The code is wider than that. Every successful sign-in check on such a host takes the early path, including one where
+nobody was asked because the SSH key had become usable in the meantime (for example, the user loaded it into their SSH
+agent while the check was waiting). That host's update then also starts beside the running one. Each waiting host has
+one sign-in check at a time, so each such host adds at most one extra update; if several hosts' checks succeed while one
+update runs, several updates run at once, just as several answered sign-ins already can under the Decision. This is
+rare, and the executor's report already mentions it. The landing's spec review flagged it, because widening the
+exception beyond what the Decision approved is a product call.
+
+#### Options
+
+Note what the two options really trade. With no question asked, the original reason for the exception (not asking the
+user twice) mostly falls away: if the connection lapses while the host waits, the next check would normally succeed
+without asking again, as long as the key is still usable. So for this case the choice is between a little extra
+background work and a little delay, not about extra prompts.
+
+- **A. Accept the wider behavior (recommended).** The update uses the connection it already has instead of waiting and
+  connecting again. The cost: in this rare case more than one automatic update runs at once, which is more background
+  work on the helm at that moment than the one-at-a-time rule allows. The landing found no other risk from that overlap,
+  and answered sign-ins already cause the same overlap. Work the user starts is not delayed, since the early update
+  takes none of its slots. The executor rewords the update rules and their summaries to say "an update whose sign-in
+  check has just succeeded (normally on the user's answer)", and records the decision in the spec's change log. It may
+  add a test for the unanswered case. No code changes, which is the main reason to prefer A.
+- **B. Keep the approved scope.** The executor changes the code so that an unanswered success waits for the slot like
+  any other update, and narrows the code comments and the helm's description of how updates are scheduled to match. The
+  executor would first need to check whether the sign-in result can tell an answered check from an unanswered one, which
+  may take more plumbing than the rest of this fix. The cost to the user: in this rare case the host's update starts
+  later. A new sign-in question appears only if the key stopped being usable in the meantime.
+
+Separately, the landing found that two helm tests for Tensorlake installs fail on main as well, on a second machine
+(recorder run `ed4a1c32` on main, and run `af32ef9d` on this stack). They are not caused by this plan, and they do not
+block it; the landing monitor is reporting them to the maintainer separately.
