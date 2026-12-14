@@ -12,9 +12,13 @@ pub(crate) mod session_launch_failure_tests;
 pub(super) use automatic::AttemptState;
 pub(crate) use automatic::AutomaticUpdates;
 
+#[cfg(test)]
+use super::backend::OfflineBackend;
+#[cfg(not(test))]
+use super::backend::SystemBackend;
 use super::backend::{
     ActionOutcome, BackendFailure, PreparedPayload, ProbeObservation, ProbeTarget,
-    ProvisioningBackend, ReachOutcome, SystemBackend, path_text,
+    ProvisioningBackend, ReachOutcome, path_text,
 };
 use super::credential_delivery::CredentialDelivery;
 use super::http::{
@@ -704,12 +708,55 @@ fn scripted_backend(_state_dir: &Path) -> anyhow::Result<Option<Transport>> {
     Ok(None)
 }
 
+/// Select the default transport when no scripted backend is active.
+///
+/// Non-test builds use real [`SystemBackend`] instances (a shared connection
+/// for ordinary provisioning and a one-shot backend for snapshot preparation,
+/// per R-GYNR5). Unit-test builds select [`OfflineBackend`] instead so test
+/// helms assembled via [`ProductionProvisioning::new`] never spawn real `ssh`
+/// against fixture hostnames; tests that want [`SystemBackend`] construct it
+/// directly.
+#[cfg(not(test))]
+fn default_transport(
+    store: &HelmStore,
+    state_dir: &Path,
+    selection: PayloadSelection,
+    release_build: bool,
+) -> anyhow::Result<Transport> {
+    // Resolve a relative payload selection against the same cwd as
+    // the former service constructor, preserving its alias guard.
+    let cwd = std::env::current_dir().context("reading the current working directory")?;
+    Ok((
+        Arc::new(SystemBackend::new(state_dir.to_path_buf()).with_helm_store(store.clone())),
+        Arc::new(SystemBackend::one_shot(state_dir.to_path_buf()).with_helm_store(store.clone())),
+        production_payloads(selection, state_dir, release_build, &cwd)?,
+    ))
+}
+
+/// Offline transport for unit-test builds; see the non-test [`default_transport`].
+#[cfg(test)]
+fn default_transport(
+    _store: &HelmStore,
+    state_dir: &Path,
+    selection: PayloadSelection,
+    release_build: bool,
+) -> anyhow::Result<Transport> {
+    let cwd = std::env::current_dir().context("reading the current working directory")?;
+    let offline: Arc<dyn ProvisioningBackend> = Arc::new(OfflineBackend);
+    Ok((
+        Arc::clone(&offline),
+        offline,
+        production_payloads(selection, state_dir, release_build, &cwd)?,
+    ))
+}
+
 impl ProductionProvisioning {
     /// Select the ordinary transport and payload source once.
     /// Release payload policy follows the binary build, independently of the
     /// UI serving mode, just as it did in the former service constructor.
     /// A debug build may select the scripted backend instead (see
-    /// [`scripted_backend`]).
+    /// [`scripted_backend`]). Unit-test builds select [`OfflineBackend`] so
+    /// test helms never open real SSH connections.
     pub(crate) fn new(
         store: HelmStore,
         state_dir: &Path,
@@ -718,8 +765,9 @@ impl ProductionProvisioning {
         ssh_sign_in: Option<Arc<crate::ssh_sign_in::SignIn>>,
     ) -> anyhow::Result<Self> {
         let scripted = scripted_backend(state_dir)?;
-        // A scripted test backend may list made-up hosts. It must not open actual SSH connections to them.
-        let setup_sign_in = if scripted.is_none() {
+        // A scripted or offline test backend may list made-up hosts. It must
+        // not open actual SSH connections to them.
+        let setup_sign_in = if !cfg!(test) && scripted.is_none() {
             ssh_sign_in
                 .map(|relay| Arc::new(super::setup_sign_in::SetupSignIn::new(relay, "ssh".into())))
         } else {
@@ -727,22 +775,7 @@ impl ProductionProvisioning {
         };
         let (backend, preparation_backend, payloads): Transport = match scripted {
             Some(scripted) => scripted,
-            None => {
-                // Resolve a relative payload selection against the same cwd as
-                // the former service constructor, preserving its alias guard.
-                let cwd =
-                    std::env::current_dir().context("reading the current working directory")?;
-                (
-                    Arc::new(
-                        SystemBackend::new(state_dir.to_path_buf()).with_helm_store(store.clone()),
-                    ),
-                    Arc::new(
-                        SystemBackend::one_shot(state_dir.to_path_buf())
-                            .with_helm_store(store.clone()),
-                    ),
-                    production_payloads(selection, state_dir, release_build, &cwd)?,
-                )
-            }
+            None => default_transport(&store, state_dir, selection, release_build)?,
         };
         let places = crate::environment::podman_probe::PodmanPlaces::new(state_dir);
         let delivery = CredentialDelivery::with_places(store, Arc::clone(&backend), places);
