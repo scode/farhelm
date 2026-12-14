@@ -1,7 +1,7 @@
 +++
 summary = "Direct-agent stream format: how a directly integrated agent's session reaches its viewer as protocol-neutral events and what the viewer sends back; 't'-tagged JSON in both directions, decode bounds, the prompt size bound, attachments as host paths, how a viewer draws a diff."
 depends = ["crates/farhelm-proto", "crates/farhelm-proto/src/grid"]
-implements = ["checkouts","direct-agents","security","session-view","sessions-restart"]
+implements = ["checkouts","direct-agents","durability-and-upgrades","security","session-view","sessions-restart"]
 
 [[owns]]
 path = "crates/farhelm-proto/src/direct_agent.rs"
@@ -34,8 +34,9 @@ than a grid is R-HJEGZ.
 - R-W3HK1: Each message is one `t`-tagged JSON object in one data frame, in both directions; the format follows the
   protocol version, like the grid's (R-D8EV6).
 - R-6A50T: Attach catch-up is one snapshot naming the run (input reaches only that run; `unknown` matches none), phase,
-  state, held prompts, pending permission requests with exact actions, and bounded transcript, followed by live events;
-  no nested snapshot or replayed phase change (prompt/turn ordering and load replay in detail).
+  state, held prompts, pending permission requests with exact actions, and bounded transcript (while starting or failed,
+  a bounded prefix of the current run's checkout-preparation notices pinned ahead of the newest suffix that fits),
+  followed by live events; no nested snapshot or replayed phase change (prompt/turn ordering and load replay in detail).
 - R-BGGMT: A viewer draws a diff as changed lines only; permission request diffs drop only byte-identical surrounding
   lines so both draw identically (R-2G0T3); changing either side bumps the protocol (detail).
 
@@ -156,10 +157,12 @@ is replaced, so a viewer that matched the run at attach need not check it again 
 phase (R-MG4R6), the advertised modes and choices, the plan, the turn in progress, every pending permission request with
 its exact current action independent of the retained transcript, withholding approval if an older checkpoint cannot
 establish it (title alone, answered only as a refusal: R-2G0T3), the prompts the supervisor still holds, and the most
-recent transcript that fits, with a flag when earlier events were dropped. It holds these within the output bound
-(R-7KWMV); what gives way first is the supervisor's (R-ZE9PQ). The phase is required: a viewer has no safe default for
-it. Every other event but a phase change can appear in its transcript, so a viewer renders replayed and live events
-alike.
+recent transcript that fits — pinning a bounded prefix of the current run's checkout-preparation notices ahead of the
+newest suffix while the phase is starting or failed — with `earlier_omitted` set whenever events were dropped before or
+between. The pinned notices come after the last Restart separator, so none the snapshot keeps follows them. It holds
+these within the output bound (R-7KWMV); what gives way first is the supervisor's (R-ZE9PQ). The phase is required: a
+viewer has no safe default for it. Every other event but a phase change can appear in its transcript, so a viewer
+renders replayed and live events alike.
 
 A phase change is live only. It tells a viewer that the phase changed since the snapshot or the change before it; in a
 transcript, replayed after the snapshot's own phase, it would set a stale one. A snapshot whose transcript holds one is
@@ -188,6 +191,9 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_loads_replay
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_replayed_prompt_while_starting_does_not_hold_the_queue,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_launch_turn_before_ready_holds_the_queue_until_it_ends,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_ready_cue_shows_after_a_loads_replay,
+test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::a_starting_or_failed_snapshot_puts_the_runs_startup_notices_ahead,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_long_replay_keeps_the_runs_startup_notices_in_a_failed_snapshot,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_user_message_chunk_is_a_prompt_only_while_a_load_replays,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::the_snapshot_run_is_pinned_and_required,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_snapshot_names_its_run_through_reattaches_and_a_new_one_after_restart,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::a_permission_requests_action_is_pinned_and_bounded

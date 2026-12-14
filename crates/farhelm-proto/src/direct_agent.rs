@@ -258,11 +258,13 @@ pub struct DirectAgentSnapshot {
     /// how the editor handles a send missing from both this list and the transcript.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub queued_prompts: Vec<QueuedPrompt>,
-    /// The most recent transcript events that fit, oldest first. Never holds a snapshot or a phase change.
+    /// The most recent transcript events that fit, oldest first, led while the phase is starting or failed by a
+    /// bounded prefix of the current run's checkout-preparation notices (R-6A50T). Never holds a snapshot or a phase
+    /// change.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub transcript: Vec<DirectAgentOutput>,
-    /// Events before `transcript` exist but are not here: the supervisor's transcript bound or this message's size
-    /// bound dropped them. The viewer says so above the first event.
+    /// Events before or between those in `transcript` exist but are not here (R-6A50T): the supervisor's transcript
+    /// bound or this message's size bound dropped them. The viewer says so above the first event.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub earlier_omitted: bool,
 }

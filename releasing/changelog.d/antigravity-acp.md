@@ -49,6 +49,9 @@ prompt; Replace starts it over.
 
 After a Restart, a tool call the earlier run left unfinished shows as cancelled above the Restart line.
 
+When a Restart replays a long conversation and the start then fails, the session still shows the output of preparing
+the start (such as a login shell's messages) ahead of the newest part of the replay.
+
 Curator context, not for the entry: an echo of the user's own message from the agent outside a conversation load shows
 as a dim "unhandled user_message_chunk" note rather than as a prompt. No current Antigravity version is known to send
 one.

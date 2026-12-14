@@ -22,6 +22,15 @@
 //!   bound, holding the session's state and the most recent transcript that
 //!   fits; `earlier_omitted` says when that is not all of it.
 //!
+//! While the run starts or after its start failed, the current run's
+//! checkout-preparation notices say how the start is going or why it
+//! failed (R-20EX4), and a `session/load` replay puts them ahead of a
+//! conversation that can be far longer than either bound. So a bounded
+//! prefix of them ([`PINNED_NOTICE_BYTES`], [`PINNED_NOTICE_EVENTS`]) is
+//! kept ahead of the newest events: by the transcript's trim while the
+//! runtime pins them ([`Transcript::pin_startup_notices`]), and by every
+//! snapshot taken while starting or failed (R-PS4ZX, R-ZE9PQ, R-6A50T).
+//!
 //! Adjacent text and thought deltas are merged as they are kept (up to the
 //! event bound), so a reply streamed a token at a time costs one event, not
 //! thousands. A viewer renders a merged delta exactly as the deltas it
@@ -32,7 +41,8 @@ use std::collections::VecDeque;
 use farhelm_proto::direct_agent::{
     DIRECT_AGENT_MAX_ID_BYTES, DIRECT_AGENT_MAX_LABEL_BYTES, DIRECT_AGENT_MAX_OUTPUT_MESSAGE,
     DIRECT_AGENT_MAX_PATH_BYTES, DIRECT_AGENT_MAX_SNAPSHOT_EVENTS, DirectAgentOutput,
-    DirectAgentSnapshot, PermissionRequest, ToolBody, ToolLocation,
+    DirectAgentPhase, DirectAgentSnapshot, NoticeKind, PermissionRequest, RESTART_SEPARATOR,
+    ToolBody, ToolLocation,
 };
 use sha2::Digest as _;
 
@@ -49,6 +59,17 @@ pub(crate) const TRANSCRIPT_EVENTS: usize = 8192;
 
 /// Room a snapshot leaves for its own envelope beyond what is measured.
 const SNAPSHOT_SLACK: usize = 4 * 1024;
+
+/// The most encoded bytes of the current run's checkout-preparation notices
+/// kept ahead of a longer transcript while the run starts or failed: an
+/// eighth of a snapshot, so the newest events keep most of it. Live startup
+/// output is capped at 40 lines (the runtime's `STARTUP_STDERR_NOTICES`),
+/// which this holds unless the lines are very long.
+pub(crate) const PINNED_NOTICE_BYTES: usize = DIRECT_AGENT_MAX_OUTPUT_MESSAGE / 8;
+
+/// The most current-run checkout-preparation notices kept ahead of a longer
+/// transcript, beside [`PINNED_NOTICE_BYTES`].
+pub(crate) const PINNED_NOTICE_EVENTS: usize = 64;
 
 /// The most entries kept of any list a driver builds (plan entries,
 /// permission options, tool locations and body parts, modes, configuration
@@ -593,6 +614,14 @@ pub(crate) struct Transcript {
     /// Events were dropped from the front (or lost before this transcript
     /// was restored): what is kept is not the whole conversation.
     pub(crate) omitted: bool,
+    /// While the runtime pins the current run's startup notices, their
+    /// positions, ascending: the trim drops the oldest other event instead
+    /// of one of these. They are the positions [`Transcript::pinned_notices`]
+    /// picks, kept up to date as notices arrive and events go, so the trim
+    /// need not scan the transcript. `None` while nothing is pinned. Not
+    /// checkpointed: the runtime pins again on re-adoption, and a snapshot
+    /// puts the notices ahead by itself ([`snapshot`]).
+    pins: Option<Vec<usize>>,
 }
 
 impl Transcript {
@@ -637,20 +666,95 @@ impl Transcript {
                 return;
             }
         }
+        let pin = self.pins.as_ref().is_some_and(|pins| {
+            is_checkout_notice(&event)
+                && pins.len() < PINNED_NOTICE_EVENTS
+                && pins.iter().map(|&at| self.events[at].1).sum::<usize>() + len
+                    <= PINNED_NOTICE_BYTES
+        });
         self.bytes += len;
         self.events.push_back((event, len));
+        if pin && let Some(pins) = &mut self.pins {
+            pins.push(self.events.len() - 1);
+        }
         self.trim();
     }
 
+    /// Drop the oldest events past the bounds, marking the drop. Pinned
+    /// notices stay while any other event but the newest can go instead,
+    /// so the run's startup notices outlive a long `session/load` replay,
+    /// also those that arrive while it replays (R-PS4ZX).
     fn trim(&mut self) {
         while self.events.len() > TRANSCRIPT_EVENTS
             || (self.bytes > TRANSCRIPT_BYTES && self.events.len() > 1)
         {
-            if let Some((_, len)) = self.events.pop_front() {
-                self.bytes -= len;
-                self.omitted = true;
+            // The oldest unpinned event: pins are ascending, so it is the
+            // first position the leading pins do not fill. Only the newest
+            // event past every pin makes a pinned notice go, oldest first.
+            let pins = self.pins.as_deref().unwrap_or_default();
+            let mut victim = pins
+                .iter()
+                .enumerate()
+                .take_while(|(nth, at)| nth == *at)
+                .count();
+            if victim >= self.events.len() - 1 {
+                victim = 0;
             }
+            let Some((_, len)) = self.events.remove(victim) else {
+                break;
+            };
+            if let Some(pins) = &mut self.pins {
+                pins.retain(|&at| at != victim);
+                for at in pins.iter_mut().filter(|at| **at > victim) {
+                    *at -= 1;
+                }
+            }
+            self.bytes -= len;
+            self.omitted = true;
         }
+    }
+
+    /// Pin the current run's startup notices, as many as
+    /// [`Transcript::pinned_notices`] keeps, and those that arrive later
+    /// within the same bounds, until [`Transcript::unpin`]: the trim keeps
+    /// them ahead of a conversation that can outgrow the bound (R-PS4ZX). A
+    /// `session/load` replay puts the notices before it at the front and
+    /// can bring more while it replays. The runtime pins while the run
+    /// starts or its start failed, again on re-adoption since the pin is
+    /// not checkpointed, and lets go once the run is past that.
+    pub(crate) fn pin_startup_notices(&mut self) {
+        self.pins = Some(self.pinned_notices());
+    }
+
+    /// Let the trim drop the oldest events again.
+    pub(crate) fn unpin(&mut self) {
+        self.pins = None;
+    }
+
+    /// The positions of the current run's checkout-preparation notices that
+    /// are kept ahead of a longer transcript, oldest first: those after the
+    /// last Restart separator, as many as fit [`PINNED_NOTICE_BYTES`] and
+    /// [`PINNED_NOTICE_EVENTS`]. An earlier run's notices are never among
+    /// them, since a viewer hides those anyway.
+    pub(crate) fn pinned_notices(&self) -> Vec<usize> {
+        let start = self
+            .events
+            .iter()
+            .rposition(|(event, _)| is_restart_separator(event))
+            .map_or(0, |separator| separator + 1);
+        let mut picked = Vec::new();
+        let mut bytes = 0;
+        for (at, (event, len)) in self.events.iter().enumerate().skip(start) {
+            if !is_checkout_notice(event) {
+                continue;
+            }
+            if picked.len() >= PINNED_NOTICE_EVENTS || bytes + len > PINNED_NOTICE_BYTES {
+                break;
+            }
+            bytes += len;
+            picked.push(at);
+        }
+        picked
     }
 
     pub(crate) fn events(&self) -> impl DoubleEndedIterator<Item = &DirectAgentOutput> {
@@ -666,6 +770,40 @@ impl Transcript {
     pub(crate) fn bytes(&self) -> usize {
         self.bytes
     }
+}
+
+/// The separator a Restart puts between the carried run and the new one.
+fn is_restart_separator(event: &DirectAgentOutput) -> bool {
+    matches!(
+        event,
+        DirectAgentOutput::Notice { kind: NoticeKind::Info, text } if text == RESTART_SEPARATOR
+    )
+}
+
+/// A checkout-preparation notice: startup output of the run (R-8SQ2T).
+fn is_checkout_notice(event: &DirectAgentOutput) -> bool {
+    matches!(
+        event,
+        DirectAgentOutput::Notice {
+            kind: NoticeKind::CheckoutPrep,
+            ..
+        }
+    )
+}
+
+/// The checkout-preparation notices of the run `transcript` ends with: those
+/// after its last Restart separator, or all of them when it has none. An
+/// earlier run's are left behind, as a viewer hides them anyway.
+pub(crate) fn current_run_checkout_notices(transcript: &Transcript) -> Vec<DirectAgentOutput> {
+    let mut notices: Vec<DirectAgentOutput> = transcript
+        .events()
+        .rev()
+        .take_while(|event| !is_restart_separator(event))
+        .filter(|event| is_checkout_notice(event))
+        .cloned()
+        .collect();
+    notices.reverse();
+    notices
 }
 
 /// When `next` continues `last` (deltas of the same kind): `last`'s text to
@@ -756,18 +894,66 @@ pub(crate) fn snapshot(
         let keep = state.meta.config_options.len() / 2;
         state.meta.config_options.truncate(keep);
     }
-    let mut used = base_len(&state);
-    let mut kept = Vec::new();
-    for event in transcript.events().rev() {
-        // Each event adds its own bytes and a separating comma.
-        let len = encoded_len(event) + 1;
-        if used + len > limit || kept.len() >= DIRECT_AGENT_MAX_SNAPSHOT_EVENTS {
-            break;
+    let base = base_len(&state);
+    let events = &transcript.events;
+    // Where the newest events that fit begin, with `reserved` bytes and
+    // events already spoken for. Each event adds its own bytes and a
+    // separating comma.
+    let suffix_start = |reserved_bytes: usize, reserved_events: usize| {
+        let mut used = base + reserved_bytes;
+        let mut count = reserved_events;
+        let mut start = events.len();
+        while let Some((_, len)) = start.checked_sub(1).map(|at| &events[at]) {
+            if used + len + 1 > limit || count >= DIRECT_AGENT_MAX_SNAPSHOT_EVENTS {
+                break;
+            }
+            used += len + 1;
+            count += 1;
+            start -= 1;
         }
-        used += len;
-        kept.push(event.clone());
+        start
+    };
+    let mut start = suffix_start(0, 0);
+    // While the run starts or after its start failed, the current run's
+    // startup notices say how it is going or why it failed (R-20EX4); a
+    // long transcript after them would push them out. A bounded prefix of
+    // them is reserved ahead of the newest events instead (R-ZE9PQ). Only
+    // the notices the newest events do not reach are put ahead, so none
+    // shows twice, and every one is after the last Restart separator, so
+    // no separator the snapshot keeps can come after them (R-6A50T).
+    //
+    // Reserving room for the notices ahead moves the suffix's start later,
+    // which can leave more of them unreached: reserve again until no more
+    // are, at most once per notice. The notices fit beside the state
+    // without a check of their own: the state takes at most half of
+    // `limit` (above), and the notices at most `PINNED_NOTICE_BYTES` and a
+    // comma each, far less than the other half.
+    let mut pinned: &[usize] = &[];
+    let notices;
+    if start > 0
+        && matches!(
+            state.phase,
+            DirectAgentPhase::Starting | DirectAgentPhase::Failed
+        )
+    {
+        notices = transcript.pinned_notices();
+        let mut ahead = notices.partition_point(|&at| at < start);
+        while ahead > pinned.len() {
+            pinned = &notices[..ahead];
+            let reserved: usize = pinned.iter().map(|&at| events[at].1 + 1).sum();
+            debug_assert!(
+                base + reserved <= limit,
+                "pinned notices crowd out the state"
+            );
+            start = suffix_start(reserved, pinned.len());
+            ahead = notices.partition_point(|&at| at < start);
+        }
     }
-    kept.reverse();
+    let kept: Vec<DirectAgentOutput> = pinned
+        .iter()
+        .map(|&at| events[at].0.clone())
+        .chain(events.range(start..).map(|(event, _)| event.clone()))
+        .collect();
     state.earlier_omitted = transcript.omitted || kept.len() < transcript.len();
     state.transcript = kept;
     DirectAgentOutput::Snapshot(state)
@@ -776,7 +962,7 @@ pub(crate) fn snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use farhelm_proto::direct_agent::{DirectAgentPhase, NoticeKind, SessionMeta};
+    use farhelm_proto::direct_agent::SessionMeta;
 
     fn snapshot_state() -> DirectAgentSnapshot {
         DirectAgentSnapshot {
@@ -790,6 +976,198 @@ mod tests {
             transcript: Vec::new(),
             earlier_omitted: false,
         }
+    }
+
+    /// Why: R-ZE9PQ, R-6A50T. While a run starts or after its start failed,
+    /// a snapshot keeps a bounded prefix of the current run's startup notices
+    /// ahead of the newest events. It must not change a snapshot that holds
+    /// everything, show a notice twice, bring back an earlier run's notices
+    /// (a viewer hides those), or keep a Restart separator after the notices
+    /// it puts ahead (which would make a viewer read them as an earlier
+    /// run's).
+    ///
+    /// Specified: a transcript of an earlier run's notice, the separator, the
+    /// current run's two notices and replies of about 1.4 MiB gives, while
+    /// starting or failed, a snapshot of the current run's notices then the
+    /// newest replies, with no separator and no earlier notice, flagged as
+    /// omitting events; while ready, the newest replies alone. A transcript
+    /// that fits whole is the same snapshot in every phase.
+    #[test]
+    fn a_starting_or_failed_snapshot_puts_the_runs_startup_notices_ahead() {
+        let notice = |text: &str| DirectAgentOutput::Notice {
+            kind: NoticeKind::CheckoutPrep,
+            text: text.to_string(),
+        };
+        let separator = DirectAgentOutput::Notice {
+            kind: NoticeKind::Info,
+            text: RESTART_SEPARATOR.to_string(),
+        };
+        let reply = |n: usize| DirectAgentOutput::AssistantTextDelta {
+            text: format!("{n:04}{}", "x".repeat(100_000)),
+        };
+        // Replies alternate with prompts so no two deltas merge.
+        let prompt = DirectAgentOutput::UserPrompt {
+            text: "go on".to_string(),
+            attachments: Vec::new(),
+        };
+        let mut events = vec![
+            notice("earlier run"),
+            separator.clone(),
+            notice("this run, first"),
+            notice("this run, second"),
+        ];
+        for n in 0..14 {
+            events.push(reply(n));
+            events.push(prompt.clone());
+        }
+        let transcript = Transcript::from_events(events.clone(), false);
+        let taken = |phase: DirectAgentPhase, transcript: &Transcript| {
+            let DirectAgentOutput::Snapshot(snapshot) = snapshot(
+                DirectAgentSnapshot {
+                    phase,
+                    ..snapshot_state()
+                },
+                transcript,
+            ) else {
+                panic!("a snapshot");
+            };
+            snapshot
+        };
+        for phase in [DirectAgentPhase::Starting, DirectAgentPhase::Failed] {
+            let snapshot = taken(phase, &transcript);
+            assert!(snapshot.earlier_omitted, "{phase:?}");
+            assert_eq!(
+                snapshot.transcript[..2],
+                [notice("this run, first"), notice("this run, second")],
+                "{phase:?}"
+            );
+            assert!(
+                !snapshot.transcript[2..].contains(&separator)
+                    && !snapshot.transcript.contains(&notice("earlier run")),
+                "{phase:?}"
+            );
+            assert_eq!(snapshot.transcript.last(), Some(&prompt), "{phase:?}");
+            assert!(
+                snapshot.transcript.contains(&reply(13))
+                    && !snapshot.transcript.contains(&reply(0)),
+                "the newest replies follow, not the oldest: {phase:?}"
+            );
+        }
+        let ready = taken(DirectAgentPhase::Ready, &transcript);
+        assert!(
+            !ready.transcript.contains(&notice("this run, first")),
+            "once ready, nothing is put ahead"
+        );
+
+        let whole = Transcript::from_events(events[..6].to_vec(), false);
+        for phase in [
+            DirectAgentPhase::Starting,
+            DirectAgentPhase::Failed,
+            DirectAgentPhase::Ready,
+        ] {
+            let snapshot = taken(phase, &whole);
+            assert_eq!(snapshot.transcript, events[..6], "{phase:?}");
+            assert!(!snapshot.earlier_omitted, "{phase:?}");
+        }
+    }
+
+    /// Why: R-ZE9PQ, R-6A50T. The notices a snapshot puts ahead count
+    /// against its event bound like any other event, and only those the
+    /// newest events do not reach need room of their own: reserving room
+    /// for one the suffix holds anyway would drop newer events that fit.
+    ///
+    /// Specified: a starting run's transcript of two notices, about 5000
+    /// prompts, a third notice and ten more prompts snapshots to exactly
+    /// the event bound, the two notices first and the third once, in its
+    /// place among the newest events.
+    #[test]
+    fn a_pinned_snapshot_fills_the_event_bound_and_reserves_only_unreached_notices() {
+        let notice = |text: &str| DirectAgentOutput::Notice {
+            kind: NoticeKind::CheckoutPrep,
+            text: text.to_string(),
+        };
+        let prompt = |n: usize| DirectAgentOutput::UserPrompt {
+            text: format!("prompt {n}"),
+            attachments: Vec::new(),
+        };
+        let mut events = vec![notice("first"), notice("second")];
+        events.extend((0..5000).map(prompt));
+        events.push(notice("late"));
+        events.extend((5000..5010).map(prompt));
+        let transcript = Transcript::from_events(events, false);
+        assert_eq!(transcript.len(), 5013, "the premise: nothing trimmed");
+        let DirectAgentOutput::Snapshot(snapshot) = snapshot(
+            DirectAgentSnapshot {
+                phase: DirectAgentPhase::Starting,
+                ..snapshot_state()
+            },
+            &transcript,
+        ) else {
+            panic!("a snapshot");
+        };
+        assert!(snapshot.earlier_omitted);
+        assert_eq!(snapshot.transcript.len(), DIRECT_AGENT_MAX_SNAPSHOT_EVENTS);
+        assert_eq!(
+            snapshot.transcript[..2],
+            [notice("first"), notice("second")]
+        );
+        let late: Vec<usize> = snapshot
+            .transcript
+            .iter()
+            .enumerate()
+            .filter(|(_, event)| **event == notice("late"))
+            .map(|(at, _)| at)
+            .collect();
+        assert_eq!(late, [DIRECT_AGENT_MAX_SNAPSHOT_EVENTS - 11]);
+        assert_eq!(snapshot.transcript.last(), Some(&prompt(5009)));
+    }
+
+    /// Why: R-PS4ZX. A `session/load` replay longer than the transcript's
+    /// bound drops its oldest events, and the run's startup notices sit at
+    /// the oldest end, with more arriving while it replays; while the
+    /// runtime pins them they must stay, and once it lets go the bound drops
+    /// from the front again.
+    ///
+    /// Specified: with two notices pinned at the front and a third arriving
+    /// among about 2.4 MiB of replies, the trim keeps all three in place and
+    /// drops the oldest replies, marking the drop; after `unpin`, the next
+    /// push drops the notices first.
+    #[test]
+    fn pinned_startup_notices_outlive_the_trim_until_unpinned() {
+        let notice = |text: &str| DirectAgentOutput::Notice {
+            kind: NoticeKind::CheckoutPrep,
+            text: text.to_string(),
+        };
+        let reply = |n: usize| DirectAgentOutput::AssistantTextDelta {
+            text: format!("{n:04}{}", "x".repeat(100_000)),
+        };
+        let prompt = DirectAgentOutput::UserPrompt {
+            text: "go on".to_string(),
+            attachments: Vec::new(),
+        };
+        let mut transcript = Transcript::default();
+        transcript.push(notice("first"));
+        transcript.push(notice("second"));
+        transcript.pin_startup_notices();
+        for n in 0..24 {
+            transcript.push(reply(n));
+            transcript.push(prompt.clone());
+            if n == 1 {
+                transcript.push(notice("mid-replay"));
+            }
+        }
+        let events: Vec<_> = transcript.events().cloned().collect();
+        assert!(transcript.omitted, "the premise: the bound dropped events");
+        assert_eq!(events[..2], [notice("first"), notice("second")]);
+        assert_eq!(
+            events[2],
+            notice("mid-replay"),
+            "the replies around it went first"
+        );
+        assert_eq!(events.last(), Some(&prompt), "the newest event stays");
+        transcript.unpin();
+        transcript.push(reply(99));
+        assert_ne!(transcript.events().next(), Some(&notice("first")));
     }
 
     /// Why: merged deltas are counted against the transcript's byte budget

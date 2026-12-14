@@ -55539,3 +55539,42 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   attachments. Remove the feedback file and its index entry.
 - Execution: Fixed as decided. Change `yorksolskoymtwkpwsxwxxrsnuqwnxxy`, bookmark
   `plan/direct-agent-startup-and-replay/03-launch-prompt-same-text`.
+
+## trailing-replay-startup-notices.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed in source on main (04a8d5a6). In
+  crates/farhelm-supervisor/src/direct_agent/runtime.rs:1010-1025, when `session/load` begins (`Rehydrate::Begin`),
+  `current_run_checkout_notices(&carried)` are pushed to the oldest end (front) of the replacement `self.transcript`,
+  and replayed history messages are appended after them (`acp.rs:2017-2033` -> `runtime.rs:1077`). When `session/load`
+  finishes (`Rehydrate::Done`), `self.set_aside` is dropped, and `opened()` may then fail Guarded setup (transitioning
+  to `Phase::Failed`). When any viewer attaches or reattaches, `transcript::snapshot`
+  (crates/farhelm-supervisor/src/direct_agent/transcript.rs:404-450) iterates `transcript.events().rev()` (newest first)
+  up to `DIRECT_AGENT_MAX_OUTPUT_MESSAGE - SNAPSHOT_SLACK` (~1 MiB) or `DIRECT_AGENT_MAX_SNAPSHOT_EVENTS` (4096) —
+  smaller than `Transcript`'s 2 MiB / 8192-event retention (and a replay over 2 MiB also trims the front of `Transcript`
+  itself). Thus a long replay pushes the current run's `NoticeKind::CheckoutPrep` notices out of the snapshot during
+  `Starting` and `Failed` phases. Existing test `a_load_keeps_the_runs_own_checkout_notices_ahead_of_its_replay`
+  (runtime/tests.rs:698-798) only replays one message and checks `transcript_events()` rather than `snapshot()`. Note on
+  practical scope: under R-TNJT3 (CONTRACT/checkouts.md:902), Restart after a completed checkout skips cloning and the
+  post-clone hook, so the `CheckoutPrep` notices on a Restart come from pre-handshake startup stderr (login shell /
+  `agy acp` startup output, R-8SQ2T), and the setup failure error notice itself is emitted at the newest end of the
+  transcript so it stays visible. Governing rules: R-20EX4 (CONTRACT/checkouts.md:677-680) and R-A6JEC
+  (crates/farhelm-supervisor/src/direct_agent/CONTRACT.md:405-407) require current-run notices to stay while starting
+  and on failure including during replay, while R-VVYHG and R-ZE9PQ bound the transcript and snapshot without explicitly
+  accepting omission of current startup notices. Not clearly_settled because preserving a bounded prefix of startup
+  notices in Starting/Failed snapshots (and potentially across 2 MiB transcript trims) requires choosing a budget/policy
+  and may clarify R-ZE9PQ. Not covered_plan or covered_filter.
+- Decision: Accepted Q2 per-item recommendation (`fix code`: Because Restart skips checkout cloning and hooks, the
+  notices that can be pushed out are only pre-handshake stderr lines, while the actual setup failure message sits at the
+  end of the transcript and remains visible. Still, pinning a small bounded prefix of startup notices in Starting/Failed
+  snapshots is straightforward if you want the rule to hold strictly for long conversations.) on the 2026-12-12 triage
+  page (submission 1). The maintainer requires an actual-complexity gate.
+- Completion criteria: In crates/farhelm-supervisor/src/direct_agent/transcript.rs (`snapshot`) and `runtime.rs` (if
+  protecting against 2 MiB transcript trim during load), reserve a bounded prefix for the current run's
+  `NoticeKind::CheckoutPrep` notices ahead of the newest-suffix replayed history while the phase is `Starting` or
+  `Failed`, keeping the snapshot within R-7KWMV / R-ZE9PQ bounds. Add a regression test in `runtime/tests.rs` verifying
+  that `snapshot()` retains current-run startup notices after a >1 MiB `session/load` replay and a subsequent Guarded
+  setup failure. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
+  explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `pukovxolnklzryrmsmurrpwvnqzwvuny`, bookmark
+  `plan/direct-agent-startup-and-replay/04-replay-startup-notices`.

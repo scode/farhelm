@@ -225,9 +225,10 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   format keeps golden blobs adopted under test.
 - R-HADPJ: Leave a host with an unreadable checkpoint untouched (Unknown unless prior reading or R-BDDCN applies); an
   unreadable or unfittable event in a readable checkpoint becomes one notice, never a silent gap.
-- R-PS4ZX: Checkpoints stay under the 16 MiB slot (shedding oldest transcript past 2 MiB / 8192 events and fitting tool
-  events before keeping); unwritten agent messages are bounded too, refusing new input and pausing journal reads until
-  drained (bounds and gaps in detail).
+- R-PS4ZX: Checkpoints stay under the 16 MiB slot (shedding oldest transcript past 2 MiB / 8192 events, retaining a
+  bounded current-run startup-notice prefix while starting or failed, and fitting tool events before keeping); unwritten
+  agent messages are bounded too, refusing new input and pausing journal reads until drained (bounds and gaps in
+  detail).
 
 **What the user does reaches the agent once**
 
@@ -402,11 +403,13 @@ test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_ch
 ### R-PS4ZX: Compact checkpoints
 
 The host refuses a checkpoint over 16 MiB, and a refused checkpoint would stall write-ahead delivery (R-650Q4), so the
-budget (12 MiB) stays well below that. A checkpoint that would exceed its budget is a bug, never a reason to stop
-checkpointing: the oldest transcript, which is only display history, is shed until it fits, ahead of the state the
-agent's protocol needs. A single event is cut to fit its own bound, with two exceptions: a permission request is shown
-and held whole (R-2G0T3), and only the transcript's record of it is cut; and the session's meta and plan are bounded
-only by their lists, so one past the bound is kept and shown as is, and kept so on restore. A tool call event is
+budget (12 MiB) stays well below that. While the run is starting or failed, trimming the transcript past its 2 MiB /
+8192-event bound retains a bounded prefix of the current run's checkout-preparation notices and drops the oldest other
+events instead, marking the drop. A checkpoint that would exceed its budget is a bug, never a reason to stop
+checkpointing: the oldest transcript, which is only display history, is still shed first until it fits, ahead of the
+state the agent's protocol needs. A single event is cut to fit its own bound, with two exceptions: a permission request
+is shown and held whole (R-2G0T3), and only the transcript's record of it is cut; and the session's meta and plan are
+bounded only by their lists, so one past the bound is kept and shown as is, and kept so on restore. A tool call event is
 measured as the whole encoded event: its paths, labels and escaped text count, and one that its paths still keep past
 the bound keeps the paths that fit and at most 64 of the parts that fit, and says how many it left out. An update that
 carries no body says nothing: its paths are cut without a count, since a body added to hold one would replace what the
@@ -440,6 +443,8 @@ say) until that input closes or Stop ends the process tree (accepted gap). After
 the transcript's bound may push older history out for them.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::pinned_startup_notices_outlive_the_trim_until_unpinned,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_long_replay_keeps_the_runs_startup_notices_in_a_failed_snapshot,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::input_is_refused_before_unwritten_messages_outgrow_a_checkpoint,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::agent_output_waits_at_the_first_line_without_room_under_either_bound,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_step_that_lets_every_held_prompt_go_waits_for_room_for_all_of_them,
@@ -856,10 +861,11 @@ leaves the change to the snapshot they attach again with. It never enters the tr
 later snapshot holds one; the phase is derived from what a checkpoint already holds, so a runtime that re-adopts the
 host serves the same phase.
 
-The snapshot (R-6A50T) must fit the stream's bound (R-7KWMV) with room for recent transcript. When the state would take
-more than half the output bound, the commands, configuration choices other than the current ones, the plan's tail, modes
-other than the current one and the configuration options' tail give way, in that order; pending requests and held
-prompts never do.
+The snapshot (R-6A50T) must fit the stream's bound (R-7KWMV) with room for recent transcript. While the phase is
+starting or failed, the snapshot reserves a bounded prefix within that bound for the current run's checkout-preparation
+notices ahead of the newest-suffix transcript. When the state would take more than half the output bound, the commands,
+configuration choices other than the current ones, the plan's tail, modes other than the current one and the
+configuration options' tail give way, in that order; pending requests and held prompts never do.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_viewer_attaches_a_direct_agent_and_drives_it,
@@ -871,6 +877,8 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::a_viewer_attached_before_a_load_
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_starts_an_empty_transcript_and_stays_idle,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_clear_opens_a_fresh_conversation_on_the_running_agent,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::the_largest_session_state_still_fits_a_snapshot,
+test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::a_starting_or_failed_snapshot_puts_the_runs_startup_notices_ahead,
+test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::a_pinned_snapshot_fills_the_event_bound_and_reserves_only_unreached_notices,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::the_phase_reaches_viewers_through_snapshots_and_live_changes_alone,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_loads_replayed_prompts_come_while_starting_and_the_launch_turn_before_ready,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_closed_stdout_after_ready_reads_session_lost,
