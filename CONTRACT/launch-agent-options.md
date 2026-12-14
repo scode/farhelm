@@ -79,7 +79,9 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
 
 **Switching agents and the danger banner**
 
-- R-8RFZD: Replacing a harness clears incompatible choices and a permission equal to the previous harness's default.
+- R-8RFZD: Switching agents in a launcher draft clears incompatible choices and a permission equal to the previous
+  agent's default; the Templates editor keeps explicit saved fields visible until changed or removed, and
+  `agent template edit` preserves unspecified fields.
 - R-2456G: When an agent switch automatically makes the shown permission more dangerous, a red banner names both modes,
   with Undo and dismiss (timing and motion in detail).
 - R-5RZZ4: Danger order is chat/approve, then smart approve/Guarded, then YOLO/custom; only a move to a later group
@@ -382,6 +384,12 @@ test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::older_model_search_gro
 test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::the_editor_groups_older_models_for_the_selected_agent
 
 ### R-8RFZD: A harness switch clears what does not fit
+
+When switching agents in a launcher draft (including when applying a template to a launcher draft, R-05AM3), Farhelm
+clears choices the new agent cannot use and clears a permission equal to the previous agent's default so a default YOLO
+mode does not carry over to an agent whose default is Guarded. By contrast, the Templates editor treats each saved row
+as an explicit field that stays visible until the user changes or removes it (R-BKGDB, R-1V9GY), and
+`farhelm agent template edit` preserves unspecified fields (R-FVC4K, R-WVMVV).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::a_switch_clears_what_the_new_agent_cannot_use_and_says_so,

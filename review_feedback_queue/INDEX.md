@@ -705,10 +705,6 @@ consequences.
 - [`trailing-ready-scroll-position.md`](trailing-ready-scroll-position.md) — The transcript can jump as startup finishes
   while you read earlier messages.
 
-- [`trailing-cursor-repair-permissions.md`](trailing-cursor-repair-permissions.md) — Repairing a template can carry
-  Cursor’s default YOLO into Codex as an explicit choice. The launch still asks for confirmation where required (also
-  check retired Grok (old) during triage).
-
 - [`trailing-slash-empty-settings.md`](trailing-slash-empty-settings.md) — With no choices available, the menu closes
   and tells you to reopen a list it cannot show.
 
