@@ -54371,3 +54371,27 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `xyxrqkuswvzsnpqmvptqptqosvzqlyzq`, bookmark
   `plan/host-provisioning-and-creds-ui/07-ssh-creds-warning-masks`,
   [#5447](https://github.com/scode/farhelm/pull/5447/changes).
+
+## trailing-cursor-command-resume-rule.md
+
+- Outcome: `fix spec`.
+- Assessment: Confirmed on main (04a8d5a6). CONTRACT/harness-cursor.md:8-10 defines scope as "sessions and templates
+  that selected Cursor or declared it on a command", while R-K14V2 (:24-25, :52-54) states "Cursor and OpenCode launches
+  have no stored resume command and get no Restart with". Under CONTRACT/session-creation.md R-FZ2CQ and R-2XND9, a
+  command launch declaring Cursor could store an explicit user-written resume command;
+  crates/farhelm-proto/src/session_launch.rs:231-243 (CommandLaunch::validate_stored) still accepts it,
+  crates/gui/farhelm-gui/src/launcher/draft.rs:741-742 preserves it in Clone/Replace with, and
+  crates/farhelm-supervisor/src/agent_kind/mod.rs:2295,2316-2318 explicitly documents that an explicit resume template
+  on a session with no integration is stored but never run. Restart and Restart with are still refused independently
+  (R-HPYP7, crates/farhelm-helm/src/sessions.rs:2368-2392). No code defect; pure spec wording inaccuracy.
+- Decision: Accepted Q4 per-item recommendation (`fix spec`: A one-sentence spec edit eliminates an internal
+  contradiction inside the Cursor retirement rules so future reviewers do not re-raise it or assume declared commands
+  cannot hold a resume command.) on the 2026-12-12 triage page (submission 1).
+- Completion criteria: In CONTRACT/harness-cursor.md R-K14V2 (summary and detail), narrow the statement that Cursor and
+  OpenCode launches have no stored resume command to built-in agent launches, and note that a saved command launch
+  declaring Cursor may still retain a user-written resume command that stays editable in Clone and Replace with and is
+  never run because Restart and Restart with stay refused under R-HPYP7. Run `python3 -B scripts/spec-for check`. Remove
+  the feedback file and its index entry.
+- Execution: Fixed as decided. Change `quoqtzlkstrvswwpxxkustokpmosryzm`, bookmark
+  `plan/retired-cursor-polish/01-cursor-command-resume-rule`,
+  [#5492](https://github.com/scode/farhelm/pull/5492/changes).

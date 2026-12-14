@@ -596,9 +596,6 @@ consequences.
 - [`trailing-codex-reviewer-drift-control.md`](trailing-codex-reviewer-drift-control.md) — The Codex isolation check
   rejects Guarded launches before it can test isolation.
 
-- [`trailing-cursor-command-resume-rule.md`](trailing-cursor-command-resume-rule.md) — The retirement rule overlooks
-  user-written Resume commands saved with Cursor (also check retired Grok (old) during triage).
-
 - [`trailing-cursor-recovery-rule.md`](trailing-cursor-recovery-rule.md) — The recovery rule misses the Replace
   exception for resumable sessions that used Cursor (also check retired Grok (old) during triage).
 

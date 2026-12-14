@@ -20,8 +20,10 @@ started with a named conversation.
   `agent clone` or `spawn --inherit-agent`. Clone and Replace with keep the saved launch editable and require changing
   or clearing the Cursor choice. An interrupted session offers Replace with. Retired containerized sessions still
   support only Delete (R-6BR2C).
-- R-K14V2: Cursor and OpenCode launches have no stored resume command and get no Restart with; Muse launches created
-  before conversation tracking lack one until recreated.
+- R-K14V2: Built-in Cursor and OpenCode agent launches have no stored resume command and get no Restart with; a saved
+  command launch declaring Cursor may still hold a user-written resume command that stays editable in Clone and Replace
+  with and is never run (R-HPYP7). Muse launches created before conversation tracking lack a stored resume command until
+  recreated.
 
 ## Rules
 
@@ -55,7 +57,10 @@ review
 
 ### R-K14V2: No stored resume command
 
-Without a stored resume command these launches do not gain Restart with through the stored-resume-command path.
+Without a stored resume command these built-in agent launches do not gain Restart with through the stored-resume-command
+path. A saved command launch declaring Cursor may still retain a user-written resume command under the ordinary command
+storage rules (R-FZ2CQ, R-2XND9); Clone and Replace with keep it editable, and Farhelm never runs it because Restart and
+Restart with remain refused for Cursor declarations under R-HPYP7.
 
 Accepted gap: Muse launches created before conversation tracking keep their missing resume command until recreated
 (R-SWTV0).

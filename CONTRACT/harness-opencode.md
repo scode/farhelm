@@ -5,8 +5,8 @@ scope = "OpenCode: suggested models and bare-name prefixing, model selection thr
 
 # OpenCode
 
-OpenCode's launch choices and what Farhelm does not integrate for it. OpenCode has no stored resume command (R-K14V2)
-and its named starts gain no later plain Restart (R-XAP08).
+OpenCode's launch choices and what Farhelm does not integrate for it. Built-in OpenCode agent launches have no stored
+resume command (R-K14V2), and OpenCode's named starts gain no later plain Restart (R-XAP08).
 
 ## Summary
 

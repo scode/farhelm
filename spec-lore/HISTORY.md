@@ -1457,6 +1457,12 @@ retired: R-0TFT7
   but not on an unchanged redraw. Until then the desktop remembered a request's answers by request ID from its first
   drawing, so after a recovery reused the ID for a reordered or different request, a key answered by the old order past
   a guard that never restarted; source: maintainer approval at planning of the `permission-request-integrity` plan, PR 5
+- 2026-12-13 (R-K14V2): the maintainer approved, word for word, scoping the missing stored resume command to built-in
+  Cursor and OpenCode agent launches. A saved command launch that declares Cursor can still hold a user-written resume
+  command, which Clone and Replace with keep editable and Farhelm never runs, since Restart and Restart with stay
+  refused for Cursor (R-HPYP7). Until then the rule read as if no Cursor launch could hold one; source: the maintainer's
+  planning answers of 2026-12-13 for the `retired-cursor-polish` plan (triage outcome
+  `trailing-cursor-command-resume-rule.md`)
 
 ## Agent CLI
 
