@@ -869,16 +869,26 @@ async fn retired_cursor_sessions_survive_adoption_without_permitting_new_launche
     let argv = observed_argv_in_state(state, &agent.id, 1).await;
     assert!(argv.contains("old-chat"), "{argv}");
 
-    // The executable's name has no special meaning in a plain command.
-    // Generation two of this fixture proves the edited command actually ran.
+    // The executable's name has no special meaning in a plain command, even
+    // when its basename is `cursor-agent`. Generation two of this fixture
+    // proves the edited command actually ran.
+    // The command names the fixture's own `cursor-agent` by its absolute
+    // path, as `launch_saved_cursor` does: a bare name is looked up on the
+    // PATH the session's shell ends up with, which an inherited `BASH_ENV`
+    // or a `cursor-agent` beside the farhelm binary can put ahead of the
+    // fixture's wrapper, starting an installed Cursor instead of the fake.
     let source = adopted(&command.id);
-    let text = "cursor-agent --model 'user choice'";
+    let program = fixture.cursor_program();
+    let text = format!(
+        "{} --model 'user choice'",
+        shell_words::quote(program.to_str().unwrap())
+    );
     let (status, body) = post(
         &client,
         &format!("{sessions}/{}/replace", source.id),
         json!({
             "with": {"cwd": cwd, "title": source.title, "cols": WIDE_COLS, "rows": ROWS,
-                "command": {"command": text, "yolo": false}}
+                "command": {"command": &text, "yolo": false}}
         }),
     )
     .await;
@@ -886,7 +896,10 @@ async fn retired_cursor_sessions_survive_adoption_without_permitting_new_launche
     let replacement: SessionInfo = serde_json::from_str(&body).unwrap();
     assert_ne!(replacement.id, source.id);
     assert_eq!(replacement.title, source.title);
-    assert_eq!(replacement.launch, SessionLaunch::plain_command(text));
+    assert_eq!(
+        replacement.launch,
+        SessionLaunch::plain_command(text.as_str())
+    );
     assert!(!store.has_session_row(&command.id).await.unwrap());
     let argv = observed_argv_in_state(state, &bare_session_id(&replacement.id), 2).await;
     assert_eq!(
