@@ -2069,6 +2069,149 @@ fn status_follows_the_session_state() {
     assert_eq!(exits, 1, "a replayed exit record is not shown twice");
 }
 
+/// Why: once the host discards one write it discards every later one
+/// (agent host R-2EFTN), so an agent that stops reading its input while its
+/// session is still opening can never finish the handshake. The runtime
+/// only warned, and the session read Starting for good while the user
+/// queued prompts nothing could send. A Stop during startup breaks the
+/// input the same way just before the agent is reaped, and must still
+/// read as the user's Stop, not a failure (`CONTRACT.md`, R-650Q4,
+/// R-N0Z5E, R-158VX).
+///
+/// Specified: a discarded `initialize` warns and leaves the run starting
+/// through the grace an ending agent gets; past it, with no exit, the run
+/// fails with [`INPUT_CLOSED_BEFORE_OPENING`], drops the prompt it held
+/// with a warning, and reads Error; an adoption that finds the host's
+/// stdin closed does the same. An exit within the grace instead gives
+/// the early-end report a recorded Stop wins over, and the grace then
+/// decides nothing. A message lost after the session opened fails
+/// nothing.
+#[test]
+fn a_start_whose_input_breaks_fails_unless_the_agent_ends() {
+    let discarded = || {
+        let mut core = self::core();
+        core.begin(1);
+        core.assign(1_000);
+        let (start, bytes) = core.next_unsent().expect("initialize");
+        core.mark_sent(start);
+        core.on_input(
+            DirectAgentInput::SendPrompt {
+                text: "early".to_string(),
+                attachments: Vec::new(),
+            },
+            2,
+        )
+        .expect("a starting session holds prompts");
+        core.acknowledged(
+            start + bytes.len() as u64,
+            agent_host::protocol::InputOutcome::Discarded,
+        );
+        assert_eq!(
+            warnings(&core.take_fresh()),
+            ["A protocol message was not delivered: the agent stopped reading its input"],
+            "premise: the host discarded initialize"
+        );
+        core
+    };
+    let status = |core: &Core| {
+        DirectStatus {
+            link: Link::Connected,
+            core: Some(core.status()),
+        }
+        .session_status()
+    };
+
+    let mut alive = discarded();
+    alive.settle_lost_input(10);
+    alive.settle_lost_input(9 + CLOSED_OUTPUT_GRACE_MS);
+    assert_eq!(
+        alive.status().phase,
+        DriverPhase::Starting,
+        "within the grace nothing is decided yet"
+    );
+    alive.settle_lost_input(10 + CLOSED_OUTPUT_GRACE_MS);
+    let failed = alive.status();
+    assert!(matches!(failed.phase, DriverPhase::Failed(_)));
+    assert_eq!(failed.error.as_deref(), Some(INPUT_CLOSED_BEFORE_OPENING));
+    assert!(
+        !failed.ended_before_opening,
+        "no Stop outranks this failure"
+    );
+    assert!(matches!(status(&alive), SessionStatus::Error { .. }));
+    assert!(
+        warnings(&alive.take_fresh())
+            .iter()
+            .any(|text| text.contains("\"early\"")),
+        "the held prompt is said to be lost"
+    );
+
+    // A supervisor that took over after an earlier one recorded the loss
+    // has only the host's word that the input broke: initialize written,
+    // then the stdin closed.
+    let mut adopted = self::core();
+    adopted.begin(1);
+    adopted.assign(1_000);
+    let (start, bytes) = adopted.next_unsent().expect("initialize");
+    let end = start + bytes.len() as u64;
+    adopted.reconcile(&crate::direct_agent::checkpoint::tests::info(
+        end,
+        end,
+        agent_host::protocol::StdinState::Closed,
+    ));
+    assert!(
+        warnings(&adopted.take_fresh()).is_empty(),
+        "premise: nothing of the record is lost"
+    );
+    adopted.settle_lost_input(10);
+    adopted.settle_lost_input(10 + CLOSED_OUTPUT_GRACE_MS);
+    assert_eq!(
+        adopted.status().error.as_deref(),
+        Some(INPUT_CLOSED_BEFORE_OPENING),
+        "an adoption learns the broken input from the host"
+    );
+
+    // Past the opening, a lost message is only warned about: the session
+    // that took prompts is not failed as if it had never opened.
+    let mut ready = idle_with_history();
+    ready
+        .on_input(
+            DirectAgentInput::SendPrompt {
+                text: "later".to_string(),
+                attachments: Vec::new(),
+            },
+            5,
+        )
+        .expect("an idle session takes a prompt");
+    ready.assign(1_000);
+    let (start, bytes) = ready.next_unsent().expect("the prompt");
+    ready.mark_sent(start);
+    ready.acknowledged(
+        start + bytes.len() as u64,
+        agent_host::protocol::InputOutcome::Discarded,
+    );
+    ready.settle_lost_input(10);
+    ready.settle_lost_input(10 + CLOSED_OUTPUT_GRACE_MS);
+    assert_eq!(ready.status().error, None, "an opened session keeps going");
+    assert_eq!(ready.status().phase, DriverPhase::Ready);
+
+    let mut stopped = discarded();
+    stopped.settle_lost_input(10);
+    stopped.on_exited(ChildExit::Signal(15), 11);
+    stopped.settle_lost_input(10 + CLOSED_OUTPUT_GRACE_MS);
+    let ended = stopped.status();
+    assert!(
+        ended.ended_before_opening,
+        "an exit within the grace is an early end: {:?}",
+        ended.error
+    );
+    assert!(
+        ended
+            .error
+            .as_deref()
+            .is_some_and(|error| error.starts_with(ENDED_BEFORE_OPENING))
+    );
+}
+
 /// Why: only a runtime talking to its host knows what the agent is doing.
 /// A core kept across a lost connection, or left behind by a host that
 /// became unusable, describes the past; reading it as Idle or Running
@@ -5178,6 +5321,40 @@ async fn a_closed_protocol_stream_is_an_error_with_an_excerpt() {
                 if detail.contains("closed its output while still running")
                     && detail.contains("auth failed")
         )
+    })
+    .await;
+    handle.close();
+    drop(host.dir);
+}
+
+/// Why: an agent that stops reading its input while its session opens
+/// can never finish the handshake; without a live agent's host refusing
+/// the write, a core-level test cannot show that the runtime's loop wakes
+/// for the grace and publishes the failure (`CONTRACT.md`, R-650Q4).
+///
+/// Specified: an agent that reads `initialize`, closes its stdin, answers,
+/// and keeps running with its stdout open has its `session/new` discarded
+/// by the host, and its session reads Error saying it stopped reading its
+/// input, with nothing flagged as an early end.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_live_agent_that_stops_reading_its_input_fails_its_start() {
+    let host = host(
+        r#"read -r line; exec 0<&-; echo '{"jsonrpc":"2.0","id":0,"result":{}}'; exec sleep 100000"#,
+        launch(None),
+    )
+    .await;
+    let handle = DirectAgentHandle::start(host.config.clone());
+    until(&handle, "the failed start", |status| {
+        let early = status
+            .core
+            .as_ref()
+            .is_some_and(|core| core.ended_before_opening);
+        !early
+            && matches!(
+                session(status),
+                SessionStatus::Error { detail, .. }
+                    if detail.starts_with(super::INPUT_CLOSED_BEFORE_OPENING)
+            )
     })
     .await;
     handle.close();

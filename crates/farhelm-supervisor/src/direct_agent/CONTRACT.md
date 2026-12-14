@@ -235,8 +235,9 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 **What the user does reaches the agent once**
 
 - R-650Q4: Prompts, permission answers, cancels and conversation clears are checkpointed with their input position
-  before sending, replaying only what the host never accepted; warn on broken-stdin loss, uncheckpointed loss after
-  reconnect, and uncheckpointed live-core discards (detail).
+  before sending, replaying only what the host never accepted; warn on broken-stdin loss (which fails a start whose
+  agent outlives it by five seconds), uncheckpointed loss after reconnect, and uncheckpointed live-core discards
+  (detail).
 - R-2G0T3: Pending permission requests survive viewer disconnects and supervisor restarts with their fixed arrival
   action and options independent of trimmed history; cancel oversize, unshowable, or gap-invalidated requests with a
   notice (older checkpoints, title mismatch, and post-gap read in detail).
@@ -286,10 +287,12 @@ or closed reads Unknown even while it keeps the core it served before, so the se
 does; an exit or failure that core already recorded still shows.
 
 Error is the product's Error for a directly integrated agent (R-NDD3T, R-158VX): the run could not open its protocol
-session (a failed start) or lost it (stdout closing with no exit, R-8SQ2T). Its failure report ranks above the agent's
-exit (R-BDDCN), so the session keeps showing Error, with the message naming the cause, after the process ends. A user's
-Stop while the session was still starting, before any failure, is not a failure: the session is Exited with the stop's
-annotation (R-158VX, R-BDDCN). A run that had already failed keeps its Error after a Stop.
+session (a failed start, including a startup message lost to a stdin the agent closed while staying alive, R-650Q4) or
+lost it (stdout closing with no exit, R-8SQ2T). Its failure report ranks above the agent's exit (R-BDDCN), so the
+session keeps showing Error, with the message naming the cause, after the process ends. A user's Stop while the session
+was still starting, before any failure, is not a failure, even when stopping the agent breaks its stdin before it is
+reaped within R-650Q4's five seconds: the session is Exited with the stop's annotation (R-158VX, R-BDDCN). A run that
+had already failed keeps its Error after a Stop.
 
 The Error's `agent_ended` says whether the runtime knows the agent's process has ended: set when nothing serves the host
 any more (`Link::Gone`) or the runtime witnessed the exit on a host it has not refused for good, and clear while the
@@ -316,7 +319,8 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_prompt
 test:crates/farhelm-supervisor/src/service/status.rs::a_direct_agents_failure_report_ranks_below_a_launch_error_and_above_an_exit,
 test:crates/farhelm-supervisor/src/service/status.rs::a_stop_during_a_direct_agents_startup_is_exited_not_its_early_end_error,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_failed_restarts_error_outlives_its_agents_exit,
-test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_early_end_is_flagged_whatever_stderr_it_quotes
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_early_end_is_flagged_whatever_stderr_it_quotes,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_start_whose_input_breaks_fails_unless_the_agent_ends
 
 ### R-KS6WW: `terminal_missing`
 
@@ -505,8 +509,17 @@ A conversation clear's request (R-BWGME) is one of these messages: it asks for a
 broken stdin, an agent that ended, or a replacement that never held it) it is a warning like a lost prompt's. A clear
 whose request, or setup step, is lost to a broken stdin, seen live or by an adoption, ends there (R-BWGME).
 
+A broken stdin while the session is still starting fails the start (R-N0Z5E): the start can never be relied on, since
+the host discards every later byte too (agent host R-2EFTN). It fails only once the agent has stayed alive five seconds
+past the loss, as a closed stdout does (R-8SQ2T), because an agent that is ending breaks its stdin on the way out: one
+that ends within that time, as a user's Stop during startup ordinarily does, ends as any start cut short does, so a Stop
+still reads Exited (R-BDDCN, R-158VX). An adoption that finds the host's stdin closed during startup counts the same,
+whether or not the lost message is still in its record.
+
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::reconciliation_settles_each_message_against_the_hosts_positions,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_start_whose_input_breaks_fails_unless_the_agent_ends,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_live_agent_that_stops_reading_its_input_fails_its_start,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_replacement_learns_what_no_accepted_checkpoint_holds,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_replacement_warns_about_an_unrecorded_discard,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_replayed_opening_keeps_the_lost_discard_warning,

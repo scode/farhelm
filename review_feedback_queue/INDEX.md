@@ -237,9 +237,6 @@ consequences.
 - [`trailing-clear-identical-agent-row.md`](trailing-clear-identical-agent-row.md) — Two identical clear warnings can do
   opposite things. One discards queued work and the other sends the draft’s files.
 
-- [`trailing-startup-write-discarded.md`](trailing-startup-write-discarded.md) — When an agent stops reading during
-  setup, prompts can wait indefinitely for a startup that cannot finish.
-
 - [`trailing-startup-screen-reader.md`](trailing-startup-screen-reader.md) — Screen readers miss the startup status and
   why the prompt editor disappeared.
 

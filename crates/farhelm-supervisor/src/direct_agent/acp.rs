@@ -3646,7 +3646,10 @@ impl DirectAgentDriver for AcpDriver {
     /// step at a time as `ClearSetup`), so a lost one of those is the
     /// request the clear waits for ([`Self::clear_undelivered`]). Anything
     /// else lost is left as before, other protocol traffic included: a
-    /// turn or a permission answer is settled when the agent ends.
+    /// turn or a permission answer is settled when the agent ends, and a
+    /// startup message lost while the agent stays alive fails the start
+    /// from the runtime, once the grace an ending agent gets has passed
+    /// (`runtime::INPUT_CLOSED_BEFORE_OPENING`, R-650Q4).
     fn on_undelivered(&mut self, kind: OutboundKind, out: &mut Effects) {
         if self.state.phase == Phase::Clearing
             && matches!(

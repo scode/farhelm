@@ -56405,3 +56405,40 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `txrnsqrkvsnowtzywyqyrtqqxvplkvzp`, bookmark
   `plan/direct-agent-runtime-stability/07-direct-agent-unbounded-live`,
   [#5549](https://github.com/scode/farhelm/pull/5549/changes).
+
+## trailing-startup-write-discarded.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on main (04a8d5a6) by source inspection of crates/farhelm-supervisor/src/direct_agent/acp.rs,
+  runtime.rs, and crates/agent-host/CONTRACT.md. AcpDriver::begin (acp.rs:2170-2192) enters Phase::Initializing and
+  sends initialize as OutboundKind::Protocol. If the agent closes stdin while staying alive with stdout still open,
+  agent-host discards the write and resolves InputAck::Discarded (and sets StdinState::Closed, R-2EFTN: "Once stdin
+  breaks, every later byte is discarded"). Core::acknowledged (runtime.rs:1266-1271) / settle_inherited
+  (runtime.rs:1183-1191) removes the intent and calls lost(intent.kind) (runtime.rs:1197-1209), emitting a warning
+  notice ("Protocol message was not delivered: the agent stopped reading its input") and calling
+  driver.on_undelivered(kind, &mut out). AcpDriver::on_undelivered (acp.rs:2479-2488) only settles Phase::Clearing
+  (NewConversation | ClearSetup) and ignores OutboundKind::Protocol during Initializing | Opening | Configuring. With no
+  exit or closed stdout, direct_agent_phase() (runtime.rs:1326-1333) stays DirectAgentPhase::Starting indefinitely, and
+  the desktop view continues queueing prompts locally that can never be sent. Note: R-650Q4 explicitly requires the
+  warning (which occurs) and only mandates ending a clear on broken stdin; R-N0Z5E / R-8SQ2T cover failed starts and
+  closed stdout but do not explicitly specify broken stdin during startup. Also note the doc comment at acp.rs:2473-2478
+  deliberately limits on_undelivered to Clearing, and adding a new OutboundKind variant would touch checkpoint format
+  compatibility (R-AE47K), whereas failing startup on any discarded write during Initializing/Opening/Configuring (since
+  R-2EFTN guarantees stdin stays permanently closed once any byte is discarded) avoids a checkpoint bump. Unverified
+  whether any real agent closes stdin while keeping stdout open during startup.
+- Decision: Accepted Q1 per-item recommendation (`fix code`: Once the agent's input pipe breaks during startup, the
+  handshake can never succeed, and transitioning startup to Failed on a discarded startup write is a tiny,
+  self-contained fix that avoids leaving the user typing into a dead queue.) on the 2026-12-12 triage page (submission
+  1). The maintainer requires an actual-complexity gate.
+- Completion criteria: When a direct agent's startup phase (Initializing, Opening, or Configuring) receives an
+  undelivered-write notification from the runtime (meaning the agent's stdin permanently closed per R-2EFTN), transition
+  the driver to Failed with a clear error message so the session enters Error/Failed instead of remaining stuck in
+  Starting and accepting unsendable queued prompts, without breaking checkpoint format compatibility (R-AE47K). Update
+  R-650Q4 / R-N0Z5E if clarifying broken stdin during startup, and add a runtime/driver regression test with discarded
+  initialization while stdout stays open. If execution reveals significant complexity the plan didn’t anticipate, use
+  `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and
+  its index entry.
+- Execution: Fixed as decided, failing the start once the agent outlives the broken input by five seconds so a Stop
+  during startup still reads Exited. Change `tzqurwuukvlryzknxpoqktvlstrtumzm`, bookmark
+  `plan/direct-agent-runtime-stability/08-startup-write-discarded`,
+  [#5551](https://github.com/scode/farhelm/pull/5551/changes).

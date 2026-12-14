@@ -218,3 +218,10 @@ cited rule; nothing here is a current rule.
   attachment, and enough kept updates pushed a conversation clear's discard counts and warnings out of every snapshot.
   The driver still keeps both whole, since settings resolve against the whole lists; source: triage of
   `trailing-direct-agent-unbounded-live-events-detach-viewers`, plan direct-agent-runtime-stability, PR 07.
+- 2026-12-14 (R-650Q4, R-N0Z5E): a direct agent that stops reading its input while its session is still starting now
+  fails the start, once it has stayed alive five seconds past the lost message. Before, the lost message was only warned
+  about and the session read Starting for good, holding prompts nothing could send. The five seconds are a closed
+  stdout's (R-8SQ2T) because an ending agent breaks its stdin on the way out: a Stop during startup must still read
+  Exited, and an agent that dies reads as having ended before its session opened. The triage had suggested failing at
+  once on the lost message; source: triage of `trailing-startup-write-discarded`, plan direct-agent-runtime-stability,
+  PR 08.
