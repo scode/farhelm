@@ -54952,3 +54952,33 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `wzylxlwxwzusrzyorrplzokylvwrlxom`, bookmark
   `plan/launcher-and-template-fixes/04-permanent-yolo-saved-setting`,
   [#5479](https://github.com/scode/farhelm/pull/5479/changes).
+
+## trailing-stale-yolo-answer-freezes-template-refusal.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on main (04a8d5a6). In crates/gui/farhelm-gui/src/launcher/view/yolo_question.rs:377-383,
+  Owner::stale_permanent_answer (when setting_saved is false) reads launcher.refusal(cx) once and freezes the string in
+  launcher.note = Some(Note::WakeRefusal(reason)). In render (crates/gui/farhelm-gui/src/launcher/view.rs:3028-3034),
+  Some(Note::WakeRefusal) unconditionally overrides the live refusal alert (which otherwise recomputes from
+  self.refusal(cx) every frame). close_save_panel in crates/gui/farhelm-gui/src/launcher/view/save.rs:95-104 clears
+  self.save_panel without clearing self.note, and launcher.note is only cleared by changed() (view.rs:1054) or submit()
+  (view.rs:1549). The same freezing affects all transient refusals in Launcher::refusal (view.rs:1294-1303:
+  HOST_CHANGE_IN_FLIGHT, SOURCE_BUSY, TEMPLATE_PANEL_OPEN). Not covered by FILTER.md "Rare, self-correcting glitches"
+  because the Save-as-template -> permanent answer -> Cancel sequence is fully deterministic via shipped controls (no
+  narrow timing window). Not clearly_settled because R-Y0FQK does not specify live clearing vs frozen text and two fix
+  shapes exist (reuse the live refusal alert via pressed/dedicated flag vs clear Note::WakeRefusal when transient
+  blockers end).
+- Decision: Accepted Q3 per-item recommendation (`fix code`: It is a tiny, low-risk fix that stops the UI from telling
+  the user to cancel a template panel they just cancelled.) on the 2026-12-12 triage page (submission 1). The maintainer
+  requires an actual-complexity gate.
+- Completion criteria: In crates/gui/farhelm-gui/src/launcher/view/yolo_question.rs (Owner::stale_permanent_answer),
+  when launcher.refusal(cx) is Some, display the refusal through the launcher's live refusal path (e.g., setting
+  launcher.pressed = true with no frozen Note::WakeRefusal) or clear the stored note when transient refusal conditions
+  end, so closing Save as template or finishing a host/source operation immediately clears the stale refusal. Add a GUI
+  test extending a_permanent_answer_with_save_as_template_open_shows_the_launch_refusal to click save-template-cancel
+  and assert launcher-refusal disappears. If execution reveals significant complexity the plan didn’t anticipate, use
+  `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and
+  its index entry.
+- Execution: Fixed as decided. Change `kkmloyppmsmwmnlvmquysmttytrmqwos`, bookmark
+  `plan/launcher-and-template-fixes/05-stale-yolo-answer-freezes`,
+  [#5481](https://github.com/scode/farhelm/pull/5481/changes).

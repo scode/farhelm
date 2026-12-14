@@ -630,7 +630,9 @@ pub(crate) struct Launcher {
     account: Account,
     /// What the last agent-choice edit cleared or refused, said under the agent choices until the next one.
     notice: Option<String>,
-    /// Whether the main action was pressed since the draft last changed, which shows its reason beside it.
+    /// Whether the main action was pressed since the draft last changed, which shows the launcher's live refusal
+    /// beside it. A stale permanent YOLO answer sets it too, since it stands for a press that could not go ahead
+    /// (`yolo_question`).
     pressed: bool,
     /// This launcher's last launch, once the helm refused it: its key, under which the operation store keeps the
     /// refusal's words (read from the store when drawing, never copied here), and whether the reply says the create may
