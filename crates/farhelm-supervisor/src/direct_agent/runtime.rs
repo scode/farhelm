@@ -2429,10 +2429,11 @@ impl DirectAgentHandle {
         }
     }
 
-    /// A handle that reports `status` and never changes it: no task, no
-    /// host, no core to attach to. For tests of what the service reads
-    /// from a runtime's status (the listing's precedence, say), where a
-    /// real host would only add the timing of getting there.
+    /// A handle that reports `status` and changes it only when a test calls
+    /// [`DirectAgentHandle::report`]: no task, no host, no core to attach
+    /// to. For tests of what the service reads from a runtime's status (the
+    /// listing's precedence, say), where a real host would only add the
+    /// timing of getting there.
     #[cfg(test)]
     pub(crate) fn reporting(status: DirectStatus) -> DirectAgentHandle {
         let (viewers, _) = broadcast::channel(VIEWER_BACKLOG);
@@ -2457,6 +2458,15 @@ impl DirectAgentHandle {
             commit_attempted: Arc::new(Mutex::new(None)),
             stop_closed: Arc::default(),
         }
+    }
+
+    /// Replace what a [`DirectAgentHandle::reporting`] handle reports, as
+    /// the runtime does when its agent's state moves, so a test can walk the
+    /// service through a sequence of statuses (working, then idle, then
+    /// exited) without a real host.
+    #[cfg(test)]
+    pub(crate) fn report(&self, status: DirectStatus) {
+        self.shared.status.send_replace(status);
     }
 
     /// Whether `conversation` is a value the session has not yet tried to
