@@ -1098,27 +1098,6 @@
   its index entry.
 - Execution: planned in `plans/queue/direct-agent-clear-recovery.md`.
 
-## trailing-cancelled-command-fixture.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed in crates/farhelm-fixtures/src/fake_acp.rs:485-496,529-536,548-557 on main (04a8d5a6). When a
-  slow or await turn is interrupted (Wait::Cancelled), run_turn sets stop = 'cancelled' and breaks, then lines 551-557
-  unconditionally emit tool_call_update with status 'completed' for every call in self.running before replying
-  {stopReason: 'cancelled'}. AcpDriver::update_tool (acp.rs:2145-2149) then marks those calls Completed and removes them
-  from open_tools before end_turn (acp.rs:1654-1662) can emit Cancelled. Real Antigravity behavior (R-7SXR6) reports
-  cancelled commands failed/ended, not completed. Existing driver unit test
-  acp/tests.rs::cancelling_after_a_mid_turn_prompt_ends_the_carried_commands feeds the driver directly, bypassing
-  fake_acp. Test-fixture-only issue (R-20YJ5 keeps farhelm-fixtures unshipped).
-- Decision: Accepted Q7 per-item recommendation (`fix code`: It is a very small fixture fix that makes the fake agent
-  match real Antigravity cancellation behavior so future end-to-end tests do not get misled.) on the 2026-12-12 triage
-  page (submission 1). The maintainer requires an actual-complexity gate.
-- Completion criteria: Update crates/farhelm-fixtures/src/fake_acp.rs so that when a turn ends with stop == 'cancelled',
-  running/carried tool calls are reported failed (or left without a completed update for the driver's cancellation
-  fallback) rather than completed. Add an end-to-end test exercising cancellation of carried commands. If execution
-  reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and
-  continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/direct-agent-test-gaps.md`.
-
 ## trailing-blank-send-notes.md
 
 - Outcome: `fix code`.

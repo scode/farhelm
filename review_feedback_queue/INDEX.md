@@ -318,9 +318,6 @@ consequences.
 - [`trailing-checkpoint-inconsistent-turn.md`](trailing-checkpoint-inconsistent-turn.md) — An inconsistent saved session
   can interrupt recovery in debug builds or replace a turn unexpectedly in release builds.
 
-- [`trailing-cancelled-command-fixture.md`](trailing-cancelled-command-fixture.md) — The test agent calls cancelled
-  background work complete, masking the distinction in tests.
-
 - [`trailing-blank-send-notes.md`](trailing-blank-send-notes.md) — A send with only files or a blank first line can
   leave an empty delivery warning after startup failure or a clear.
 

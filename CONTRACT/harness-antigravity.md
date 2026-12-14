@@ -236,4 +236,4 @@ test:/crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_prompt_during_a
 test:/crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::prompts_wait_while_a_permission_is_pending_or_a_cancel_was_sent,
 test:/crates/farhelm/tests/e2e/direct_agents.rs::a_prompt_during_a_turn_goes_at_once_and_the_turns_commands_carry_over,
 test:/crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::cancelling_after_a_mid_turn_prompt_ends_the_carried_commands,
-review
+test:/crates/farhelm/tests/e2e/direct_agents.rs::cancelling_a_turn_ends_the_commands_a_mid_turn_prompt_carried, review

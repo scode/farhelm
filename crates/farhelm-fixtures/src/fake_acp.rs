@@ -18,7 +18,7 @@
 //! | `text <words>` | streams `<words>` as reply text |
 //! | `think <words>` | streams `<words>` as a thought |
 //! | `edit <path>` | an `edit` tool call on `<path>` with a diff, completed |
-//! | `run <command>` | an `execute` tool call left running until the turn ends |
+//! | `run <command>` | an `execute` tool call left running until the turn ends: completed then, or failed when a cancel ended the turn |
 //! | `plan <a>;<b>;...` | a plan with those entries, the first in progress |
 //! | `ask <title>` | asks permission (`allow`, `always`, `reject`), waits for the answer, then says `chose <optionId>` or `cancelled` |
 //! | `slow <ms>` | works for `<ms>` milliseconds, sending a `.` every 100 ms; a cancel ends the turn as cancelled |
@@ -51,7 +51,10 @@
 //! does what Antigravity (`agy` 1.5.28) does instead: it answers the open
 //! prompt `end_turn` at once, drops the rest of that turn's directives, and
 //! carries the turn's running `run` commands into the new turn, which
-//! completes them at its end before its own answer.
+//! completes them at its end before its own answer, or reports them failed
+//! if a cancel ends it. Antigravity was seen reporting a turn's own command
+//! failed when a cancel stopped it; that a carried one ends the same way is
+//! assumed, not observed.
 //!
 //! The agent also answers `session/set_mode` and `session/set_config_option`
 //! by reporting the new value (mode and config echo), replays a short
@@ -585,10 +588,24 @@ impl Agent {
         if self.superseded(this_turn) {
             return Ok(());
         }
+        // A cancel ends the commands the turn still has running, its own and
+        // any it carried from a turn it superseded, and the agent reports
+        // them failed, as `agy` 1.5.28 reports a command a cancel stopped
+        // (harness-antigravity R-7SXR6; its probe, in `spec-lore/HISTORY.md`,
+        // covered a turn's own command, and a carried command is assumed to
+        // end the same way). Reporting them completed
+        // would tell the client a stopped command succeeded, and an
+        // end-to-end test of cancelling such a turn would then pass against
+        // a client that shows the stopped command as a success.
+        let status = if stop == "cancelled" {
+            "failed"
+        } else {
+            "completed"
+        };
         for call in std::mem::take(&mut self.running) {
             self.update(
                 json!({ "sessionUpdate": "tool_call_update", "toolCallId": call,
-                                "status": "completed" }),
+                                "status": status }),
             )?;
         }
         self.reply(id, json!({ "stopReason": stop }))
