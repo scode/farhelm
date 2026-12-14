@@ -485,9 +485,6 @@ consequences.
 - [`trailing-slash-empty-settings.md`](trailing-slash-empty-settings.md) — With no choices available, the menu closes
   and tells you to reopen a list it cannot show.
 
-- [`trailing-close-busy.md`](trailing-close-busy.md) — A tunnel finishing its close can erase the explanation of a later
-  failed Cmd-click.
-
 - [`trailing-clear-discard-covered.md`](trailing-clear-discard-covered.md) — An upload error can cover the last line
   showing how many attachments the host discarded.
 

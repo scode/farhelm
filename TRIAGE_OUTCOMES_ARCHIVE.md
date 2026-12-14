@@ -56727,3 +56727,34 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided, refusing with the "covered" explanation the approval-card cover uses, since "enlarge the
   window" cannot help. Change `qnowptyusytvlnmqnzourqxmlkwrorqx`, bookmark
   `plan/tunnels-and-transcript-links/05-tunnel-overlay`, [#5555](https://github.com/scode/farhelm/pull/5555/changes).
+
+## trailing-close-busy.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on main (04a8d5a6) by source inspection (timing of zero-frame vs mid-display erasure not
+  measured at runtime). In `crates/gui/farhelm-gui/src/terminal/tunnels.rs:481-495`, `Tunnels::close` sets
+  `self.closing = true` and starts a close batch on `OpKey::tunnels(&self.session)`. The tunnel list only disables close
+  buttons (`tunnels.rs:1086,1103`), leaving link gestures active in both terminals and direct-agent transcripts
+  (`direct_agent/links.rs:768-772`, `terminal/attached.rs:2659-2664`). A Cmd-click during the close hits `Tunnels::open`
+  -> `send_open` -> `start` (`tunnels.rs:446-463`), where `operations.start` returns `Err(NotStarted::Busy(_))` and line
+  460 writes `self.failures = vec![BUSY]`. When the close batch finishes (`tunnels.rs:504-510`), `close_next`
+  unconditionally executes `self.failures = failures;` (empty on success, or containing an earlier close error),
+  overwriting the busy refusal. Contradicts `CONTRACT/open-url-and-tunnels.md` R-14Z7Z, `CONTRACT/helm-connection.md`
+  R-97RYH, and `CONTRACT/global.md` R-0GZCQ. Not covered by `plans/queue/link-and-tunnel-consent.md` or `BUGS.md`. Not
+  marked `covered_filter` under "Rare, self-correcting glitches and imprecise diagnostics" because the independent check
+  (DR30) noted the window spans the full close batch (including multi-tunnel `Close all`) and an already-visible notice
+  can vanish mid-view, and `review_feedback_queue/FILTER.md` states that unclear matches do not match.
+- Decision: Accepted Q3 per-item recommendation (`fix code`: The fix is only a few lines in one file, cleanly satisfies
+  the rule that tunnel failures stay visible until dismissed, and avoids confusing silent no-ops during a multi-tunnel
+  Close all.) on the 2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
+- Completion criteria: Prevent a finishing tunnel close batch in
+  `crates/gui/farhelm-gui/src/terminal/tunnels.rs::close_next` from discarding a busy refusal recorded while the close
+  was in flight (e.g., keep busy/open refusals separate from the batch's accumulated close failures, or append rather
+  than replacing `self.failures` when a later busy notice was recorded). Add a regression test verifying that a
+  Cmd-click refused as busy during a pending close keeps its refusal notice visible after the close succeeds until
+  dismissed or a newer tunnel action starts. If execution reveals significant complexity the plan didn’t anticipate, use
+  `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and
+  its index entry.
+- Execution: Fixed as decided. Change `rkyrpzslnqqovnnyosnzsuusrqlrynqn`, bookmark
+  `plan/tunnels-and-transcript-links/06-close-busy`,
+  [#5561](https://github.com/scode/farhelm/pull/5561/changes).
