@@ -249,10 +249,6 @@ consequences.
   tooling: the rotation drift driver accepts the slash-menu row as the typed command's echo, so Enter can fire on a
   partial or different command.
 
-- [`trailing-boat-pool-and-lease-bugs.md`](trailing-boat-pool-and-lease-bugs.md) — Maintainer tooling: six bugs in
-  `scripts/boat/` across lease renewal/release, unlocked `pool down()` reads, exit-0 on missing exec frames, `NaN`
-  `--budget` bypass, and unguarded `JSON.parse` orphaning sandboxes.
-
 - [`trailing-drift-and-screen-test-gaps.md`](trailing-drift-and-screen-test-gaps.md) — Test tooling:
   `subagent_rejection` omits liveness/refusal checks while polling, `omp-child.py` stops `SIGKILL` escalation once the
   direct child exits, and `screen_status::Session::idle_after` omits documented trust assertions.

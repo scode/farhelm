@@ -58282,3 +58282,40 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `twruozpw`, bookmark
   `plan/maintainer-harness-tooling/09-boat-harness-comment-and`,
   [#5601](https://github.com/scode/farhelm/pull/5601/changes).
+
+## trailing-boat-pool-and-lease-bugs.md
+
+- Outcome: `fix code`.
+- Assessment: All 6 of 6 sub-items confirmed on main (04a8d5a6) (sub-item 4's external `boat` CLI
+  exit-0-without-exit-frame behavior is unverified from source, though the missing code guard is confirmed): (1) g01/f1:
+  runRenew (scripts/boat/boat-tests.ts:601-614) commits writeLease inside withPoolLock before running ensureTtl outside
+  the lock, fails to exclude m.dirty (as does extend at line 835), and succeeds even with zero usable members in
+  pool.json. (2) g01/f2: down() (scripts/boat/pool.ts:688-720) reads const pool = readPool() at line 689 before
+  acquiring withPoolLock at line 690, deletes readPool() inside the lock (line 703), then checks listing.sandboxes and
+  logs deleted count against the stale pre-lock pool (lines 713-719). (3) g01/f3: runRelease
+  (scripts/boat/boat-tests.ts:618-634) prints the full doomed list as deleted (line 625) instead of excluding stuck, and
+  prints "the lease had expired" (lines 626-630) whenever a.delete && !doomed.length && !lease.disposable even when the
+  lease is live and releaseDeletions (pool.ts:400-405) returned [] because members were already gone or shared. (4)
+  g01/f4: bexec (pool.ts:109-116) keeps r.code when !res.sawExit without forcing nonzero; if local boat exec exits 0
+  without an exit frame, bexecOk (pool.ts:119-124) deletes the sandbox via markDirty and returns success, runExec
+  (boat-tests.ts:769-773) deletes it and exits 0, and runRust (boat-tests.ts:367) checks only r.code === 0 without
+  checking r.staged. (5) g01/f5: boat-tests.ts:811 sets config.budget = Number(a.budget) without validation; malformed
+  input yields NaN so room < missing (pool.ts:603) is false and bypasses the budget guard (up --count at line 823 is
+  similarly unvalidated). (6) g01/f6: create() (pool.ts:489-495) uses unguarded .map((l) => JSON.parse(l)) on boat new
+  stdout, so a non-JSON or truncated line throws before writePool (line 494) records an already-emitted sandbox ID and
+  hides r.stderr. No spec rule governs scripts/boat/.
+- Decision: Accepted Q6 per-item recommendation (`fix code`: Several of these bugs can silently leave billing sandboxes
+  orphaned, extend broken sandboxes, or bypass the sandbox budget cap, and all six are small, self-contained fixes in
+  two scripts.) on the 2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
+- Completion criteria: Fix all six defects in scripts/boat/boat-tests.ts and scripts/boat/pool.ts with unit tests: (1)
+  in runRenew, validate usable (!m.dirty) members, push TTLs before committing writeLease under withPoolLock
+  (re-checking lease liveness), and skip m.dirty in extend; (2) in down(), read the pool snapshot inside withPoolLock
+  right before deleteMembers and use that snapshot for post-delete verification and count; (3) in runRelease, exclude
+  stuck from the deleted output and gate the expired message on !leaseLive(lease, now); (4) in bexec, force a nonzero
+  code when !res.sawExit (and check staged in runRust); (5) validate --budget and up --count as positive safe integers
+  and invert the claim() room guard to !(room >= missing); (6) parse boat new stdout lines safely with try/catch in
+  create() so emitted IDs are recorded and stderr is surfaced. If execution reveals significant complexity the plan
+  didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
+  Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `pwksopym`, bookmark `plan/maintainer-harness-tooling/10-boat-pool-and-lease`,
+  [#5602](https://github.com/scode/farhelm/pull/5602/changes).

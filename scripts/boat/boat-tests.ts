@@ -37,7 +37,7 @@
  */
 import $ from "jsr:@david/dax@0.50.1";
 import { parseArgs } from "jsr:@std/cli@1.0.32/parse-args";
-import { assertEquals, assertThrows } from "jsr:@std/assert@1.0.19";
+import { assertEquals, assertStringIncludes, assertThrows } from "jsr:@std/assert@1.0.19";
 import {
   bexec,
   bexecOk,
@@ -314,8 +314,8 @@ async function rustShard(
 }
 
 async function runRust(a: Record<string, string>, filter: string[]) {
-  const n = Number(a.shards);
-  if (!(n >= 1)) throw new Error("--shards <n> is required");
+  if (a.shards === undefined) throw new Error("--shards <n> is required");
+  const n = positiveInt(a.shards, 1, "--shards");
   const skipPodman = Deno.env.get("FARHELM_TEST_SKIP_PODMAN") === "1";
   const nextest = await nextestDir();
   const reuse = Boolean(a["reuse-stage"]);
@@ -364,7 +364,8 @@ async function runRust(a: Record<string, string>, filter: string[]) {
     if (!reuse && results.every((r) => r.staged)) {
       await withPoolLock((held) => writeRustStage(held, restage(readRustStage(), REPO, members.map((m) => m.name))));
     }
-    console.log(results.every((r) => r.code === 0) ? "ALL SHARDS PASSED" : "SOME SHARDS FAILED");
+    // `staged` is false when a shard's exec ended without its exit frame: its code then says nothing about the tests.
+    console.log(results.every((r) => r.code === 0 && r.staged) ? "ALL SHARDS PASSED" : "SOME SHARDS FAILED");
   } finally {
     locks.forEach(releaseMemberLock);
     if (pack) await $`rm -rf ${pack}`;
@@ -465,13 +466,17 @@ async function docsOnMember(
   return r.code === 0 && extracted;
 }
 
+/** A count from the command line: a positive safe integer, or `fallback` when the flag is absent. Anything else is
+ * refused before it is used: `Number` turns a typo into NaN, and NaN passes a `<` guard such as the pool's budget. */
+function positiveInt(value: string | undefined, fallback: number, flag: string): number {
+  const n = Number(value ?? fallback);
+  if (!Number.isSafeInteger(n) || n < 1) throw new Error(`${flag} must be a positive integer`);
+  return n;
+}
+
 /** A malformed limit must fail while the previous capture and previews are still intact. */
 function docsMemberLimit(value: string | undefined): number {
-  const requested = Number(value ?? config.budget);
-  if (!Number.isSafeInteger(requested) || requested < 1) {
-    throw new Error("--members must be a positive integer");
-  }
-  return Math.min(requested, config.budget);
+  return Math.min(positiveInt(value, config.budget, "--members"), config.budget);
 }
 
 /** The docs screenshots on the pool: a full capture on one member, or selected pages and shots spread over up to
@@ -546,8 +551,7 @@ async function runGui(a: Record<string, string>, suites: string[]) {
  * never has a moment where its members are free. */
 async function runLease(a: Record<string, string>) {
   const minutes = leaseMinutes(a.minutes);
-  const count = Number(a.count ?? "1");
-  if (!Number.isSafeInteger(count) || count < 1) throw new Error("--count must be a positive integer");
+  const count = positiveInt(a.count, 1, "--count");
   const problem = treePathProblem(REPO);
   if (problem) throw new Error(`unsupported checkout path ${REPO}: ${problem}`);
   const id = crypto.randomUUID();
@@ -597,20 +601,53 @@ export function renewedLease(lease: Lease, minutes: number, now: number): Lease 
   return { ...lease, expires: new Date(now + minutes * 60_000).toISOString() };
 }
 
-/** `renew`: see `renewedLease`; also pushes the members' hard deadlines past the new expiry. */
+/** The members a renewal pushes deadlines for: the lease's members still in the pool and not dirty (a dirty one is
+ * waiting to be deleted). A lease with none left has nothing to renew, so that is refused rather than reported as a
+ * renewal. */
+function renewMembers(lease: Lease, pool: Member[]): Member[] {
+  const ids = new Set(lease.members.map((m) => m.id));
+  const usable = pool.filter((m) => ids.has(m.id) && !m.dirty);
+  if (!usable.length) throw new Error(`lease ${lease.id} has no usable member left; take a new lease`);
+  return usable;
+}
+
+/** `renew`: see `renewedLease`; also pushes the members' hard deadlines past the new expiry. The lease file is written
+ * only after the deadlines are pushed, as `lease` does, so it never promises members past a deadline boat may stop
+ * them at; it is re-read then, so a lease released or expired meanwhile is not brought back. A renew that fails
+ * part way (a member deleted meanwhile, say) leaves the lease at its old expiry, and running it again is safe. */
 async function runRenew(a: Record<string, string>) {
   const minutes = leaseMinutes(a.minutes);
-  const lease = await withPoolLock((held) => {
+  const { renewed, members } = await withPoolLock(() => {
     const found = readLease(a.lease ?? "");
     if (!found) throw new Error(`no lease ${a.lease}`);
-    const lease = renewedLease(found, minutes, Date.now());
+    const renewed = renewedLease(found, minutes, Date.now());
+    return { renewed, members: renewMembers(renewed, readPool()) };
+  });
+  const ttl = leaseTtlSeconds(Date.parse(renewed.expires), Date.now());
+  await Promise.all(members.map((m) => ensureTtl(m, ttl)));
+  const lease = await withPoolLock((held) => {
+    const current = readLease(renewed.id);
+    if (!current) throw new Error(`lease ${renewed.id} was released while it was being renewed`);
+    const lease = renewedLease(current, minutes, Date.now());
+    // The expiry the deadlines were pushed for, unless another renewal meanwhile set a later one.
+    lease.expires = Date.parse(current.expires) > Date.parse(renewed.expires) ? current.expires : renewed.expires;
     writeLease(held, lease);
     return lease;
   });
-  const ids = new Set(lease.members.map((m) => m.id));
-  const ttl = leaseTtlSeconds(Date.parse(lease.expires), Date.now());
-  await Promise.all(readPool().filter((m) => ids.has(m.id)).map((m) => ensureTtl(m, ttl)));
   console.log(`lease ${lease.id} expires ${lease.expires}`);
+}
+
+/** What `release` prints: the members it deleted, leaving out any whose delete boat did not confirm (those stay in the
+ * pool, dirty, and the caller reports them), and, when `--delete` deleted nothing, the actual reason. */
+function releaseReport(lease: Lease, doomed: Member[], stuck: string[], del: boolean, now: number): string[] {
+  const deleted = doomed.filter((m) => !stuck.includes(m.name)).map((m) => m.name);
+  const lines = [`released ${lease.id}${deleted.length ? `; deleted ${deleted.join(", ")}` : ""}`];
+  if (del && !doomed.length && !lease.disposable) {
+    const expired = "the lease had expired, so its members may be another run's by now (`down` deletes the pool)";
+    const held = "none of its members is still in the pool without another unexpired lease holding it";
+    lines.push(`nothing deleted: ${leaseLive(lease, now) ? held : expired}`);
+  }
+  return lines;
 }
 
 /** `release`: ends a lease. Members keep their trees for a later lease from the same checkout unless `--delete` asks
@@ -619,15 +656,11 @@ async function runRelease(a: Record<string, string>) {
   const stuck = await withPoolLock(async (held) => {
     const lease = readLease(a.lease ?? "");
     if (!lease) throw new Error(`no lease ${a.lease}`);
-    const doomed = releaseDeletions(lease, readLeases(), readPool(), Boolean(a.delete), Date.now());
+    const now = Date.now();
+    const doomed = releaseDeletions(lease, readLeases(), readPool(), Boolean(a.delete), now);
     const stuck = doomed.length ? await deleteForRelease(held, doomed) : [];
     removeLease(held, lease.id);
-    console.log(`released ${lease.id}${doomed.length ? `; deleted ${doomed.map((m) => m.name).join(", ")}` : ""}`);
-    if (a.delete && !doomed.length && !lease.disposable) {
-      console.log(
-        "nothing deleted: the lease had expired, so its members may be another run's by now (`down` deletes the pool)",
-      );
-    }
+    for (const line of releaseReport(lease, doomed, stuck, Boolean(a.delete), now)) console.log(line);
     return stuck;
   });
   if (stuck.length) throw new Error(`boat did not confirm deleting ${stuck.join(", ")}; they stay in the pool, dirty`);
@@ -808,7 +841,7 @@ if (import.meta.main) {
   config.scratch = a.scratch;
   if (a.repo) REPO = Deno.realPathSync(a.repo);
   config.prefix = a.prefix ?? defaultPrefix(REPO);
-  if (a.budget) config.budget = Number(a.budget);
+  if (a.budget !== undefined) config.budget = positiveInt(a.budget, config.budget, "--budget");
   await $`mkdir -p ${config.scratch}`;
   const tail = (args["--"] ?? []).map(String);
   if (["rust", "gui", "docs", "exec"].includes(cmd) && !a.out) throw new Error("--out <dir> is required");
@@ -820,7 +853,7 @@ if (import.meta.main) {
     targetAlias(REPO, TARGET);
   }
   if (cmd === "up") {
-    const locks = await claim(Number(a.count ?? "1"), a.type ?? "large", { holder: "up" });
+    const locks = await claim(positiveInt(a.count, 1, "--count"), a.type ?? "large", { holder: "up" });
     locks.forEach(releaseMemberLock);
     await status();
   } else if (cmd === "lease") await runLease(a);
@@ -832,7 +865,10 @@ if (import.meta.main) {
   else if (cmd === "docs") await runDocs(a, (args.only ?? []).map(String));
   else if (cmd === "status") await status();
   else if (cmd === "extend") {
-    for (const m of readPool()) await $`boat extend ${m.id} --ttl ${a.ttl ?? String(MIN_TTL_S)}`.quiet();
+    // A dirty member is waiting to be deleted; extending it would only keep it billing longer.
+    for (const m of readPool().filter((m) => !m.dirty)) {
+      await $`boat extend ${m.id} --ttl ${a.ttl ?? String(MIN_TTL_S)}`.quiet();
+    }
     await status();
   } else if (cmd === "down") await down(Boolean(a.force));
   else {
@@ -992,6 +1028,62 @@ Deno.test("docs member limits reject malformed sizes before a capture can be pre
   for (const invalid of ["many", "0", "1.5", "Infinity"]) {
     assertThrows(() => docsMemberLimit(invalid), Error, "--members must be a positive integer");
   }
+});
+
+/** `Number` turns a malformed count into NaN, which slips past the budget's comparison and creates paid sandboxes.
+ * Pins that the count flags' shared parser (`--budget`, `--count`, `--members`, `--shards`) accepts a positive integer or takes its default when absent, and refuses anything else
+ * with the flag's name. */
+Deno.test("count flags must be positive integers", () => {
+  assertEquals(positiveInt("3", 1, "--count"), 3);
+  assertEquals(positiveInt(undefined, 7, "--budget"), 7);
+  for (const invalid of ["many", "0", "-2", "1.5", "Infinity", "NaN", ""]) {
+    assertThrows(() => positiveInt(invalid, 1, "--budget"), Error, "--budget must be a positive integer");
+  }
+});
+
+/** A three-member lease (members a, b, c) expiring at `expires` (epoch ms), for the renew and release tests. */
+const testLease = (expires: number, disposable = false): Lease => ({
+  id: "L",
+  checkout: "/w/repo",
+  label: "",
+  members: [{ name: "a", id: "id-a" }, { name: "b", id: "id-b" }, { name: "c", id: "id-c" }],
+  expires: new Date(expires).toISOString(),
+  disposable,
+  created: "",
+});
+/** A pool member whose id is `id-<name>`, matching `testLease`'s members. */
+const testMember = (name: string, dirty = false): Member => ({
+  name,
+  id: `id-${name}`,
+  type: "large",
+  created: "",
+  dirty,
+});
+
+/** A renewal that pushes no deadline would leave the lease promising members boat may stop. Pins that only the lease's
+ * members still in the pool and not dirty are renewed, and that a lease with none of those is refused. */
+Deno.test("a renewal covers only the lease's usable members and refuses a lease with none", () => {
+  const lease = testLease(Date.now() + 60_000);
+  const pool = [testMember("a", true), testMember("b"), testMember("x")];
+  assertEquals(renewMembers(lease, pool).map((m) => m.name), ["b"]);
+  assertThrows(() => renewMembers(lease, [testMember("a", true)]), Error, "no usable member left");
+});
+
+/** `release` is how an agent learns what it still pays for. Pins that a member whose delete boat did not confirm is
+ * not reported deleted, that an expired lease's empty `--delete` says it expired, and that a live one's says its
+ * members were gone or held elsewhere instead; without `--delete`, and for a disposable lease, no reason is added. */
+Deno.test("release reports only confirmed deletions and why nothing was deleted", () => {
+  const now = Date.now();
+  const live = testLease(now + 60_000);
+  const expired = testLease(now - 60_000);
+  assertEquals(releaseReport(live, [testMember("a"), testMember("b")], ["b"], true, now), ["released L; deleted a"]);
+  assertEquals(releaseReport(live, [testMember("a")], ["a"], true, now), ["released L"]);
+  const [, liveReason] = releaseReport(live, [], [], true, now);
+  assertStringIncludes(liveReason, "without another unexpired lease");
+  const [, expiredReason] = releaseReport(expired, [], [], true, now);
+  assertStringIncludes(expiredReason, "the lease had expired");
+  assertEquals(releaseReport(live, [], [], false, now), ["released L"]);
+  assertEquals(releaseReport(testLease(now + 60_000, true), [], [], true, now), ["released L"]);
 });
 
 Deno.test("a selected docs run clears only its outputs and invalidates a prior full capture", async () => {

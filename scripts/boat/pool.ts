@@ -82,7 +82,8 @@ export type Member = { name: string; id: string; type: string; created: string; 
 export type ExecResult = { code: number; out: string; sawExit: boolean };
 
 /** Reads the JSON-line frames `boat exec --timeout 0` prints: the command's output, its exit code, and whether the
- * stream ended with an exit frame at all. Without one the remote command may still be running. */
+ * stream ended with an exit frame at all. Without one the remote command may still be running, so the result is a
+ * failure even when the local client exited 0: a caller that checks only the code must not take it for a pass. */
 export function readFrames(stdout: string, localCode: number): ExecResult {
   let out = "";
   let code = localCode;
@@ -100,6 +101,7 @@ export function readFrames(stdout: string, localCode: number): ExecResult {
       out += line + "\n";
     }
   }
+  if (!sawExit && code === 0) code = 1;
   return { code, out, sawExit };
 }
 
@@ -464,6 +466,25 @@ export async function memberLockHolder(m: Member): Promise<string | null> {
 
 // --- members: creation, bootstrap, deletion
 
+/** The JSON frames `boat new --json` printed, and the lines that were not JSON. A line that does not parse (a warning,
+ * or a frame cut short) must not hide the frames around it: one of them may carry the id of a sandbox that already
+ * exists and bills, which the pool has to record so it can delete it. */
+export function parseNewFrames(stdout: string): { frames: Record<string, unknown>[]; other: string[] } {
+  const frames: Record<string, unknown>[] = [];
+  const other: string[] = [];
+  for (const line of stdout.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const f = JSON.parse(line);
+      if (f && typeof f === "object" && !Array.isArray(f)) frames.push(f);
+      else other.push(line);
+    } catch {
+      other.push(line);
+    }
+  }
+  return { frames, other };
+}
+
 /** Creates `count` members after checking that every start is free. Never retries a refused or paid start. Called with
  * the pool lock held, so concurrent claims cannot both spend the same room in the budget or the start window; boat
  * returns once a sandbox is ready, so this holds the lock for about half a minute, which is acceptable because the pool
@@ -486,13 +507,16 @@ async function create(held: PoolHeld, count: number, type: string): Promise<Memb
     const r = await $`boat new --no-env --no-snapshots --no-monitoring --type ${type} --ttl ${
       String(MIN_TTL_S)
     } --name ${name} --json`.noThrow().stdout("piped").stderr("piped");
-    const frames = r.stdout.split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
-    const id = frames.find((f) => f.id)?.id;
-    if (!id) throw new Error(`boat new ${name} failed: ${r.stderr.slice(-1000)}`);
+    const { frames, other } = parseNewFrames(r.stdout);
+    const id = frames.map((f) => f.id).find((v): v is string => typeof v === "string" && v !== "");
+    const detail = `${r.stderr.slice(-1000)}${other.length ? `\nother output: ${other.join("\n").slice(-1000)}` : ""}`;
+    if (!id) throw new Error(`boat new ${name} failed (exit ${r.code}): ${detail}`);
     const m = { name, id, type, created: new Date().toISOString() };
     // Recorded before checking readiness: a sandbox that exists is the pool's to delete, ready or not.
     writePool(held, [...readPool(), m]);
-    if (!frames.some((f) => f.event === "ready")) throw new Error(`boat new ${name} (${id}) never reported ready`);
+    if (!frames.some((f) => f.event === "ready")) {
+      throw new Error(`boat new ${name} (${id}) never reported ready: ${detail}`);
+    }
     console.log(`created ${name} ${id} (${type})`);
     return m;
   }));
@@ -600,7 +624,8 @@ export async function claim(n: number, type: string, opts: ClaimOptions): Promis
     if (missing > 0) {
       const room = config.budget - readPool().length;
       try {
-        if (room < missing) {
+        // Inverted on purpose: NaN fails every comparison, so `room < missing` would let a malformed budget through.
+        if (!(room >= missing)) {
           throw new Error(
             `need ${missing} more ${type} sandboxes, but the budget of ${config.budget} leaves room for ${room}`,
           );
@@ -686,11 +711,13 @@ export async function status() {
 /** Deletes every member and every record, refusing while a lease is unexpired or a process is using a member unless
  * `force`. Members whose delete boat does not confirm stay listed and are reported. */
 export async function down(force: boolean) {
-  const pool = readPool();
-  const stuck = await withPoolLock(async (held) => {
+  // The pool is read under the lock: one read before it could miss a member a concurrent claim created meanwhile, which
+  // would be deleted below yet left out of the check and the count afterwards.
+  const { stuck, pool } = await withPoolLock(async (held) => {
+    const pool = readPool();
     const locks: MemberLock[] = [];
     const busy: string[] = [];
-    for (const m of readPool()) {
+    for (const m of pool) {
       const lock = await tryMemberLock(m, "down");
       if (lock) locks.push(lock);
       else busy.push(m.name);
@@ -700,23 +727,32 @@ export async function down(force: boolean) {
       if (blockers.length && !force) {
         throw new Error(`not deleting the pool (pass --force to anyway):\n  ${blockers.join("\n  ")}`);
       }
-      const names = await deleteMembers(held, readPool());
+      const names = await deleteMembers(held, pool);
       for (const l of readLeases()) removeLease(held, l.id);
       writeRustStage(held, {});
       writeTrees(held, {});
-      return names;
+      return { stuck: names, pool };
     } finally {
       locks.forEach(releaseMemberLock);
     }
   });
   const listing = JSON.parse(await $`boat list --all --json`.text());
+  console.log(downReport(pool, listing.sandboxes, stuck));
+}
+
+/** What `down` reports once boat lists what is left: each member of the deleted `pool` that boat still lists as not
+ * deleted, plus each one whose delete boat did not confirm (`stuck`), or else how many were deleted. */
+export function downReport(
+  pool: Member[],
+  sandboxes: { name: string; id: string; state: string }[],
+  stuck: string[],
+): string {
   const ids = new Set(pool.map((m) => m.id));
-  const left = listing.sandboxes.filter((s: { id: string; state: string }) => ids.has(s.id) && s.state !== "deleted");
-  const present = left.map((s: { name: string; id: string }) => `${s.name} ${s.id}`);
+  const present = sandboxes.filter((s) => ids.has(s.id) && s.state !== "deleted").map((s) => `${s.name} ${s.id}`);
   for (const name of stuck) {
-    if (!present.some((p: string) => p.startsWith(`${name} `))) present.push(`${name} (unconfirmed)`);
+    if (!present.some((p) => p.startsWith(`${name} `))) present.push(`${name} (unconfirmed)`);
   }
-  console.log(present.length ? `STILL PRESENT: ${present.join(", ")}` : `deleted ${pool.length}`);
+  return present.length ? `STILL PRESENT: ${present.join(", ")}` : `deleted ${pool.length}`;
 }
 
 /** Deletes members of a released lease (see `releaseDeletions`), refusing, with nothing changed, when a process is
@@ -904,4 +940,31 @@ Deno.test("an exec's frames give its output and exit code, and say when the exit
   ].join("\n");
   assertEquals(readFrames(frames, 3), { code: 3, out: "a\nb\n", sawExit: true });
   assertEquals(readFrames('{"type":"stdout","data":"x"}', 143), { code: 143, out: "x", sawExit: false });
+  // The local client can exit 0 without an exit frame; that is still not a pass.
+  assertEquals(readFrames('{"type":"stdout","data":"x"}', 0), { code: 1, out: "x", sawExit: false });
+});
+
+/** A sandbox boat created bills until deleted, so its id must reach the pool even when other output around it is not
+ * JSON. Pins that each line parses on its own, that non-JSON lines (and JSON that is not a frame) are kept for the
+ * error, and that nothing is dropped from the frames that did parse. */
+Deno.test("boat new's frames survive output lines that are not JSON", () => {
+  const out = ['{"id":"sbx-1","name":"p1"}', "warning: something", '{"event":"rea', "[1]", '{"event":"ready"}', ""];
+  assertEquals(parseNewFrames(out.join("\n")), {
+    frames: [{ id: "sbx-1", name: "p1" }, { event: "ready" }],
+    other: ["warning: something", '{"event":"rea', "[1]"],
+  });
+  assertEquals(parseNewFrames(""), { frames: [], other: [] });
+});
+
+/** `down` reports against the pool it read under the lock and deleted, so a member created just before the lock is
+ * still accounted for; the lock ordering itself lives in `down` and is not exercised here. Pins that a member boat still lists is reported present, a delete boat did not
+ * confirm is reported even when the listing omits it, and otherwise the count is the deleted pool's. */
+Deno.test("down reports what is left of the pool it deleted", () => {
+  const pool = [member("p1", "id-p1"), member("p2", "id-p2")];
+  assertEquals(downReport(pool, [{ name: "p1", id: "id-p1", state: "deleted" }], []), "deleted 2");
+  assertEquals(
+    downReport(pool, [{ name: "p2", id: "id-p2", state: "running" }, { name: "x", id: "id-x", state: "running" }], []),
+    "STILL PRESENT: p2 id-p2",
+  );
+  assertEquals(downReport(pool, [], ["p1"]), "STILL PRESENT: p1 (unconfirmed)");
 });
