@@ -12030,6 +12030,285 @@ fn a_default_moved_since_it_was_shown_is_not_run() {
     });
 }
 
+// ---- A row's click and the menu it was pressed in --------------------------------------------------------------------
+
+impl Harness<'_> {
+    /// Where the menu row with element id `id` is in a fresh frame.
+    fn row_center(&mut self, id: &str) -> gpui::Point<gpui::Pixels> {
+        test_support::frame(self.cx)
+            .into_iter()
+            .find(|node| node.element_id.as_deref() == Some(id))
+            .unwrap_or_else(|| panic!("{id} was not drawn"))
+            .bounds
+            .center()
+    }
+
+    /// `keep` queued mid-turn and `draft words` in the editor, then replaced whole by a typed `/`, which opens the menu
+    /// with Farhelm's `/clear` on top; returns where that row is in the frame shown. The `/` replacing a selection is
+    /// one edit Undo takes back, restoring `draft words`.
+    fn slash_over_draft_words(&mut self) -> gpui::Point<gpui::Pixels> {
+        self.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+        self.choose();
+        self.submit("keep");
+        self.type_in("draft words");
+        test_support::select_all_text(self.cx);
+        self.type_in("/");
+        assert_eq!(
+            self.read(|view, cx| view.draft(cx)).as_deref(),
+            Some("/"),
+            "the premise: the `/` replaced the draft"
+        );
+        assert!(self.menu_open(), "the premise: the menu opened");
+        test_support::show_next_frame(self.cx);
+        self.row_center("direct-agent-slash-clear")
+    }
+
+    /// Run `act`, then move the held left button one pixel and release it there, all in one update, so that no frame is
+    /// drawn in between. The test harness draws a changed window whenever it settles, but GPUI on a real display draws
+    /// only at the next frame request, and a release before then reaches the listeners of the frame drawn before `act`;
+    /// that part of the real order this models. It does not model when `act`'s effects land: within one update the
+    /// editor's change event and the menu's close wait until the update ends, after the release, where a real display
+    /// handles them first. So a test through here exercises the release's comparison of the draft text and its check
+    /// that the menu is open as of the release, not the dropping of the press that an edit or close does on a real
+    /// display. The move matters after a key: GPUI drops a release that follows a key with no pointer motion between,
+    /// and a slight move within the row brings the pointer back into play.
+    fn release_right_after(
+        &mut self,
+        at: gpui::Point<gpui::Pixels>,
+        act: impl FnOnce(&mut Window, &mut gpui::App),
+    ) {
+        let to = gpui::point(at.x + px(1.), at.y);
+        self.cx.update(|window, cx| {
+            act(window, cx);
+            window.dispatch_event(
+                gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                    position: to,
+                    pressed_button: Some(MouseButton::Left),
+                    modifiers: Modifiers::none(),
+                }),
+                cx,
+            );
+            window.dispatch_event(
+                gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                    button: MouseButton::Left,
+                    position: to,
+                    modifiers: Modifiers::none(),
+                    click_count: 1,
+                }),
+                cx,
+            );
+        });
+        settle(self.cx);
+    }
+}
+
+/// Why: the triage of `trailing-slash-release-undo`. GPUI hands a release to the listeners of the frame last drawn, so
+/// a press on a menu row, Undo restoring the draft the `/` replaced, and a release before the next frame ran the row of
+/// a menu Undo had left: `/clear` then discarded the queue and cleared the draft Undo had just brought back. A click runs
+/// only while the menu it was pressed in is open over the same draft (R-51AQN).
+///
+/// Spec: with `keep` queued and `draft words` replaced by `/`, a press on Farhelm's `/clear` row, then an Undo and a
+/// release on the same spot with no frame drawn between them, send nothing: no new conversation, `keep` still queued,
+/// the draft `draft words` and the menu closed.
+#[gpui::test]
+fn undo_between_press_and_release_cancels_the_click(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let at = h.slash_over_draft_words();
+    h.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    assert!(
+        h.sent().is_empty(),
+        "the premise: the press alone runs nothing"
+    );
+    // Straight to the editor, as its key would go: `Window::dispatch_action` would defer it past the release.
+    let editor = h.read(|view, cx| view.composer_focus(cx)).unwrap();
+    h.release_right_after(at, |window, cx| {
+        let undo = crate::components::EditCommand::Undo.action();
+        editor.dispatch_action(&*undo, window, cx);
+    });
+    assert!(h.sent().is_empty(), "no new conversation");
+    assert_eq!(h.read(|view, _| view.queued()), ["keep"]);
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("draft words"),
+        "Undo's draft stands"
+    );
+    assert!(!h.menu_open(), "Undo closed the menu");
+}
+
+/// Why: the triage decision cancels the click if the menu closed before the release, not only if the draft changed.
+/// Escape between a press and its release leaves the draft as it was, so only the menu's closing tells (R-51AQN).
+///
+/// Spec: with `keep` queued and `draft words` replaced by `/`, a press on Farhelm's `/clear` row, then Escape and a
+/// release on the same spot with no frame drawn between them, send nothing: no new conversation, `keep` still queued,
+/// the draft `/` and the menu closed.
+#[gpui::test]
+fn escape_between_press_and_release_cancels_the_click(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let at = h.slash_over_draft_words();
+    h.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    assert!(
+        h.sent().is_empty(),
+        "the premise: the press alone runs nothing"
+    );
+    h.release_right_after(at, |window, cx| {
+        window.dispatch_keystroke(gpui::Keystroke::parse("escape").unwrap(), cx);
+    });
+    assert!(h.sent().is_empty(), "no new conversation");
+    assert_eq!(h.read(|view, _| view.queued()), ["keep"]);
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/"));
+    assert!(!h.menu_open(), "Escape closed the menu");
+}
+
+/// Why: the check that cancels a click across an edit must leave an ordinary click alone: a press and release on a row
+/// of the menu still open over the same draft runs that row (R-QHC43, R-51AQN).
+///
+/// Spec: with `keep` queued and `draft words` replaced by `/`, a press and a release on Farhelm's `/clear` row with
+/// nothing in between ask for a new conversation, discard `keep` and empty the editor.
+#[gpui::test]
+fn an_ordinary_press_and_release_on_a_row_runs_it(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let at = h.slash_over_draft_words();
+    h.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    h.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+    assert!(h.read(|view, _| view.queued().is_empty()));
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
+}
+
+/// Why: the triage decision binds a click to the row it was pressed on, not to the spot under the pointer. The agent can
+/// replace its rows while the button is held, with the menu still open over the same draft, so neither of the release
+/// checks above catches it; a row that slid under the pointer was never pressed, and running it would set a value the
+/// user never pointed at. GPUI keeps a pending press in state keyed by the element's id, and a row's id names what it
+/// shows (R-SAMRN), so this pins that pairing against an id that drifts toward position or display text (R-51AQN).
+///
+/// Spec: with models `a` (current), `b` and `c` and `/model ` typed, a press on `b`'s row, then the agent replacing `b`
+/// with `d`, shown under the same name `B` and drawn in `b`'s place, then a release on the same spot, set no value and
+/// leave `/model ` in the editor with the menu open; a fresh press and release there then set `d`.
+#[gpui::test]
+fn a_row_that_replaced_the_pressed_one_is_not_run(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let models = |choices: &[(&str, &str)]| SessionMeta {
+        config_options: vec![option("model", ConfigCategory::Model, "a", choices)],
+        ..SessionMeta::default()
+    };
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        models(&[("a", "A"), ("b", "B"), ("c", "C")]),
+    ));
+    h.choose();
+    h.type_in("/model ");
+    test_support::show_next_frame(h.cx);
+    let at = h.row_center("direct-agent-slash-choice-b");
+    h.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    h.send(DirectAgentOutput::SessionMetaUpdated(models(&[
+        ("a", "A"),
+        ("d", "B"),
+        ("c", "C"),
+    ])));
+    test_support::show_next_frame(h.cx);
+    assert_eq!(
+        h.row_center("direct-agent-slash-choice-d"),
+        at,
+        "the premise: `d` is drawn where `b` was pressed"
+    );
+    h.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    assert!(h.sent().is_empty(), "no value was set");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/model ")
+    );
+    assert!(h.menu_open(), "the menu stays open");
+    // The control: the spot itself takes a click, so the release above ran nothing because of whose press it was.
+    h.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    h.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    assert_eq!(h.sent(), [set_config("model", "d")]);
+}
+
+impl Harness<'_> {
+    /// `keep` queued mid-turn and `/cl` typed, with the frame listing Farhelm's `/clear` shown, then a press on that
+    /// row; returns where it was pressed.
+    fn press_clear_under_cl(&mut self) -> gpui::Point<gpui::Pixels> {
+        self.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+        self.choose();
+        self.submit("keep");
+        self.type_in("/cl");
+        test_support::show_next_frame(self.cx);
+        let at = self.row_center("direct-agent-slash-clear");
+        self.cx
+            .simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        settle(self.cx);
+        assert!(
+            self.sent().is_empty(),
+            "the premise: the press alone runs nothing"
+        );
+        at
+    }
+}
+
+/// Why: the reviews of this change. An edit that leaves the menu open redraws `/clear` with the same id, and GPUI keeps
+/// a press pending across that redraw and hands the release to the new frame, so checking the draft that frame was
+/// drawn for let a press, an edit, a redraw and a release run `/clear`. The click is bound to the draft it was pressed
+/// over (R-51AQN).
+///
+/// Spec: with `keep` queued and `/cl` typed, a press on Farhelm's `/clear` row, then typing `e` (the menu still open and
+/// still listing `/clear`), a frame shown, and a release on `/clear` where that frame draws it, send nothing: `keep`
+/// still queued and the draft `/cle`.
+#[gpui::test]
+fn an_edit_and_a_redraw_between_press_and_release_cancel_the_click(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.press_clear_under_cl();
+    keys(h.cx, "e");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/cle"),
+        "the premise: the edit landed while the button was held"
+    );
+    assert!(h.menu_open(), "the premise: the menu stayed open");
+    test_support::show_next_frame(h.cx);
+    let now = h.row_center("direct-agent-slash-clear");
+    h.release_right_after(now, |_, _| {});
+    assert!(h.sent().is_empty(), "no new conversation");
+    assert_eq!(h.read(|view, _| view.queued()), ["keep"]);
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/cle"));
+}
+
+/// Why: comparing the draft's text alone would let an edit and its undoing between press and release through, though
+/// the user changed the menu under the held button; any edit drops the press (R-51AQN: editing the draft in between
+/// cancels the press).
+///
+/// Spec: with `keep` queued and `/cl` typed, a press on Farhelm's `/clear` row, then typing `e` and Backspace (back to
+/// `/cl`), a frame shown, and a release on `/clear`, send nothing: `keep` still queued and the draft `/cl`.
+#[gpui::test]
+fn an_edit_undone_before_the_release_still_cancels_the_click(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let at = h.press_clear_under_cl();
+    keys(h.cx, "e");
+    keys(h.cx, "backspace");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/cl"),
+        "the premise: the draft is the text it was pressed over"
+    );
+    test_support::show_next_frame(h.cx);
+    assert_eq!(
+        h.row_center("direct-agent-slash-clear"),
+        at,
+        "the premise: `/clear` is drawn where it was pressed"
+    );
+    h.release_right_after(at, |_, _| {});
+    assert!(h.sent().is_empty(), "no new conversation");
+    assert_eq!(h.read(|view, _| view.queued()), ["keep"]);
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/cl"));
+}
+
 /// Why: the gate review of this change. The refusal of an unseen arrow pick is for a row the agent withdrew; a live
 /// pick whose menu ran out of room before any frame showed it highlighted is a hidden pick, which Enter refuses only in
 /// the hidden-menu cases (the agent's `/clear`, or Farhelm's `/clear` in place of another pick) and otherwise treats as

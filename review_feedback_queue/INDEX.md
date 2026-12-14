@@ -22,9 +22,6 @@ consequences.
 - [`trailing-recalled-command-draft.md`](trailing-recalled-command-draft.md) — After recalling a setting and pressing
   Down to return to your draft, switching sessions can lose the unsent text.
 
-- [`trailing-slash-release-undo.md`](trailing-slash-release-undo.md) — Releasing a command row just after Undo restores
-  a draft can erase that draft.
-
 - [`trailing-startup-history-upload.md`](trailing-startup-history-upload.md) — A file finishing its upload after setup
   fails can overwrite your unsent draft with an older prompt from history.
 

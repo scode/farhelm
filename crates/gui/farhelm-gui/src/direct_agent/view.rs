@@ -2528,6 +2528,7 @@ impl DirectAgentView {
         self.clear_refusal = None;
         self.slash.highlighted = None;
         self.slash.unseen_pick = None;
+        self.slash.pressed = None;
         self.follow_slash(true, window, cx);
         // An agent command Tab completed, or a recalled or put-back prompt, whose name the edit left intact is still
         // the pick, so a menu the edit opened again (a Backspace over the space after the name) highlights its row
@@ -2685,9 +2686,28 @@ impl DirectAgentView {
         cx.notify();
     }
 
-    /// A click on one of the menu's rows: run it as Enter would. Focus stays in the editor, since the menu never takes
+    /// A press on the open menu's frame drawn for `drawn_in`: note the draft it was made over, so that the release of
+    /// a click on a row runs it only if nothing changed in between ([`slash::Slash::press`]).
+    pub(super) fn press_slash_menu(
+        &mut self,
+        drawn_in: &slash::DrawnIn,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let draft = self
+            .composer_state()
+            .map(|state| state.text(cx).to_string())
+            .unwrap_or_default();
+        self.slash.press(drawn_in, &draft, window, cx);
+    }
+
+    /// A click on the menu row for `entry`: run it as Enter would, but only if the menu it was pressed in is still open
+    /// over the draft it was pressed over, with no edit between ([`slash::Slash::release`]). GPUI hands a release to the
+    /// listeners of the frame last drawn, so without that a release could run a row of a menu the user had already left
+    /// or changed: Undo restoring the draft a `/` replaced, then a release a slight move kept on the row, ran `/clear`
+    /// and cleared the draft Undo had just brought back (R-51AQN). Focus stays in the editor, since the menu never takes
     /// it (R-RWZ0K).
-    pub(super) fn run_slash_entry(
+    pub(super) fn click_slash_entry(
         &mut self,
         entry: &Entry,
         window: &mut Window,
@@ -2696,6 +2716,10 @@ impl DirectAgentView {
         let Some(state) = self.composer_state() else {
             return;
         };
+        let draft = state.text(cx).to_string();
+        if !self.slash.release(&draft, window, cx) {
+            return;
+        }
         match entry.run(self.transcript.meta()) {
             Run::Prompt(text) => self.send_prompt(text, &state, window, cx),
             run => self.run_slash(run, &state, window, cx),
