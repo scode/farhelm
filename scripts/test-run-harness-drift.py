@@ -126,7 +126,7 @@ class DriftRunnerTests(unittest.TestCase):
         ]:
             called = []
 
-            def recorded(binary, test, name, env):
+            def recorded(binary, test, name, env, budget):
                 called.append(name)
                 return verdicts[len(called) - 1]
 
@@ -167,7 +167,7 @@ class DriftRunnerTests(unittest.TestCase):
                     "build_binary": lambda env: Path("/synthetic/e2e"),
                     "discover": lambda binary, env: cases,
                     "prepare": lambda *args, **kwargs: {"grok": probe},
-                    "recorded_case": lambda binary, test, name, env: calls.append(test) or runner["Result"]("passed", "ok"),
+                    "recorded_case": lambda binary, test, name, env, budget: calls.append(test) or runner["Result"]("passed", "ok"),
                 }),
                 contextlib.redirect_stdout(io.StringIO()) as output,
             ):
@@ -204,7 +204,7 @@ class DriftRunnerTests(unittest.TestCase):
                 calls.append(("upgrade", names))
                 return no_upgrades(names, env, upgrade)
 
-            def recorded(binary, test, name, env):
+            def recorded(binary, test, name, env, budget):
                 calls.append(("case", test))
                 if test == "base-case":
                     return runner["Result"]("failed", "base failure")
@@ -249,7 +249,7 @@ class DriftRunnerTests(unittest.TestCase):
             self.assertIn(diagnostic, errors.getvalue())
 
     def test_retains_the_structured_verdict_with_the_recorder_files(self):
-        """Give the recorder time for both turns and retain the verdict beside its manifest."""
+        """Hand the recorder the case's budget and retain the verdict beside its manifest."""
         with tempfile.TemporaryDirectory() as directory:
             evidence = Path(directory)
             (evidence / "manifest.json").write_text("{}")
@@ -274,7 +274,7 @@ class DriftRunnerTests(unittest.TestCase):
                     return 0
 
             with patch.object(subprocess, "Popen", side_effect=Recorder) as spawn, contextlib.redirect_stderr(io.StringIO()):
-                result = runner["recorded_case"](Path("/synthetic/e2e"), "exact-case", "grok", {"PATH": "bin"})
+                result = runner["recorded_case"](Path("/synthetic/e2e"), "exact-case", "grok", {"PATH": "bin"}, 720)
             command = spawn.call_args.args[0]
             self.assertEqual(command[-7:], ["/synthetic/e2e", "--ignored", "--exact", "exact-case", "--test-threads", "1", "--nocapture"])
             self.assertEqual(command[command.index("--timeout") + 1], "720")
@@ -282,6 +282,48 @@ class DriftRunnerTests(unittest.TestCase):
             self.assertEqual(result.verdict, "could_not_run")
             self.assertEqual(result.evidence, evidence)
             self.assertEqual(json.loads((evidence / "drift-verdict.json").read_text())["detail"], "login missing")
+
+    def test_case_budget_precedence_reaches_the_recorder_and_matches_the_codex_scope(self):
+        """A case must run under the budget the runner's table gives it, or sizing the table achieves nothing.
+
+        Specified: a case gets its own budget, else its category's, else the default; main hands each case that budget
+        and the recorder receives it as --timeout; and the Codex base case's budget equals the private server's scope
+        limit in drift/base.rs. Whether each budget covers its case's step limits is reasoned in the runner's comments,
+        not tested here."""
+        self.assertEqual(runner["case_budget"]("base", "claude"), runner["DEFAULT_CASE_BUDGET"])
+        self.assertEqual(runner["case_budget"]("base", "codex"), runner["CASE_BUDGETS"][("base", "codex")])
+        self.assertEqual(
+            runner["case_budget"]("conversation_rotation", "claude"), runner["CATEGORY_BUDGETS"]["conversation_rotation"]
+        )
+        self.assertEqual(
+            runner["case_budget"]("conversation_rotation", "pi"), runner["CASE_BUDGETS"][("conversation_rotation", "pi")]
+        )
+        for budget in [*runner["CATEGORY_BUDGETS"].values(), *runner["CASE_BUDGETS"].values()]:
+            self.assertGreater(budget, runner["DEFAULT_CASE_BUDGET"])
+
+        scope = re.search(r'RuntimeMaxSec=(\d+)"', (DRIFT_SOURCE / "base.rs").read_text())
+        self.assertIsNotNone(scope, "premise: drift/base.rs states the private server's scope limit")
+        self.assertEqual(int(scope.group(1)), runner["case_budget"]("base", "codex"))
+
+        cases = {("base", "claude"): "base-claude", ("base", "codex"): "base-codex", ("subagent_rejection", "omp"): "sub"}
+        budgets = {}
+
+        def recorded(binary, test, name, env, budget):
+            budgets[name] = budget
+            return runner["Result"]("passed", "ok")
+
+        with patch.dict(globals_of_runner, {
+            "build_binary": lambda env: Path("/synthetic/e2e"),
+            "discover": lambda binary, env: cases,
+            "recorded_case": recorded,
+            "prepare": no_upgrades,
+        }), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(runner["main"](["--category", "all"]), 0)
+        self.assertEqual(budgets, {
+            "base/claude": runner["DEFAULT_CASE_BUDGET"],
+            "base/codex": runner["CASE_BUDGETS"][("base", "codex")],
+            "subagent_rejection/omp": runner["CATEGORY_BUDGETS"]["subagent_rejection"],
+        })
 
     def test_runner_only_termination_reaches_the_recorder(self):
         """Wait for recorder cleanup and retain its interruption without adding a failed drift verdict."""
@@ -300,7 +342,7 @@ class DriftRunnerTests(unittest.TestCase):
             spawn.side_effect = cancel
             recorder.wait.return_value = 128 + signal.SIGTERM
             with self.assertRaises(SystemExit) as stopped:
-                runner["recorded_case"](Path("/synthetic/e2e"), "exact-case", "grok", {"PATH": "bin"})
+                runner["recorded_case"](Path("/synthetic/e2e"), "exact-case", "grok", {"PATH": "bin"}, 720)
             self.assertFalse((evidence / "drift-verdict.json").exists())
         recorder.send_signal.assert_called_once_with(signal.SIGTERM)
         recorder.wait.assert_called_once()
@@ -325,7 +367,7 @@ class DriftRunnerTests(unittest.TestCase):
                     return spawn.return_value
 
                 spawn.side_effect = finish
-                args = (Path("/synthetic/e2e"), "exact-case", "grok", {"PATH": "bin"})
+                args = (Path("/synthetic/e2e"), "exact-case", "grok", {"PATH": "bin"}, 720)
                 if outcome == "interrupted":
                     with self.assertRaises(SystemExit) as stopped:
                         runner["recorded_case"](*args)
@@ -344,7 +386,7 @@ class DriftRunnerTests(unittest.TestCase):
 
         with patch.object(subprocess, "Popen", side_effect=failed_spawn):
             with self.assertRaises(SystemExit) as stopped:
-                runner["recorded_case"](Path("/synthetic/e2e"), "exact-case", "grok", {"PATH": "bin"})
+                runner["recorded_case"](Path("/synthetic/e2e"), "exact-case", "grok", {"PATH": "bin"}, 720)
         self.assertEqual(stopped.exception.code, 128 + signal.SIGTERM)
 
 
@@ -720,7 +762,7 @@ class UpgradePhaseTests(unittest.TestCase):
             patch.dict(globals_of_runner, {
                 "build_binary": lambda env: calls.append(("build",)) or Path("/synthetic/e2e"),
                 "discover": lambda binary, env: {("base", "claude"): "case-claude", ("base", "newcomer"): "case-newcomer"},
-                "recorded_case": lambda binary, test, name, env: calls.append(("case", name)) or runner["Result"]("passed", "ok"),
+                "recorded_case": lambda binary, test, name, env, budget: calls.append(("case", name)) or runner["Result"]("passed", "ok"),
             }),
             contextlib.redirect_stdout(io.StringIO()) as output,
         ):

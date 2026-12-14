@@ -74,8 +74,12 @@ by `--no-daemon`, nothing else in the launch can explain the difference. A comma
 where Stop and Delete cannot reach it. Both sessions answer Codex's own trust dialog for their fresh workspace. Codex's
 hook reports are already known to come from inside the session, because the supervisor refuses one whose ancestry does
 not reach the session's terminal. Without a systemd user manager to contain the private server, the case is reported as
-COULD NOT RUN. The server's scope ends itself after 720 seconds, so a run cut short by its time limit or Ctrl-C cannot
-leave it running. Every category has up to 720 seconds per harness, including startup, checks and cleanup.
+COULD NOT RUN. The server's scope ends itself after 1800 seconds, the runner's time limit for this case, so a run cut
+short by that limit or Ctrl-C cannot leave it running. Each case has up to 1000 seconds, including startup, checks and
+cleanup, except where its steps need more: the Codex base case gets 1800, Antigravity's `permission_modes` case 1140,
+and the `conversation_rotation`, `subagent_rejection`, `named_conversation`, `prompt_delivery`, `screen_status` and
+`capture_timing_hooks` categories between 1080 and 3120 (`scripts/run-harness-drift.py` lists each case's limit and how
+it was counted).
 
 The `model_selection` category launches the current catalog models and checks which model the agent shows as active.
 Goose, Pi and OMP also start without provider or model flags and check that the agent shows an active model. Their

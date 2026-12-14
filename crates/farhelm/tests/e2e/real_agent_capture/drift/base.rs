@@ -308,10 +308,10 @@ const DAEMON_LIMIT: Duration = Duration::from_secs(60);
 const SCOPE_GONE_LIMIT: Duration = Duration::from_secs(10);
 
 /// The most the private server's scope may live, as systemd's `RuntimeMaxSec=`. Teardown runs on return, error and
-/// panic, but not when the drift runner's per-case limit (720 seconds, `scripts/run-harness-drift.py`) or a Ctrl-C ends
-/// the test process: the server has `setsid()`ed out of its process group, so nothing else would ever stop it. The
-/// whole case cannot outlive that limit, so neither may the server.
-const DAEMON_SCOPE_MAX: &str = "--property=RuntimeMaxSec=720";
+/// panic, but not when the drift runner's limit for this case (`CASE_BUDGETS` in `scripts/run-harness-drift.py`, which
+/// its tests hold equal to this) or a Ctrl-C ends the test process: the server has `setsid()`ed out of its process
+/// group, so nothing else would ever stop it. The whole case cannot outlive that limit, so neither may the server.
+const DAEMON_SCOPE_MAX: &str = "--property=RuntimeMaxSec=1800";
 
 /// What the probes wait for once Codex's trust dialog is answered: its composer's input hint. Not the profile's
 /// footer cue, which the private home never shows: with only the dummy API key, its footer read "GPT-6.2-Sol default ·

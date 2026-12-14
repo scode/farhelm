@@ -124,7 +124,75 @@ def read_verdict(path: Path, exit_code: int, manifest: dict | None = None, *, ca
     return Result(verdict, detail)
 
 
-def recorded_case(binary: Path, test: str, name: str, env: dict[str, str]) -> Result:
+# How long the recorder lets one case run, in seconds, before it kills the case. The test's own step limits (in
+# `crates/farhelm/tests/e2e/real_agent_capture/drift/`) should all fire first, because each of them names the step
+# that stalled and prints the screen, while this outer limit only reports that the recorder timed out. So each budget
+# is the sum of the case's worst-case step waits, rounded up with about a tenth more for supervisor startup and private
+# fixture cleanup. A step that gains a wait can push its case past its budget: recount the case when that happens.
+#
+# The waits counted, from `drift/mod.rs` unless named: an attach 30 s, `ready` START_LIMIT 90 s, typing a prompt 20 s,
+# and TURN_LIMIT 180 s for each wait for a turn, a reply or a settled session. A startup is attach and `ready`, 120 s;
+# a turn is typing, the turn and its reply, 200 s, plus a settle wait of 180 s where the case has one.
+#
+# The default covers the largest cases without an entry: a tracked base case (a startup, a turn and a settle, then Stop,
+# Restart, a startup and the recall turn) about 820 s, `initial_prompt` (a fresh start with its turn, a Restart, and a
+# named start with its turn) 900 s, and `persistent_hooks` (a consented turn, then the outside run's two untracked
+# turns) about 875 s. The categories that launch once per catalog entry (`model_selection`, `reasoning_effort`) have no
+# fixed sum; each launch is a startup bounded by that category's own shorter limit, and none comes near this.
+DEFAULT_CASE_BUDGET = 1000
+
+# Categories whose cases outgrow the default for every harness they cover, with the worst harness's sum.
+CATEGORY_BUDGETS = {
+    # Claude: the startup and seed, its startup capture, then one `/clear` rotation: a settle, the command's two
+    # COMMAND_LIMIT (60 s) phases, the wait for the new conversation, a seed, Restart and the recall, about 1320 s.
+    # Grok Build and Antigravity need about 1230 s and 1140 s. The three-command harnesses have their own entries.
+    "conversation_rotation": 1500,
+    # The startup, the seed turn and its settle, the native phase (a turn, two settles and the NATIVE_LIMIT witness
+    # wait), and the shell-out phase (typing, CHILD_LIMIT 240 s, the reply, a settle and VERDICT_LIMIT 30 s), about
+    # 1890 s for a harness that runs the child with its shell tool.
+    "subagent_rejection": 2100,
+    # Goose: a seed, a named recall, a seed and a named Restart recall, each with its startup, about 1280 s.
+    "named_conversation": 1440,
+    # The startup, three waits for an idle session and two turns, then the queued prompt's running-and-holding wait,
+    # QUEUE_LIMIT, the second reply and a last idle wait, about 1220 s.
+    "prompt_delivery": 1380,
+    # Claude: two approved commands (each a submit, the dialog, working and idle waits), the overlays, the idle checks
+    # and the untrusted workspace check, about 1450 s.
+    "screen_status": 1620,
+    # Claude: a startup capture, a Restart before the prompt with another startup and capture, the turn, its reports,
+    # then the hooks-off session, about 960 s.
+    "capture_timing_hooks": 1080,
+}
+
+# Single cases that outgrow their category's budget.
+CASE_BUDGETS = {
+    # The tracked base session (about 820 s), then the process-tree probe in a second supervisor: the private server's
+    # start and two readiness checks (DAEMON_LIMIT 60 s each), two probe sessions (each an attach, the trust prompt,
+    # `ready`, shell mode, typing and CHAIN_LIMIT 30 s, about 280 s) and the server's teardown (a stop and up to three
+    # SCOPE_GONE_LIMIT 10 s waits), about 1650 s. Keep `DAEMON_SCOPE_MAX` in `drift/base.rs` equal to this, so the
+    # private server cannot outlive a case the recorder killed.
+    ("base", "codex"): 1800,
+    # Three rotations (`/new`, `/resume`, `/fork`), each a settle, the command's two phases and a Restart with its
+    # startup and recall, plus the fresh conversation's seed, the session picker and the return to the first
+    # conversation, and the fork's notice, seed and copied composer, about 2850 s (OMP about 2790 s).
+    ("conversation_rotation", "pi"): 3120,
+    ("conversation_rotation", "omp"): 3120,
+    # Two rotations (`/new` and `/clear`), each a settle, the command's two phases, a seed and a Restart with its
+    # startup and recall, about 1960 s.
+    ("conversation_rotation", "codex"): 2160,
+    ("conversation_rotation", "muse"): 2160,
+    # Antigravity's fixed list of modes: YOLO (a startup, 120 s), then two custom modes, each a startup, a turn and a
+    # Restart with its startup (440 s), about 1000 s. The other harnesses' modes need at most about 710 s.
+    ("permission_modes", "antigravity"): 1140,
+}
+
+
+def case_budget(category: str, name: str) -> int:
+    """The recorder timeout for one case: its own entry, else its category's, else the default."""
+    return CASE_BUDGETS.get((category, name), CATEGORY_BUDGETS.get(category, DEFAULT_CASE_BUDGET))
+
+
+def recorded_case(binary: Path, test: str, name: str, env: dict[str, str], budget: int) -> Result:
     """Run an exact case directly after one build, and retain its structured outcome with the recorder's files."""
     with tempfile.TemporaryDirectory(prefix="fh-drift-") as private:
         path = Path(private) / "verdict.json"
@@ -133,9 +201,8 @@ def recorded_case(binary: Path, test: str, name: str, env: dict[str, str]) -> Re
             "--kind", "development",
             "--selection", f"real {name} harness drift",
             "--concurrency", "one test, one libtest thread",
-            # One harness's whole category shares this budget: a base case's two turns and both composer startups, or
-            # a model selection case's launches one after another, plus private fixture cleanup.
-            "--timeout", "720",
+            # The case's whole run shares this budget (`case_budget`), cleanup included.
+            "--timeout", str(budget),
             "--keep-farhelm-env", VERDICT_ENV,
             "--", str(binary), "--ignored", "--exact", test, "--test-threads", "1", "--nocapture",
         ]
@@ -327,7 +394,9 @@ def main(argv: list[str] | None = None) -> int:
                 results[key] = Result("could_not_run", f"requires {label}")
                 continue
         try:
-            results[key] = recorded_case(binary, cases[key], f"{category}/{name}", env)
+            results[key] = recorded_case(
+                binary, cases[key], f"{category}/{name}", env, case_budget(category, name)
+            )
         except OSError as error:
             results[key] = Result("failed", str(error))
     return summarize(results, bool(options.harness), upgrades)

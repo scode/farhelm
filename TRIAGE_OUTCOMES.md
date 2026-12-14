@@ -553,35 +553,6 @@
   feedback file and its index entry.
 - Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
 
-## trailing-drift-runner-budget-too-short.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed on main (04a8d5a6) for the source-level budget mismatch; live slow-day run duration remains
-  unverified (no live drift runs executed). scripts/run-harness-drift.py:136-138 still enforces a single fixed
-  `--timeout 720` for every drift category/harness, with an outdated comment sizing it for a base case's two turns and
-  startups. For conversation_rotation (crates/farhelm/tests/e2e/real_agent_capture/drift/conversation_rotation.rs and
-  docs/harness-drift-tests.md:155-157), Pi and OMP run 6 turns (6 x 180s TURN_LIMIT = 1080s alone, plus 4 startups x 90s
-  START_LIMIT and 60s COMMAND_LIMIT steps) and Codex/Muse run 5 turns (900s alone). For the Codex base case
-  (crates/farhelm/tests/e2e/real_agent_capture/drift/base.rs:25-32, 305-516), commit 45b365c2a (#5219) shortened the
-  probe's chain wait from TURN_LIMIT (180s) to CHAIN_LIMIT (30s, line 709), but also expanded codex_command_tree_probe
-  to run a private shared server (DAEMON_LIMIT 60s + daemon_answers checks) and TWO probe sessions (positive + negative
-  control, each with attach + two START_LIMIT 90s waits + shell mode + CHAIN_LIMIT 30s) on top of base_session's ~600s
-  inner limits — so Codex base's worst-case inner sum still far exceeds 720s. Note also that base.rs:314
-  (`DAEMON_SCOPE_MAX = "--property=RuntimeMaxSec=720"`) and docs/harness-drift-tests.md:75-76 both hardcode 720s, so any
-  budget change must keep those aligned. No module spec rule governs the drift timeout.
-- Decision: Accepted Q6 per-item recommendation (`fix code`: When a live drift run spends real vendor turns, getting cut
-  off by an undersized outer timeout loses the exact step diagnostic and forces a re-run; sizing the budget per category
-  (or raising it for multi-turn cases and aligning the Codex server scope cap) is a small, clean fix.) on the 2026-12-12
-  triage page (submission 1). The maintainer requires an actual-complexity gate.
-- Completion criteria: Size the per-case `--timeout` in scripts/run-harness-drift.py per category (or per
-  category/harness) so multi-turn categories like conversation_rotation and the Codex base case fit their inner step
-  limits, update the budget comment in run-harness-drift.py, keep `DAEMON_SCOPE_MAX` in
-  crates/farhelm/tests/e2e/real_agent_capture/drift/base.rs (if Codex base's budget changes) and
-  docs/harness-drift-tests.md aligned, and update tests for scripts/run-harness-drift.py if applicable. If execution
-  reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and
-  continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/maintainer-harness-tooling.md`.
-
 ## trailing-rotation-driver-echo-matches-menu-row.md
 
 - Outcome: `fix code`.
