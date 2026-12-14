@@ -57510,3 +57510,49 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `sumlwxul`, bookmark
   `plan/direct-agent-supervisor-lifecycle/02-direct-agent-stop-dead`,
   [#5553](https://github.com/scode/farhelm/pull/5553/changes).
+
+## trailing-direct-agent-restart-swallows-confirm-db-error.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on current main (04a8d5a6): - In
+  `crates/farhelm-supervisor/src/service/core/direct_agents.rs:1999-2092` (`restart_direct_session`): - When
+  `self.store.transition(&id, generation, Transition::ConfirmRunning { address: host.name.as_str().to_string() })`
+  returns `Err(error)`, lines 2027-2031 only log `warn!` and set `outcome = LastOutcome::Launching`. - Lines 2048-2090
+  publish the new entry with `outcome = LastOutcome::Launching`, drop `spawning`, hint, and end the old agent host. -
+  Line 2091 returns `self.with_checkout_metadata(info).await` — i.e., `Ok(SessionInfo)`, reporting `RestartSession` as a
+  clean success. - Compare with the terminal-host counterpart `relaunch_into_host`
+  (`crates/farhelm-supervisor/src/service/core/host_restart.rs:355-390`), which publishes the new host as
+  `LastOutcome::Launching`, drops `spawning`, ends the replaced host, and returns
+  `Err(RelaunchFailure::published(error.context("confirming the relaunch in the database; the agent is running and the session lists as unknown until the next observation")))`. -
+  Directly violates `CONTRACT/global.md` `R-0GZCQ`: "Every failed operation surfaces a concrete, actionable error in the
+  client, and a dialog never closes as though a failed operation succeeded (best-effort exceptions in detail)."
+  Confirming a relaunch is not one of `R-0GZCQ`'s best-effort exceptions. - Does not match
+  `review_feedback_queue/FILTER.md` ("Rare, self-correcting glitches..." explicitly excludes "success reported for an
+  operation that failed"; "Session status and history..." does not cover reporting clean success for a failed mutation
+  that closes a dialog as succeeded). - Note on compounding effect: `plans/queue/agent-run-cleanup.md` PR 02
+  (`trailing-direct-agent-reload-skips-launch-records.md`) fixes reload finding an unconfirmed direct-agent host from
+  its launch record after a supervisor restart, which mitigates the later stranding, but PR 02 does NOT fix
+  `restart_direct_session` swallowing the DB error and returning `Ok`. Basis: All three `clearly_settled` conditions
+  hold: (a) `CONTRACT/global.md`, `R-0GZCQ` states in so many words (no `open-question:`): "Every failed operation
+  surfaces a concrete, actionable error in the client, and a dialog never closes as though a failed operation succeeded
+  (best-effort exceptions in detail)." Confirming a restart in the supervisor store is not a best-effort exception. (b)
+  Current code (`crates/farhelm-supervisor/src/service/core/direct_agents.rs:2027-2031,2091`) contradicts `R-0GZCQ` by
+  logging `warn!` and returning `Ok(SessionInfo)`. (c) The fix follows directly from `R-0GZCQ` and the terminal-host
+  counterpart in `host_restart.rs:355-390` with no design choice, no spec change, and overturning no deliberate choice
+  in code.
+- Decision: Recorded without asking under the clearly settled rule (`review_feedback_queue/.agents/triage.md`,
+  "Preparing each item"). The maintainer subsequently replaced the 100-line size gate with the actual-complexity gate.
+- Completion criteria: Recorded under the clearly-settled rule (`CONTRACT/global.md`, `R-0GZCQ`): - In
+  `crates/farhelm-supervisor/src/service/core/direct_agents.rs` (`restart_direct_session`, lines 1999-2092), capture the
+  `Err(error)` from `Transition::ConfirmRunning`, keep publishing the new direct-agent entry as
+  `LastOutcome::Launching`, dropping `spawning`, hinting, and ending the previous host, and then return
+  `Err(error.context("confirming the relaunch in the database; the agent is running and the session lists as unknown until the next observation"))`
+  matching `crates/farhelm-supervisor/src/service/core/host_restart.rs:355-390`. - Add a focused regression test
+  verifying that a `ConfirmRunning` store error during direct-agent Restart publishes the new host as `Launching`, ends
+  the old host, and returns an error rather than `Ok`. - Size gate: ~100 lines of diff (code, tests, docs, excluding
+  `TRIAGE_OUTCOMES.md`, queue removal, and changelog fragment); if execution exceeds this gate, block and return the
+  item to the user. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that
+  plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `xrywzkzm`, bookmark
+  `plan/direct-agent-supervisor-lifecycle/03-direct-agent-restart-swallows`,
+  [#5557](https://github.com/scode/farhelm/pull/5557/changes).

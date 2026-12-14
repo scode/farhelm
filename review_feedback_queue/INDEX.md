@@ -167,10 +167,6 @@ consequences.
 
 ## High priority: material UX degradation
 
-- [`trailing-direct-agent-restart-swallows-confirm-db-error.md`](trailing-direct-agent-restart-swallows-confirm-db-error.md)
-  — Direct-agent Restart swallows a database error on `ConfirmRunning`, ending the old host and returning success while
-  leaving the new agent-host address unpersisted.
-
 - [`trailing-direct-agent-restart-unwind-order-wrong.md`](trailing-direct-agent-restart-unwind-order-wrong.md) —
   Direct-agent Restart's failed-spawn unwind sweeps processes before shutting down a remaining host, rolls back even
   after a failed sweep, and hides cleanup failures from its error message.
