@@ -370,10 +370,6 @@ consequences.
 - [`trailing-marked-menu-close-test-no-stays-open-control.md`](trailing-marked-menu-close-test-no-stays-open-control.md)
   — Test gap: the marked right-press menu's close test would pass if the menu closed on every helm update.
 
-- [`trailing-copy-download-status-line-overwrite.md`](trailing-copy-download-status-line-overwrite.md) — A file copy's
-  and a file save's status lines replace each other, so a copy failure can vanish when an earlier save finishes and a
-  running save can lose its Downloading line.
-
 - [`trailing-tailscale-approved-path-untested.md`](trailing-tailscale-approved-path-untested.md) — Test gap: no helm
   test covers an agent's approved Tailscale host add being reported back to the agent as Tailscale.
 

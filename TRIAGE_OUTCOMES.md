@@ -1682,31 +1682,6 @@
   feedback file and its index entry.
 - Execution: planned in `plans/queue/core-regression-tests.md`.
 
-## trailing-copy-download-status-line-overwrite.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed on main (04a8d5a6). In crates/gui/farhelm-gui/src/terminal/files/download.rs:170-184, FileLinks
-  maintains a single self.status: Option<Status> slot (SENTENCE_ID = "terminal-file-message") shared by all downloads
-  (self.downloads map) and the copy task (self.copying). FileLinks::show unconditionally replaces self.status and
-  cancels any active fade deadline. Thus: (1) a slow download finishing calls saved() -> show("Saved to …",
-  Leaves::Fading), overwriting an earlier copy failure shown via copy_failed() -> show("Copy failed: …",
-  Leaves::AtPress), which then fades after 5 s; (2) a copy finishing calls show("Copied to clipboard", Leaves::Fading),
-  replacing "Downloading…" and fading after 5 s while the download is still running. Relevant rules:
-  CONTRACT/file-links.md R-NY7J3 ("'Copy failed:' with the reason, which stays until the next click") and R-9XT34
-  ("success fades after a few seconds; a failure stays until the next click or download there"). Does not cleanly match
-  FILTER.md "Rare, self-correcting glitches" because the vanished failure does not self-correct and can be triggered
-  during any multi-second download.
-- Decision: Accepted Q3 per-item recommendation (`fix code`: Preventing an earlier download's completion from silently
-  erasing a copy failure is a small fix that preserves the user's only explanation for why a copy did nothing.) on the
-  2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
-- Completion criteria: Prevent a completing download or copy success from overwriting an unclicked failure message in
-  FileLinks (or separate download and copy status display so neither erases the other's active failure or in-progress
-  status), preserving R-NY7J3 and R-9XT34. Add GUI tests covering both orders: copy failure followed by an earlier
-  download finishing, and copy success finishing while a download is still running. If execution reveals significant
-  complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
-  line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/terminal-tabs-menus-and-streams.md`.
-
 ## trailing-tailscale-approved-path-untested.md
 
 - Outcome: `fix code`.

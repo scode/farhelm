@@ -2265,6 +2265,143 @@ fn a_copy_refused_for_a_held_back_display_says_it_could_not_copy(cx: &mut TestAp
     assert_eq!(h.refusal().as_deref(), Some(COPY_REFUSAL));
 }
 
+/// One status line serves a terminal's saves and its copy, and a slow save can finish long after a copy click that
+/// failed. If the save's success replaced the failure, the failure would fade with it, and the user would be left with
+/// no explanation for a copy that put nothing on the clipboard (R-NY7J3: "Copy failed:" with a reason "stays until next
+/// click"). Specified: on a Mac, with a save of notes.txt still running, a copy of data.txt that fails says "Copy
+/// failed:" and its reason; the save then succeeding leaves that failure on the line, still there ten seconds later;
+/// and a press in the terminal, with nothing left running, takes the line away.
+#[gpui::test]
+fn a_save_finishing_behind_a_copy_failure_leaves_the_failure(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.on(Platform::Mac);
+    h.show(
+        vec![row(0, "notes.txt", false), row(1, "data.txt", false)],
+        None,
+    );
+    let (notes, data, blank) = (h.at_cell(2, 0), h.at_cell(2, 1), h.at_cell(40, 5));
+    h.checked(notes, "notes.txt", 10);
+    h.click(notes);
+    assert_eq!(h.status().as_deref(), Some("Downloading…"), "the premise");
+    h.checked(data, "data.txt", 6);
+    h.click_with(data, copy_chord(Platform::Mac));
+    h.read_back(Err(TransferError::Refused {
+        status: 404,
+        message: "the file is no longer readable".into(),
+    }));
+    let failed = "Copy failed: the file is no longer readable";
+    assert_eq!(h.status().as_deref(), Some(failed), "the premise");
+
+    h.save(Ok(saved(
+        "/home/u/Downloads/notes.txt",
+        OpenOutcome::NotAsked,
+    )));
+    assert_eq!(
+        h.status().as_deref(),
+        Some(failed),
+        "the success did not replace it"
+    );
+    advance(h.cx, Duration::from_secs(10));
+    assert_eq!(h.status().as_deref(), Some(failed), "and it stays");
+    h.rest_on(blank);
+    h.click(blank);
+    assert_eq!(h.status(), None, "a press takes it away");
+}
+
+/// The other order: a copy is quick and a save can take minutes, so a copy's success must not end the only sign that
+/// the save is still running, and pressing a failure away must not either (R-9XT34; R-NY7J3: "Copied to clipboard"
+/// fades). Specified: on a Mac, with a save of notes.txt running, a copy of data.txt that succeeds says "Copied to
+/// clipboard"; when that fades at five seconds the line says "Downloading…" again, and when the save finishes it says
+/// where. Then, with another save running, a copy that fails says so, and a press in the terminal brings back
+/// "Downloading…" rather than an empty line.
+#[gpui::test]
+fn a_copy_outcome_leaving_while_a_save_runs_goes_back_to_downloading(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.on(Platform::Mac);
+    h.show(
+        vec![row(0, "notes.txt", false), row(1, "data.txt", false)],
+        None,
+    );
+    let (notes, data, blank) = (h.at_cell(2, 0), h.at_cell(2, 1), h.at_cell(40, 5));
+    h.checked(notes, "notes.txt", 10);
+    h.click(notes);
+    h.checked(data, "data.txt", 6);
+    h.click_with(data, copy_chord(Platform::Mac));
+    assert_eq!(h.status().as_deref(), Some("Copying…"), "the premise");
+    h.read_back(Ok(b"data\n".to_vec()));
+    assert_eq!(h.status().as_deref(), Some("Copied to clipboard"));
+    advance(h.cx, Duration::from_secs(5));
+    assert_eq!(
+        h.status().as_deref(),
+        Some("Downloading…"),
+        "the save is still running"
+    );
+    h.save(Ok(saved(
+        "/home/u/Downloads/notes.txt",
+        OpenOutcome::NotAsked,
+    )));
+    assert_eq!(
+        h.status().as_deref(),
+        Some("Saved to /home/u/Downloads/notes.txt")
+    );
+
+    // Leave first, so resting on notes.txt again is a new hover with a fresh check.
+    h.rest_on(blank);
+    h.checked(notes, "notes.txt", 10);
+    h.click(notes);
+    h.checked(data, "data.txt", 6);
+    h.click_with(data, copy_chord(Platform::Mac));
+    h.read_back(Err(TransferError::Lost("connection reset".into())));
+    assert!(
+        h.status()
+            .is_some_and(|line| line.starts_with("Copy failed: ")),
+        "the premise: the copy failed"
+    );
+    h.rest_on(blank);
+    h.click(blank);
+    assert_eq!(h.status().as_deref(), Some("Downloading…"));
+}
+
+/// The two edges of the shared line's precedence that the orders above do not reach: with both a copy and a save
+/// running, the line can name only one of them, and it names the copy (R-GJ3JZ); and a refused click is the newest
+/// thing the user did, so its explanation still takes the line outright even while transfers run, rather than the
+/// line coming back to "Copying…" under it. Specified: on a Mac, with one save of notes.txt and a copy of data.txt
+/// still running, a second save that fails says so, and a press in the terminal brings back "Copying…"; then a click
+/// on notes.txt refused for a display off the window shows the refusal and leaves the status line empty.
+#[gpui::test]
+fn with_a_copy_and_a_save_running_the_line_names_the_copy_and_a_refusal_still_clears_it(
+    cx: &mut TestAppContext,
+) {
+    let mut h = harness(cx);
+    h.on(Platform::Mac);
+    h.show(
+        vec![row(0, "notes.txt", false), row(1, "data.txt", false)],
+        None,
+    );
+    let (notes, data, blank) = (h.at_cell(2, 0), h.at_cell(2, 1), h.at_cell(40, 5));
+    h.checked(notes, "notes.txt", 10);
+    h.click(notes);
+    h.click(notes);
+    h.checked(data, "data.txt", 6);
+    h.click_with(data, copy_chord(Platform::Mac));
+    assert_eq!(h.status().as_deref(), Some("Copying…"), "the premise");
+    h.save(Err(TransferError::Lost("connection reset".into())));
+    assert!(
+        h.status()
+            .is_some_and(|line| line.starts_with("Download failed: ")),
+        "the premise: the second save failed while the first and the copy run"
+    );
+    h.rest_on(blank);
+    h.click(blank);
+    assert_eq!(h.status().as_deref(), Some("Copying…"));
+
+    h.checked(notes, "notes.txt", 10);
+    h.stage_off_window();
+    h.click(notes);
+    assert!(h.refusal().is_some(), "the premise: the click was refused");
+    assert_eq!(h.status(), None, "the refusal took the line");
+}
+
 /// The status line sits over the top of the terminal, and the program must never be resized for it: a resize would
 /// redraw the program's screen on every download. Specified (R-9XT34: "Download status shows at the top of that
 /// terminal"; the old message was positioned over the grid): showing the status line, and then a failure that stays,

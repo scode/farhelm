@@ -14,6 +14,16 @@
 //! download there. It shares its place with a refused click's explanation, and the newer of the two shows: a refusal
 //! clears the status ([`FileLinks::clear_status`]), and a new status tells the owner to put a refusal away
 //! ([`StatusShown`]), as the old message and refusal replaced each other in one element.
+//!
+//! One line serves every save and the copy ([`super::copy`]) in the terminal, and they can overlap, so the line has a
+//! precedence rather than showing whatever finished last (R-GJ3JZ, refining R-9XT34 and R-NY7J3):
+//!
+//! - A failure is the user's only explanation for a transfer that did nothing, so a success finishing behind it (an
+//!   earlier save, say) does not replace it; only the next press, download or copy does, or a newer failure.
+//! - When a success fades or a failure is pressed away while a save or the copy still runs, the line goes back to
+//!   "Downloading…" or "Copying…" rather than to nothing, so a transfer in flight is never left unannounced.
+//! - A refused click still takes the line outright: the refusal is the newest thing the user did, and its explanation
+//!   replaces the line whatever it said, as before.
 
 use std::time::Duration;
 
@@ -37,7 +47,7 @@ const LINE_ID: &str = "terminal-file-message-line";
 /// it too: the two share the one status line.
 pub(super) const SENTENCE_ID: &str = "terminal-file-message";
 
-/// What the status line says about the latest download, and how long it stays.
+/// What the status line says about the latest save or copy in the terminal, and how long it stays.
 pub(super) struct Status {
     line: HostSentence,
     /// Whether it is a failure, which stays until the next press in the terminal; progress and a success do not
@@ -47,8 +57,8 @@ pub(super) struct Status {
     _fade: Option<ticker::Deadline>,
 }
 
-/// How a status line leaves: a save in progress when its outcome replaces it, a success after [`SUCCESS_SHOWN`], a
-/// failure at the next press or download.
+/// How a status line leaves: a save or copy in progress when an outcome replaces it, a success after
+/// [`SUCCESS_SHOWN`], a failure at the next press, download or copy.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Leaves {
     Replaced,
@@ -166,12 +176,17 @@ impl FileLinks {
     }
 
     /// Show `line` on the status line, replacing whatever it said (and cancelling that line's fade), until it `leaves`;
-    /// the owner then puts a refusal away for it ([`StatusShown`]).
+    /// the owner then puts a refusal away for it ([`StatusShown`]). A success (`Leaves::Fading`) does not replace a
+    /// failure still showing: it is dropped unseen, since the failure explains something the user is still waiting to
+    /// read about and the success would have faded on its own anyway.
     pub(super) fn show(&mut self, line: HostSentence, leaves: Leaves, cx: &mut Context<Self>) {
+        if leaves == Leaves::Fading && self.status.as_ref().is_some_and(|status| status.failure) {
+            return;
+        }
         let fade = (leaves == Leaves::Fading).then(|| {
             let files = cx.weak_entity();
             ticker::after(SUCCESS_SHOWN, cx, move |cx| {
-                let _ = files.update(cx, |files, cx| files.clear_status(cx));
+                let _ = files.update(cx, |files, cx| files.status_left(cx));
             })
         });
         self.status = Some(Status {
@@ -183,17 +198,47 @@ impl FileLinks {
         cx.notify();
     }
 
-    /// Take the status line away: its success faded, or a refused click's explanation takes its place.
+    /// Take the status line away, whatever it said and whatever still runs: a refused click's explanation takes its
+    /// place. A save or copy still running says so again only with its outcome.
     pub(crate) fn clear_status(&mut self, cx: &mut Context<Self>) {
         if self.status.take().is_some() {
             cx.notify();
         }
     }
 
-    /// A press in the terminal: a failure's line goes, as the old app's did on the next click there.
+    /// The line's own time is up (a success faded, or a failure was pressed away): go back to saying what still runs,
+    /// or to nothing. When a copy and a save both run, it names the copy: the line holds one sentence, and either is
+    /// true.
+    fn status_left(&mut self, cx: &mut Context<Self>) {
+        let running = if self.copying.is_some() {
+            Some("Copying…")
+        } else if !self.downloads.is_empty() {
+            Some("Downloading…")
+        } else {
+            None
+        };
+        match running {
+            // Not through [`FileLinks::show`]: its [`StatusShown`] tells the owner to put a refusal away, and there is
+            // none to put away here, since a refusal clears the line (dropping its fade) and so never shows beside it.
+            // The owner also ends a held-back panel's hold on that event, which would close and reopen the panel for
+            // nothing.
+            Some(words) => {
+                self.status = Some(Status {
+                    line: HostSentence::new(SENTENCE_ID).text(words),
+                    failure: false,
+                    _fade: None,
+                });
+                cx.notify();
+            }
+            None => self.clear_status(cx),
+        }
+    }
+
+    /// A press in the terminal: a failure's line goes, as the old app's did on the next click there, back to what
+    /// still runs ([`FileLinks::status_left`]).
     pub(crate) fn pressed(&mut self, cx: &mut Context<Self>) {
         if self.status.as_ref().is_some_and(|status| status.failure) {
-            self.clear_status(cx);
+            self.status_left(cx);
         }
     }
 
