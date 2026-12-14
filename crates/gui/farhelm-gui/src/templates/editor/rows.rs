@@ -34,12 +34,12 @@ use farhelm_proto::{
 };
 use gpui::{
     AnyElement, Context, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window,
-    div, prelude::FluentBuilder as _, px,
+    Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use serde::Serialize;
 
-use super::{Editor, FIELD_GAP, SMALL_LINE_HEIGHT, Text, with_editor};
+use super::{DrawnEditor, Editor, FIELD_GAP, SMALL_LINE_HEIGHT, Text, with_editor};
 use crate::components::{
     Button, CustomFlags, HoverHelp, RadioGroup, RadioOption, Select, SelectOption, TextInput, Tier,
     capitalize_validation, option_heading,
@@ -74,7 +74,8 @@ const MAX_SEGMENTS: usize = 5;
 /// Everything a row needs to draw: the editor, the dialog its handlers reach it through, and what the store holds.
 pub(super) struct Rows<'a> {
     pub(super) editor: &'a Editor,
-    pub(super) weak: &'a WeakEntity<TemplatesDialog>,
+    /// The drawn editor, which every row control's handler acts on only while it is still the open one.
+    pub(super) drawn: &'a DrawnEditor,
     pub(super) palette: &'a Palette,
     pub(super) hosts: &'a [HostView],
     /// Registered agents join the Agent type chooser by stable ID.
@@ -164,7 +165,7 @@ impl Rows<'_> {
 
     /// "Switches launcher to": Agent, Command or Don't switch, the launch kind the template stores.
     pub(super) fn switch(&self) -> AnyElement {
-        let weak = self.weak.clone();
+        let drawn = self.drawn.clone();
         let group = [
             (Some(LauncherKind::Agent), "Agent"),
             (Some(LauncherKind::Command), "Command"),
@@ -193,7 +194,7 @@ impl Rows<'_> {
         .chosen(Some(self.editor.draft.fields.kind))
         .on_change(move |kind, window, cx| {
             let kind = *kind;
-            with_editor(&weak, window, cx, |editor, window, cx| {
+            with_editor(&drawn, window, cx, |editor, window, cx| {
                 editor.choose_kind(kind, window, cx)
             });
         });
@@ -257,7 +258,7 @@ impl Rows<'_> {
         .content("✕")
         .tier(Tier::FieldRemove)
         .busy(self.busy())
-        .on_click(super::on_editor(self.weak, move |editor, window, cx| {
+        .on_click(super::on_editor(self.drawn, move |editor, window, cx| {
             editor.remove(field, window, cx)
         }));
         div()
@@ -425,7 +426,7 @@ impl Rows<'_> {
                 }
             })
             .collect::<Vec<_>>();
-        let weak = self.weak.clone();
+        let drawn = self.drawn.clone();
         let control = Select::new("templates-agent", label, help, Role::ComboBox)
             .options(entries)
             .chosen(chosen)
@@ -437,7 +438,7 @@ impl Rows<'_> {
                     return;
                 };
                 let (agent, id) = (*agent, id.clone());
-                with_editor(&weak, window, cx, |editor, window, cx| {
+                with_editor(&drawn, window, cx, |editor, window, cx| {
                     editor.edit(window, cx, |editor| {
                         let fields = &mut editor.draft.fields;
                         fields.agent = Some(agent);
@@ -467,7 +468,7 @@ impl Rows<'_> {
         let label = field.label();
         let help = HoverHelp::tooltip(format!("{label}: the value this template applies"));
         let id = format!("templates-{}", field.key());
-        let weak = self.weak.clone();
+        let drawn = self.drawn.clone();
         let control = if chosen.is_some() && (2..=MAX_SEGMENTS).contains(&options.len()) {
             options
                 .into_iter()
@@ -480,7 +481,7 @@ impl Rows<'_> {
                 .chosen(chosen)
                 .on_change(move |value, window, cx| {
                     let value = value.clone();
-                    with_editor(&weak, window, cx, |editor, window, cx| {
+                    with_editor(&drawn, window, cx, |editor, window, cx| {
                         set(editor, value, window, cx)
                     });
                 })
@@ -510,7 +511,7 @@ impl Rows<'_> {
                     else {
                         return;
                     };
-                    with_editor(&weak, window, cx, |editor, window, cx| {
+                    with_editor(&drawn, window, cx, |editor, window, cx| {
                         set(editor, value, window, cx)
                     });
                 })
@@ -572,7 +573,7 @@ impl Rows<'_> {
                         .tier(Tier::Neutral)
                         .content(host_text::element(&shown))
                         .busy(self.busy())
-                        .on_click(super::on_editor(self.weak, move |editor, window, cx| {
+                        .on_click(super::on_editor(self.drawn, move |editor, window, cx| {
                             let id = id.clone();
                             editor.edit(window, cx, |editor| {
                                 editor.draft.fields.model = Some(Some(id))
@@ -659,7 +660,7 @@ impl Rows<'_> {
     /// because templates store an install identity rather than the launcher's live host choice.
     fn host(&self) -> Vec<AnyElement> {
         let target = self.editor.draft.fields.launch_target();
-        let weak = self.weak.clone();
+        let drawn = self.drawn.clone();
         let controls = build_placement_controls(
             PlacementMode::Authoring,
             target.as_ref(),
@@ -667,7 +668,7 @@ impl Rows<'_> {
             self.hosts,
             None,
             move |edit, window, cx| {
-                with_editor(&weak, window, cx, |editor, window, cx| match edit {
+                with_editor(&drawn, window, cx, |editor, window, cx| match edit {
                     PlacementEdit::RunsOn(target) => editor.choose_runs_on(target, window, cx),
                     PlacementEdit::Recipe(recipe) => {
                         editor.edit_target(window, cx, |target| LaunchTarget::Environment {
@@ -724,14 +725,14 @@ impl Rows<'_> {
                 Some(SelectOption::new(identity.to_owned(), name, help.clone()))
             })
             .collect();
-        let weak = self.weak.clone();
+        let drawn = self.drawn.clone();
         let mut select = Select::new("templates-host", "Host", help.clone(), Role::ComboBox)
             .options(options)
             .placeholder("Choose a host")
             .retained("Unavailable host (retained)", help)
             .on_choose(move |identity, window, cx| {
                 let identity = identity.to_string();
-                with_editor(&weak, window, cx, |editor, window, cx| {
+                with_editor(&drawn, window, cx, |editor, window, cx| {
                     // Drawn only on Existing host, where the template names no environment to clear.
                     editor.edit(window, cx, |editor| {
                         editor.draft.fields.host = Some(identity)
@@ -751,7 +752,7 @@ impl Rows<'_> {
             self.editor.draft.fields.destination,
             Some(TemplateDestination::Github(_))
         );
-        let weak = self.weak.clone();
+        let drawn = self.drawn.clone();
         let chosen = if github {
             DestinationKind::Checkout
         } else {
@@ -765,7 +766,7 @@ impl Rows<'_> {
             help,
             move |kind, window, cx| {
                 let github = kind == DestinationKind::Checkout;
-                with_editor(&weak, window, cx, |editor, window, cx| {
+                with_editor(&drawn, window, cx, |editor, window, cx| {
                     editor.edit(window, cx, |editor| {
                         let fields = &mut editor.draft.fields;
                         let text = match fields.destination.take() {
@@ -808,14 +809,14 @@ impl Rows<'_> {
     /// kind's absence, as stored), the name, and the help explaining numbering and clashes.
     fn session_name(&self) -> Vec<AnyElement> {
         let fixed = self.editor.draft.fields.name_kind == Some(TemplateNameKind::Fixed);
-        let weak = self.weak.clone();
+        let drawn = self.drawn.clone();
         let kind = name_kind_control(
             "templates-name-kind",
             fixed.then_some(TemplateNameKind::Fixed),
         )
         .on_change(move |kind, window, cx| {
             let kind = *kind;
-            with_editor(&weak, window, cx, |editor, window, cx| {
+            with_editor(&drawn, window, cx, |editor, window, cx| {
                 editor.edit(window, cx, |editor| editor.draft.fields.name_kind = kind)
             });
         });

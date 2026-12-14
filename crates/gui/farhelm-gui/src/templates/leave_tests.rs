@@ -834,6 +834,86 @@ fn old_save_and_duplicate_cannot_act_on_the_new_editor(cx: &mut TestAppContext) 
     }
 }
 
+/// The footer's Save, Duplicate and Delete check that the editor they were drawn for is still open; the field controls
+/// used to reach "whatever editor is open" instead. A list row's press can open another template before the old
+/// editor's controls are drawn again, and a press GPUI then dispatches to one of those old controls edited the
+/// template that had just opened: an edit the user never made there, kept in its unsaved draft until discarded or
+/// saved. Specified for a field's ✕, a switch choice and an "+ Add field" item: after the row press opened the other
+/// template, the stale press leaves its draft exactly as opening it made it and sends nothing, and a fresh press on
+/// the control the new editor shows still edits it.
+#[gpui::test]
+fn old_field_controls_cannot_edit_the_new_editor(cx: &mut TestAppContext) {
+    let mut list = templates();
+    list.push(template(
+        "codex-fast",
+        TemplateFields {
+            kind: Some(LauncherKind::Agent),
+            agent: Some(farhelm_proto::LaunchHarness::Codex),
+            model: Some(Some("gpt-6-luna".into())),
+            ..TemplateFields::default()
+        },
+    ));
+    let (mut helm, cx) = open_header(cx, &list, None);
+    open_editor(&mut helm, "template-open-codex-deep", cx);
+    // Each control would change `codex-fast` if it reached it: it sets the model the ✕ removes, switches to Agent where
+    // the choice is "Don't switch", and sets no prompt for the menu item to add.
+    for control in [
+        "templates-remove-model",
+        "templates-switch-Don't switch",
+        "templates-add-prompt",
+    ] {
+        if control == "templates-add-prompt" {
+            click(cx, "templates-add");
+        }
+        assert!(
+            drawn(cx, control),
+            "the premise: the old editor draws {control}"
+        );
+        let next = test_support::center(cx, "template-open-codex-fast");
+        let stale = test_support::center(cx, control);
+        let opened = cx.update(|window, cx| {
+            test_support::click_before_redraw(next, window, cx);
+            let dialog = layers::last_opened::<super::dialog::TemplatesDialog>(cx).unwrap();
+            let editor = dialog.read(cx).editor.as_ref().unwrap();
+            assert_eq!(
+                editor.previous(),
+                Some("codex-fast"),
+                "the row press opened the other template before the stale press"
+            );
+            let opened = editor.draft().clone();
+            test_support::click_before_redraw(stale, window, cx);
+            opened
+        });
+        // The premise: what each stale press would change is there to change.
+        assert!(opened.fields.model.is_some());
+        assert_eq!(opened.fields.kind, Some(LauncherKind::Agent));
+        assert!(opened.fields.prompt.is_none());
+        test_support::show_next_frame(cx);
+        assert_eq!(
+            draft(cx),
+            opened,
+            "the stale {control} left the new draft as it opened"
+        );
+        assert!(
+            !painted(cx).contains("Unsaved changes"),
+            "the stale {control} made no unsaved change"
+        );
+        assert!(
+            helm.commands().is_empty(),
+            "the stale {control} sent nothing"
+        );
+        click(cx, "template-open-codex-deep");
+        assert_eq!(draft(cx).name, "codex-deep");
+    }
+    click(cx, "template-open-codex-fast");
+    click(cx, "templates-remove-model");
+    assert_eq!(
+        draft(cx).fields.model,
+        None,
+        "a press on the ✕ the new editor shows still removes its model"
+    );
+}
+
 /// A delete the helm refuses must say so and keep the template open, or the user believes it gone. Specified: the
 /// helm's words show in the status line, the editor still holds the template, and no Undo is offered.
 #[gpui::test]
