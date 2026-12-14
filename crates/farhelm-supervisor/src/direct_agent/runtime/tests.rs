@@ -913,6 +913,111 @@ fn an_overlong_last_stderr_line_is_cut_into_the_excerpt() {
     assert!(detail.ends_with(&exact), "{detail}");
 }
 
+/// Why: R-8SQ2T, R-20EX4. Startup output shows as at most 40 notices, but a
+/// managed checkout's post-clone command can print far more before it
+/// fails, and its last lines are what say why. Without them the surface
+/// showed the first 40 progress lines and not the failure (triage
+/// `trailing-checkout-hook-output.md`).
+///
+/// Specified: a start that prints 47 stderr lines and then ends before
+/// opening shows the first 40 as notices while starting; once it reads
+/// failed, a notice says 2 more lines were not shown and the last 5 follow
+/// as checkout notices, after the move to failed. With 42 lines, the last
+/// 2 follow with no omission notice; with 40, nothing is added. A run
+/// re-adopted from a checkpoint while it starts adds the same, and one
+/// re-adopted after its start failed adds them no second time.
+#[test]
+fn a_failed_start_past_the_notice_cap_shows_its_last_lines() {
+    let checkout_notices = |events: &[DirectAgentOutput]| -> Vec<String> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                DirectAgentOutput::Notice {
+                    kind: NoticeKind::CheckoutPrep,
+                    text,
+                } => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let failed_after = |lines: usize, readopt: bool| {
+        let mut core = core();
+        core.begin(1);
+        for n in 1..=lines {
+            let at = core.offset();
+            core.on_output(at, Stream::Stderr, format!("line {n}\n").as_bytes(), 2);
+        }
+        let before = checkout_notices(&core.take_fresh());
+        if readopt {
+            core = from_checkpoint(core.checkpoint_body(), core.offset());
+            assert_eq!(
+                core.status().phase,
+                DriverPhase::Starting,
+                "the premise: re-adopted while starting"
+            );
+        }
+        assert_eq!(
+            before,
+            (1..=lines.min(40))
+                .map(|n| format!("line {n}"))
+                .collect::<Vec<_>>(),
+            "the premise: only the first 40 show while starting"
+        );
+        core.on_exited(ChildExit::Code(1), 3);
+        assert!(
+            matches!(core.status().phase, DriverPhase::Failed(_)),
+            "the premise: the start failed: {:?}",
+            core.status().phase
+        );
+        let fresh = core.take_fresh();
+        let failed_at = fresh
+            .iter()
+            .position(|event| {
+                *event
+                    == DirectAgentOutput::PhaseChanged {
+                        phase: DirectAgentPhase::Failed,
+                    }
+            })
+            .expect("the move to failed is told");
+        let added = checkout_notices(&fresh);
+        assert_eq!(
+            checkout_notices(&fresh[failed_at..]),
+            added,
+            "every added notice follows the move to failed"
+        );
+        let kept = checkout_notices(&core.transcript_events());
+        assert_eq!(kept[before.len()..], added, "the transcript keeps them too");
+        let mut again = from_checkpoint(core.checkpoint_body(), core.offset());
+        assert!(
+            matches!(again.status().phase, DriverPhase::Failed(_)),
+            "the premise: re-adopted after the start failed"
+        );
+        assert!(
+            checkout_notices(&again.take_fresh()).is_empty(),
+            "a re-adopted failed run adds nothing"
+        );
+        assert_eq!(checkout_notices(&again.transcript_events()), kept);
+        added
+    };
+
+    for readopt in [false, true] {
+        assert_eq!(
+            failed_after(47, readopt),
+            [
+                "… 2 more lines of startup output not shown",
+                "line 43",
+                "line 44",
+                "line 45",
+                "line 46",
+                "line 47",
+            ],
+            "re-adopted: {readopt}"
+        );
+        assert_eq!(failed_after(42, readopt), ["line 41", "line 42"]);
+        assert!(failed_after(40, readopt).is_empty());
+    }
+}
+
 /// Why: gate review of PR 3: a `session/load` replay replaces the
 /// transcript (the carried one is set aside, the agent's replay takes its
 /// place, and a failed load puts the carried one back). A viewer that

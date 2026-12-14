@@ -52,6 +52,10 @@ After a Restart, a tool call the earlier run left unfinished shows as cancelled 
 When a Restart replays a long conversation and the start then fails, the session still shows the output of preparing
 the start (such as a login shell's messages) ahead of the newest part of the replay.
 
+When preparing an Antigravity (ACP) session's start prints more than 40 lines (a verbose post-clone command, say) and
+the start then fails, the session says how many lines it did not show and shows the last few, which usually hold the
+error.
+
 Curator context, not for the entry: an echo of the user's own message from the agent outside a conversation load shows
 as a dim "unhandled user_message_chunk" note rather than as a prompt. No current Antigravity version is known to send
 one.

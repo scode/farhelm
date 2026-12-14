@@ -217,7 +217,8 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   after exit, Unknown until adopted; Stop while starting, `agent_ended`, and R-BDDCN precedence in detail).
 - R-KS6WW: `terminal_missing` is set once nothing serves the agent's host or no runtime runs for it.
 - R-8SQ2T: Stdout closing with no exit within five seconds is an Error quoting stderr; stderr closing is not; while
-  starting, stderr lines also show as checkout-preparation notices.
+  starting, up to 40 nonblank stderr lines show as checkout-preparation notices, and failing or ending before opening
+  past that cap appends the bounded trailing stderr lines, after an omission notice when lines remain unshown.
 
 **Checkpoints**
 
@@ -323,14 +324,20 @@ review
 The Error quotes an excerpt of stderr: its last few nonblank lines, at most 500 bytes, as for a terminal agent that
 never started (R-XSS0B). A process closes its stdout as it ends, before its host has reaped it, so the stream closing is
 an error only when no exit follows within five seconds; an exit within them (a Stop's signal, say) is an ordinary exit.
-While the protocol is starting, stderr lines also show as checkout-preparation notices, so a login shell's or managed
-checkout's output is visible as it happens.
+While the protocol is starting, the first 40 nonblank stderr lines also show as checkout-preparation notices, so a login
+shell's or managed checkout's output is visible as it happens. If startup output exceeds that cap and the run fails or
+ends before opening, its last stderr lines (those the excerpt keeps, at most five) are appended to the transcript, after
+an omission notice counting the lines still unshown when there are any, so the failure reason appears on the surface
+(R-20EX4). Accepted gap: a run re-adopted while starting from a checkpoint an earlier build wrote, which counted only
+the notices shown, undercounts the startup lines it did not show, so if that start then fails its omission notice can be
+missing or too low and fewer trailing lines can follow; those that follow are still its last ones.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_closed_protocol_stream_is_an_error_with_an_excerpt,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::status_follows_the_session_state,
 test:crates/farhelm/tests/e2e/direct_agents.rs::stop_leaves_the_final_transcript_viewable,
-test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::stderr_is_shown_while_starting_and_excerpted_on_failure
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::stderr_is_shown_while_starting_and_excerpted_on_failure,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_failed_start_past_the_notice_cap_shows_its_last_lines
 
 ### R-AE47K: Checkpoints are read for good
 

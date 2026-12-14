@@ -588,9 +588,6 @@ consequences.
 - [`trailing-slash-empty-accessibility.md`](trailing-slash-empty-accessibility.md) — Screen readers miss the message
   that no command matches.
 
-- [`trailing-checkout-hook-output.md`](trailing-checkout-hook-output.md) — Long checkout hooks can hide their own
-  failure message from the startup transcript.
-
 - [`trailing-ready-scroll-position.md`](trailing-ready-scroll-position.md) — The transcript can jump as startup finishes
   while you read earlier messages.
 

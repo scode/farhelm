@@ -165,6 +165,9 @@ pub(crate) struct RuntimeV1Out {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) stderr_skipping: bool,
     pub(crate) stderr_tail: Vec<String>,
+    /// The nonblank stderr lines seen while the protocol started, past the
+    /// notice cap too; an earlier build counted only the notices shown, so
+    /// its checkpoints hold at most the cap.
     pub(crate) stderr_notices: u32,
     pub(crate) intents: Vec<IntentV1>,
     pub(crate) exit: Option<ExitV1>,
@@ -234,6 +237,9 @@ pub(crate) struct Restored {
     pub(crate) stdout_skipping: bool,
     pub(crate) stderr_skipping: bool,
     pub(crate) stderr_tail: Vec<String>,
+    /// The nonblank stderr lines seen while the protocol started, past the
+    /// notice cap too; an earlier build counted only the notices shown, so
+    /// its checkpoints hold at most the cap.
     pub(crate) stderr_notices: u32,
     pub(crate) intents: Vec<RestoredIntent>,
     pub(crate) exit: Option<ExitV1>,
