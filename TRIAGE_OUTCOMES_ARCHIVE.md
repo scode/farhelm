@@ -55979,3 +55979,35 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   text (dropping the late paste if the field becomes read-only or closes), matching the existing accepted key-ordering
   tradeoff for Wayland responsiveness (R-4YZ96). Remove the feedback file and its index entry.
 - Execution: change `wmwxqxlrsyzy` on `plan/settings-dialogs-and-focus/09-wayland-submit-overtakes-field`, [#5514](https://github.com/scode/farhelm/pull/5514/changes).
+
+## trailing-quiet-hours-search-result-lands-at-top.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed from source at 04a8d5a6 and clearly settled by R-2KR14. CONTRACT/settings-and-preferences.md
+  R-2KR14 states: "A click or Enter on a search result opens it and reveals its control, or the top of its section for a
+  choice group or help entry" (no open-question). In crates/gui/farhelm-gui/src/settings/search.rs:511-524, the two
+  quiet-hours hour entries (ntfy::QUIET_START_ID and ntfy::QUIET_END_ID) are given Target::Top.
+  SettingsDialog::search_target (crates/gui/farhelm-gui/src/settings.rs:1144) maps Target::Top => None, so
+  open_search_target (:1226-1231) resets page_scroll to (0, 0) and returns focus to the search field instead of
+  revealing the Start/End dropdowns at the bottom of the ntfy card. Both controls are single focusable Select widgets
+  with Role::ComboBox (settings/ntfy.rs:1055-1078), not choice groups, and components/select.rs:257 already provides
+  Select::focus(&FocusHandle). SettingsDialog::show (settings.rs:1021) already observes self.ntfy for
+  finish_handover(cx), so adding FocusHandles on NtfyAlerts and a Target variant (matching Target::NtfySwitch) directly
+  fulfills R-2KR14 with no design choice or spec change. Basis: Clearly settled under R-2KR14
+  (CONTRACT/settings-and-preferences.md:70-71): "A click or Enter on a search result opens it and reveals its control,
+  or the top of its section for a choice group or help entry" (no open-question). Current code contradicts this by
+  assigning Target::Top to the two focusable Select controls QUIET_START_ID and QUIET_END_ID (search.rs:511-524), and
+  the fix follows directly using existing Select::focus (components/select.rs:257) and NtfyAlerts handover wiring
+  (settings.rs:1021, 1231-1244) without changing any spec rule or overturning any deliberate code choice.
+- Decision: Recorded without asking under the clearly settled rule (`review_feedback_queue/.agents/triage.md`,
+  "Preparing each item"). The maintainer subsequently replaced the 100-line size gate with the actual-complexity gate.
+- Completion criteria: Give the quiet-hours Start and End Select controls in NtfyAlerts
+  (crates/gui/farhelm-gui/src/settings/ntfy.rs) their own FocusHandles via Select::focus, expose them through a search
+  target in crates/gui/farhelm-gui/src/settings/search.rs and SettingsDialog::search_target/open_search_target
+  (crates/gui/farhelm-gui/src/settings.rs, including handover while the ntfy form is loading/locked, matching
+  Target::NtfySwitch), and add a search test verifying that opening "night" / "23:00" (Quiet hours start / end) focuses
+  and reveals the corresponding Select control. Size gate: block and return to the maintainer if the total diff (code,
+  tests, and docs, excluding TRIAGE_OUTCOMES.md, queue removal, and changelog fragment) exceeds about 100 lines. If
+  execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
+  and continue the drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: change `lpynqnomsuxu` on `plan/settings-dialogs-and-focus/10-quiet-hours-search-result`, [#5521](https://github.com/scode/farhelm/pull/5521/changes).

@@ -514,6 +514,15 @@ impl Switch {
     }
 }
 
+/// The quiet hours' Start and End selects, which a search result focuses and reveals (R-2KR14) like a switch. Each is a
+/// single focusable control, unlike the priority segments, whose result lands at the top of the section as a choice
+/// group's does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum QuietHour {
+    Start,
+    End,
+}
+
 /// The ntfy alerts form, a view of its own that Settings makes the first time Notifications shows in an opening and
 /// keeps until the dialog closes (see the module docs).
 pub(super) struct NtfyAlerts {
@@ -524,6 +533,10 @@ pub(super) struct NtfyAlerts {
     clear_focus: gpui::FocusHandle,
     ask_focus: gpui::FocusHandle,
     quiet_focus: gpui::FocusHandle,
+    /// The quiet hours' Start and End selects, held here rather than in their element state so a search result can
+    /// focus them ([`NtfyAlerts::quiet_hour_focus`]).
+    quiet_start_focus: gpui::FocusHandle,
+    quiet_end_focus: gpui::FocusHandle,
     /// What the helm last said it stores: the read's answer, then each done save's. `None` until the read answers.
     stored: Option<Settings>,
     /// Why the last read failed, until a read answers.
@@ -566,6 +579,8 @@ impl NtfyAlerts {
             clear_focus: cx.focus_handle().tab_stop(true),
             ask_focus: cx.focus_handle().tab_stop(true),
             quiet_focus: cx.focus_handle().tab_stop(true),
+            quiet_start_focus: cx.focus_handle().tab_stop(true),
+            quiet_end_focus: cx.focus_handle().tab_stop(true),
             stored: None,
             unreadable: None,
             form: Draft::load(Form::over(&Settings::default())),
@@ -661,6 +676,15 @@ impl NtfyAlerts {
     /// The switch can take focus only while its form is loaded and unlocked.
     pub(super) fn search_focus(&self, switch: Switch) -> Option<gpui::FocusHandle> {
         (!self.locked()).then(|| self.switch_handle(switch).clone())
+    }
+
+    /// A quiet-hours select can take focus only while its form is loaded and unlocked, as a switch can
+    /// ([`NtfyAlerts::search_focus`]): while locked the select is drawn disabled.
+    pub(super) fn quiet_hour_focus(&self, hour: QuietHour) -> Option<gpui::FocusHandle> {
+        (!self.locked()).then(|| match hour {
+            QuietHour::Start => self.quiet_start_focus.clone(),
+            QuietHour::End => self.quiet_end_focus.clone(),
+        })
     }
 
     fn switch_handle(&self, switch: Switch) -> &gpui::FocusHandle {
@@ -1050,6 +1074,7 @@ impl NtfyAlerts {
                     caption: &'static str,
                     chosen: u8,
                     edited: bool,
+                    focus: &gpui::FocusHandle,
                     set: fn(&mut QuietHours, u8)| {
             let weak = cx.weak_entity();
             let select = Select::new(
@@ -1067,6 +1092,7 @@ impl NtfyAlerts {
             }))
             .chosen(chosen.to_string())
             .disabled(self.locked())
+            .focus(focus)
             .on_choose(move |value, _, cx| {
                 let Ok(hour) = value.parse::<u8>() else {
                     return;
@@ -1142,6 +1168,7 @@ impl NtfyAlerts {
                         "Start",
                         quiet.start_hour,
                         edited(|form, stored| form.start_hour != stored.start_hour),
+                        &self.quiet_start_focus,
                         |quiet, hour| quiet.start_hour = hour,
                     ))
                     .child(hour(
@@ -1151,6 +1178,7 @@ impl NtfyAlerts {
                         "End",
                         quiet.end_hour,
                         edited(|form, stored| form.end_hour != stored.end_hour),
+                        &self.quiet_end_focus,
                         |quiet, hour| quiet.end_hour = hour,
                     )),
             )
