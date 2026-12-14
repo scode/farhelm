@@ -2156,15 +2156,12 @@ impl Launcher {
         if harness.is_some_and(LaunchHarness::is_retired)
             && let Some(selection) = self.draft.agent_selection()
         {
-            let summary = super::recents::summary_without_wrapper(
+            let saved = super::recents::summary_without_wrapper(
+                HostSentence::new("launcher-saved-agent"),
                 &selection,
                 self.store.read(cx).collections(),
-            );
-            let saved = HostSentence::new("launcher-saved-agent")
-                .host(&HostText::from_host(summary))
-                .text(
-                    ". This agent is no longer offered. Choose another agent or switch to Command.",
-                );
+            )
+            .text(". This agent is no longer offered. Choose another agent or switch to Command.");
             fields.push(
                 choices::status_line("launcher-retired-agent", saved, palette).into_any_element(),
             );

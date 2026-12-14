@@ -54678,3 +54678,45 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided (fix code): narrow results wrap the badge below a whole name. Change
   `qwlvmszxmusumkwzzkrzrvxkolwtlmko`, bookmark `plan/experimental-agent-labels/03-experimental-results-clipped`,
   [#5491](https://github.com/scode/farhelm/pull/5491/changes).
+
+## trailing-experimental-recents-direction.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed (2 of 2 sub-items still hold on main 04a8d5a6; 0 fixed or covered).
+  crates/gui/farhelm-gui/src/launcher/recents.rs:331-408 (summary_before_permissions, wrapper_summary,
+  selection_summary, summary_without_wrapper) concatenates untrusted host/user values (model ID, custom agent name/ID,
+  custom permission flags, wrapper prefix) with app words ("Model: ", " · Effort: ", " · Experimental", " · Permissions:
+  ", "Wrapper: ") into a plain String. Callers then wrap that whole String as a single HostText part inside a
+  HostSentence: (1) recent setup labels/tooltips in launcher/view/search/start.rs:300-308 and
+  launcher/search.rs:376-385,472-482, plus narrow search row lines in launcher/view/search.rs:1361-1396; (2) the
+  directly visible saved retired-agent (Cursor) summary in Clone/Replace with at launcher/view.rs:2101-2116.
+  HostSentence (host_text.rs:634-658) places one LRI/PDI isolate per host part, so those embedded host values are not
+  isolated from app labels. This directly contradicts crates/gui/farhelm-gui/src/components/CONTRACT.md:192-205: R-V21EK
+  ("A host sentence (`HostSentence`) is one text element, so it wraps between words, with each host value inside a
+  left-to-right isolate (U+2066 … U+2069)") and R-N9C6S ("Host text is never concatenated with the app's words in any
+  other way than a host sentence"), neither carrying an open-question:. Hidden characters are still escaped and no
+  spoofed consent or security bypass is established. Basis: All three clearly_settled conditions in
+  review_feedback_queue/.agents/triage.md hold: (a) crates/gui/farhelm-gui/src/components/CONTRACT.md R-V21EK ("A host
+  sentence (`HostSentence`) is one text element, so it wraps between words, with each host value inside a left-to-right
+  isolate (U+2066 … U+2069)") and R-N9C6S ("Host text is never concatenated with the app's words in any other way than a
+  host sentence") state the required behavior in so many words with no open-question:; (b) current code on main 04a8d5a6
+  contradicts both in launcher/recents.rs:331-408 and its callers (start.rs:305, search.rs:382,478,
+  view/search.rs:1363,1374,1393, view.rs:2104-2114); (c) building the summaries as structured HostSentence parts follows
+  directly with no design choice, no spec change, and overturns no deliberate choice in code.
+- Decision: Recorded without asking under the clearly settled rule (`review_feedback_queue/.agents/triage.md`,
+  "Preparing each item"). The maintainer subsequently replaced the 100-line size gate with the actual-complexity gate.
+- Completion criteria: Replace the plain-string concatenation in crates/gui/farhelm-gui/src/launcher/recents.rs
+  (summary_without_wrapper, selection_summary, summary_before_permissions, wrapper_summary) with structured HostSentence
+  builders that emit app labels via .text(...) and each host/user value (model ID, custom agent name/ID, custom flags,
+  wrapper prefix) via .host(...) or .mono(...) so each host value gets its own LRI/PDI isolate per R-V21EK and R-N9C6S.
+  Update all callers (launcher/view/search/start.rs, launcher/search.rs, launcher/view/search.rs, and launcher/view.rs
+  for saved retired agents) and add tests verifying per-value direction isolation for both recent setups (with
+  Experimental/model/wrapper) and saved Cursor summaries (with model/Custom flags). Size gate: if the implementation
+  diff (code, tests, and docs, excluding TRIAGE_OUTCOMES.md, queue removal, and changelog fragment) exceeds about 100
+  lines, block execution and return to the maintainer. If execution reveals significant complexity the plan didn’t
+  anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the
+  feedback file and its index entry.
+- Execution: Fixed as decided (fix code), including `explicit_before_permissions`, the start column's details line and
+  the session card's agent line. Change `rrupqpozrxkxtrplkzuvtuslsnuyzyoo`, bookmark
+  `plan/experimental-agent-labels/04-experimental-recents-direction`,
+  [#5503](https://github.com/scode/farhelm/pull/5503/changes).

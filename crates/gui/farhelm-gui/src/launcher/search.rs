@@ -371,18 +371,18 @@ impl Row {
             Row::BrowsePath(path) => sentence
                 .text("Browse this path: ")
                 .mono(&HostText::from_host(path.as_str())),
-            // The whole setup, as the old row's accessible name said it; the view draws it on two lines.
-            // The choices are host text too: a custom model id is whatever the user typed.
-            Row::Recent { entry, placement } => sentence
-                .text("Recent setup: ")
-                .host(&HostText::from_host(destination_label(entry)))
-                .text(" · ")
-                .host(placement)
-                .text(" · ")
-                .host(&HostText::from_host(selection_summary(
-                    &entry.selection,
-                    collections,
-                ))),
+            // The whole setup, as the old row's accessible name said it; the view draws it on two lines. Each
+            // choice the user or host supplied (a custom model id, say) is a host part of its own (R-V21EK).
+            Row::Recent { entry, placement } => selection_summary(
+                sentence
+                    .text("Recent setup: ")
+                    .host(&HostText::from_host(destination_label(entry)))
+                    .text(" · ")
+                    .host(placement)
+                    .text(" · "),
+                &entry.selection,
+                collections,
+            ),
             Row::Github(repo) => sentence
                 .text("Managed checkout: ")
                 .host(&HostText::from_host(repo_identifier(repo))),
@@ -470,15 +470,15 @@ impl Row {
             Row::Github(_) => "Start in a managed checkout of this repository".to_owned(),
             // The setup without its "Recent setup:" lead, as the old row's tooltip said it.
             Row::Recent { entry, placement } => {
-                return sentence
-                    .host(&HostText::from_host(destination_label(entry)))
-                    .text(" · ")
-                    .host(placement)
-                    .text(" · ")
-                    .host(&HostText::from_host(selection_summary(
-                        &entry.selection,
-                        collections,
-                    )));
+                return selection_summary(
+                    sentence
+                        .host(&HostText::from_host(destination_label(entry)))
+                        .text(" · ")
+                        .host(placement)
+                        .text(" · "),
+                    &entry.selection,
+                    collections,
+                );
             }
         };
         sentence.text(words)

@@ -632,6 +632,13 @@ impl HostSentence {
         name.into()
     }
 
+    /// The string the sentence draws, isolates included, for tests outside this module that check which values a
+    /// sentence isolates (with [`tests::paints_isolated`]) without drawing it in a window.
+    #[cfg(test)]
+    pub(crate) fn drawn_text(&self) -> SharedString {
+        self.drawn().0
+    }
+
     /// [`drawn_with_links`](Self::drawn_with_links) without the links, for the tests of how a sentence is drawn.
     #[cfg(test)]
     fn drawn(&self) -> (SharedString, Vec<Range<usize>>, EmphasizedRanges) {
