@@ -63,6 +63,17 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   keeps the session for a retry; one answering with another session's tag or a tag this build cannot read is still never
   touched; source: triage of `trailing-direct-agent-delete-cannot-signal-stopped-host`, plan
   direct-agent-supervisor-lifecycle, PR 01, and its spec review.
+- 2026-12-14 (R-PEZB3, R-QNMRT, R-FECXS, R-FYA95, R-DMQQK, R-1P2ZG): retired R-PEZB3, which counted a recorded host
+  tagged for the session as a live agent of any launch generation in Delete's guard. Delete and Replace now end a
+  verified leftover run in a recorded host no runtime holds instead of refusing their ended-agent or failed-run consent
+  over it (`CONTRACT/destructive-consent.md`, R-9BG71, maintainer-confirmed 2026-12-13). Its two lasting obligations
+  moved: a tab-role recorded host still counts as an open tab (R-FECXS), and every verified unheld recorded host still
+  has its child pinned as a sweep root and is shut down over its checked connection (R-QNMRT, R-FYA95, R-DMQQK). R-1P2ZG
+  no longer lists a live earlier direct-agent run, or the Restart it named as the way out, among the states that keep a
+  session undeletable from the app; an earlier agent host that does not answer usefully still does; source: plan
+  `delete-leftover-agent-runs`, PR 01.
+
+retired: R-PEZB3
 
 ## Host records at startup
 

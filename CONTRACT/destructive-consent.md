@@ -16,10 +16,12 @@ bulk bar and marks in the session-list part.
 **What consent covers**
 
 - R-MSEN9: A destructive confirmation authorizes only what the prompt on screen at the click said; a skipped prompt
-  authorizes only the state the screen showed (exceptions: R-A4QZ1, R-M5PQW).
+  authorizes only the state the screen showed (exceptions: R-A4QZ1, R-M5PQW, and verified unreachable leftover agent
+  runs on Delete or Replace, R-9BG71).
 - R-9BG71: Destructive requests carry the shown state as a precondition (verified no-tabs on Delete/Replace showing no
   tabs; same failed run on Stop/Delete/Replace for non-ended direct Errors), enforced in bulk and with confirmations
-  skipped (warnings and exceptions in detail).
+  skipped; Delete/Replace ended-agent and failed-run preconditions cover the displayed run (and unconfirmed launches)
+  without refusing verified unreachable leftover agent runs (warnings and Restart exception in detail).
 - R-T55JR: A destructive prompt names the processes that are still running and says which ones the action would stop; a
   tab Close's question names the shell and everything it started as a whole.
 - R-SBZ3E: A consent refusal deletes, replaces or stops nothing of the session's live agent or tabs (a Replace's new
@@ -81,8 +83,10 @@ Close applies only to the tab its question named, or with the question skipped, 
 (R-453WA, R-M0DN7). It includes a prompt that rewords itself while it is open because the session changed underneath it:
 the answer applies to the wording on screen at the click, never to a state the user was not shown. When Skip session
 confirmations skips a prompt, the click authorizes only the state the screen showed, under the same guards (R-9BG71).
-The exceptions are leftover background jobs after the main program exited (R-A4QZ1) and processes that ignored hangup
-after the session read as ended (`CONTRACT/process-cleanup.md`, R-M5PQW).
+The exceptions are leftover background jobs after the main program exited (R-A4QZ1), processes that ignored hangup after
+the session read as ended (`CONTRACT/process-cleanup.md`, R-M5PQW), and verified unreachable leftover agent runs
+(earlier or half-started runs, or a run whose runtime was lost, not held by the displayed session) stopped by Delete or
+Replace (R-9BG71).
 
 enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_confirmation_acts_only_on_what_it_showed,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_batch_acts_only_on_the_marks_shown,
@@ -112,9 +116,17 @@ them.
 
 A directly integrated agent showing Error can still be running unless its listing reports that its agent has ended.
 While the agent is not shown as ended, Stop, session Delete and Replace (including Replace with) may stop that displayed
-run only, including in a batch or when confirmation is skipped; if the run has changed or cannot be identified, refuse
-before teardown (the same run having since ended still matches). Once the listing shows the agent has ended, Stop,
-Delete and Replace follow the ordinary ended-agent consent rules.
+run (plus any verified unreachable leftover agent runs on Delete or Replace), including in a batch or when confirmation
+is skipped; if the displayed run has changed or cannot be identified, refuse before teardown (the same run having since
+ended still matches). Once the listing shows the agent has ended, Stop, Delete and Replace follow the ordinary
+ended-agent consent rules.
+
+Exception for Delete and Replace: ended-agent and failed-run preconditions on Delete and Replace (including Replace
+with, bulk actions, and skipped confirmations) guard the displayed current run (or an unconfirmed launch with no
+runtime) and open tabs, not verified unreachable leftover agent runs — earlier or half-started runs, or a run whose
+runtime was lost, in recorded hosts no runtime holds — which Delete and Replace verify fail-closed and stop
+automatically alongside leftover background jobs (R-A4QZ1). Foreign session tags, unreadable or corrupt launch records,
+refused socket directories, unreadable recorded hosts, and open terminal tabs still refuse before teardown.
 
 A tab Close carries no such liveness precondition: its question says that closing kills the terminal's shell and every
 process it started, so the answer covers whatever runs in that tab at the click. What it must match is the tab

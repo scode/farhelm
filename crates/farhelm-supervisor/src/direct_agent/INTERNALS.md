@@ -344,11 +344,13 @@ child still runs refuses before signalling anything.
 
 Delete checks every recorded run before teardown without displacing the active runtime. Preflight uses the active
 runtime for the host it holds. Keep each other verified agent-host connection for shutdown so Delete cannot act on a
-replacement at the same socket. A run still alive in another recorded host is a live agent for Delete's guard, and a
-record, or a host no runtime holds, that Delete cannot verify (an unreadable record, a refused socket directory, a tag
-that is not the session's or cannot be read, a host that does not answer usefully whose process is not known) refuses
-before anything is torn down; one that does not answer usefully but whose process is known refuses a guarded Delete and
-is ended by any other with the verified signal (R-JTD92); the runtime's own host is judged by the runtime's status
+replacement at the same socket. A verified run still alive in a recorded host no runtime holds (an earlier or
+half-started run, or one whose runtime was lost) does not refuse Delete's consent guard: it is rooted, swept and ended
+with the session (`CONTRACT/destructive-consent.md`, R-9BG71). A record, or a host no runtime holds, that Delete cannot
+verify (an unreadable record, a refused socket directory, a tag that is not the session's or cannot be read, a host that
+does not answer usefully whose process is not known) refuses before anything is torn down; one that does not answer
+usefully but whose process is known refuses a guarded Delete and is ended by any other with the verified signal
+(R-JTD92); the runtime's own host is judged by the runtime's status
 (`crates/farhelm-supervisor/src/service/sweep/CONTRACT.md`, R-FYA95). After the sweep Delete closes the runtime, then
 ends its host over a new connection and every other verified host over its checked connection; a verified host whose
 shutdown there is not confirmed counts as ended only once a fresh look finds it gone. Ending a host asks a verified host
@@ -364,9 +366,9 @@ enforced_by: test:crates/farhelm/tests/e2e/direct_agents.rs::stop_leaves_the_fin
 test:crates/farhelm/tests/e2e/direct_agents.rs::delete_ends_the_agent_host_and_reaps_every_descendant,
 test:crates/farhelm-supervisor/src/service/teardown.rs::deleting_ends_a_failed_direct_restarts_host_and_sweeps_its_scope,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_delete_reopens_a_runtime_it_closed_before_its_link_says_so,
-test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_ended_agent_delete_refuses_an_earlier_run_still_alive_in_its_agent_host,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_ended_agent_delete_ends_an_earlier_run_still_alive_in_its_agent_host,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::delete_refuses_an_unsafe_agent_launch_record_before_tearing_anything_down,
-test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_run_delete_refuses_an_earlier_run_still_alive_with_or_without_tabs,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_run_delete_ends_an_earlier_run_still_alive_with_or_without_tabs,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_delete_counts_an_earlier_host_that_died_after_its_check_as_ended,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::stop_reaps_a_direct_agents_unmarked_tree_from_its_pinned_child,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::delete_reaps_the_unmarked_trees_of_the_runtimes_and_recorded_hosts

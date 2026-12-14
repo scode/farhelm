@@ -326,15 +326,16 @@ taken in its place; if the check cannot be made (the private folder above in the
 it was until a later start or retry, or a Restart or Delete.
 
 The same plan's PR 03 amends this entry too (context for curation, probably too small to list): deleting an Antigravity
-(ACP) session now checks every earlier run of its agent that Farhelm recorded before it stops or removes anything. If an
-earlier run's agent is still running (left behind by a Restart that could not end it), a Delete whose confirmation said
-the agent had ended, or that covered only the failed run on screen, is refused and nothing is stopped, and so is a
-Replace's deletion of the original; a Delete with permission to stop the agent ends that run too. Where the session can
-be restarted, the refusal says to restart it first: a Restart ends every earlier run before it starts the agent again,
-and the Delete then goes through. Caveat: the app's Delete follows the run on screen, so a session outside a sandbox or
-container that cannot be restarted (one with no conversation to resume, say) stays undeletable from the app until the
-earlier run's agent exits; a sandbox or container session is deleted with permission to stop its agent unless it shows
-Error, and one showing Error can still be removed with its sandbox or container. If an earlier run cannot be checked, or
+(ACP) session now checks every earlier run of its agent that Farhelm recorded before it stops or removes anything. An
+earlier run whose agent is still running (left behind by a Restart that could not end it, or a launch that never
+finished starting) is ended with the session, its programs included, even by a Delete whose confirmation said the agent
+had ended or covered only the failed run on screen, and so is it by a Replace's deletion of the original: the app only
+ever shows the latest run, so that run is treated like a leftover background job. The same now holds for an earlier
+run's agent left in a terminal session's host. If an earlier run's agent host stops answering, a Delete whose confirmation said
+the agent had ended or covered only the failed run still refuses, since whether that run is alive cannot be told, until
+the host answers again. (For curation: an earlier draft said a Delete confirmed to stop the agent ends that
+host; per the specs, R-JTD92, a guarded Delete still refuses and only an unconditional Delete ends it; from a row
+showing an ended agent or a failed run the app's Delete is guarded.) If an earlier run cannot be checked, or
 Farhelm's record of it now points at another session's agent or cannot be read, every Delete is refused before it stops
 the session's processes or closes its tabs, where before it could do both first and only then refuse. (For curation:
 for the last session of a sandbox or container, the earlier unconditional Delete went on to seal and destroy the

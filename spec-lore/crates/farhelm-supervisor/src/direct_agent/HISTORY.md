@@ -129,6 +129,11 @@ cited rule; nothing here is a current rule.
   runtime adopted, or, on an unconditional Delete, to the known process at a recorded socket that does not answer
   usefully; a host with a foreign or unreadable tag is still never shut down or signalled; source: triage of
   `trailing-direct-agent-delete-cannot-signal-stopped-host`, plan direct-agent-supervisor-lifecycle, PR 01.
+- 2026-12-14 (R-BYFGV): a run still alive in another recorded agent host was a live agent for Delete's guard, so a
+  Delete or Replace confirmed as "the agent has ended", or for the failed run on screen, refused over a run the user was
+  never shown. Such a verified run is now rooted, swept and ended with the session (`CONTRACT/destructive-consent.md`,
+  R-9BG71); a host that cannot be verified, or that does not answer usefully, still refuses; source: plan
+  `delete-leftover-agent-runs`, PR 01.
 
 ## Restart
 

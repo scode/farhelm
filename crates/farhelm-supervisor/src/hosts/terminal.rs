@@ -2755,7 +2755,7 @@ impl ReportsChild for HostConnection {
 /// A terminal host's adoption and Delete's settled terminal hosts pin this
 /// way, and so do a direct agent's runtime at each adoption of its agent
 /// host and Delete and Restart for the recorded agent hosts they hold a
-/// connection to (R-KQHJK, R-PEZB3): one rule for when a child's identity
+/// connection to (R-KQHJK, R-QNMRT): one rule for when a child's identity
 /// may be trusted, whichever host reports it.
 pub(crate) async fn pin_child<C: ReportsChild>(
     conn: &mut C,

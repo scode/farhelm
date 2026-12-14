@@ -281,8 +281,7 @@ Each host has one owning connection inside the supervisor.
 Why: a second connection takes the host over from the first without notice.
 
 enforced_by:
-test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_ended_agent_delete_refuses_an_earlier_run_still_alive_in_its_agent_host,
-test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_run_delete_refuses_an_earlier_run_still_alive_with_or_without_tabs,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::delete_refuses_an_unsafe_agent_launch_record_before_tearing_anything_down,
 review
 
 ### R-ESHTV: Outcome classes at connect
