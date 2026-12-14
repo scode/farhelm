@@ -605,6 +605,80 @@ fn a_direct_agent_switched_to_command_refuses_saving_until_replaced(cx: &mut Tes
     );
 }
 
+/// Why: unlike the launcher, the Templates editor keeps Custom and its words across an agent-type change so an
+/// accidental dropdown pick cannot wipe a template before Save (R-P2C21); a reader comparing it with the launcher's
+/// clearing must not "fix" one to match the other. Specified: switching a Claude Code template with Custom words
+/// straight to Codex, which also offers Custom, keeps the mode and the words, with the words box still showing them and
+/// no refusal; switching on to Pi, which offers no Custom, keeps them visible with a refusal and Save sends nothing; back
+/// on Codex, Save stores the same mode and words with the new agent.
+#[gpui::test]
+fn an_agent_switch_keeps_custom_words_for_review(cx: &mut TestAppContext) {
+    let words = || Some(vec!["--allowedTools".to_owned(), "Read".to_owned()]);
+    let custom = template(
+        "custom",
+        TemplateFields {
+            kind: Some(LauncherKind::Agent),
+            agent: Some(LaunchHarness::Claude),
+            permissions: Some(Some(farhelm_proto::LaunchPermission::Custom)),
+            permission_flags: words(),
+            ..TemplateFields::default()
+        },
+    );
+    let (mut helm, cx) = open_header(cx, &[custom], None);
+    open_editor(&mut helm, "template-open-custom", cx);
+    assert!(!drawn(cx, "templates-permissions-refusal"));
+    assert!(
+        drawn(cx, "templates-flags"),
+        "the premise: the words box shows"
+    );
+
+    // Custom to Custom: the case the launcher clears.
+    click(cx, "templates-agent");
+    click(cx, "templates-agent-option-Codex");
+    let fields = draft(cx).fields;
+    assert_eq!(fields.agent, Some(LaunchHarness::Codex));
+    assert_eq!(
+        fields.permissions,
+        Some(Some(farhelm_proto::LaunchPermission::Custom))
+    );
+    assert_eq!(fields.permission_flags, words());
+    assert!(drawn(cx, "templates-flags"));
+    assert!(painted(cx).contains("--allowedTools Read"));
+    assert!(!drawn(cx, "templates-permissions-refusal"));
+
+    click(cx, "templates-agent");
+    click(cx, "templates-agent-option-Pi");
+    let fields = draft(cx).fields;
+    assert_eq!(fields.agent, Some(LaunchHarness::Pi));
+    assert_eq!(
+        fields.permissions,
+        Some(Some(farhelm_proto::LaunchPermission::Custom))
+    );
+    assert_eq!(fields.permission_flags, words());
+    assert!(painted(cx).contains("--allowedTools Read"));
+    assert!(drawn(cx, "templates-permissions-refusal"));
+    click(cx, "templates-save");
+    assert!(saves(&mut helm).is_empty());
+
+    click(cx, "templates-agent");
+    click(cx, "templates-agent-option-Codex");
+    assert_eq!(draft(cx).fields.permission_flags, words());
+    assert!(!drawn(cx, "templates-permissions-refusal"));
+    click(cx, "templates-save");
+    assert_eq!(
+        saves(&mut helm),
+        vec![(
+            "/api/templates/custom".into(),
+            json!({
+                "kind": "agent",
+                "agent": "codex",
+                "permissions": "custom",
+                "permission_flags": ["--allowedTools", "Read"]
+            })
+        )]
+    );
+}
+
 /// A retired value must be visible even though the picker no longer offers it. An unrelated edit
 /// cannot save the old choice. Replacing the choice lets that same edit through.
 #[gpui::test]

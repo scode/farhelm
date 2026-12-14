@@ -612,9 +612,6 @@ consequences.
 - [`trailing-clear-reconnected-warning.md`](trailing-clear-reconnected-warning.md) — After reconnecting, an old refusal
   can say the agent is disconnected beside the Ready cue.
 
-- [`trailing-template-switch-custom-flags.md`](trailing-template-switch-custom-flags.md) — A saved template can carry
-  one agent’s Custom permission flags into another agent’s command.
-
 - [`trailing-ready-unread-count.md`](trailing-ready-unread-count.md) — A shorter snapshot on reconnect can reduce the
   unread line count even though you have not read those lines. After Restart it can miss subsequent messages too.
 

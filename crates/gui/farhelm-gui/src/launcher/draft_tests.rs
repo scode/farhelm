@@ -559,8 +559,8 @@ fn each_custom_agent_loads_its_own_remembered_wrapper() {
 }
 
 /// Custom flags belong to the agent they were written for: switching agents drops them, and so does choosing another
-/// permission, while their text is kept as typed even when it does not parse (R-P2C21: "Changing agent type clears
-/// Custom and its words").
+/// permission, while their text is kept as typed even when it does not parse (R-P2C21: "In the launcher, changing agent
+/// type clears Custom and its words").
 #[test]
 fn custom_flags_stay_with_their_agent_and_their_choice() {
     let mut draft = new_draft();
