@@ -1525,28 +1525,14 @@ impl SettingsDialog {
                     return;
                 }
                 // Asked from the press, not from inside an update of the dialog, since the layer manager may ask the
-                // dialog things as the warning opens over it. Allow's success needs nothing here: the helm pushes the
-                // stored consent, and the switch follows it.
-                let dialog = weak.clone();
-                crate::terminal::tunnels::ask_consent(&mark, window, cx, move |saved, cx| {
-                    let _ = dialog.update(cx, |dialog, cx| {
-                        let refused = saved.is_err();
-                        if let Err(reason) = saved {
-                            dialog.tunnels.failure = Some(reason);
-                            cx.notify();
-                        }
-                        // Allow's save is the fifth switch that saves at once; a close waiting on it resumes here.
-                        dialog.close_settled_later(
-                            refused.then(|| {
-                                editing::CloseRefusal::switch(
-                                    Section::Terminal,
-                                    Some(Target::Tunnels.into()),
-                                )
-                            }),
-                            cx,
-                        );
-                    });
-                });
+                // dialog things as the warning opens over it. Nothing comes back here: a refused save shows inside the
+                // warning, which stays up over Settings until it is answered or the save is stored (R-56SP9), and a
+                // stored one needs nothing, since the helm pushes the stored consent and the switch follows it. No
+                // close of Settings can be waiting on the save either: the busy warning holds every dismissal, and a
+                // close asked before the warning opened was given up by the press that opened it (R-NR1D5). A close
+                // asked after the warning went still waits on any preferences save out (`close_busy`), and the
+                // operation store's notification resumes it (R-5QYXT).
+                crate::terminal::tunnels::ask_consent(&mark, window, cx);
             },
             cx,
         )

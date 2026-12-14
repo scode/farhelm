@@ -1349,7 +1349,7 @@ fn closing_the_question_leaves_a_warning_an_approval_card_opened_above_it(cx: &m
     );
     let warning = cx.update(|window, cx| {
         let mark = focus::Mark::take(cx);
-        let warning = tunnels::ask_consent_about(None, &mark, window, cx, |_, _| {})?;
+        let warning = tunnels::ask_consent_about(None, &mark, window, cx, |_| {})?;
         layers::opened_from_approval_card(warning, window, cx);
         Some(warning)
     });

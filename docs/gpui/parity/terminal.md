@@ -1041,12 +1041,12 @@ stay.
   content area when clamped (inside the frame and title bar around it, on Linux when the window draws its own frame),
   where the old one kept 4 pixels from the page's edge: the layer manager's shared clamp. A click counts the display as
   fully visible only inside that area.
-- The tunnel warning has no busy state: Allow closes it, then the consent save and the tunnel's opening run, and a
-  refused save shows in the tunnel notice, where the old warning stayed up, disabled, reading "Saving…", until the save
-  answered. The prompt closes every question before its answer runs, unless the answer is an inline one's extra answer.
-  Its header has no tunnel glyph yet: the app's icon set has none until the tunnel pill brings one. The old warning's
-  third paragraph, about links from other `127.0.0.1` pages into the standalone helm, is left out for good: it was about
-  the browser interface, which is gone.
+- The tunnel warning stays up through its consent save, as the old one did, but in the prompt's busy look (every answer
+  frozen and drawn busy) rather than the old "Saving…" label, and a refused save shows its reason inside the warning
+  with Allow armed again. Only the tunnel's opening, after the save is stored, reports to the tunnel notice. Its header
+  has no tunnel glyph yet: the app's icon set has none until the tunnel pill brings one. The old warning's third
+  paragraph, about links from other `127.0.0.1` pages into the standalone helm, is left out for good: it was about the
+  browser interface, which is gone.
 - Every failure of a tunnel action started in the terminal, opening included, shows in the one tunnel notice, under the
   top row or inside the open list, where the old app showed an opening's failure in a separate notice at the window's
   bottom right. R-14Z7Z places read, close and desktop-started open failures there; one place for all of them is meant

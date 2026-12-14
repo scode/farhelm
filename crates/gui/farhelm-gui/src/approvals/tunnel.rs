@@ -10,8 +10,10 @@
 //! recorded. So the press asks the terminal's tunnel warning first when consent is missing
 //! ([`tunnels::ask_consent_about`]), and sends the answer only once the warning's Allow saved it, while the request
 //! still waits; the warning goes away with the request, as the old app retired a card's warning when its card
-//! vanished. Once the helm took the answer, the terminal's views of the asking session read their tunnels again
-//! ([`tunnels::opened_elsewhere`]), since the tunnel was opened outside the terminal.
+//! vanished. The warning stays up while its consent save is out and shows a refused save inside itself, with Allow
+//! armed again, so the card has no consent failure of its own to show. Once the helm took the answer, the terminal's
+//! views of the asking session read their tunnels again ([`tunnels::opened_elsewhere`]), since the tunnel was opened
+//! outside the terminal.
 //!
 //! The warning opens over whatever dialog is open, as the old app's did: it is about the card's request, not about that
 //! dialog. So its opener says it was opened from a card ([`layers::opened_from_approval_card`]), and the dialog's owner
@@ -19,8 +21,10 @@
 //! Focus alone could not say so on macOS, where a press on the card leaves focus in the dialog.
 //!
 //! A press while a tunnel warning is already up, whoever asked it (this card, another card, Settings' switch, a
-//! Cmd-click in a terminal or a transcript), asks nothing, since a second, identical warning would stack over the first, and the card
-//! says why in the old app's words ([`Pressed::AnotherTunnelAction`]). The press asks the layer manager whether a layer
+//! Cmd-click in a terminal or a transcript), its consent save out or not, asks nothing, since a second, identical
+//! warning would stack over the first, and the card says why in the old app's words ([`Pressed::AnotherTunnelAction`]).
+//! A press after a warning closed early with its save still out (its request ended, or a Cmd-click's tunnel state
+//! went) asks nothing and says nothing (R-CJBKS). The press asks the layer manager whether a layer
 //! raised above the approval region is open ([`layers::above_approval_region_open`]), which assumes the tunnel warning
 //! is the only layer any opener raises there, as the layer manager's docs say today: a second kind of raised layer
 //! would also hold Tunnel and open back while it is up.
@@ -35,7 +39,6 @@ use gpui::{App, Entity, Window};
 use super::answers::{self, Arming};
 use super::model::TunnelOffer;
 use crate::focus::Mark;
-use crate::host_text::HostText;
 use crate::layers::{self, Subject};
 use crate::operations::{NotStarted, OpKey, Outcome};
 use crate::session;
@@ -56,9 +59,9 @@ pub enum Pressed {
     Sent,
     /// The tunnel warning is up; the answer goes out on its Allow.
     Asking,
-    /// Nothing: the answer bar was paused, an answer to the request or a save of the preferences (an earlier warning's
-    /// consent among them) was already on its way while the warning would have been asked, or the user moved on since
-    /// the press. The request keeps waiting, and the card says nothing.
+    /// Nothing: the answer bar was paused, an answer to the request or a save of the preferences (the consent save of
+    /// a warning that closed early among them) was already on its way while the warning would have been asked, or the
+    /// user moved on since the press. The request keeps waiting, and the card says nothing.
     Nothing,
     /// The warning would have been asked while a tunnel warning is already up: the card says so ([`Pressed::reason`])
     /// and the request keeps waiting.
@@ -79,8 +82,8 @@ impl Pressed {
 }
 
 /// Tunnel and open on `approval`'s card: with the shared tunnel consent recorded, send the answer now; otherwise ask
-/// the tunnel warning first (unless the user moved on since `mark`), and on its Allow save the consent and then send
-/// the answer, if the request still waits. `refused` hears why the consent could not be saved; the answer itself keeps
+/// the tunnel warning first (unless the user moved on since `mark`), and once its Allow's consent save is stored send
+/// the answer, if the request still waits. A refused consent save is the warning's to show; the answer itself keeps
 /// the card's ordinary outcomes (the helm's refusal on the request's key, a late answer's notice).
 ///
 /// Cancel, Escape or closing the warning send nothing, and the request keeps waiting on its card. The warning closes
@@ -93,7 +96,6 @@ pub fn tunnel_and_open(
     mark: &Mark,
     window: &mut Window,
     cx: &mut App,
-    refused: impl FnOnce(HostText, &mut App) + 'static,
 ) -> Result<Pressed, NotStarted> {
     if !arming.read(cx).armed() {
         return Ok(Pressed::Nothing);
@@ -109,31 +111,31 @@ pub fn tunnel_and_open(
     if super::answering(&id, cx) {
         return Ok(Pressed::Nothing);
     }
-    // An earlier warning's Allow closes the warning before its consent save comes back: until it does, a press would
-    // pass every other check and ask a second warning. R-CJBKS keeps an accepted warning's claim until its save
-    // finishes; the save runs under the preferences' key, so any preferences save holds the press for its short while.
-    if saving_preferences(cx) {
-        return Ok(Pressed::Nothing);
-    }
-    // A warning already up, from any opener, is the one this press would ask again (the module docs).
+    // A warning already up, from any opener, is the one this press would ask again (the module docs), also while its
+    // Allow's consent save is out: the busy warning stays up until that save answers.
     if layers::above_approval_region_open(window, cx) {
         return Ok(Pressed::AnotherTunnelAction);
     }
+    // A warning can close early, with its request or its Cmd-click's tunnel state, while its consent save is still out:
+    // the save runs on, and until it answers a press would pass every other check and ask a second warning for a
+    // consent already being saved. R-CJBKS keeps an accepted warning's claim until its save finishes; the save runs
+    // under the preferences' key, so any preferences save holds the press for its short while.
+    if saving_preferences(cx) {
+        return Ok(Pressed::Nothing);
+    }
     let subject = request_subject(&id, cx);
-    let asked =
-        tunnels::ask_consent_about(subject, mark, window, cx, move |saved, cx| match saved {
-            // The warning took time: the request may have ended meanwhile (its subject closes the warning, but a save
-            // under way when it ended still lands here). The answer bar's pause is not checked again: it guards a press
-            // aimed at a card that moved, and this answer comes from the warning the user answered for this card, as the
-            // old app's prepared card went on.
-            Ok(()) if super::waiting(&id, cx) => {
-                if let Err(not_started) = send(&id, session, cx) {
-                    tracing::debug!(?not_started, "Tunnel and open not sent after the warning");
-                }
-            }
-            Ok(()) => {}
-            Err(reason) => refused(reason, cx),
-        });
+    let asked = tunnels::ask_consent_about(subject, mark, window, cx, move |cx| {
+        // The warning took time: the request may have ended meanwhile. Its subject closes the warning then, and the
+        // warning runs nothing after an early close, so this check is for a request that ended in the same moment the
+        // save was stored. The answer bar's pause is not checked again: it guards a press aimed at a card that moved,
+        // and this answer comes from the warning the user answered for this card, as the old app's prepared card went
+        // on.
+        if super::waiting(&id, cx)
+            && let Err(not_started) = send(&id, session, cx)
+        {
+            tracing::debug!(?not_started, "Tunnel and open not sent after the warning");
+        }
+    });
     let Some(warning) = asked else {
         return Ok(Pressed::Nothing);
     };

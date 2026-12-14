@@ -449,8 +449,8 @@ enforced_by: review
 
 ### R-K8WN2: A click on empty space keeps focus in the listed dialogs
 
-The dialogs: the session launcher; Restart with; the dialogs that share the host and Settings installer; and the session
-row and header Stop, Restart, Replace and Delete questions.
+The dialogs: the session launcher; Restart with; the dialogs that share the host and Settings installer; the session row
+and header Stop, Restart, Replace and Delete questions; and the tunnel consent warning.
 
 Known gap: Rename, tab close, the interrupted card's Replace question and the host update confirmation do not have this
 rule yet. Host Update currently asks no confirmation (R-B6TC1), so that last entry names no dialog today.

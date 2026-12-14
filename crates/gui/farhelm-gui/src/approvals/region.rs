@@ -203,7 +203,7 @@ pub struct Region {
     /// The answer bar's pause, shared with the Add host dialog an agent's host add opens.
     arming: Entity<Arming>,
     /// Why the card's last action came to nothing (Add host: another dialog is open, or another host change is in
-    /// progress; Tunnel and open: a tunnel warning is already up, or its consent was not saved), shown on that
+    /// progress; Tunnel and open: a tunnel warning is already up), shown on that
     /// request's card until the next press.
     refused: Option<(String, HostText)>,
     /// What a dialog opened from a card names as where focus returns when no control held focus at the press (a click
@@ -375,21 +375,9 @@ impl Region {
                 self.refused = refused.map(|words| (id, HostText::from_host(words)));
             }
             (_, ApprovalAnswer::TunnelAndOpen) => {
-                let region = cx.weak_entity();
-                let refused_id = id.clone();
-                let pressed = tunnel::tunnel_and_open(
-                    approval,
-                    &self.arming,
-                    &mark,
-                    window,
-                    cx,
-                    move |reason, cx| {
-                        let _ = region.update(cx, |region, cx| {
-                            region.refused = Some((refused_id, reason));
-                            cx.notify();
-                        });
-                    },
-                );
+                // A refused consent save is the warning's to show, inside itself (`tunnel::tunnel_and_open`); the
+                // card's line says only what the press itself came to.
+                let pressed = tunnel::tunnel_and_open(approval, &self.arming, &mark, window, cx);
                 match pressed {
                     // The app's own words, drawn as text on the card's refusal line like the helm's.
                     Ok(pressed) => {
