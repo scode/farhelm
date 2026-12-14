@@ -169,8 +169,8 @@ CASE_BUDGETS = {
     # The tracked base session (about 820 s), then the process-tree probe in a second supervisor: the private server's
     # start and two readiness checks (DAEMON_LIMIT 60 s each), two probe sessions (each an attach, the trust prompt,
     # `ready`, shell mode, typing and CHAIN_LIMIT 30 s, about 280 s) and the server's teardown (a stop and up to three
-    # SCOPE_GONE_LIMIT 10 s waits), about 1650 s. Keep `DAEMON_SCOPE_MAX` in `drift/base.rs` equal to this, so the
-    # private server cannot outlive a case the recorder killed.
+    # SCOPE_GONE_LIMIT 10 s waits), about 1650 s. Keep `CASE_BUDGET` in `drift/base.rs` equal to this: the private
+    # server's scope gets what remains of it, so the server outlives a case the recorder killed by seconds at most.
     ("base", "codex"): 1800,
     # Three rotations (`/new`, `/resume`, `/fork`), each a settle, the command's two phases and a Restart with its
     # startup and recall, plus the fresh conversation's seed, the session picker and the return to the first
