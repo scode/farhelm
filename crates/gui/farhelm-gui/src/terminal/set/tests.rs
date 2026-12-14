@@ -4262,11 +4262,18 @@ fn new_terminal_names_its_shortcut(cx: &mut TestAppContext) {
     );
 }
 
-/// A double tap of a Mac's Cmd+W on a shell tab must not reach the session: with session confirmations skipped the
-/// first press closes the tab at once, and if the second fell through to Delete it would end the session too (R-XEHXG:
-/// with a shell tab shown whose close is already in flight, Cmd+W does nothing). Specified: with the
-/// switch on and t1 shown, the Mac's Delete shortcut sends `DELETE /api/sessions/a/tabs/t1` and is left unanswered; a
-/// second press then sends nothing and draws no question.
+/// The first of three moments a Mac's Cmd+W double tap on a shell tab can land in: while the tab's close is still in
+/// flight. With session confirmations skipped the first press closes the tab at once, and a second press that fell
+/// through to Delete here would end the session too (R-XEHXG: with a shell tab shown whose close is already in flight,
+/// Cmd+W does nothing). Specified: with the switch on and t1 shown, the Mac's Delete shortcut sends
+/// `DELETE /api/sessions/a/tabs/t1` and is left unanswered; a second press then sends nothing and draws no question.
+///
+/// This test leaves the close unanswered, so it says nothing about what follows it.
+/// [`a_cmd_w_after_its_tabs_close_lands_is_refused_until_the_main_terminal_shows`] covers the second moment: the close
+/// has landed and the main terminal is chosen, but its frame is not on screen yet (R-M0DN7). The third moment is
+/// once that frame is on screen, when no earlier tab survived to take over. There a Cmd+W is the session's Delete,
+/// which with confirmations skipped goes out without a question once the session's row lists no open tab, as the
+/// rules for Delete allow (R-PAD9D).
 #[gpui::test]
 fn a_second_cmd_w_while_the_tabs_close_is_in_flight_does_nothing(cx: &mut TestAppContext) {
     use farhelm_input_mapping::Platform;
