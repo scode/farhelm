@@ -274,6 +274,22 @@ fn parent_and_session(pid: u32) -> (u32, u32) {
     )
 }
 
+/// The processes whose environment carries session `session`'s agent
+/// marker: the keeper, and anything else the session's markers reach.
+/// Linux only, because it reads `/proc`.
+#[cfg(target_os = "linux")]
+fn marked_processes(session: &str) -> Vec<u32> {
+    let marker = format!("FARHELM_AGENT_ID={session}");
+    std::fs::read_dir("/proc")
+        .expect("list /proc")
+        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse::<u32>().ok())
+        .filter(|pid| {
+            std::fs::read(format!("/proc/{pid}/environ"))
+                .is_ok_and(|env| env.split(|b| *b == 0).any(|var| var == marker.as_bytes()))
+        })
+        .collect()
+}
+
 /// The keeper is found by the session's stop sweep and survives the
 /// terminal: it carries the session's markers in its own environment (the
 /// shell does not), and it runs in a session of its own rather than as a
@@ -302,15 +318,7 @@ fn the_keeper_is_detached_and_carries_the_session_markers() {
         "the shell does not get the session markers"
     );
 
-    let marker = format!("FARHELM_AGENT_ID={session}");
-    let keepers: Vec<u32> = std::fs::read_dir("/proc")
-        .expect("list /proc")
-        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse::<u32>().ok())
-        .filter(|pid| {
-            std::fs::read(format!("/proc/{pid}/environ"))
-                .is_ok_and(|env| env.split(|b| *b == 0).any(|var| var == marker.as_bytes()))
-        })
-        .collect();
+    let keepers = marked_processes(&session);
     assert_eq!(
         keepers.len(),
         1,
@@ -341,6 +349,112 @@ fn the_keeper_is_detached_and_carries_the_session_markers() {
         .stdin()
         .write_all(b"go\n")
         .expect("let the shell exit");
+    assert!(child.wait_until(deadline, "the shell").success());
+    wait_until_released(&program, deadline, "after the shell exited");
+}
+
+/// Why: a directly integrated agent's window runs behind the protocol
+/// pre-step (`farhelm internal agent-stdio`), which parks the agent's
+/// protocol pipes on descriptors the hold step and the login shell inherit
+/// so the launch shim can take them back. The keeper the hold step starts
+/// is Farhelm's own helper, not the agent: holding those pipes open would
+/// keep the agent host from seeing the agent close its protocol stream, and
+/// keep the stdin pipe's read end alive after the agent let go of it, for
+/// as long as the keeper lives.
+///
+/// Specified: the real pre-step in front of the real hold step, in the fake
+/// version layout, with the test's pipes as the pre-step's stdout and
+/// stdin. While the shell stand-in runs, it holds both parked descriptors,
+/// and the keeper (the one process carrying the session's marker) holds
+/// neither. Linux only, because it reads `/proc`; the descriptor handling
+/// is the same on every platform.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test]
+fn the_keeper_behind_the_protocol_pre_step_holds_no_protocol_pipe() {
+    use std::os::fd::AsRawFd;
+
+    use farhelm_supervisor::launch::{PROTOCOL_STDIN_FD, PROTOCOL_STDOUT_FD};
+
+    let root = farhelm_teststate::tempdir().expect("isolated root");
+    let session = session_id();
+    let (program, spec) = fake_layout(root.path(), &session);
+    let go = root.path().join("go");
+    // The shell stand-in waits for the test to look, then exits; its
+    // stdout and stdin are the pre-step's stand-ins, not the test's pipes.
+    let script = "while [ ! -e \"$1\" ]; do sleep 0.02; done";
+    let mut child = ChildGuard(
+        Command::new(&program)
+            .args(["internal", "agent-stdio", "--"])
+            .arg(&program)
+            .args(["internal", "hold"])
+            .arg(&spec)
+            .args(["--", "/bin/sh", "-c", script, "sh"])
+            .arg(&go)
+            .env_remove("FARHELM_VERSION_LOCK_FD")
+            .env_remove("FARHELM_SESSION_ID")
+            .env_remove("FARHELM_AGENT_ID")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("start the pre-step"),
+    );
+    let deadline = Instant::now() + DEADLINE;
+    // The hold step starts the keeper before it becomes the shell, so once
+    // the keeper is there the pane's process (the pre-step's own, now the
+    // hold step or the shell) holds the parked descriptors.
+    let keeper = loop {
+        let keepers = marked_processes(&session);
+        if let [keeper] = keepers[..] {
+            break keeper;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the keeper never started: {keepers:?}"
+        );
+        // sleep-ok: polling interval while waiting for the keeper to start, bounded by the deadline above.
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    // What a process's descriptor `fd` refers to (`pipe:[inode]` for a
+    // pipe), or `None` when it has none there or it cannot be read.
+    let target = |pid: &str, fd: i32| std::fs::read_link(format!("/proc/{pid}/fd/{fd}")).ok();
+    let pane = child.0.id().to_string();
+    let keeper = keeper.to_string();
+    // The pipes the test holds the other ends of: the parked descriptors
+    // must be exactly these, not whatever else might sit on 40 or 41.
+    let ours = [
+        (
+            PROTOCOL_STDOUT_FD,
+            child.0.stdout.as_ref().expect("piped stdout").as_raw_fd(),
+        ),
+        (
+            PROTOCOL_STDIN_FD,
+            child.0.stdin.as_ref().expect("piped stdin").as_raw_fd(),
+        ),
+    ];
+    assert!(
+        target(&keeper, 0).is_some(),
+        "premise: the keeper is alive and its descriptors can be read"
+    );
+    for (parked, own) in ours {
+        let pipe = target("self", own).expect("the test's end of the pipe");
+        assert_eq!(
+            target(&pane, parked).as_ref(),
+            Some(&pipe),
+            "premise: the pane's process holds the protocol pipe parked on {parked}"
+        );
+        assert_eq!(
+            target(&keeper, parked),
+            None,
+            "the keeper holds nothing on {parked}, so not the protocol pipe {pipe:?}"
+        );
+    }
+    assert!(
+        version_is_held(&program),
+        "premise: the keeper still holds the version, so it was alive when looked at"
+    );
+
+    std::fs::write(&go, b"").expect("let the shell exit");
     assert!(child.wait_until(deadline, "the shell").success());
     wait_until_released(&program, deadline, "after the shell exited");
 }
