@@ -82,10 +82,10 @@ consequences.
   the adopted host (violating `R-FYA95`).
 
 - [`trailing-sentinel-error-misclassifies-retained-failure.md`](trailing-sentinel-error-misclassifies-retained-failure.md)
-  — `direct_agents::retained_failure` treats any `AgentHost` `Error` row with an empty `terminal_address` as hostless
-  without checking on-disk `AgentLaunchRecord` files, and `SentinelError` still omits `entry.direct`'s socket (while
-  `publish_retained_launch` already dropped `entry.direct`), letting reload drop host tracking and mint a
-  `failed-before-host` Delete token.
+  — `direct_agents::retained_failure`/`failed_before_host` treats any `AgentHost` `Error` row with an empty
+  `terminal_address` as hostless without checking on-disk `AgentLaunchRecord` files, `SentinelError` still omits
+  `entry.direct`'s socket, and `entry_evidence` returns `Absent` on unadopted launches, letting reload drop host
+  tracking, mint a `failed-before-host` Delete token, and publish `agent_ended: true` (bypassing Uninstall).
 
 - [`trailing-replace-with-silently-rebinds-failed-run.md`](trailing-replace-with-silently-rebinds-failed-run.md) —
   `Launcher::render` recomputes `source_consent` every frame and calls `source_frame.capture` and
@@ -121,6 +121,70 @@ consequences.
   — `Tunnels::destination` classifies loopback links only via strict `tunnel_port` (<=4096 bytes, `plain == true`),
   while OSC 8 disclosure/opening uses lenient `web_target(_, false)` and printed links allow >4096-byte URLs that
   normalize shorter, letting remote loopback links bypass Mac locality refusal and open locally even on Cmd-click.
+
+- [`trailing-guarded-clear-gap-releases-prompts.md`](trailing-guarded-clear-gap-releases-prompts.md) — An output gap
+  during a Guarded Antigravity (ACP) `/clear` can release held prompts without confirming `session/set_mode` or noticing
+  a lost mode switch (borderline `highest`/`high`).
+
+- [`trailing-acp-gap-keeps-stale-tool-actions.md`](trailing-acp-gap-keeps-stale-tool-actions.md) — `AcpDriver::on_gap`
+  leaves pre-gap running `CallRef` entries and `CallAction` details intact in `AcpState::calls` and ignores calls
+  started inside the gap, letting post-gap permission requests reuse stale actions or empty details before Allow.
+
+- [`trailing-acp-adopted-call-id-collision.md`](trailing-acp-adopted-call-id-collision.md) — A format 1/2 adopted
+  running call named `c0000000000000000-N` collides with tag-0 minted `CallRef.id`, causing
+  `call_action`/`note_report`/`keep_action` lookup by stream ID to swap kept permission actions and bypass
+  `R-AE47K`/`R-2G0T3` cancellation (borderline `highest`/`other`).
+
+- [`trailing-layout-lines-strips-trailing-cr.md`](trailing-layout-lines-strips-trailing-cr.md) — `layout_lines`
+  (`farhelm-proto/src/direct_agent.rs:917`) strips a lone trailing `\r` at end of text instead of keeping it to be
+  escaped in tool titles and permission ask-bar commands (borderline `highest`/`other`).
+
+- [`trailing-acp-diff-coerces-malformed-text.md`](trailing-acp-diff-coerces-malformed-text.md) — `body_part`
+  (`direct_agent/acp.rs:3944`) silently coerces missing or non-string `newText` to `""` and non-string `oldText` to
+  `None` instead of marking the diff unshowable, letting permission requests approve malformed edits.
+
+- [`trailing-acp-malformed-tool-call-dropped.md`](trailing-acp-malformed-tool-call-dropped.md) — Malformed `tool_call`
+  or `tool_call_update` payloads drop silently via `parse()` (`direct_agent/acp.rs:2846`), letting a follow-up
+  `session/request_permission` approve stale or empty tool details instead of cancelling.
+
+- [`trailing-acp-overlong-tool-call-dropped.md`](trailing-acp-overlong-tool-call-dropped.md) — `Core::on_stdout`
+  drops >4 MiB (`MAX_PARTIAL`) agent stdout lines without notifying `AcpDriver`, letting a follow-up permission request
+  approve with empty or stale details (retained after `DR5` `DISAGREE`; `session/load` sub-part covered by
+  `direct-agent-clear-recovery.md` PR 02).
+
+- [`trailing-acp-max-open-tools-eviction-forgets-action.md`](trailing-acp-max-open-tools-eviction-forgets-action.md) —
+  Evicting a running call past `MAX_OPEN_TOOLS` (`direct_agent/acp.rs:2981`) forgets its `CallAction`, so a subsequent
+  `session/request_permission` treats it as a fresh call with empty details and allows approval.
+
+- [`trailing-acp-permission-ignores-raw-input-meta.md`](trailing-acp-permission-ignores-raw-input-meta.md) — ACP
+  permission requests ignore `rawInput` and `_meta` (`direct_agent/acp.rs:3970`), hiding arguments sent only there
+  before Allow; retained after `DR3` `DISAGREE` because `R-2G0T3` states what is ignored without stating why.
+
+- [`trailing-ask-bar-guard-arms-while-covered.md`](trailing-ask-bar-guard-arms-while-covered.md) —
+  `DirectAgentView::ask_bar` (`direct_agent/view.rs:3261`) arms `RenderedAsk` and spends its 400 ms `ASK_GUARD` while
+  covered by `reconnect_card` (not reset by `went_live()`), `inert_scrim` (not reset by `set_inert(false)`), a
+  modal/popover layer, an inactive window, or another tab/parked session.
+
+- [`trailing-parked-direct-agent-keeps-armed-state.md`](trailing-parked-direct-agent-keeps-armed-state.md) —
+  `SessionPane::park` and `tab_hidden` never clear `escape_frame` or `rendered_ask` and `park` omits
+  `view.tab_hidden(cx)`, letting Escape cancel/pop unpresented state and preserving drag/link hover/press state across
+  session switches (borderline `highest`/`high`).
+
+- [`trailing-refused-direct-agent-closed-flips-ended.md`](trailing-refused-direct-agent-closed-flips-ended.md) —
+  `DirectStatus::agent_running()` (`direct_agent/runtime.rs:1931`) matches
+  `core.exit.is_some() && stopped_for_good().is_none()` ahead of `Link::Closed => None`, flipping a permanently refused
+  runtime to `agent_ended: true` during teardown or shutdown (borderline `highest`/`high`/`other`; retained after `DR6`
+  `DISAGREE`).
+
+- [`trailing-exited-unusable-direct-agent-delete-deadlock.md`](trailing-exited-unusable-direct-agent-delete-deadlock.md)
+  — An `Exited` direct-agent session whose host becomes `Stopped::NewerCheckpoint`/`Unusable` keeps listing `Exited`,
+  deadlocking GUI Delete at `core.rs:14724` with a false retry message, stranding single Replace, and letting Uninstall
+  proceed (borderline `highest`/`high`).
+
+- [`trailing-r-pqbq7-dropped-launch-card-requirements.md`](trailing-r-pqbq7-dropped-launch-card-requirements.md) — Spec
+  text: tightening `R-PQBQ7` (`CONTRACT/agent-cli-approvals.md:107`) dropped launch-card requirements to show the full
+  command, resume command, agent choices, and prompt/wrapper approval scope without moving them to detail (borderline
+  `highest`/`other`).
 
 ## High priority: material UX degradation
 
@@ -250,6 +314,26 @@ consequences.
   `DirectAgentView::render`, `body` has no `.overflow_hidden()` and paints `link_message`/`tunnel_notice` before `pill`
   and `strip` while `ask_bar` has no opaque background, causing downward overflow behind permission text and
   pointer/visual collision over Dismiss at 44 px height (borderline `high`/`other`).
+
+- [`trailing-parked-direct-agent-stops-pruning.md`](trailing-parked-direct-agent-stops-pruning.md) — `card::Follow`
+  (`session_pane/card.rs:361`) watches only `local_state::selected(cx)`, so after any normal store push on the active
+  session, parked direct-agent sets are no longer pruned when deleted, retired, or entering recovery (borderline
+  `high`/`other`).
+
+- [`trailing-replacement-run-drops-attachment-only-prompt.md`](trailing-replacement-run-drops-attachment-only-prompt.md)
+  — On a replacement run (`bind_run` at `direct_agent/view.rs:1449`), attachment-only prompts silently vanish if a prior
+  attachment-only prompt matches `reached_the_supervisor("")` or show a blank dangling `Unsent::Replaced` warning
+  (borderline `high`/`other`; `Sending`/other `Unsent` variants partially covered by
+  `direct-agent-surface-and-composer.md` PR 06/08).
+
+- [`trailing-adopted-unconfirmed-direct-agent-loses-host.md`](trailing-adopted-unconfirmed-direct-agent-loses-host.md) —
+  When `ConfirmRunning` fails for an adopted unconfirmed direct agent (`service/status.rs:297`), the session stays
+  `Unknown` after exit and loses its host address on Stop or launch errors.
+
+- [`trailing-agent-host-shutdown-ignores-displaced-close.md`](trailing-agent-host-shutdown-ignores-displaced-close.md) —
+  `shut_down_agent_host` (`service/core/direct_agents.rs:2606-2615`) discards `AgentConnection::shutdown()`'s `bool` via
+  `.map(drop)`, treating a displaced close without `Goodbye` as confirmed shutdown across Delete, Restart, and rollback
+  (borderline `high`/`other`).
 
 ## Other: correctness, diagnostics, cleanup, or convenience
 
@@ -801,3 +885,182 @@ consequences.
   routing: `session_list/CONTRACT.md` omits `harness-grok`, `sessions-restart`, and `crates/farhelm-proto/src/launch`
   after adding `R-BW23J`, and `hosts/CONTRACT.md` (plus `hosts/terminal/CONTRACT.md`) and `host_handover/CONTRACT.md`
   omit `destructive-consent` and `sessions-delete` after adding no-tabs Delete rules.
+
+- [`trailing-overlong-id-refuses-prompt-during-clear.md`](trailing-overlong-id-refuses-prompt-during-clear.md) —
+  `AcpDriver` refuses `SendPrompt` during an in-flight `/clear` on a restored overlong-ID run
+  (`direct_agent/acp.rs:3294`), contradicting `R-BWGME` and `send_queued`.
+
+- [`trailing-settle-closed-output-fires-while-deferred.md`](trailing-settle-closed-output-fires-while-deferred.md) —
+  `Core::settle_closed_output` (`direct_agent/runtime.rs:989`) fires while `self.deferred == true`, marking a cleanly
+  exited agent as `Error` and wiping unwritten intents.
+
+- [`trailing-parked-direct-agent-keeps-text-size-active.md`](trailing-parked-direct-agent-keeps-text-size-active.md) — A
+  parked direct-agent `TerminalSet` keeps `text_size::any_terminal_open` (`terminal/text_size.rs:140`) returning `true`
+  on sessions that have no open terminal or direct-agent view shown.
+
+- [`trailing-clear-repeats-false-lost-input-warnings.md`](trailing-clear-repeats-false-lost-input-warnings.md) —
+  `Core::repeat_recovery_warnings` (`direct_agent/runtime.rs:1108-1185`) repeats false lost-prompt and
+  lost-permission-answer warnings into a fresh `/clear` transcript for already-checkpointed or driver-synthesized
+  intents.
+
+- [`trailing-stop-restart-docs-omit-clear-hold-refusal.md`](trailing-stop-restart-docs-omit-clear-hold-refusal.md) —
+  Docs: `website/src/content/docs/docs/using/stop-restart-resume.mdx:129-140` omits the new Restart refusal while
+  `/clear` is still holding waiting prompts.
+
+- [`trailing-failed-run-delete-hides-undeletable-host.md`](trailing-failed-run-delete-hides-undeletable-host.md) —
+  `undeletable_direct_host` is unreachable after `check_failed_run` in `DeleteGuard::FailedRun`
+  (`service/core.rs:14611-14616`), hiding the `NewerTag`/`Foreign` cause and remedy.
+
+- [`trailing-failed-direct-restart-drops-pinned-child.md`](trailing-failed-direct-restart-drops-pinned-child.md) —
+  `end_agent_host_rooted` (`service/core/direct_agents.rs:2467`) drops its already-pinned child root and skips
+  `agent_host_confirmed_gone` when `shut_down_agent_host` returns an error on failed Restart unwind.
+
+- [`trailing-host-launch-manifest-omits-destructive-consent.md`](trailing-host-launch-manifest-omits-destructive-consent.md)
+  — Spec manifest: `crates/farhelm-supervisor/src/service/core/host_launch/CONTRACT.md:4` omits `destructive-consent`
+  from `implements` despite owning `R-BB0YW`.
+
+- [`trailing-acp-body-update-clears-locations-unshowable.md`](trailing-acp-body-update-clears-locations-unshowable.md) —
+  `note_report` (`direct_agent/acp.rs:3119`) clears `CallRef::unshowable` on body-only updates even when `locations`
+  caused it, yielding a misleading cancellation warning (request still cancels).
+
+- [`trailing-acp-restore-skips-filtered-option-bounds.md`](trailing-acp-restore-skips-filtered-option-bounds.md) —
+  `AcpDriver::restore` (`direct_agent/acp.rs:1117`) skips option count, label, ID, and byte-budget checks for
+  filtered-out approving options when `details` is `None`, and re-checkpointing carries them into format 3.
+
+- [`trailing-restart-separator-retains-asks-collision.md`](trailing-restart-separator-retains-asks-collision.md) —
+  `Transcript::add` on `RESTART_SEPARATOR` and `Transcript::rebuild` (`direct_agent/transcript.rs:289-312,470`) retain
+  unresolved earlier-run `asks`/`seen_asks`, so `9ed65118`'s duplicate-ID guard drops Run 2's `p0` and labels Run 2's
+  resolution with Run 1's title/option (`direct-agent-startup-and-replay.md` PR 07 clears only `seen_asks`, not `asks`).
+
+- [`trailing-fit-event-omits-json-envelope-headroom.md`](trailing-fit-event-omits-json-envelope-headroom.md) —
+  `fit_event` (`direct_agent/transcript.rs:241`) chunks text at `MAX_EVENT_BYTES / 6` without subtracting JSON envelope
+  headroom, so control-character-heavy text/thought/notice/prompt events exceed `MAX_EVENT_BYTES` and drop on checkpoint
+  restore.
+
+- [`trailing-template-editor-paste-leaves-hidden-chars-unescaped.md`](trailing-template-editor-paste-leaves-hidden-chars-unescaped.md)
+  — `Editor::typed` (`templates/editor.rs:466`) leaves pasted hidden characters in template Custom permission flags (or
+  other text fields) unescaped and editable until a later keystroke or Save (while the warning hint and escaped argument
+  pills already appear).
+
+- [`trailing-r-1p2zg-contradicts-ended-direct-error-delete.md`](trailing-r-1p2zg-contradicts-ended-direct-error-delete.md)
+  — Spec text: `R-1P2ZG` (`service/sweep/CONTRACT.md:385`) still says sandbox/container Error sessions never delete with
+  consent to stop their agent, contradicting `R-399SH` and `R-P529B` for ended direct Errors.
+
+- [`trailing-discarded-refresh-sets-refresh-health-ok.md`](trailing-discarded-refresh-sets-refresh-health-ok.md) — A
+  discarded first or post-failure host refresh (`seed_epoch` mismatch in `manager.rs`) still publishes
+  `RefreshHealth::Ok`, letting `seen_mark_time` (`session_mute.rs:56`) vouch for unfetched pre-outage activity.
+
+- [`trailing-xtask-records-sync-file-to-dir-replacement.md`](trailing-xtask-records-sync-file-to-dir-replacement.md) —
+  Maintainer tooling: `xtask/src/records/clone.rs:772` fails during `records sync` when a locally deleted or edited file
+  was replaced by a directory on the remote.
+
+- [`trailing-spec-for-since-drops-added-then-removed-obligations.md`](trailing-spec-for-since-drops-added-then-removed-obligations.md)
+  — Maintainer tooling: `scripts/spec-for:3265` (`--diff --since`) silently drops removed manifest obligations that were
+  added in `base..prev` and removed in `prev..head`.
+
+- [`trailing-spec-for-since-omits-newly-routed-tag-on-escalation.md`](trailing-spec-for-since-omits-newly-routed-tag-on-escalation.md)
+  — Maintainer tooling: `scripts/spec-for:3311` (`--diff --since`) omits the `(newly routed since <prev>)` reason tag
+  when a path escalates tier (`INDEX` -> `SUMMARY`) with an unchanged reason string.
+
+- [`trailing-spec-for-check12-exempts-frozen-spec-citations.md`](trailing-spec-for-check12-exempts-frozen-spec-citations.md)
+  — Maintainer tooling: `scripts/spec-for:4302` check 12's partial exemption for nested legacy-spec directories also
+  exempts explicit citations to the frozen root spec under `spec-lore/frozen/`.
+
+- [`trailing-spec-for-since-pinned-rules-merge-bugs.md`](trailing-spec-for-since-pinned-rules-merge-bugs.md) —
+  Maintainer tooling: `scripts/spec-for:3305` (`--diff --since`) drops newly routed `pinned_rules` and base-only pin
+  text on merge, and duplicates tagged/untagged reasons when `is_pin_widened` calls `merge_entry`.
+
+- [`trailing-spec-for-warnings-diff-skips-rev-check.md`](trailing-spec-for-warnings-diff-skips-rev-check.md) —
+  Maintainer tooling: `scripts/spec-for:3536` (`check --warnings --diff`) skips revision validation and `--`, silently
+  accepting file paths or git flags as diff specs.
+
+- [`trailing-spec-for-warnings-diff-hides-check14-on-narrow.md`](trailing-spec-for-warnings-diff-hides-check14-on-narrow.md)
+  — Maintainer tooling: `scripts/spec-for:5099` (`check --warnings --diff`) filters check-14 warnings to diff-changed
+  source files, hiding newly introduced warnings on unmodified source files when a manifest narrows
+  `implements`/`implements_rules`.
+
+- [`trailing-spec-for-since-keeps-stale-base-mapping-text.md`](trailing-spec-for-since-keeps-stale-base-mapping-text.md)
+  — Maintainer tooling: `resolve_diff_since.merge_entry` (`scripts/spec-for:3135`) never upgrades a `mapping="base"`
+  entry to `mapping="head"` at equal tier, leaving stale `--summaries`/`--index` text on follow-up manifest edits.
+
+- [`trailing-r-d550q-misstates-schema-107-and-109.md`](trailing-r-d550q-misstates-schema-107-and-109.md) — Spec text:
+  `R-D550Q` (`farhelm-helm/src/store/INTERNALS.md:55`) states schema 109 clears only Tensorlake hosts (it clears all
+  environment hosts including Podman) and omits `"codex_login"` from schema 107's credentials delete.
+
+- [`trailing-r-jc44e-omits-uninstall-and-ssh-202-handoffs.md`](trailing-r-jc44e-omits-uninstall-and-ssh-202-handoffs.md)
+  — Spec text: `R-JC44E` (`farhelm-helm/CONTRACT.md:104`) tightened its `Only ...` list of 202 Accepted handoffs in a
+  way that omits confirmed host uninstall and interactive SSH sign-in handoffs.
+
+- [`trailing-r-a70gf-stale-clear-held-restart-gap.md`](trailing-r-a70gf-stale-clear-held-restart-gap.md) — Spec text:
+  `R-A70GF` (`gui/farhelm-gui/src/direct_agent/CONTRACT.md:128`) still carries an accepted gap saying Restart drops
+  clear-held prompts without warning, contradicting `R-BPTZ2`/`R-BWGME`/`R-BQ832` after `b46c213c`.
+
+- [`trailing-service-core-manifest-omits-agent-credentials.md`](trailing-service-core-manifest-omits-agent-credentials.md)
+  — Spec manifest: `crates/farhelm-supervisor/src/service/core/CONTRACT.md:4` still omits `environments-credentials` and
+  `crates/SHARED/agent-credentials.md` participation after `#5366`.
+
+- [`trailing-agent-credentials-shared-omits-provisioning.md`](trailing-agent-credentials-shared-omits-provisioning.md) —
+  Spec manifest: `crates/SHARED/agent-credentials.md:2` omits `crates/farhelm-helm/src/provisioning` from its
+  `participants` list.
+
+- [`trailing-5366-manifests-omit-direct-depends-edges.md`](trailing-5366-manifests-omit-direct-depends-edges.md) — Spec
+  manifests: four manifests touched in `#5366` (`service/core/host_launch`, `service/capture`, `procs`, `layers`) still
+  omit direct production `depends` edges.
+
+- [`trailing-launcher-split-underdeclares-and-breaks-routing.md`](trailing-launcher-split-underdeclares-and-breaks-routing.md)
+  — Spec manifests: splitting `launcher/` (`#5461`) left `launcher/launch` and `launcher/search` under-declared and
+  broke launcher contract routing for `templates`, `hosts`, `session_list`, and `session_pane` (parent `exports` is not
+  transitive).
+
+- [`trailing-gui-split-internals-unrouted-for-parent-files.md`](trailing-gui-split-internals-unrouted-for-parent-files.md)
+  — Spec manifests: moving `INTERNALS.md` rules into `launcher/*` and `settings/*` child modules (`#5461`) made them
+  unrouted when editing the parent and sibling files that implement them.
+
+- [`trailing-settings-split-drops-security-and-tensorlake-routing.md`](trailing-settings-split-drops-security-and-tensorlake-routing.md)
+  — Spec manifests: splitting `settings/` (`#5461`) dropped `security`, `feedback-announcements-help`, and `tensorlake`
+  routing from `settings`, `settings/ntfy`, `settings/credentials`, and `settings/recipes`.
+
+- [`trailing-r-p529b-and-r-kfy26-dropped-obligations.md`](trailing-r-p529b-and-r-kfy26-dropped-obligations.md) — Spec
+  text: tightening `R-P529B` (`session_list/CONTRACT.md:149`) and `R-KFY26` (`CONTRACT/sessions-restart.md`) in `#5463`
+  dropped 504 carry-on and Restart-with obligations without moving them to detail.
+
+- [`trailing-r-qhc43-dropped-slash-menu-and-status-obligations.md`](trailing-r-qhc43-dropped-slash-menu-and-status-obligations.md)
+  — Spec text: tightening `R-QHC43` (`CONTRACT/direct-agents.md:44`) in `#5463` dropped slash-menu navigation, Esc
+  behavior, status-line model/effort display, and unconfirmed `/clear` discard obligations without moving them to
+  detail.
+
+- [`trailing-gui-split-children-omit-store-depends.md`](trailing-gui-split-children-omit-store-depends.md) — Spec
+  manifests: all eight split `launcher/*` and `settings/*` child modules that use `operations`, `session`, `drafts`, or
+  `HelmStore` omit `crates/gui/farhelm-gui/src/store` from `depends` (and `launcher/search` omits `launcher/launch`).
+
+- [`trailing-hosts-terminal-split-omits-depends-and-implements.md`](trailing-hosts-terminal-split-omits-depends-and-implements.md)
+  — Spec manifests: the `hosts` -> `hosts/terminal` split (`#5461`) omits the `hosts` -> `hosts/terminal` `depends`
+  edge, several `hosts/terminal` `implements` parts, and `SHARED/running-sessions` participation.
+
+- [`trailing-hosts-terminal-split-leaves-stale-path-citations.md`](trailing-hosts-terminal-split-leaves-stale-path-citations.md)
+  — Spec text: six spec citations (plus `agent-host/CONTRACT.md:188`) still name `hosts/CONTRACT.md` or
+  `hosts/INTERNALS.md` for rules moved into `hosts/terminal` in `#5461`.
+
+- [`trailing-service-core-vendor-manifest-underdeclares.md`](trailing-service-core-vendor-manifest-underdeclares.md) —
+  Spec manifest: `service/core/vendor/CONTRACT.md` under-declares `implements`, `depends`, and `SHARED/running-sessions`
+  participation after the `#5461` split (and `service/core/CONTRACT.md` keeps a stale `INTERNALS.md` allowance count).
+
+- [`trailing-r-mt5qx-dropped-template-name-bounds.md`](trailing-r-mt5qx-dropped-template-name-bounds.md) — Spec text:
+  tightening `R-MT5QX` (`crates/SHARED/agent-relay.md:96`) in `#5463` dropped template-name doorway validation bounds
+  without moving them to `## Rules`.
+
+- [`trailing-r-yrx91-dropped-github-token-4096-bound.md`](trailing-r-yrx91-dropped-github-token-4096-bound.md) — Spec
+  text: tightening `R-YRX91` (`crates/farhelm-proto/CONTRACT.md:205`) in `#5463` dropped the 4096-byte `github_token`
+  wire-content bound without moving it to `## Rules`.
+
+- [`trailing-service-core-vendor-internals-unrouted-for-core-rs.md`](trailing-service-core-vendor-internals-unrouted-for-core-rs.md)
+  — Spec manifests: moving shared/parent-implemented report-admission rules into `service/core/vendor/INTERNALS.md`
+  (`#5461`) made them unrouted when editing `service/core.rs`.
+
+- [`trailing-r-a6jec-summary-reverted-unsupported-setting-exception.md`](trailing-r-a6jec-summary-reverted-unsupported-setting-exception.md)
+  — Spec text: tightening `R-A6JEC` (`direct_agent/CONTRACT.md:242`) in `#5463` reverted `#5383`'s summary fix for the
+  unsupported model/effort warning exception (also absent from `### R-A6JEC` detail).
+
+- [`trailing-hosts-terminal-split-breaks-grid-and-agent-kind-routing.md`](trailing-hosts-terminal-split-breaks-grid-and-agent-kind-routing.md)
+  — Spec manifests: `#5461` omitted `hosts/terminal` from `depends` in `grid/CONTRACT.md` (`grid_stream.rs`) and
+  `agent_kind/CONTRACT.md` (`agent_screen.rs`), breaking terminal-runtime contract routing.
