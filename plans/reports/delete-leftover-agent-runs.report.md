@@ -84,3 +84,108 @@ path.
   no runtime holds it (true also of the current-run case), and a validation inventory line describing the old refusal
   was updated. The fixes brought no further spec rules into the review's scope. Nothing needed your approval beyond the
   wording you already confirmed.
+
+### Landing
+
+#### What else landed, and how it met this plan
+
+Since this plan's stack was based, main gained two plans besides bookkeeping:
+
+- config-export-import: Settings can export the helm's configuration to a file and import one. It added configuration
+  import to the destructive-consent rule's list of confirmations.
+- codex-profile-launches: Codex launches carry their settings in a per-session profile file, which the supervisor
+  removes on a failed launch, a superseded Restart and Delete.
+
+This plan was the only one in the round.
+
+The rebase conflicted in one place: the destructive-consent paragraph that lists what a confirmation does not have to
+name. Main had added configuration import to it and this plan its new exception for leftover agent runs; the landing
+kept both. Everything else applied unchanged; a line-by-line comparison of each file's changes before and after the
+rebase found no other difference.
+
+The cross-plan review, the monitor's and an independent one, found no interaction. Delete removes a session's Codex
+profile files only after its hosts have ended, so a leftover run that Delete now ends loses its profile file on the same
+path an unconditional Delete always took. The reading of recorded hosts this plan changed looks only at host records,
+never at the profile records.
+
+#### Reviews at landing
+
+The spec-compliance review ran on the rebased stack in three shards. One came back clean; the other two each asked for
+one wording fix in this work.
+
+The first fix touches the destructive-consent wording you confirmed. That wording describes the leftover runs Delete now
+ends as "earlier or half-started runs". The plan as you approved it also ends a current run that no runtime holds any
+more: a session whose agent terminal is gone while its agent still runs in a recorded host, which the user can no longer
+attach to. The plan's acceptance criteria asked for exactly that case to stop refusing, and the executor's report names
+it under "things you should know". The landing added "or a run whose runtime was lost" to the two places that wording
+appears, and a sentence to the design-history entry that records your confirmation. If you would rather Delete refuse
+over such a run, that is a follow-up.
+
+The second fix corrected a sentence about a leftover host that does not answer. It said a terminal session's Restart
+leaves every other launch's record to Delete. A Restart leaves only earlier launches' records to Delete and refuses over
+a later one it cannot settle, which is what the cited rules say.
+
+The landing also corrected two smaller things: a test comment that called a later launch "earlier", and the Antigravity
+release-note fragment (see below).
+
+Because the first fix changes a destructive-consent rule's text, the whole spec-compliance review ran again, in three
+fresh shards, on the fixed stack. One shard came back clean and judged the added wording covered by the behavior you
+approved. The other two each found one more place that needed the same alignment:
+
+- The direct-agent internals described the runs Delete ends as runs "in another recorded host", which does not fit a
+  current run that lost its runtime. The landing reworded it to match.
+- The agent CLI's delete rule said that `farhelm agent delete` without `--stop-if-running` refuses whenever the
+  session's main program is running. Agent delete goes through the same supervisor Delete as the app, so it now also
+  ends verified leftover runs, including a current run whose runtime was lost, instead of refusing. The landing added
+  that exception to the rule, citing the destructive-consent rule. It takes your approval of "Delete and Replace" to
+  cover every Delete, not only the app's. If you meant the app alone, that is a follow-up: agent delete would need its
+  own refusal again.
+
+Those two edits went through a delta review, which found one more copy of the agent CLI's old wording: the CLI's own
+module rule for delete without `--stop-if-running`. The landing aligned it the same way, and a second delta review over
+that edit came back clean.
+
+So: reviewed, then corrected, with the corrections verified by a full rerun and two delta reviews.
+
+The reviews recorded points that need nothing now:
+
+- The executor's report says a leftover host that does not answer is ended by "a Delete confirmed to stop the agent".
+  The rules say otherwise: while the row shows an ended agent or a failed run, the app's Delete refuses until that host
+  answers again, and only an unconditional Delete ends it. The Antigravity release-note fragment carried the same
+  sentence; the landing removed it and left a note for the release curation.
+- The review-feedback item about a direct agent whose launch confirmation failed
+  (`trailing-adopted-unconfirmed-direct-agent-loses-host`) gives as its reason for a lower priority that Delete refused
+  while that agent still ran. That refusal is gone, as the report says; triage should look at it again.
+- The plan said to drop a recheck on the failed-run Delete whose warning covered every tab. The executor kept it, so
+  that Delete still refuses over a leftover host it cannot read. All three shards judged that this follows the approved
+  rule that unreadable hosts still refuse.
+- The agent manual and the docs page on approving agent requests say in general terms that a delete without
+  `--stop-if-running` refuses anything still running. They already left out background jobs left after the main program
+  exits, and the reviews judged that general wording still acceptable.
+
+Nothing else in the executor's report was made untrue by the landing.
+
+#### Checks
+
+Checks run now, on the plan's rebased stack before the landing's fixes:
+
+- On the arm64 Linux test worker: `cargo clippy --workspace --all-targets` (clean); `cargo build -p farhelm --bins`; the
+  supervisor's library tests and the farhelm binary's unit tests, through `python3 scripts/record-test-run.py`
+  (`cargo nextest run --lib --bins -p farhelm-supervisor -p farhelm`, 855c998c: 2217 passed, 12 ignored by design); the
+  end-to-end modules over Delete, restarts, direct agents and Codex profile cleanup (`host_terminals`, which the plan
+  edits, `direct_agents`, `host_restarts`, `restart_with_resume`, `structured_launches`, `session_lifecycle` and
+  `tab_lifecycle_edges`; de30093d: 178 passed; one test, `the_protocol_survives_a_login_zsh`, skipped itself at runtime
+  because the worker has no zsh, and the plan does not touch it); and the `terminal_tabs` end-to-end module, which holds
+  Delete's consent tests over open tabs (9ca14b3c: 16 passed, none skipped at runtime).
+- Locally: `python3 -B scripts/spec-for check` (0 errors); `cargo fmt --check`; `dprint check` on the changed files;
+  `python3 releasing/check-changelog.py format`; `python -B scripts/check-test-sleeps.py` (0 unexplained);
+  `python3 scripts/check-agents-md.py`, since the plan edits the validation inventory.
+
+Checks run now, after the fixes: `python3 -B scripts/spec-for check` (0 errors), `dprint check` on the edited files and
+`python3 releasing/check-changelog.py format`.
+
+Reused: nothing from before this round. The fixes after the runs above changed only spec text, design-history entries, a
+changelog fragment and one test's doc comment, none of which changes what any test runs.
+
+Skipped: the full test battery, because the change is confined to the supervisor's Delete guard and the runs above cover
+every crate and end-to-end area it touches; the desktop app and browser suites, since nothing they show or send changed.

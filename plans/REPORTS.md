@@ -14,3 +14,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`direct-agent-supervisor-lifecycle`](reports/direct-agent-supervisor-lifecycle.report.md) landed 2026-12-14 in #5548, #5553, #5557, #5563, #5565, #5571, #5574, #5579, #5585: Fix direct-agent Stop, Restart, Delete, reclaim, and pipe-inheritance lifecycle bugs
 - [`config-export-import`](reports/config-export-import.report.md) landed 2026-12-14 in #5568, #5575, #5582: Export and import Farhelm configuration between laptops
 - [`codex-profile-launches`](reports/codex-profile-launches.report.md) landed 2026-12-14 in #5402, #5406, #5411: Move Codex launches off the deprecated `-c` flag
+- [`delete-leftover-agent-runs`](reports/delete-leftover-agent-runs.report.md) landed 2026-12-14 in #5586: Let Delete and Replace stop verified unreachable leftover earlier agent runs automatically

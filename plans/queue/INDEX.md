@@ -9,4 +9,3 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `direct-agent-slash-menu-origin.md` — Add ACP slash-menu origin labels, built-in precedence, and slash-menu polish (after `slash-command-selection.md`, `acp-supervisor-prompt-queue.md`)
 - [pending] `direct-agent-surface-and-composer.md` — Fix direct-agent inert veil, async paste, IME, and composer notices (after `acp-supervisor-prompt-queue.md`, `prompt-history-drafts.md`)
 - [in-flight d4d78b] `direct-agent-test-gaps.md` — Close direct-agent, agent-host, and /clear test and fixture gaps (after `direct-agent-supervisor-lifecycle.md`)
-- [landing fee0ac] `delete-leftover-agent-runs.md` — Let Delete and Replace stop verified unreachable leftover earlier agent runs automatically
