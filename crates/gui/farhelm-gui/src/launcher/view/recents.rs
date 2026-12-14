@@ -130,7 +130,8 @@ impl Launcher {
 }
 
 /// Keep a short wrapper at the end of the line even when the earlier choices have to shrink. The accessible name
-/// and hover help carry the complete text when this display reaches its cap.
+/// and hover help carry the complete text when this display reaches its cap, and the highlighted row's detail footer
+/// shows it in full for a keyboard user (R-BW6CV).
 pub(super) fn wrapper_tail(wrapper: HostSentence) -> impl IntoElement {
     div()
         .flex_none()

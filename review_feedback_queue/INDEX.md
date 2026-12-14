@@ -188,10 +188,6 @@ consequences.
 
 ## High priority: material UX degradation
 
-- [`trailing-recent-setup-wrapper-prefix-elided.md`](trailing-recent-setup-wrapper-prefix-elided.md) — Two Recent setups
-  that differ only in the cut-off part of their wrapper prefix (for example a sandboxing wrapper) look identical to a
-  keyboard user, so Enter can launch through an unintended wrapper.
-
 - [`trailing-custom-agent-footer-press-across-pages.md`](trailing-custom-agent-footer-press-across-pages.md) — In
   Settings, a press on one custom agent's Save or Discard, released after the keyboard switched to another agent's page,
   saves or discards that other agent's draft.

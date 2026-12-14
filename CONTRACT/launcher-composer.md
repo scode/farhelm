@@ -60,8 +60,9 @@ launch in the templates and templates-quick-launch parts; focus rules shared by 
 - R-NY78N: Replace with and Restart with show recent setups disabled with the reason.
 - R-W091R: With text in the field, grouped results replace the column and the form dims but stays editable; narrow
   windows show results below the field.
-- R-BW6CV: A highlighted recent setup's Custom approval flags wrap below the results, with no Tab stop; Page Up and Page
-  Down in the command field scroll overflowing flags without moving the highlight.
+- R-BW6CV: A highlighted recent setup's Custom approval flags and wrapper prefix wrap below the results in the terminal
+  font, with no Tab stop; Page Up and Page Down in the command field scroll overflowing details without moving the
+  highlight.
 
 **Search grammar**
 
@@ -283,15 +284,18 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::the_inline_search_reflows_and_a_form_click_still_edits,
 test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::escape_closes_the_results_and_keeps_the_query, review
 
-### R-BW6CV: A recent setup's Custom flags
+### R-BW6CV: A recent setup's Custom flags and wrapper prefix
 
-The flag words wrap below the scrolling results in either layout. When the flags exceed that space, Page Up and Page
-Down in the command field scroll the flags without moving the highlight.
+When a highlighted recent setup carries Custom approval flags, a wrapper prefix, or both, those words wrap below the
+scrolling results in either layout, with no Tab stop. When they exceed that space, Page Up and Page Down in the command
+field scroll them without moving the highlight.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/recents_view_tests.rs::wide_recents_show_custom_flags_before_enter,
 test:crates/gui/farhelm-gui/src/launcher/recents_view_tests.rs::wide_recent_flag_overflow_pages_without_moving_the_choice,
-test:crates/gui/farhelm-gui/src/launcher/recents_view_tests.rs::narrow_recent_flag_overflow_pages_without_moving_the_choice
+test:crates/gui/farhelm-gui/src/launcher/recents_view_tests.rs::narrow_recent_flag_overflow_pages_without_moving_the_choice,
+test:crates/gui/farhelm-gui/src/launcher/recents_view_tests.rs::wide_recents_show_long_wrapper_prefixes_before_enter,
+test:crates/gui/farhelm-gui/src/launcher/recents_view_tests.rs::narrow_recent_search_shows_long_wrapper_prefixes_before_enter
 
 ### R-T7A0N: Search labels
 

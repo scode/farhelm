@@ -762,35 +762,6 @@
   its index entry.
 - Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
 
-## trailing-recent-setup-wrapper-prefix-elided.md
-
-- Outcome: `fix spec+code`.
-- Assessment: Confirmed on main (04a8d5a6). In crates/gui/farhelm-gui/src/launcher/view/recents.rs:134-141, wrapper_tail
-  caps narrow search-result wrapper text at .max_w(px(144.)).truncate().text_ellipsis_middle(), called from recent_lines
-  in crates/gui/farhelm-gui/src/launcher/view/search.rs:1389-1396. In the wide command pane (empty list and inline typed
-  results), recent_choice in crates/gui/farhelm-gui/src/launcher/view/search/start.rs:510-555 prepends
-  wrapper_summary(selection) to a single .truncate() details line inside the 250 px PANE_WIDTH column (end-truncated).
-  Meanwhile, recent_permission_footer in crates/gui/farhelm-gui/src/launcher/view/search.rs:1162-1216 displays only
-  selection.permission_flags when permissions == Some(LaunchPermission::Custom), never wrapper_prefix. setup_key in
-  crates/gui/farhelm-gui/src/launcher/recents.rs:112-128 keeps distinct wrapper prefixes as separate rows, and Enter on
-  a highlighted empty-pane recent setup launches it immediately (start.rs:152-160, R-Q6GC6). No spec rule accepts the
-  wrapper cap; R-BW6CV (CONTRACT/launcher-composer.md:62-63, 279-287) covers only Custom approval flags. Hover help and
-  accessible names still carry the full text. Unverified premise: how often real users maintain two recent setups whose
-  wrapper prefixes differ only in the clipped portion.
-- Decision: Accepted Q1 per-item recommendation (`fix spec+code`: The scrollable detail strip and its Page Up/Page Down
-  paging already exist for Custom approval flags for this exact reason. Showing the wrapper prefix there too closes the
-  same keyboard blind spot with very little extra code.) on the 2026-12-12 triage page (submission 1). The maintainer
-  requires an actual-complexity gate.
-- Completion criteria: Extend the launcher's pinned recent-setup detail footer
-  (crates/gui/farhelm-gui/src/launcher/view/search.rs recent_permission_footer) to display the full wrapper prefix (in
-  monospace, using the existing Page Up/Page Down scrolling viewport) whenever the highlighted Recent row carries a
-  wrapper prefix, alongside any Custom approval flags. Update CONTRACT/launcher-composer.md R-BW6CV to cover wrapper
-  prefixes as well as Custom approval flags, and add wide and narrow GUI tests covering keyboard selection of recent
-  setups with long wrapper prefixes. If execution reveals significant complexity the plan didn’t anticipate, use
-  `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and
-  its index entry.
-- Execution: planned in `plans/queue/launcher-and-template-fixes.md`.
-
 ## trailing-custom-agent-footer-press-across-pages.md
 
 - Outcome: `fix code`.
