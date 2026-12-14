@@ -167,10 +167,6 @@ consequences.
 
 ## High priority: material UX degradation
 
-- [`trailing-direct-agent-restart-unwind-order-wrong.md`](trailing-direct-agent-restart-unwind-order-wrong.md) —
-  Direct-agent Restart's failed-spawn unwind sweeps processes before shutting down a remaining host, rolls back even
-  after a failed sweep, and hides cleanup failures from its error message.
-
 - [`trailing-direct-agent-inert-surface-leaks-focus-and-links.md`](trailing-direct-agent-inert-surface-leaks-focus-and-links.md)
   — An inert direct-agent view leaves the new-lines pill focusable beneath the scrim, keeps its key context and capture
   active, and fails to clear floating link disclosures or selection.

@@ -2878,6 +2878,121 @@ async fn a_direct_restart_whose_confirmation_fails_reports_it_and_keeps_the_new_
         .expect("end the new host");
 }
 
+/// Why: only a definitive relaunch failure, with nothing outside the
+/// database left running, may bring the previous run back (R-C0AHZ). The
+/// direct Restart's unwind restored the previous run whenever no new host
+/// remained, even when its sweep of the failed launch's processes could not
+/// confirm them gone, so an agent the start had begun could run on under a
+/// session that showed the previous run; and it only logged the sweep's
+/// failure, replying as if the start had simply failed (R-0GZCQ). The
+/// unwind also has an order to keep: the failed launch's unconsumed spec
+/// goes once no new host can remain to consume it, before the sweep, so a
+/// sweep that cannot finish still leaves no spawn credential behind.
+///
+/// Specified: a reloaded direct session with a captured conversation whose
+/// Restart cannot start its new host (no host program), and whose sweep of
+/// the failed launch fails. When the sweep runs the failed launch's spec is
+/// already gone. Restart fails with an error that says the host could not
+/// start and the failed launch's process tree could not be swept, naming
+/// the sweep's cause. The row keeps the claimed generation as launching,
+/// and the entry is published under that generation as launching with no
+/// runtime (no new host remains to read), rather than the previous run.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_failed_restart_whose_sweep_fails_keeps_the_replacement_and_says_why() {
+    use crate::direct_agent::runtime::Link;
+    use crate::direct_agent::runtime::tests::launch;
+
+    let state = StateDir::new();
+    // The session's id, and so its spec's path, is known only once the
+    // fixture made it; the hook reads the path from here when it runs.
+    let spec_at_sweep: Arc<std::sync::Mutex<Option<PathBuf>>> = Arc::default();
+    let spec_seen = Arc::new(std::sync::Mutex::new(None::<bool>));
+    let (watched, seen) = (Arc::clone(&spec_at_sweep), Arc::clone(&spec_seen));
+    let stored = stored_direct_session_with(
+        &state,
+        SH_AGENT,
+        launch(None),
+        Some("s1"),
+        FaultHooks {
+            failed_direct_restart_sweep_fault: Some(Arc::new(move || {
+                let path = watched
+                    .lock()
+                    .unwrap()
+                    .clone()
+                    .expect("the spec path is set");
+                *seen.lock().unwrap() = Some(path.exists());
+                Err("injected: the failed launch's scope would not empty".to_string())
+            })),
+            ..FaultHooks::default()
+        },
+    )
+    .await;
+    *spec_at_sweep.lock().unwrap() = Some(
+        LaunchArtifacts::for_launch(state.path(), &stored.id, 2)
+            .spec()
+            .to_path_buf(),
+    );
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    until(&runtime, "the session to open", |status| {
+        status.link == Link::Connected && status.session_status() == SessionStatus::Idle
+    })
+    .await;
+
+    // A unit-test supervisor has no host program unless a test names one,
+    // so the new host's start fails with nothing of it left running.
+    let error = stored
+        .sup
+        .restart_session(&stored.id, true, None, None)
+        .await
+        .expect_err("the new host cannot start");
+    let chain = format!("{error:#}");
+    assert!(
+        chain.contains("starting the session's agent host"),
+        "premise: the start failed after its spec was prepared: {chain}"
+    );
+    assert!(
+        chain.contains("process tree could not be swept")
+            && chain.contains("injected: the failed launch's scope would not empty"),
+        "the reply names the sweep's failure: {chain}"
+    );
+    // The start writes this spec before it runs the host program, so its
+    // absence here is the unwind's removal, not a spec never written: with
+    // the removal skipped, this assertion fails.
+    assert_eq!(
+        *spec_seen.lock().unwrap(),
+        Some(false),
+        "the unconsumed spec was gone before the sweep ran"
+    );
+
+    let row = stored.sup.store.session(&stored.id).await.unwrap().unwrap();
+    assert_eq!(row.generation, 2, "the claimed generation stands");
+    assert_eq!(
+        row.outcome,
+        LastOutcome::Launching,
+        "the replacement is kept"
+    );
+    assert!(
+        row.terminal_address.is_empty(),
+        "the previous run's address is not restored: {:?}",
+        row.terminal_address
+    );
+    let entry = stored.sup.sessions.lock().await[&stored.id].clone();
+    assert_eq!(entry.generation, 2);
+    assert_eq!(*entry.run.outcome.lock().unwrap(), LastOutcome::Launching);
+    assert!(
+        entry.direct.is_none(),
+        "no new host remains to read, and the previous run is not restored"
+    );
+
+    runtime.close();
+    stored
+        .sup
+        .end_agent_host(&stored.socket, &stored.id)
+        .await
+        .expect("end the previous host");
+}
+
 /// Why: a Restart first settles the agent hosts of the session's earlier
 /// launches, and one that may still run refuses it (R-BQ832). The settle
 /// runs before the old runtime is closed, so that refusal must leave the

@@ -875,6 +875,15 @@ fault_hooks! {
     /// a host of this session it could not end; the host is left running.
     /// `None` in production.
     agent_host_shutdown_fault: Arc<dyn Fn() -> Result<(), String> + Send + Sync>,
+    /// Called by a direct agent's failed Restart where its unwind starts the
+    /// sweep of the failed launch's processes; an error replaces that
+    /// sweep's verdict. The error stands for a sweep that could not
+    /// confirm them gone (a scope that will not empty, a process table that
+    /// cannot be read), so a test can show that such a failure keeps the
+    /// replacement rather than restoring the previous run, and can check
+    /// from here what the unwind finished before it swept. `None` in
+    /// production.
+    failed_direct_restart_sweep_fault: Arc<dyn Fn() -> Result<(), String> + Send + Sync>,
     /// See [`TabCloseSweepFault`]. `None` in production.
     tab_close_sweep_fault: TabCloseSweepFault,
     /// See [`HostRestartFault`]. `None` in production.
