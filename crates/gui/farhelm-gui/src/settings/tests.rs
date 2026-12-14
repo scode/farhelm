@@ -839,6 +839,111 @@ fn the_close_question_names_each_custom_agent_draft_and_stays_put(cx: &mut TestA
     assert_eq!(sent(&mut helm), []);
 }
 
+/// Why: the close question's Discard covers only the drafts it was asked about (R-7HPJ6), so a draft that changes
+/// while the question is open keeps Settings open. Discard used to keep it open silently: the question went away and
+/// Settings stayed on whatever page was behind it, so pressing Discard looked like it did nothing. Save already
+/// shows the page of a draft it skips, and Discard now does the same.
+///
+/// Specified: with drafts on Add custom agent and on Example Code, Close from Sessions asks with Sessions still shown.
+/// If the helm deletes Example Code elsewhere while the question is open, Discard leaves Settings open on that
+/// registration's page (headed by its ID, as a deleted registration is) with no question and nothing sent. Both drafts
+/// survive, so a second Close asks again and names them both.
+#[gpui::test]
+fn a_discard_after_a_draft_changed_under_the_close_question_shows_that_draft(
+    cx: &mut TestAppContext,
+) {
+    let collection = Collection::CustomAgents;
+    let (mut helm, cx, _gear) = open_rail_with(
+        cx,
+        &Preferences::default(),
+        vec![CollectionState {
+            collection,
+            meta: meta(&[]),
+            entries: vec![],
+        }],
+    );
+    open_settings(cx);
+    helm.push(CollectionChanges {
+        collection,
+        meta: meta(&["example-code"]),
+        upsert: vec![KeyedEntry {
+            key: "example-code".into(),
+            value: json!({
+                "id": "example-code",
+                "display_name": "Example Code",
+                "command": "~/bin/example",
+                "supports_resumption": false,
+                "supports_reporting": false,
+            }),
+        }],
+        remove: vec![],
+    });
+    settle(cx);
+    click_nav(cx, "settings-section-custom-example-code");
+    assert_eq!(heading(cx).as_deref(), Some("Example Code"), "the premise");
+    fill(cx, "custom-agent-command", "~/bin/example-v2");
+    click_section(cx, Section::AddCustomAgent);
+    fill(cx, "custom-agent-name", "Fixture Agent");
+    click_section(cx, Section::Sessions);
+    click(cx, "settings-close");
+    assert_eq!(
+        label_of(cx, "prompt").as_deref(),
+        Some("Save changes before closing?"),
+        "the premise: the question is open"
+    );
+    assert_eq!(
+        heading(cx).as_deref(),
+        Some("Sessions"),
+        "the premise: with two pages affected, the question leaves Sessions shown"
+    );
+
+    // Deleted elsewhere while the question is open, which changes the Example Code draft it asked about.
+    helm.push(CollectionChanges {
+        collection,
+        meta: meta(&[]),
+        upsert: vec![],
+        remove: vec!["example-code".into()],
+    });
+    settle(cx);
+    assert_eq!(
+        label_of(cx, "prompt").as_deref(),
+        Some("Save changes before closing?"),
+        "the premise: the push left the question open"
+    );
+    assert!(
+        cx.update(|_, cx| {
+            session::current_store(cx)
+                .expect("a UI session")
+                .read(cx)
+                .collections()
+                .get::<CustomAgent>("example-code")
+                .is_none()
+        }),
+        "the premise: the helm no longer lists the registration"
+    );
+
+    click(cx, "prompt-alternative-0");
+    assert!(!drawn(cx, "prompt"), "Discard answered the question");
+    assert_eq!(
+        heading(cx).as_deref(),
+        Some("example-code"),
+        "Settings stays open on the page of the draft that changed, headed by its ID now that the helm no longer \
+         lists it"
+    );
+    assert_eq!(sent(&mut helm), [], "Discard saved and deleted nothing");
+    click(cx, "settings-close");
+    assert_eq!(
+        label_of(cx, "prompt").as_deref(),
+        Some("Save changes before closing?"),
+        "the drafts are still there, so the next Close asks again"
+    );
+    let line = label_of(cx, "settings-close-unsaved").expect("the question's Unsaved line");
+    assert!(
+        line.contains("Add custom agent") && line.contains("Example Code"),
+        "both drafts survived Discard, the changed one included: {line}"
+    );
+}
+
 /// Why: `antigravity-acp` was a valid custom agent ID until it became a built-in agent type's word, and later built-in
 /// types reserve theirs the same way. The editor once checked every Save against the reservation, so such a
 /// registration could not be edited at all, while the helm accepts the edit (R-7K330).

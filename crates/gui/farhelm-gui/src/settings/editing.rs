@@ -931,9 +931,10 @@ impl SettingsDialog {
         }
     }
 
-    /// A failed key write can belong to the Credentials overview even while its separate editor is open, and a failed
-    /// credential editor save brings that editor back in front of the overview, so the shown page always carries the
-    /// error of the save that failed.
+    /// Show the form an edit belongs to, after a save of it failed or, from the close question's Discard, after it
+    /// changed under the question. A key edit can belong to the Credentials overview even while its separate editor is
+    /// open, and a credential editor's draft brings that editor back in front of the overview, so the shown page always
+    /// carries that form (with the error of a save that failed).
     fn reveal_edit_failure(&mut self, edit: &Edit, window: &mut Window, cx: &mut Context<Self>) {
         match edit {
             Edit::Key(Place::Credentials, _) => self.show_credential_key(cx),
@@ -1155,12 +1156,16 @@ impl SettingsDialog {
             ),
             move |approved, window, cx| {
                 let _ = discard.update(cx, |dialog, cx| {
-                    // Closing drops every draft. A new or changed one needs its own answer.
-                    if dialog.edits(cx).iter().all(|edit| {
-                        edit.state(cx) == EditState::Dirty
-                            && approved.iter().any(|approval| approval.permits(edit, cx))
-                    }) {
-                        dialog.finish_close(window, cx);
+                    // Closing drops every draft, so a draft that is new or changed since the question opened needs
+                    // its own answer (R-7HPJ6). Settings stays open on that draft's page, as the question's Save
+                    // shows a draft it skips: a Discard that only closed the question would look like it did nothing.
+                    let changed = dialog.edits(cx).into_iter().find(|edit| {
+                        edit.state(cx) != EditState::Dirty
+                            || !approved.iter().any(|approval| approval.permits(edit, cx))
+                    });
+                    match changed {
+                        None => dialog.finish_close(window, cx),
+                        Some(edit) => dialog.reveal_edit_failure(&edit, window, cx),
                     }
                 });
             },
