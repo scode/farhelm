@@ -729,8 +729,9 @@ which also checks that the reword leaves focus where it was, `a_status_word_chan
 `closing_the_question_leaves_a_warning_an_approval_card_opened_above_it`, which keeps the old app's closing of the bulk
 dialog alone when an approval card's tunnel warning is above it), and
 `a_bulk_delete_question_lists_each_target_and_cancel_keeps_the_marks` for the rows, the full host, the managed
-checkout's line, the "Sessions affected" scroll stop and Cancel's focus on the ⋯; the hostile title's escaping is the
-host-text element's, tested there; the marked bar's Stop and Delete are in the `session-list-marked` golden);
+checkout's line, the "Sessions affected" scroll stop and Cancel's focus return (to where focus was before the question,
+no longer the ⋯ the old app used, since R-0Q647 follows R-DK175); the hostile title's escaping is the host-text
+element's, tested there; the marked bar's Stop and Delete are in the `session-list-marked` golden);
 `completion preserves a later intent`, four variants (`completion_keeps_the_marks_of_a_later_question`,
 `completion_keeps_a_target_marked_again`, `completion_keeps_the_marks_under_a_later_menu`,
 `completion_keeps_the_marks_of_a_later_question_about_them`);
@@ -748,7 +749,7 @@ it, as the old app's reservation at acceptance did), `a_stop_batch_holds_no_auto
 `a_reset_drops_the_queued_rows` and `a_batch_acts_only_on_the_marks_shown`. Retired containerized sessions:
 `a_bulk_stop_leaves_a_retired_session_out_and_delete_takes_it`,
 `with_only_retired_sessions_marked_the_bar_draws_delete_and_no_stop` and
-`with_no_menu_toggle_cancel_returns_focus_to_the_pressed_button`. `archive cues need a visible Trash`:
+`under_the_macos_click_rule_cancel_returns_focus_where_it_was_before_the_press`. `archive cues need a visible Trash`:
 crates/gui/farhelm-gui/src/trash/cue/tests.rs `an_archive_while_sessions_are_marked_plays_nothing`.
 `host attention movement closes the marked menu and reopening remeasures`, which the bulk work and the Hosts attention
 list share: crates/gui/farhelm-gui/src/session_list/attention/tests.rs
@@ -2134,12 +2135,12 @@ Where the port does not match the old app, and why. Each stays until the work na
   anyway and skipped only a row whose question or Rename was open: the port's row menu refuses Pin and the seen toggle
   while a request is in flight, and the bulk action follows it.
 - The bulk question's rows show the status in words in the body's ink, where the old ones drew the colored status badge.
-- When a bulk question closes because every target is proven gone, focus goes to the ⋯ while the frame still draws it,
-  and once the ⋯ is gone it recovers to the open session's terminal, whatever held focus when the question opened; the
-  old app focused the order's title.
-- While the bar draws no ⋯ (every mark shown a retired session, which no metadata action takes), closing the bulk
-  question returns focus to the bar's Delete (the only lifecycle control it draws then), where the old app named the
-  order's title, which is not drawn while the bar is, so it focused nothing.
+- A bulk question that closes because every target is proven gone returns focus, like any dismissal, to where it was
+  before it opened (R-0Q647, R-DK175); an opener that went meanwhile recovers to the open session's terminal. The old
+  app focused the order's title.
+- While the bar draws no ⋯ (every mark shown a retired session, which no metadata action takes), a dismissed bulk
+  question still returns focus to where it was before it opened; the old app named the order's title, which is not drawn
+  while the bar is, so it focused nothing.
 - The bulk question has no header Close (the prompt's centered question draws none), where the old one had a "×" named
   "Cancel bulk stop" or "Cancel bulk delete". Cancel and Escape do what it did.
 - Escape clears the marks from anywhere in the list's column, where the old app cleared them only from a row, the status

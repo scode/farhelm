@@ -1959,7 +1959,8 @@ fn a_menus_plain_choice_asks_the_main_parts_question(cx: &mut TestAppContext) {
 }
 
 /// The "with…" choices and Clone are the header's ways into the launcher (its Clone, Replace with and Restart with),
-/// and R-TB8SP has "Cancelling Restart with returns to that persistent caret"; Clone's launcher returns to Clone.
+/// and cancelling one returns focus where it was before (R-DK175): under Linux's click rule, the caret or Clone the
+/// click focused.
 /// Specified, under the Linux click rule on a running session: Restart with… closes the menu and opens the launcher in
 /// restart mode (its action "Stop and restart …", the agent being at work); Escape closes it with focus on Restart's
 /// caret; Replace with… opens it in Replace with mode (its action "Replace …"), Escape returning to Replace's caret;

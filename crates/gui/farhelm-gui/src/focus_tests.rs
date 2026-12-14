@@ -3422,6 +3422,16 @@ fn open_naming(
     window: &mut Window,
     cx: &mut gpui::App,
 ) -> Option<layers::LayerId> {
+    open_returning(focus::ReturnTo::Control(control.clone()), start, window, cx)
+}
+
+/// [`open_naming`]'s dialog with any return rule, for the tests that need one other than the opening button's.
+fn open_returning(
+    returns_to: focus::ReturnTo,
+    start: &FocusHandle,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) -> Option<layers::LayerId> {
     let view = cx.new(|_| Panel {
         controls: vec![("named-start", start.clone())],
         shown: Rc::new(Cell::new(true)),
@@ -3435,7 +3445,7 @@ fn open_naming(
             subject: None,
             main_action: None,
             keeps_focus_on_empty_click: true,
-            returns_to: focus::ReturnTo::Control(control.clone()),
+            returns_to,
             on_dismiss: None,
             placement: layers::DialogPlacement::Centered,
             dismiss_on_outside_press: false,
@@ -3733,13 +3743,18 @@ fn a_waiting_focus_in_layer_whose_target_draws_outside_the_layer_is_refused(
     assert!(focused(cx, &dialog.start), "nor in a later frame");
 }
 
-/// A named return target can go while its dialog is open (the gear no longer drawn): focusing it then would lose focus
-/// on the next frame and send it home, where R-DK175 returns focus "to where it was before it opened".
+/// A named return target can go while its dialog is open: focusing it then would lose focus on the next frame and send
+/// it home, where R-DK175 returns focus "to where it was before it opened". The control a question names
+/// ([`focus::ReturnTo::Always`], the Templates leave question's name field) is the case that reaches the drawn check: a
+/// [`focus::ReturnTo::Control`] that did not hold focus as the dialog opened returns to the opener before the check, so
+/// testing with one, as this test once did, never exercised it.
 ///
-/// Specified: with focus on a page control, a dialog opened naming another page control, which then stops being drawn,
-/// gives focus back to the first control when Escape closes it.
+/// Specified, with a dialog naming a page control as its return target, which then stops being drawn: opened with focus
+/// on another page control, Escape gives focus back to that control; opened with focus on the named control itself,
+/// Escape does not leave focus on the undrawn control, whose handle only the name keeps alive, but recovers as from a
+/// control that vanished (where recovery goes is pinned by the recovery tests).
 #[gpui::test]
-fn a_dialog_naming_a_control_no_longer_drawn_returns_focus_to_its_opener(cx: &mut TestAppContext) {
+fn a_dialog_naming_a_control_no_longer_drawn_does_not_return_focus_to_it(cx: &mut TestAppContext) {
     let elsewhere = cx.update(|cx| cx.focus_handle().tab_stop(true));
     let named = cx.update(|cx| cx.focus_handle().tab_stop(true));
     let shown = Rc::new(Cell::new(true));
@@ -3753,30 +3768,47 @@ fn a_dialog_naming_a_control_no_longer_drawn_returns_focus_to_its_opener(cx: &mu
             .children(drawn_shown.get().then(|| button("named", &drawn_named)))
             .into_any_element()
     });
-    keys(cx, "tab");
-    assert!(
-        focused(cx, &elsewhere),
-        "the premise: focus is on the page control the dialog opens over"
-    );
-    let start = handle(cx);
-    let (target, first) = (named.clone(), start.clone());
-    let opened = cx.update(move |window, cx| open_naming(&target, &first, window, cx));
-    settle(cx);
-    assert!(
-        opened.is_some() && focused(cx, &start),
-        "the premise: the dialog opened on its start"
-    );
-    shown.set(false);
-    redraw(cx);
-    assert!(
-        cx.debug_bounds("named").is_none(),
-        "the premise: the named control is no longer drawn"
-    );
-    keys(cx, "escape");
-    assert!(
-        focused(cx, &elsewhere),
-        "closing returned focus to what held it before the dialog opened"
-    );
+    for from_named in [false, true] {
+        shown.set(true);
+        redraw(cx);
+        keys(cx, "tab");
+        if from_named && !focused(cx, &named) {
+            keys(cx, "tab");
+        }
+        let opener = if from_named { &named } else { &elsewhere };
+        assert!(
+            focused(cx, opener),
+            "the premise: focus is on the page control the dialog opens over"
+        );
+        let start = handle(cx);
+        let (target, first) = (named.clone(), start.clone());
+        let opened = cx.update(move |window, cx| {
+            open_returning(focus::ReturnTo::Always(target), &first, window, cx)
+        });
+        settle(cx);
+        assert!(
+            opened.is_some() && focused(cx, &start),
+            "the premise: the dialog opened on its start"
+        );
+        shown.set(false);
+        redraw(cx);
+        assert!(
+            cx.debug_bounds("named").is_none(),
+            "the premise: the named control is no longer drawn"
+        );
+        keys(cx, "escape");
+        redraw(cx);
+        assert!(
+            !focused(cx, &named),
+            "focus is not left on the undrawn control"
+        );
+        if !from_named {
+            assert!(
+                focused(cx, &elsewhere),
+                "closing returned focus to what held it before the dialog opened"
+            );
+        }
+    }
 }
 
 // ---- A menu naming its return target ---------------------------------------------------------------------------------

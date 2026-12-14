@@ -254,6 +254,9 @@ pub(super) struct Editor {
     add_focus: FocusHandle,
     /// Save's focus handle, so it keeps focus through a save.
     save_focus: FocusHandle,
+    /// The editor pane's own handle, never a tab stop and never focused by a press (`OnPress::Keep`): it exists only so
+    /// the leave question can tell whether a control is inside the editor ([`Editor::contains`]).
+    pane_focus: FocusHandle,
     /// What the dialog's status line says for the editor, until the next save or until another template opens.
     status: Option<HostSentence>,
     writing: Option<Writing>,
@@ -314,6 +317,7 @@ impl Editor {
             add_open: false,
             add_focus: cx.focus_handle().tab_stop(true),
             save_focus: cx.focus_handle().tab_stop(true),
+            pane_focus: cx.focus_handle(),
             status: None,
             writing: None,
             window: window.window_handle(),
@@ -335,6 +339,14 @@ impl Editor {
     /// What the dialog's status line says for the editor.
     pub(super) fn status(&self) -> Option<&HostSentence> {
         self.status.as_ref()
+    }
+
+    /// Whether `control` is drawn inside the editor pane: where the leave question returns focus on Keep editing or
+    /// Escape when the control it judges by is, rather than to the name field (R-W310D, R-1AB5B). A popover opened from
+    /// the editor, such as a select's list, is drawn by the layer manager outside the pane, so a control in one counts
+    /// as outside; "+ Add field"'s menu is drawn inline in the pane and counts as inside.
+    pub(super) fn contains(&self, control: &FocusHandle, window: &Window) -> bool {
+        self.pane_focus.contains(control, window)
     }
 
     /// The name field's focus handle, where focus goes when a template opens.
@@ -388,6 +400,15 @@ impl Editor {
     #[cfg(test)]
     pub(super) fn flags_text(&self, cx: &App) -> String {
         self.typed_text(Text::Flags, cx)
+    }
+
+    /// Whether the input `which` holds focus, for tests that check where a closing question put it back; text inputs
+    /// all report the same element id, so the id alone cannot tell them apart.
+    #[cfg(test)]
+    pub(super) fn input_focused(&self, which: Text, window: &Window, cx: &App) -> bool {
+        self.inputs
+            .get(&which)
+            .is_some_and(|input| input.state.focus_handle(cx).is_focused(window))
     }
 
     /// What the input `which` holds now, or nothing when the draft has no such input.
@@ -1135,14 +1156,17 @@ impl Editor {
         for field in Field::ALL.into_iter().filter(|field| field.is_set(fields)) {
             pane = pane.child(rows.field(field));
         }
-        pane.child(self.add_area(busy, &drawn, palette))
+        let pane = pane
+            .child(self.add_area(busy, &drawn, palette))
             .child(rows::hint(
                 "templates-fields-hint",
                 "Fields not shown are left as is. Another template can supply choices this one leaves out.",
                 palette,
             ))
-            .child(self.footer(busy, weak, palette, window, cx))
-            .into_any_element()
+            .child(self.footer(busy, weak, palette, window, cx));
+        // Tracked only so the leave question can ask whether a control is inside the pane. `Keep` means the pane itself
+        // never takes focus; a press on its empty space still goes on to the dialog, which takes focus as before.
+        focus::track(pane, &self.pane_focus, focus::OnPress::Keep).into_any_element()
     }
 
     /// The heading row: "Edit template" or "New template", and "Unsaved changes" while the draft differs from its

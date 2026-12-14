@@ -123,9 +123,9 @@ pub(super) fn toggle(
 /// taken in that control's handler.
 ///
 /// Focus starts on the menu's first command that can act, or with [`MenuStart::Last`] (Up on the closed toggle) its
-/// last, and the menu names `opener` as where its closing returns
-/// focus, so closing it returns focus to `opener`, and the settings dialog opened from the menu returns it
-/// there too (see the module docs). Nothing opens, and no focus moves, when the user has moved on since `mark`, the
+/// last, and the menu names `opener` ([`focus::ReturnTo::Control`]), so closing it returns focus to where it was before
+/// the menu opened (R-DK175), to `opener` only if it held focus then, and the settings dialog opened from the menu does
+/// the same (see the module docs). Nothing opens, and no focus moves, when the user has moved on since `mark`, the
 /// window is inert, the registry does not list the host, or `anchor` is not drawn.
 ///
 /// Why not simply the first command: the old menu started on its first command, which was always Retry, available
@@ -255,7 +255,8 @@ fn actions_label(name: &HostText) -> String {
 /// except the identity Adopt names, which the menu froze when it opened ([`HostMenu::adopt_identity`]).
 pub(crate) struct HostMenu {
     host: i64,
-    /// The control the menu was opened from, where the settings dialog returns focus.
+    /// The control the menu was opened from, which the settings dialog names as its opener: closing it returns focus
+    /// there only if it held focus as the menu opened (R-DK175).
     opener: FocusHandle,
     /// Retry's focus handle, where the menu starts whenever Retry can be chosen, and when nothing can act.
     retry_focus: FocusHandle,
@@ -447,7 +448,7 @@ impl Render for HostMenu {
                 {
                     return;
                 }
-                // The mark of this click, taken before the menu closes, which moves focus back to the toggle; the
+                // The mark of this click, taken before the menu closes, which returns focus where it was before; the
                 // setup confirmation and an Update's refusal open only through it.
                 let mark = Mark::take(cx);
                 close(&menu, window, cx);
@@ -505,8 +506,8 @@ impl Render for HostMenu {
         .disabled(!offered.settings_enabled)
         .focus(&self.settings_focus)
         .on_click(move |_, window, cx| {
-            // The mark of this click, taken before the menu closes; the dialog returns focus to the menu's opener when
-            // it closes.
+            // The mark of this click, taken before the menu closes; the dialog names the menu's opener, and closing it
+            // returns focus where it was before the menu opened (R-DK175).
             let mark = Mark::take(cx);
             close(&menu, window, cx);
             let _ = super::settings::open_settings(host, &opener, &mark, window, cx);
@@ -534,8 +535,9 @@ impl Render for HostMenu {
                 let Some((drawn, asks)) = frame.shown() else {
                     return;
                 };
-                // The mark of this click, taken before the menu closes. Closing the menu returns focus to its
-                // toggle, which the confirmation then returns focus to when it closes.
+                // The mark of this click, taken before the menu closes. Closing the menu returns focus to where it
+                // was before the menu opened (its toggle only if that held focus), which the confirmation then returns
+                // focus to when it closes.
                 let mark = Mark::take(cx);
                 close(&menu, window, cx);
                 super::remove::start_shown(drawn, *asks, &mark, window, cx);
@@ -562,7 +564,7 @@ impl Render for HostMenu {
             .disabled(!enabled)
             .focus(&self.delete_focus)
             .on_click(move |_, window, cx| {
-                // As Remove's: the mark of this click, before the menu closes and returns focus to its toggle.
+                // As Remove's: the mark of this click, before the menu closes and returns focus where it was before.
                 let mark = Mark::take(cx);
                 close(&menu, window, cx);
                 super::remove::start(host, &mark, window, cx);

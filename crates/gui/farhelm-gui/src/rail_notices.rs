@@ -22,7 +22,7 @@
 //!   its controls as if they stood right after the bell and goes on out of it. Escape, a press outside it, the bell
 //!   again, its Close, and keyboard focus leaving it each close it (the layer manager's popover that lets Tab through
 //!   closes when focus leaves it, R-K4XZ4's "leaving the panel with keyboard focus"); Escape, the bell and Close return
-//!   focus to the bell.
+//!   focus to where it was before the panel opened (R-DK175): the bell only if it held focus then.
 //! - **Every close ends in one read mark.** The panel's view goes with its layer, and its release sends
 //!   `POST /api/notices/marks` marking read the unread notices the last frame drew, and nothing else, so a notice that
 //!   arrived after that frame stays unread. It is a keyless send and best effort, as the session bell's mark is: a
@@ -33,8 +33,9 @@
 //! - **The trash cleanup notice's actions belong to the Trash.** Retry now asks the Trash for one attempt through the
 //!   dialog's own command and guards ([`TrashButton::retry`]), drawn unavailable whenever those guards refuse
 //!   ([`listing::Snapshot::retry_target`]); a refusal the Trash keeps for that checkout shows on the notice too. Open Trash
-//!   closes the panel and opens the Trash dialog through its entry point ([`TrashButton::open`]) naming the bell as
-//!   where closing it returns focus.
+//!   closes the panel and opens the Trash dialog through its entry point ([`TrashButton::open`]) naming the bell, so
+//!   closing it returns focus to where it was before the panel opened (R-J7ZH8, R-DK175): the bell only if it held
+//!   focus then.
 //! - **An announcement notice opens the pending batch.** The action closes the panel through its normal read-mark
 //!   path. The Announcements dialog names the bell, which gets focus back when it closes only if the bell held focus
 //!   before the panel opened (R-DK175).
@@ -162,8 +163,8 @@ pub(crate) fn newest_first(mut notices: Vec<&Notice>) -> Vec<&Notice> {
 /// The notices bell at the top of the rail's foot, with the panel it opens (see the module docs). Created once by the
 /// session list, which draws it in the foot for the window's life.
 pub struct NoticesButton {
-    /// The bell's focus handle, a tab stop, where Escape, the bell and Close return focus, and where closing the Trash
-    /// dialog that Open Trash opened returns it.
+    /// The bell's focus handle, a tab stop: the control the panel and the Trash dialog Open Trash opens name as their
+    /// opener, where closing them returns focus only if it held focus before they opened (R-DK175, R-J7ZH8).
     focus: FocusHandle,
     /// Where the bell was last drawn, for the panel to open beside: element state, so it is taken while rendering.
     anchor: Option<Anchor>,
@@ -905,8 +906,8 @@ fn session_limit_entry(
     )
 }
 
-/// Conditions that offer feedback share the ordinary panel dismissal and
-/// read mark, and return focus to the bell when the feedback dialog closes.
+/// Conditions that offer feedback share the ordinary panel dismissal and read mark, and the feedback dialog returns
+/// focus as R-DK175 says when it closes: to the bell only if it held focus (R-B3WX3).
 fn feedback_notice_entry(
     notice: &Notice,
     title: HostSentence,

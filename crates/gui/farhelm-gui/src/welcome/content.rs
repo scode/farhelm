@@ -48,7 +48,8 @@ impl WelcomeContent {
     }
 
     /// Offer the same New entry point as the sidebar. Only an accepted open switches the sidebar back to Sessions.
-    /// The host and feedback dialogs each return to the link that opened them.
+    /// The host and feedback dialogs each name the link that opened them, and return focus to it only if it held focus
+    /// as the dialog opened (R-RGF7Y, R-DK175).
     pub(crate) fn render(&self, cx: &mut App) -> Div {
         self.render_at(None, cx)
     }

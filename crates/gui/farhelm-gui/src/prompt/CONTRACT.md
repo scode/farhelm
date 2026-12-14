@@ -77,8 +77,8 @@ never on what is current when the answer arrives.
 - R-DAVT7: A reword replaces the words and the frozen value together; layer, answers and focus stay.
 - R-MND9D: A reword does nothing once the question closed or while an attempt is in flight.
 - R-45WFZ: A non-Cancel answer after a reword does nothing until a frame showing the new words is on screen.
-- R-0Q647: The bulk question returns focus to the marked bar's menu (not the button) when the bar's Stop or Delete asked
-  it, or to the pre-menu focus when the marked menu asked it.
+- R-0Q647: Dismissing the bulk Stop and Delete question returns focus where it was before it opened (R-DK175), whether
+  asked from the marked bar or from the marked menu (confirming still moves focus to the marked count per R-WDCMN).
 - R-16YDR: The bulk question gives its text a keyboard scroll stop when its rows can run past the dialog.
 
 **Fallible answers**
@@ -347,11 +347,15 @@ test:crates/gui/farhelm-gui/src/prompt_tests.rs::an_answer_after_a_reword_acts_o
 
 ### R-0Q647: Where the bulk question returns focus
 
-The bulk Stop and Delete question returns focus on every close to a control its asker names when the bar's own Stop or
-Delete asked it (the marked bar's menu, not the button), and to what held focus before the marked menu opened when that
-menu (a right press's or Shift+F10's) asked it, since the menu closes and returns focus there before the question opens.
+Dismissing the bulk Stop and Delete question returns focus to where it was before the question opened (R-DK175), whether
+the marked bar's Stop/Delete button or the marked menu (which closes and returns focus to pre-menu focus before opening
+the question) asked it; confirming still moves focus to the marked count (R-WDCMN).
 
-enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_question_can_return_focus_home_or_to_a_named_control,
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_bulk_delete_question_lists_each_target_and_cancel_keeps_the_marks,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::under_the_macos_click_rule_cancel_returns_focus_where_it_was_before_the_press,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::the_question_closes_once_no_target_is_left,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::under_linuxs_click_rule_the_question_closing_with_no_target_left_recovers_focus,
 review
 
 ### R-16YDR: The bulk question's scroll stop

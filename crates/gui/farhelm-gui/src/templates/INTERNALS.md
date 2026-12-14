@@ -129,7 +129,8 @@ in the root parts `templates` and `templates-quick-launch`.
   no shell (R-8TXJ4) and no directly integrated agent (R-YHNGN); None, Custom and registered custom agents stay
   (R-XR5J9).
 - R-1AB5B: Opening another row, new, duplicate, close and Escape share one pending departure and the same centered
-  save/discard/keep-editing question.
+  save/discard/keep-editing question; Keep editing and Escape return focus to where it was before the question opened
+  when inside the editor, else to the Name field.
 - R-QXHSW: Save keeps the selected editor and refreshes its baseline; duplicate opens an unsaved copy with a free name.
 - R-5ETNV: Duplicate's suggested name keeps the 128-byte template name cap and the collision search.
 - R-MFVYP: Templates editor writes are serialized and disable navigation until their outcome is known.
@@ -569,9 +570,13 @@ enforced_by: test:editor_tests.rs::a_command_templates_agent_type_offers_only_de
 
 ### R-1AB5B: One departure question
 
-Refines R-W310D.
+Refines R-W310D. When the departure is cancelled (Keep editing or Escape), focus returns to the control that held focus
+before the question opened if it is inside the editor (for example, Model or Command after Escape or a macOS click), and
+falls back to the Name field only when an outside-editor control (such as another template row or Close on Linux) held
+focus.
 
-enforced_by: test:leave_tests.rs::every_departure_from_an_unsaved_draft_asks_first
+enforced_by: test:leave_tests.rs::every_departure_from_an_unsaved_draft_asks_first,
+test:leave_tests.rs::keep_editing_returns_focus_inside_the_editor_where_it_was
 
 ### R-QXHSW: Save and duplicate
 

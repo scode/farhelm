@@ -78,8 +78,9 @@ template commands are in the agent CLI parts.
 - R-1RSBF: Template saving is explicit; Save is greyed and inert with no unsaved changes and keeps focus after saving.
 - R-ZMCGP: A save the helm refuses is reported and the editor keeps the draft, never treating it as saved and never
   retrying it.
-- R-W310D: Leaving the editor asks Keep editing, Discard or Save only when Save would store edits; focus starts on Save
-  (exceptions in detail).
+- R-W310D: Leaving the editor asks Keep editing, Discard or Save only when Save would store edits; focus starts on Save,
+  and Keep editing or Escape returns focus to where it was inside the editor, or to Name when focus was outside the
+  editor (exceptions in detail).
 - R-KRDZQ: The Templates dialog's shared header supplies Close, and the whole editor, including its action footer,
   scrolls within the dialog.
 - R-F39RC: Duplicate opens an unsaved copy named `<name>-copy`, then `<name>-copy-2` and so on, with whitespace replaced
@@ -373,14 +374,19 @@ test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::a_refused_save_is_rep
 ### R-W310D: Leaving with unsaved edits
 
 The answers read Keep editing, Discard, Save, in that order, and the question asks only when the draft has edits since
-opening or saving that Save would store. It is centered over the dialog.
+opening or saving that Save would store. It is centered over the dialog. Choosing Keep editing or pressing Escape
+returns focus to where it was before the question opened (R-DK175) when that control is inside the editor, and otherwise
+moves focus to the Name field (for example, after clicking another template row, New, Duplicate, or Close when that
+click gave focus to a control outside the editor; a press that focused no control, as a macOS click, is judged by where
+focus was as the press began).
 
 Exceptions: an inferred launch-kind switch or a removed legacy workspace-trust field enables Save but never makes
 leaving ask.
 
 enforced_by: test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::every_departure_from_an_unsaved_draft_asks_first,
 test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::untouched_legacy_template_closes_without_asking,
-test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::an_edit_back_to_the_stored_template_leaves_without_asking
+test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::an_edit_back_to_the_stored_template_leaves_without_asking,
+test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::keep_editing_returns_focus_inside_the_editor_where_it_was
 
 ### R-KRDZQ: The dialog's frame
 

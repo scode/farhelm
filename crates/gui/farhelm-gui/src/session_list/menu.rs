@@ -201,7 +201,8 @@ type LauncherEntry = fn(&str, &mut Window, &mut App) -> bool;
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Opening {
     /// Its ⋯ button (a click, Enter, Space, Down or Up on it): the menu opens beside the button, and closing it returns
-    /// focus to the button.
+    /// focus to where it was before it opened (R-DK175): the button when it held focus (a key, or a click under
+    /// Linux's click rule), and otherwise what held focus before the click.
     Button,
     /// A right press at this point, or Shift+F10 with `None` (the module docs, "Right-click"): the menu opens at the
     /// press, or beside the button for the key, and closing it returns focus where it was before, since neither moved

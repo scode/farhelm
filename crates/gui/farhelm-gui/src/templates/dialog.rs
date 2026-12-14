@@ -22,8 +22,12 @@
 //! - **Leaving an edited draft** ([`Departure`]): another row, "+ New template", Duplicate, the header Close and
 //!   Escape first ask "Save these changes before leaving?" with Keep editing, Discard and Save, in that reading order,
 //!   focus starting on Save (R-W310D), centered over the dialog, when the draft holds edits Save would store
-//!   ([`Editor::needs_leave_confirmation`]). Keep editing or Escape returns focus to the name field. Discard goes where
-//!   the user was heading. Save saves, and goes there only once the save has succeeded; a refused save stays with its
+//!   ([`Editor::needs_leave_confirmation`]). Keep editing or Escape returns focus to where it was before the question
+//!   opened when that was inside the editor (Escape from Model, a Linux click on Duplicate, or a macOS click on any
+//!   button while in Model), and to the name field when it was outside (a Linux click on another row, New or Close),
+//!   R-W310D and R-1AB5B. A macOS press on a button falls through to the dialog, which takes focus itself, so for such
+//!   a click "before" means before the press ([`focus::focus_as_the_press_began`]). Discard goes where the user was
+//!   heading. Save saves, and goes there only once the save has succeeded; a refused save stays with its
 //!   reason in the status line. The veil keeps the editor and the departure fixed while the question is open.
 //! - **Deleting.** Delete takes effect at once. Its editor goes, focus moves to "+ New template", and a notice under the
 //!   panes offers Undo for about ten seconds ([`UNDO_FOR`]): Undo saves the copy the dialog had loaded back under its old
@@ -557,7 +561,10 @@ impl TemplatesDialog {
     }
 
     /// Ask once for the editor that was open at the departure press. Its name field identifies that editor even
-    /// for a new template. Set the return target without focusing it first, which would scroll the editor.
+    /// for a new template. Keep editing and Escape return focus to the editor control that held it before the question
+    /// opened (before the press, for a macOS click that left focus on the dialog), and otherwise to the name field
+    /// (R-W310D's exception to R-DK175, R-1AB5B), which the question names without focusing it first, since focusing
+    /// it would scroll the editor.
     fn ask_leave(&mut self, departure: Departure, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((layer, start)) = &self.leave_question
             && layers::is_open(*layer, window, cx)
@@ -577,6 +584,24 @@ impl TemplatesDialog {
         else {
             return;
         };
+        // Where focus was before the question opened, in R-DK175's sense: before the click, when the click's press left
+        // focus on the dialog itself. On macOS a press on any of the dialog's buttons (a row, New, Duplicate, Close)
+        // focuses nothing and falls through to the dialog, which takes focus from the control the user was in; reading
+        // focus now would send a user typing in Model to Name, the trap R-1AB5B names. A press that focused a control
+        // (Linux's click rule), Escape and keyboard activation leave focus where the question should judge it.
+        let focused = window.focused(cx);
+        let held = if layers::top_container(window, cx)
+            .is_some_and(|container| focused.as_ref() == Some(&container))
+        {
+            focus::focus_as_the_press_began(cx).or(focused)
+        } else {
+            focused
+        };
+        let inside = held.filter(|held| {
+            self.editor
+                .as_ref()
+                .is_some_and(|editor| editor.contains(held, window))
+        });
         let mark = Mark::take(cx);
         let answer = |label: &'static str, help: &'static str, tier| {
             Answer::new(label, HoverHelp::tooltip(help), tier)
@@ -586,28 +611,36 @@ impl TemplatesDialog {
             "Save these changes before leaving?",
             answer("Save", "Save these changes, then continue", Tier::Primary),
             (departure, name.clone()),
-        )
-        .returns_to(name)
-        .cancel_answer(answer(
-            "Keep editing",
-            "Stay here with the unsaved draft",
-            Tier::Neutral,
-        ))
-        .alternative(
-            answer(
-                "Discard",
-                "Discard these changes, then continue",
-                Tier::Neutral,
-            ),
-            move |(departure, editor), window, cx| {
-                let _ = discard.update(cx, |dialog, cx| {
-                    if dialog.is_open_editor(&editor, cx) {
-                        let mark = Mark::take(cx);
-                        dialog.depart(departure, &mark, window, cx);
-                    }
-                });
-            },
         );
+        // Inside and still focused (Escape, a Linux press on Duplicate): the opener is that control. Inside but no
+        // longer focused (a macOS click): the question names it, since its opener is now the dialog. Outside: the name
+        // field.
+        let question = match inside {
+            Some(held) if held.is_focused(window) => question,
+            Some(held) => question.returns_to(held),
+            None => question.returns_to(name),
+        };
+        let question = question
+            .cancel_answer(answer(
+                "Keep editing",
+                "Stay here with the unsaved draft",
+                Tier::Neutral,
+            ))
+            .alternative(
+                answer(
+                    "Discard",
+                    "Discard these changes, then continue",
+                    Tier::Neutral,
+                ),
+                move |(departure, editor), window, cx| {
+                    let _ = discard.update(cx, |dialog, cx| {
+                        if dialog.is_open_editor(&editor, cx) {
+                            let mark = Mark::take(cx);
+                            dialog.depart(departure, &mark, window, cx);
+                        }
+                    });
+                },
+            );
         let save = cx.weak_entity();
         let asked = prompt::ask(
             question,

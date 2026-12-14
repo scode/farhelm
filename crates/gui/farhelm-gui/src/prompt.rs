@@ -598,15 +598,15 @@ impl<T: Clone + 'static> Question<T> {
     /// fallback when `control` is not drawn as the question closes (then focus goes back to what held it when the
     /// question opened). For a question about a control other than the one that asked it, so not the
     /// [`ReturnTo::Control`] a dialog names its opening button with, which returns there only if the button held focus
-    /// (R-DK175): the bulk Stop and Delete question the marked bar asks returns focus to the bar's ⋯ (R-0Q647), as the
-    /// old one did, though its Stop or Delete button asked it (the same question asked from a marked row's right-click
-    /// menu names no control and returns to its opener). Naming the control costs no focus move before the question
-    /// opens, where focusing the control first is one more visible move, and one the focus coordinator refuses once the
-    /// user has moved on.
+    /// (R-DK175): the Templates editor's leave question, asked by a press that took focus out of the editor, returns
+    /// focus to the editor's name field (R-W310D's exception to R-DK175), and asked by a macOS click whose press left
+    /// focus on the dialog itself, to the editor control that held focus as the press began (R-1AB5B). Naming the
+    /// control costs no focus move before the question opens, where focusing the control first is one more visible move
+    /// (scrolling the editor, there), and one the focus coordinator refuses once the user has moved on.
     ///
-    /// An answer's own action may still move focus after the question has closed (the bulk question's Confirm sends it
-    /// to the marked count). Not for an inline question, which returns focus to what held it inside its owner's dialog
-    /// ([`ask_inline`]; a debug build asserts it), and not together with [`Question::returns_home_on_escape`].
+    /// An answer's own action may still move focus after the question has closed (the leave question's Discard opens
+    /// where the user was heading). Not for an inline question, which returns focus to what held it inside its owner's
+    /// dialog ([`ask_inline`]; a debug build asserts it), and not together with [`Question::returns_home_on_escape`].
     pub fn returns_to(mut self, control: FocusHandle) -> Self {
         debug_assert!(
             self.returns_to == ReturnTo::Opener,

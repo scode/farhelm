@@ -1,6 +1,7 @@
 //! Tests of an avatar's menu: a secondary click on a host's avatar, or Shift+F10 on a focused one, opens that host's
-//! actions menu beside the avatar's icon box, never choosing the host, and Escape returns focus to the avatar, in the
-//! collapsed and the expanded rail; and opening it closes a session row's open menu, as opening that one closes it.
+//! actions menu beside the avatar's icon box, never choosing the host, and Escape returns focus to where it was before
+//! the menu opened (R-DK175: the avatar only if it held focus), in the collapsed and the expanded rail; and opening it
+//! closes a session row's open menu, as opening that one closes it.
 //!
 //! The menu itself (what it offers, what its commands do) is `hosts::menu`'s, tested there from the Hosts panel's row
 //! toggle; these tests pin only the rail's wiring: the gesture, the host, the anchor and the opener. They run the real

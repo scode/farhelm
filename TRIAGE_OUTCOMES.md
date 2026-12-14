@@ -418,7 +418,6 @@
   and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/direct-agent-surface-and-composer.md`.
 
-
 ## trailing-slash-layout-test.md
 
 - Outcome: `fix code`.
@@ -640,7 +639,6 @@
   `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and
   its index entry.
 - Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
-
 
 ## trailing-direct-agent-unbounded-error-breaks-listing.md
 
@@ -1736,87 +1734,6 @@
   ordering. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/maintainer-harness-tooling.md`.
-
-## trailing-focus-return-change-loose-ends.md
-
-- Outcome: `fix spec+code`.
-- Assessment: Confirmed against main (04a8d5a6): all 9 reviewer findings (10 sections including the commissioner note on
-  R-RDWSH) from trailing-focus-return-change-loose-ends.md (post-#5208 / commit 182bf603e2) still hold; 0 are fixed on
-  main and 0 are covered by BUGS.md, FILTER.md, TODO.md Planned, or any plan in plans/queue/ (including
-  visible-control-actions.md). Verified sub-items (9/9 + 1 commissioner note still hold): 1. [c19/f4, behavior+spec]
-  Marked bar bulk Stop/Delete question: crates/gui/farhelm-gui/src/session_list/bulk.rs:936-961 (bar_question_return ->
-  ask_bulk -> Question::returns_to -> prompt.rs:608-615 ReturnTo::Always) unconditionally returns focus to the bar's ⋯
-  (or action button when no ⋯ is drawn) via focus.rs:1871-1879. Commit 182bf603e2 deliberately retained this ("The bulk
-  question keeps returning to the marked bar's menu (R-0Q647)"), but CONTRACT/keyboard-focus.md R-DK175 (lines 90-91,
-  458-470) allows no exception and R-ZQNZD (lines 15-16, 134-138) makes crates/gui/farhelm-gui/src/prompt/CONTRACT.md
-  R-0Q647 (lines 80-81, 345-352) yield, and R-0Q647 states no rationale. 2. [c09/f4, behavior+spec] Templates editor
-  save-before-leaving question: crates/gui/farhelm-gui/src/templates/dialog.rs:558-590 (ask_leave) calls
-  Question::returns_to(name) -> ReturnTo::Always(name), so Keep editing / Escape always focuses the Name field even when
-  departing from Model/Command via Escape or macOS click. Neither CONTRACT/templates.md R-W310D (lines 80-81, 363-373)
-  nor crates/gui/farhelm-gui/src/templates/INTERNALS.md R-1AB5B (lines 129-130, 563-567) records this exception to
-  R-DK175. Minor correction to reviewer's side claim: templates/leave_tests.rs:86-137
-  (every_departure_from_an_unsaved_draft_asks_first) actually departs from non-name controls (row click, New, Duplicate,
-  Close under Linux click rule, after clicking a model suggestion) before asserting name_focused(cx), so returning to
-  Name from outside-editor clicks was deliberately tested, whereas departing via Escape from a non-name editor field is
-  untested and unstated. 3. [p07/f4 + commissioner note m02/f2, spec] CONTRACT/keyboard-focus.md R-M8STH (lines 77-78,
-  410-413) and CONTRACT/session-view.md R-RDWSH (lines 119-120, 493-496) state Escape on session-header questions
-  returns focus to the terminal (implemented via ReturnTo::HomeOnEscape in session_pane/header.rs:967 and
-  focus.rs:1823-1828), even when the header button held focus, without cross-referencing R-DK175 as an exception (and
-  R-DK175 does not mention R-M8STH). 4. [c09/f1, spec] CONTRACT/session-view.md R-RGF7Y (lines 47-48, 251-254) still
-  says Add a remote host and Send feedback "get focus back when the dialog closes", contradicting
-  welcome/content.rs:106-126 -> hosts/add.rs:371 & feedback.rs:174 (ReturnTo::Control) + focus.rs:1864-1868 under macOS
-  clicks (R-DK175, R-4DGJ9). 5. [c19/f2, spec+comments] CONTRACT/session-status-row.md R-HHT6W (lines 32-33, 249-258)
-  and crates/gui/farhelm-gui/src/session_list/pins.rs:23-25, 367-369 still state an accepted Move keeps focus on the
-  row's menu button, whereas close_menu uses ReturnTo::Control(button) (session_list/menu.rs:514), so macOS clicks and
-  right-clicks return focus where it was before opening per R-DK175. 6. [c09/f2, test+comment]
-  crates/gui/farhelm-gui/src/focus_tests.rs:3742-3780
-  (a_dialog_naming_a_control_no_longer_drawn_returns_focus_to_its_opener) uses open_naming (ReturnTo::Control, line
-  3438) with focus on `elsewhere` rather than `named`, so focus.rs:1864-1868 short-circuits before the drawn check at
-  lines 1871-1879. No test exercises ReturnTo::Always when its named control stops drawing (prompt_tests.rs only calls
-  returns_to at lines 1298 and 3446 with drawn/inline controls), contradicting prompt_tests.rs:1217-1218. 7. [c09/f3,
-  comments] Four stale comments remain: rail_notices.rs:24-25 ("Escape, the bell and Close return focus to the bell"),
-  rail_notices.rs:908-909 ("return focus to the bell when the feedback dialog closes"), welcome/content.rs:43 ("The host
-  and feedback dialogs each return to the link that opened them"), and session_pane/header.rs:28-30, 35-36 (caret menu
-  and launcher focus return). 8. [c19/f1, comments] Seven stale comments remain: hosts/menu.rs:126-128, 450, 537-538,
-  565; session_list/menu.rs:200-205 (Opening::Button vs Context); session_list/rename.rs:96; and
-  session_list/host_rail/avatar_menu_tests.rs:2 ("Escape returns focus to the avatar", contradicting lines 62-66,
-  92-94). 9. [r08/f4, comments] Two comments retain R-TB8SP's old caret wording: session_pane/header_tests.rs:1958
-  (shifted from 1903; quotes "Cancelling Restart with returns to that persistent caret") and
-  session_pane/header.rs:28-29 (same site as c09/f3 item 4). 10. [c09/f5, comment citation]
-  crates/gui/farhelm-gui/src/notices_bell.rs:27 still cites R-B3WX3 for the session row's notification bell list;
-  R-B3WX3 (CONTRACT/notifications-notices.md:119-120, 463-467) governs rail-bell session ceiling notices' Send feedback
-  dialog (rail_notices.rs:910), whereas R-0NJM3 (lines 68-69, 323-325) plus R-DK175 govern closing the session bell's
-  list.
-- Decision: Accepted Q3 per-item recommendation (`fix spec+code`: All nine findings are real leftovers from the
-  focus-return change and are small to resolve together. A combined spec-and-code pass lets you settle the two
-  behavioral exceptions explicitly (deciding whether the bulk prompt and Templates leave prompt should follow the
-  general focus-return rule or be documented as exceptions), bring the stale spec rules and comments back in line, and
-  restore test coverage for the disappeared-control fallback.) on the 2026-12-12 triage page (submission 1). The
-  maintainer requires an actual-complexity gate.
-- Completion criteria: 1. Settle the two ReturnTo::Always confirmation behaviors per the maintainer's decision: - Bulk
-  Stop/Delete from the marked bar (session_list/bulk.rs, prompt/CONTRACT.md R-0Q647, CONTRACT/keyboard-focus.md
-  R-DK175/R-ZQNZD): either change to return focus where it was before opening (rewording R-0Q647) or explicitly document
-  R-0Q647 as a reasoned exception in CONTRACT/keyboard-focus.md and R-0Q647. - Templates editor leave question
-  (templates/dialog.rs, CONTRACT/templates.md R-W310D, templates/INTERNALS.md R-1AB5B, CONTRACT/keyboard-focus.md
-  R-DK175): either return focus to the opener when it is still inside the editor (falling back to the Name field only
-  when the opener left the editor, e.g., another row or Close on Linux) and add regression coverage for Escape from a
-  non-name field, or document the Name-field return as an explicit reasoned exception. 2. Cross-reference
-  CONTRACT/keyboard-focus.md R-M8STH and CONTRACT/session-view.md R-RDWSH with R-DK175 so Escape-to-terminal on
-  session-header questions is an explicit exception. 3. Reword CONTRACT/session-view.md R-RGF7Y and
-  CONTRACT/session-status-row.md R-HHT6W (and session_list/pins.rs comments) to defer to R-DK175 (returning to the link
-  / row menu button only if it held focus). 4. Repair
-  crates/gui/farhelm-gui/src/focus_tests.rs::a_dialog_naming_a_control_no_longer_drawn_returns_focus_to_its_opener (or
-  add a dedicated ReturnTo::Always test) so the undrawn-control fallback at focus.rs:1871-1879 is actually exercised,
-  and keep prompt_tests.rs:1217-1218 accurate. 5. Update stale focus-return comments in rail_notices.rs (lines 24-25,
-  908-909), welcome/content.rs (line 43), session_pane/header.rs (lines 28-30, 35-36), session_pane/header_tests.rs
-  (line 1958), hosts/menu.rs (lines 126-128, 450, 537-538, 565), session_list/menu.rs (lines 200-205),
-  session_list/rename.rs (line 96), and session_list/host_rail/avatar_menu_tests.rs (line 2). 6. Replace the wrong
-  R-B3WX3 citation in notices_bell.rs:27 with R-0NJM3 (or R-DK175 alone), and optionally cite R-B3WX3 on
-  rail_notices.rs::feedback_notice_entry. 7. Run `python3 -B scripts/spec-for check` and focused GUI
-  focus/prompt/templates tests for any code or test edits. If execution reveals significant complexity the plan didn’t
-  anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the
-  feedback file and its index entry.
-- Execution: planned in `plans/queue/settings-dialogs-and-focus.md`.
 
 ## trailing-boat-pool-and-lease-bugs.md
 
