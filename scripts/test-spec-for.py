@@ -3060,6 +3060,161 @@ class ReferenceChecksTest(unittest.TestCase):
         self.assertIn("Old Client, old app, old browser, reference commit", warning)
 
 
+class UnroutedRulePathTest(unittest.TestCase):
+    """Check 16: a file a rule names must route to that rule, or the change the rule governs never reads it.
+
+    Whoever edits a file reads what `spec-for <file>` lists. A rule naming the file that its routing does not list is
+    invisible at exactly that moment, which is how a `[[bookkeeping]]` mark once hid the rule about the very list it
+    marked. The check is advisory (exit 0), like check 14: it finds under-declared manifests for the review to judge.
+    """
+
+    def test_a_named_file_must_route_to_the_rule_that_names_it(self):
+        """Spec: a named file whose resolution lists the rule's spec file at the full, summary or index tier is fine
+        (an owner's own spec, or a dependency's CONTRACT at the index tier); one whose resolution does not list it
+        warns, naming the spec file, the rule and the named file. Tokens in the summary bullet and the title count as
+        well as detail prose. A module-relative token resolves under the spec's module, and a bare basename resolves
+        when exactly one tracked file carries it.
+        """
+        files = base_files()
+        files["crates/helm/INTERNALS.md"] = spec("HI", {"R-8HE1M": "x"}, details={"R-8HE1M": (
+            "Reads `crates/helm/src/lib.rs`, `crates/proto/src/lib.rs` and `ring.rs`."
+        )})
+        # Module-relative: the helm's `src/ntfy.rs` is claimed by crates/ntfy, whose routing lists the helm's
+        # INTERNALS (physical location) but not its CONTRACT.
+        files["crates/helm/CONTRACT.md"] = files["crates/helm/CONTRACT.md"].replace(
+            "Detail.", "Alerts go out through `src/ntfy.rs`.", 1)
+        files["crates/gui/INTERNALS.md"] = spec("GI", {"R-AGV1B": "Draws `crates/proto/src/lib.rs` frames."}).replace(
+            "### R-AGV1B: title", "### R-AGV1B: Uses `crates/helm/src/ntfy.rs`")
+        files["crates/proto/CONTRACT.md"] = spec(
+            "Proto", {"R-5PR0T": "Frames are length prefixed."}, 'summary = "Wire."',
+            details={"R-5PR0T": "The helm frames them in `crates/helm/src/lib.rs`."},
+        )
+        result = sf.run_checks(mapping_of(files))
+        self.assertEqual(result.errors, [])
+        self.assertEqual(result.warnings, [
+            "crates/gui/INTERNALS.md: R-AGV1B names crates/proto/src/lib.rs, but routing crates/proto/src/lib.rs does "
+            "not list crates/gui/INTERNALS.md",
+            "crates/gui/INTERNALS.md: R-AGV1B names crates/helm/src/ntfy.rs, but routing crates/helm/src/ntfy.rs does "
+            "not list crates/gui/INTERNALS.md",
+            "crates/helm/CONTRACT.md: R-7HE1M names crates/helm/src/ntfy.rs, but routing crates/helm/src/ntfy.rs does "
+            "not list crates/helm/CONTRACT.md",
+            "crates/helm/INTERNALS.md: R-8HE1M names crates/proto/src/lib.rs, but routing crates/proto/src/lib.rs does "
+            "not list crates/helm/INTERNALS.md",
+            "crates/helm/INTERNALS.md: R-8HE1M names crates/gui/src/focus/ring.rs, but routing "
+            "crates/gui/src/focus/ring.rs does not list crates/helm/INTERNALS.md",
+        ])
+
+    def test_paths_that_name_no_routable_file_are_skipped(self):
+        """Spec: spec files, nested legacy specs, `spec-lore/` and `lore/` files, directories, ambiguous tokens (a bare
+        basename several files carry, a path that exists both at the root and under the spec's module), and tokens
+        inside code blocks never warn, even when the named file's routing would miss the rule. Neither does a file
+        whose routing fails (an unclaimed file in a mixed directory), which check 2 already reports as an error.
+        """
+        files = base_files()
+        files["lore/notes.md"] = "notes\n"
+        files["src/lib.rs"] = "// a root crate\n"
+        files["crates/gui/src/stray.rs"] = "// unclaimed in a mixed directory\n"
+        files["crates/gui/INTERNALS.md"] = spec("GI", {"R-AGV1B": "x"}, details={"R-AGV1B": (
+            "See `crates/proto/CONTRACT.md` and `crates/terminal-host/SPEC.md`; also `spec-lore/HISTORY.md` and "
+            "`lore/notes.md`, `crates/proto/src` and `lib.rs`.\n\n```text\n`crates/proto/src/lib.rs`\n```"
+        )})
+        files["crates/helm/INTERNALS.md"] = spec("HI", {"R-8HE1M": "x"}, details={"R-8HE1M": (
+            "Both `src/lib.rs` files, and `crates/gui/src/stray.rs`."
+        )})
+        result = sf.run_checks(mapping_of(files))
+        self.assertEqual(result.errors, [
+            "crates/gui/src/stray.rs: file in mixed directory crates/gui/src (declared by crates/gui) is not claimed"
+        ], "premise: the stray file's routing fails")
+        self.assertEqual(result.warnings, [])
+
+    def test_a_bare_name_at_the_root_names_the_root_file(self):
+        """Specs write "the root `Cargo.toml`" meaning that file, though every crate has one.
+
+        Spec: a bare token that exists at the repository root names the root file whatever other files share its
+        name, and warns when that file's routing misses the rule.
+        """
+        files = base_files()
+        files["Cargo.toml"] = "[workspace]\n"
+        files["crates/helm/Cargo.toml"] = "[package]\n"
+        files["crates/helm/INTERNALS.md"] = spec("HI", {"R-8HE1M": "x"}, details={"R-8HE1M": "Pins `Cargo.toml`."})
+        files["crates/gui/INTERNALS.md"] = spec("GI", {"R-AGV1B": "x"}, details={"R-AGV1B": "Pins `Cargo.toml`."})
+        self.assertEqual(sf.run_checks(mapping_of(files)).warnings, [
+            "crates/gui/INTERNALS.md: R-AGV1B names Cargo.toml, but routing Cargo.toml does not list "
+            "crates/gui/INTERNALS.md",
+        ])
+
+    def test_a_bookkeeping_mark_that_hides_a_named_file_warns(self):
+        """The regression this check exists for: a part's rule names a list a script writes, and the module that owns
+        the list marks it as bookkeeping, so editing the list no longer routes to the part that governs it.
+
+        Spec: the marked file's routing drops the owner's implemented parts, so the part's rule naming it warns, while
+        the same rule naming an unmarked file of the same owner does not.
+        """
+        files = bookkeeping_files()
+        files["CONTRACT/sessions.md"] = spec("Sessions", {"R-1SE55": "Restart keeps the conversation."}, details={
+            "R-1SE55": "Timings live in `crates/helm/tests/timings.txt`; the code in `crates/helm/src/lib.rs`."
+        })
+        result = sf.run_checks(mapping_of(files))
+        self.assertEqual(result.errors, [])
+        self.assertEqual(result.warnings, [
+            "CONTRACT/sessions.md: R-1SE55 names crates/helm/tests/timings.txt, but routing "
+            "crates/helm/tests/timings.txt does not list CONTRACT/sessions.md",
+        ])
+
+    def test_a_pinned_index_listing_reaches_only_the_pinned_rules(self):
+        """`implements_rules` lists a part at the index tier with only the pinned rules' lines, so a reviewer of the
+        pinning module's files sees those rules and no others.
+
+        Spec: a pinned rule naming the pinning module's file is reached; an unpinned sibling rule of the same part
+        naming the same file warns that routing does not list this rule.
+        """
+        files = base_files()
+        files["CONTRACT/sessions.md"] = spec(
+            "Sessions",
+            {"R-1SE55": "Sessions survive reconnect.", "R-2SE55": "Sessions expire after idle timeout."},
+            details={"R-1SE55": "See `crates/pin_a/src/lib.rs`.", "R-2SE55": "See `crates/pin_a/src/lib.rs`."},
+        )
+        files["crates/pin_a/CONTRACT.md"] = spec(
+            "PinA", {"R-9P1NA": "Honors reconnect."}, 'summary = "Pin A."\nimplements_rules = ["R-1SE55"]'
+        )
+        files["crates/pin_a/INTERNALS.md"] = spec("PinA internals", {"R-9P1NB": "Internal A."})
+        files["crates/pin_a/src/lib.rs"] = "// pin a\n"
+        result = sf.run_checks(mapping_of(files))
+        self.assertEqual(result.errors, [])
+        self.assertEqual(result.warnings, [
+            "CONTRACT/sessions.md: R-2SE55 names crates/pin_a/src/lib.rs, but routing crates/pin_a/src/lib.rs does not "
+            "list this rule",
+        ])
+
+    def test_warnings_filter_by_either_named_file(self):
+        """A reviewer filters `check --warnings` by the paths a change touches, and editing either the rule or the
+        file it names is when the gap matters.
+
+        Spec: `check --warnings <spec file>` and `check --warnings <named file>` both show the warning; a path naming
+        neither does not.
+        """
+        repo = GitRepo(self)
+        files = base_files()
+        files["crates/helm/INTERNALS.md"] = spec("HI", {"R-8HE1M": "x"}, details={"R-8HE1M": (
+            "Reads `crates/proto/src/lib.rs`."
+        )})
+        repo.write(files)
+        for path in ("crates/helm/INTERNALS.md", "crates/proto/src/lib.rs"):
+            code, out, err = repo.cli("check", "--warnings", path)
+            self.assertEqual(code, 0, err)
+            self.assertIn("R-8HE1M names crates/proto/src/lib.rs", err, path)
+        code, out, err = repo.cli("check", "--warnings", "crates/gui")
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("R-8HE1M", err)
+        repo.write({"crates/helm/INTERNALS.md": files["crates/helm/INTERNALS.md"] + "\n"})
+        base = repo.commit("base")
+        repo.write({"crates/proto/src/lib.rs": "pub struct Frame; // edited\n"})
+        head = repo.commit("edit the named file only")
+        code, out, err = repo.cli("check", "--warnings", "--diff", f"{base}..{head}")
+        self.assertEqual(code, 0, err)
+        self.assertIn("R-8HE1M names crates/proto/src/lib.rs", err)
+
+
 class OldCitationCheckTest(unittest.TestCase):
     """Check 12: after the cutover nothing live may cite the deleted root specs; frozen material keeps its citations."""
 
