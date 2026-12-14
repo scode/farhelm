@@ -168,3 +168,98 @@ detail, and one history sentence that gave a reason for your approval that you n
 again: the repository's review rules (`.agents/spec-compliance-review.md`, "Repeating a review") close wording fixes
 locally when they follow from text that was already reviewed and bring in no new rules to review, which a check
 confirmed. So: reviewed in full, then corrected locally.
+
+### Landing
+
+#### What else landed, and how it met this plan
+
+Since this plan's stack was based, main gained six plans besides bookkeeping:
+
+- direct-agent-supervisor-lifecycle: how a directly integrated agent's runtime is published, closed and re-adopted
+  around Restart, Delete, an orderly supervisor stop and the startup reclaim.
+- codex-profile-launches: Codex launches carry Farhelm's settings in a per-session profile; it took protocol version
+  106.
+- config-export-import: exporting and importing the configuration in Settings.
+- delete-leftover-agent-runs: Delete and Replace end a leftover agent run in a host no runtime holds.
+- direct-agent-test-gaps: tests and fake-agent changes around directly integrated agents and the `/clear` checkpoint,
+  including a new end-to-end test of cancelling a turn that a mid-turn prompt started.
+- maintainer-harness-tooling: maintainer test tooling only.
+
+This plan was the only one in the round. Because main had already taken protocol 106, the landing moved this plan's
+protocol bump to 107: the executor's report says "to 106", which is no longer true; desktop apps and supervisors must
+now both be at 107 to talk. The rebase also had to join text that both sides edited in the supervisor's direct-agent
+specs (main's new sentences about a failed Restart or Delete and the stop's wait, and the plan's sentence about
+take-backs), both sides' test lists in the same rules, the main spec history, the end-to-end direct-agent tests (main's
+new cancel test beside the plan's prompt-queue tests) and the shared bookkeeping files, keeping both sides each time.
+Apart from the renumbering and rewrapping, each PR's own changes were identical before and after the rebase.
+
+The cross-plan review, the monitor's and an independent one, found one interaction: main and this plan had each added a
+helper with the same name to the end-to-end direct-agent tests, which merged without a textual conflict but stopped that
+test binary from compiling. The landing removed main's copy in #5608; the plan's version serves main's callers
+unchanged. Nothing else interacted: the queue's ids, take-backs, saved discards and the warnings Restart gives for held
+prompts hold on main's new lifecycle paths (a failed Restart republishing the old run, a runtime closed as the stop
+begins, a re-adopted host), and main's new direct-agent tests still describe true behavior.
+
+#### Reviews at landing
+
+The spec-compliance review ran on the rebased stack in four shards. Two found everything compliant. The other two asked
+for four text fixes in this work, all in #5607 and none changing behavior:
+
+- The product rule for the prompt queue now again says that each press of Escape or Ctrl+C does one thing. You confirmed
+  that on 2026-12-12 for held keys, after the wording you approved at planning was written, and the approved summary had
+  dropped it. The spec history notes that this clause sits beside your approved words.
+- The same rule's detail again says that a prompt still on its way from the app never goes to a run that replaces the
+  old one, which you approved on 2026-12-12; the plan had left that promise only in the desktop app's own rule.
+- The desktop app's summary of when a prompt comes back no longer suggests that a take-back cut off by a reconnect
+  always returns to the editor: it returns only when the agent's transcript shows it never went, as the detail says.
+- The desktop app's spec history entry for the retired send gate now records the gaps main actually had, rather than
+  gaps that existed only partway through this stack.
+
+Each fix was checked against the rule detail and code it follows from, routed nothing new and passed the spec checker,
+so they were corrected locally without another review. So: reviewed, then corrected locally.
+
+#### Things you should know
+
+- **Two prompts with the same content on their way at once can be confused.** The desktop app's spec records a new
+  accepted gap the report does not mention: when two prompts with identical text and attachments are on their way to the
+  host at the same moment (say from two windows), the host's answers cannot tell them apart, so a prompt the host
+  actually took can come back as not taken, and sending it again delivers it twice. The reviews judged it narrow and in
+  line with your planning decisions; changing it would mean giving each prompt an id before it leaves the app.
+- **Clippy with warnings denied fails on main itself**, on an unused notification-settings function in the helm that
+  only tests call (from the configuration export work). The executor's report names it; it predates this round and no PR
+  here touches it.
+
+The reviews also recorded points that need nothing now: a desktop code comment still says a hidden session view holds
+its queue; two queued review-feedback items still describe the app's old local queue; a few spec size notes are out of
+date; and the restart docs page does not mention the warnings Restart now gives for dropped prompts, which the session
+docs page covers.
+
+#### Checks
+
+Checks run now, on the plan's rebased stack before the landing's fixes:
+
+- On the arm64 Linux test worker, through `python3 scripts/record-test-run.py`: farhelm-proto's library tests
+  (`cargo nextest run -p farhelm-proto --lib`, 6f4ed411: 370 passed), the supervisor's direct-agent tests
+  (`cargo nextest run -p farhelm-supervisor --lib -E 'test(/direct_agent/) | test(/direct_stream/)'`, 6abeda63: 324
+  passed, main's new lifecycle tests included), the desktop app's (`cargo nextest run -p farhelm-gui --lib` filtered to
+  the direct-agent, terminal-set and session-pane tests, 81545353: 686 passed) and the helm's
+  (`cargo nextest run -p farhelm-helm -p farhelm-helm-client --lib` filtered to the helm's attention and session-list
+  tests and the helm client's direct-agent tests, b0a6f3bb: 25 passed); `cargo build -p farhelm --bins`. The end-to-end
+  direct-agent module did not compile (the duplicate test helper the landing then removed), and
+  `cargo clippy --workspace --all-targets -- -D warnings` stopped on the helm warning already on main.
+- Locally: `python3 -B scripts/spec-for check` (0 errors); `cargo fmt --check`; `dprint check` on the changed files; the
+  changelog lint; `python -B scripts/check-test-sleeps.py` (0 unexplained); `python3 scripts/check-agents-md.py`; the
+  docs website build with its link check.
+
+Checks run now, after the fixes: on the test worker, `cargo clippy --workspace --all-targets` (clean apart from that one
+helm warning already on main) and, through the recorder, the end-to-end direct-agent module
+(`cargo nextest run -p farhelm --test e2e -E 'test(/^direct_agents::/)'`, b720bf47: 27 passed; one test that checks the
+launch protocol under a zsh login shell skipped itself because the worker has no zsh); locally, every check in the
+previous item again.
+
+Reused: the worker's library test runs above. The fixes changed only spec text and one end-to-end test helper, which
+none of those runs build.
+
+Skipped: the desktop app's screenshot goldens, since none shows the direct-agent view and the stack's only change under
+the components module is rule text; the full test battery, because the runs above cover every crate the plan changed and
+the areas where main's changes meet it.
