@@ -94,6 +94,9 @@ Move new Codex starts and resumes completely off Codex's deprecated `-c` flag:
   `R-6CA7Y`, `R-QTED7`, `R-V0VJX`, `R-EM332`, plus the new Codex profile rule in `CONTRACT/harness-codex.md`.
 - **Review gate:** Single fresh-context Opus 5.5 agent at high effort with the general review charter.
 - **Release note:** Highlighted Breaking entry (see `## Release note` below, settled on 2026-12-13).
+- **Accepted probe-to-launch TOCTOU risk (maintainer, 2026-12-13):** A wrapper or `codex` script changing behavior or
+  `CODEX_HOME` between the `codex app-server` probe call and the actual Codex launch is an accepted risk. Do not block,
+  add defenses, or round-trip this plan or its reviews over that race.
 
 ## Implementation outline and requirement sources
 
