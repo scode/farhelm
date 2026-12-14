@@ -173,6 +173,19 @@ pub(crate) struct HostTab {
     /// sweep fails stays unmarked, so a failed Close does not hand a tab
     /// whose shell still runs to the reap.
     pub(crate) end_failed: bool,
+    /// Whether a close of this tab confirmed its host ended, whatever the
+    /// runtime's status says. A close that ends the host by its `Shutdown`
+    /// leaves the runtime reading the host dead, but one that falls back to
+    /// aborting the runtime and ending the adopted process by the verified
+    /// signal (`Supervisor::end_launch_host`) leaves it reading whatever it
+    /// last read, often "running". When the sweep after such an end fails,
+    /// the tab stays for the reap to sweep again ([`Self::end_failed`]), and
+    /// without this flag it would stay listed as a live tab and hold Stop's
+    /// and Delete's open-tab guards (R-9BG71, R-FECXS) until a retry
+    /// succeeded. Once set it is never cleared: the host it confirmed ended
+    /// does not come back. Kept in memory only, like the rest of a failed
+    /// close's state (R-BV9CM).
+    pub(crate) host_ended: bool,
     /// How many closes of this tab could not confirm its host ended or a
     /// sweep reaped, counting retries.
     pub(crate) failed_ends: u32,
@@ -193,11 +206,16 @@ impl HostTab {
 
     /// Whether the tab is over: its shell exited (its runtime processed the
     /// host's exit record, so the final screen is in), or its host ended
-    /// under it (killed, say), which leaves nothing to show. The state in
-    /// which the tab strip and lookup hide it, and the reap closes it, which for a host that is already gone
-    /// only removes what is left (its record, its socket file). A
-    /// placeholder never says so: its host may run.
+    /// under it (killed, say), or a close confirmed its host ended
+    /// ([`Self::host_ended`]), each of which leaves nothing to show. The
+    /// state in which the tab strip and lookup hide it, and the reap closes
+    /// it, which for a host that is already gone only removes what is left
+    /// (its record, its socket file). A placeholder never says so: its host
+    /// may run.
     pub(crate) fn finished(&self) -> bool {
+        if self.host_ended {
+            return true;
+        }
         match self.host.evidence() {
             HostEvidence::Owned { dead, .. } => dead,
             HostEvidence::Absent => true,
@@ -236,6 +254,7 @@ impl HostTab {
             scoped: false,
             host: HostTerminal::unavailable(socket, reason, peer),
             end_failed: false,
+            host_ended: false,
             failed_ends: 0,
             retry_at: None,
         }
@@ -331,19 +350,32 @@ fn retry_delay(failures: u32) -> std::time::Duration {
 /// when the reap may try again ([`HostTab::retry_at`]), one backoff step
 /// later than the previous failure's. Never for a user's close of a live tab
 /// whose first sweep failed: the mark lets the reap close a tab whatever its
-/// shell is doing.
-fn mark_end_failed(cell: &HostTabs, host: &HostTerminal) {
+/// shell is doing. `host_ended` says the close did confirm the host ended
+/// (only the sweep after it failed), which hides the tab from then on
+/// ([`HostTab::host_ended`]); a `false` never clears an earlier close's
+/// confirmation.
+///
+/// Returns whether the mark took a tab out of the listing, the one change
+/// here a viewer can see: the caller hints the sessions changed only then
+/// (R-MQYER), since a tab its runtime already read ended, or one an earlier
+/// close already hid, was not listed before the mark either.
+fn mark_end_failed(cell: &HostTabs, host: &HostTerminal, host_ended: bool) -> bool {
     let now = tokio::time::Instant::now();
+    let mut hidden = false;
     for tab in cell
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .iter_mut()
         .filter(|tab| tab.host == *host)
     {
+        let was_listed = !tab.finished();
         tab.end_failed = true;
+        tab.host_ended |= host_ended;
         tab.failed_ends = tab.failed_ends.saturating_add(1);
         tab.retry_at = Some(now + retry_delay(tab.failed_ends));
+        hidden |= was_listed && tab.finished();
     }
+    hidden
 }
 
 /// The ids of the session's host tabs the reap is to close
@@ -468,6 +500,7 @@ impl Supervisor {
             scoped,
             host,
             end_failed: false,
+            host_ended: false,
             failed_ends: 0,
             retry_at: None,
         };
@@ -1056,7 +1089,7 @@ impl Supervisor {
             // close a tab whose shell still runs, and a later close must
             // still root at the live child.
             if tab.end_failed || only_if_dead {
-                mark_end_failed(&entry.session.host_tabs, &tab.host);
+                mark_end_failed(&entry.session.host_tabs, &tab.host, false);
             }
             return Err(RequestError::new(
                 ErrorKind::Internal,
@@ -1101,15 +1134,22 @@ impl Supervisor {
             // record, so that a manual Close or the reap sweeps again; only
             // a confirmed sweep forgets it. Kept in memory only: a supervisor
             // restart before then leaves the remainder to the session's
-            // Delete (R-BV9CM).
+            // Delete (R-BV9CM). Hidden by the mark itself, not by the
+            // runtime: an end that fell back to the verified signal aborted
+            // the runtime before it could read the host dead. The caller
+            // hints only on success, and the aborted runtime announces
+            // nothing, so when the mark is what hid the tab, the listing's
+            // change is hinted here (R-MQYER).
             (Ok(()), Err(survivors)) => {
-                mark_end_failed(&entry.session.host_tabs, &tab.host);
+                if mark_end_failed(&entry.session.host_tabs, &tab.host, true) {
+                    self.hint_sessions_changed();
+                }
                 Err(super::tab_close_cleanup_error(tab_id, survivors))
             }
             (Err(why), survivors) => {
                 // Its runtime is stopped by now and will announce nothing,
                 // so the tab is marked for the reap to close again.
-                mark_end_failed(&entry.session.host_tabs, &tab.host);
+                mark_end_failed(&entry.session.host_tabs, &tab.host, false);
                 // The tree was reaped from the live child before the end;
                 // only the sweep after it can fail on its own, and then the
                 // reply says so rather than claim everything was reaped.
@@ -1612,6 +1652,7 @@ async fn adopt_tab(
         scoped,
         host,
         end_failed: false,
+        host_ended: false,
         failed_ends: 0,
         retry_at: None,
     })
@@ -1808,6 +1849,7 @@ mod tests {
             scoped: false,
             host: host.clone(),
             end_failed: false,
+            host_ended: false,
             failed_ends: 0,
             retry_at: None,
         }
@@ -1834,7 +1876,12 @@ mod tests {
     /// the exited "b"; a lookup finds a tab by id and nothing for an unknown
     /// id; once "c" is marked as a failed close, the reap still picks only
     /// "b" until "c"'s retry time, and then "b" and "c", while the strip
-    /// still lists "c".
+    /// still lists "c"; once a further failed close of "c" confirmed its host
+    /// ended (only the sweep after it failed), the strip hides "c" though its
+    /// runtime reads the host running, lookup and the full listing still
+    /// find it, the reap waits for its next retry time, and a later failed
+    /// close that confirmed nothing keeps it hidden (R-9BG71: an ended tab
+    /// must not hold Stop's open-tab guard).
     #[farhelm_testtrace::test]
     async fn host_tabs_list_in_creation_order_and_the_reap_picks_finished_ones() {
         let (running, _running_host) = adopt_test_host(None).await;
@@ -1871,7 +1918,7 @@ mod tests {
         );
         assert!(find_host_tab(&cell, "z").is_none());
 
-        mark_end_failed(&cell, &running);
+        mark_end_failed(&cell, &running, false);
         assert_eq!(
             reap_due_host_tabs(&cell),
             vec!["b"],
@@ -1886,6 +1933,44 @@ mod tests {
         assert_eq!(
             ids(listed_host_tabs(&cell, false)),
             vec!["a", "d", "c", "unknown"]
+        );
+
+        // A close that confirmed "c"'s host ended, though its runtime still
+        // reads it running, hides it at once; it stays findable, waits for
+        // its next retry, and a later close that confirmed nothing does not
+        // bring it back.
+        assert!(
+            matches!(running.evidence(), HostEvidence::Owned { dead: false, .. }),
+            "premise: the runtime still reads the host running"
+        );
+        assert!(
+            mark_end_failed(&cell, &running, true),
+            "the mark is what hid the tab"
+        );
+        assert_eq!(
+            ids(listed_host_tabs(&cell, false)),
+            vec!["a", "d", "unknown"]
+        );
+        assert_eq!(
+            ids(listed_host_tabs(&cell, true)),
+            vec!["a", "b", "d", "c", "unknown"]
+        );
+        assert!(
+            find_host_tab(&cell, "c").is_some(),
+            "Close and the reap still find it"
+        );
+        assert_eq!(
+            reap_due_host_tabs(&cell),
+            vec!["b"],
+            "the hidden tab waits for its next retry time"
+        );
+        assert!(
+            !mark_end_failed(&cell, &running, false),
+            "a tab already hidden is not hidden again"
+        );
+        assert_eq!(
+            ids(listed_host_tabs(&cell, false)),
+            vec!["a", "d", "unknown"]
         );
     }
 

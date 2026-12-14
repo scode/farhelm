@@ -36,8 +36,8 @@ terminal-core part; process cleanup in general is the process-cleanup part.
 **Closing a tab that cannot confirm its cleanup**
 
 - R-W9PAV: A tab close that cannot confirm its host ended or its leftovers reaped (cases in detail) says what it could
-  not confirm, keeps the tab and retries on its own, backing off to about a minute apart; a user's close that fails
-  while the shell still runs is reported and retried only by the user.
+  not confirm, keeps the tab (hidden once its host is confirmed ended, R-YDVED) and retries on its own, backing off to
+  about a minute apart; a user's close that fails while the shell still runs is reported and retried only by the user.
 - R-BV9CM: A tab close's retry lives only while the supervisor runs; after a supervisor restart, what remains is left to
   the session's Delete (accepted).
 - R-SQN98: Beyond R-MP3CE and R-YQ043, tab close follows the cleanup policy: systemd scopes on Linux with a usable user
@@ -199,8 +199,9 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::new_terminal_sends_once_a
 This covers a close that cannot confirm that the tab's terminal host ended, that what outlived the host's hangup was
 reaped, or, for a tab whose shell had exited, that its processes were reaped. The close reports what it could not
 confirm, never that a sweep succeeded when it did not. Farhelm keeps the tab and tries again on its own: after a second
-or two, then less and less often, at most about a minute apart. Closing it by hand tries again too. This is R-A2RY0
-applied to tab close.
+or two, then less and less often, at most about a minute apart. While the tab still shows, closing it by hand tries
+again too; a tab whose host the close confirmed ended is hidden at once (R-YDVED), and only the automatic retry, Stop
+(R-R9KTJ) or Delete finish it. This is R-A2RY0 applied to tab close.
 
 A user's close (the close button or chord, confirmed or with the question skipped) whose first step, stopping what the
 still-running shell started, fails is the exception. The failure shows under the tab strip and the tab stays, but
@@ -215,7 +216,9 @@ test:crates/farhelm/tests/e2e/host_tabs.rs::a_live_tabs_failed_first_close_is_no
 test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_close_whose_end_and_last_sweep_fail_reports_both,
 test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_close_whose_last_sweep_fails_keeps_the_tab_for_the_reap,
 test:crates/farhelm/tests/e2e/host_tabs.rs::an_exited_tabs_failed_first_sweep_backs_off,
-test:crates/farhelm-supervisor/src/service/core/host_tabs.rs::a_failed_ends_retry_backs_off_to_a_minute, review
+test:crates/farhelm-supervisor/src/service/core/host_tabs.rs::a_failed_ends_retry_backs_off_to_a_minute,
+test:crates/farhelm/tests/e2e/host_tabs.rs::a_signal_ended_tab_whose_last_sweep_fails_is_hidden_and_does_not_hold_stop,
+review
 
 ### R-BV9CM: The retry does not outlive the supervisor
 

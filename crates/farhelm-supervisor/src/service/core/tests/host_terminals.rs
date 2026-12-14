@@ -464,6 +464,7 @@ fn ended_agent_with_tab(host: HostTerminal) -> SessionEntry {
             scoped: false,
             host,
             end_failed: false,
+            host_ended: false,
             failed_ends: 0,
             retry_at: None,
         });
@@ -3112,6 +3113,7 @@ async fn readoption_tab_fixture(state: &StateDir) -> (Arc<Supervisor>, TestHost)
         scoped: true,
         host,
         end_failed: false,
+        host_ended: false,
         failed_ends: 0,
         retry_at: None,
     });
@@ -4775,6 +4777,7 @@ async fn closing_a_tab_whose_runtime_reads_gone_confirms_its_process_first() {
         scoped: false,
         host: host.clone(),
         end_failed: false,
+        host_ended: false,
         failed_ends: 0,
         retry_at: None,
     });

@@ -367,9 +367,6 @@ consequences.
   Enter right after a paste can submit a text field before the pasted text arrives; the SSH sign-in prompt then sends an
   empty or partial password.
 
-- [`trailing-kept-failed-close-tab-listed-live.md`](trailing-kept-failed-close-tab-listed-live.md) — A closed tab whose
-  host was ended by signal and whose sweep then failed stays in the tab strip looking live until a retry succeeds.
-
 - [`trailing-pointer-menu-does-not-follow-row.md`](trailing-pointer-menu-does-not-follow-row.md) — A session menu opened
   with a right press stays where the press was when its row moves, unlike the ⋯ menu and R-ZQ9X6.
 
