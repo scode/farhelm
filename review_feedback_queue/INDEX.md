@@ -329,8 +329,6 @@ consequences.
   the test meant to prove a confirmed Tailscale Uninstall signs in on the connection it just verified would still pass
   if it used the planning-time connection.
 
-- [`trailing-welcome-dialog-advertises-inert-cmd-n.md`](trailing-welcome-dialog-advertises-inert-cmd-n.md) — Help >
-  Welcome shows a ⌘N key hint beside Start a session, but ⌘N is inert while the dialog is open.
 
 - [`trailing-wayland-submit-overtakes-field-paste.md`](trailing-wayland-submit-overtakes-field-paste.md) — On Wayland,
   Enter right after a paste can submit a text field before the pasted text arrives; the SSH sign-in prompt then sends an

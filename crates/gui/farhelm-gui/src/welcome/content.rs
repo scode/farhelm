@@ -17,6 +17,14 @@ pub(crate) const PANE_PREFIX: &str = "welcome-pane";
 #[cfg(test)]
 pub(crate) const PANE_START_ID: &str = "welcome-pane-start";
 
+/// The key chip Start a session carries: New's shortcut `name` in the empty pane, none in the Welcome dialog. Global
+/// chords stay inactive while the dialog is open (R-Y8HCE), so a ⌘N chip there would teach a key that does nothing;
+/// and the dialog has no main action for a Return chip to stand for. `name` is this platform's New shortcut
+/// ([`NEW_SESSION_SHORTCUT_NAME`], none off macOS), passed in so the choice can be tested on every platform.
+pub(super) fn start_shortcut(in_dialog: bool, name: Option<&'static str>) -> Option<&'static str> {
+    if in_dialog { None } else { name }
+}
+
 /// The empty pane's focus stays with these controls across redraws. The Start handle is also the window's home while
 /// the listing proves the fleet empty.
 pub(crate) struct WelcomeContent {
@@ -90,7 +98,8 @@ impl WelcomeContent {
                 .gap(px(6.))
                 .child("Start a session")
                 .children(
-                    NEW_SESSION_SHORTCUT_NAME.map(|name| key_chip(name, palette.on_fill, palette)),
+                    start_shortcut(dialog.is_some(), NEW_SESSION_SHORTCUT_NAME)
+                        .map(|name| key_chip(name, palette.on_fill, palette)),
                 ),
         )
         .on_click(move |_, window, cx| {

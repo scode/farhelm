@@ -1339,29 +1339,6 @@
   plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/core-regression-tests.md`.
 
-## trailing-welcome-dialog-advertises-inert-cmd-n.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed from source at 04a8d5a6. WelcomeContent::render_at
-  (crates/gui/farhelm-gui/src/welcome/content.rs:65-95) unconditionally draws NEW_SESSION_SHORTCUT_NAME ("⌘N" on macOS)
-  as a key chip on the "Start a session" button for both the empty main pane (dialog == None) and the Welcome modal
-  dialog (dialog == Some(...)). Pressing Cmd+N invokes NewSession -> session_list::open_new ->
-  launcher::entry::open_with (crates/gui/farhelm-gui/src/launcher/entry.rs:139), which returns false whenever
-  layers::focus_layer_open(window, cx) is true—always true while Welcome is open. R-Y8HCE
-  (CONTRACT/feedback-announcements-help.md:166-175) explicitly states "Global chords stay inactive while it is open." It
-  does not state whether the button's ⌘N chip should appear inside the dialog.
-- Decision: Accepted Q3 per-item recommendation (`fix code`: Other dialogs in the app use key badges on buttons to show
-  keys that actually activate that button inside the dialog; hiding the inert ⌘N badge when rendered as a modal is a
-  trivial fix that avoids teaching a non-working shortcut.) on the 2026-12-12 triage page (submission 1). The maintainer
-  requires an actual-complexity gate.
-- Completion criteria: In WelcomeContent::render_at (crates/gui/farhelm-gui/src/welcome/content.rs), omit the ⌘N key
-  chip when rendering inside the Welcome dialog (dialog.is_some())—or replace it with the Return key chip if
-  preferred—so the dialog does not advertise an inactive global shortcut. Keep the ⌘N chip in the empty main pane and
-  add a test verifying the Welcome dialog does not show the inactive shortcut chip. If execution reveals significant
-  complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
-  line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/settings-dialogs-and-focus.md`.
-
 ## trailing-wayland-submit-overtakes-field-paste.md
 
 - Outcome: `fix spec`.
