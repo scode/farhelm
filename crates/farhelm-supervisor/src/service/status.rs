@@ -130,7 +130,11 @@ fn terminal_evidence(terminal: Option<&HostTerminal>) -> TerminalEvidence {
 
 /// What an observer reads for a session's agent: its terminal's evidence,
 /// or for a directly integrated agent its runtime's ([`direct_evidence`]).
-fn entry_evidence(entry: &SessionEntry) -> TerminalEvidence {
+///
+/// Every path that asks whether a session's agent still runs reads this
+/// rather than `entry.terminal`, which a directly integrated agent never
+/// has: reading the terminal alone reports every live direct agent as gone.
+pub(super) fn entry_evidence(entry: &SessionEntry) -> TerminalEvidence {
     match &entry.direct {
         Some(direct) => direct_evidence(&direct.status()),
         None => terminal_evidence(entry.terminal.as_ref()),

@@ -7130,6 +7130,80 @@ async fn stop_classifies_a_never_started_direct_launch_quoting_its_stderr() {
     );
 }
 
+/// Why: the tick's observer, not only Stop, is what normally records a
+/// direct agent's launch that never started, and it read the agent terminal
+/// alone in the same two places Stop did. Without the stderr excerpt the
+/// recorded error says nothing about why the agent failed, and it outranks the
+/// runtime's own report for good (R-NB4RF, R-HD3P3). Without the agent host's
+/// socket name the error row keeps no address, so a supervisor restart can no
+/// longer find a host that may still run (R-0HQSX). The Stop paths have their
+/// own tests; this pins the observer's.
+///
+/// Specified: a reloaded scoped direct session whose agent writes
+/// "agent: cannot start" to stderr and exits with status 3, with its launch
+/// spec still unconsumed and no scope waypoint expected. Once the exit is
+/// processed, observing the session yields a launch error saying the agent
+/// was never started, with code 3 from the runtime's exit, quoting that
+/// stderr line, and a `SentinelError`
+/// transition carrying the agent host's socket name as its address.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn the_observer_classifies_a_never_started_direct_launch_with_its_stderr_and_address() {
+    let state = StateDir::new();
+    let stored = stored_direct_session_running(
+        &state,
+        "echo 'agent: cannot start' >&2; exit 3",
+        launch(None),
+        None,
+    )
+    .await;
+    assert!(
+        stored.sup.sessions.lock().await[&stored.id].scope.is_some(),
+        "premise: the launch is scoped"
+    );
+    let spec = LaunchArtifacts::for_launch(state.path(), &stored.id, 1)
+        .spec()
+        .to_path_buf();
+    std::fs::create_dir_all(spec.parent().unwrap()).expect("the launch directory");
+    std::fs::write(&spec, br#"{"scope_waypoint_expected":false}"#)
+        .expect("an unconsumed launch spec");
+    until_exit_processed_unrecorded(&stored).await;
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    assert!(
+        runtime
+            .stderr_tail_text()
+            .is_some_and(|tail| tail.contains("agent: cannot start")),
+        "premise: the processed exit already holds the agent's stderr line"
+    );
+
+    let entry = stored.sup.sessions.lock().await[&stored.id].clone();
+    let observed = crate::service::status::observe_entry(&stored.sup, &entry)
+        .await
+        .expect("observe");
+    let detail = observed
+        .sentinel
+        .expect("a launch that never started is classified");
+    assert!(
+        detail.contains("never started")
+            && detail.contains("(code 3)")
+            && detail.contains("agent: cannot start"),
+        "{detail}"
+    );
+    let socket_name = stored
+        .socket
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map(str::to_owned);
+    assert!(socket_name.is_some(), "premise: the host has a socket name");
+    match observed.transition {
+        Some(Transition::SentinelError { address, .. }) => assert_eq!(
+            address, socket_name,
+            "the error row keeps the agent host's address"
+        ),
+        other => panic!("expected a launch error transition, got {other:?}"),
+    }
+}
+
 /// Why: a directly integrated agent's agent host starts its child with no
 /// session marker (the launch shim adds it later), and a wrapper or a
 /// program the agent runs may scrub its environment or have it withheld.

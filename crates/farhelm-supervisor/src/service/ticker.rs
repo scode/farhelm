@@ -1067,9 +1067,16 @@ async fn reap_pass(sup: &Arc<Supervisor>, stop: &mut oneshot::Receiver<()>) {
     publish_held_for_ended(sup, &newly_dead, stop).await;
 }
 
-/// Publish the held activity of every session in `entries` whose terminal
-/// says it has ENDED: no terminal at all, a program that exited, or a host
-/// that ended (killed, crashed, or confirmed shut down).
+/// Publish the held activity of every session in `entries` whose agent
+/// has ENDED: no terminal at all, a program that exited, or a host that
+/// ended (killed, crashed, or confirmed shut down).
+///
+/// The agent is read through `status::entry_evidence`, so a directly
+/// integrated agent, which has no terminal, is judged by its runtime. Read
+/// from the terminal alone, every live direct agent looked ended, and each
+/// tick published its held activity at once: one durable write and one helm
+/// hint per working direct agent per quantum instead of the single
+/// fleet-wide flush (R-3YG7J).
 ///
 /// No later sample sees an ended session, so without this its held stamp
 /// would wait for the fleet-wide flush and its row would show an age up to a
@@ -1095,11 +1102,11 @@ async fn publish_held_for_ended(
             return;
         }
         let ended = !matches!(
-            entry.terminal.as_ref().map(|host| host.evidence()),
-            Some(
-                crate::hosts::HostEvidence::Owned { dead: false, .. }
-                    | crate::hosts::HostEvidence::Unattributed
-            )
+            super::status::entry_evidence(entry),
+            super::status::TerminalEvidence::Owned(super::status::OwnedTerminal {
+                dead: false,
+                ..
+            }) | super::status::TerminalEvidence::Unattributed
         );
         if ended {
             publish_held_activity(sup, entry).await;
@@ -1173,7 +1180,14 @@ async fn tick(
 /// the same quantum rule as a sampled screen's ([`activity_to_hold`]; the
 /// next pass's flush publishes it). A status moving into work or into a
 /// question advances the work-start key as a screen reading's does
-/// ([`direct_work_starts`]). The conversation its protocol reported
+/// ([`direct_work_starts`]). A pass whose status reading changes (into
+/// work, a question or idle) publishes what the session holds at once, as
+/// a sample whose status changes does (R-3YG7J), so an idle or waiting
+/// row's age does not wait for the flush (R-88N50). Unlike a sample's, that
+/// publish does not coalesce with the status change's own hint, which the
+/// runtime's status watch sent up to a tick earlier: a transition that
+/// holds activity costs the helm one more refresh, accepted as the
+/// ended-session publish's is. The conversation its protocol reported
 /// is committed as the session's captured identity once it differs from
 /// the committed one (`Supervisor::record_direct_conversation`), which is
 /// what makes Restart available (R-H4XZZ). Exits are not here: the observer
@@ -1195,11 +1209,13 @@ async fn direct_agents_pass(sup: &Arc<Supervisor>, stop: &mut oneshot::Receiver<
         if stop_requested(stop) {
             return;
         }
-        let Some(core) = entry
-            .direct
-            .as_ref()
-            .and_then(|direct| direct.status().core)
-        else {
+        // One snapshot for both the activity time and the status reading,
+        // so an idle transition between two reads cannot publish an
+        // activity time older than the one the idle status ends.
+        let Some(snapshot) = entry.direct.as_ref().map(|direct| direct.status()) else {
+            continue;
+        };
+        let Some(core) = snapshot.core.as_ref() else {
             continue;
         };
         let at = i64::try_from(core.last_activity_ms / 1000).unwrap_or(i64::MAX);
@@ -1211,13 +1227,18 @@ async fn direct_agents_pass(sup: &Arc<Supervisor>, stop: &mut oneshot::Receiver<
                 .held_activity_at
                 .store(hold, Ordering::Relaxed);
         }
-        let starts = direct_work_starts(
-            &mut entry.run.activity.lock().expect("activity mutex poisoned"),
-            &entry
-                .direct
-                .as_ref()
-                .map(|direct| direct.status().session_status()),
-        );
+        let status = Some(snapshot.session_status());
+        // The reading before and after this pass's status, compared below,
+        // is the direct counterpart of the sampler's `status_changed`.
+        let (starts, status_changed) = {
+            let mut sample = entry.run.activity.lock().expect("activity mutex poisoned");
+            let before = sample.direct_state;
+            let starts = direct_work_starts(&mut sample, &status);
+            (starts, sample.direct_state != before)
+        };
+        if starts || status_changed {
+            publish_held_activity(sup, entry).await;
+        }
         if starts {
             persist_work_started(sup, entry, true).await;
         }
@@ -2343,6 +2364,92 @@ mod tests {
             .await
             .insert(id.to_string(), Arc::clone(&entry));
         entry
+    }
+
+    /// Install one `Running` directly integrated agent session, durably and
+    /// in the map, whose runtime is `handle` (a `reporting` handle the test
+    /// steers). Like [`install_durable_running_entry`] it bypasses
+    /// `create_session`: what these tests need is a row the activity publish
+    /// can write and an entry whose only agent evidence is its runtime, since
+    /// a direct agent never has a terminal.
+    async fn install_durable_direct_entry(
+        sup: &Arc<Supervisor>,
+        id: &str,
+        handle: crate::direct_agent::DirectAgentHandle,
+    ) -> Arc<SessionEntry> {
+        let now = now_unix();
+        sup.store
+            .insert_session(
+                StoredSession {
+                    persistent_hook_setup: Default::default(),
+                    setup_persistent_hooks_on_create: false,
+                    conversation_source: None,
+                    capture_ownership_version: 0,
+                    omp_reporter_asset: None,
+                    omp_launch_program: None,
+                    launch_hooked: false,
+                    handoff_marker_expected: false,
+                    launch_boot_ended: false,
+                    id: id.to_string(),
+                    parent: None,
+                    title: id.to_string(),
+                    created_at: now,
+                    last_activity_at: now,
+                    last_work_started_at: 0,
+                    creation_seq: 0,
+                    cwd: "/tmp".to_string(),
+                    launch: farhelm_proto::SessionLaunch::Legacy {
+                        invocation: "agent".to_string(),
+                        agent_kind: AgentKind::Generic,
+                        resume_template: None,
+                    },
+                    terminal_address: "abcdefgh".to_string(),
+                    terminal_kind: crate::store::TerminalKind::AgentHost,
+                    outcome: LastOutcome::Running,
+                    canonical_cwd: None,
+                    captured_conversation: None,
+                    generation: 0,
+                    launch_scoped: false,
+                },
+                None,
+            )
+            .await
+            .expect("insert the row the activity publish writes");
+        let mut entry = entry_with(None, LastOutcome::Running);
+        entry.info.id = id.to_string();
+        entry.direct = Some(handle);
+        let entry = Arc::new(entry);
+        sup.sessions
+            .lock()
+            .await
+            .insert(id.to_string(), Arc::clone(&entry));
+        entry
+    }
+
+    /// A connected direct runtime's status: the agent in `phase`, `waiting`
+    /// on a question or not, last active at `activity_ms`, and `exit` once
+    /// it ended.
+    fn direct_status(
+        phase: crate::direct_agent::driver::DriverPhase,
+        waiting: bool,
+        activity_ms: u64,
+        exit: Option<crate::direct_agent::checkpoint::ExitV1>,
+    ) -> crate::direct_agent::DirectStatus {
+        crate::direct_agent::DirectStatus {
+            link: crate::direct_agent::runtime::Link::Connected,
+            core: Some(crate::direct_agent::runtime::CoreStatus {
+                run_id: None,
+                phase,
+                turn: None,
+                waiting,
+                exit,
+                error: None,
+                last_activity_ms: activity_ms,
+                conversation: None,
+                yolo_latched: false,
+                ended_before_opening: false,
+            }),
+        }
     }
 
     /// Read the durable outcome rather than the live entry, so an assertion
@@ -6013,5 +6120,142 @@ mod tests {
             None,
             "the immediate durable write leaves no retry behind"
         );
+    }
+
+    // ---- Directly integrated agents' activity -----------------------------------------
+
+    /// Why: a direct agent has no terminal, so a check that reads only
+    /// `entry.terminal` sees every live direct agent as ended. The ended-path
+    /// publish then wrote each working direct agent's held activity on every
+    /// tick, one durable write and one helm hint per session per quantum,
+    /// which is exactly the per-session churn the fleet-wide flush exists to
+    /// prevent (R-3YG7J).
+    ///
+    /// Specified: the ended-session publish leaves a
+    /// live direct agent's held advance held and its published age alone;
+    /// once the runtime reports the agent's exit, the same publish writes
+    /// exactly the held value and clears it.
+    #[farhelm_testtrace::test]
+    async fn a_live_direct_agent_s_held_activity_waits_for_the_flush_and_its_exit_publishes_it() {
+        use crate::direct_agent::checkpoint::ExitV1;
+        use crate::direct_agent::driver::DriverPhase;
+        let state = StateDir::new();
+        let sup = supervisor_with(
+            &state,
+            SupervisorSeams {
+                activity_quantum: Duration::from_secs(1),
+                ..SupervisorSeams::default()
+            },
+        )
+        .await;
+        let now = now_unix();
+        let at_ms = u64::try_from(now).expect("a positive clock") * 1000;
+        let handle = crate::direct_agent::DirectAgentHandle::reporting(direct_status(
+            DriverPhase::Starting,
+            false,
+            at_ms,
+            None,
+        ));
+        let entry = install_durable_direct_entry(&sup, "s1", handle.clone()).await;
+        let published = now - 3_600;
+        entry
+            .session
+            .last_activity_at
+            .store(published, Ordering::Relaxed);
+        entry.session.held_activity_at.store(now, Ordering::Relaxed);
+        let (_keep_running, mut stop) = oneshot::channel::<()>();
+
+        publish_held_for_ended(&sup, std::slice::from_ref(&entry), &mut stop).await;
+        assert_eq!(
+            entry.session.last_activity_at.load(Ordering::Relaxed),
+            published,
+            "a live direct agent is not ended, so its advance waits for the flush"
+        );
+        assert_eq!(entry.session.held_activity_at.load(Ordering::Relaxed), now);
+
+        handle.report(direct_status(
+            DriverPhase::Ready,
+            false,
+            at_ms,
+            Some(ExitV1 {
+                code: Some(0),
+                signal: None,
+            }),
+        ));
+        publish_held_for_ended(&sup, std::slice::from_ref(&entry), &mut stop).await;
+        assert_eq!(
+            entry.session.last_activity_at.load(Ordering::Relaxed),
+            now,
+            "the exit publishes what the session held"
+        );
+        assert_eq!(entry.session.held_activity_at.load(Ordering::Relaxed), 0);
+    }
+
+    /// Why: once the ended-session publish stopped treating live direct
+    /// agents as ended, nothing but the flush would publish a direct agent's
+    /// held activity, so a direct agent that went idle would show an age up
+    /// to a quantum older than when it stopped working. The sampler avoids
+    /// that for a terminal agent by publishing on the sample whose status
+    /// changes (R-3YG7J); idle and waiting rows are promised no delay
+    /// (R-88N50).
+    ///
+    /// Specified: a direct agents pass that reads the
+    /// agent still working holds its newer activity without publishing it;
+    /// the pass that reads it idle publishes exactly the held value and
+    /// clears it.
+    #[farhelm_testtrace::test]
+    async fn a_direct_agent_going_idle_publishes_what_it_held_while_it_worked() {
+        use crate::direct_agent::driver::DriverPhase;
+        let state = StateDir::new();
+        let sup = supervisor_with(
+            &state,
+            SupervisorSeams {
+                activity_quantum: Duration::from_secs(1),
+                ..SupervisorSeams::default()
+            },
+        )
+        .await;
+        let now = now_unix();
+        let ms = |at: i64| u64::try_from(at).expect("a positive clock") * 1000;
+        let handle = crate::direct_agent::DirectAgentHandle::reporting(direct_status(
+            DriverPhase::Starting,
+            false,
+            ms(now),
+            None,
+        ));
+        let entry = install_durable_direct_entry(&sup, "s1", handle.clone()).await;
+        entry
+            .session
+            .last_activity_at
+            .store(now - 3_600, Ordering::Relaxed);
+        let (_keep_running, mut stop) = oneshot::channel::<()>();
+        // The first reading establishes the working baseline (a status
+        // change, so it publishes what it holds).
+        direct_agents_pass(&sup, &mut stop).await;
+        let published_while_working = entry.session.last_activity_at.load(Ordering::Relaxed);
+        assert_eq!(published_while_working, now);
+
+        // Still working, with activity a few seconds on: held, not published.
+        let later = now + 5;
+        handle.report(direct_status(DriverPhase::Starting, false, ms(later), None));
+        direct_agents_pass(&sup, &mut stop).await;
+        assert_eq!(
+            entry.session.last_activity_at.load(Ordering::Relaxed),
+            published_while_working,
+            "while it keeps working, crossings are held, not published"
+        );
+        assert_eq!(
+            entry.session.held_activity_at.load(Ordering::Relaxed),
+            later
+        );
+
+        handle.report(direct_status(DriverPhase::Ready, false, ms(later), None));
+        direct_agents_pass(&sup, &mut stop).await;
+        assert_eq!(
+            entry.session.last_activity_at.load(Ordering::Relaxed),
+            later,
+            "the idle pass publishes what was held"
+        );
+        assert_eq!(entry.session.held_activity_at.load(Ordering::Relaxed), 0);
     }
 }

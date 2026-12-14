@@ -102,6 +102,11 @@ which publishes the advance the session held, and the ticker noticing that a ses
 later sample would see. Every other advance, the steady drift of a session that keeps working, is held and published
 together with all other held advances in one flush per quantum, with one hint. Its costs are R-88N50 and R-XK4BD.
 
+For a directly integrated agent the ticker's direct agents pass is the sample: a pass whose reading of the runtime's
+status changes (into work, a question or idle) publishes what the session holds, and whether the session ended is read
+from its runtime, since it has no terminal. That publish does not coalesce with the status change's own hint, which the
+runtime's status watch sends earlier, so a direct status change that holds activity can cost one more refresh.
+
 Why: a per-session quantum alone does not keep the wake rare at scale: with hundreds of working sessions, crossings
 spread across the sampler's rotation and changed nearly every refresh, about one a second at 500 sessions
 (`lore/2026-11-26-desktop-idle-cpu.md`).
@@ -110,7 +115,9 @@ enforced_by:
 test:crates/farhelm-supervisor/src/service/ticker.rs::activity_to_hold_holds_the_newest_crossing_against_the_published_value,
 test:crates/farhelm-supervisor/src/service/ticker.rs::held_activity_is_published_by_the_flush_once_per_quantum,
 test:crates/farhelm-supervisor/src/service/ticker.rs::a_session_going_idle_publishes_what_it_held_while_it_worked,
-test:crates/farhelm-supervisor/src/service/ticker.rs::a_session_that_exits_publishes_what_it_held_while_it_worked
+test:crates/farhelm-supervisor/src/service/ticker.rs::a_session_that_exits_publishes_what_it_held_while_it_worked,
+test:crates/farhelm-supervisor/src/service/ticker.rs::a_live_direct_agent_s_held_activity_waits_for_the_flush_and_its_exit_publishes_it,
+test:crates/farhelm-supervisor/src/service/ticker.rs::a_direct_agent_going_idle_publishes_what_it_held_while_it_worked
 
 ### R-WDXRG: A held session's work start waits
 

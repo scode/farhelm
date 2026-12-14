@@ -1,7 +1,7 @@
 +++
 summary = "What a session reads as: the ticker's sampled screens (sample-counted, provisional unknown after reload), a directly integrated agent's runtime status in their place, screen_yolo latch, last_activity_at and last_work_started_at dating, the never-started excerpt, session notifications."
 depends = ["crates/farhelm-proto","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store"]
-implements = ["session-status-row","session-creation","notifications-notices","host-operation-waits","sessions-restart","agent-integration","session-list","durability-and-upgrades","launch-agent-options","harness-omp","harness-grok","terminal-tabs","destructive-consent","harness-shells","hosts-provisioning"]
+implements = ["session-status-row","session-creation","notifications-notices","host-operation-waits","sessions-restart","agent-integration","session-list","durability-and-upgrades","launch-agent-options","harness-omp","harness-grok","terminal-tabs","destructive-consent","harness-shells","hosts-provisioning","direct-agents"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/service/notifications.rs"
@@ -484,7 +484,8 @@ host has no screen; its excerpt is the last lines of the agent's stderr (R-8SQ2T
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_never_started_host_launch_quotes_the_emulators_screen,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_stop_before_the_exit_record_records_no_launch_failure,
-test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::stop_classifies_a_never_started_direct_launch_quoting_its_stderr
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::stop_classifies_a_never_started_direct_launch_quoting_its_stderr,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::the_observer_classifies_a_never_started_direct_launch_with_its_stderr_and_address
 
 ### R-HD3P3: Who asks for the excerpt
 
@@ -497,6 +498,7 @@ enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_stop_classifies_a_host_launch_from_its_exit_record,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_stop_before_the_exit_record_records_no_launch_failure,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::stop_classifies_a_never_started_direct_launch_quoting_its_stderr,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::the_observer_classifies_a_never_started_direct_launch_with_its_stderr_and_address,
 review
 
 ### R-32XBD: Earlier runs' lines in the excerpt
