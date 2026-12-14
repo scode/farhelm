@@ -26,8 +26,9 @@
 //! only if the count has not moved; otherwise it puts nothing on the clipboard and the line says it was skipped
 //! ([`SKIPPED`], R-NY7J3). Starting a copy that will read counts as a write too, so a copy started in another terminal
 //! cancels this one, as a second copy in the same terminal always has. A click refused before any bytes move (a file the
-//! hover measured over the cap, an image on Linux) does not count: it will never write, so it must not cost another
-//! terminal its copy. Copies made in other apps are not counted and do not cancel one.
+//! hover measured over the cap, an image on Linux) does not count: it will never write, so it must not cost any
+//! terminal its copy, this one included; the earlier copy keeps reading and lands. Copies made in other apps are not
+//! counted and do not cancel one.
 //!
 //! The count decides only the order. The terminal still keeps one copy in flight ([`FileLinks::copy`]), because
 //! replacing it abandons the earlier read on the helm at once, which saves moving up to 10 MB nobody will use; a copy
@@ -46,9 +47,12 @@ use crate::host_text::{HostSentence, HostText};
 /// this cap use one unit. A clipboard is not where a bigger file belongs.
 pub(in crate::terminal) const COPY_MAX_BYTES: u64 = 10_000_000;
 
-/// What the status line says when a later clipboard write cancelled a copy whose read was still running (R-1JGRX). It
-/// fades as a success does: the user's later copy is on the clipboard, so nothing needs their attention.
-pub(super) const SKIPPED: &str = "Copy skipped: something newer was copied";
+/// What the status line says when a newer copy cancelled one whose read was still running (R-1JGRX, R-NY7J3): a
+/// clipboard write inside Farhelm, or another contents copy that began reading. It claims only that the newer copy
+/// started, because a newer contents copy counts at its click and can still fail and write nothing; "something newer
+/// was copied" was false then. It fades as a success does: the user moved on to the newer copy, whose own outcome
+/// shows where they made it.
+pub(super) const SKIPPED: &str = "Copy skipped: a newer copy was started";
 
 /// Why an image cannot be copied on Linux, whether the hover's path or the read's says so.
 const LINUX_IMAGE_REFUSAL: &str = "only text can be copied here; images can be copied on macOS";
@@ -187,11 +191,13 @@ impl FileLinks {
     /// hover's size, which refuses an oversized file before anything is read; the read enforces the cap again, since
     /// the file may have grown since. `platform` is the hover's, which decides whether images copy.
     ///
-    /// Only the latest copy may reach the clipboard: starting one drops the copy still in flight, which abandons its
-    /// read, so a large file asked for first can never land over a small one asked for after it. Nor may a copy land
-    /// over any later clipboard write in the app (the module docs, "The newer copy wins"): starting one that will read
-    /// counts as such a write, which cancels a copy pending in another terminal, and the read's late write checks the
-    /// count. A copy refused here, before reading, counts nothing, since it will never write.
+    /// Only the latest copy may reach the clipboard: starting one that will read drops the copy still in flight, which
+    /// abandons its read, so a large file asked for first can never land over a small one asked for after it. Nor may a
+    /// copy land over any later clipboard write in the app (the module docs, "The newer copy wins"): starting one that
+    /// will read counts as such a write, which cancels a copy pending in another terminal, and the read's late write
+    /// checks the count. A copy refused here, before reading, counts nothing and leaves this terminal's copy in flight
+    /// too, since it will never write (R-1JGRX: a refused copy cancels no earlier one); its failure holds the status
+    /// line over the earlier copy's success (R-GJ3JZ).
     pub(super) fn copy(
         &mut self,
         path: String,
@@ -200,7 +206,6 @@ impl FileLinks {
         cx: &mut Context<Self>,
     ) {
         if let Some(reason) = refused_before_reading(&path, size, platform) {
-            self.copying = None;
             self.copy_failed(Reason::Ours(reason), cx);
             return;
         }
@@ -232,9 +237,9 @@ impl FileLinks {
     }
 
     /// A copy's read finished: put what it read on the clipboard, or say why not. `started` is the app's clipboard
-    /// write count when the copy started; a count that moved since means a later write cancelled the copy, whatever
-    /// the read brought, a failure included: the user has copied something newer, so this copy's outcome no longer
-    /// matters to them.
+    /// write count when the copy started; a count that moved since means a newer copy cancelled this one, whatever the
+    /// read brought, a failure included: the user has moved on to a later clipboard write or a newer contents copy
+    /// (which counts at its click and may itself still fail), so this copy's outcome no longer matters to them.
     fn read(
         &mut self,
         path: &str,

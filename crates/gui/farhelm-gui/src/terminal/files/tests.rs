@@ -19,8 +19,8 @@ use farhelm_helm_client::{OpenOutcome, SavedDownload};
 use farhelm_proto::grid::{GridInput, GridOutput, MouseEventKind};
 use farhelm_proto::ui_channel::{PREFERENCES_KEY, Preferences};
 use gpui::{
-    Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, Point,
-    TestAppContext, point, px,
+    AppContext as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, PlatformInput,
+    Point, TestAppContext, point, px,
 };
 
 use super::*;
@@ -2052,7 +2052,7 @@ impl Files<'_> {
 /// Specified: with a copy's read in flight, each of these later clipboard writes cancels it: a completed selection in
 /// the terminal (R-TASG4), Cmd+C on a selection, a program's OSC 52 clipboard write (R-FARNY), and a write through the
 /// app's copy controls' write point (every copy button and click-to-copy field). When the read then arrives, the
-/// clipboard keeps the later write, the status line says "Copy skipped: something newer was copied" (R-NY7J3), and that
+/// clipboard keeps the later write, the status line says "Copy skipped: a newer copy was started" (R-NY7J3), and that
 /// line fades at five seconds like a success. A read that fails after a later write is skipped the same way. Starting a
 /// copy that reads itself moves the app's write count, which is how a copy pending in another terminal learns of a
 /// newer one.
@@ -2132,6 +2132,68 @@ fn a_later_clipboard_write_in_the_app_cancels_a_pending_copy(cx: &mut TestAppCon
     );
 }
 
+/// R-1JGRX counts a newer contents copy at its click, so the older copy stands down even when the newer one then fails
+/// and writes nothing; letting the older copy land instead would put a file the user had moved on from onto the
+/// clipboard. Its skipped line must then not claim that something newer was copied, which used to be false here
+/// (R-NY7J3: the wording "stays truthful even if a newer file-contents copy later fails"). Specified: on a Mac, with a
+/// copy of big.log reading in this terminal and another app's text on the clipboard, a copy of notes.txt started in
+/// another terminal of the session (its own file links, as that terminal's click runs them) begins reading and then
+/// fails; when big.log's bytes arrive, the clipboard still holds the other app's text and this terminal's line says
+/// "Copy skipped: a newer copy was started".
+#[gpui::test]
+fn a_copy_cancelled_by_a_newer_copy_that_fails_says_only_that_it_was_skipped(
+    cx: &mut TestAppContext,
+) {
+    let mut h = harness(cx);
+    h.on(Platform::Mac);
+    h.show(vec![row(0, "big.log", false)], None);
+    let on = h.at_cell(2, 0);
+    h.start_copy(on, "big.log");
+
+    let owner = h.owner.clone();
+    let other = h.cx.update(|_, cx| {
+        let files = owner.read(cx).files().read(cx);
+        let (session, transfers) = (files.session.clone(), files.transfers.clone());
+        cx.new(|_| FileLinks::new(session, transfers))
+    });
+    h.cx.update(|_, cx| {
+        other.update(cx, |files, cx| {
+            files.copy("/work/notes.txt".into(), Some(6), Platform::Mac, cx)
+        })
+    });
+    settle(h.cx);
+    assert_eq!(
+        h.copied().len(),
+        2,
+        "the premise: the other terminal's copy began reading"
+    );
+    h.read_back(Err(TransferError::Refused {
+        status: 404,
+        message: "the file is no longer readable".into(),
+    }));
+    assert!(
+        h.cx.update(|_, cx| other.read(cx).copying.is_none()),
+        "the premise: the newer copy's read has finished"
+    );
+    assert_eq!(
+        h.clipboard().as_deref(),
+        Some("before"),
+        "the premise: the newer copy failed and wrote nothing"
+    );
+
+    let older = h.copies[0].2.take().expect("big.log's read is unanswered");
+    older.answer(Ok(b"big\n".to_vec()));
+    settle(h.cx);
+    redraw(h.cx);
+    assert_eq!(
+        h.clipboard().as_deref(),
+        Some("before"),
+        "the cancelled copy did not land"
+    );
+    assert_eq!(h.status().as_deref(), Some(copy::SKIPPED));
+    assert_eq!(copy::SKIPPED, "Copy skipped: a newer copy was started");
+}
+
 /// The other side of R-1JGRX: only a write after the click cancels a copy, and only one that replaces the clipboard, so
 /// a copy is not lost to a write it already followed, or to a program setting the primary selection, which leaves the
 /// clipboard alone (R-376YQ), or to a copy made in another app, which Farhelm cannot see. Specified: with a Farhelm write
@@ -2191,6 +2253,49 @@ fn a_file_the_hover_measured_over_the_cap_is_refused_before_reading(cx: &mut Tes
     assert_eq!(
         h.status().as_deref(),
         Some("Copy failed: the file is larger than 10 MB")
+    );
+}
+
+/// R-1JGRX says a newer contents copy refused before reading does not cancel an earlier one, and that holds in the same
+/// terminal too: the refused click never writes, so dropping the earlier copy there would leave the user with neither
+/// file. The terminal used to drop its own copy in flight on any refused click, which the approved rule text does not
+/// allow. Specified: on a Mac, with a copy of notes.txt reading in this terminal, a copy of a file the hover measured at
+/// 10,000,001 bytes reads nothing and says "Copy failed: the file is larger than 10 MB"; when notes.txt's bytes then
+/// arrive they reach the clipboard, and the failure stays on the status line over the earlier copy's success (R-GJ3JZ).
+#[gpui::test]
+fn a_copy_refused_before_reading_keeps_this_terminals_earlier_copy(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.on(Platform::Mac);
+    h.show(
+        vec![row(0, "notes.txt", false), row(1, "huge.log", false)],
+        None,
+    );
+    let earlier = h.at_cell(2, 0);
+    h.start_copy(earlier, "notes.txt");
+    let away = h.at_cell(40, 5);
+    h.rest_on(away);
+    let huge = h.at_cell(2, 1);
+    h.checked(huge, "huge.log", 10_000_001);
+    h.click_with(huge, copy_chord(Platform::Mac));
+    assert_eq!(
+        h.copied().len(),
+        1,
+        "the refused copy read nothing; only notes.txt's read went out"
+    );
+    assert_eq!(
+        h.status().as_deref(),
+        Some("Copy failed: the file is larger than 10 MB")
+    );
+    h.read_back(Ok(b"notes\n".to_vec()));
+    assert_eq!(
+        h.clipboard().as_deref(),
+        Some("notes\n"),
+        "the earlier copy landed"
+    );
+    assert_eq!(
+        h.status().as_deref(),
+        Some("Copy failed: the file is larger than 10 MB"),
+        "the refusal's failure stays over the earlier copy's success"
     );
 }
 

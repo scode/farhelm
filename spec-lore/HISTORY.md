@@ -1107,6 +1107,15 @@ retired: R-M5WZD
   rows never take part, and a next row starting with `,`, `;`, `!`, `?` or `:` is never a continuation) to R-1TGWM, and
   qualified R-XH6XQ to downloadable disclosed file paths to match R-F53V8's non-clickable over-limit card; source:
   maintainer review of the `reply-file-path-links` plan
+- 2026-12-13 (R-1JGRX, R-NY7J3, R-KB6F9): the maintainer kept latest-click-wins for file contents copies: starting
+  another contents copy that begins reading cancels a pending one at the click, even when that newer copy later fails
+  and writes nothing, and a copy refused before reading cancels nothing. The cancelled copy's status now says a newer
+  copy was started rather than that something newer was copied, which had been false when the newer copy failed;
+  deferring the count until a copy writes was considered and rejected, because an abandoned older copy would then land
+  over the clipboard after the newer one failed. R-KB6F9 moved from the components' internals to their contract so the
+  terminal's rules route it; source: the triage page of 2026-12-12, which accepted latest-click-wins, and the
+  maintainer's planning answers of 2026-12-13 for the `terminal-tabs-menus-and-streams` plan (triage outcome
+  `trailing-copy-skipped-claims-newer-copy-that-failed.md`)
 
 ## Notifications and alerts
 

@@ -55329,3 +55329,30 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `rkmrmormzzvyryvlklpvwtwvkxxwzosw`, bookmark
   `plan/terminal-tabs-menus-and-streams/06-copy-download-status-line`,
   [#5509](https://github.com/scode/farhelm/pull/5509/changes).
+
+## trailing-copy-skipped-claims-newer-copy-that-failed.md
+
+- Outcome: `fix spec+code`.
+- Assessment: Confirmed on main (04a8d5a6). In crates/gui/farhelm-gui/src/terminal/files/copy.rs:214, FileLinks::copy
+  calls components::note_clipboard_write(cx) immediately at click time before spawning the async download_bytes read
+  (deliberately documented at copy.rs:27-28 and :211-214). When an earlier copy pending in another terminal finishes
+  reading, copy.rs:246 compares components::clipboard_writes(cx) != started and displays SKIPPED ("Copy skipped:
+  something newer was copied", copy.rs:51) with Leaves::Fading. If the newer copy fails after starting
+  (TransferError::TooLarge at :255, host error at :258, or classify() rejecting binary/mismatched image bytes at :265),
+  it never writes to the clipboard, making SKIPPED's user-facing text, its docstring (copy.rs:49-50), and
+  CONTRACT/file-links.md R-NY7J3 / R-1JGRX ("cancelled by a newer clipboard write") false. The second terminal still
+  shows its own "Copy failed:" line. Existing test a_later_clipboard_write_in_the_app_cancels_a_pending_copy
+  (crates/gui/farhelm-gui/src/terminal/files/tests.rs) does not test a newer contents copy that fails.
+- Decision: Accepted Q3 per-item recommendation (`fix spec+code`: Keeping the simple latest-click-wins rule while making
+  the status text and spec truthful is a tiny change and avoids surprising clipboard overwrites from an abandoned older
+  copy.) on the 2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
+- Completion criteria: Either (preferred) reword SKIPPED in crates/gui/farhelm-gui/src/terminal/files/copy.rs:51 (e.g.
+  "Copy skipped: a newer copy was started" or a wording accurate for both clipboard writes and started file copies),
+  update its docstring, clarify CONTRACT/file-links.md R-1JGRX and R-NY7J3 that starting another file-contents copy
+  cancels an earlier pending one at the click, and add a test covering a newer contents copy that fails; or defer
+  incrementing the clipboard write counter until a copy actually writes to the clipboard. If execution reveals
+  significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
+  drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `turtsrpotnsnoslutnvnwoyntoqolrzt`, bookmark
+  `plan/terminal-tabs-menus-and-streams/07-copy-skipped-claims-newer`,
+  [#5515](https://github.com/scode/farhelm/pull/5515/changes).
