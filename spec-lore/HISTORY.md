@@ -644,7 +644,9 @@ retired: R-976QA
   because the host's key became usable meanwhile, so automatic updates can overlap by one per such check. Telling an
   answered check from an unanswered one would have needed new code for a rare case whose overlap is the same kind
   answered sign-ins already cause; source: the landing monitor's answer of 2026-12-14, on the maintainer's behalf, to
-  the plan's second blocked question (the plan's "Decisions").
+  the plan's second blocked question (the plan's "Decisions"). On 2026-12-14 the R-WWEPC summary was tightened from
+  "interactive provisioning" to "interactive provisioning runs" so it matches the detail's shared four-slot probe limit;
+  source: the maintainer's review of the landed `host-provisioning-and-creds-ui` plan.
 - 2026-12-13 (R-H5QV0, R-V1F7P, R-4S0RT): the maintainer approved three sandbox-session rules matching what Farhelm
   does. Only the user's launcher paths skip the sandbox question through "Create Tensorlake sandboxes without asking",
   while an agent's new-environment launch confirms through its approval card (R-VC2HW). A bulk Delete row whose reply
