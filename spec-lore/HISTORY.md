@@ -988,6 +988,12 @@ retired: R-M5WZD
   may resume an earlier conversation or none, reconciling the 2026-10-03 decision that Restart always preserves the
   conversation with it (R-4DGJ9); source: the maintainer's planning answers of 2026-12-13 for the `spec-text-accuracy`
   plan (triage outcome `trailing-spec-text-product-parts.md`).
+- 2026-12-14 (R-TK73X): spelled out what follows a directly integrated agent's load replay: the new run's own warnings
+  from before the replay (those naming the prompts the previous run still had waiting, or input lost while Farhelm
+  recovered the run) show again after it, ahead of anything the new run sends, and a previous run that left no
+  transcript but had prompts waiting carries only those warnings, with no separator above them. The approved behavior,
+  the replay taking the carried transcript's place, is unchanged; source: PR 02 of the `acp-supervisor-prompt-queue`
+  plan.
 
 ## Launch templates
 
@@ -1742,6 +1748,18 @@ retired: R-0TFT7
   wrapper or `codex` script that changes its behavior or `CODEX_HOME` between the two calls can leave the profile in a
   home the launch does not read, and Farhelm adds no defense against it. Source: the maintainer's instruction to the
   landing monitor while the `codex-profile-launches` plan was being built ("an accepted risk"), recorded at its landing.
+- 2026-12-13 (R-ATSYP, R-QHC43): the maintainer approved, word for word, in round 3 of planning the
+  `acp-supervisor-prompt-queue` plan, moving a directly integrated agent's prompt queue out of the desktop app into one
+  queue on the session's host, the place round 2 chose: prompts typed in a connected session go to it at once and
+  survive session switches, app restarts, disconnects and supervisor restarts; `Esc` in an empty editor takes the newest
+  queued prompt back into the editor instead of dropping it; and `/clear` discards on the host alone, atomically,
+  reporting one count once the discard is saved. The details add what the approval asked them to: the queue's bounds,
+  Restart starting with an empty queue, and a retracted prompt coming back with its attachments within the attachment
+  limit, without overwriting a draft typed meanwhile or opening the slash menu. Beyond the approval, they keep the
+  earlier rule's warning for prompts a Restart drops, now naming each prompt the old run still held on the host; source:
+  the approved `acp-supervisor-prompt-queue` plan, PR 02. The summary also keeps, after the approved words, main's later
+  clause that each press of `Esc` or Ctrl+C does one thing (the 2026-12-12 held-key decision), which the approved
+  wording predates; no change of meaning.
 
 ## Agent CLI
 

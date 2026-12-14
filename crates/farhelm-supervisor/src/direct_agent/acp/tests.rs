@@ -10,9 +10,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::direct_agent::antigravity::AntigravityAcp;
-use crate::direct_agent::driver::{
-    DirectAgentDriver, DriverPhase, Effects, QueueRemoval, Rehydrate,
-};
+use crate::direct_agent::driver::{DirectAgentDriver, DriverPhase, Effects, Rehydrate};
 
 static ADAPTER: AntigravityAcp = AntigravityAcp;
 
@@ -89,9 +87,9 @@ struct Agent {
     /// How many steps told the runtime to start a fresh transcript (a
     /// cleared conversation opened).
     fresh_transcripts: usize,
-    /// Every removal from the queue at the user's request a step reported
-    /// (`Effects::queue_removal`), in order.
-    queue_removals: Vec<QueueRemoval>,
+    /// How many steps reported a removal from the queue at the user's
+    /// request (`Effects::queue_removed`).
+    queue_removals: usize,
     now: u64,
 }
 
@@ -114,7 +112,7 @@ impl Agent {
             events: Vec::new(),
             rehydrate: Vec::new(),
             fresh_transcripts: 0,
-            queue_removals: Vec::new(),
+            queue_removals: 0,
             now: 1_000,
         }
     }
@@ -132,7 +130,7 @@ impl Agent {
         self.events.extend(out.events);
         self.rehydrate.extend(out.rehydrate);
         self.fresh_transcripts += usize::from(out.fresh_transcript);
-        self.queue_removals.extend(out.queue_removal);
+        self.queue_removals += usize::from(out.queue_removed);
     }
 
     fn begin(&mut self) {
@@ -2103,7 +2101,7 @@ fn a_retraction_takes_back_only_a_prompt_still_waiting() {
         events_since(&agent, from),
         [queue_update(&[(2, "three")], Some(1))]
     );
-    assert_eq!(agent.queue_removals, [QueueRemoval::Retracted]);
+    assert_eq!(agent.queue_removals, 1);
     agent.line(json!({ "jsonrpc": "2.0", "id": first, "result": { "stopReason": "end_turn" } }));
     assert_eq!(prompts_sent(&agent), ["one", "three"]);
 
@@ -2116,7 +2114,7 @@ fn a_retraction_takes_back_only_a_prompt_still_waiting() {
     }
     assert!(events_since(&agent, from).is_empty());
     assert_eq!(agent.sent.len(), sent, "nothing sent, no cancel above all");
-    assert_eq!(agent.queue_removals, [QueueRemoval::Retracted]);
+    assert_eq!(agent.queue_removals, 1);
     assert!(agent.driver.view().turn.is_some(), "the turn still runs");
 }
 
@@ -2141,7 +2139,7 @@ fn a_retraction_works_while_the_session_starts() {
         .input(DirectAgentInput::RetractQueued { id: 1 })
         .expect("retracted");
     assert_eq!(agent.driver.queued_prompts(), []);
-    assert_eq!(agent.queue_removals, [QueueRemoval::Retracted]);
+    assert_eq!(agent.queue_removals, 1);
     agent.answer(
         "initialize",
         json!({ "protocolVersion": 1, "agentCapabilities": {} }),
@@ -2191,7 +2189,7 @@ fn prompts_dropped_at_the_end_leave_with_a_warning_and_one_update() {
             .count(),
         1
     );
-    assert!(agent.queue_removals.is_empty());
+    assert_eq!(agent.queue_removals, 0);
 
     let mut idle = Agent::with_adapter(&BETWEEN_TURNS, plan());
     idle.open(json!({}), json!({}));
@@ -4157,9 +4155,9 @@ fn a_clear_keeps_prompts_going_mid_turn_in_the_new_conversation() {
 }
 
 /// Why: a Restart refuses a run whose `/clear` still holds prompts, since
-/// the session reads Idle through the clear and the Restart carries only
-/// the transcript, so those prompts would be lost unannounced (R-BWGME,
-/// R-BQ832). The driver has to report that hold for the whole of the
+/// the session reads Idle through the clear and the Restart would only
+/// name those prompts as not delivered, giving up prompts no consent
+/// covered (R-BWGME, R-BQ832). The driver has to report that hold for the whole of the
 /// clear's setup, the steps after the agent names the new conversation
 /// included (where the reviewed loss happened: a Restart before the mode
 /// reply), and stop reporting it once the prompts went out, or the retry
@@ -7579,4 +7577,28 @@ fn a_mode_listed_twice_is_kept_once() {
         .map(|mode| mode.id.clone())
         .collect();
     assert_eq!(ids, ["default", "auto"]);
+}
+
+/// Why: the desktop app refuses a prompt this queue would refuse with the protocol crate's measure, before it clears
+/// the editor. If the checkpoint's queue entry ever encoded differently from that measure (a renamed field, a skipped
+/// empty list), the app's estimate would drift from the refusal it stands in for.
+///
+/// Spec: a queue entry's measure equals the length of its own JSON encoding, with and without attachments and with
+/// text that escapes.
+#[test]
+fn a_queue_entry_measures_as_the_protocol_measures_it() {
+    for (text, attachments) in [
+        ("plain", Vec::new()),
+        (
+            "\u{1}quoted \"text\"\n",
+            vec!["/a".to_owned(), "/b c".to_owned()],
+        ),
+    ] {
+        let entry = QueuedPrompt {
+            text: text.to_owned(),
+            attachments,
+        };
+        let encoded = serde_json::to_vec(&entry).expect("encodes");
+        assert_eq!(entry.bytes(), encoded.len(), "{text:?}");
+    }
 }

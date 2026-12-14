@@ -76,8 +76,40 @@ pub const DIRECT_AGENT_MAX_LIST: usize = 512;
 /// The most transcript events one [`DirectAgentSnapshot`] carries.
 pub const DIRECT_AGENT_MAX_SNAPSHOT_EVENTS: usize = 4096;
 
-/// The text of the [`NoticeKind::Info`] notice a Restart puts below the transcript it carries into the new run: the line
-/// between the two runs (R-MG4R6).
+/// The most prompts the supervisor holds for one agent ([`DirectAgentSnapshot::queued_prompts`]), whoever sent them: a
+/// viewer, or another agent's delivery. A prompt past it is refused.
+///
+/// Shared so a viewer can refuse a prompt the supervisor would refuse before it clears the editor, keeping the draft
+/// (`crates/gui/farhelm-gui/src/direct_agent`); the supervisor's refusal stays the authority.
+pub const DIRECT_AGENT_MAX_QUEUED_PROMPTS: usize = 16;
+
+/// The most bytes the prompts the supervisor holds take together, each measured by [`queued_prompt_bytes`].
+///
+/// Every viewer's catch-up snapshot lists them whole (R-6A50T), and a snapshot never drops one, since a viewer would
+/// then take a held prompt for an unsent one: an eighth of the stream's output bound leaves room for the pending
+/// permission requests and the trimmed session state beside them. Sixteen prompts at the prompt bound would not fit.
+/// The ids a snapshot or a queue update adds ([`QueuedPrompt::id`], at most twenty digits each) are not counted:
+/// sixteen of them are well inside that room. Shared for the same reason as [`DIRECT_AGENT_MAX_QUEUED_PROMPTS`].
+pub const DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES: usize = 128 * 1024;
+
+/// What one held prompt counts against [`DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES`]: the length of
+/// `{"text":…,"attachments":[…]}` as JSON, attachments written even when empty.
+///
+/// That is exactly how the supervisor's checkpoint encodes a queue entry, which it measures with this function, so a
+/// viewer's estimate and the supervisor's refusal agree to the byte. The encoded length, not the text's, because
+/// escaping can multiply a prompt's length (a control character becomes six bytes).
+pub fn queued_prompt_bytes(text: &str, attachments: &[String]) -> usize {
+    /// The measured shape. Field order matters for nothing but readability; JSON length does not depend on it.
+    #[derive(Serialize)]
+    struct Measured<'a> {
+        text: &'a str,
+        attachments: &'a [String],
+    }
+    serde_json::to_vec(&Measured { text, attachments }).map_or(usize::MAX, |bytes| bytes.len())
+}
+
+/// The text of the [`NoticeKind::Info`] notice a Restart puts below the transcript it carries into the new run: the
+/// line between the two runs (R-MG4R6).
 ///
 /// It is shared because a viewer reads it, not only draws it: the notice is the one mark of where the current run's
 /// transcript begins, and the desktop app hides an earlier run's checkout-preparation notices by it (R-20EX4). The

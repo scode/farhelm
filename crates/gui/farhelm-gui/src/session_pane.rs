@@ -16,21 +16,23 @@
 //!   one, which attached again), not the GPUI prototype's deck of terminals kept attached across selections, which the
 //!   old app never had. A terminal is made for whichever session is selected, listed or not, because a selection the
 //!   list cannot show (past a cut listing, say) is still the open session.
-//! - **Except while a directly integrated agent holds submitted work.** Its prompts wait in its surface until the agent
-//!   is ready or its turn ends (R-ATSYP), and only the surface holds them: dropping the set would lose every prompt
-//!   the user submitted while the agent started. So when the selection moves on while the surface holds submitted work
-//!   (`DirectAgentView::holds_submitted_work`), the pane parks the set instead, attached, under its own lease, and
-//!   not inert, so the queue still goes out in order while another session shows (R-CZFGC). Selecting the session
-//!   again mounts that very set, on the same attachment, rather than a new one. A parked set is dropped, its streams
-//!   with it, once its work settles and no note names a prompt it dropped or could not vouch for
-//!   (`DirectAgentView::names_unsent_work`), once the store proves its session gone or retired or shows its recovery
-//!   card (R-S4T8H: nothing attaches behind that card), or with its UI session (a reset or a displacement, through
-//!   [`PerSession`]). A parked session is not shown: nothing draws it, so it takes no keys (focus on an undrawn handle
-//!   takes none, `crate::focus`), and neither the automatic seen mark, which follows the open session
-//!   (`session_list::selection`), nor the pane's interaction watch, which reports attention only for the open session,
-//!   sees it. A queued prompt it sends still counts at the helm as the user's own (R-KAMR0), as it would in view. The
-//!   rest of the set carries on too: its shell tabs stay attached, and a transfer started in it finishes rather than
-//!   being cut off by the switch (R-CZFGC).
+//! - **Except while a directly integrated agent holds submitted work.** Its prompts wait in the supervisor's queue
+//!   (R-ATSYP), which needs no surface, but a prompt still on its way, a retraction waiting for its answer, or a prompt
+//!   waiting to be put back in the editor lives only in the surface: dropping the set would lose that answer, and with
+//!   it a prompt the user may need to send again or just took back. So when the selection moves on while the surface
+//!   holds submitted work (`DirectAgentView::holds_submitted_work`), or a note naming a prompt whose only copy it holds
+//!   (one it dropped, could not vouch for, or handed back to its own prompt history:
+//!   `DirectAgentView::names_unsent_work`) on a run that still takes prompts, the pane parks the set instead, attached,
+//!   under its own lease, and not inert, so that work still settles while another session shows (R-CZFGC). A note on a
+//!   run that takes none cannot be cleared by a send, so it keeps a set parked only until the user has seen it once.
+//!   Selecting the session again mounts that very set, on the same attachment, rather than a new one. A parked set is
+//!   dropped, its streams with it, once its work settles and no such note is left, once the store proves its session
+//!   gone or retired or shows its recovery card (R-S4T8H: nothing attaches behind that card), or with its UI session (a
+//!   reset or a displacement, through [`PerSession`]). A parked session is not shown: nothing draws it, so it takes no
+//!   keys (focus on an undrawn handle takes none, `crate::focus`), and neither the automatic seen mark, which follows
+//!   the open session (`session_list::selection`), nor the pane's interaction watch, which reports attention only for
+//!   the open session, sees it. The rest of the set carries on too: its shell tabs stay attached, and a transfer
+//!   started in it finishes rather than being cut off by the switch (R-CZFGC).
 //! - **One UI session.** The terminal is made with the current UI session's opener and retires with that session. The
 //!   pane keeps it in [`PerSession`], which compares the current UI session with the one it was made under each time
 //!   the pane reaches it, drawing included, so a terminal made for an earlier connection is never drawn or focused. The
@@ -647,13 +649,16 @@ impl SessionPane {
         self.report_unmounted_uploads(true, cx);
     }
 
-    /// Hold `previous`'s terminals out of view if its directly integrated agent holds submitted work (the module docs,
-    /// "Except while a directly integrated agent holds submitted work"), else let them go with it.
+    /// Hold `previous`'s terminals out of view if its directly integrated agent holds submitted work or a note naming a
+    /// prompt only it holds (the module docs, "Except while a directly integrated agent holds submitted work"), else
+    /// let them go with it. A note on a run that takes no prompts does not park the set: no send can clear it, so it
+    /// would park on every switch for as long as the session lists (`DirectAgentView::parks_on_switch`).
     ///
     /// A parked set is made live (not inert) even if the unavailable card had it inert: nothing draws it, and an inert
     /// surface sends nothing, so it would otherwise hold its queue until the user came back. Its stream still sends
-    /// only on a live attachment. The watch drops the set when its surface settles: no submitted work left and no
-    /// note naming a prompt it dropped or could not vouch for, which waits for the user to come back and read it.
+    /// only on a live attachment. The watch drops the set when its surface settles: no submitted work left and no note
+    /// naming a prompt only it holds. A note keeps the set parked until the user comes back to read it, whatever the
+    /// run; on a run that takes prompts, it then lasts until the user's next send.
     ///
     /// A session the store already proves gone or shows retired is never parked: the selection moved on because it
     /// went (a Delete, say), nothing can select it again, and the prune that would drop its set runs only on the next
@@ -677,7 +682,10 @@ impl SessionPane {
         let Some(view) = set.read(cx).main().direct_agent().cloned() else {
             return;
         };
-        if !view.read(cx).holds_submitted_work() {
+        // A note naming a prompt whose only copy is the surface counts too, already when the switch comes: the prompt
+        // history the note points to is the surface's own, so dropping the set would lose the prompt. Not on a run
+        // that takes no prompts, whose note no send can clear: that one parks only until the user has seen it.
+        if !view.read(cx).parks_on_switch() {
             return;
         }
         set.update(cx, |set, cx| set.set_inert(false, cx));

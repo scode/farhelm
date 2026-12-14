@@ -295,3 +295,29 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   the window had not yet drawn), and leaving the pressed row's identity to the window's own pairing of a press with the
   element it hit (row ids name the command or choice a row stands for, R-SAMRN), are executor decisions within that
   scope.
+- 2026-12-14 (R-89Q4W): retired the desktop app's send gate for a directly integrated agent's queued prompts: the app no
+  longer holds a queue, and prompts go straight to the single queue on the session's host, which decides when each goes
+  (`CONTRACT/direct-agents.md`, R-ATSYP). What still held of it moved: the held list's reading into R-DBDAA, the
+  pending-turn reasoning into the view's own documentation. Its accepted gap, the launch prompt's `UserPrompt` taking a
+  held prompt with the same text off the displayed list early, went with it, as did R-A70GF's matching gap: the held
+  list now follows the supervisor's queue updates, and no `UserPrompt` takes a prompt off it by text; source: PR 02 of
+  the `acp-supervisor-prompt-queue` plan.
+- 2026-12-14 (R-A70GF): retired the accepted gap that a prompt held waiting behind an unfinished `/clear` was dropped
+  without a warning when Restart replaced the agent (recorded 2026-12-13): Restart now names each prompt the old run
+  still held in a warning in the new run's transcript, whatever held it. Narrowed the refused-prompt gap: input on one
+  attachment is handled in order, so a prompt still unsettled when a later one settles was refused and is handed back,
+  and the gap now covers only a refused prompt with nothing sent after it, which also leaves Escape doing nothing until
+  the next reattach while Ctrl+C still interrupts. Added accepted gaps for two prompts on their way with the same
+  content, which the supervisor's answers cannot tell apart, and for another viewer's `/clear` during a reconnect making
+  a cut-off retraction read as never sent. A cut-off retraction goes back to the editor only when the snapshot rules out
+  that it was sent. A handed-back prompt comes back into the editor only when it holds no text, chips or upload under
+  way; otherwise its text goes to the prompt history and the note says how many attached files to add again. Source: PR
+  02 of the `acp-supervisor-prompt-queue` plan.
+- 2026-12-14 (R-CZFGC, R-DBDAA): a note naming a prompt only the surface holds parks the set until the user's next send
+  on a run that takes prompts, but only until the user has seen it on a run that takes none: no send can clear that
+  note, so parking on every switch would hold the set for as long as the session lists. Chips or an upload under way
+  hold Escape's retraction back but not its interrupt. A startup interrupt is dropped when held prompts, or one of the
+  user's on its way, take the turn over at once, erring toward interrupting nothing. Source: PR 02 of the
+  `acp-supervisor-prompt-queue` plan.
+
+retired: R-89Q4W

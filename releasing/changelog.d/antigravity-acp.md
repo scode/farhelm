@@ -71,14 +71,16 @@ as a dim "unhandled user_message_chunk" note rather than as a prompt. No current
 one.
 
 The desktop view draws the session as a transcript with a prompt editor: a prompt typed while the agent works goes at
-once and ends the turn it was on, while one typed before the previous prompt reached the agent, or while a permission
-question waits, waits in a local queue; a permission question shows the whole command or diff and is answered with its
-buttons, with `y`, `a`, `n` or a digit while the editor is empty, or with Option and a digit while a draft is typed;
-files and images you paste or drop appear as removable chips once they finish uploading to the host. Up and Down recall
-earlier prompts; a drag across rows copies them as shown; web addresses open on click (in the Mac app, a remote
-session's `localhost` address says whose port it is on hover, and Cmd-click opens it through a tunnel, as in a
-terminal); file paths offer the same checked download and copy as a path printed in a terminal. The transcript and the
-editor follow the terminal text size, and the transcript is a tab stop you can scroll with the keyboard.
+once and ends the turn it was on, while one typed while the agent starts, before the previous prompt reached the agent,
+or while a permission question waits, waits in a queue on the agent's host, so it still goes out after you close the
+app, switch sessions or lose the connection, and every window shows the same queue; a permission question shows the
+whole command or diff and is answered with its buttons, with `y`, `a`, `n` or a digit while the editor is empty, or with
+Option and a digit while a draft is typed; files and images you paste or drop appear as removable chips once they finish
+uploading to the host. Up and Down recall earlier prompts; a drag across rows copies them as shown; web addresses open
+on click (in the Mac app, a remote session's `localhost` address says whose port it is on hover, and Cmd-click opens it
+through a tunnel, as in a terminal); file paths offer the same checked download and copy as a path printed in a
+terminal. The transcript and the editor follow the terminal text size, and the transcript is a tab stop you can scroll
+with the keyboard.
 
 A web address or file path in a reply stays one link even if the agent formats part of it as bold or inline code. An
 address or path that contains or touches a visible escape such as `<U+202E>` stays plain text.
@@ -115,19 +117,20 @@ offers follow, each sent as a prompt. The line under the editor shows the curren
 (Added by the plan `acp-slash-commands`.)
 
 Farhelm discards waiting prompts without asking, even if the agent is busy, a question is open or starting the new
-conversation fails. The app discards its queue when it sends `/clear`. The host discards its own when it processes
-the command. If the connection drops, prompts on the host may still go through. Uploaded files stay on the host
-and attachments in the editor stay there.
+conversation fails. The host discards them when it processes the command and reports one count of what it discarded. If
+the connection drops, prompts on the host may still go through, including one you took back from the queue; a warning
+says so. Uploaded files stay on the host and attachments in the editor stay there.
 
 The app shows the new conversation only once Farhelm has saved it on the agent's host, so a dropped connection can no
 longer bring back the conversation you cleared after the app showed the new one, with later prompts and Restart going
 to the old conversation. If the connection drops before that save, the clear can still fail with a warning that the
 conversation was not cleared. (Added by the plan `clear-and-restart`.)
 
-`/clear`, `/model` and `/effort` are not queued like prompts: while the session is reconnecting, one is refused with a
-note and stays in the editor; the agent's own commands queue as prompts do. There is no `/mode` command yet. A model
-or effort picked with `/model` or `/effort` lasts until the agent stops: `/clear` keeps it, but Restart starts again from
-the session's launch settings, Restart with opens on them, and the session list and details bar keep naming them.
+`/clear`, `/model` and `/effort` never wait in the queue; the agent's own commands queue as prompts do. While the
+session is reconnecting, Enter sends nothing: a prompt or command is refused with a note and stays in the editor,
+attached files included. There is no `/mode` command yet. A model or effort picked with `/model` or `/effort` lasts
+until the agent stops: `/clear` keeps it, but Restart starts again from the session's launch settings, Restart with
+opens on them, and the session list and details bar keep naming them.
 
 From `farhelm agent`, the agent type is `--agent antigravity-acp`; it accepts `--prompt` and `--conversation` and cannot
 be the declared agent type of a `--command` launch.
@@ -162,8 +165,8 @@ both; register it again under another ID to reach it from the agent CLI.
 
 The later plan `antigravity-acp-mid-turn-prompts` amends this entry: Antigravity (ACP) takes a prompt while a turn is
 still open (one held open by a command the agent left running in the background, say), so its supervisor PR sends such a
-prompt at once instead of queueing it until the turn ends, and its desktop PR sends a prompt typed then at once rather
-than holding it in the editor's queue (the desktop sentence above already describes this). The open turn then ends as
+prompt at once instead of queueing it until the turn ends, and its desktop PR sends a prompt typed then at once (the
+desktop sentence above already describes this). The open turn then ends as
 finished, and the commands the agent left running keep running into the new turn. Nothing goes at once while a
 permission question waits or after a cancel. Prompts that arrive while the session is still starting now follow the
 initial prompt right away, oldest first. The session's metadata on the stream gains an optional flag for this, absent
@@ -177,32 +180,37 @@ prompt editor lights up once it takes prompts. Once it does, if no turn has star
 "Agent ready" line shows below the transcript as long as no prompt is also queued or on its way; neither shows when the
 session's initial prompt already started a turn (caveat: both can show again on reopening a long-running session with no
 turn running whose turns have all aged out of the transcript Farhelm keeps). Prompts typed while the agent starts wait
-in the editor's queue and go out in order once it is ready. A managed checkout's clone or update notices show while the
+in the host's queue and go out in order once it is ready. A managed checkout's clone or update notices show while the
 agent starts and hide once it is ready, staying if setup fails. When the agent could not be set up to take prompts, or
 Farhelm lost its connection to it, a calm line replaces the prompt editor and the transcript stays readable. Its review
 fixes also stop a Restart of an agent that had ended from opening on an "ended" line with no prompt editor.
 
 With the editor empty, Ctrl+C can interrupt a turn as soon as you send a prompt, even before the app shows the turn
-starting. Escape does the same once the local queue is empty. If another turn has already taken over when the
-interrupt arrives, it interrupts that turn. Escape takes back only the last queued prompt the window shows: if that
-prompt has just gone out to the agent before the window caught up, the press does nothing rather than cancelling the
-turn (and the background commands it carries); a second press, once the window shows the prompt sending, cancels it. This
-comes from the plan `queued-prompt-delivery`.
+starting. Escape does the same when no prompt is queued. If another turn has already taken over when the interrupt
+arrives, it interrupts that turn; one pressed while the agent starts does nothing when prompts you queued take over its
+first turn at once. With a prompt queued, Escape in an empty editor takes the newest one the window shows back into the
+editor, attached files included. If you have started a new draft or attached files meanwhile, it goes to the prompt
+history (Up) instead, with a note naming it and saying how many files to attach again. If that prompt has just gone out
+to the agent before the window caught up, the press does nothing rather than cancelling the turn (and the background
+commands it carries); a second press, once the window shows the prompt sending, cancels it. This comes from the plans
+`queued-prompt-delivery` and `acp-supervisor-prompt-queue`.
 
 The later plan `acp-viewer-step-order` amends this entry: a warning about something Farhelm refused (a `/clear` sent
 right after a prompt, say) no longer lands between a prompt and the turn it starts. Such a warning could make the app
 drop an early Ctrl+C or Escape, or leave a prompt sent while the agent started showing as waiting until you reconnected.
 
-Prompts queued in the app, with their attachments, go only to the run of the agent they were typed for. A reconnect to
-the same run still sends them. If the session comes back with another run (a Restart made while the agent was still
-starting, say), they are dropped with a note that the agent restarted, naming the first one, rather than sent into the
-new run; a prompt that was on its way and that the new run never got goes with them instead of coming back into the
-editor. The draft and its chips stay. This also comes from the plan `queued-prompt-delivery`, and bumps the protocol to
-105: the direct-agent snapshot now names its run.
+A prompt goes only to the run of the agent it was typed for. If the session comes back with another run (a Restart made
+while the prompt was on its way, say) and the new run never got it, it is dropped with a note that the agent restarted,
+naming it, rather than sent into the new run or put back in the editor. Restart starts the new run with nothing queued
+and names each prompt the old run still held in a warning, which shows below the conversation when the agent replays it
+on Restart. The draft and its chips stay. This also comes from the plan `queued-prompt-delivery`, and bumps the protocol
+to 105: the direct-agent snapshot now names its run.
 
-Prompts queued in the app keep going out while you look at another session: switching sessions no longer drops
-them, and coming back shows the same queue. A reconnect of the whole app still drops them. This also comes from the plan
-`queued-prompt-delivery`.
+Queued prompts keep going out while you look at another session, and coming back shows the same queue. At most 16
+prompts (128 KiB) can wait; past that the app keeps the draft and says why. A prompt the host does not take (while the
+agent's output is backed up, say) comes back to the editor once a later prompt of yours reaches the host; with none
+after it, it shows as sending until the app reconnects, and Escape does nothing meanwhile, though Ctrl+C still
+interrupts. This also comes from the plans `queued-prompt-delivery` and `acp-supervisor-prompt-queue`.
 
 When a prompt may not have reached the agent, the note naming it now stays beside the editor through a `/model` or
 `/effort` change, whether the change goes through or is refused; a refusal shows on its own line under the note instead

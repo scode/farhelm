@@ -121,10 +121,10 @@ use std::collections::VecDeque;
 
 use farhelm_proto::direct_agent::{
     ActiveTurn, CommandInfo, ConfigCategory, ConfigChoice, ConfigOption, DIRECT_AGENT_MAX_ID_BYTES,
-    DIRECT_AGENT_MAX_LIST, DirectAgentInput, DirectAgentOutput, ModeInfo, NoticeKind,
-    PermissionOption, PermissionOptionKind, PermissionOutcome, PermissionRequest, PlanEntry,
-    PlanStatus, SessionMeta, StopReason, ToolBody, ToolKind, ToolLocation, ToolOutcome,
-    diff_as_drawn,
+    DIRECT_AGENT_MAX_LIST, DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES, DIRECT_AGENT_MAX_QUEUED_PROMPTS,
+    DirectAgentInput, DirectAgentOutput, ModeInfo, NoticeKind, PermissionOption,
+    PermissionOptionKind, PermissionOutcome, PermissionRequest, PlanEntry, PlanStatus, SessionMeta,
+    StopReason, ToolBody, ToolKind, ToolLocation, ToolOutcome, diff_as_drawn, queued_prompt_bytes,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -134,8 +134,8 @@ use super::QueuedPromptIds;
 use super::antigravity::AcpAdapter;
 use super::checkpoint::{FORMAT_V1, FORMAT_V3};
 use super::driver::{
-    DirectAgentDriver, DriverPhase, DriverView, Effects, LaunchPlan, OutboundKind, QueueRemoval,
-    Rehydrate, StepBound, is_false,
+    DirectAgentDriver, DriverPhase, DriverView, Effects, LaunchPlan, OutboundKind, Rehydrate,
+    StepBound, held_prompt_label, is_false,
 };
 use super::transcript::{
     MAX_KEPT_LIST, clamp_label, clamp_text, fit_body, fit_locations, fits_stream_id, tool_wire_id,
@@ -182,19 +182,18 @@ pub(crate) const MAX_PENDING_PERMISSION_BYTES: usize = 256 * 1024;
 const MAX_RETAINED_ACTION_BYTES: usize = 2 * MAX_PENDING_PERMISSION_BYTES;
 
 /// The limit here applies to every prompt held at the supervisor, whoever
-/// sent it: a viewer, or another agent's delivery (R-D4659).
-pub(crate) const MAX_QUEUED_PROMPTS: usize = 16;
+/// sent it: a viewer, or another agent's delivery (R-D4659). It lives in the
+/// protocol crate so the desktop app can refuse a prompt this queue would
+/// refuse while it still has the draft to keep.
+pub(crate) const MAX_QUEUED_PROMPTS: usize = DIRECT_AGENT_MAX_QUEUED_PROMPTS;
 
-/// The most bytes the queued prompts take together, JSON-encoded as a
-/// snapshot carries them. Every viewer's catch-up snapshot lists them
-/// whole (R-6A50T), and a snapshot never drops one, since a viewer would
-/// then take a held prompt for an unsent one: an eighth of the stream's
-/// output bound leaves room for the pending permission requests (at most
-/// [`MAX_PENDING_PERMISSION_BYTES`]) and the trimmed session state beside
-/// them. Sixteen prompts at the prompt bound would not fit. The ids a
-/// snapshot or a queue update adds (`QueuedPrompt::id`, at most twenty
-/// digits each) are not counted: sixteen of them are well inside that room.
-pub(crate) const MAX_QUEUED_PROMPT_BYTES: usize = 128 * 1024;
+/// The most bytes the queued prompts take together, each measured as the
+/// checkpoint encodes it ([`QueuedPrompt::bytes`]). The protocol crate's
+/// constant says why the snapshot can afford this much beside the pending
+/// permission requests (at most [`MAX_PENDING_PERMISSION_BYTES`]); it is
+/// shared with the desktop app for the same reason as
+/// [`MAX_QUEUED_PROMPTS`].
+pub(crate) const MAX_QUEUED_PROMPT_BYTES: usize = DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES;
 
 /// The most tool calls the driver remembers ([`AcpState::calls`]): the
 /// running ones, for routing the agent's updates and cancelling them when
@@ -797,9 +796,12 @@ struct QueuedPrompt {
 
 impl QueuedPrompt {
     /// What it counts against [`MAX_QUEUED_PROMPT_BYTES`]: its encoded
-    /// size, since escaping can multiply a prompt's length.
+    /// size, since escaping can multiply a prompt's length. The protocol
+    /// crate's measure writes the same two fields this entry's checkpoint
+    /// encoding does, so the desktop app's estimate agrees with this count
+    /// (`a_queue_entry_measures_as_the_protocol_measures_it` pins that).
     fn bytes(&self) -> usize {
-        serde_json::to_vec(self).map_or(usize::MAX, |bytes| bytes.len())
+        queued_prompt_bytes(&self.text, &self.attachments)
     }
 }
 
@@ -1434,7 +1436,7 @@ impl AcpDriver {
                 NoticeKind::Warning,
                 format!(
                     "A queued prompt was not delivered ({}): {why}",
-                    held_prompt_label(&prompt)
+                    held_prompt_label(&prompt.text, prompt.attachments.len())
                 ),
             );
         }
@@ -2250,7 +2252,7 @@ impl AcpDriver {
         };
         if discarded.prompts != 0 {
             self.take_queue();
-            out.queue_removal = Some(QueueRemoval::Discarded);
+            out.queue_removed = true;
             self.queue_changed(None, out);
             let mut notice = discarded.notice();
             if let Some(why) = refusal {
@@ -3877,7 +3879,7 @@ impl DirectAgentDriver for AcpDriver {
             // about to get, the update showing why (R-HCKBW).
             DirectAgentInput::RetractQueued { id } => {
                 if self.retract(id) {
-                    out.queue_removal = Some(QueueRemoval::Retracted);
+                    out.queue_removed = true;
                     self.queue_changed(Some(id), out);
                 }
                 Ok(())
@@ -4133,33 +4135,6 @@ impl DirectAgentDriver for AcpDriver {
 /// ([`AcpDriver::conversation_fits`]).
 fn sendable_conversation(id: &str) -> bool {
     !id.is_empty() && id.len() <= MAX_SENT_CONVERSATION_ID && !id.chars().any(char::is_control)
-}
-
-/// The most characters of a prompt's text [`held_prompt_label`] quotes.
-const HELD_PROMPT_EXCERPT_CHARS: usize = 60;
-
-/// How a warning names a held prompt it says was not delivered: the start
-/// of its text, quoted and escaped (a newline shows as `\n`, a quote as
-/// `\"`), cut at [`HELD_PROMPT_EXCERPT_CHARS`] characters with `…`, and
-/// how many attachments it had. Escaped so that a prompt's own text can
-/// never pass for the rest of the notice; bounded (about ten bytes per
-/// character at worst) so a notice per prompt stays short whatever the
-/// prompts held.
-fn held_prompt_label(prompt: &QueuedPrompt) -> String {
-    let mut excerpt: String = prompt
-        .text
-        .chars()
-        .take(HELD_PROMPT_EXCERPT_CHARS)
-        .flat_map(char::escape_debug)
-        .collect();
-    if prompt.text.chars().nth(HELD_PROMPT_EXCERPT_CHARS).is_some() {
-        excerpt.push('…');
-    }
-    match prompt.attachments.len() {
-        0 => format!("\"{excerpt}\""),
-        1 => format!("\"{excerpt}\", 1 attachment"),
-        count => format!("\"{excerpt}\", {count} attachments"),
-    }
 }
 
 fn parse<T: DeserializeOwned + Default>(value: Value) -> T {

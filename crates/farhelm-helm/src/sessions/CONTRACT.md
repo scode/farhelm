@@ -134,9 +134,9 @@ The merged list and the viewer marks are the session list module's.
 
 **The terminal relay**
 
-- R-4DZA6: The helm relays one grid or direct-agent message per data frame unchanged, reading of an input message only
-  its kind and mouse fields (R-QFDQ8), admitting outbound frames to 1 MiB, 4,096 frames and 16 MiB per attachment;
-  client messages over 64 KiB end the attachment.
+- R-4DZA6: The helm relays one grid or direct-agent message per data frame unchanged and in order, reading of an input
+  message only its kind and mouse fields (R-QFDQ8), admitting outbound frames to 1 MiB, 4,096 frames and 16 MiB per
+  attachment; client messages over 64 KiB end the attachment.
 - R-9Z1BY: The helm, not the client, pauses the supervisor: `PauseOutput` at 2 MiB or 512 queued messages,
   `ResumeOutput` at 1.5 MiB and 384; client pause and resume are ignored.
 - R-G31KT: A paused grid or direct-agent stream is sent nothing, history included, until resumed, then what it owes;
@@ -464,8 +464,8 @@ test:crates/farhelm-helm/src/sessions_tests.rs::folder_checks_do_not_list_or_ref
 ### R-4DZA6: Terminal relay bounds
 
 An attachment carries one message per data frame in each direction. One row of the widest grid with its links can run to
-hundreds of KiB, hence the 1 MiB frame bound. The helm forwards each client message as one data frame and ends the
-attachment on a message over the 64 KiB input bound rather than forward it.
+hundreds of KiB, hence the 1 MiB frame bound. The helm forwards each client message as one data frame, in the order the
+client sent them, and ends the attachment on a message over the 64 KiB input bound rather than forward it.
 
 The relay forwards every message whole and unchanged in both directions, and never withholds one. It reads nothing of
 the outbound messages. Of each input message it reads only the message's kind and, for mouse input, its mouse fields, to

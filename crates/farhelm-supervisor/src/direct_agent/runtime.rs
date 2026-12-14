@@ -164,7 +164,7 @@ use std::time::Duration;
 use agent_host::protocol::{ChildExit, Info, InputOutcome, StdinState, Stream};
 use farhelm_proto::direct_agent::{
     ActiveTurn, DIRECT_AGENT_MAX_PROMPT_MESSAGE, DirectAgentInput, DirectAgentOutput,
-    DirectAgentPhase, DirectAgentSnapshot, NoticeKind,
+    DirectAgentPhase, DirectAgentSnapshot, NoticeKind, QueuedPrompt,
 };
 use farhelm_proto::{FailedRun, SessionStatus};
 use tokio::sync::{Notify, broadcast, watch};
@@ -173,11 +173,9 @@ use super::checkpoint::{
     self, CheckpointV1Out, ExitV1, IntentV1, MAX_INTENT_BYTES, MAX_INTENTS, MAX_PARTIAL,
     MAX_STDERR_TAIL, Restored, RuntimeV1Out, Unreadable,
 };
-use super::driver::{
-    DirectAgentDriver, DriverPhase, Effects, LaunchPlan, OutboundKind, QueueRemoval, Rehydrate,
-};
+use super::driver::{DirectAgentDriver, DriverPhase, Effects, LaunchPlan, OutboundKind, Rehydrate};
 use super::transcript::{
-    Transcript, clamp_text, current_run_checkout_notices, fit_event, snapshot,
+    Transcript, clamp_text, current_run_checkout_notices, current_run_warnings, fit_event, snapshot,
 };
 use crate::hosts::HostProcess;
 use crate::hosts::agent_client::{AgentConnection, AgentEvent, CheckpointReply};
@@ -278,8 +276,9 @@ const VIEWER_BACKLOG: usize = 4096;
 /// `UserPrompt` is directly followed by its `TurnStarted` (R-6A50T), and a
 /// startup step's prompts come ahead of the deferred `PhaseChanged`. Sent
 /// one at a time, a viewer's own refusal warning could land between them
-/// (`service::direct_stream`), and the desktop app would then read a held
-/// startup prompt as still waiting. A batch lets the sender write a whole
+/// (`service::direct_stream`), and the desktop app would then read a
+/// startup prompt's turn as not started yet, which decides whether an early
+/// Escape may interrupt it. A batch lets the sender write a whole
 /// step before it looks at anything else. It changes nothing on the wire:
 /// each event is still its own data frame.
 pub(crate) type DirectEventBatch = Arc<[DirectAgentOutput]>;
@@ -428,7 +427,8 @@ pub(crate) struct Core {
     transcript: Transcript,
     /// The carried transcript, set aside while `session/load` replays the
     /// conversation's history into `transcript`, which starts with this
-    /// run's checkout notices.
+    /// run's checkout notices. A replay that finishes takes this run's
+    /// warnings from it, issued before the replay began (`apply`).
     set_aside: Option<Transcript>,
     stdout: Lines,
     stderr: Lines,
@@ -479,11 +479,10 @@ pub(crate) struct Core {
     /// changed only the queue (adding a prompt, discarding or retracting
     /// one).
     urgent: bool,
-    /// The transcript was replaced or queued prompts discarded since
-    /// viewers last caught up. Either needs a new snapshot (`sync_viewers`).
-    /// A discard still ends viewers' streams although its queue update
-    /// carries it, because the desktop app settles its own `/clear` from
-    /// that snapshot (`CONTRACT.md`, R-ZE9PQ); a retraction does not.
+    /// The transcript was replaced since viewers last caught up, which no
+    /// live event can take back, so they need a new snapshot
+    /// (`sync_viewers`). A removal from the queue never sets this: its live
+    /// queue update is all a viewer needs (`CONTRACT.md`, R-ZE9PQ).
     reset_viewers: bool,
     /// Local order for checkpoint acceptance ([`Self::recorded_through`]).
     /// A queue removal ([`Self::unsaved_queue_change`]) or a clear's opening
@@ -491,7 +490,7 @@ pub(crate) struct Core {
     /// no position in the host's input stream.
     next_input_seq: u64,
     /// Sequence of the latest removal from the queue at the user's request
-    /// (a `/clear`'s discard or a retraction, `Effects::queue_removal`)
+    /// (a `/clear`'s discard or a retraction, `Effects::queue_removed`)
     /// that no checkpoint the host accepted holds yet. Its checkpoint
     /// covers all earlier ones too. Until then nothing reaches viewers and
     /// an attach is refused (module docs, "Publishing a removal from the
@@ -1501,19 +1500,15 @@ impl Core {
             events,
             rehydrate,
             fresh_transcript,
-            queue_removal,
+            queue_removed,
         } = out;
         // A removal at the user's request waits for a checkpoint before any
         // viewer sees it (module docs, "Publishing a removal from the
         // queue"), so the step asks for one at once.
-        if let Some(removal) = queue_removal {
+        if queue_removed {
             self.unsaved_queue_change = Some(self.next_input_seq);
             self.next_input_seq += 1;
             self.urgent = true;
-            match removal {
-                QueueRemoval::Discarded => self.reset_viewers = true,
-                QueueRemoval::Retracted => {}
-            }
         }
         // A cleared conversation starts an empty transcript, with no mark
         // of earlier events omitted, before this step's events: they are
@@ -1538,6 +1533,7 @@ impl Core {
                 self.notice(NoticeKind::Warning, warning);
             }
         }
+        let mut replaced_warnings = Vec::new();
         // Only a replay's start and a failed replay replace what viewers
         // hold; one that finishes keeps the transcript viewers re-attached
         // to at its start, and only drops what was set aside, which no
@@ -1565,7 +1561,22 @@ impl Core {
                 self.set_aside = Some(carried);
             }
             Some(Rehydrate::Done) => {
-                self.set_aside = None;
+                // The replay took the carried transcript's place, and with it
+                // the warnings this run gave before the replay began: above
+                // all a Restart's, naming each prompt the old run still held
+                // (R-ACCKR), which no viewer would see again. They go out
+                // again after the replay, as the newest events, which no trim
+                // reaches soon; ahead of a long replay they would be the
+                // first to go. A failed replay needs none of this: it puts
+                // the carried transcript back, warnings and all.
+                //
+                // They go ahead of this step's own events: the step that
+                // ends the load can also send the first prompt held while
+                // the agent started, and warnings after its `UserPrompt`
+                // would land inside the new run's first turn.
+                if let Some(carried) = self.set_aside.take() {
+                    replaced_warnings = current_run_warnings(&carried);
+                }
             }
             Some(Rehydrate::Failed) => {
                 if let Some(kept) = self.set_aside.take() {
@@ -1573,6 +1584,9 @@ impl Core {
                 }
             }
             None => {}
+        }
+        for warning in replaced_warnings {
+            self.emit(warning);
         }
         for event in events {
             self.emit(event);
@@ -1607,15 +1621,12 @@ impl Core {
         // step that opens the session can also send a prompt (the launch's,
         // or one held while the agent started), and every viewer must have
         // that prompt's `UserPrompt` and `TurnStarted` by the time it reads
-        // `Ready` (R-6A50T). The desktop app is why the order matters for an
-        // agent that takes prompts only between turns: it sends its own
-        // waiting prompts on `Ready` unless it knows of a running turn
-        // (R-89Q4W), and one sent then would only wait behind that turn
-        // here, out of the user's reach. An agent that takes a prompt
-        // mid-turn gets the desktop's prompts at once either way, ending the
-        // open turn, unless a permission request waits or a cancel was sent
-        // (R-S4ME6); its viewers are still owed the order, since each must
-        // know of the running turn by the time it reads `Ready`. A failure or
+        // `Ready` (R-6A50T). A viewer reads `Ready` with no turn known as an
+        // idle agent: the desktop app shows its ready cue and `● ready`
+        // header then, and takes a prompt typed next for one the agent
+        // starts at once, which Escape may interrupt before its echo. Told
+        // before the launch prompt's turn, `Ready` would show an idle agent
+        // that is in fact working. A failure or
         // a lost session still comes first, ahead of the notice saying why.
         // [`Self::apply`] tells a deferred `Ready` once its events are out,
         // so a prompt of any later step follows it.
@@ -2023,8 +2034,9 @@ impl Core {
     }
 
     /// What a Restart would carry from this core
-    /// ([`DirectAgentHandle::carried_run`]): the transcript and the
-    /// conversation it belongs to.
+    /// ([`DirectAgentHandle::carried_run`]): the transcript, the
+    /// conversation it belongs to, and the prompts still waiting, which the
+    /// Restart drops.
     ///
     /// The conversation is the driver's, and not
     /// [`CoreStatus::conversation`], which withholds a cleared
@@ -2038,6 +2050,7 @@ impl Core {
         CarriedRun {
             transcript: self.transcript_events(),
             conversation: self.driver.view().conversation,
+            queued: self.driver.queued_prompts(),
         }
     }
 
@@ -2167,6 +2180,13 @@ impl Stopped {
 pub(crate) struct CarriedRun {
     pub(crate) transcript: Vec<DirectAgentOutput>,
     pub(crate) conversation: Option<String>,
+    /// The prompts the run still held for its agent. A Restart starts the
+    /// new run with an empty queue, and stopping the old agent tells its
+    /// closed runtime nothing, so no driver ever drops these with a
+    /// warning; the carry writes one per prompt into the transcript the new
+    /// run shows (`service::core::direct_agents::restart_carry`), or the
+    /// user would never learn they did not go.
+    pub(crate) queued: Vec<QueuedPrompt>,
 }
 
 /// What [`DirectAgentHandle::close_if`] read of a run at the moment it
@@ -2352,6 +2372,13 @@ struct SharedState {
     /// so this stays what that core knew, and the session list keeps not offering
     /// Restart (R-3XDE5) rather than offer one only to refuse it.
     continues_none: bool,
+    /// The prompts the core this runtime dropped ([`drop_core_and_viewers`])
+    /// still held for its agent. Nothing sends them once the host is gone
+    /// or refused for good, and no driver drops them with a warning, since
+    /// no exit record is read; a later Restart names each in the new run's
+    /// transcript instead (R-ACCKR; [`DirectAgentHandle::carried_run`]), as
+    /// it does for a run whose core it closes. Empty until a core is dropped.
+    dropped_queue: Vec<QueuedPrompt>,
     /// The agent host's own process as this runtime adopted it: the peer of
     /// the connection whose `Info` carried this session's tag (`serve`),
     /// pinned to its start identity. `None` before the first adoption, or
@@ -2484,6 +2511,7 @@ impl DirectAgentHandle {
                 checkpoint_stored: false,
                 child: config.pinned_child,
                 continues_none: false,
+                dropped_queue: Vec::new(),
                 host: None,
             }),
             status,
@@ -2516,6 +2544,7 @@ impl DirectAgentHandle {
                 checkpoint_stored: false,
                 child: None,
                 continues_none: false,
+                dropped_queue: Vec::new(),
                 host: None,
             }),
             status: watch::channel(status).0,
@@ -2667,9 +2696,10 @@ impl DirectAgentHandle {
     /// the runtime is connected to its host, with the link's reason, and
     /// while a cleared conversation or a removal from the queue waits for a
     /// checkpoint (module docs). The receiver closes on re-adoption,
-    /// transcript replacement, a `/clear` discarding queued prompts, a host
-    /// found unusable for good or gone, or runtime closure. Reattach for the
-    /// current transcript and queue (R-ZE9PQ).
+    /// transcript replacement, a host found unusable for good or gone, or
+    /// runtime closure; reattach for the current transcript and queue. A
+    /// change to the queue, a `/clear`'s discard included, arrives on it as
+    /// a live queue update instead (R-ZE9PQ).
     pub(crate) fn attach(
         &self,
     ) -> Result<(DirectAgentOutput, broadcast::Receiver<DirectEventBatch>), NotServing> {
@@ -2901,13 +2931,16 @@ impl DirectAgentHandle {
     /// What a Restart carries from this run, read together under the
     /// state lock so the transcript is the conversation's it names: the
     /// transcript (empty with no core), the conversation the core is in
-    /// (R-K32D7; a cleared one not yet saved included, [`Core::carried_run`]).
+    /// (R-K32D7; a cleared one not yet saved included, [`Core::carried_run`]),
+    /// and the prompts it still held, which the Restart names as not
+    /// delivered. A core dropped with its host still gives its prompts
+    /// (`SharedState::dropped_queue`), though nothing else.
     /// A core still catching up with its host's tail is not the one read
     /// here: `serve` installs a core only once it has caught up, or once its
     /// output waits for room (`INTERNALS.md`, R-K32D7).
     ///
     /// A cleared conversation not yet saved whose host is gone is carried
-    /// as nothing: no transcript and no conversation. Nothing will ever
+    /// as its held prompts alone: no transcript and no conversation. Nothing will ever
     /// checkpoint that core again, so naming the conversation would refuse
     /// every unnamed Restart (and a bulk replace) with "try again shortly"
     /// for good. The clear ended with the host, as one a reconnect rebuilds
@@ -2919,16 +2952,28 @@ impl DirectAgentHandle {
         let nothing = CarriedRun {
             transcript: Vec::new(),
             conversation: None,
+            queued: Vec::new(),
         };
         match state.core.as_ref() {
+            // The prompts the clear held went with the host too, so they
+            // are still named as not delivered.
             Some(core) if core.opening_unsaved() => match self.shared.status.borrow().link {
-                Link::Gone => nothing,
+                Link::Gone => CarriedRun {
+                    queued: core.driver.queued_prompts(),
+                    ..nothing
+                },
                 Link::Connecting | Link::Connected | Link::Unavailable { .. } | Link::Closed => {
                     core.carried_run()
                 }
             },
             Some(core) => core.carried_run(),
-            None => nothing,
+            // A core dropped with its host (gone, or refused for good)
+            // carries no transcript (R-KTME5), but the prompts it still held
+            // never went and nothing else names them.
+            None => CarriedRun {
+                queued: state.dropped_queue.clone(),
+                ..nothing
+            },
         }
     }
 }
@@ -2972,21 +3017,21 @@ fn publish(core: &mut Core, viewers: &broadcast::Sender<DirectEventBatch>) {
 /// lock, so an attach pairs its snapshot with exactly the events after it.
 ///
 /// A `session/load` replay starting or failing and a fresh conversation
-/// replace the transcript, which no live event can do (R-6A50T). A
-/// `/clear`'s discard has a live queue update, but the desktop app still
-/// settles its own `/clear` from a fresh snapshot, so it too ends the
-/// receivers (R-ZE9PQ). End the old receivers so each viewer attaches
-/// again. Taking the snapshot under this same lock keeps a new viewer from
-/// subscribing to the channel that served the old state (R-05KGH).
+/// replace the transcript, which no live event can do (R-6A50T), so they
+/// end the old receivers and each viewer attaches again. A `/clear`'s
+/// discard and a retraction do not: their live queue update carries the
+/// change (R-ZE9PQ). Taking the snapshot under this same lock keeps a new
+/// viewer from subscribing to the channel that served the old state
+/// (R-05KGH).
 ///
 /// While a cleared conversation or a removal from the queue is unsaved
 /// ([`Core::opening_unsaved`], [`Core::queue_change_unsaved`]), nothing
 /// goes out: the viewers keep what they were last shown and their
 /// receivers, and the step's events wait with every later step's, until
 /// the host accepts a checkpoint holding it. Then the waiting events go
-/// out in order as one batch, or a pending reset ends the receivers as
-/// above and the snapshot they attach again with carries what the waiting
-/// events said.
+/// out in order as one batch (a removal's queue update among them), or a
+/// pending reset ends the receivers as above and the snapshot they attach
+/// again with carries what the waiting events said.
 fn sync_viewers(state: &mut SharedState) {
     let Some(core) = state.core.as_mut() else {
         return;
@@ -3095,7 +3140,8 @@ async fn run(shared: Arc<Shared>, config: RuntimeConfig) {
                 // than handed a channel about to end. The core goes with
                 // them: a Restart of a session whose host is gone carries
                 // no transcript (R-BQ832; `service/core/host_launch`
-                // `CONTRACT.md`, R-KTME5).
+                // `CONTRACT.md`, R-KTME5), only a warning for each prompt
+                // the core still held (`SharedState::dropped_queue`).
                 set_link(&shared, Link::Gone);
                 drop_core_and_viewers(&shared);
                 return;
@@ -3166,13 +3212,20 @@ async fn run(shared: Arc<Shared>, config: RuntimeConfig) {
 /// End the runtime's service of its core for good: the core goes, and the
 /// viewers' channel is replaced, which ends every receiver of the old one.
 /// For a host the runtime will never read again; the published status is
-/// left as it was.
+/// left as it was. What a later read still needs from the core is kept
+/// apart: whether its agent continues no conversation, and the prompts it
+/// still held, for a Restart to name.
 fn drop_core_and_viewers(shared: &Shared) {
     let mut state = shared.state.lock().expect("direct agent state lock");
     state.continues_none = state
         .core
         .as_ref()
         .is_some_and(Core::continues_no_conversation);
+    state.dropped_queue = state
+        .core
+        .as_ref()
+        .map(|core| core.driver.queued_prompts())
+        .unwrap_or_default();
     state.core = None;
     end_receivers(&mut state);
 }

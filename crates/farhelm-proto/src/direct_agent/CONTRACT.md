@@ -1,5 +1,5 @@
 +++
-summary = "Direct-agent stream format: how a directly integrated agent's session reaches its viewer as protocol-neutral events and what the viewer sends back; 't'-tagged JSON in both directions, decode bounds, the prompt size bound, attachments as host paths, how a viewer draws a diff."
+summary = "Direct-agent stream format: how a directly integrated agent's session reaches its viewer as protocol-neutral events and what the viewer sends back; 't'-tagged JSON in both directions, decode bounds, the prompt size and prompt-queue bounds, attachments as host paths, how a viewer draws a diff."
 depends = ["crates/farhelm-proto", "crates/farhelm-proto/src/grid"]
 implements = ["checkouts","direct-agents","durability-and-upgrades","security","session-view","sessions-restart"]
 
@@ -48,7 +48,8 @@ than a grid is R-HJEGZ.
   every identifier, label and list bounded (and a permission request offers at least one option); identifiers refuse
   control characters.
 - R-7KWMV: An output message is at most 1 MiB and an input message at most 64 KiB; an encoded prompt is held to 60 KiB,
-  strictly below the input ceiling (R-4DZA6), by the composer and the supervisor both.
+  strictly below the input ceiling (R-4DZA6), by the composer and the supervisor both; the prompt queue's bounds and
+  measure are shared from here (detail).
 - R-MQ6EB: A prompt's attachments are at most 32 absolute host paths of at most 4096 bytes without control characters
   (the app sends upload paths; nothing checks that), never file contents.
 
@@ -185,8 +186,7 @@ A prompt's `UserPrompt` comes when the prompt goes to the agent, directly follow
 event between them; a held prompt that goes to the agent leaves the held list by a queue update before its `UserPrompt`,
 and one discarded or taken back leaves by a queue update alone. A viewer whose prompt's fate a reconnect cut off
 therefore finds it in the transcript or among the held prompts, and calls it unsent only when it is in neither
-(R-PXT0D). If a clear followed that send and neither shows it, its fate stays uncertain (R-A70GF). A discard also still
-makes the supervisor detach its viewers, so each gets a fresh snapshot (R-ZE9PQ).
+(R-PXT0D). If a clear followed that send and neither shows it, its fate stays uncertain (R-A70GF).
 
 A `session/load` replay (R-TK73X) carries the conversation's earlier prompts as `UserPrompt` events too, with no
 `TurnStarted` after them, and runs only while the phase is starting. No prompt goes to the agent before it is ready
@@ -207,8 +207,8 @@ test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::held_prompts_follow_
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_prompt_with_a_held_prompts_text_leaves_the_held_list_alone,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::the_phase_is_pinned_and_required,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_loads_replayed_prompts_come_while_starting_and_the_launch_turn_before_ready,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_replayed_prompt_while_starting_does_not_hold_the_queue,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_launch_turn_before_ready_holds_the_queue_until_it_ends,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_replayed_prompt_does_not_settle_a_held_prompt_with_its_text,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_launch_turn_before_ready_is_a_turn_of_this_run,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_ready_cue_shows_after_a_loads_replay,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::a_starting_or_failed_snapshot_puts_the_runs_startup_notices_ahead,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_long_replay_keeps_the_runs_startup_notices_in_a_failed_snapshot,
@@ -253,8 +253,16 @@ The prompt bound is measured on the encoded message, since escaping can multiply
 it before sending, so a prompt it accepted never ends the attachment at the helm's frame bound. The supervisor enforces
 the same bound on decode.
 
+The supervisor's prompt-queue bounds (R-ACCKR: `DIRECT_AGENT_MAX_QUEUED_PROMPTS`,
+`DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES`, each prompt measured by `queued_prompt_bytes`, the length of its checkpoint
+queue entry) live here too, so the composer refuses a prompt the queue would refuse before it clears the editor, while
+the supervisor's refusal stays the authority. A supervisor and a desktop of other builds meet at one protocol version
+(R-AF6SM), so changing a bound or the measure bumps the protocol (R-BHMV9).
+
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::prompt_bound_is_below_the_frame_ceiling,
-test:crates/farhelm-proto/src/direct_agent/tests.rs::decode_holds_prompts_to_their_bound
+test:crates/farhelm-proto/src/direct_agent/tests.rs::decode_holds_prompts_to_their_bound,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::a_held_prompt_is_measured_as_the_checkpoint_encodes_it,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_queue_entry_measures_as_the_protocol_measures_it
 
 ### R-MQ6EB: Attachments
 

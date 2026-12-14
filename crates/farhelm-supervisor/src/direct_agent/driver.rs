@@ -69,6 +69,36 @@ pub(crate) fn is_false(value: &bool) -> bool {
     !*value
 }
 
+/// The most characters of a prompt's text [`held_prompt_label`] quotes.
+const HELD_PROMPT_EXCERPT_CHARS: usize = 60;
+
+/// How a warning names a held prompt it says was not delivered: the start
+/// of its text, quoted and escaped (a newline shows as `\n`, a quote as
+/// `\"`), cut at [`HELD_PROMPT_EXCERPT_CHARS`] characters with `…`, and
+/// how many attachments it had. Escaped so that a prompt's own text can
+/// never pass for the rest of the notice; bounded (about ten bytes per
+/// character at worst) so a notice per prompt stays short whatever the
+/// prompts held.
+///
+/// Shared by every driver and the runtime, so a prompt dropped because the
+/// agent ended and one dropped because Restart replaced the agent read the
+/// same way (`super::runtime::CarriedRun::queued`).
+pub(crate) fn held_prompt_label(text: &str, attachments: usize) -> String {
+    let mut excerpt: String = text
+        .chars()
+        .take(HELD_PROMPT_EXCERPT_CHARS)
+        .flat_map(char::escape_debug)
+        .collect();
+    if text.chars().nth(HELD_PROMPT_EXCERPT_CHARS).is_some() {
+        excerpt.push('…');
+    }
+    match attachments {
+        0 => format!("\"{excerpt}\""),
+        1 => format!("\"{excerpt}\", 1 attachment"),
+        count => format!("\"{excerpt}\", {count} attachments"),
+    }
+}
+
 /// What a message written to the agent's stdin is, for what the user is
 /// told if it is lost and for whether its loss matters at all.
 ///
@@ -167,21 +197,10 @@ pub(crate) struct Effects {
     /// until a checkpoint holding it is accepted, and warns if the core is
     /// replaced first. Prompts dropped because the run cannot send them are
     /// not this: nothing the user asked for is undone if that is lost.
-    pub(crate) queue_removal: Option<QueueRemoval>,
-}
-
-/// What took prompts out of the queue at the user's request
-/// ([`Effects::queue_removal`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum QueueRemoval {
-    /// A `/clear` discarded every waiting prompt. Until the desktop app
-    /// follows the queue from its live updates alone, viewers also attach
-    /// again for a snapshot after this (`CONTRACT.md`, R-ZE9PQ).
-    Discarded,
-    /// A viewer took back one waiting prompt
-    /// (`DirectAgentInput::RetractQueued`). Its live queue update is all
-    /// viewers need.
-    Retracted,
+    /// Both kinds reach viewers the same way, as the step's live queue
+    /// update on their existing attachment (`CONTRACT.md`, R-ZE9PQ), so the
+    /// runtime need not know which it was.
+    pub(crate) queue_removed: bool,
 }
 
 /// The two ends of replaying a conversation's history into the transcript
@@ -224,13 +243,13 @@ impl Effects {
             events,
             rehydrate,
             fresh_transcript,
-            queue_removal,
+            queue_removed,
         } = self;
         outbound.is_empty()
             && events.is_empty()
             && rehydrate.is_none()
             && !fresh_transcript
-            && queue_removal.is_none()
+            && !queue_removed
     }
 
     pub(crate) fn event(&mut self, event: DirectAgentOutput) {

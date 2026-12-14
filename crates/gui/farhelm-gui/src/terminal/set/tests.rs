@@ -5086,6 +5086,20 @@ fn attach_direct_in(
     phase: farhelm_proto::direct_agent::DirectAgentPhase,
     run: [u8; 16],
 ) {
+    attach_direct_holding(window, agents, index, phase, run, &[]);
+}
+
+/// [`attach_direct_in`] with the supervisor holding `held` in its prompt queue, oldest first, ids counting from 1: what
+/// a snapshot shows of prompts the host queued, for the tests of a prompt the host already holds or one the user takes
+/// back.
+fn attach_direct_holding(
+    window: &mut Window<'_>,
+    agents: &OpenedAgents,
+    index: usize,
+    phase: farhelm_proto::direct_agent::DirectAgentPhase,
+    run: [u8; 16],
+    held: &[&str],
+) {
     {
         let mut agents = agents.borrow_mut();
         let agent = &mut agents[index].0;
@@ -5098,7 +5112,7 @@ fn attach_direct_in(
                 plan: Vec::new(),
                 turn: None,
                 pending_permissions: Vec::new(),
-                queued_prompts: Vec::new(),
+                queued_prompts: queue(held, 1),
                 transcript: Vec::new(),
                 earlier_omitted: false,
             },
@@ -5107,6 +5121,19 @@ fn attach_direct_in(
     }
     settle(window.cx);
     test_support::redraw(window.cx);
+}
+
+/// The prompts `texts` as the supervisor lists them in a snapshot or a queue update, ids counting up from `first`.
+fn queue(texts: &[&str], first: u64) -> Vec<farhelm_proto::direct_agent::QueuedPrompt> {
+    texts
+        .iter()
+        .zip(first..)
+        .map(|(text, id)| farhelm_proto::direct_agent::QueuedPrompt {
+            id,
+            text: (*text).into(),
+            attachments: Vec::new(),
+        })
+        .collect()
 }
 
 /// The user chooses the direct-agent surface `view`: the focus coordinator focuses its handle, which hands focus to
@@ -5124,20 +5151,35 @@ fn choose_direct(window: &mut Window<'_>, view: &Entity<crate::direct_agent::Dir
 
 // ---- A direct agent's submitted work across a session switch -------------------------------------------------------
 
-/// The texts of the prompts direct-agent stream `index` carried to the helm since the last call, in order. A prompt
-/// the stream dropped for want of an attachment is not one the helm got, so only delivered ones count.
-fn sent_prompts(agents: &OpenedAgents, index: usize) -> Vec<String> {
+/// The input direct-agent stream `index` carried to the helm since the last call, in order. Input the stream dropped
+/// for want of an attachment is not input the helm got, so only delivered input counts.
+fn sent_inputs(
+    agents: &OpenedAgents,
+    index: usize,
+) -> Vec<farhelm_proto::direct_agent::DirectAgentInput> {
     use farhelm_helm_client::fake::terminal::FakeStreamRequest;
-    use farhelm_proto::direct_agent::DirectAgentInput;
     agents.borrow_mut()[index]
         .0
         .received()
         .into_iter()
         .filter_map(|request| match request {
             FakeStreamRequest::Input {
-                input: DirectAgentInput::SendPrompt { text, .. },
+                input,
                 delivered: true,
-            } => Some(text),
+            } => Some(input),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The texts of the prompts direct-agent stream `index` carried to the helm since the last call, in order
+/// ([`sent_inputs`]; other input is dropped unread).
+fn sent_prompts(agents: &OpenedAgents, index: usize) -> Vec<String> {
+    use farhelm_proto::direct_agent::DirectAgentInput;
+    sent_inputs(agents, index)
+        .into_iter()
+        .filter_map(|input| match input {
+            DirectAgentInput::SendPrompt { text, .. } => Some(text),
             _ => None,
         })
         .collect()
@@ -5166,6 +5208,19 @@ fn ready() -> farhelm_proto::direct_agent::DirectAgentOutput {
     }
 }
 
+/// The supervisor's live queue update listing `texts`, ids counting up from `first`, with `retracted` naming the prompt
+/// a viewer took back, if one did.
+fn queue_updated(
+    texts: &[&str],
+    first: u64,
+    retracted: Option<u64>,
+) -> farhelm_proto::direct_agent::DirectAgentOutput {
+    farhelm_proto::direct_agent::DirectAgentOutput::QueueUpdated {
+        prompts: queue(texts, first),
+        retracted,
+    }
+}
+
 /// The supervisor relaying `text` as it sends it to the agent, with its turn's start right after (R-6A50T).
 fn echo(text: &str) -> Vec<farhelm_proto::direct_agent::DirectAgentOutput> {
     use farhelm_proto::direct_agent::DirectAgentOutput;
@@ -5182,12 +5237,14 @@ fn echo(text: &str) -> Vec<farhelm_proto::direct_agent::DirectAgentOutput> {
 }
 
 /// Session a's direct-agent surface, open and live with the agent still starting, and a prompt typed into it and
-/// submitted, which waits in the surface's queue: the moment the review finding found a session switch dropped it.
+/// submitted. It goes to the host at once (R-ATSYP), and the surface keeps it as on its way until the supervisor's
+/// answer settles it (R-A70GF): the moment a session switch must not drop the surface, or a cut-off prompt would never
+/// be settled or named.
 ///
 /// The surface comes back as a weak handle on purpose. The pane's release of a settled surface is what closes its
 /// stream, and a strong handle held by the test would keep the surface, and so the stream, alive whatever the pane
 /// did: the "stays attached" checks would pass for the wrong reason and the "lets it go" checks could never pass.
-fn queued_while_starting(
+fn sent_while_starting(
     cx: &mut TestAppContext,
 ) -> (
     Window<'_>,
@@ -5212,14 +5269,14 @@ fn queued_while_starting(
     keys(window.cx, "f i r s t enter");
     assert_eq!(
         sent_prompts(&agents, 0),
-        Vec::<String>::new(),
-        "the premise: a starting agent takes no prompt"
+        ["first"],
+        "the premise: the prompt goes to the host at once"
     );
     assert!(
         window
             .cx
             .update(|_, cx| view.read(cx).holds_submitted_work()),
-        "the premise: the prompt waits in the surface"
+        "the premise: the surface keeps it as on its way"
     );
     (window, agents, view.downgrade())
 }
@@ -5238,17 +5295,15 @@ fn still_holds(
         .update(|_, cx| view.read(cx).holds_submitted_work())
 }
 
-/// The review finding behind R-CZFGC's parked surface: a prompt submitted while the agent started waited only in the
-/// surface, and selecting another session dropped the surface with it, so it never went and nothing said so (R-ATSYP:
-/// the waiting prompts go in order once it is ready). Specified: with "first" queued while a starts, a click on b's
-/// row shows b and leaves a's direct-agent stream attached, with no second stream; the agent's move to ready then
-/// sends "first" once while b is still the open session; once its echo settles it, a's stream closes, since nothing
-/// is left to deliver.
+/// The review finding behind R-CZFGC's parked surface: selecting another session dropped a surface with submitted work
+/// in it, and with it whatever would have settled that work or named it lost. A prompt on its way is such work: only
+/// the supervisor's answer, or the next snapshot, says whether it arrived. Specified: with "first" sent while a starts,
+/// a click on b's row shows b and leaves a's direct-agent stream attached, with no second stream; the supervisor's
+/// queue update listing "first" then settles it while b is still the open session, and a's stream closes, since nothing
+/// is left to settle. Nothing is sent again.
 #[gpui::test]
-fn a_prompt_queued_while_starting_goes_once_ready_while_another_session_is_open(
-    cx: &mut TestAppContext,
-) {
-    let (mut window, agents, _) = queued_while_starting(cx);
+fn a_prompt_on_its_way_settles_while_another_session_is_open(cx: &mut TestAppContext) {
+    let (mut window, agents, _) = sent_while_starting(cx);
 
     click(window.cx, "session-row-b");
     settle(window.cx);
@@ -5264,21 +5319,23 @@ fn a_prompt_queued_while_starting_goes_once_ready_while_another_session_is_open(
     assert_eq!(
         agents.borrow_mut()[0].0.phase(),
         FakePhase::Attached,
-        "a's stream stays attached while its prompt waits"
+        "a's stream stays attached while its prompt is on its way"
     );
 
-    agent_says(&mut window, &agents, 0, vec![ready()]);
-    assert_eq!(sent_prompts(&agents, 0), ["first"]);
+    agent_says(
+        &mut window,
+        &agents,
+        0,
+        vec![queue_updated(&["first"], 1, None)],
+    );
     assert_eq!(
         window
             .cx
             .update(|_, cx| crate::local_state::selected(cx))
             .as_deref(),
         Some("b"),
-        "sent while b is open"
+        "settled while b is open"
     );
-
-    agent_says(&mut window, &agents, 0, echo("first"));
     assert_eq!(
         agents.borrow_mut()[0].0.phase(),
         FakePhase::Closed,
@@ -5291,15 +5348,15 @@ fn a_prompt_queued_while_starting_goes_once_ready_while_another_session_is_open(
     );
 }
 
-/// R-CZFGC: reopening reuses the owner, on the same attachment. A pane that made a new surface on return would show
-/// an empty queue (and the old surface would still send behind it), and a second attach would displace the first.
-/// The settle watch the first switch set up must also stay quiet once the surface is back in view: a late call into
-/// the pane would drop the set it now shows. Specified: with "first" queued while a starts, switching to b and back to
-/// a mounts the very surface that holds the queue and opens no second direct-agent stream; the move to ready sends
-/// "first" exactly once, and its echo, which settles the surface, leaves the open session's stream attached.
+/// R-CZFGC: reopening reuses the owner, on the same attachment. A pane that made a new surface on return would have
+/// lost the prompt on its way, and a second attach would displace the first. The settle watch the first switch set up
+/// must also stay quiet once the surface is back in view: a late call into the pane would drop the set it now shows.
+/// Specified: with "first" sent while a starts, switching to b and back to a mounts the very surface that holds the
+/// prompt and opens no second direct-agent stream; the supervisor's queue update listing it settles it, and the move to
+/// ready and its echo then send nothing again and leave the open session's stream attached.
 #[gpui::test]
 fn returning_before_the_agent_is_ready_reuses_the_surface_and_its_stream(cx: &mut TestAppContext) {
-    let (mut window, agents, view) = queued_while_starting(cx);
+    let (mut window, agents, view) = sent_while_starting(cx);
 
     click(window.cx, "session-row-b");
     settle(window.cx);
@@ -5320,11 +5377,24 @@ fn returning_before_the_agent_is_ready_reuses_the_surface_and_its_stream(cx: &mu
     );
     drop(shown);
     assert_eq!(agents.borrow().len(), 1, "on the same stream");
-    assert!(still_holds(&mut window, &view), "the prompt still waits");
+    assert!(
+        still_holds(&mut window, &view),
+        "the prompt is still on its way"
+    );
 
-    agent_says(&mut window, &agents, 0, vec![ready()]);
-    assert_eq!(sent_prompts(&agents, 0), ["first"]);
-    agent_says(&mut window, &agents, 0, echo("first"));
+    agent_says(
+        &mut window,
+        &agents,
+        0,
+        vec![queue_updated(&["first"], 1, None)],
+    );
+    assert!(
+        !still_holds(&mut window, &view),
+        "the queue update settled it"
+    );
+    let mut released = vec![ready(), queue_updated(&[], 1, None)];
+    released.extend(echo("first"));
+    agent_says(&mut window, &agents, 0, released);
     assert_eq!(
         agents.borrow_mut()[0].0.phase(),
         FakePhase::Attached,
@@ -5356,17 +5426,16 @@ fn a_switch_with_nothing_submitted_lets_the_stream_go(cx: &mut TestAppContext) {
 }
 
 /// R-CZFGC's other boundary: switching back while a prompt is on its way must keep it on its way, never put it back
-/// or send it again (R-A70GF). Specified: with a's agent ready, "first" sent and its echo not yet come, a
-/// switch to b keeps a's stream attached; switching back mounts the same surface, and the echo then settles the
-/// prompt with nothing sent again.
+/// or send it again (R-A70GF). Specified: with "first" sent while a starts and the agent then ready, its echo not yet
+/// come, a switch to b keeps a's stream attached; switching back mounts the same surface, and the echo then settles
+/// the prompt with nothing sent again.
 #[gpui::test]
 fn switching_back_during_a_send_settles_it_without_resending(cx: &mut TestAppContext) {
-    let (mut window, agents, view) = queued_while_starting(cx);
+    let (mut window, agents, view) = sent_while_starting(cx);
     agent_says(&mut window, &agents, 0, vec![ready()]);
-    assert_eq!(
-        sent_prompts(&agents, 0),
-        ["first"],
-        "the premise: on its way"
+    assert!(
+        still_holds(&mut window, &view),
+        "the premise: still on its way"
     );
 
     click(window.cx, "session-row-b");
@@ -5388,12 +5457,13 @@ fn switching_back_during_a_send_settles_it_without_resending(cx: &mut TestAppCon
     );
 }
 
-/// A parked surface reconnects like any other and delivers to the same run once live again (R-ATSYP: waiting prompts
-/// survive an ordinary reconnect to their run). Specified: with "first" queued while a starts and b open, a's link
-/// drops and reattaches to a snapshot of the same run, now ready; "first" goes once on the new attachment.
+/// A parked surface reconnects like any other, and the new attachment's snapshot settles what the old one cut off
+/// (R-A70GF): a prompt the host holds needs nothing more. Specified: with "first" sent while a starts and b open, a's
+/// link drops and reattaches to a snapshot of the same run, now ready and holding "first"; nothing is sent again, the
+/// surface holds no more work, and the pane lets it go, closing a's stream.
 #[gpui::test]
-fn a_parked_surface_delivers_after_a_reconnect_to_the_same_run(cx: &mut TestAppContext) {
-    let (mut window, agents, _) = queued_while_starting(cx);
+fn a_parked_surface_settles_after_a_reconnect_to_the_same_run(cx: &mut TestAppContext) {
+    let (mut window, agents, view) = sent_while_starting(cx);
     click(window.cx, "session-row-b");
     settle(window.cx);
     assert_eq!(
@@ -5404,24 +5474,31 @@ fn a_parked_surface_delivers_after_a_reconnect_to_the_same_run(cx: &mut TestAppC
 
     agents.borrow_mut()[0].0.drop_link();
     settle(window.cx);
-    assert_eq!(
-        sent_prompts(&agents, 0),
-        Vec::<String>::new(),
-        "nothing sent while starting"
+    attach_direct_holding(
+        &mut window,
+        &agents,
+        0,
+        farhelm_proto::direct_agent::DirectAgentPhase::Ready,
+        FIRST_RUN,
+        &["first"],
     );
-    attach_direct(&mut window, &agents, 0);
-    assert_eq!(sent_prompts(&agents, 0), ["first"]);
+    assert_eq!(sent_prompts(&agents, 0), Vec::<String>::new());
+    assert!(
+        view.upgrade().is_none(),
+        "the pane let the settled surface go"
+    );
+    assert_eq!(agents.borrow_mut()[0].0.phase(), FakePhase::Closed);
 }
 
-/// R-CZFGC: a UI-session reset still retires a parked surface, its stream and its queue (R-KD04V: a whole UI reset
-/// drops unsaved state without replay). A parked set that outlived the reset would go on sending from a connection
-/// the window no longer has. The surface closes its own stream when its UI session retires, so the closed stream alone
-/// does not show the pane let the set go; the surface no longer existing does. Specified: with "first" queued while a
-/// starts and b open, a broken channel closes a's direct-agent stream and the pane drops the surface; after the helm
-/// reconnects, opening a and its new stream going live with the agent ready sends nothing on either stream.
+/// R-CZFGC: a UI-session reset still retires a parked surface and its stream (R-KD04V: a whole UI reset drops unsaved
+/// state without replay). A parked set that outlived the reset would go on sending from a connection the window no
+/// longer has. The surface closes its own stream when its UI session retires, so the closed stream alone does not show
+/// the pane let the set go; the surface no longer existing does. Specified: with "first" sent while a starts and b
+/// open, a broken channel closes a's direct-agent stream and the pane drops the surface; after the helm reconnects,
+/// opening a and its new stream going live with the agent ready sends nothing on either stream.
 #[gpui::test]
-fn a_reset_retires_a_parked_surface_and_its_queue(cx: &mut TestAppContext) {
-    let (mut window, agents, view) = queued_while_starting(cx);
+fn a_reset_retires_a_parked_surface(cx: &mut TestAppContext) {
+    let (mut window, agents, view) = sent_while_starting(cx);
     click(window.cx, "session-row-b");
     settle(window.cx);
     assert_eq!(
@@ -5467,15 +5544,15 @@ fn push_direct_a(window: &mut Window<'_>, change: impl FnOnce(&mut serde_json::V
 
 /// R-WHJ9X: a session opened while its host is away has no terminal or tab strip, and a set the pane parked for it is
 /// no exception; R-CZFGC: once the host answers, the session gets that very set back, on the same attachment, rather
-/// than new terminals that would displace it. Specified: with "first" queued while a starts and b open, a's row goes
+/// than new terminals that would displace it. Specified: with "first" sent while a starts and b open, a's row goes
 /// stale (its host stops answering); opening a then draws no direct-agent surface, opens no second stream and leaves
-/// a's stream attached. Once the row is fresh again, a's surface is drawn, it is the surface holding the queue, and the
-/// move to ready sends "first" once.
+/// a's stream attached. Once the row is fresh again, a's surface is drawn, it is the surface holding the prompt on its
+/// way, and the supervisor's queue update listing "first" settles it with nothing sent again.
 #[gpui::test]
 fn a_parked_surface_waits_behind_the_unavailable_card_and_returns_when_the_host_answers(
     cx: &mut TestAppContext,
 ) {
-    let (mut window, agents, view) = queued_while_starting(cx);
+    let (mut window, agents, view) = sent_while_starting(cx);
     click(window.cx, "session-row-b");
     settle(window.cx);
     assert_eq!(
@@ -5520,17 +5597,26 @@ fn a_parked_surface_waits_behind_the_unavailable_card_and_returns_when_the_host_
     });
     assert_eq!(shown, view.entity_id(), "the parked surface comes back");
     assert_eq!(agents.borrow().len(), 1, "on the same stream");
-    agent_says(&mut window, &agents, 0, vec![ready()]);
-    assert_eq!(sent_prompts(&agents, 0), ["first"]);
+    agent_says(
+        &mut window,
+        &agents,
+        0,
+        vec![queue_updated(&["first"], 1, None)],
+    );
+    assert!(
+        !still_holds(&mut window, &view),
+        "the queue update settled it"
+    );
+    assert_eq!(sent_prompts(&agents, 0), Vec::<String>::new());
 }
 
 /// A parked set exists only so its session can be selected again; once the store proves the session gone (a Delete
 /// from another window, say), nothing can, and a set kept anyway would hold its lease and stream for nobody.
-/// Specified: with "first" queued while a starts and b open, a complete listing without a closes a's direct-agent
-/// stream and the pane lets the surface go, with nothing sent.
+/// Specified: with "first" sent while a starts and b open, a complete listing without a closes a's direct-agent
+/// stream and the pane lets the surface go, with nothing sent again.
 #[gpui::test]
 fn a_parked_surface_goes_when_its_session_does(cx: &mut TestAppContext) {
-    let (mut window, agents, view) = queued_while_starting(cx);
+    let (mut window, agents, view) = sent_while_starting(cx);
     click(window.cx, "session-row-b");
     settle(window.cx);
     assert_eq!(
@@ -5552,15 +5638,16 @@ fn a_parked_surface_goes_when_its_session_does(cx: &mut TestAppContext) {
 }
 
 /// R-A70GF names the first prompt a replacement run left unsent, and the note is the user's only trace of it: a
-/// parked surface released as soon as its queue emptied would take the note with it. Specified: with "first" queued
-/// while a starts and b open, a's link drops and comes back to a snapshot naming another run; nothing is sent, the
-/// surface holds no submitted work but names the dropped prompt, its stream stays attached, and opening a mounts that
-/// same surface, still naming it.
+/// parked surface released as soon as its work settled would take the note with it. The new run takes prompts, so the
+/// note lasts until the user's next send, and the release that follows is what keeps a parked set from outliving it.
+/// Specified: with "first" sent while a starts and b open, a's link drops and comes back to a snapshot naming another
+/// run that does not hold it; nothing is sent, the surface holds no submitted work but names the dropped prompt, and
+/// its stream stays attached. Opening a mounts that same surface, still naming it, and switching to b parks it again.
+/// Back on a, "again" is sent and the new run echoes it: the note is gone, and switching to b then lets the surface and
+/// its stream go.
 #[gpui::test]
-fn a_note_naming_a_dropped_prompt_keeps_the_parked_surface_until_the_user_returns(
-    cx: &mut TestAppContext,
-) {
-    let (mut window, agents, view) = queued_while_starting(cx);
+fn a_note_naming_a_dropped_prompt_parks_the_surface_until_the_next_send(cx: &mut TestAppContext) {
+    let (mut window, agents, view) = sent_while_starting(cx);
     click(window.cx, "session-row-b");
     settle(window.cx);
     assert_eq!(
@@ -5589,7 +5676,7 @@ fn a_note_naming_a_dropped_prompt_keeps_the_parked_surface_until_the_user_return
             let view = view.read(cx);
             assert!(
                 !view.holds_submitted_work(),
-                "the queue went with the old run"
+                "the prompt went with the old run"
             );
             assert!(
                 view.names_unsent_work(),
@@ -5613,22 +5700,131 @@ fn a_note_naming_a_dropped_prompt_keeps_the_parked_surface_until_the_user_return
             .expect("direct agent")
             .entity_id()
     });
+    drop(set);
     assert_eq!(shown, view.entity_id(), "the same surface comes back");
     assert_eq!(agents.borrow().len(), 1, "on the same stream");
-    let view = view.upgrade().expect("shown");
-    assert!(
-        window.cx.update(|_, cx| view.read(cx).names_unsent_work()),
-        "the note is still there to read"
+    {
+        let view = view.upgrade().expect("shown");
+        assert!(
+            window.cx.update(|_, cx| view.read(cx).names_unsent_work()),
+            "the note is still there to read"
+        );
+    }
+
+    // Seen once is not enough on a run that takes prompts: the note still names the only copy of "first".
+    click(window.cx, "session-row-b");
+    settle(window.cx);
+    assert_eq!(
+        agents.borrow_mut()[0].0.phase(),
+        FakePhase::Attached,
+        "the note parks the surface again"
     );
+    assert!(view.upgrade().is_some());
+
+    click(window.cx, "session-row-a");
+    settle(window.cx);
+    {
+        let view = view.upgrade().expect("the same surface comes back");
+        choose_direct(&mut window, &view);
+    }
+    keys(window.cx, "a g a i n enter");
+    assert_eq!(
+        sent_prompts(&agents, 0),
+        ["again"],
+        "the premise: the new run takes the prompt"
+    );
+    agent_says(&mut window, &agents, 0, echo("again"));
+    {
+        let view = view.upgrade().expect("shown");
+        window.cx.update(|_, cx| {
+            let view = view.read(cx);
+            assert!(!view.holds_submitted_work(), "the premise: settled");
+            assert!(!view.names_unsent_work(), "the send cleared the note");
+        });
+    }
+
+    click(window.cx, "session-row-b");
+    settle(window.cx);
+    assert_eq!(
+        agents.borrow_mut()[0].0.phase(),
+        FakePhase::Closed,
+        "nothing left to keep the stream"
+    );
+    assert!(view.upgrade().is_none(), "the pane let the surface go");
+}
+
+/// R-CZFGC: a note on a run that takes no prompts cannot be cleared, since that run refuses every send. Parking for it
+/// on every switch would hold the whole set, its streams and its lease for as long as the session lists, so such a
+/// note parks the set only until the user has seen it once. Specified: with "first" sent while a starts and b open,
+/// a's agent exits; nothing is sent, the surface names the dropped prompt and its stream stays attached. Opening a
+/// mounts that same surface, still naming it; switching to b then lets the surface and its stream go.
+#[gpui::test]
+fn a_note_on_an_agent_that_ended_parks_the_surface_only_until_the_user_returns(
+    cx: &mut TestAppContext,
+) {
+    let (mut window, agents, view) = sent_while_starting(cx);
+    click(window.cx, "session-row-b");
+    settle(window.cx);
+    assert_eq!(
+        agents.borrow_mut()[0].0.phase(),
+        FakePhase::Attached,
+        "the premise: a is parked"
+    );
+
+    agent_says(
+        &mut window,
+        &agents,
+        0,
+        vec![farhelm_proto::direct_agent::DirectAgentOutput::Exited {
+            code: Some(0),
+            signal: None,
+        }],
+    );
+    {
+        let view = view.upgrade().expect("the pane keeps the surface");
+        window.cx.update(|_, cx| {
+            let view = view.read(cx);
+            assert!(view.closed().is_some(), "the premise: the run is closed");
+            assert!(!view.holds_submitted_work(), "the exit dropped the prompt");
+            assert!(view.names_unsent_work(), "the note names it");
+        });
+    }
+    assert_eq!(
+        agents.borrow_mut()[0].0.phase(),
+        FakePhase::Attached,
+        "kept, stream and all, until the user has seen the note"
+    );
+
+    click(window.cx, "session-row-a");
+    settle(window.cx);
+    test_support::redraw(window.cx);
+    {
+        let view = view.upgrade().expect("the same surface comes back");
+        assert!(
+            window.cx.update(|_, cx| view.read(cx).names_unsent_work()),
+            "the note is there to read"
+        );
+    }
+    assert_eq!(agents.borrow().len(), 1, "on the same stream");
+
+    click(window.cx, "session-row-b");
+    settle(window.cx);
+    assert_eq!(
+        agents.borrow_mut()[0].0.phase(),
+        FakePhase::Closed,
+        "seen once, the note no longer holds the stream"
+    );
+    assert!(view.upgrade().is_none(), "the pane let the surface go");
+    assert_eq!(sent_prompts(&agents, 0), Vec::<String>::new());
 }
 
 /// R-S4T8H: nothing attaches behind the recovery card. A parked set kept there would go on retrying a terminal that
-/// is gone, never settling its queue, and after a Restart would meet the new run only on its next retry instead of a
-/// fresh attach. Specified: with "first" queued while a starts and b open, a's row turning Interrupted closes a's
-/// direct-agent stream and the pane lets the surface go, with nothing sent.
+/// is gone, never settling its prompt, and after a Restart would meet the new run only on its next retry instead of a
+/// fresh attach. Specified: with "first" sent while a starts and b open, a's row turning Interrupted closes a's
+/// direct-agent stream and the pane lets the surface go, with nothing sent again.
 #[gpui::test]
 fn a_parked_surface_goes_when_its_session_shows_the_recovery_card(cx: &mut TestAppContext) {
-    let (mut window, agents, view) = queued_while_starting(cx);
+    let (mut window, agents, view) = sent_while_starting(cx);
     click(window.cx, "session-row-b");
     settle(window.cx);
     assert_eq!(
@@ -5709,6 +5905,155 @@ fn an_uncertain_send_before_clear_keeps_the_parked_surface(cx: &mut TestAppConte
         Vec::<String>::new(),
         "never resent"
     );
+}
+
+/// R-CZFGC: a retraction is submitted work too. Escape asked the host to take a queued prompt back, and the host's
+/// confirmation is what puts the prompt back in the editor (R-ATSYP); a surface dropped while it waited would leave
+/// the prompt in neither the queue nor the editor. Specified: with a's agent ready and the host holding "first", Escape
+/// in the empty editor asks to take it back; a switch to b keeps a's stream attached; the confirmation arrives while b
+/// is open, and the surface still holds the prompt to put back, stream and all; switching back to a mounts the same
+/// surface with "first" in its editor, and nothing else is sent.
+#[gpui::test]
+fn a_pending_retraction_keeps_the_parked_surface_until_it_settles(cx: &mut TestAppContext) {
+    use farhelm_proto::direct_agent::DirectAgentInput;
+    let (mut window, agents) = open_direct(cx, &[]);
+    attach_direct_holding(
+        &mut window,
+        &agents,
+        0,
+        farhelm_proto::direct_agent::DirectAgentPhase::Ready,
+        FIRST_RUN,
+        &["first"],
+    );
+    let set = window.set();
+    let view = window.cx.update(|_, cx| {
+        set.read(cx)
+            .main()
+            .direct_agent()
+            .expect("direct agent")
+            .clone()
+    });
+    choose_direct(&mut window, &view);
+    keys(window.cx, "escape");
+    assert_eq!(
+        sent_inputs(&agents, 0),
+        [DirectAgentInput::RetractQueued { id: 1 }],
+        "the premise: Escape asked for the queued prompt back"
+    );
+    let view = view.downgrade();
+    drop(set);
+    click(window.cx, "session-row-b");
+    settle(window.cx);
+    assert_eq!(
+        agents.borrow_mut()[0].0.phase(),
+        FakePhase::Attached,
+        "a retraction waiting for its answer keeps the stream"
+    );
+    assert!(still_holds(&mut window, &view));
+
+    agent_says(
+        &mut window,
+        &agents,
+        0,
+        vec![queue_updated(&[], 1, Some(1))],
+    );
+    assert!(
+        still_holds(&mut window, &view),
+        "the prompt waits to go back into the editor"
+    );
+    assert_eq!(agents.borrow_mut()[0].0.phase(), FakePhase::Attached);
+
+    click(window.cx, "session-row-a");
+    settle(window.cx);
+    test_support::redraw(window.cx);
+    let view = view.upgrade().expect("the same surface comes back");
+    assert_eq!(
+        window.cx.update(|_, cx| view.read(cx).draft(cx)).as_deref(),
+        Some("first"),
+        "the retracted prompt is back in the editor"
+    );
+    assert!(
+        !window
+            .cx
+            .update(|_, cx| view.read(cx).holds_submitted_work())
+    );
+    assert!(sent_inputs(&agents, 0).is_empty());
+}
+
+/// R-CZFGC, R-ATSYP: a prompt taken back beside a draft goes to the surface's own prompt history, not into the kept
+/// draft, and its note is the user's only pointer to it. Dropping the surface on a switch would lose the prompt from
+/// the queue, the editor and the history at once. Specified: with a's agent ready and the host holding "first", Escape
+/// in the empty editor asks to take it back, "new" is typed, and the confirmation names "first" beside the draft; a
+/// switch to b keeps a's surface and stream; switching back to a mounts the same surface, still naming it, with "new"
+/// in the editor, and Up brings "first" back. Nothing else is sent.
+#[gpui::test]
+fn a_note_naming_a_prompt_taken_back_beside_a_draft_keeps_the_surface(cx: &mut TestAppContext) {
+    use farhelm_proto::direct_agent::DirectAgentInput;
+    let (mut window, agents) = open_direct(cx, &[]);
+    attach_direct_holding(
+        &mut window,
+        &agents,
+        0,
+        farhelm_proto::direct_agent::DirectAgentPhase::Ready,
+        FIRST_RUN,
+        &["first"],
+    );
+    let set = window.set();
+    let view = window.cx.update(|_, cx| {
+        set.read(cx)
+            .main()
+            .direct_agent()
+            .expect("direct agent")
+            .clone()
+    });
+    choose_direct(&mut window, &view);
+    keys(window.cx, "escape");
+    assert_eq!(
+        sent_inputs(&agents, 0),
+        [DirectAgentInput::RetractQueued { id: 1 }],
+        "the premise: Escape asked for the queued prompt back"
+    );
+    window.cx.simulate_input("new");
+    settle(window.cx);
+    agent_says(
+        &mut window,
+        &agents,
+        0,
+        vec![queue_updated(&[], 1, Some(1))],
+    );
+    test_support::redraw(window.cx);
+    window.cx.update(|_, cx| {
+        let view = view.read(cx);
+        assert_eq!(view.draft(cx).as_deref(), Some("new"), "the premise");
+        assert!(!view.holds_submitted_work(), "the premise: put back");
+        assert!(view.names_unsent_work(), "the note names \"first\"");
+    });
+    let view = view.downgrade();
+    drop(set);
+    click(window.cx, "session-row-b");
+    settle(window.cx);
+    assert_eq!(
+        agents.borrow_mut()[0].0.phase(),
+        FakePhase::Attached,
+        "kept, stream and all"
+    );
+
+    click(window.cx, "session-row-a");
+    settle(window.cx);
+    test_support::redraw(window.cx);
+    let view = view.upgrade().expect("the same surface comes back");
+    assert!(window.cx.update(|_, cx| view.read(cx).names_unsent_work()));
+    assert_eq!(
+        window.cx.update(|_, cx| view.read(cx).draft(cx)).as_deref(),
+        Some("new")
+    );
+    choose_direct(&mut window, &view);
+    keys(window.cx, "up");
+    assert_eq!(
+        window.cx.update(|_, cx| view.read(cx).draft(cx)).as_deref(),
+        Some("first")
+    );
+    assert!(sent_inputs(&agents, 0).is_empty());
 }
 
 /// Ordinary web links and tunnel offers share the press. Use a plain URL so a missing preview can't mask a stale press.
