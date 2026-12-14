@@ -131,10 +131,10 @@ it has focus, on a Mac and on Linux alike:
 
 | Key | Action |
 | --- | --- |
-| Enter | Send the prompt, or queue it while the agent is still starting, your previous one is on its way or the agent asks for approval |
+| Enter | Send the prompt; the host queues it while the agent can't take it yet (starting, asking for approval, or with prompts already waiting) |
 | Shift+Enter | Start a new line |
 | Up on the first line, Down on the last | Step through the prompts you sent |
-| Escape, with the editor empty | Drop the last prompt shown in your queue (a press after it has gone does nothing), or with none there, cancel the agent's turn |
+| Escape, with the editor empty | Take the newest queued prompt back into the editor (a press after it has gone does nothing), or with none queued, cancel the agent's turn |
 | Ctrl+C | Clear what you typed; with the editor empty, cancel the agent's turn |
 | Shift+PageUp, Shift+PageDown | Page through the transcript |
 | Shift+Tab | Press until **Transcript** has focus. You may pass attachment and permission buttons on the way |

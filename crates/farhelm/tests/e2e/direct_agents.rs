@@ -24,7 +24,9 @@
 //! - [`DirectViewer`]: one helm-like connection attached to a direct agent's
 //!   stream, filing every message by channel.
 //! - The tests, grouped by what they cover: streaming and prompts, a fresh
-//!   conversation on the running agent (`/clear`), permission
+//!   conversation on the running agent (`/clear`), the supervisor's prompt
+//!   queue (across viewers and a supervisor restart, taking a prompt back,
+//!   and `/clear`'s discard), permission
 //!   requests across a viewer and a supervisor going away, the launch chain's
 //!   isolation of the protocol (under bash, zsh where it is installed, and
 //!   the launch scope wrapper where a user manager runs),
@@ -35,8 +37,8 @@
 use crate::harness::*;
 use farhelm_helm::CreateExtras;
 use farhelm_proto::direct_agent::{
-    DirectAgentInput, DirectAgentOutput, NoticeKind, PermissionOutcome, StopReason, ToolKind,
-    ToolOutcome,
+    DirectAgentInput, DirectAgentOutput, NoticeKind, PermissionOutcome, QueuedPrompt, StopReason,
+    ToolKind, ToolOutcome,
 };
 use farhelm_proto::{
     AgentKind, DetachCode, FailedRun, LaunchHarness, LaunchPermission, LaunchSelection,
@@ -129,6 +131,36 @@ impl FakeAcp {
             .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
             .filter(|message| message["method"] == method)
             .count()
+    }
+
+    /// Every prompt the agent has received, in the order it read them: the
+    /// prompt's text (its text blocks joined by newlines, as the fake agent
+    /// reads them) and the names of the files linked with it. The order is
+    /// the order the supervisor wrote them, since the fake agent logs each
+    /// message as it reads it.
+    fn prompts(&self) -> Vec<(String, Vec<String>)> {
+        self.received()
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .filter(|message| message["method"] == "session/prompt")
+            .map(|message| {
+                let blocks = message["params"]["prompt"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                let text = blocks
+                    .iter()
+                    .filter_map(|block| block["text"].as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let links = blocks
+                    .iter()
+                    .filter(|block| block["type"] == "resource_link")
+                    .filter_map(|block| block["name"].as_str().map(str::to_string))
+                    .collect();
+                (text, links)
+            })
+            .collect()
     }
 
     /// The `sessionId` of each message calling `method` the agent has
@@ -399,6 +431,14 @@ impl DirectViewer {
     ) -> Vec<farhelm_proto::direct_agent::PermissionRequest> {
         match self.on(channel).first() {
             Some(DirectAgentOutput::Snapshot(snapshot)) => snapshot.pending_permissions.clone(),
+            other => panic!("an attach starts with a snapshot, not {other:?}"),
+        }
+    }
+
+    /// The prompts the supervisor held as of `channel`'s catch-up snapshot.
+    fn queue_at_attach(&self, channel: u32) -> Vec<QueuedPrompt> {
+        match self.on(channel).first() {
+            Some(DirectAgentOutput::Snapshot(snapshot)) => snapshot.queued_prompts.clone(),
             other => panic!("an attach starts with a snapshot, not {other:?}"),
         }
     }
@@ -730,22 +770,6 @@ async fn a_clear_opens_a_fresh_conversation_on_the_running_agent() {
     );
     let text = restarted.text(5);
     assert!(!text.contains("first-answer"), "{text}");
-}
-
-/// The warnings among `events`, as their text: a snapshot's transcript
-/// and live notices alike.
-fn warnings(events: &[DirectAgentOutput]) -> Vec<String> {
-    events
-        .iter()
-        .flat_map(|event| match event {
-            DirectAgentOutput::Snapshot(snapshot) => warnings(&snapshot.transcript),
-            DirectAgentOutput::Notice {
-                kind: NoticeKind::Warning,
-                text,
-            } => vec![text.clone()],
-            _ => Vec::new(),
-        })
-        .collect()
 }
 
 /// Spec (R-BWGME, R-QHC43): a viewer's `NewConversation` on the first run
@@ -1213,6 +1237,639 @@ async fn cancelling_a_turn_ends_the_commands_a_mid_turn_prompt_carried() {
     }
     assert_eq!(fake.calls("session/cancel"), 1, "{}", fake.received());
     wait_for_status(&h, &session.id, SessionStatus::Idle).await;
+}
+
+// ---- The prompt queue ------------------------------------------------------------
+//
+// The supervisor holds a session's only prompt queue
+// (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-ACCKR). The
+// driver's and runtime's own tests cover its rules with scripted records;
+// these check that it holds over the real wire, a real agent host's
+// checkpoint and a real supervisor restart.
+
+/// The supervisor's prompt queue as `events` last showed it: the newest
+/// whole-queue update, or the snapshot's list when no update came after it
+/// (each update replaces the whole list, R-ACCKR). `None` before the
+/// attach's snapshot.
+fn queue_shown(events: &[DirectAgentOutput]) -> Option<&[QueuedPrompt]> {
+    events.iter().rev().find_map(|event| match event {
+        DirectAgentOutput::QueueUpdated { prompts, .. } => Some(prompts.as_slice()),
+        DirectAgentOutput::Snapshot(snapshot) => Some(snapshot.queued_prompts.as_slice()),
+        _ => None,
+    })
+}
+
+/// The texts of `prompts`, oldest first; none when nothing was shown.
+fn queued_texts(prompts: Option<&[QueuedPrompt]>) -> Vec<&str> {
+    prompts
+        .unwrap_or_default()
+        .iter()
+        .map(|prompt| prompt.text.as_str())
+        .collect()
+}
+
+/// What each of `prompts` asks the agent, without the supervisor's id: its
+/// text and attachments. A queue restored from a checkpoint keeps these and
+/// takes new ids (R-ACCKR).
+fn contents(prompts: &[QueuedPrompt]) -> Vec<(&str, &[String])> {
+    prompts
+        .iter()
+        .map(|prompt| (prompt.text.as_str(), prompt.attachments.as_slice()))
+        .collect()
+}
+
+/// The queue updates in `events`, each as its whole list and the id it
+/// names as taken back.
+fn queue_updates(events: &[DirectAgentOutput]) -> Vec<(&[QueuedPrompt], Option<u64>)> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            DirectAgentOutput::QueueUpdated { prompts, retracted } => {
+                Some((prompts.as_slice(), *retracted))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The text of every warning notice in `events`, a snapshot's transcript
+/// included. Refusals of a viewer's input reach that viewer as warnings
+/// too (`crates/farhelm-supervisor/src/service/direct_stream.rs`).
+fn warnings(events: &[DirectAgentOutput]) -> Vec<&str> {
+    let mut found = Vec::new();
+    for event in events {
+        match event {
+            DirectAgentOutput::Snapshot(snapshot) => found.extend(warnings(&snapshot.transcript)),
+            DirectAgentOutput::Notice {
+                kind: NoticeKind::Warning,
+                text,
+            } => found.push(text.as_str()),
+            _ => {}
+        }
+    }
+    found
+}
+
+/// A viewer's prompt of `text` with `attachments` (host paths, as the
+/// desktop app sends them once uploaded).
+fn prompt_input(text: &str, attachments: &[&Path]) -> DirectAgentInput {
+    DirectAgentInput::SendPrompt {
+        text: text.to_string(),
+        attachments: attachments
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect(),
+    }
+}
+
+/// Create a direct agent session whose first turn asks permission `title`
+/// and waits for the answer, and attach a viewer on `channel` once it lists
+/// as Waiting.
+///
+/// While a question waits the supervisor gives the agent no prompt, though
+/// Antigravity otherwise takes one mid-turn (R-S4ME6), so every prompt the
+/// test sends waits in the supervisor's queue until the question is
+/// answered. It is the one way to hold prompts on a ready agent for as long
+/// as a test needs, a supervisor restart included: the question itself
+/// survives one (`a_pending_permission_survives_a_supervisor_restart`).
+async fn session_held_by_a_question(
+    h: &Harness,
+    fake: &FakeAcp,
+    title: &str,
+    channel: u32,
+) -> (SessionInfo, DirectViewer) {
+    let session = create(h, fake, fake.launch(&[]), &format!("ask {title}")).await;
+    wait_for_status(h, &session.id, SessionStatus::Waiting).await;
+    let mut viewer = DirectViewer::connect(&h.sup).await;
+    viewer.attach(&session.id, channel).await;
+    let asked = viewer.pending_at_attach(channel);
+    assert!(
+        asked.len() == 1 && asked[0].title == title,
+        "premise: the first turn waits on its question: {asked:?}"
+    );
+    (session, viewer)
+}
+
+/// Send each of `prompts` (its text and attached host paths) on `channel`
+/// while the session holds them, and wait until the queue shows them all,
+/// oldest first, behind whatever it held before. Returns the queue as then
+/// shown.
+async fn queue(
+    viewer: &mut DirectViewer,
+    channel: u32,
+    prompts: &[(&str, &[&Path])],
+) -> Vec<QueuedPrompt> {
+    let mut expected: Vec<String> = queued_texts(queue_shown(viewer.on(channel)))
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    for (text, attachments) in prompts {
+        expected.push(text.to_string());
+        viewer
+            .input(channel, &prompt_input(text, attachments))
+            .await;
+    }
+    viewer
+        .until("every prompt sent to show as queued", |viewer| {
+            queued_texts(queue_shown(viewer.on(channel))) == expected
+        })
+        .await;
+    queue_shown(viewer.on(channel))
+        .expect("waited for above")
+        .to_vec()
+}
+
+/// Send two inputs on `channel` that mark the point by which everything an
+/// input sent before them has reached the viewer, and wait for both, in
+/// what the viewer received from index `from` on. Returns those events.
+///
+/// The supervisor handles one attachment's inputs in the order they arrive,
+/// and the events each one causes reach the viewer in that order (R-HCKBW),
+/// so a model change to `model` sent last shows its update after any event
+/// an earlier input caused, and its request reaches the agent after any
+/// cancel an earlier input sent. Refusals do not keep that order against
+/// other events, only among themselves (`crates/farhelm-supervisor/src/
+/// service/direct_stream.rs`), so the model change is preceded by an answer
+/// to a question that does not exist, whose refusal comes after any refusal
+/// of an earlier input. Of the warnings returned, that refusal is the one
+/// the barrier itself causes. `model` must differ from the model in effect,
+/// or no update would show.
+async fn behind_barriers(
+    viewer: &mut DirectViewer,
+    channel: u32,
+    from: usize,
+    model: &str,
+) -> Vec<DirectAgentOutput> {
+    viewer
+        .input(
+            channel,
+            &DirectAgentInput::RespondPermission {
+                request_id: "no-such-request".to_string(),
+                option_id: "allow".to_string(),
+            },
+        )
+        .await;
+    viewer
+        .input(
+            channel,
+            &DirectAgentInput::SetConfigOption {
+                option_id: "model".to_string(),
+                value: model.to_string(),
+            },
+        )
+        .await;
+    viewer
+        .until(
+            "the refusal and the model change sent as barriers",
+            |viewer| {
+                let live = &viewer.on(channel)[from..];
+                live.iter().any(|event| model_shown(event) == Some(model))
+                    && warnings(live)
+                        .iter()
+                        .any(|text| text.contains("no longer waiting"))
+            },
+        )
+        .await;
+    viewer.on(channel)[from..].to_vec()
+}
+
+/// Answer `request` on `channel` with its option labeled `label`.
+async fn answer(
+    viewer: &mut DirectViewer,
+    channel: u32,
+    request: &farhelm_proto::direct_agent::PermissionRequest,
+    label: &str,
+) {
+    viewer
+        .input(
+            channel,
+            &DirectAgentInput::RespondPermission {
+                request_id: request.request_id.clone(),
+                option_id: option_labeled(request, label),
+            },
+        )
+        .await;
+}
+
+/// Spec (R-ATSYP, R-ACCKR, R-ZE9PQ): prompts the supervisor
+/// queues outlive the viewer that sent them and the supervisor itself. A
+/// viewer that attaches after the sender went away gets the same queue in
+/// its snapshot, ids included. After a supervisor restart the queue is
+/// restored from the agent host's checkpoint with the same texts and
+/// attachments in the same order, under fresh ids that no earlier snapshot
+/// or update named. Once the question holding the queue is answered, the
+/// agent receives the prompts in the order they were sent, the attached
+/// file with its prompt, and never the prompt taken back before the
+/// restart.
+///
+/// Why: the queue lives in the supervisor so that switching sessions,
+/// closing or updating the desktop app, and losing the connection cannot
+/// lose or reorder a prompt the user already sent. The helm relays the
+/// stream without keeping any of it (R-4DZA6), so to the supervisor each
+/// of those looks like this test's viewer going away and another attaching
+/// later. A supervisor restart (an update, a crash) is the harder case:
+/// only the host's checkpoint carries the queue across it, and checkpoints
+/// keep no ids (R-AE47K), so the restored prompts must be numbered afresh
+/// rather than answer to ids an earlier viewer was given.
+///
+/// Readiness: a prompt joining the queue reaches viewers without waiting
+/// for a checkpoint, so the test takes the newest prompt back before the
+/// restart. A retraction reaches viewers only once the host has accepted a
+/// checkpoint holding it, and that checkpoint holds every earlier change
+/// too (R-650Q4), so its update is the sign that the queue the restart
+/// must restore is saved. The test relies on that order and does not check
+/// it: a build that showed the retraction first would still ask for the
+/// checkpoint at once, and it would almost always be accepted before the
+/// restart. The runtime's tests check the order
+/// (`a_retraction_reaches_viewers_once_a_checkpoint_holds_it`,
+/// `an_attach_waits_for_a_retraction_to_be_saved`).
+///
+/// The restarted supervisor runs in this same process, whose id counter
+/// carries on, so a fresh id differs from every earlier one here; a new
+/// supervisor process starts counting again, which is why a viewer takes
+/// ids only from its latest snapshot or update.
+#[farhelm_testtrace::test]
+async fn queued_prompts_outlive_their_viewer_and_a_supervisor_restart() {
+    let h = direct_harness().await;
+    let fake = FakeAcp::new();
+    let notes = fake.work.path().join("notes.txt");
+    std::fs::write(&notes, b"attached notes").expect("write the attached file");
+    let (session, mut viewer) = session_held_by_a_question(&h, &fake, "hold-the-queue", 2).await;
+    let held = queue(
+        &mut viewer,
+        2,
+        &[
+            ("text queued-one", &[]),
+            ("text queued-two", &[notes.as_path()]),
+            ("text queued-three", &[]),
+            ("text taken-back", &[]),
+        ],
+    )
+    .await;
+    assert_eq!(
+        fake.prompts().len(),
+        1,
+        "premise: only the first turn's prompt reached the agent: {}",
+        fake.received()
+    );
+    let newest = held[3].id;
+    viewer
+        .input(2, &DirectAgentInput::RetractQueued { id: newest })
+        .await;
+    viewer
+        .until("the retraction, shown once saved", |viewer| {
+            queue_updates(viewer.on(2))
+                .iter()
+                .any(|(_, retracted)| *retracted == Some(newest))
+        })
+        .await;
+    let saved = queue_shown(viewer.on(2)).expect("shown").to_vec();
+    assert_eq!(saved, held[..3], "the newest prompt alone was taken back");
+    drop(viewer);
+
+    let mut again = DirectViewer::connect(&h.sup).await;
+    again.attach(&session.id, 3).await;
+    assert_eq!(
+        again.queue_at_attach(3),
+        saved,
+        "a viewer attaching after the sender left gets the same queue"
+    );
+    drop(again);
+
+    let h = restart(h).await;
+    wait_for_status(&h, &session.id, SessionStatus::Waiting).await;
+    let mut restored = DirectViewer::connect(&h.sup).await;
+    restored.attach(&session.id, 4).await;
+    let after_restart = restored.queue_at_attach(4);
+    assert_eq!(
+        contents(&after_restart),
+        contents(&saved),
+        "the restored queue asks the same, in the same order"
+    );
+    let earlier: Vec<u64> = held.iter().map(|prompt| prompt.id).collect();
+    assert!(
+        after_restart
+            .iter()
+            .all(|prompt| prompt.id != 0 && !earlier.contains(&prompt.id)),
+        "restored prompts take fresh ids: before {earlier:?}, after {after_restart:?}"
+    );
+    let asked = restored.pending_at_attach(4);
+    assert_eq!(
+        asked.len(),
+        1,
+        "premise: the question still holds the queue: {asked:?}"
+    );
+
+    answer(&mut restored, 4, &asked[0], "Allow").await;
+    restored
+        .until("the last queued prompt's answer", |viewer| {
+            said(viewer.on(4)).contains("queued-three")
+        })
+        .await;
+    assert_eq!(
+        queued_texts(queue_shown(restored.on(4))),
+        Vec::<&str>::new(),
+        "every queued prompt left the queue"
+    );
+    let notes_name = "notes.txt".to_string();
+    assert_eq!(
+        fake.prompts(),
+        [
+            ("ask hold-the-queue".to_string(), vec![]),
+            ("text queued-one".to_string(), vec![]),
+            ("text queued-two".to_string(), vec![notes_name]),
+            ("text queued-three".to_string(), vec![]),
+        ],
+        "the agent got the queue in order, and not the prompt taken back: {}",
+        fake.received()
+    );
+    wait_for_status(&h, &session.id, SessionStatus::Idle).await;
+}
+
+/// Spec (R-HCKBW, R-ACCKR, R-ZE9PQ): `RetractQueued` naming the newest
+/// queued prompt takes it out of the queue: the viewer gets one queue
+/// update naming it as taken back and listing the rest, with no warning,
+/// and a viewer attaching afterwards gets the queue without it. A
+/// `RetractQueued` naming a prompt that has meanwhile gone to the agent
+/// does nothing: no queue update, no warning, no cancel sent to the agent,
+/// and the turn that prompt started runs on to its own end, finished
+/// rather than cancelled.
+///
+/// Why: Escape in an empty editor sends exactly this (R-ATSYP), and the
+/// queue can move on between the frame the user saw and the moment the
+/// supervisor reads the request. A press that raced the prompt it aimed at
+/// must neither cancel the turn that prompt started, which would also stop
+/// the commands the agent left running, nor tell the user that something
+/// went wrong.
+///
+/// The order of input is the oracle for "nothing else happened": each
+/// retraction is followed by the inputs of [`behind_barriers`], and only
+/// once both have shown is what the retraction caused (or did not cause)
+/// checked, so a warning, a second queue update or a cancel it caused
+/// would already have been read.
+#[farhelm_testtrace::test]
+async fn a_retraction_takes_back_the_newest_prompt_and_a_stale_one_changes_nothing() {
+    let h = direct_harness().await;
+    let fake = FakeAcp::new();
+    let gate = fake.work.path().join("dispatched-turn-gate");
+    let (session, mut viewer) = session_held_by_a_question(&h, &fake, "hold-the-queue", 2).await;
+    let first_text = format!("text first-queued\nawait {}", gate.display());
+    let held = queue(
+        &mut viewer,
+        2,
+        &[(&first_text, &[]), ("text second-queued", &[])],
+    )
+    .await;
+    let (first, second) = (held[0].clone(), held[1].clone());
+
+    let before = viewer.on(2).len();
+    viewer
+        .input(2, &DirectAgentInput::RetractQueued { id: second.id })
+        .await;
+    viewer
+        .until("the retraction", |viewer| {
+            queue_updates(&viewer.on(2)[before..])
+                .iter()
+                .any(|(_, retracted)| *retracted == Some(second.id))
+        })
+        .await;
+    // The update can arrive before the rest of what the retraction caused:
+    // a later event of the same step, or a refusal, which keeps no order
+    // against events. The barriers make sure all of it has been read.
+    let live = behind_barriers(&mut viewer, 2, before, "pro").await;
+    assert_eq!(
+        queue_updates(&live),
+        [(std::slice::from_ref(&first), Some(second.id))],
+        "one update takes back the newest prompt and keeps the other: {live:?}"
+    );
+    let refused = warnings(&live);
+    assert!(
+        refused.len() == 1 && refused[0].contains("no longer waiting"),
+        "the only warning is the barrier's own refusal: {refused:?}"
+    );
+    // A new attach takes the session over from the current one, so the
+    // viewer that attaches afterwards carries the rest of the test.
+    drop(viewer);
+    let mut viewer = DirectViewer::connect(&h.sup).await;
+    viewer.attach(&session.id, 3).await;
+    assert_eq!(
+        viewer.queue_at_attach(3),
+        std::slice::from_ref(&first),
+        "the prompt taken back stays out of the queue"
+    );
+
+    // The answer lets the remaining prompt go to the agent, whose turn then
+    // waits at the gate until the test opens it.
+    let asked = viewer.pending_at_attach(3);
+    assert_eq!(
+        asked.len(),
+        1,
+        "premise: the question still waits: {asked:?}"
+    );
+    answer(&mut viewer, 3, &asked[0], "Allow").await;
+    viewer
+        .until("the dispatched prompt's turn", |viewer| {
+            said(viewer.on(3)).contains("first-queued")
+        })
+        .await;
+    let events = viewer.on(3);
+    let echo = events
+        .iter()
+        .rposition(|event| {
+            matches!(event, DirectAgentOutput::UserPrompt { text, .. } if *text == first_text)
+        })
+        .expect("the queued prompt went to the agent");
+    let Some(DirectAgentOutput::TurnStarted { turn, .. }) = events.get(echo + 1) else {
+        panic!("its turn starts right after it: {events:?}");
+    };
+    let turn = *turn;
+    let ends_turn = |event: &DirectAgentOutput| matches!(event, DirectAgentOutput::TurnFinished { turn: ended, .. } if *ended == turn);
+    assert!(
+        !events[echo..].iter().any(ends_turn),
+        "premise: the dispatched turn is held open at its gate: {events:?}"
+    );
+    assert_eq!(
+        queued_texts(queue_shown(events)),
+        Vec::<&str>::new(),
+        "premise: nothing is queued any more"
+    );
+
+    let before = viewer.on(3).len();
+    viewer
+        .input(3, &DirectAgentInput::RetractQueued { id: first.id })
+        .await;
+    // The first barrier switched the model to pro, so this one switches it
+    // back, or no update would show.
+    let live = behind_barriers(&mut viewer, 3, before, "flash").await;
+    let refused = warnings(&live);
+    assert!(
+        refused.len() == 1 && refused[0].contains("no longer waiting"),
+        "the only warning is the barrier's own refusal: {refused:?}"
+    );
+    assert!(
+        queue_updates(&live).is_empty(),
+        "the stale retraction changed no queue: {live:?}"
+    );
+    assert!(
+        !live.iter().any(ends_turn),
+        "the dispatched turn is still running: {live:?}"
+    );
+    assert_eq!(fake.calls("session/cancel"), 0, "{}", fake.received());
+
+    std::fs::write(&gate, b"").expect("open the gate");
+    viewer
+        .until("the dispatched turn's end", |viewer| {
+            viewer.on(3)[before..].iter().any(ends_turn)
+        })
+        .await;
+    assert!(
+        viewer.on(3)[before..].iter().any(|event| matches!(
+            event,
+            DirectAgentOutput::TurnFinished {
+                turn: ended,
+                stop_reason: StopReason::EndTurn,
+                ..
+            } if *ended == turn
+        )),
+        "the turn finished on its own, not cancelled: {:?}",
+        &viewer.on(3)[before..]
+    );
+    assert_eq!(fake.calls("session/cancel"), 0, "{}", fake.received());
+    wait_for_status(&h, &session.id, SessionStatus::Idle).await;
+}
+
+/// Spec (R-BWGME, R-QHC43, R-ZE9PQ): Farhelm's `/clear`
+/// (`NewConversation`) on a ready agent whose turn waits on a question
+/// discards every queued prompt at once. The viewer gets one queue update
+/// emptying the queue and one warning that counts the prompts and
+/// attachment references discarded and says why the conversation stays
+/// open, and it stays attached, since no fresh conversation replaced its
+/// transcript. The discard holds across a later supervisor restart: the
+/// restored queue is empty and the count is in the transcript once. No
+/// discarded prompt ever reaches the agent, the question is still the one
+/// to answer, and no new conversation is opened.
+///
+/// Why: `/clear` discards without asking, so the user must be told once,
+/// and only once, what went, and a discard the user was shown must not
+/// come undone: a prompt that came back after a restart would go to the
+/// agent although the user saw it discarded. A viewer is told to attach
+/// again only when its transcript is replaced (R-ZE9PQ,
+/// `a_clear_opens_a_fresh_conversation_on_the_running_agent`); a discard
+/// alone is a queue update like any other.
+///
+/// What this test cannot tell: the supervisor is meant to show the discard
+/// only once the host has accepted a checkpoint holding it (R-650Q4). The
+/// step asks for that checkpoint at once, and here the restart comes after
+/// a full round trip through the agent, so a build that showed the discard
+/// first would almost always pass too. The runtime's tests check that
+/// order (`a_discard_refreshes_the_queue_and_keeps_the_question`).
+#[farhelm_testtrace::test]
+async fn a_clear_discards_the_queue_for_good_and_keeps_its_viewer() {
+    let h = direct_harness().await;
+    let fake = FakeAcp::new();
+    let notes = fake.work.path().join("notes.txt");
+    std::fs::write(&notes, b"attached notes").expect("write the attached file");
+    let (session, mut viewer) = session_held_by_a_question(&h, &fake, "hold-the-queue", 2).await;
+    queue(
+        &mut viewer,
+        2,
+        &[
+            ("text discarded-one", &[notes.as_path()]),
+            ("text discarded-two", &[]),
+        ],
+    )
+    .await;
+
+    let before = viewer.on(2).len();
+    viewer.input(2, &DirectAgentInput::NewConversation).await;
+    viewer
+        .until("the discard", |viewer| {
+            queue_updates(&viewer.on(2)[before..])
+                .iter()
+                .any(|(prompts, _)| prompts.is_empty())
+        })
+        .await;
+    // A later event on the same attachment shows the viewer is still
+    // attached, and comes after every event the clear caused (R-HCKBW).
+    viewer
+        .input(
+            2,
+            &DirectAgentInput::SetConfigOption {
+                option_id: "model".to_string(),
+                value: "pro".to_string(),
+            },
+        )
+        .await;
+    viewer
+        .until("a later event on the same attachment", |viewer| {
+            viewer.on(2)[before..]
+                .iter()
+                .any(|event| model_shown(event) == Some("pro"))
+        })
+        .await;
+    assert!(
+        !viewer.detached.contains_key(&2),
+        "a discard alone detaches no viewer: {:?}",
+        viewer.detached
+    );
+    let live = &viewer.on(2)[before..];
+    assert_eq!(
+        queue_updates(live),
+        [(&[][..], None)],
+        "one update empties the queue: {live:?}"
+    );
+    let counted: Vec<&str> = warnings(live)
+        .into_iter()
+        .filter(|text| text.contains("Discarded"))
+        .collect();
+    assert!(
+        counted.len() == 1
+            && counted[0].starts_with("Discarded 2 waiting prompts (1 attachment).")
+            && counted[0].contains("The conversation stays open because"),
+        "one count of what was discarded: {counted:?}"
+    );
+    drop(viewer);
+
+    let h = restart(h).await;
+    wait_for_status(&h, &session.id, SessionStatus::Waiting).await;
+    let mut restored = DirectViewer::connect(&h.sup).await;
+    restored.attach(&session.id, 3).await;
+    assert_eq!(
+        restored.queue_at_attach(3),
+        Vec::<QueuedPrompt>::new(),
+        "the discarded prompts stay discarded"
+    );
+    assert_eq!(
+        warnings(restored.on(3))
+            .iter()
+            .filter(|text| text.contains("Discarded"))
+            .count(),
+        1,
+        "the count is in the transcript once: {}",
+        restored.text(3)
+    );
+    let asked = restored.pending_at_attach(3);
+    assert_eq!(asked.len(), 1, "the question still waits: {asked:?}");
+
+    answer(&mut restored, 3, &asked[0], "Allow").await;
+    restored
+        .until("the agent's answer to the choice", |viewer| {
+            said(viewer.on(3)).contains("chose allow")
+        })
+        .await;
+    wait_for_status(&h, &session.id, SessionStatus::Idle).await;
+    assert_eq!(
+        fake.prompts(),
+        [("ask hold-the-queue".to_string(), vec![])],
+        "no discarded prompt reached the agent: {}",
+        fake.received()
+    );
+    assert_eq!(
+        fake.calls("session/new"),
+        1,
+        "no fresh conversation: {}",
+        fake.received()
+    );
 }
 
 // ---- Permission requests ---------------------------------------------------------

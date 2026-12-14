@@ -29,6 +29,11 @@ Credits plan, a [sandbox host](/docs/using/tensorlake-sandboxes/#suspend-and-res
 connection. It will also cover [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) sessions: the agent runs
 on its host in a small Farhelm process of its own, so a turn keeps going, and an approval request keeps waiting, while
 the host's supervisor restarts or updates, while Farhelm is closed, and, for a session on a remote host, while your Mac
-sleeps or loses its connection to that host. That process keeps the transcript in memory, up to a limit: a gap notice
-marks output it could not keep while nothing read it, an approval request lost in such a gap is withdrawn with a notice,
-and a host reboot loses the transcript while **Restart** can still continue the conversation.
+sleeps or loses its connection to that host. The prompts waiting in its
+[queue](/docs/using/work-in-a-session/#send-prompts) are kept there too, so they survive switching sessions, closing or
+updating Farhelm, a lost connection and a supervisor restart, and go out in order once the agent can take them. They do
+not survive the agent's run: **Restart** starts with nothing queued and names each prompt the earlier run still held in
+a warning, and an agent that ends or stops talking to Farhelm drops them with a warning each. That process keeps the
+transcript in memory, up to a limit: a gap notice marks output it could not keep while nothing read it, an approval
+request lost in such a gap is withdrawn with a notice, and a host reboot loses the transcript and any queued prompts,
+without naming them, while **Restart** can still continue the conversation.

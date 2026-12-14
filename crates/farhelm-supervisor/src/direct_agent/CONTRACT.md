@@ -908,6 +908,7 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_carried_setting_
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_permission_request_from_a_conversation_left_behind_is_cancelled,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_carried_effort_is_chosen_after_the_model_it_depends_on,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_two_golden_checkpoints_are_adopted,
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_clear_discards_the_queue_for_good_and_keeps_its_viewer,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_clear_opens_a_fresh_conversation_on_the_running_agent,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_clear_after_a_restart_opens_a_fresh_conversation
 
@@ -982,6 +983,7 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_mode_listed_twic
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_viewer_attached_before_a_load_replay_attaches_again,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_starts_an_empty_transcript_and_stays_idle,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_clear_opens_a_fresh_conversation_on_the_running_agent,
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_clear_discards_the_queue_for_good_and_keeps_its_viewer,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::the_largest_session_state_still_fits_a_snapshot,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::a_starting_or_failed_snapshot_puts_the_runs_startup_notices_ahead,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::a_pinned_snapshot_fills_the_event_bound_and_reserves_only_unreached_notices,
@@ -1035,6 +1037,7 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::cancelling_a_turn_ends_the_comma
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_retraction_takes_back_only_a_prompt_still_waiting,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_retraction_works_while_the_session_starts,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_retraction_is_taken_while_the_agent_is_not_reading_its_input,
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_retraction_takes_back_the_newest_prompt_and_a_stale_one_changes_nothing,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_retraction_is_taken_while_the_agent_closes_its_output
 
 ### R-D4659: Prompts from other agents
@@ -1141,4 +1144,5 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_prompt_held_
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_replacement_learns_what_no_accepted_checkpoint_holds,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_load_issues_the_restarts_warnings_again_after_its_replay,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_restart_carries_the_prompts_still_held,
+test:crates/farhelm/tests/e2e/direct_agents.rs::queued_prompts_outlive_their_viewer_and_a_supervisor_restart,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_names_each_prompt_its_run_still_held

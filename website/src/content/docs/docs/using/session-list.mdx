@@ -62,9 +62,10 @@ Each alert then waits out the **Grace period**, 10 seconds unless you choose ano
 session first: switch to it, type in its terminal, or press a key, click or scroll in it while it is open and waiting
 in Farhelm's active window. It is also not sent if the session stops waiting before then. Only what you do in
 that session counts: Farhelm's window being in front, or the session merely being open, does not. In an
-[Antigravity (ACP) session](/docs/using/work-in-a-session/#antigravity-acp-sessions), sending a prompt, answering the
-agent's question, cancelling its turn or sending [Farhelm's `/clear`](/docs/using/work-in-a-session/#slash-commands)
-counts as typing in its terminal. This applies even when `/clear` discards queued prompts but leaves the conversation
+[Antigravity (ACP) session](/docs/using/work-in-a-session/#antigravity-acp-sessions), sending a prompt,
+[taking a queued prompt back](/docs/using/work-in-a-session/#send-prompts), answering the agent's question, cancelling
+its turn or sending [Farhelm's `/clear`](/docs/using/work-in-a-session/#slash-commands) counts as typing in its
+terminal. This applies even when `/clear` discards queued prompts but leaves the conversation
 open. Changing the model or effort does not count. Choose **Off** to send alerts without the wait.
 
 Turn on **Quiet hours** to make alerts quieter during hours you choose, at night for example. Alerts sent from the start
@@ -158,9 +159,10 @@ as waiting, exactly as if it had asked you a question: a red waiting dot, the wa
 work when the list is ordered by most recent activity, and a place under the **Waiting** filter, even while it is
 [muted](#mute-a-session). It stays waiting until you switch to the session or type into it, or the session stops,
 restarts, ends or is deleted. The agent explains what it needs in its own terminal. In an Antigravity (ACP) session,
-sending [Farhelm's `/clear`](/docs/using/work-in-a-session/#slash-commands) clears the agent's report of being
-blocked even if the conversation stays open. If the agent is also asking for approval, the session still shows as
-waiting.
+sending a prompt, taking a queued prompt back, answering the agent's question, cancelling its turn or sending
+[Farhelm's `/clear`](/docs/using/work-in-a-session/#slash-commands) counts as typing into it, so `/clear` clears the
+agent's report of being blocked even if the conversation stays open. If the agent is also asking for approval, the
+session still shows as waiting.
 
 An agent can also be waiting on Farhelm itself, when it asks to start, stop, change, or delete a session, or to add,
 change, or remove a host, with the `farhelm` command. That request shows as a compact card near the top of the window, not in the session list, and you answer it on
