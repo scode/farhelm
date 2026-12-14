@@ -14470,8 +14470,8 @@ impl Supervisor {
         }
         if let Some(direct) = &entry.direct {
             // Without a link or a known exit, the host could still
-            // have a conversation the supervisor hasn't seen.
-            // A runtime withholds its conversation during replay. A
+            // have a conversation the supervisor hasn't seen (a
+            // runtime catching up with its host's tail reads connecting). A
             // failed write or a report arriving during the store read
             // can also leave an accepted identity ahead of the row.
             // Error by itself is fine, even with a live process, when
@@ -14491,7 +14491,6 @@ impl Supervisor {
                 return Err(RequestError::new(ErrorKind::Conflict, message));
             }
             if status.agent_running().is_none()
-                || (run.replaying && !status.host_missing())
                 || run.conversation.as_deref().is_some_and(|conversation| {
                     snapshot.captured_conversation.as_deref() != Some(conversation)
                         && crate::agent_kind::accepts_reported_conversation(

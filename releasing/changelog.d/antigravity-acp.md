@@ -408,3 +408,11 @@ user interrupted a turn just as the agent asked a permission question, or the ag
 its answer, the question stayed open for good, the session read as Waiting, and prompts were held behind it. A question
 still open when its turn ends, or asked after the user interrupted the turn, is now withdrawn, and a prompt sent while
 the agent's question waits, even between turns, now waits for the answer before it goes to the agent.
+
+The plan `direct-agent-runtime-stability` fixes a session that looked ready too early after the supervisor restarted or
+reconnected (context for curation): Farhelm showed an Antigravity (ACP) session as connected before it had read what
+the agent wrote while the supervisor was away. Until it caught up, the session could read Idle while the agent waited on
+a permission question, a viewer could see a stale transcript, a prompt or `/clear` could go through that should have
+waited (a `/clear` then cancelled the waiting question), and an agent that had already exited could be sent its startup
+handshake, leaving a warning that a message was not delivered. The session now reads as connecting until it has caught
+up.

@@ -196,3 +196,12 @@ cited rule; nothing here is a current rule.
   sent was carried; the one-per-item warnings about a lost message or a queued prompt the stored checkpoint missed went
   into the restored transcript, which the replayed opening then replaced, so no viewer saw them; source: triage of
   `trailing-clear-replay-lost-prompt`, plan clear-and-restart, PR 04.
+- 2026-12-14 (R-K32D7, R-BQ832): a runtime adopting its host, at start or at a reconnect, keeps the core it restores to
+  itself, its link connecting, until that core has processed the host's output through the adoption `Info`'s end and any
+  exit an `Info` before the `Read` reported. A core whose output waits for room is published where it stopped and begins
+  only once caught up. Before, the restored core was published at once and only withheld its conversation while
+  replaying. A session could read Idle over a journaled permission request, a viewer's snapshot could lack it, a prompt
+  or `/clear` could get through (the clear then cancelled the request), and an agent that exited with no output was sent
+  its handshake. Restart's refusal of a replaying core, and its rule to carry nothing when the host went mid-replay,
+  went with that state; source: triage of `trailing-direct-agent-connects-before-journal-replay`, plan
+  direct-agent-runtime-stability, PR 03.

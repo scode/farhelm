@@ -672,8 +672,8 @@ pub(crate) fn undeletable_direct_host(entry: &SessionEntry) -> Option<super::Req
 /// (`SessionHosts::earlier_direct_run_alive`, R-0GZCQ): a Restart settles
 /// every earlier launch's host before it starts the agent again (R-BQ832),
 /// which is the way out the app's Delete, following the run on screen,
-/// cannot give. Restart's transient refusals (a runtime still connecting or
-/// replaying) say "try again shortly" themselves, so they do not withhold
+/// cannot give. Restart's transient refusals (a runtime still connecting,
+/// catching up with its host included) say "try again shortly" themselves, so they do not withhold
 /// the advice; a Restart whose runtime's own conversation stands in for an
 /// uncommitted capture is not offered here, which only errs toward the
 /// other way out. Restart's refusals that do not come from the offer or the
@@ -761,8 +761,8 @@ pub(super) fn direct_restart_may_stop(
 
 /// The transcript a Restart carries from the run it replaces (`run`, read
 /// in one piece by `DirectAgentHandle::carried_run`), or why it is refused
-/// before anything stops (R-BQ832). `link` is the runtime's link as Restart
-/// last read it, `named` whether the user named the conversation, and
+/// before anything stops (R-BQ832). `named` is whether the user named the
+/// conversation, and
 /// `conversation` the one Restart resumes; `recordable` says whether an ID
 /// can be the session's captured conversation.
 ///
@@ -770,11 +770,6 @@ pub(super) fn direct_restart_may_stop(
 /// transcript carried is that run's conversation, and the conversation
 /// resumed is the store's (or the one named).
 ///
-/// - A runtime still replaying after a reconnect may hold a conversation a
-///   clear already left (R-BWGME, R-K32D7): it is refused while its host
-///   can still catch up. Once the host is gone nothing will advance it, so
-///   Restart goes ahead from the durable or named conversation and carries
-///   no transcript rather than a part of one.
 /// - When Restart names no conversation and the run is in another one than
 ///   it would resume, carrying the run's transcript would put one
 ///   conversation's transcript under another. A conversation the capture
@@ -784,7 +779,6 @@ pub(super) fn direct_restart_may_stop(
 ///   settles it.
 pub(super) fn restart_carry(
     run: Option<CarriedRun>,
-    link: Option<&Link>,
     named: bool,
     conversation: &str,
     recordable: impl Fn(&str) -> bool,
@@ -793,13 +787,6 @@ pub(super) fn restart_carry(
     let Some(run) = run else {
         return Ok(Vec::new());
     };
-    if run.replaying {
-        return match link {
-            Some(Link::Gone) => Ok(Vec::new()),
-            Some(Link::Connecting | Link::Connected | Link::Unavailable { .. } | Link::Closed)
-            | None => Err(still_being_read_refusal()),
-        };
-    }
     if !named
         && let Some(current) = &run.conversation
         && current != conversation
@@ -873,18 +860,6 @@ fn tidy_carried(transcript: Vec<DirectAgentOutput>) -> Vec<DirectAgentOutput> {
     kept
 }
 
-/// Restart's refusal of a run whose core is still replaying the output
-/// after its checkpoint while its host can still catch up: what it holds
-/// can be older than what the agent did since (R-BQ832, R-K32D7), and a
-/// moment later it will not be.
-fn still_being_read_refusal() -> super::RequestError {
-    super::RequestError::new(
-        super::ErrorKind::Conflict,
-        "this session's agent host is still being read, so nothing was restarted; try again \
-         shortly",
-    )
-}
-
 /// Whether a direct Restart's last check, made as the old run stops taking
 /// input (`DirectAgentHandle::close_if`, from `reading`), lets it close that
 /// run and go on to stop the agent.
@@ -892,16 +867,13 @@ fn still_being_read_refusal() -> super::RequestError {
 /// The rules are the decision-time ones, applied to the run as it stands at
 /// the close (R-2AHS7, R-BB0YW): a runtime that cannot tell whether its
 /// agent runs ([`DirectStatus::agent_running`]; [`direct_restart_may_stop`] words
-/// the refusal), a core still replaying while its host can catch up (as
-/// [`restart_carry`] refuses it), a running agent whose `/clear` holds
+/// the refusal; this covers a runtime still catching up with its host's
+/// tail, which reads connecting, R-K32D7), a running agent whose `/clear` holds
 /// prompts ([`clear_holds_restart`]), and a working agent the request has
 /// no consent to stop (`refuse_unconsented_stop`'s rule) all keep the run.
 /// Called under the runtime's state lock, so it reads nothing beyond
 /// `reading`; [`restart_close_refusal`] words the refusal afterwards.
 pub(super) fn restart_may_close(reading: &ClosingReading, stop_if_running: bool) -> bool {
-    if reading.replaying && reading.status.link != Link::Gone {
-        return false;
-    }
     match reading.status.agent_running() {
         None => false,
         Some(running) => {
@@ -963,9 +935,6 @@ pub(super) fn restart_close_refusal(
         Ok(running) => running,
         Err(refusal) => return refusal,
     };
-    if reading.replaying && reading.status.link != Link::Gone {
-        return still_being_read_refusal();
-    }
     if clear_holds_restart(reading.clear_holds_prompts, running) {
         return clear_holds_refusal();
     }
@@ -2740,9 +2709,11 @@ impl Supervisor {
     /// from the store. A conversation clear (`crate::direct_agent`,
     /// R-BWGME) makes that previous capture a conversation the user left,
     /// so the Restart would resume it. For the same reason the value is read
-    /// again once the claim is held, and a runtime still replaying the
-    /// output after a reconnect reports nothing to commit: what it holds is
-    /// the stored checkpoint's, which can predate the clear.
+    /// again once the claim is held. A runtime catching up with its host
+    /// after a reconnect does not report the stored checkpoint's
+    /// conversation, which can predate the clear: it keeps reporting the core
+    /// it served before until the new one has caught up, or its output waits
+    /// for room (`INTERNALS.md`, R-K32D7).
     pub(crate) async fn commit_direct_conversation(&self, entry: &Arc<SessionEntry>) {
         let Some(direct) = entry.direct.as_ref() else {
             return;
@@ -2768,9 +2739,8 @@ impl Supervisor {
         }
         let _capture_claim = self.claim_capture_for_report(&entry.info.id).await;
         // Sampled again under the claim: while this waited, a clear may have
-        // moved the run on, and a reconnect may have put a replaying core in
-        // place, which reports none (`Core::replaying`). The value read
-        // before the wait would then commit a conversation the run left.
+        // moved the run on, and the value read before the wait would then
+        // commit a conversation the run left.
         let Some(conversation) = reported() else {
             return;
         };
@@ -2882,7 +2852,8 @@ impl Supervisor {
     /// made where the old runtime closes, under the lock its input takes
     /// ([`restart_may_close`]): an agent that started working during the
     /// settle, a `/clear` that began holding prompts, or a runtime that lost
-    /// its link or began replaying, refuses the Restart then, with the
+    /// its link (a reconnect catching up with its host's tail included), refuses
+    /// the Restart then, with the
     /// runtime and its viewer left as they were (R-2AHS7, R-BB0YW). Shell
     /// tabs are left as they are.
     ///
@@ -2982,12 +2953,11 @@ impl Supervisor {
         // conversation's. The transcript is read again once the runtime is
         // closed, so the new host carries what the run said up to the close;
         // this one stands in when that later read is of another
-        // conversation or of a core still replaying.
+        // conversation.
         let kind = entry.snapshot.kind;
         let recordable = move |id: &str| crate::agent_kind::accepts_reported_conversation(kind, id);
         let decided = restart_carry(
             old.as_ref().map(DirectAgentHandle::carried_run),
-            old.as_ref().map(|old| old.status().link).as_ref(),
             named_given,
             &conversation,
             recordable,
@@ -3084,15 +3054,14 @@ impl Supervisor {
         Self::tell_restart_viewer(&id, viewer).await;
         // What the new host carries: the run's transcript as the close left
         // it (empty when the old host is gone or never adopted), when it is
-        // still the conversation decided on and the core is not replaying;
-        // otherwise the decision-time one. Read after the close, so it holds
+        // still the conversation decided on; otherwise the decision-time
+        // one. Read after the close, so it holds
         // what the run said up to the close: a closed runtime's task stops at
         // its next turn, so what the agent writes between the close and the
         // stop is not carried.
         let mut carried = match &old {
             Some(old) => restart_carry(
                 Some(old.carried_run()),
-                None,
                 named_given,
                 &conversation,
                 recordable,

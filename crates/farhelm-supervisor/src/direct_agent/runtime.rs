@@ -44,18 +44,25 @@
 //! take the same path: `Info`, then `Read` from the stored checkpoint's
 //! offset, which the host answers with the checkpoint record, the gap if
 //! output after it was trimmed, and the tail. The core is rebuilt from the
-//! record on the blocking pool and the tail replayed through it; viewers
-//! attached to the core it replaces are ended and attach again, since the
-//! events they saw may be replayed. The rebuilt core continues the run as
+//! record on the blocking pool and the tail replayed through it before it
+//! replaces anything; viewers attached to the core it replaces are then
+//! ended and attach again, since the events they saw may be replayed. The
+//! rebuilt core continues the run as
 //! the checkpoint saved it, the YOLO latch included; only a starting
 //! supervisor's runtime may clear that latch, on its adoptions until the
 //! host stores a checkpoint that runtime took
 //! (`RuntimeConfig::after_supervisor_start`, R-P951M), since a reconnect
 //! within one supervisor is otherwise the same run. Until the tail is
-//! replayed up to where the host's output stood at adoption, the rebuilt
-//! core is older than what the session already acted on, so it reports no
-//! conversation and Restart refuses it (`Core::replaying`, R-K32D7): its
-//! conversation can be one a clear already left. A blob this build
+//! replayed up to where the host's output stood at adoption (its exit
+//! included, when `Info` reported one), the rebuilt core is older than
+//! what the session already acted on: its conversation can be one a clear
+//! already left, and a prompt or permission request the tail holds is not
+//! in it yet. So the runtime stays connecting meanwhile, and the core is
+//! published, attached to, sent input or begun only once it has caught up
+//! (`Core::caught_up_with`, R-K32D7). The one exception is a core that
+//! defers the tail's output (below, "Deferring the agent's output"): it is
+//! published where it stopped, since only the live loop can send the
+//! messages it waits on, and it begins only once caught up. A blob this build
 //! cannot read leaves the host unavailable and intact (R-HADPJ): the task
 //! never sends it anything that changes it, and never stops it.
 //!
@@ -413,13 +420,6 @@ pub(crate) struct Core {
     /// The output offset processed through: where a checkpoint taken now
     /// stands.
     offset: u64,
-    /// Where the host's output ended when this core was adopted
-    /// ([`Core::replay_until`]); `0` for a core no adoption restored. Until
-    /// `offset` reaches it, the core is the stored checkpoint's state
-    /// replaying output its predecessor already processed, so what it says
-    /// about the run can be older than what the session already acted on.
-    /// Not checkpointed: it is this adoption's.
-    replay_end: u64,
     /// Events produced since the task last took them, for viewers.
     fresh: Vec<DirectAgentOutput>,
     /// The phase viewers were last told, by a snapshot or a `PhaseChanged`
@@ -534,7 +534,6 @@ impl Core {
             last_activity_ms: 0,
             error: None,
             offset: 0,
-            replay_end: 0,
             fresh: Vec::new(),
             told_phase: DirectAgentPhase::Starting,
             dirty: false,
@@ -602,7 +601,6 @@ impl Core {
             last_activity_ms: restored.last_activity_ms,
             error: restored.error,
             offset,
-            replay_end: 0,
             fresh: Vec::new(),
             told_phase: DirectAgentPhase::Starting,
             dirty: false,
@@ -651,19 +649,25 @@ impl Core {
         self.offset
     }
 
-    /// This core was adopted on a host whose output ended at `end`: until
-    /// it has processed that far, it is replaying ([`Self::replaying`]).
-    pub(crate) fn replay_until(&mut self, end: u64) {
-        self.replay_end = end;
-    }
-
-    /// Whether this core is still replaying output an earlier core already
-    /// processed. Its conversation is then the stored checkpoint's, which
-    /// can be one a clear since left (R-BWGME): it is reported to no one
-    /// ([`Self::status`]), so neither capture nor Restart acts on it
-    /// (R-K32D7).
-    pub(crate) fn replaying(&self) -> bool {
-        self.offset < self.replay_end
+    /// Whether this core, restored on a host whose adoption `Info` is
+    /// `info`, has caught up with what the host held then: it processed
+    /// the output through `info.end`, and the exit too when `info` reported
+    /// one. Until then it is the stored checkpoint's state replaying output
+    /// its predecessor may already have acted on, and its conversation can
+    /// be one a clear since left (R-BWGME), so `serve` keeps it to itself
+    /// (`INTERNALS.md`, R-K32D7).
+    ///
+    /// The exit is waited for on its own because the host can report its
+    /// child reaped before the `Exited` record reaches the stream, with no
+    /// output at all (`crates/agent-host/CONTRACT.md`, R-BEYC2): the
+    /// offset is caught up at once, and the protocol would otherwise begin
+    /// on a dead agent. The record always comes in the stream, past the
+    /// checkpoint's offset included (R-00SKY), so it is waited for there
+    /// rather than by asking `Info` again (R-KMFRF). `serve` passes the
+    /// newest `Info` it asked before reading, so a reap its child pin saw
+    /// counts too.
+    pub(crate) fn caught_up_with(&self, info: &Info) -> bool {
+        self.offset >= info.end && (info.child_exit.is_none() || self.exit.is_some())
     }
 
     /// The agent can no longer be told anything: its process ended, or its
@@ -1731,14 +1735,12 @@ impl Core {
             exit: self.exit,
             error,
             last_activity_ms: self.last_activity_ms,
-            // Withheld while replaying (`replaying`): the stored
-            // checkpoint's conversation can be one the run already left.
-            // Withheld too while a cleared conversation is unsaved
+            // Withheld while a cleared conversation is unsaved
             // (`opening_unsaved`): a capture of it could be undone by a
-            // reconnect that rebuilds the core in the old one.
-            conversation: view
-                .conversation
-                .filter(|_| !self.replaying() && !self.opening_unsaved()),
+            // reconnect that rebuilds the core in the old one. A core still
+            // catching up with its host's tail is not published (`serve`),
+            // unless its output waits for room (`INTERNALS.md`, R-K32D7).
+            conversation: view.conversation.filter(|_| !self.opening_unsaved()),
             yolo_latched: view.yolo_latched,
             ended_before_opening: self.error.as_deref() == Some(ENDED_BEFORE_OPENING),
         }
@@ -1803,11 +1805,11 @@ impl Core {
     }
 
     /// What a Restart would carry from this core
-    /// ([`DirectAgentHandle::carried_run`]): the transcript, the
-    /// conversation it belongs to, and whether the core is still replaying.
+    /// ([`DirectAgentHandle::carried_run`]): the transcript and the
+    /// conversation it belongs to.
     ///
-    /// The conversation is the driver's, withheld only while replaying, and
-    /// not [`CoreStatus::conversation`], which also withholds a cleared
+    /// The conversation is the driver's, and not
+    /// [`CoreStatus::conversation`], which withholds a cleared
     /// conversation not yet saved. The transcript is already the cleared
     /// one's then, so naming no conversation here would let Restart carry
     /// it under the conversation the store still holds. Naming the cleared
@@ -1817,12 +1819,7 @@ impl Core {
     pub(crate) fn carried_run(&self) -> CarriedRun {
         CarriedRun {
             transcript: self.transcript_events(),
-            conversation: self
-                .driver
-                .view()
-                .conversation
-                .filter(|_| !self.replaying()),
-            replaying: self.replaying(),
+            conversation: self.driver.view().conversation,
         }
     }
 
@@ -1952,18 +1949,14 @@ impl Stopped {
 pub(crate) struct CarriedRun {
     pub(crate) transcript: Vec<DirectAgentOutput>,
     pub(crate) conversation: Option<String>,
-    pub(crate) replaying: bool,
 }
 
 /// What [`DirectAgentHandle::close_if`] read of a run at the moment it
 /// decided whether to close it: the status as the session list reads it,
-/// with the core's part taken from the core itself, and whether the core is
-/// still replaying the output after its checkpoint ([`Core::replaying`]),
-/// when its status can be older than what the agent is doing.
+/// with the core's part taken from the core itself.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ClosingReading {
     pub(crate) status: DirectStatus,
-    pub(crate) replaying: bool,
     /// Whether a `/clear` still held prompts for its new conversation at
     /// that moment ([`Core::clear_holds_prompts`]). Read under the same lock
     /// as the close, so a prompt sent just before it is in the reading.
@@ -2507,7 +2500,6 @@ impl DirectAgentHandle {
                 link,
                 core: state.core.as_ref().map(Core::status),
             },
-            replaying: state.core.as_ref().is_some_and(Core::replaying),
             clear_holds_prompts: state.core.as_ref().is_some_and(Core::clear_holds_prompts),
         };
         if !may_close(&reading) {
@@ -2586,9 +2578,10 @@ impl DirectAgentHandle {
     /// What a Restart carries from this run, read together under the
     /// state lock so the transcript is the conversation's it names: the
     /// transcript (empty with no core), the conversation the core is in
-    /// (R-K32D7; a cleared one not yet saved included, [`Core::carried_run`]),
-    /// and whether the core is still replaying, when what it holds can be
-    /// older than what the session already acted on ([`Core::replaying`]).
+    /// (R-K32D7; a cleared one not yet saved included, [`Core::carried_run`]).
+    /// A core still catching up with its host's tail is not the one read
+    /// here: `serve` installs a core only once it has caught up, or once its
+    /// output waits for room (`INTERNALS.md`, R-K32D7).
     ///
     /// A cleared conversation not yet saved whose host is gone is carried
     /// as nothing: no transcript and no conversation. Nothing will ever
@@ -2596,15 +2589,13 @@ impl DirectAgentHandle {
     /// every unnamed Restart (and a bulk replace) with "try again shortly"
     /// for good. The clear ended with the host, as one a reconnect rebuilds
     /// in the old conversation does (R-BWGME), and the session goes on
-    /// from the conversation it recorded. That is the way out a core still
-    /// replaying when its host went gets too
+    /// from the conversation it recorded
     /// (`service::core::direct_agents::restart_carry`).
     pub(crate) fn carried_run(&self) -> CarriedRun {
         let state = self.shared.state.lock().expect("direct agent state lock");
         let nothing = CarriedRun {
             transcript: Vec::new(),
             conversation: None,
-            replaying: false,
         };
         match state.core.as_ref() {
             Some(core) if core.opening_unsaved() => match self.shared.status.borrow().link {
@@ -2986,7 +2977,7 @@ async fn serve(
     shared: &Arc<Shared>,
     config: &RuntimeConfig,
     mut connection: AgentConnection,
-    info: Info,
+    mut info: Info,
 ) -> Ended {
     // The host must be this session's agent, of this run or an earlier one.
     if let Some((reason, stopped)) = tag_refusal(&info.tag, &config.tag) {
@@ -3019,7 +3010,13 @@ async fn serve(
     // (`Unavailability::ChildUnpinned`).
     let child = match pin_child(&mut connection).await {
         Ok((Child::Running(root), _)) => Some(root),
-        Ok((Child::Reaped, _)) => None,
+        // The pin asked `Info` again, still before `Read`: a child reaped
+        // since the connection's first `Info` is an exit to wait for before
+        // the protocol begins (`Core::caught_up_with`).
+        Ok((Child::Reaped, pinned)) => {
+            info.child_exit = info.child_exit.or(pinned.child_exit);
+            None
+        }
         Ok((Child::Unpinned, info)) => {
             return Ended::Lost(format!(
                 "the host says its child {} runs, but the child could not be read to pin it",
@@ -3104,25 +3101,59 @@ async fn serve(
     if first_after_supervisor_start {
         core.after_supervisor_restart();
     }
-    core.replay_until(info.end);
     core.reconcile(&info);
+    // What the core it replaces may have lost is judged against the stored
+    // checkpoint's state, before the tail moves this core on: a prompt that
+    // was queued there counts as missing even if the tail would send it.
+    // The core replaced stays in place meanwhile (a reconnect's), still
+    // unpublished as connected, until this one takes over below.
+    {
+        let state = shared.state.lock().expect("direct agent state lock");
+        if let Some(old) = state.core.as_ref() {
+            core.warn_about_lost_input(old);
+        }
+    }
+    // Replay the tail into this core while the link reads connecting and
+    // the core is nobody's but this task's (`Core::caught_up_with`,
+    // R-K32D7). Nothing is sent to the host meanwhile. A core that defers
+    // the output stops here too: the messages it waits on go out only from
+    // the live loop (module docs, "Deferring the agent's output"), and
+    // what it stops at is output no earlier core processed either, since
+    // one stopped at the same byte with the same messages unsent.
+    while !(core.deferred || core.caught_up_with(&info)) {
+        tokio::select! {
+            event = connection.next_event() => {
+                let event = match event {
+                    Ok(event) => event,
+                    Err(error) => return Ended::Lost(error.to_string()),
+                };
+                if let Some(ended) = apply_event(Some(&mut core), event, last_seq, now_ms()) {
+                    return ended;
+                }
+            }
+            () = shared.wake.notified() => {}
+        }
+        if is_closed(shared) {
+            return Ended::Closed;
+        }
+    }
     {
         let mut state = shared.state.lock().expect("direct agent state lock");
         if state.closed {
             return Ended::Closed;
         }
         // Viewers of the replaced core may have seen events the replay
-        // repeats: end them; they attach again from this core's snapshot.
+        // repeated: end them; they attach again from this core's snapshot,
+        // which holds every event the replay made, so none is sent live.
         let (viewers, _) = broadcast::channel(VIEWER_BACKLOG);
         state.viewers = viewers;
         core.take_fresh();
         core.take_reset_viewers();
-        if let Some(old) = state.core.take() {
-            core.warn_about_lost_input(&old);
-        }
         state.core = Some(core);
     }
     publish_status(shared, true);
+    // The drain may have taken a wake meant for the loop (input, a close):
+    // the loop's first round looks at everything anyway.
 
     let mut checkpointed_at = tokio::time::Instant::now();
     let mut checkpointed_offset = offset;
@@ -3133,9 +3164,10 @@ async fn serve(
         if is_closed(shared) {
             return Ended::Closed;
         }
-        // The host's replay of the tail runs first; the protocol begins
-        // once the replay has caught up, so a fresh run's first message
-        // follows whatever the launch already printed.
+        // The protocol begins once the tail is replayed (above), so a fresh
+        // run's first message follows whatever the launch already printed.
+        // A core that deferred during the replay waits until its deferred
+        // output has been read too.
         if !began && caught_up(shared, &info) {
             // Not yet when the record has no room for the opening message;
             // the acknowledgements that make room come back here.
@@ -3240,9 +3272,9 @@ async fn serve(
 }
 
 /// Whether the core has processed the output the host held when this
-/// connection began.
+/// connection began, the reported exit included (`Core::caught_up_with`).
 fn caught_up(shared: &Shared, info: &Info) -> bool {
-    with_core(shared, |core| core.offset() >= info.end) == Some(true)
+    with_core(shared, |core| core.caught_up_with(info)) == Some(true)
 }
 
 fn with_core<T>(shared: &Shared, f: impl FnOnce(&mut Core) -> T) -> Option<T> {
@@ -3294,40 +3326,49 @@ impl<'a> Feed<'a> {
     }
 }
 
-/// Feed one host event to the core. Returns how the connection ends, if it
-/// does.
+/// Feed one host event to the runtime's core. Returns how the connection
+/// ends, if it does.
 fn on_event(shared: &Shared, event: AgentEvent, last_seq: u64) -> Option<Ended> {
     let now = now_ms();
+    let mut state = shared.state.lock().expect("direct agent state lock");
+    apply_event(state.core.as_mut(), event, last_seq, now)
+}
+
+/// Feed one host event to `core`: the runtime's, or one `serve` is still
+/// replaying the tail into before it installs it. Returns how the
+/// connection ends, if it does; a checkpoint this connection did not write
+/// ends it whether or not there is a core.
+fn apply_event(
+    core: Option<&mut Core>,
+    event: AgentEvent,
+    last_seq: u64,
+    now: u64,
+) -> Option<Ended> {
+    // A checkpoint record is judged with or without a core: it is the
+    // host's word on which checkpoint this stream continues.
+    if let AgentEvent::Checkpoint { seq, .. } = event {
+        return (seq != last_seq).then(|| {
+            Ended::Lost(
+                "the host replaced its checkpoint with one this connection did not write"
+                    .to_string(),
+            )
+        });
+    }
+    let core = core?;
     match event {
-        AgentEvent::Checkpoint { seq, .. } if seq == last_seq => None,
-        AgentEvent::Checkpoint { .. } => Some(Ended::Lost(
-            "the host replaced its checkpoint with one this connection did not write".to_string(),
-        )),
+        // Judged above.
+        AgentEvent::Checkpoint { .. } => {}
         AgentEvent::Output {
             offset,
             stream,
             data,
-        } => {
-            with_core(shared, |core| core.on_output(offset, stream, &data, now));
-            None
-        }
-        AgentEvent::Gap { from, to } => {
-            with_core(shared, |core| core.on_gap(from, to, now));
-            None
-        }
-        AgentEvent::Exited { exit, .. } => {
-            with_core(shared, |core| core.on_exited(exit, now));
-            None
-        }
-        AgentEvent::StreamClosed { stream, .. } => {
-            with_core(shared, |core| core.on_stream_closed(stream, now));
-            None
-        }
-        AgentEvent::InputAcknowledged { end, outcome } => {
-            with_core(shared, |core| core.acknowledged(end, outcome));
-            None
-        }
+        } => core.on_output(offset, stream, &data, now),
+        AgentEvent::Gap { from, to } => core.on_gap(from, to, now),
+        AgentEvent::Exited { exit, .. } => core.on_exited(exit, now),
+        AgentEvent::StreamClosed { stream, .. } => core.on_stream_closed(stream, now),
+        AgentEvent::InputAcknowledged { end, outcome } => core.acknowledged(end, outcome),
     }
+    None
 }
 
 /// Checkpoint when new messages were given positions or the user changed

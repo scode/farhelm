@@ -2071,6 +2071,26 @@ fn idle_with_history() -> Core {
     from_checkpoint(body, core.offset())
 }
 
+/// The adoption `Info` of a host whose output ends at `end` and whose
+/// child has exited with `child_exit` (`None`: still running): what
+/// `serve` judges a restored core against before it serves it
+/// (`Core::caught_up_with`). Every other field is irrelevant to that.
+fn adoption_info(end: u64, child_exit: Option<ChildExit>) -> Info {
+    Info {
+        host_pid: 1,
+        child_pid: 2,
+        child_exit,
+        checkpoint_seq: 1,
+        checkpoint_offset: 0,
+        tail_start: 0,
+        end,
+        input_accepted: 0,
+        input_written: 0,
+        stdin: StdinState::Open,
+        tag: Vec::new(),
+    }
+}
+
 /// Rebuild from just what the host would store, without carrying over
 /// the old core's transient knowledge of input or checkpoint acceptance.
 fn from_checkpoint(body: CheckpointV1Out, offset: u64) -> Core {
@@ -2416,11 +2436,14 @@ fn a_replayed_opening_keeps_the_lost_discard_warning() {
         assert!(core.delivered());
 
         let answer = first_clear_answer(opens);
-        restored.replay_until(restored.offset() + answer.len() as u64);
+        let info = adoption_info(restored.offset() + answer.len() as u64, None);
         restored.warn_about_lost_input(&core);
-        assert!(restored.replaying());
+        assert!(
+            !restored.caught_up_with(&info),
+            "premise: the answer is replayed"
+        );
         stdout(&mut restored, answer, 8);
-        assert!(!restored.replaying());
+        assert!(restored.caught_up_with(&info));
         let target = if opens { "s2" } else { "s1" };
         assert_eq!(saved_conversation(&mut restored).as_deref(), Some(target));
         assert!(snapshot_queue(&restored).is_empty());
@@ -2516,17 +2539,16 @@ fn a_replayed_opening_keeps_each_lost_prompt_warning() {
         );
 
         let answer = first_clear_answer(opens);
-        if replayed {
-            restored.replay_until(restored.offset() + answer.len() as u64);
-        }
+        let tail = if replayed { answer.len() as u64 } else { 0 };
+        let info = adoption_info(restored.offset() + tail, None);
         restored.warn_about_lost_input(&core);
         assert_eq!(
-            restored.replaying(),
+            !restored.caught_up_with(&info),
             replayed,
             "premise: where the answer comes from"
         );
         stdout(&mut restored, answer, 7);
-        assert!(!restored.replaying());
+        assert!(restored.caught_up_with(&info));
         let target = if opens { "s2" } else { "s1" };
         assert_eq!(saved_conversation(&mut restored).as_deref(), Some(target));
 
@@ -2821,14 +2843,14 @@ fn an_attach_waits_for_the_cleared_conversation_to_be_saved() {
 /// shortly would be refused for good: the review of the first version of
 /// this gate found exactly that. The clear ended with the host, so the
 /// session goes on from the conversation it recorded, the way a core still
-/// replaying when its host went does (R-BWGME, R-BQ832). An attach is told
+/// still catching up when its host went does (R-BWGME, R-BQ832). An attach is told
 /// why the host cannot be served, not to try again.
 ///
 /// Specified: with a clear answered naming `s2` and no checkpoint accepted
 /// since, a handle whose link is connected carries `s2`, which an unnamed
 /// Restart of the recorded `s1` refuses as not recorded yet, to try again
-/// shortly, while one whose link is gone carries no conversation, no
-/// transcript and no replay, which it takes (both judged by
+/// shortly, while one whose link is gone carries no conversation and no
+/// transcript, which it takes (both judged by
 /// `restart_carry`, whose own test,
 /// `a_restarts_carried_transcript_matches_what_it_resumes`, pins those two
 /// answers); an attach to one gone says the host is gone, and one to a host
@@ -2853,12 +2875,11 @@ fn a_cleared_conversation_lost_with_its_host_lets_restart_go_on() {
     let connected = with_link(Link::Connected);
     let carried = connected.carried_run();
     assert_eq!(carried.conversation.as_deref(), Some("s2"));
-    assert!(!carried.replaying);
 
     let gone = with_link(Link::Gone);
     let carried = gone.carried_run();
     assert_eq!(carried.conversation, None);
-    assert!(carried.transcript.is_empty() && !carried.replaying);
+    assert!(carried.transcript.is_empty());
     let refusal = gone.attach().expect_err("the host is gone");
     assert!(
         refusal.0.contains("host is gone") && !refusal.0.contains("shortly"),
@@ -3134,35 +3155,51 @@ fn a_whole_message_right_after_a_gap_is_kept() {
 }
 
 /// Why: a core rebuilt at a reconnect is the stored checkpoint's state
-/// until it has replayed the output after it, so the conversation it holds
-/// can be one a clear already left. Reported meanwhile, a tick could commit
-/// it over the new one, and Restart could resume the conversation the user
-/// cleared (R-K32D7, R-BWGME).
+/// until it has processed the output after it, so the conversation it
+/// holds can be one a clear already left, and a permission request or an
+/// exit in that output is not in it yet. `serve` keeps such a core to
+/// itself until `Core::caught_up_with` says it has caught up (R-K32D7).
+/// An exit is waited for on its own: a host can report its child reaped
+/// with no output at all, and a core judged by its offset alone would then
+/// begin the protocol on a dead agent (agent host R-BEYC2).
 ///
-/// Specified: a core restored at the checkpoint's offset and told the
-/// host's output ends one line later reports no conversation and reads as
-/// replaying; once that line is processed it reports `s1` again and no
-/// longer replays.
+/// Specified: a core restored at the checkpoint's offset, judged against
+/// an adoption `Info` whose output ends one line later, has not caught up
+/// until that line is processed; judged against one that ends at its
+/// offset but reports the child's exit, it has not caught up until the
+/// exit is processed, and then has.
 #[test]
-fn a_replaying_core_reports_no_conversation_until_it_catches_up() {
-    let mut core = idle_with_history();
-    let at = core.offset();
-    let restored =
-        checkpoint::decode(&checkpoint::encode(core.checkpoint_body())).expect("decodes");
-    let (driver, protocol) = crate::direct_agent::restore_driver(
-        AgentKind::AntigravityAcp,
-        &restored.protocol,
-        restored.driver.clone(),
-    )
-    .expect("a driver");
-    let mut adopted = Core::restore(restored, at, driver, protocol);
+fn a_restored_core_catches_up_through_the_tail_and_any_reported_exit() {
+    let restore = || {
+        let mut core = idle_with_history();
+        let at = core.offset();
+        let restored =
+            checkpoint::decode(&checkpoint::encode(core.checkpoint_body())).expect("decodes");
+        let (driver, protocol) = crate::direct_agent::restore_driver(
+            AgentKind::AntigravityAcp,
+            &restored.protocol,
+            restored.driver.clone(),
+        )
+        .expect("a driver");
+        (Core::restore(restored, at, driver, protocol), at)
+    };
+
+    let (mut adopted, at) = restore();
     let line = b"{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"replayed\"}}}}\n";
-    adopted.replay_until(at + line.len() as u64);
-    assert!(adopted.replaying());
-    assert_eq!(adopted.status().conversation, None);
+    let info = adoption_info(at + line.len() as u64, None);
+    assert!(!adopted.caught_up_with(&info));
     stdout(&mut adopted, line, 9);
-    assert!(!adopted.replaying());
+    assert!(adopted.caught_up_with(&info));
     assert_eq!(adopted.status().conversation.as_deref(), Some("s1"));
+
+    let (mut adopted, at) = restore();
+    let info = adoption_info(at, Some(ChildExit::Code(0)));
+    assert!(
+        !adopted.caught_up_with(&info),
+        "the offset alone does not catch up with a reported exit"
+    );
+    adopted.on_exited(ChildExit::Code(0), 9);
+    assert!(adopted.caught_up_with(&info));
 }
 
 /// Why: a clear's setup step and the driver's answer to a request it does
@@ -3985,6 +4022,167 @@ async fn a_pending_permission_survives_readoption() {
     .await;
     assert_eq!(said(&events), "chose yes");
     second.close();
+    drop(host.dir);
+}
+
+/// Wait until the agent host at `socket` reports an `Info` that satisfies
+/// `ready`, failing with `what` and the last `Info` after [`WAIT`]: the
+/// readiness oracle for a host whose journal must hold something before a
+/// runtime adopts it. Each probe is a fresh connection, which takes the
+/// host over (R-K6QFQ); that is harmless only before a runtime holds it,
+/// the one time these tests probe.
+async fn until_host_info(socket: &std::path::Path, what: &str, ready: impl Fn(&Info) -> bool) {
+    let deadline = tokio::time::Instant::now() + WAIT;
+    let mut last = None;
+    loop {
+        if let Ok((connection, info)) =
+            AgentConnection::connect_with(socket, ClientDeadlines::default()).await
+        {
+            drop(connection);
+            if ready(&info) {
+                return;
+            }
+            last = Some(info);
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "waiting for {what}; last info: {last:?}"
+        );
+        // sleep-ok: readiness polling of a host that publishes no change notification; bounded by WAIT above
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// Why: a runtime adopting a host restores the stored checkpoint and must
+/// then process the output journaled after it before anyone sees or drives
+/// it (R-K32D7). It used to publish itself connected first: the session
+/// read Idle while a permission request sat unread in the journal, a
+/// viewer attaching then got a snapshot without the question, a prompt
+/// could go to an agent that was waiting, and a `/clear` accepted then
+/// cancelled the question once the replay reached it, which a clear must
+/// never do (`CONTRACT/direct-agents.md`, R-QHC43).
+///
+/// Specified: a host whose stored checkpoint is an idle, open session and
+/// whose journal after it holds a run of message chunks and then a
+/// permission request (the premise, read from the host before adoption:
+/// all of it journaled). The runtime's first Connected status already
+/// reads Waiting; a `/clear` then is refused as waiting for a permission
+/// answer, and a viewer attaching gets a snapshot with the request
+/// pending. Only the first check can catch a runtime that publishes
+/// before catching up, and on most runs rather than every one, since it
+/// depends on when this task reads the status; the run of chunks before
+/// the request widens that window. The `/clear` and attach checks pin the
+/// state once caught up: a `/clear` racing the replay is ruled out by
+/// input being refused while the runtime reads connecting.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_permission_request_journaled_before_adoption_holds_from_the_first_connected_status() {
+    let chunk = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"earlier"}}}}"#;
+    let ask = r#"{"jsonrpc":"2.0","id":"ask-1","method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"toolCallId":"t1","title":"Run it"},"options":[{"optionId":"yes","name":"Yes","kind":"allow_once"}]}}"#;
+    let chunks = 500;
+    // The agent then reads everything sent to it so no write ever blocks,
+    // keeping its stdout open: a closed stdout reads as the agent ending.
+    let script = format!(
+        "i=0; while [ \"$i\" -lt {chunks} ]; do printf '%s\\n' '{chunk}'; i=$((i + 1)); done; \
+         printf '%s\\n' '{ask}'; while IFS= read -r _; do :; done"
+    );
+    let journaled = (chunks * (chunk.len() + 1) + ask.len() + 1) as u64;
+    let stored = checkpoint::encode(idle_with_history().checkpoint_body());
+    let host = host(&script, stored).await;
+    until_host_info(&host.config.socket, "the request to be journaled", |info| {
+        info.end >= journaled
+    })
+    .await;
+
+    let handle = DirectAgentHandle::start(host.config.clone());
+    let mut status = handle.subscribe_status();
+    let first = tokio::time::timeout(
+        WAIT,
+        status.wait_for(|status| status.link == Link::Connected),
+    )
+    .await
+    .expect("the runtime connects")
+    .expect("the runtime publishes its status")
+    .clone();
+    assert_eq!(
+        session(&first),
+        SessionStatus::Waiting,
+        "the first connected status already holds the request: {first:?}"
+    );
+
+    let refused = handle
+        .input(DirectAgentInput::NewConversation)
+        .expect_err("a /clear waits for the answer");
+    assert!(
+        refused.contains("waiting for a permission answer"),
+        "{refused}; status: {:?}",
+        handle.status()
+    );
+    let (snapshot, _live) = handle.attach().expect("attach");
+    let DirectAgentOutput::Snapshot(state) = snapshot else {
+        panic!("a snapshot");
+    };
+    assert_eq!(
+        state
+            .pending_permissions
+            .iter()
+            .map(|request| request.title.as_str())
+            .collect::<Vec<_>>(),
+        ["Run it"],
+        "the request is still pending, not cancelled by the clear"
+    );
+    handle.close();
+    drop(host.dir);
+}
+
+/// Why: an agent host reports its child reaped in `Info` before the
+/// `Exited` record reaches its stream, after a bounded drain of what the
+/// child left (agent host R-BEYC2, R-W8GJX). A runtime that judged itself
+/// caught up by its offset alone took an agent that exited with no output
+/// as caught up at once, published itself and began the protocol,
+/// queueing `initialize` for a dead agent; had it gone out, the host would
+/// have discarded it with a warning that a protocol message was not
+/// delivered, about a message that should never have been sent (R-K32D7).
+///
+/// Specified: an agent that exits at once with no output, adopted only
+/// once the host reports the exit with nothing journaled (the premise,
+/// read from the host). The first status the runtime publishes with a
+/// core already records the exit, and the transcript says nothing about
+/// an undelivered message. A runtime that publishes before the exit fails
+/// the first check on most runs rather than every one: the exit record
+/// follows the reap within the host's drain, so which status this task
+/// reads first is a race. `Core::caught_up_with`'s own test pins the rule
+/// itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_that_exited_with_no_output_is_not_sent_the_handshake() {
+    let host = host("exit 0", launch(Some("hello"))).await;
+    until_host_info(&host.config.socket, "the agent's exit", |info| {
+        info.child_exit.is_some() && info.end == 0
+    })
+    .await;
+
+    let handle = DirectAgentHandle::start(host.config.clone());
+    let mut status = handle.subscribe_status();
+    let first = tokio::time::timeout(WAIT, status.wait_for(|status| status.core.is_some()))
+        .await
+        .expect("the runtime publishes a core")
+        .expect("the runtime publishes its status")
+        .clone();
+    assert!(
+        first.core.as_ref().is_some_and(|core| core.exit.is_some()),
+        "the first core published already holds the exit: {first:?}"
+    );
+    until(&handle, "the exit to be processed", |status| {
+        status.link == Link::Connected
+            && status.core.as_ref().is_some_and(|core| core.exit.is_some())
+    })
+    .await;
+    let (snapshot, _live) = handle.attach().expect("an ended run stays viewable");
+    let undelivered: Vec<String> = warnings(&transcript_of(&snapshot))
+        .into_iter()
+        .filter(|notice| notice.contains("not delivered"))
+        .collect();
+    assert!(undelivered.is_empty(), "{undelivered:?}");
+    handle.close();
     drop(host.dir);
 }
 
