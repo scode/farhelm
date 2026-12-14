@@ -827,68 +827,85 @@ Decision: Drop the login-shell fallback when the `codex app-server` home probe f
   failure, with no Guarded-lapse gap for probe failure), docs, changelog fragment if affected, and unit/E2E tests
   accordingly.
 
-## Blocked
+### 2026-12-14: answer to a blocked question
 
-Blocked while landing on 2026-12-14 (claim c73d9d).
+The question, as the executor put it:
 
-### Blocked at landing: older Guarded Codex sessions would start auto-approving at their next Restart or Replace
+> Blocked while landing on 2026-12-14 (claim c73d9d).
+>
+> ### Blocked at landing: older Guarded Codex sessions would start auto-approving at their next Restart or Replace
+>
+> The landing monitor blocked this plan while landing it on 2026-12-14. None of its PRs has merged; main holds nothing
+> of this plan. The stack rebased cleanly onto the latest main, its checks passed so far, and the landing's cross-plan
+> review found no interaction with what landed meanwhile. One finding of the landing's spec-compliance review needs your
+> decision: it loosens approvals for existing sessions (actions the user used to approve would be approved by Codex's
+> reviewer instead), and it goes against an earlier decision of yours.
+>
+> #### The problem
+>
+> A Guarded Codex session keeps Codex's workspace sandbox and, since the change you approved on 2026-12-11, asks Codex's
+> automatic reviewer to approve eligible actions instead of asking the user. That change shipped only in 0.47.0-rc.6.
+> Every earlier release, stable v0.46.0 and the 0.47 candidates rc.1 to rc.5 included, saved Guarded Codex sessions with
+> on-request approvals and the workspace sandbox only, leaving the reviewer to the user's own Codex configuration: by
+> default, Codex asks the user. When you approved the reviewer, you decided that running sessions and saved commands
+> keep their old flags.
+>
+> This plan puts Guarded's settings (on-request approvals, the workspace sandbox and the automatic reviewer) into the
+> per-session profile, as you chose on 2026-12-13, so that they cover every conversation in the Codex process. The
+> supervisor decides what goes into the profile from the session's recorded permission choice (Guarded) and never reads
+> the saved command. So a Guarded Codex session saved before 0.47.0-rc.6 gets the automatic reviewer at its next Restart
+> or Replace. From then on, Codex's reviewer approves eligible actions that Codex used to ask the user about, while the
+> session looks exactly as it did. Sessions saved by 0.47.0-rc.6 are unaffected, since their saved command already
+> carries the reviewer.
+>
+> The stack's rules and docs currently say that a session saved before this change keeps its old flags and that the
+> saved command and the profile agree. For these older sessions that is not true, so whichever option you choose, they
+> need correcting.
+>
+> #### Options
+>
+> - **Accept it and say so (recommended).** Older Guarded Codex sessions behave like every other Guarded session from
+>   their next Restart or Replace: the session already says Guarded, and Guarded now means Codex's reviewer approves
+>   eligible actions. The work is wording only: the two rules that claim the saved command and the profile agree, the
+>   Codex docs page, this plan's Breaking release-note entry and the earlier Guarded reviewer entry (which currently
+>   says "Plain Restart and Replace keep the saved commands") would say that sessions saved before 0.47.0-rc.6 gain the
+>   automatic reviewer at their next Restart or Replace, and the spec history would record your decision. Cost: users
+>   who relied on Codex asking them in an older Guarded session lose that at their next Restart or Replace without being
+>   asked, though the release note tells them, and Codex's reviewer can use extra model calls in those sessions.
+> - **Keep the old behavior for those sessions.** Leave the reviewer out of the profile for sessions saved before the
+>   reviewer existed. Cost: new code and a design choice. Farhelm records nothing that tells these sessions apart, so
+>   either every session saved from now on gets a new stored field, with a missing field meaning "saved before this
+>   release" (sessions from 0.47.0-rc.6 would count as old, which is harmless since their saved command carries the
+>   reviewer), or the rule that the supervisor never reads a saved command gets an exception. Those older sessions would
+>   then still show as Guarded while behaving differently from new Guarded sessions.
+>
+> #### Also found at landing, no decision needed
+>
+> Whichever option you choose, the next round of this plan should also make these small corrections, which the landing
+> review asked for:
+>
+> - the capture module's rules still say a launch's hook arrives on the command line, while Codex's now arrives through
+>   its profile (R-X039V, R-Q9024);
+> - the rule for where Codex hooks are captured still reads as if a launch whose Codex cannot be asked where its folder
+>   is falls back to the login shell's Codex folder (R-32V9K), which your decision that such a launch fails removed;
+> - the Codex profile rule's summary should point to the homes the probe cannot see, such as a container wrapper's,
+>   among its exceptions;
+> - the blocked-agent instruction rule's summary says the instruction is never stored, but Codex's per-launch profile
+>   now carries it for one launch (R-6K6BY);
+> - the supervisor module that runs the home probe with its time limit and output cap should declare the Codex profile
+>   rule in its spec manifest, so a later change there reaches that rule's reviewers.
 
-The landing monitor blocked this plan while landing it on 2026-12-14. None of its PRs has merged; main holds nothing of
-this plan. The stack rebased cleanly onto the latest main, its checks passed so far, and the landing's cross-plan review
-found no interaction with what landed meanwhile. One finding of the landing's spec-compliance review needs your
-decision: it loosens approvals for existing sessions (actions the user used to approve would be approved by Codex's
-reviewer instead), and it goes against an earlier decision of yours.
+The maintainer's answer:
 
-#### The problem
+Maintainer answer (2026-12-14): "Accept it and document it."
 
-A Guarded Codex session keeps Codex's workspace sandbox and, since the change you approved on 2026-12-11, asks Codex's
-automatic reviewer to approve eligible actions instead of asking the user. That change shipped only in 0.47.0-rc.6.
-Every earlier release, stable v0.46.0 and the 0.47 candidates rc.1 to rc.5 included, saved Guarded Codex sessions with
-on-request approvals and the workspace sandbox only, leaving the reviewer to the user's own Codex configuration: by
-default, Codex asks the user. When you approved the reviewer, you decided that running sessions and saved commands keep
-their old flags.
+Decision: option 1 — accept that Guarded Codex sessions saved before 0.47.0-rc.6 gain Codex's automatic reviewer through
+the per-session profile at their next Restart or Replace.
 
-This plan puts Guarded's settings (on-request approvals, the workspace sandbox and the automatic reviewer) into the
-per-session profile, as you chose on 2026-12-13, so that they cover every conversation in the Codex process. The
-supervisor decides what goes into the profile from the session's recorded permission choice (Guarded) and never reads
-the saved command. So a Guarded Codex session saved before 0.47.0-rc.6 gets the automatic reviewer at its next Restart
-or Replace. From then on, Codex's reviewer approves eligible actions that Codex used to ask the user about, while the
-session looks exactly as it did. Sessions saved by 0.47.0-rc.6 are unaffected, since their saved command already carries
-the reviewer.
-
-The stack's rules and docs currently say that a session saved before this change keeps its old flags and that the saved
-command and the profile agree. For these older sessions that is not true, so whichever option you choose, they need
-correcting.
-
-#### Options
-
-- **Accept it and say so (recommended).** Older Guarded Codex sessions behave like every other Guarded session from
-  their next Restart or Replace: the session already says Guarded, and Guarded now means Codex's reviewer approves
-  eligible actions. The work is wording only: the two rules that claim the saved command and the profile agree, the
-  Codex docs page, this plan's Breaking release-note entry and the earlier Guarded reviewer entry (which currently says
-  "Plain Restart and Replace keep the saved commands") would say that sessions saved before 0.47.0-rc.6 gain the
-  automatic reviewer at their next Restart or Replace, and the spec history would record your decision. Cost: users who
-  relied on Codex asking them in an older Guarded session lose that at their next Restart or Replace without being
-  asked, though the release note tells them, and Codex's reviewer can use extra model calls in those sessions.
-- **Keep the old behavior for those sessions.** Leave the reviewer out of the profile for sessions saved before the
-  reviewer existed. Cost: new code and a design choice. Farhelm records nothing that tells these sessions apart, so
-  either every session saved from now on gets a new stored field, with a missing field meaning "saved before this
-  release" (sessions from 0.47.0-rc.6 would count as old, which is harmless since their saved command carries the
-  reviewer), or the rule that the supervisor never reads a saved command gets an exception. Those older sessions would
-  then still show as Guarded while behaving differently from new Guarded sessions.
-
-#### Also found at landing, no decision needed
-
-Whichever option you choose, the next round of this plan should also make these small corrections, which the landing
-review asked for:
-
-- the capture module's rules still say a launch's hook arrives on the command line, while Codex's now arrives through
-  its profile (R-X039V, R-Q9024);
-- the rule for where Codex hooks are captured still reads as if a launch whose Codex cannot be asked where its folder is
-  falls back to the login shell's Codex folder (R-32V9K), which your decision that such a launch fails removed;
-- the Codex profile rule's summary should point to the homes the probe cannot see, such as a container wrapper's, among
-  its exceptions;
-- the blocked-agent instruction rule's summary says the instruction is never stored, but Codex's per-launch profile now
-  carries it for one launch (R-6K6BY);
-- the supervisor module that runs the home probe with its time limit and output cap should declare the Codex profile
-  rule in its spec manifest, so a later change there reaches that rule's reviewers.
+- No code change is needed for this.
+- Update the two spec rules that claim saved commands and the profile agree, record this maintainer decision in
+  `spec-lore/HISTORY.md`, update the Codex docs page, and update both changelog fragments (this plan's Breaking entry
+  and the earlier Guarded automatic-reviewer entry) to state that Guarded Codex sessions saved before 0.47.0-rc.6 gain
+  the automatic reviewer on their next Restart or Replace.
+- Also apply the five small non-decision spec and manifest corrections noted under "Also found at landing, no decision
+  needed" above.
