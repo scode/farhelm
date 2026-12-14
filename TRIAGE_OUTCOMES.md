@@ -1339,30 +1339,6 @@
   plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/core-regression-tests.md`.
 
-## trailing-quick-switcher-hint-strip-screen-reader-fragments.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed from source at 04a8d5a6. header_hints
-  (crates/gui/farhelm-gui/src/session_list/quick_switcher.rs:1295-1337) builds div().id("quick-switcher-hints") with no
-  Role and no aria_label; its children are separate key_chip/div fragments plus an unnamed
-  command_glyph(Icon::BoltFilled, ...) SVG in Mode::Templates. Immediately below, footer_hints
-  (quick_switcher.rs:1340-1367) uses .role(Role::Label).aria_label(format!("Up and Down to move, Enter to {enter},
-  Escape to close")). Grep of crates/gui/farhelm-gui/src/session_list/ confirms no test asserts the role or accessible
-  label of either quick-switcher-hints or quick-switcher-footer-keys (tests only check absence of quick-switcher-hints
-  when a query is non-empty). Relevant rule: R-R6TZG (CONTRACT/keyboard-focus.md:161-169, covering consent, warning, and
-  status text). Actual screen-reader voicing was not observed.
-- Decision: Accepted Q3 per-item recommendation (`fix code`: The footer hint strip in the very same dialog already uses
-  this exact pattern, and applying it to the header hint strip—which teaches the hidden template-search and new-session
-  commands—takes only a few lines plus a test.) on the 2026-12-12 triage page (submission 1). The maintainer requires an
-  actual-complexity gate.
-- Completion criteria: Add Role::Label and a clear single-sentence aria_label for each mode (Sessions and Templates) to
-  header_hints (quick-switcher-hints) in crates/gui/farhelm-gui/src/session_list/quick_switcher.rs, matching
-  footer_hints, and add regression assertions checking the accessible labels of both quick-switcher-hints and
-  quick-switcher-footer-keys. If execution reveals significant complexity the plan didn’t anticipate, use `queue block`
-  on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index
-  entry.
-- Execution: planned in `plans/queue/settings-dialogs-and-focus.md`.
-
 ## trailing-rename-dialog-no-escaped-title-view.md
 
 - Outcome: `fix spec+code`.
