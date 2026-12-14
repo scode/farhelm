@@ -2566,28 +2566,6 @@
   and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/direct-agent-test-gaps.md`.
 
-## trailing-acp-tooltip-empty-flags-line.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed on main (04a8d5a6): - crates/farhelm-proto/src/launch.rs:713-739
-  LaunchHarness::AntigravityAcp.guarded_flags() intentionally returns &[] (per
-  crates/farhelm-proto/src/launch/CONTRACT.md R-50PZM, because Guarded is set over ACP rather than via CLI flags). -
-  crates/gui/farhelm-gui/src/permission/words.rs:110-113 unconditionally appends "\n\nFlags: " followed by
-  harness.guarded_flags().join(" ") whenever permission == Some(LaunchPermission::Guarded). - Consequently,
-  permission_help(LaunchHarness::AntigravityAcp, Some(LaunchPermission::Guarded)) returns "...\n\nFlags: \n\nFarhelm
-  starts the agent...", affecting launcher Guarded hover/help/search and session-row permission shield hover and
-  accessible descriptions. Not covered by plans/queue/agent-launch-and-mode.md (PR 05 covers observed YOLO escalation,
-  not this empty Flags line). No spec rule literally states "omit Flags: when empty", so not strictly clearly_settled.
-- Decision: Accepted Q2 per-item recommendation (`fix code`: It is a tiny, unambiguous polish fix that removes a visibly
-  broken line from every Guarded Antigravity (ACP) tooltip and screen-reader description.) on the 2026-12-12 triage page
-  (submission 1). The maintainer requires an actual-complexity gate.
-- Completion criteria: Guard the "\n\nFlags: " paragraph in permission_help
-  (crates/gui/farhelm-gui/src/permission/words.rs) on !harness.guarded_flags().is_empty(), and add a unit test
-  confirming Antigravity (ACP) Guarded help omits "Flags:" while flag-based harnesses still include it. If execution
-  reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and
-  continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/launcher-and-template-fixes.md`.
-
 ## trailing-direct-agent-acp-protocol-parsing-and-limits.md
 
 - Outcome: `fix code`.

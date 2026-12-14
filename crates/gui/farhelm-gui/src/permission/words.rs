@@ -86,9 +86,9 @@ pub(crate) const fn permission_tooltip(permission: LaunchPermission) -> &'static
 }
 
 /// What `permission` means for `harness`, for the permission help button and Guarded's segment (old
-/// `permission_help`): the mode's heading and explanation, Guarded's flags from the same definition the helm uses, and
-/// the caveat that Farhelm starts the agent this way but cannot guarantee how it behaves. Paragraphs are separated by
-/// blank lines, a heading from its explanation by a line break.
+/// `permission_help`): the mode's heading and explanation, Guarded's flags from the same definition the helm uses (left
+/// out for an agent put in Guarded without flags), and the caveat that Farhelm starts the agent this way but cannot
+/// guarantee how it behaves. Paragraphs are separated by blank lines, a heading from its explanation by a line break.
 ///
 /// A session row's permission shield describes an agent launch with this same help for its stored permission
 /// (`session_list/row_marks.rs`), as the old row did, so the launcher's explanation and the row's never drift apart.
@@ -107,9 +107,12 @@ pub(crate) fn permission_help(
         None => "Default permission mode",
     };
     let mut help = explanation.to_owned();
-    if permission == Some(LaunchPermission::Guarded) {
+    // An agent with no Guarded flags (R-50PZM) gets no "Flags:" paragraph; an empty one would read as if Farhelm had
+    // dropped them.
+    let flags = harness.guarded_flags();
+    if permission == Some(LaunchPermission::Guarded) && !flags.is_empty() {
         help.push_str("\n\nFlags: ");
-        help.push_str(&harness.guarded_flags().join(" "));
+        help.push_str(&flags.join(" "));
     }
     help.push_str(
         "\n\nFarhelm starts the agent with these choices, but can't guarantee how it behaves. Your own allow rules, \
@@ -176,4 +179,41 @@ const fn guarded_mode(harness: LaunchHarness) -> Option<&'static str> {
 /// never name a different vendor mode than the help beside it.
 pub(crate) fn guarded_mode_name(harness: LaunchHarness) -> Option<&'static str> {
     guarded_mode(harness).and_then(|help| help.lines().next())
+}
+
+#[cfg(test)]
+mod tests {
+    use farhelm_proto::{LaunchHarness, LaunchPermission};
+
+    use super::permission_help;
+
+    /// Why: Antigravity (ACP) is put in Guarded over its protocol rather than by flags, and its Guarded help used to
+    /// carry an empty "Flags:" line in the launcher's hover and the session row's shield description, as if Farhelm had
+    /// lost them. Specified: Guarded help for an agent with no Guarded flags has no "Flags:" paragraph but keeps its
+    /// mode explanation and the caveat; an agent whose Guarded mode is flags still lists them.
+    #[test]
+    fn guarded_help_lists_flags_only_when_the_agent_has_them() {
+        assert!(
+            LaunchHarness::AntigravityAcp.guarded_flags().is_empty(),
+            "premise: Antigravity (ACP) sets Guarded without flags"
+        );
+        let acp = permission_help(
+            LaunchHarness::AntigravityAcp,
+            Some(LaunchPermission::Guarded),
+        );
+        assert!(!acp.contains("Flags:"), "{acp}");
+        assert!(
+            acp.starts_with("Guarded · Antigravity auto mode\n"),
+            "{acp}"
+        );
+        assert!(acp.contains("\n\nFarhelm starts the agent"), "{acp}");
+        // No blank paragraph is left where the flags were: the explanation, then the caveat.
+        assert_eq!(acp.split("\n\n").count(), 2, "{acp}");
+
+        let claude = permission_help(LaunchHarness::Claude, Some(LaunchPermission::Guarded));
+        assert!(
+            claude.contains("\n\nFlags: --permission-mode auto\n\n"),
+            "{claude}"
+        );
+    }
 }
