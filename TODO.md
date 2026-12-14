@@ -317,11 +317,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   disconnect), and how initial launch prompts interact with the queue. Plan:
   `plans/queue/acp-supervisor-prompt-queue.md`.
 
-- **Back up and restore (or export and import) configuration.** Add the ability to back up and restore, or export and
-  import, the configuration. The use case is running Farhelm (such as the desktop app) on a given laptop, setting up a
-  new laptop, and wanting to avoid reconfiguring everything (a manual process to start with). Plan:
-  `plans/queue/config-export-import.md`.
-
 ## Plan follow-ups
 
 - **Review the two-lane desktop channel before moving more commands.** Check how the shared queue limit, per-lane

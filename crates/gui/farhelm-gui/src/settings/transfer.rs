@@ -1,0 +1,1335 @@
+//! Settings → Export & import: saving this helm's configuration to a file, and replacing it from one, so a user can
+//! move Farhelm from one machine to another without setting everything up again by hand.
+//!
+//! `CONTRACT/settings-and-preferences.md` has the rules this page keeps (from R-AP3N5's section list to the flow's own
+//! rule), `CONTRACT/destructive-consent.md` the import question's (R-D49ES), and the helm's routes behind it are in
+//! `crates/farhelm-helm/CONTRACT.md`. Here's the TLDR:
+//!
+//! - **Export.** The **Include credentials (unencrypted)** checkbox (off whenever Settings opens) and **Export
+//!   configuration…**, which asks for a destination in the system's Save panel and then has the helm client write the
+//!   helm's bundle there. The file is written only once the helm's whole answer has arrived; nothing is left behind on
+//!   a failure (R-BX66A). A danger banner says what the file then holds in the clear, and the line under the button
+//!   says where the file went, or why it was not written.
+//! - **Import, step one: inspect.** **Import configuration…** asks for a file in the system's Open panel, sends it to
+//!   the helm to inspect, and asks the import question only from that inspection, which is what says what the file
+//!   holds and which version wrote it. Nothing changes before the user answers. The question is the centered, fallible
+//!   kind ([`prompt::ask_fallible`]): it starts on Cancel (R-4PAGG), its confirming answer is danger-tier, and a
+//!   refusal keeps it open with the helm's reason (R-D49ES).
+//! - **Import, step two: replace.** The answer authorizes only the inspected file: the import request carries the
+//!   inspection's SHA-256, frozen into the question, and accepts a version mismatch only from the question that warned
+//!   about it. The operation store runs the request on its key ([`OpKey::config_import`]) as [`Work::ImportConfig`],
+//!   so the launcher refuses a launch meanwhile (R-0762X) and the key is freed when the request ends even if this
+//!   page is gone; an import is in turn refused while a launch, a host-registry change, another Settings save, or
+//!   a leftover list's Delete question or Delete is out (R-818J3). An import that did, or may have, replaced the
+//!   configuration resets every lazily loaded Settings section ([`SettingsDialog::configuration_replaced`]), so each
+//!   reads what the helm now holds the next time it shows, and closes the question; only a refusal given before
+//!   anything changed keeps it open. The line under the buttons records every outcome, so it survives a cancelled
+//!   question. An outcome that arrives after Settings closed is reported nowhere: the page and its line are gone, and
+//!   the next opening starts blank.
+//!
+//! Everything the bundle says about itself (its version, the names of what blocks an import) and every local path is
+//! untrusted display text: it reaches the screen and assistive technology only as [`HostText`] (R-07RYQ), never
+//! formatted into the app's own strings.
+//!
+//! A native panel is not a Settings control: while one is open the buttons show busy and a close of Settings does not
+//! wait for it (closing drops the page and with it the panel's answer). The export and the inspection, once sent, are
+//! work Settings waits for before it closes (R-NR1D5, R-4EZSC); so is the import, whose question already keeps
+//! Settings from closing while it is out.
+
+use std::cell::Cell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use farhelm_helm_client::{TransferError, Transfers};
+use farhelm_proto::gui_api::config_bundle::{
+    ConfigBundleCounts, ConfigBundleInspection, ConfigImportBlocker, ConfigImportResult,
+    MAX_BUNDLE_BYTES,
+};
+use gpui::{
+    AnyWindowHandle, App, AppContext as _, Context, Div, ElementId, FocusHandle, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render, Role,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Task, WeakEntity, Window,
+    div, px,
+};
+
+use super::{Section, SettingsDialog, card, choices, editing};
+use crate::components::{Button, Checkbox, HoverHelp, Tier};
+use crate::focus::{self, Mark};
+use crate::host_text::{HostSentence, HostText};
+use crate::layers::Subject;
+use crate::operations::{NotStarted, OpKey, Work};
+use crate::prompt::{self, Answer, Attempt, Question};
+use crate::session;
+use crate::theme::{self, metrics};
+
+// ---- Words and element ids -------------------------------------------------------------------------------------------
+
+/// The Include credentials checkbox's element id, which settings search lands on.
+pub(super) const CREDENTIALS_ID: &str = "settings-transfer-credentials";
+/// The checkbox's label: the approved wording, which names the risk in the label itself.
+pub(super) const CREDENTIALS_LABEL: &str = "Include credentials (unencrypted)";
+/// The checkbox's hover help.
+pub(super) const CREDENTIALS_TOOLTIP: &str = "Put the saved secrets in the exported file, unencrypted. Starts unchecked each time Settings opens.";
+/// The danger banner drawn while the checkbox is checked: what an export with credentials holds in the clear.
+pub(super) const CREDENTIALS_WARNING_TITLE: &str = "Not encrypted.";
+pub(super) const CREDENTIALS_WARNING: &str = "Anyone with this file can read the saved secrets inside it. When \
+     checked, the export includes:";
+/// The banner's list, one line each, as the approved copy lists them.
+pub(super) const CREDENTIALS_INCLUDED: [&str; 3] = [
+    "Named credentials in Settings → Credentials (GitHub tokens and API endpoint tokens)",
+    "Your Tensorlake API key",
+    "Your ntfy access token and ntfy topic",
+];
+pub(super) const CREDENTIALS_DELETE: &str =
+    "Delete the exported file once you have finished moving it to your new machine.";
+const CREDENTIALS_WARNING_ID: &str = "settings-transfer-credentials-warning";
+
+/// The export button's element id, which settings search lands on.
+pub(super) const EXPORT_ID: &str = "settings-transfer-export";
+pub(super) const EXPORT_LABEL: &str = "Export configuration…";
+const EXPORT_TOOLTIP: &str = "Choose where to save a file holding this Farhelm's configuration";
+/// The export card's heading and its explanation: what the file holds and what it leaves out.
+const EXPORT_HEADING: &str = "Export configuration";
+pub(super) const EXPORT_HELP: &str = "Saves this Farhelm's configuration to a file you can import on another \
+     machine: preferences, remote SSH hosts, launch templates, checkout settings, custom agents, recipes, alert \
+     settings and recent GitHub repositories. It leaves out this machine's identity, running sessions, and per-app \
+     settings such as automatic updates and window layout.";
+const EXPORT_HELP_ID: &str = "settings-transfer-export-help";
+/// The same-version warning's lead; [`version_warning`] adds this build's version.
+pub(super) const VERSION_WARNING_TITLE: &str = "Same-version guarantee only (for now):";
+const VERSION_WARNING_ID: &str = "settings-transfer-version-warning";
+
+/// The import button's element id, which settings search lands on.
+pub(super) const IMPORT_ID: &str = "settings-transfer-import";
+pub(super) const IMPORT_LABEL: &str = "Import configuration…";
+const IMPORT_TOOLTIP: &str = "Choose an exported configuration file; Farhelm shows what it holds and asks before replacing anything";
+const IMPORT_HEADING: &str = "Import configuration";
+pub(super) const IMPORT_HELP: &str = "Importing a configuration file completely replaces this Farhelm's active \
+     configuration. This machine's identity and any local sessions running here stay. Remote SSH hosts that your old \
+     machine still manages show Take over in Hosts.";
+const IMPORT_HELP_ID: &str = "settings-transfer-import-help";
+
+/// The line under the buttons: the last export's or import's outcome.
+pub(super) const OUTCOME_ID: &str = "settings-transfer-outcome";
+
+/// The file name the Save panel suggests. It carries the version because importing is only guaranteed on the same one.
+fn suggested_name() -> String {
+    format!(
+        "farhelm-configuration-{}.tar.gz",
+        farhelm_proto::BUILD_VERSION
+    )
+}
+
+/// The same-version warning on the export card, with this build's version, which is the app's own text.
+pub(super) fn version_warning() -> String {
+    format!(
+        "Currently, importing this file is only guaranteed to work on another Farhelm running the exact same version \
+         ({}). Cross-version compatibility will improve in future releases.",
+        farhelm_proto::BUILD_VERSION
+    )
+}
+
+// ---- The page's state ----------------------------------------------------------------------------------------------
+
+/// A control on this page that settings search can land on ([`super::search::Target::Transfer`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Control {
+    Credentials,
+    Export,
+    Import,
+}
+
+/// What the page is doing. One thing at a time: both buttons are busy while anything is out, so a second press can
+/// neither start a competing transfer nor open a second panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase {
+    Idle,
+    /// A native Save or Open panel is open. Nothing is sent yet, so a close does not wait for it.
+    Choosing,
+    /// The helm is writing the export, which the helm client then saves to the chosen file.
+    Exporting,
+    /// The helm is inspecting the chosen file for the import question.
+    Inspecting,
+    /// The confirmed import is out, under the question that asked for it.
+    Importing,
+}
+
+/// How the outcome line draws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tone {
+    /// Finished: the quiet ink, as a status.
+    Done,
+    /// Refused or failed: the danger ink, as an alert.
+    Failed,
+}
+
+/// The Export & import page, made the first time the section shows in an opening of Settings
+/// ([`SettingsDialog::show`]) and kept until Settings closes. An import does not reset it, since it is the page the
+/// user is on.
+pub(super) struct Transfer {
+    /// The Settings dialog this page belongs to: what it asks whether other Settings work is out, what it names the
+    /// unsaved drafts from, and what it resets after an import.
+    dialog: WeakEntity<SettingsDialog>,
+    /// The window Settings is drawn in, for the import question, which opens from a completion with no window at hand.
+    window: AnyWindowHandle,
+    /// Whether the next export includes credentials. Off whenever Settings opens; the user opts in each time.
+    include_credentials: bool,
+    credentials_focus: FocusHandle,
+    export_focus: FocusHandle,
+    import_focus: FocusHandle,
+    phase: Phase,
+    /// The last export's or import's outcome, until the next press replaces it.
+    outcome: Option<(HostSentence, Tone)>,
+    /// The panel, transfer and follow-up of whatever is out. Held here, so closing Settings drops it, and with it the
+    /// helm client's request (an export then writes nothing).
+    _work: Option<Task<()>>,
+}
+
+/// What the import question's answer acts on, frozen when it opens: the file the helm inspected, the digest that binds
+/// the answer to that file (R-D49ES), and whether the question warned about a version mismatch, which is the only way
+/// the request may accept one.
+#[derive(Clone)]
+struct Inspected {
+    file: PathBuf,
+    sha256: String,
+    accept_version_mismatch: bool,
+}
+
+impl Transfer {
+    pub(super) fn new(
+        dialog: WeakEntity<SettingsDialog>,
+        window: AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Transfer {
+            dialog,
+            window,
+            include_credentials: false,
+            credentials_focus: cx.focus_handle().tab_stop(true),
+            export_focus: cx.focus_handle().tab_stop(true),
+            import_focus: cx.focus_handle().tab_stop(true),
+            phase: Phase::Idle,
+            outcome: None,
+            _work: None,
+        }
+    }
+
+    /// The handle settings search focuses for `control`.
+    pub(super) fn focus(&self, control: Control) -> FocusHandle {
+        match control {
+            Control::Credentials => self.credentials_focus.clone(),
+            Control::Export => self.export_focus.clone(),
+            Control::Import => self.import_focus.clone(),
+        }
+    }
+
+    /// Whether a close of Settings waits for this page ([`SettingsDialog::close_busy`]): an export or an inspection
+    /// is out (R-NR1D5), or the import itself. An open panel does not hold the close.
+    pub(super) fn holds_close(&self) -> bool {
+        match self.phase {
+            Phase::Exporting | Phase::Inspecting | Phase::Importing => true,
+            Phase::Idle | Phase::Choosing => false,
+        }
+    }
+
+    fn busy(&self) -> bool {
+        self.phase != Phase::Idle
+    }
+
+    fn set_outcome(&mut self, sentence: HostSentence, tone: Tone, cx: &mut Context<Self>) {
+        self.outcome = Some((sentence, tone));
+        cx.notify();
+    }
+
+    /// Something a waiting close may depend on settled: let the dialog resume it, showing this page if `failed`.
+    ///
+    /// The failure is the outcome line under the buttons, this page's last, so the refusal names the Import button:
+    /// a close's refusal scrolls the page to its bottom and then reveals that control (R-FCTN5), which keeps the line
+    /// under it in view. Shown from its top, the page can leave the line below the fold in a short window.
+    fn settled(&self, failed: bool, cx: &mut Context<Self>) {
+        let _ = self.dialog.update(cx, |dialog, cx| {
+            dialog.close_settled_later(
+                failed.then(|| {
+                    editing::CloseRefusal::switch(
+                        Section::Transfer,
+                        Some(super::search::Target::Transfer(Control::Import).into()),
+                    )
+                }),
+                cx,
+            )
+        });
+    }
+
+    // ---- Export ----------------------------------------------------------------------------------------------------
+
+    /// **Export configuration…**: ask where to save, then have the helm write the bundle there.
+    ///
+    /// `include_credentials` is the checkbox as the button's frame drew it, not as it is now (R-DT3YT): secrets go
+    /// into the file only when the danger banner that says so was on screen.
+    fn export(&mut self, include_credentials: bool, cx: &mut Context<Self>) {
+        if self.busy() {
+            return;
+        }
+        let Some(transfers) = transfers(cx) else {
+            self.set_outcome(not_connected("Nothing was exported."), Tone::Failed, cx);
+            return;
+        };
+        // The home directory is only where the panel starts; the user picks the destination.
+        let directory = std::env::home_dir().unwrap_or_else(|| PathBuf::from("/"));
+        let picked = cx.prompt_for_new_path(&directory, Some(&suggested_name()));
+        self.phase = Phase::Choosing;
+        self.outcome = None;
+        cx.notify();
+        self._work = Some(cx.spawn(async move |this, cx| {
+            let destination = match picked.await {
+                Ok(Ok(Some(path))) => path,
+                Ok(Ok(None)) => {
+                    cx.update(|cx| this.update(cx, |page, cx| page.idle(cx)).ok());
+                    return;
+                }
+                Ok(Err(error)) => {
+                    let error = error.to_string();
+                    cx.update(|cx| {
+                        this.update(cx, |page, cx| page.panel_failed(&error, cx))
+                            .ok()
+                    });
+                    return;
+                }
+                Err(_) => {
+                    cx.update(|cx| this.update(cx, |page, cx| page.idle(cx)).ok());
+                    return;
+                }
+            };
+            // Refused here, before anything is sent, as the helm client would refuse it (R-039HR): the line can then
+            // name the path the way the user chose it.
+            if destination.to_str().is_none() {
+                cx.update(|cx| {
+                    this.update(cx, |page, cx| page.not_utf8(&destination, cx))
+                        .ok()
+                });
+                return;
+            }
+            let started = cx.update(|cx| {
+                this.update(cx, |page, cx| {
+                    page.phase = Phase::Exporting;
+                    cx.notify();
+                })
+                .is_ok()
+            });
+            if !started {
+                return;
+            }
+            let result = transfers
+                .export_config(include_credentials, destination.clone())
+                .await;
+            cx.update(|cx| {
+                this.update(cx, |page, cx| {
+                    page.phase = Phase::Idle;
+                    let failed = result.is_err();
+                    let line = match result {
+                        Ok(()) => exported_line(&destination, include_credentials),
+                        Err(error) => HostSentence::new(OUTCOME_ID)
+                            .text("Not exported: ")
+                            .host(&reason(&error)),
+                    };
+                    page.set_outcome(line, if failed { Tone::Failed } else { Tone::Done }, cx);
+                    page.settled(failed, cx);
+                })
+                .ok()
+            });
+        }));
+    }
+
+    /// A panel closed without a choice: back to idle, with nothing to say.
+    fn idle(&mut self, cx: &mut Context<Self>) {
+        self.phase = Phase::Idle;
+        cx.notify();
+    }
+
+    /// The system could not show its file panel.
+    fn panel_failed(&mut self, error: &str, cx: &mut Context<Self>) {
+        self.phase = Phase::Idle;
+        let line = HostSentence::new(OUTCOME_ID)
+            .text("The file panel could not open: ")
+            .host(&HostText::from_host(error.to_owned()));
+        self.set_outcome(line, Tone::Failed, cx);
+    }
+
+    /// The chosen path cannot be sent: the helm's API carries paths as UTF-8 strings.
+    fn not_utf8(&mut self, path: &Path, cx: &mut Context<Self>) {
+        self.phase = Phase::Idle;
+        let line = HostSentence::new(OUTCOME_ID)
+            .text("Farhelm cannot use ")
+            .mono(&HostText::from_host(path.to_string_lossy().into_owned()))
+            .text(" because its path is not valid UTF-8. Choose a location whose path is.");
+        self.set_outcome(line, Tone::Failed, cx);
+    }
+
+    // ---- Import: choosing and inspecting -------------------------------------------------------------------------
+
+    /// **Import configuration…**: unless other work rules an import out now, ask for a file, have the helm inspect
+    /// it, and ask the import question from that inspection.
+    fn import(&mut self, cx: &mut Context<Self>) {
+        if self.busy() {
+            return;
+        }
+        if let Some(reason) = import_refusal(&self.dialog, cx) {
+            self.set_outcome(HostSentence::new(OUTCOME_ID).text(reason), Tone::Failed, cx);
+            return;
+        }
+        let Some(transfers) = transfers(cx) else {
+            self.set_outcome(not_connected("Nothing was imported."), Tone::Failed, cx);
+            return;
+        };
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Import".into()),
+        });
+        self.phase = Phase::Choosing;
+        self.outcome = None;
+        cx.notify();
+        let page = cx.weak_entity();
+        self._work = Some(cx.spawn(async move |this, cx| {
+            let file = match picked.await {
+                Ok(Ok(Some(mut paths))) if !paths.is_empty() => paths.swap_remove(0),
+                Ok(Err(error)) => {
+                    let error = error.to_string();
+                    cx.update(|cx| {
+                        this.update(cx, |page, cx| page.panel_failed(&error, cx))
+                            .ok()
+                    });
+                    return;
+                }
+                Ok(Ok(_)) | Err(_) => {
+                    cx.update(|cx| this.update(cx, |page, cx| page.idle(cx)).ok());
+                    return;
+                }
+            };
+            if file.to_str().is_none() {
+                cx.update(|cx| this.update(cx, |page, cx| page.not_utf8(&file, cx)).ok());
+                return;
+            }
+            // R-P7CB7: the native panel was the user's last action, so the question may open only if nothing else
+            // happens between its answer and the helm's. The mark is taken now, after the panel, not at the press.
+            let (mark, started) = cx.update(|cx| {
+                let mark = Mark::take(cx);
+                let started = this
+                    .update(cx, |page, cx| {
+                        page.phase = Phase::Inspecting;
+                        cx.notify();
+                    })
+                    .is_ok();
+                (mark, started)
+            });
+            if !started {
+                return;
+            }
+            let inspected = transfers.inspect_config_import(file.clone()).await;
+            cx.update(|cx| {
+                let asking = this
+                    .update(cx, |page, cx| page.inspected(&file, inspected, &mark, cx))
+                    .ok()
+                    .flatten();
+                // Asked outside the page's own update: the question reads the dialog's drafts as it opens.
+                if let Some(inspection) = asking
+                    && let Some(page) = page.upgrade()
+                {
+                    let window = page.read(cx).window;
+                    let _ = window.update(cx, |_, window, cx| {
+                        ask(&page, file, inspection, &mark, window, cx)
+                    });
+                }
+            });
+        }));
+    }
+
+    /// The helm answered the inspection of `file`. Returns the inspection to ask about, or `None` when there is
+    /// nothing to ask: the inspection failed (said on the outcome line), or the user moved on while it ran (R-51X61:
+    /// a question must not open over what they went on to do; the line says so instead).
+    fn inspected(
+        &mut self,
+        file: &Path,
+        inspected: Result<ConfigBundleInspection, TransferError>,
+        mark: &Mark,
+        cx: &mut Context<Self>,
+    ) -> Option<ConfigBundleInspection> {
+        self.phase = Phase::Idle;
+        cx.notify();
+        let name = file_name(file);
+        let inspection = match inspected {
+            Ok(inspection) => inspection,
+            Err(error) => {
+                let line = HostSentence::new(OUTCOME_ID)
+                    .text("Could not read ")
+                    .mono(&name)
+                    .text(": ")
+                    .host(&reason(&error));
+                self.set_outcome(line, Tone::Failed, cx);
+                self.settled(true, cx);
+                return None;
+            }
+        };
+        self.settled(false, cx);
+        if focus::has_moved_on(mark, cx) {
+            let line = HostSentence::new(OUTCOME_ID)
+                .text("Not imported: you went on to something else while Farhelm checked ")
+                .mono(&name)
+                .text(". Choose Import configuration… again to import it.");
+            self.set_outcome(line, Tone::Done, cx);
+            return None;
+        }
+        Some(inspection)
+    }
+
+    // ---- Import: replacing -----------------------------------------------------------------------------------------
+
+    /// The question's confirming answer: send the import of exactly the inspected file, holding the import's key for as
+    /// long as it is out, and settle `attempt` and the page's line with the helm's answer.
+    ///
+    /// The request goes through [`Operations::run`](crate::operations::Operations::run), which owns its task, rather
+    /// than through a task kept in `_work`: the import's key must be freed when the request ends, whatever happens to
+    /// this page meanwhile, or the launcher would refuse every launch until the UI session reset (R-0762X). The helm
+    /// finishes an import it received whether or not anyone waits (R-TV26A), so nothing is gained by
+    /// dropping the wait with the page.
+    fn replace(&mut self, inspected: Inspected, attempt: Attempt, cx: &mut Context<Self>) {
+        // Checked again: the question was open for a while, and a launch or a save may have started meanwhile.
+        if let Some(reason) = import_refusal(&self.dialog, cx) {
+            self.refused(HostSentence::new(OUTCOME_ID).text(reason), attempt, cx);
+            return;
+        }
+        let (Some(transfers), Some(operations)) = (transfers(cx), session::current_operations(cx))
+        else {
+            self.refused(not_connected("Nothing was imported."), attempt, cx);
+            return;
+        };
+        let Inspected {
+            file,
+            sha256,
+            accept_version_mismatch,
+        } = inspected;
+        let dialog = self.dialog.clone();
+        let page = cx.weak_entity();
+        // The completion settles the attempt; a refused admission hands it back through this slot instead.
+        let slot = Rc::new(Cell::new(Some(attempt)));
+        let settles = slot.clone();
+        let started = operations.update(cx, |operations, cx| {
+            operations.run(
+                &OpKey::config_import(),
+                Work::ImportConfig,
+                || transfers.import_config(file, &sha256, accept_version_mismatch),
+                cx,
+                move |result, cx| {
+                    if let Some(attempt) = settles.take() {
+                        imported(&page, &dialog, result, attempt, cx);
+                    }
+                },
+            )
+        });
+        match started {
+            Ok(()) => {
+                self.phase = Phase::Importing;
+                self.outcome = None;
+                cx.notify();
+            }
+            Err(not_started) => {
+                let line = match not_started {
+                    NotStarted::Busy(_) => HostSentence::new(OUTCOME_ID)
+                        .text("Not imported: ")
+                        .text(NotStarted::BUSY_REASON),
+                    // A retired store means the UI session was reset under the question: there is no helm to send
+                    // to. `Path` cannot happen for this fixed key, which has no route segment.
+                    NotStarted::Retired | NotStarted::Path(_) => {
+                        not_connected("Nothing was imported.")
+                    }
+                };
+                if let Some(attempt) = slot.take() {
+                    self.refused(line, attempt, cx);
+                }
+            }
+        }
+    }
+
+    /// The import was refused before it was sent: say why both in the question, which stays open, and on the page, so
+    /// the reason is still there if the user cancels the question.
+    fn refused(&mut self, line: HostSentence, attempt: Attempt, cx: &mut Context<Self>) {
+        attempt.failed(line.clone().with_id(REFUSAL_ID), cx);
+        self.set_outcome(line, Tone::Failed, cx);
+    }
+}
+
+/// The question's line for a refused import.
+pub(super) const REFUSAL_ID: &str = "settings-import-refusal";
+
+/// The helm answered the import with `result`: settle the question, the page's line and, when the configuration may
+/// have changed, every other Settings page. `page` and `dialog` may be gone by now (Settings closed), and then only
+/// the question, which closes with them, is left to settle.
+///
+/// Three outcomes, because the user's next step differs:
+///
+/// - Imported: the question closes and the line says what came in.
+/// - Refused before anything changed (the helm's 4xx refusals, or a request that never left): the question stays open
+///   with the helm's reason (R-D49ES), so the user can wait out a blocker or cancel, and the page's line keeps the reason
+///   after a cancel.
+/// - Unknown ([`may_have_replaced`]): the question closes, so its answer cannot send a second replacement of whatever
+///   the first one left, and the line says the configuration may have been replaced, with the helm's or the helm
+///   client's own words. It never says "Not imported", which could be false.
+fn imported(
+    page: &WeakEntity<Transfer>,
+    dialog: &WeakEntity<SettingsDialog>,
+    result: Result<ConfigImportResult, TransferError>,
+    attempt: Attempt,
+    cx: &mut App,
+) {
+    let replaced = may_have_replaced(&result);
+    // Before the question closes, so focus returns to a page that already shows the imported state.
+    if replaced {
+        let _ = dialog.update(cx, |dialog, cx| dialog.configuration_replaced(cx));
+    }
+    let (line, tone) = match &result {
+        Ok(imported) => (imported_line(imported), Tone::Done),
+        Err(error) if replaced => (
+            HostSentence::new(OUTCOME_ID)
+                .text("The import may have replaced this Farhelm's configuration: ")
+                .host(&reason(error))
+                .text(after(&reason(error)))
+                .text("Settings shows whatever this Farhelm now holds; check it before importing again."),
+            Tone::Failed,
+        ),
+        Err(error) => (
+            HostSentence::new(OUTCOME_ID)
+                .text("Not imported: ")
+                .host(&reason(error)),
+            Tone::Failed,
+        ),
+    };
+    if replaced {
+        attempt.succeeded(cx);
+    } else {
+        attempt.failed(line.clone().with_id(REFUSAL_ID), cx);
+    }
+    let _ = page.update(cx, |page, cx| {
+        page.phase = Phase::Idle;
+        page.set_outcome(line, tone, cx);
+        page.settled(false, cx);
+    });
+}
+
+/// The helm client of the current UI session, which carries these files over plain HTTP; `None` while the window is
+/// inert.
+fn transfers(cx: &App) -> Option<Transfers> {
+    session::connection(cx)?
+        .read(cx)
+        .session()?
+        .read(cx)
+        .transfers()
+        .cloned()
+}
+
+/// Why an import cannot start now, in the app's words, or `None` when it can. The import replaces what other work in
+/// flight acts on, so it is refused while that work is out rather than racing it: another Settings save, Test, Clear or Delete (whose
+/// form the import would reset under it), a launch, or a host-registry change (R-0762X).
+///
+/// A leftover list's Delete question or running Delete (Containers, Tensorlake) refuses it too (R-818J3): the import
+/// drops those pages, which would dismiss the question unanswered while the container or sandbox it asks about is still
+/// there (R-2805S), and lose a failed Delete's reason, the same harm a closing Save waits on them for (R-56SP9).
+fn import_refusal(dialog: &WeakEntity<SettingsDialog>, cx: &App) -> Option<&'static str> {
+    let dialog = dialog.upgrade();
+    if dialog
+        .as_ref()
+        .is_some_and(|dialog| dialog.read(cx).forms_busy(cx))
+    {
+        Some(
+            "Not imported: Settings is still saving a change. Wait for it to finish, then import again.",
+        )
+    } else if dialog
+        .as_ref()
+        .is_some_and(|dialog| dialog.read(cx).leftover_delete_active(cx))
+    {
+        Some(
+            "Not imported: a Delete on Containers or Tensorlake is still open or running. Finish it, then import again.",
+        )
+    } else if crate::hosts::launch_in_flight(cx) {
+        Some("Not imported: a session is starting. Wait for it to start, then import again.")
+    } else if crate::hosts::host_change_in_flight(cx) {
+        Some(
+            "Not imported: a host is being added, changed or removed. Wait for it to finish, then import again.",
+        )
+    } else {
+        None
+    }
+}
+
+/// Whether an import that ended with `result` may have replaced the configuration, so Settings must read it again: it
+/// did, or the helm's answer leaves it unknown (a lost connection, or the helm failing after it committed, as when it
+/// cannot start connecting to the imported hosts). A refusal the helm gives before it changes anything (the file, its
+/// digest, its version, a blocker; R-TV26A) and a request that never left leave the configuration as it was.
+fn may_have_replaced(result: &Result<ConfigImportResult, TransferError>) -> bool {
+    match result {
+        Ok(_) => true,
+        Err(TransferError::Refused { status, .. }) => *status >= 500,
+        Err(TransferError::Lost(_) | TransferError::BadReply(_)) => true,
+        Err(
+            TransferError::NotSent(_) | TransferError::TooLarge { .. } | TransferError::File(_),
+        ) => false,
+    }
+}
+
+/// A transfer's failure as the user reads it: the helm's own words when it gave some (host text, escaped like any
+/// other), otherwise the helm client's description of how far the request got.
+fn reason(error: &TransferError) -> HostText {
+    HostText::from_host(match error {
+        TransferError::Refused { message, .. } if !message.is_empty() => message.clone(),
+        TransferError::Refused { status, .. } => format!("the helm refused with HTTP {status}"),
+        TransferError::TooLarge { .. } => format!(
+            "the file is larger than {} MiB, the most Farhelm reads",
+            MAX_BUNDLE_BYTES / (1024 * 1024)
+        ),
+        other => other.to_string(),
+    })
+}
+
+/// What follows `reason` before another sentence: a full stop unless the helm's words already end with one, so a
+/// message like "Could not reconnect." does not read "reconnect..".
+fn after(reason: &HostText) -> &'static str {
+    if reason.raw().trim_end().ends_with(['.', '!', '?']) {
+        " "
+    } else {
+        ". "
+    }
+}
+
+/// The line for a press with no helm to send to.
+fn not_connected(ending: &'static str) -> HostSentence {
+    HostSentence::new(OUTCOME_ID)
+        .text("Farhelm is not connected to its helm. ")
+        .text(ending)
+}
+
+/// The chosen file's name, for the lines and the question; the whole path when it has no name of its own.
+fn file_name(file: &Path) -> HostText {
+    let name = file
+        .file_name()
+        .map_or_else(|| file.as_os_str(), |name| name)
+        .to_string_lossy()
+        .into_owned();
+    HostText::from_host(name)
+}
+
+/// The line after a successful export to `destination`, with the reminder to delete a file that holds secrets.
+fn exported_line(destination: &Path, include_credentials: bool) -> HostSentence {
+    let line = HostSentence::new(OUTCOME_ID)
+        .text("Exported to ")
+        .mono(&HostText::from_host(
+            destination.to_string_lossy().into_owned(),
+        ))
+        .text(".");
+    if include_credentials {
+        line.text(
+            " It holds your saved credentials unencrypted: delete it once you have imported it.",
+        )
+    } else {
+        line
+    }
+}
+
+/// The line after a successful import: what it brought, and what the user may still have to do in Hosts.
+fn imported_line(imported: &ConfigImportResult) -> HostSentence {
+    let mut line =
+        HostSentence::new(OUTCOME_ID).text(format!("Imported {}.", counts(&imported.imported)));
+    if imported.imported.ssh_hosts > 0 {
+        line = line
+            .text(" Remote SSH hosts that your old machine still manages show Take over in Hosts.");
+    }
+    if imported.removed_ssh_hosts > 0 {
+        line = line.text(format!(
+            " {} remote SSH {} that this Farhelm had before {} removed.",
+            imported.removed_ssh_hosts,
+            plural(imported.removed_ssh_hosts, "host", "hosts"),
+            plural(imported.removed_ssh_hosts, "was", "were"),
+        ));
+    }
+    line
+}
+
+/// The bundle's non-secret counts as one phrase ("3 remote SSH hosts, 2 launch templates, …").
+fn counts(counts: &ConfigBundleCounts) -> String {
+    let ConfigBundleCounts {
+        ssh_hosts,
+        launch_templates,
+        recipes,
+        custom_agents,
+        credentials,
+    } = *counts;
+    format!(
+        "{ssh_hosts} remote SSH {}, {launch_templates} launch {}, {recipes} {}, {custom_agents} custom {} and \
+         {credentials} {}",
+        plural(ssh_hosts, "host", "hosts"),
+        plural(launch_templates, "template", "templates"),
+        plural(recipes, "recipe", "recipes"),
+        plural(custom_agents, "agent", "agents"),
+        plural(credentials, "credential", "credentials"),
+    )
+}
+
+fn plural(count: u32, one: &'static str, many: &'static str) -> &'static str {
+    if count == 1 { one } else { many }
+}
+
+// ---- The import question -------------------------------------------------------------------------------------------
+
+/// The title and confirming answer of the same-version question, and of the version-mismatch one, which says plainly
+/// that it is not supported.
+const SAME_VERSION_TITLE: &str = "Replace this Farhelm's configuration?";
+const SAME_VERSION_CONFIRM: &str = "Replace configuration";
+const MISMATCH_TITLE: &str = "Replace configuration from a different version?";
+const MISMATCH_CONFIRM: &str = "Try to import it anyway";
+/// The full-replacement banner both questions carry.
+const REPLACES_ALL: &str = "This completely replaces your current active configuration. Your existing preferences, \
+     remote SSH hosts, launch templates, checkout settings, custom agents, recipes, alert settings, and saved \
+     credentials on this Farhelm will be overwritten. This cannot be undone.";
+/// What stays, and what the user may still have to do.
+const KEEPS: &str = "This machine's identity and any local sessions running here stay. Remote SSH hosts that your \
+     old machine still manages show Take over in Hosts.";
+const MISMATCH_LEAD: &str = "Unsupported version — undefined behavior may result.";
+
+/// Ask whether to replace this Farhelm's configuration with the inspected file, as the centered, fallible question
+/// R-D49ES describes, unless the user has moved on since `mark`. It closes when the page goes (Settings closed).
+fn ask(
+    page: &gpui::Entity<Transfer>,
+    file: PathBuf,
+    inspection: ConfigBundleInspection,
+    mark: &Mark,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let mismatch = !inspection.version_matches();
+    let unsaved = page.read(cx).dialog.upgrade().and_then(|dialog| {
+        dialog.read(cx).unsaved_sentence(
+            "settings-import-unsaved",
+            "Unsaved Settings changes this discards: ",
+            cx,
+        )
+    });
+    let (title, confirm, help) = if mismatch {
+        (
+            MISMATCH_TITLE,
+            MISMATCH_CONFIRM,
+            "Import this file although a different Farhelm version wrote it, replacing this Farhelm's configuration",
+        )
+    } else {
+        (
+            SAME_VERSION_TITLE,
+            SAME_VERSION_CONFIRM,
+            "Replace this Farhelm's configuration with this file's",
+        )
+    };
+    // A blocker the user must delete cannot be dealt with while the question is open, so offering the
+    // answer would only invite a refusal. A Busy blocker clears by itself, so that one keeps the answer, which the helm
+    // checks again (R-D49ES: the user can wait out a blocker).
+    let confirm_enabled = !blocks_answer(&inspection.blockers);
+    let frozen = Inspected {
+        file: file.clone(),
+        sha256: inspection.bundle_sha256.clone(),
+        accept_version_mismatch: mismatch,
+    };
+    let summary = HostSentence::new("settings-import-file")
+        .text("File: ")
+        .mono(&file_name(&file));
+    let question = Question::new(
+        title,
+        Answer::new(confirm, HoverHelp::tooltip(help), Tier::Danger),
+        frozen,
+    )
+    .summary(summary)
+    .confirm_enabled(confirm_enabled)
+    .body(move |_, _, cx| {
+        cx.new(|_| ImportSummary {
+            inspection,
+            unsaved,
+        })
+    })
+    .cancel_answer(Answer::new(
+        "Cancel",
+        HoverHelp::tooltip("Cancel: keep this Farhelm's configuration"),
+        Tier::Neutral,
+    ))
+    // R-4PAGG: an import irreversibly replaces the active configuration, so a stray Enter must keep it.
+    .starts_on_cancel()
+    // The summary is text only and can run past the dialog with several blockers, and the answers authorize what it
+    // lists, so a keyboard user must be able to scroll it before answering.
+    .scroll_stop("Import details")
+    .width(px(QUESTION_WIDTH))
+    // R-K8WN2, and what `ask_fallible` requires.
+    .keeps_focus_on_empty_click();
+    let replacing = page.downgrade();
+    prompt::ask_fallible(
+        question,
+        Some(Subject::of(page)),
+        mark,
+        move |inspected, attempt, _, cx| {
+            match replacing.upgrade() {
+                Some(page) => {
+                    page.update(cx, |page, cx| page.replace(inspected, attempt, cx));
+                }
+                // Settings closed under the question, which then closes with it; nothing is left to import into.
+                None => attempt.succeeded(cx),
+            }
+        },
+        window,
+        cx,
+    );
+}
+
+/// The question's width: wider than the ordinary 480, so the version line and the banners do not wrap word by word.
+const QUESTION_WIDTH: f32 = 560.;
+
+/// The import question's body: what the helm found in the file, frozen as the question opened.
+struct ImportSummary {
+    inspection: ConfigBundleInspection,
+    unsaved: Option<HostSentence>,
+}
+
+impl Render for ImportSummary {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = theme::palette(cx);
+        let inspection = &self.inspection;
+        let exported = HostText::from_host(inspection.exported_version.clone());
+        let current = HostText::from_host(inspection.current_version.clone());
+        let mismatch = !inspection.version_matches();
+        let versions = if mismatch {
+            HostSentence::new("settings-import-versions")
+                .text("Exported from: ")
+                .mono(&exported)
+                .text(" · This Farhelm: ")
+                .mono(&current)
+        } else {
+            HostSentence::new("settings-import-versions")
+                .text("Exported from Farhelm ")
+                .mono(&exported)
+                .text(", the same version as this Farhelm.")
+        };
+        let mismatch_banner = mismatch.then(|| {
+            banner(
+                "settings-import-mismatch",
+                MISMATCH_LEAD,
+                HostSentence::new("settings-import-mismatch-text")
+                    .text("This file was exported by Farhelm ")
+                    .mono(&exported)
+                    .text(", not ")
+                    .mono(&current)
+                    .text(
+                        ". Currently only exact-version imports are supported and guaranteed. Even if importing \
+                         appears to succeed, settings may be misread, silently dropped, or cause unexpected \
+                         behavior. For reliable results, update both machines to the same Farhelm version and \
+                         export again.",
+                    ),
+                cx,
+            )
+        });
+        let counted = inspection.counts;
+        let credentials = if inspection.includes_credentials {
+            format!(
+                "Credentials: included ({} named {}, and any Tensorlake API key and ntfy token and topic).",
+                counted.credentials,
+                plural(counted.credentials, "credential", "credentials"),
+            )
+        } else {
+            "Credentials: not included. Importing clears the credentials, Tensorlake API key and ntfy token and \
+             topic saved on this Farhelm."
+                .to_owned()
+        };
+        let holds = format!(
+            "Holds {} remote SSH {}, {} launch {}, {} {} and {} custom {}.",
+            counted.ssh_hosts,
+            plural(counted.ssh_hosts, "host", "hosts"),
+            counted.launch_templates,
+            plural(counted.launch_templates, "template", "templates"),
+            counted.recipes,
+            plural(counted.recipes, "recipe", "recipes"),
+            counted.custom_agents,
+            plural(counted.custom_agents, "agent", "agents"),
+        );
+        let blockers = (!inspection.blockers.is_empty()).then(|| {
+            div()
+                .id("settings-import-blockers")
+                .role(Role::Group)
+                .aria_label("Before this import can run")
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .text_color(theme::color(palette.danger))
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("Before this import can run:"),
+                )
+                .children(
+                    inspection
+                        .blockers
+                        .iter()
+                        .map(blocker_line),
+                )
+                .children(blocks_answer(&inspection.blockers).then(|| {
+                    text_line(
+                        "settings-import-blockers-withheld",
+                        "The import cannot run until these are deleted. Cancel, delete them, then choose Import \
+                         configuration… again."
+                            .to_owned(),
+                    )
+                }))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(BODY_GAP))
+            .text_size(metrics::TEXT_MD)
+            .text_color(theme::color(palette.fg_0))
+            .child(versions)
+            .children(mismatch_banner)
+            .child(text_line("settings-import-holds", holds))
+            .child(text_line("settings-import-credentials", credentials))
+            .children(blockers)
+            .child(banner(
+                "settings-import-replaces",
+                "",
+                HostSentence::new("settings-import-replaces-text").text(REPLACES_ALL),
+                cx,
+            ))
+            .child(
+                text_line("settings-import-keeps", KEEPS.to_owned())
+                    .text_color(theme::color(palette.fg_1)),
+            )
+            .children(self.unsaved.clone().map(|sentence| {
+                div()
+                    .id("settings-import-unsaved-line")
+                    .role(Role::Note)
+                    .aria_label(sentence.accessible_name())
+                    .text_color(theme::color(palette.warn_bright))
+                    .child(sentence)
+            }))
+    }
+}
+
+/// The gap between the body's parts.
+const BODY_GAP: f32 = 10.;
+
+/// One plain line of the body, with its words as its accessible name.
+fn text_line(id: &'static str, text: String) -> Stateful<Div> {
+    let text = SharedString::from(text);
+    div()
+        .id(id)
+        .role(Role::Label)
+        .aria_label(text.clone())
+        .child(text)
+}
+
+/// Whether `blockers` hold one only the user can clear, by deleting a sandbox, a container or a recipe's builds. The
+/// question then offers no confirming answer. Busy blockers clear by themselves and leave it offered.
+fn blocks_answer(blockers: &[ConfigImportBlocker]) -> bool {
+    blockers.iter().any(|blocker| match blocker {
+        ConfigImportBlocker::EnvironmentHost { .. }
+        | ConfigImportBlocker::RecipeArtifacts { .. } => true,
+        ConfigImportBlocker::Busy { .. } => false,
+    })
+}
+
+/// One blocker the helm named, as an instruction; its name is the helm's untrusted text.
+///
+/// The element id is built from the blocker itself, never its position in the list (R-SAMRN).
+fn blocker_line(blocker: &ConfigImportBlocker) -> HostSentence {
+    let key = match blocker {
+        ConfigImportBlocker::EnvironmentHost { name } => format!("environment-host:{name}"),
+        ConfigImportBlocker::RecipeArtifacts { recipe } => format!("recipe:{recipe}"),
+        ConfigImportBlocker::Busy { what } => format!("busy:{what}"),
+    };
+    let line = HostSentence::new(ElementId::Name(
+        format!("settings-import-blocker-{key}").into(),
+    ));
+    match blocker {
+        ConfigImportBlocker::EnvironmentHost { name } => line
+            .text("Delete the sandbox or container ")
+            .host(&HostText::from_host(name.clone()))
+            .text(" first."),
+        ConfigImportBlocker::RecipeArtifacts { recipe } => line
+            .text("Delete the recipe ")
+            .host(&HostText::from_host(recipe.clone()))
+            .text(" first: it still has built images or unfinished work."),
+        ConfigImportBlocker::Busy { what } => line
+            .text("Wait for ")
+            .host(&HostText::from_host(what.clone()))
+            .text(" to finish."),
+    }
+}
+
+/// A danger banner: an optional bold lead, then `sentence`, on the danger fill, as Tensorlake's experimental warning
+/// draws. The banners are why the import question needs a body rather than plain lines.
+fn banner(id: &'static str, lead: &'static str, sentence: HostSentence, cx: &App) -> Stateful<Div> {
+    let palette = theme::palette(cx);
+    let name = if lead.is_empty() {
+        sentence.accessible_name()
+    } else {
+        format!("{lead} {}", sentence.accessible_name()).into()
+    };
+    div()
+        .id(id)
+        .role(Role::Note)
+        .aria_label(name)
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .py(px(8.))
+        .px(px(12.))
+        .rounded(metrics::RADIUS_LG)
+        .border_2()
+        .border_color(theme::color(palette.danger_strong))
+        .bg(theme::color(palette.danger_bg))
+        .text_color(theme::color(palette.on_fill))
+        .text_size(metrics::TEXT_SM)
+        .line_height(px(18.))
+        .children((!lead.is_empty()).then(|| div().font_weight(FontWeight::BOLD).child(lead)))
+        .child(sentence)
+}
+
+// ---- Drawing the page ----------------------------------------------------------------------------------------------
+
+impl Transfer {
+    /// The export card: what the file holds, the same-version warning, the credentials checkbox with its banner, and
+    /// the export button.
+    fn export_card(&self, cx: &Context<Self>) -> Div {
+        let palette = theme::palette(cx);
+        let weak = cx.weak_entity();
+        let checkbox = Checkbox::new(
+            CREDENTIALS_ID,
+            CREDENTIALS_LABEL,
+            HoverHelp::tooltip(CREDENTIALS_TOOLTIP),
+            Role::CheckBox,
+        )
+        .focus(&self.credentials_focus)
+        .checked(self.include_credentials)
+        .on_toggle(move |on, _, cx| {
+            let _ = weak.update(cx, |page, cx| {
+                page.include_credentials = on;
+                cx.notify();
+            });
+        });
+        let warning =
+            self.include_credentials.then(|| {
+                div()
+                .id(CREDENTIALS_WARNING_ID)
+                .role(Role::Alert)
+                .aria_label(format!(
+                    "{CREDENTIALS_WARNING_TITLE} {CREDENTIALS_WARNING} {}. {CREDENTIALS_DELETE}",
+                    CREDENTIALS_INCLUDED.join("; ")
+                ))
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .py(px(8.))
+                .px(px(12.))
+                .rounded(metrics::RADIUS_LG)
+                .border_2()
+                .border_color(theme::color(palette.danger_strong))
+                .bg(theme::color(palette.danger_bg))
+                .text_color(theme::color(palette.on_fill))
+                .text_size(metrics::TEXT_SM)
+                .line_height(px(18.))
+                .child(
+                    div()
+                        .child(
+                            div()
+                                .font_weight(FontWeight::BOLD)
+                                .child(CREDENTIALS_WARNING_TITLE),
+                        )
+                        .child(CREDENTIALS_WARNING),
+                )
+                .children(
+                    CREDENTIALS_INCLUDED
+                        .iter()
+                        .map(|item| div().pl(px(10.)).child(format!("• {item}"))),
+                )
+                .child(div().font_weight(FontWeight::BOLD).child(CREDENTIALS_DELETE))
+            });
+        let weak = cx.weak_entity();
+        let button = Button::new(
+            EXPORT_ID,
+            EXPORT_LABEL,
+            HoverHelp::tooltip(EXPORT_TOOLTIP),
+            Role::Button,
+        )
+        .tier(Tier::Primary)
+        .focus(&self.export_focus)
+        .busy(self.busy())
+        .on_click({
+            let include_credentials = self.include_credentials;
+            move |_, _, cx| {
+                let _ = weak.update(cx, |page, cx| page.export(include_credentials, cx));
+            }
+        });
+        let version = div()
+            .id(VERSION_WARNING_ID)
+            .role(Role::Note)
+            .aria_label(format!("{VERSION_WARNING_TITLE} {}", version_warning()))
+            .py(px(8.))
+            .px(px(12.))
+            .rounded(metrics::RADIUS_LG)
+            .border_1()
+            .border_color(theme::color(palette.warn_border))
+            .bg(theme::color(palette.warn_bg_dim))
+            .text_color(theme::color(palette.warn_bright))
+            .text_size(metrics::TEXT_SM)
+            .line_height(px(18.))
+            .child(
+                div()
+                    .font_weight(FontWeight::BOLD)
+                    .child(VERSION_WARNING_TITLE),
+            )
+            .child(version_warning());
+        let rows = div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .min_w_0()
+            .child(card::help(EXPORT_HELP_ID, EXPORT_HELP, cx))
+            .child(version)
+            .child(checkbox)
+            .children(warning)
+            .child(div().flex().child(button));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(card::heading(EXPORT_HEADING, None, None, cx))
+            .child(card::rows([rows], cx))
+    }
+
+    /// The import card: what importing replaces and keeps, and the import button.
+    fn import_card(&self, cx: &Context<Self>) -> Div {
+        let weak = cx.weak_entity();
+        let button = Button::new(
+            IMPORT_ID,
+            IMPORT_LABEL,
+            HoverHelp::tooltip(IMPORT_TOOLTIP),
+            Role::Button,
+        )
+        .tier(Tier::Neutral)
+        .focus(&self.import_focus)
+        .busy(self.busy())
+        .on_click(move |_, _, cx| {
+            let _ = weak.update(cx, |page, cx| page.import(cx));
+        });
+        let rows = div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .min_w_0()
+            .child(card::help(IMPORT_HELP_ID, IMPORT_HELP, cx))
+            .child(div().flex().child(button));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(card::heading(IMPORT_HEADING, None, None, cx))
+            .child(card::rows([rows], cx))
+    }
+
+    /// The working line while something is out, else the last outcome.
+    fn status_line(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
+        let palette = theme::palette(cx);
+        let working = match self.phase {
+            Phase::Exporting => Some("Exporting…"),
+            Phase::Inspecting => Some("Checking the file…"),
+            Phase::Importing => Some("Importing…"),
+            Phase::Idle | Phase::Choosing => None,
+        };
+        if let Some(words) = working {
+            return Some(
+                choices::outcome_line(OUTCOME_ID, Role::Status, theme::color(palette.fg_1))
+                    .aria_label(words)
+                    .child(words),
+            );
+        }
+        let (sentence, tone) = self.outcome.as_ref()?;
+        let (role, ink) = match tone {
+            Tone::Done => (Role::Status, palette.fg_1),
+            Tone::Failed => (Role::Alert, palette.danger),
+        };
+        Some(
+            choices::outcome_line(OUTCOME_ID, role, theme::color(ink))
+                .aria_label(sentence.accessible_name())
+                .child(sentence.clone()),
+        )
+    }
+}
+
+impl Render for Transfer {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("settings-transfer")
+            .role(Role::Region)
+            .aria_label(SharedString::from("Export & import"))
+            .flex()
+            .flex_col()
+            .gap(px(super::SECTION_GAP))
+            .w_full()
+            .min_w_0()
+            .child(self.export_card(cx))
+            .child(self.import_card(cx))
+            .children(self.status_line(cx))
+    }
+}
+
+// ---- Golden staging ------------------------------------------------------------------------------------------------
+
+/// The open Settings dialog's Export & import page, for a golden that opened Settings there.
+#[cfg(test)]
+fn page_for_golden(cx: &App) -> gpui::Entity<Transfer> {
+    crate::layers::last_opened::<SettingsDialog>(cx)
+        .and_then(|dialog| dialog.read(cx).transfer.clone())
+        .expect("the golden opens Settings at Export & import")
+}
+
+/// Check Include credentials (unencrypted), as a click does, so the golden shows the not-encrypted banner.
+#[cfg(test)]
+pub(crate) fn check_transfer_credentials_for_golden(cx: &mut App) {
+    page_for_golden(cx).update(cx, |page, cx| {
+        page.include_credentials = true;
+        cx.notify();
+    });
+}
+
+/// Open the import question as an inspection by the helm would, for the golden: a file another version wrote, with
+/// credentials, holding a blocker the user must delete, so the picture shows the mismatch banner, the blockers group
+/// and the withheld confirming answer together.
+#[cfg(test)]
+pub(crate) fn ask_import_for_golden(window: &mut Window, cx: &mut App) {
+    use farhelm_proto::gui_api::config_bundle::ConfigBundleCounts;
+    let page = page_for_golden(cx);
+    let inspection = ConfigBundleInspection {
+        bundle_sha256: "ab".repeat(32),
+        exported_version: "1.4.0".to_owned(),
+        current_version: "1.5.2".to_owned(),
+        schema_version: 1,
+        includes_credentials: true,
+        counts: ConfigBundleCounts {
+            ssh_hosts: 3,
+            launch_templates: 4,
+            recipes: 2,
+            custom_agents: 1,
+            credentials: 2,
+        },
+        blockers: vec![ConfigImportBlocker::EnvironmentHost {
+            name: "review-sandbox".to_owned(),
+        }],
+    };
+    let mark = Mark::take(cx);
+    ask(
+        &page,
+        PathBuf::from("/fixture/moving/farhelm-configuration-1.4.0.tar.gz"),
+        inspection,
+        &mark,
+        window,
+        cx,
+    );
+}

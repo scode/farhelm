@@ -80,6 +80,10 @@ struct SettingsFixture {
     custom_agent_dirty_add: bool,
     /// Open the existing registration's Delete question, which then owns the footer.
     custom_agent_delete_question: bool,
+    /// Check Export & import's Include credentials (unencrypted), so its not-encrypted banner shows.
+    transfer_credentials: bool,
+    /// Open the configuration import question over Export & import, as the helm's inspection of a file would.
+    import_question: bool,
 }
 
 /// `entries` as a pushed collection's first snapshot, each filed under the key `key` gives it, in their order.
@@ -125,6 +129,8 @@ fn settings_scene_with(
         custom_agent_save_refusal,
         custom_agent_dirty_add,
         custom_agent_delete_question,
+        transfer_credentials,
+        import_question,
     } = fixture;
     let (mut helm, handle, events) = FakeHelm::new();
     let connection = session::start(handle, events, None, cx);
@@ -186,6 +192,12 @@ fn settings_scene_with(
             }
             if let Some(query) = search {
                 crate::settings::search_for_opened(query, window, cx);
+            }
+            if transfer_credentials {
+                crate::settings::check_transfer_credentials_for_golden(cx);
+            }
+            if import_question {
+                crate::settings::ask_import_for_golden(window, cx);
             }
         });
         if let Some(platform) = tunnels {
@@ -847,6 +859,43 @@ pub(super) fn settings_tensorlake_sandboxes(
 /// Focus starts on the dialog itself until the section's reads settle.
 pub(super) fn settings_credentials_setup(state: &SceneState, window: &mut Window, cx: &mut App) {
     settings_scene(state, crate::settings::Section::Credentials, window, cx);
+}
+
+/// Settings at Export & import with Include credentials (unencrypted) checked, so the page shows the same-version
+/// warning, the not-encrypted danger banner with its list, and both buttons. The page reads nothing from the helm.
+/// The same-version warning carries this build's own version (`0.0.0-unreleased` on main), so a version bump redraws
+/// this scene.
+pub(super) fn settings_transfer_setup(state: &SceneState, window: &mut Window, cx: &mut App) {
+    settings_scene_with(
+        state,
+        crate::settings::Section::Transfer,
+        SettingsFixture {
+            transfer_credentials: true,
+            ..SettingsFixture::default()
+        },
+        window,
+        cx,
+    );
+}
+
+/// The configuration import question over Export & import for a file another version wrote, with credentials and a
+/// sandbox to delete first: the unsupported-version banner, the blockers group with its withheld answer, the
+/// replace-everything banner, and focus on Cancel.
+pub(super) fn settings_import_question_setup(
+    state: &SceneState,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    settings_scene_with(
+        state,
+        crate::settings::Section::Transfer,
+        SettingsFixture {
+            import_question: true,
+            ..SettingsFixture::default()
+        },
+        window,
+        cx,
+    );
 }
 
 /// Credentials after Save and Close refused two different keys and the previously authorized save settled.

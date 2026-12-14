@@ -17,7 +17,7 @@ use super::{
     NO_AGENT_SETTINGS_ID, SOUNDS_HELP, SOUNDS_ID, SOUNDS_LABEL, Section, SettingsDialog,
     TrustAgent, agent_trust, app, appearance, card, checkout_field, checkouts, containers,
     credentials, file_types, ntfy, recipes, tensorlake, tensorlake_key, tensorlake_sandboxes,
-    tensorlake_ssh_key, terminal,
+    tensorlake_ssh_key, terminal, transfer,
 };
 use crate::actions::Dismiss;
 use crate::assets::Icon;
@@ -49,6 +49,8 @@ pub(super) enum Target {
     NtfyQuietHour(ntfy::QuietHour),
     TensorlakeKey(tensorlake_key::Place),
     TensorlakeAsk,
+    /// A control on the Export & import page, which exists as soon as the section shows.
+    Transfer(transfer::Control),
 }
 
 /// The synonyms shared by the controls under the Quiet hours switch: its hour selects, which focus their own control,
@@ -194,6 +196,10 @@ impl Entry {
             }
             (Section::Notifications, _) => "push phone",
             (Section::App, _) => "update upgrade version",
+            // How someone moving to a new laptop asks for this page without knowing its name.
+            (Section::Transfer, _) => {
+                "backup restore move migrate copy new laptop machine settings file"
+            }
             (Section::CustomAgent(_) | Section::AddCustomAgent, _) => {
                 "custom agents wrapper registration harness conversation report resume"
             }
@@ -553,6 +559,30 @@ fn catalog(platform: Platform) -> Vec<Entry> {
                     app::LABEL,
                     &[app::TOOLTIP, app::HELP_ON, app::HELP_OFF],
                     Target::AppUpdates,
+                ),
+            ]),
+            Section::Transfer => entries.extend([
+                add(
+                    transfer::CREDENTIALS_ID,
+                    transfer::CREDENTIALS_LABEL,
+                    &[
+                        transfer::CREDENTIALS_TOOLTIP,
+                        transfer::CREDENTIALS_WARNING,
+                        transfer::CREDENTIALS_DELETE,
+                    ],
+                    Target::Transfer(transfer::Control::Credentials),
+                ),
+                add(
+                    transfer::EXPORT_ID,
+                    transfer::EXPORT_LABEL,
+                    &[transfer::EXPORT_HELP, transfer::VERSION_WARNING_TITLE],
+                    Target::Transfer(transfer::Control::Export),
+                ),
+                add(
+                    transfer::IMPORT_ID,
+                    transfer::IMPORT_LABEL,
+                    &[transfer::IMPORT_HELP],
+                    Target::Transfer(transfer::Control::Import),
                 ),
             ]),
             Section::AddCustomAgent => entries.push(add(

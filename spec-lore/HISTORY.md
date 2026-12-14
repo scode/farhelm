@@ -221,6 +221,10 @@ where a later entry describes one of those decisions at more length, it repeats 
   identity and secrets by default and an import validating untrusted bundles in a private temporary directory before
   touching live state; and that a configuration import always asks, is never skipped by Skip session confirmations, and
   authorizes only the exact inspected bundle digest; source: planning questions page of the `config-export-import` plan
+- 2026-12-13 (R-AP3N5): confirmed giving configuration export and import a dedicated **Export & import** Settings
+  section under General, always listed with this helm as its scope, rather than placing it under App, which stays
+  limited to an active desktop updater; the same change reconciled the rule with the shipped **Custom agents** group;
+  source: planning questions page of the `config-export-import` plan
 
 ## Durability and upgrades
 
@@ -506,6 +510,15 @@ retired: R-976QA
   consent save is stored and shows a refusal inside it, and a fallible centered answer needs the rule (R-X70QV); source:
   the maintainer's triage decision of 2026-12-12 (outcome `trailing-tunnel-consent-save.md`), with the rule wording
   approved in the `tunnels-and-transcript-links` plan's planning answers of 2026-12-13.
+- 2026-12-14 (R-4PAGG, R-YNKQ8): reconciled with the confirmed configuration import (R-D49ES): its question, which
+  irreversibly replaces the active configuration, starts on Cancel like the deletion of a disposable host, and R-YNKQ8's
+  cross-reference names it; source: the `config-export-import` plan's spec compliance list
+- 2026-12-14 (R-2805S): reconciled with the confirmed configuration import (R-D49ES, R-5YFKT): an import that may have
+  replaced the configuration resets Settings' custom agent and recipe forms and takes their unanswered footer Delete
+  confirmations away with them, a second Settings exception beside a Save chosen in an unsaved-changes question, since
+  the import is the user's newer answer and replaces what that confirmation is about; a leftover list's Delete question,
+  about something the import leaves alone, refuses the import instead (R-818J3); decided at landing, not confirmed by
+  the maintainer; source: the `config-export-import` plan's landing spec-compliance review
 
 ## Input that arrives before the screen catches up
 
@@ -1046,6 +1059,9 @@ retired: R-M5WZD
   form's own footer Delete confirmation stays excluded (R-T2QB1), and an ordinary Escape or Close still does not wait
   for leftover cleanup (R-NR1D5); source: the maintainer's planning answers of 2026-12-13 for the
   `settings-dialogs-and-focus` plan (triage outcome `trailing-close-save-closes-over-inline-delete-question.md`).
+- 2026-12-14 (R-EJJ1R): reconciled with the confirmed configuration import (R-D49ES): an explicit, confirmed import
+  replaces all portable configuration, changes an agent or the command line made included, so it joins the exceptions to
+  GUI writes never undoing such changes; source: the `config-export-import` plan's spec compliance list
 
 ## Desktop app chrome
 

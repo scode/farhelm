@@ -38,6 +38,7 @@ impl Group {
             | Section::Terminal
             | Section::Notifications
             | Section::Credentials
+            | Section::Transfer
             | Section::App => Self::General,
             Section::Hosts
             | Section::Checkouts
@@ -79,7 +80,9 @@ enum Scope {
 impl Scope {
     fn of(section: &Section, cx: &gpui::App) -> Self {
         match section {
-            Section::Recipes | Section::Tensorlake | Section::Credentials => Self::Helm,
+            Section::Recipes | Section::Tensorlake | Section::Credentials | Section::Transfer => {
+                Self::Helm
+            }
             Section::App if section.has_live_choices(cx) => Self::DeviceAndHelm,
             Section::App => Self::Device,
             Section::Sessions
@@ -137,6 +140,7 @@ impl Section {
                 (None, false) => "",
             },
             Self::Credentials => "Secrets Farhelm hands to hosts for you",
+            Self::Transfer => "Move this Farhelm's configuration to another machine",
             Self::CustomAgent(id) => return format!("Custom agent · ID {id}").into(),
             Self::AddCustomAgent => "Register an agent command for this helm",
         };
@@ -163,6 +167,7 @@ impl Section {
             Self::Containers
             | Self::Recipes
             | Self::Credentials
+            | Self::Transfer
             | Self::CustomAgent(_)
             | Self::AddCustomAgent => false,
         }

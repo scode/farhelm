@@ -85,7 +85,8 @@ never on what is current when the answer arrives.
 **Fallible answers**
 
 - R-GYPW2: An answer that can fail keeps its question open and all answers frozen until it reports (except R-PT006).
-  Success closes the question. Failure shows the reason in the question and re-arms the answers.
+  Success closes the question. Failure shows the reason in the question and re-arms the answers, except that an answer
+  leaving it unknown whether its action took effect may close it instead (R-D49ES).
 - R-TRBNN: The host remove confirmation stays up through its request and shows the helm's refusal.
 - R-VMEW7: A focused answer keeps focus while busy unless moved; after a refusal, inline questions keep focus and
   centered ones move it to Cancel (R-HJR7J); once settled, Escape or fresh Enter on Cancel dismisses, and fresh Enter on
@@ -376,7 +377,10 @@ test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_question_given_a_scroll_stop_
 
 An answer whose action can fail keeps its question open, every answer frozen, until the action reports how it went:
 success closes the question as any answer does, and failure shows the reason inside it and arms the answers again (the
-product's YOLO question "stays up with the reason" when stopping to ask fails).
+product's YOLO question "stays up with the reason" when stopping to ask fails). A feature whose failed action may
+already have taken effect may settle the attempt as closing, so its answer cannot act a second time on what the first
+left: the configuration import question closes on an answer that leaves it unknown whether the import committed, and
+Settings reports that on its page (R-D49ES, R-5YFKT).
 
 enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_failing_answer_keeps_its_question_up_with_the_reason,
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_failing_confirming_answer_keeps_a_centered_question_up_with_the_reason

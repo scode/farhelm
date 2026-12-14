@@ -3176,6 +3176,16 @@
       "reference": "settings-credentials"
     },
     {
+      "golden": "settings-transfer",
+      "title": "Settings at Export & import with Include credentials checked and its not-encrypted banner",
+      "reference": null
+    },
+    {
+      "golden": "settings-import-question",
+      "title": "The configuration import question for another version's file, with a sandbox to delete first",
+      "reference": null
+    },
+    {
       "golden": "settings-credential-editor",
       "title": "The new API endpoint token editor with a masked synthetic token",
       "reference": null

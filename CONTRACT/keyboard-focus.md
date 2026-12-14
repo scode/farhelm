@@ -67,9 +67,9 @@ the test in R-8E0C9.
 
 - R-YNKQ8: The confirmations for session Stop, Delete, Replace and Restart, tab close, host setup, ordinary host removal
   and uninstall, and permanent trash deletion start on the confirming button, or on Cancel when it is disabled; deleting
-  a disposable sandbox or container host starts on Cancel (R-4PAGG).
+  a disposable sandbox or container host, or replacing the configuration through an import, starts on Cancel (R-4PAGG).
 - R-4PAGG: Prompts that warn of an unexpected risk, and confirmations that irreversibly delete a disposable sandbox or
-  container host, start on Cancel.
+  container host or replace the active configuration through an import, start on Cancel.
 - R-VHSJ2: The Restart with launcher starts on Cancel.
 - R-9K1CK: A held or composing Enter never answers a newly shown question or confirms a dialog; a fresh Enter goes to
   the new focus, whose control applies its own activation rules.
@@ -94,8 +94,8 @@ the test in R-8E0C9.
 - R-KR9GC: Inside a dialog or menu focus stays inside; when the focused control goes, focus moves to the closest
   remaining control there (or one the action that removed it names, R-RW94D), never out.
 - R-2805S: Nothing closes a dialog, menu, popup list or confirmation it did not open, except when the thing it is about
-  is gone, an anchored question's anchor goes, or the connection to the helm resets (one Settings Save exception in
-  detail).
+  is gone, an anchored question's anchor goes, or the connection to the helm resets (Settings Save and configuration
+  import exceptions in detail).
 
 **Things changing underneath**
 
@@ -374,14 +374,16 @@ Why: the user has already made their intent clear.
 enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_question_starts_on_the_answer_the_rules_pick,
 test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::delete_then_enter_asks_about_a_live_session_and_enter_deletes_it
 
-### R-4PAGG: Unexpected risk and disposable host deletion start on Cancel
+### R-4PAGG: Unexpected risk, disposable host deletion and configuration import start on Cancel
 
 An example is a warning before a YOLO launch on a host set to ask for confirmation. A confirmation that irreversibly
-deletes a disposable sandbox or container host also starts on Cancel.
+deletes a disposable sandbox or container host also starts on Cancel, and so does the configuration import question,
+whose answer irreversibly replaces this Farhelm's active configuration (R-D49ES).
 
 enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_question_starts_on_the_answer_the_rules_pick,
 test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_machines_deletion_starts_on_cancel_and_enter_keeps_it,
-review
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_same_version_import_starts_on_cancel_and_sends_the_inspected_digest,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::enter_on_the_import_question_keeps_the_configuration, review
 
 ### R-VHSJ2: Restart with starts on Cancel
 
@@ -501,11 +503,12 @@ hangs from) goes, even while its subject is still there: a tab close question as
 when that button hides. And a reset of the connection to the helm closes every dialog and question, a centered one
 waiting on its answer's request included, since everything open starts over on a reset (R-KD04V).
 
-The Settings exception: choosing **Save** for a Settings form (a custom agent's or a recipe's) in an unsaved-changes
+The Settings exceptions: choosing **Save** for a Settings form (a custom agent's or a recipe's) in an unsaved-changes
 question (Settings' question on closing, or the recipe editor's on leaving) takes that form's own unanswered Delete
-confirmation, in its pinned footer, away when the save starts. **Keep editing** leaves it open.
+confirmation, in its pinned footer, away when the save starts (**Keep editing** leaves it open), and a configuration
+import that may have replaced the configuration takes every such footer confirmation away with its form (R-5YFKT).
 
-Why: for the Settings exception, the newer answer wins.
+Why: for the Settings exceptions, the newer answer wins.
 
 enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_question_closes_when_its_subject_is_gone,
 test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::the_leave_questions_save_takes_an_unanswered_delete_question_away,

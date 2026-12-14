@@ -65,8 +65,11 @@ agent no terminal and no file reading or writing through the protocol: the agent
 own tools under your account on the host, as it would in a terminal, and Farhelm adds no access of its own.
 
 It will also cover Tensorlake's API, which the helm calls over HTTPS with your saved API key, Farhelm's own SSH key for
-those sandboxes, and the API key, GitHub tokens and agent endpoint tokens stored unencrypted on the helm's machine.
-Farhelm never stores Claude Code or Codex subscription logins or sends them to your hosts; the only agent credentials it
-supplies are API endpoints. A recipe's [tunnels to your side](/docs/using/tensorlake-sandboxes/#tunnels-to-your-side)
-let anything in the sandbox or container reach the configured services through the helm's machine. These tunnels use the
-host's existing connection, including your SSH configuration and **ProxyJump**.
+those sandboxes, and the API key, GitHub tokens and agent endpoint tokens stored unencrypted on the helm's machine. It
+will also cover the [configuration export](/docs/using/settings/#export--import), which leaves those secrets out unless
+you check **Include credentials (unencrypted)** and then holds them in plain text, so such a file needs the same care as
+the secrets themselves and should be deleted once imported. Farhelm never stores Claude Code or Codex subscription
+logins or sends them to your hosts; the only agent credentials it supplies are API endpoints. A recipe's
+[tunnels to your side](/docs/using/tensorlake-sandboxes/#tunnels-to-your-side) let anything in the sandbox or container
+reach the configured services through the helm's machine. These tunnels use the host's existing connection, including
+your SSH configuration and **ProxyJump**.

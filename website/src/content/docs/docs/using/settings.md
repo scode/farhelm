@@ -12,8 +12,9 @@ apply.
 
 Switches outside forms save as soon as you change them. A dot beside a field or section marks an unsaved change. Use
 **Save** or **Discard** at the bottom of the dialog. Your drafts stay while you move between sections. Closing first
-waits for a save, test or delete that is still running; if it fails, Settings stays open on that page with the reason.
-If you close with changes left to save, Settings lists the affected forms and lets you save, discard or keep editing.
+waits for a save, test, delete, configuration export or import check that is still running; if it fails, Settings stays
+open on that page with the reason. If you close with changes left to save, Settings lists the affected forms and lets
+you save, discard or keep editing.
 
 Type part of a section's name, a setting's name or its description in **Search** to look across Settings. While you
 search, the section list keeps only the sections with matches and shows how many each has. Click a result to jump to it,
@@ -27,8 +28,9 @@ The sections below follow the order in Settings.
 
 **Skip session confirmations** makes stop, delete, replace, restart and closing a shell tab act on the first click
 ([Stop, restart, and resume](/docs/using/stop-restart-resume/#stop-or-delete)); it does not change the host questions
-below, the YOLO question, or the trash's questions, and deleting a single session that has shell tabs open, or a sandbox
-or container session, still asks. **Name sessions on quick launch** offers to name a session while its agent starts
+below, the YOLO question, the trash's questions or the [configuration import](#export--import) question, and deleting a
+single session that has shell tabs open, or a sandbox or container session, still asks. **Name sessions on quick
+launch** offers to name a session while its agent starts
 ([Launch templates](/docs/using/launch-templates/#quick-launch)). **Color terminal frames by host** colors each
 terminal's frame to match its host's icon.
 
@@ -64,6 +66,39 @@ credential shows which recipes and SSH hosts use it, and you cannot delete it wh
 its credentials in its own settings
 ([Choose credentials for an SSH host](/docs/using/manage-hosts/#choose-credentials-for-an-ssh-host)).
 [The pieces](/docs/how-it-works/the-pieces/)
+
+## Export & import
+
+Moves your Farhelm setup to another machine, such as a new laptop. **Export configuration…** saves a file with your
+preferences, remote SSH hosts, launch templates, checkout settings, custom agents, recipes, alert settings and recent
+GitHub repositories. It leaves out this machine's identity, your running sessions, and the app's own settings such as
+automatic updates and window layout. On the other machine, **Import configuration…** reads that file.
+
+Importing is only guaranteed to work in the exact same Farhelm version that exported the file, so update both machines
+to the same version first. When the versions differ, Farhelm says so plainly and offers **Try to import it anyway**;
+settings may then be misread or silently dropped even if the import appears to succeed. A file from a newer Farhelm that
+stores its configuration in a form this one cannot read is refused outright; update the machine you import into first.
+
+Saved credentials stay out of the file unless you check **Include credentials (unencrypted)** before exporting: your
+named credentials, your Tensorlake API key, and your ntfy access token and topic. The file is not encrypted, so anyone
+who has it can read them. Delete it once you have imported it. Without credentials, the import clears the ones saved on
+the machine you import into, and you add them again there, then choose them again in the recipes and hosts that used
+them.
+
+An import completely replaces the configuration of the Farhelm you import into, and cannot be undone. Before anything
+changes, Farhelm shows what the file holds, which version exported it and any unsaved Settings changes the import would
+discard, and asks you to confirm; Enter on that question cancels. It keeps that machine's identity, the sessions running
+on it and the **Always allow** answers given for it. Remote SSH hosts your old machine still manages show **Take over**
+in **Hosts** ([Take over a host from another Farhelm](/docs/using/manage-hosts/#take-over-a-host-from-another-farhelm)).
+Farhelm refuses the import while a sandbox or container it created still exists, or while a recipe still has built
+images or unfinished work, and names what to delete first. It also refuses while a session is starting, a host is being
+added, changed or removed, or Settings is still saving, testing, clearing or deleting something; import again once that
+finishes.
+
+The import closes any [localhost tunnels](/docs/using/work-in-a-session/#open-a-remote-localhost-link) that are open,
+and the machine you import into asks its one-time tunnel warning again before the next one opens. If the import ends
+without a clear answer, for example because the connection to the helm dropped, Settings says the configuration may have
+been replaced and shows whatever the helm now holds; check it before importing again.
 
 ## App
 
