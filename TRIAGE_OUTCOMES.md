@@ -3359,31 +3359,6 @@
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/direct-agent-surface-and-composer.md`.
 
-## trailing-experimental-label-rule.md
-
-- Outcome: `fix spec`.
-- Assessment: Confirmed (2 of 2 sub-items still hold on main 04a8d5a6; 0 fixed or covered). (1)
-  CONTRACT/direct-agents.md:18-21 R-X7A0R summary says "an amber Experimental badge wherever the harness appears" with
-  no pointer to detail, while lines 69-79 exempt post-selection labels (initial prompt placeholder/note, model field
-  hint, More options, YOLO question, main action name) as carrying no badge and add accessible-name and
-  non-focusable-note requirements, violating .agents/spec-compliance-review.md:226-228. (2)
-  CONTRACT/direct-agents.md:72-74 explains omitting those post-selection badges "since the badge on the chip (or on the
-  held agent) and the callout are on screen beside it", but
-  crates/gui/farhelm-gui/src/launcher/view.rs:2093-2097,2121-2123,2947-2972,3200-3223, launcher/view/browse.rs:206-255,
-  and components/dialog.rs:512-543 place the agent chips and callout in the scrolling body while pinning the footer
-  (Launch button and notices) separately, so a tall form (such as an open folder listing of up to 200 entries) scrolls
-  the chips and callout out of view while the footer stays visible. Spec wording issue only; no code defect claimed.
-- Decision: Accepted Q3 per-item recommendation (`fix spec`: A small, clear specification cleanup prevents future
-  reviewers or agents from misapplying the summary line or relying on an untrue visibility assumption, with no code
-  churn.) on the 2026-12-12 triage page (submission 1).
-- Completion criteria: Update R-X7A0R in CONTRACT/direct-agents.md so its summary scopes the amber Experimental badge to
-  places where the user chooses the agent (and the held agent in Restart with), notes the accessible-name and
-  warning-callout requirements, and points to the detail for exclusions and wording; revise the detail rationale on
-  lines 72-74 so it no longer claims the chip badge and callout are always simultaneously on screen beside the pinned
-  footer (refer instead to marking the choice in the same form). Run python3 -B scripts/spec-for check. Remove the
-  feedback file and its index entry.
-- Execution: planned in `plans/queue/experimental-agent-labels.md`.
-
 ## trailing-experimental-selected-color.md
 
 - Outcome: `fix spec`.

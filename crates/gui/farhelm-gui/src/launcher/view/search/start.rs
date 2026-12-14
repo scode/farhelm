@@ -519,7 +519,7 @@ fn recent_choice(
         .host(&HostText::from_host(words))
         .underline_matches(query);
     // The title wraps rather than clips, so in a narrow pane an experimental agent's badge and a YOLO chip move to a
-    // second line instead of being cut off (R-X7A0R: the badge shows wherever the harness appears).
+    // second line instead of being cut off (R-X7A0R: the badge marks every place the user chooses the agent).
     let title = div()
         .flex()
         .flex_wrap()

@@ -43,10 +43,10 @@ pub(super) fn guarded_permission_help(harness: Option<LaunchHarness>) -> String 
 }
 
 /// The word of the amber badge an experimental integration's chip, search rows, recent setups and Restart with's held
-/// agent draw after its name (R-X7A0R: "an amber Experimental badge wherever the harness appears"). Their accessible
-/// names add it after the name, " · Experimental", so a screen reader hears the warning the badge shows; the chip keeps
-/// its plain label as its identity, so focus, tests and the docs' captures that find it by `launcher-harness-<label>`
-/// are unaffected.
+/// agent draw after its name (R-X7A0R: the badge marks every place "where the user chooses the agent"). Their
+/// accessible names add it after the name, " · Experimental", so a screen reader hears the warning the badge shows; the
+/// chip keeps its plain label as its identity, so focus, tests and the docs' captures that find it by
+/// `launcher-harness-<label>` are unaffected.
 pub(crate) const EXPERIMENTAL_BADGE: &str = "Experimental";
 
 /// The sentence every badged choice adds to its hover help (R-4J7VJ): what the badge means for the user, without

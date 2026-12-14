@@ -2386,10 +2386,10 @@ fn result_named(cx: &mut VisualTestContext, name: &str) -> Option<String> {
 }
 
 /// An experimental integration's search result carries the amber Experimental badge in the wide command pane and in
-/// the narrow popover alike (R-X7A0R: "wherever the harness appears"; R-W091R, R-KJ5VF: the two layouts agree), and
-/// its accessible name says so. Why this matters: search is the keyboard way to choose an agent, and a result that
-/// looked like its terminal-mode sibling would let a user pick the experimental one without ever seeing the warning
-/// the chip shows.
+/// the narrow popover alike (R-X7A0R: search results are among the places "where the user chooses the agent";
+/// R-W091R, R-KJ5VF: the two layouts agree), and its accessible name says so. Why this matters: search is the keyboard
+/// way to choose an agent, and a result that looked like its terminal-mode sibling would let a user pick the
+/// experimental one without ever seeing the warning the chip shows.
 ///
 /// Specified, at 1080 by 900 (the command pane) and at the minimum window size (the popover): typing `antigravity`
 /// lists a result named "Harness: Antigravity (ACP) · Experimental" that paints the word Experimental after its
