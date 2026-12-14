@@ -1,31 +1,37 @@
 ### Since the last review
 
-This plan was delivered twice before. Its second landing blocked on one question, and your answer is now built into the
-PRs. No PR was added or dropped, and the stack was not rebased: it sits on the base the landing monitor pushed.
+This plan was delivered three times before. Its third landing blocked on one question, which you have answered. Your
+answer is now in the PRs, together with five small spec corrections the landing review listed. No PR was added or
+dropped. The stack was rebased onto the latest main. The only conflicts were spec files where main and this plan had
+both added lines, and nothing that landed since touches the code this plan changes. No code changed this round: only
+specs, docs, the two release-note drafts and two code comments.
 
-- **The question.** A Guarded Codex session could lose Guarded's settings for later conversations (`/new`, `/clear`)
-  even when Codex was not running in a container. That happened when an agent wrapper, or a `codex` script earlier on
-  `PATH`, pointed Codex at another folder and also did not answer Farhelm's question about where that folder is. Farhelm
-  then fell back to the login shell's folder, wrote the profile where Codex never read it, and left only a warning in
-  the session's hook log.
-- **Your answer: hard failure.** When Farhelm cannot ask Codex where its configuration folder is, the session does not
-  start. It shows Error, with a message that says Farhelm could not ask Codex where its configuration folder is, why
-  (for example, it could not be started, it did not answer within the time limit, or it exited without naming a usable
-  folder), that the session was not started without its settings, and what to check: that the wrapper or `codex` script
-  passes `codex app-server --listen stdio://` through to Codex, and for a custom command, that the login shell's `PATH`
-  finds a `codex` that answers. Nothing is written, so there is nothing to clean up. Launches that need no profile still
-  skip the question. The fallback, its hook-log warning, and that warning's docs are gone. (Sessions started from
-  intermediate development builds of this change may behave differently; no release produced them, so no user is
-  affected.) The specs now say that when Codex cannot be asked, the launch fails, and they no longer list that as a case
-  where Guarded's settings lapse.
-- **What changed in each PR.** #5402 (the supervisor) carries the new failure, its error text, the specs and the design
-  history, and the end-to-end tests that now need a stand-in `codex` that answers. #5406 changed only its release note
-  draft. #5411 changed its end-to-end tests for the failure and the Codex, agent-wrapper and custom-command docs.
-- **I raised the time limit from 10 to 30 seconds (a review finding, not part of your answer).** Before, a Codex that
-  did not answer in time made Farhelm fall back to the login shell's folder; now it stops the launch. A wrapper that
-  starts a container or fetches Codex before running it can take longer than ten seconds, and every one of its launches
-  would fail. Codex itself answers in about a second, so the longer limit only changes how long a launch whose question
-  will never be answered waits before showing its error. The docs and release note say 30 seconds.
+- **The blocked question.** A Guarded Codex session saved before 0.47.0-rc.6 (stable v0.46.0 and earlier, and 0.47
+  candidates rc.1 to rc.5) has on-request approvals and the workspace sandbox in its saved command, but not Codex's
+  automatic reviewer. This plan writes Guarded's settings into the per-session profile from the session's recorded
+  Guarded choice, without reading the saved command, and the reviewer is one of those settings. So at such a session's
+  next Restart or Replace, Codex's reviewer starts approving eligible actions that Codex used to ask the user about. The
+  session looks exactly as before. That went against your 2026-12-11 decision that saved commands keep their old flags.
+- **Your answer: accept it and document it.** No code changed. The rules on Guarded's flags and on the profile now say
+  that older Guarded sessions without the reviewer flag gain the reviewer from the profile at their next Restart or
+  Replace, instead of claiming that the saved command and the profile always agree. The spec history records your
+  decision and says it narrows the 2026-12-11 one for those sessions only. The Codex docs page says it next to Restart
+  and Replace. Two code comments that claimed the old flags and the profile always match now name the exception. Both
+  release-note drafts say it:
+  - this plan's Breaking entry adds that such sessions gain Codex's automatic review at their next Restart or Replace;
+  - the earlier Guarded reviewer entry (written for 0.47.0-rc.6) used to end "Plain Restart and Replace keep the saved
+    commands". It now says that Guarded Codex sessions started before that change also get the review at their next
+    Restart or Replace, with a note to the release curator that this holds once both entries ship together.
+- **The five corrections, no decision needed.** The rule on recording whether a launch got Farhelm's hook now says that
+  for Codex the hook comes through the profile. The rule on which Codex folder gets the hook no longer reads as if
+  Farhelm could fall back to the login shell's folder. The Codex profile rule's summary now points to the folders
+  Farhelm's folder lookup (asking Codex where its configuration folder is) cannot see, such as a container wrapper's.
+  The rule on the blocked-agent instruction now says the profile carries it for one launch. The supervisor now declares
+  the Codex profile rule, so a later change to the code that enforces that lookup's time limit and output cap is checked
+  against it.
+- **What changed in each PR.** #5402: the five corrections and the three spec wording fixes from this round's review
+  (see "Review gate"). #5406: the rules, comments, spec history and both release-note drafts for your answer. #5411: the
+  Codex docs page.
 
 ### What this was about
 
@@ -45,7 +51,9 @@ working"):
 - Guarded's settings are also in that profile, so a conversation started later in the session stays Guarded too.
 - New launches refuse `-p` and `--profile` in Codex Custom permission flags, since Codex refuses a second profile.
 - To find the folder Codex really reads, Farhelm runs the session's own wrapper and `codex` one extra time as
-  `codex app-server --listen stdio://` and asks it. When that fails, the session does not start (see above).
+  `codex app-server --listen stdio://` and asks it. When that fails (Codex cannot be started, does not answer within 30
+  seconds, or names no usable folder), the session does not start: it shows Error, with a message saying why and what to
+  check. You chose that hard failure over falling back to the login shell's folder.
 - The wire protocol goes to version 106. A host whose supervisor predates this release shows "Needs update" and must be
   updated before sessions start there, rather than silently launching Codex without effort, trust or Guarded's settings
   for later conversations.
@@ -87,13 +95,14 @@ working"):
 - **A saved Custom `-p` or `--profile` now fails at Restart, as you accepted.** Codex refuses a second `--profile`,
   prints that error in the session's terminal and exits. The user fixes it once with "Replace with…". The changelog
   fragment carries your highlighted Breaking entry.
-- **Older sessions otherwise keep working, with one narrowing.** Sessions started before this release keep their saved
-  command, `-c` words included, through a plain Restart or Replace, but those launches now ask Codex for its folder too,
-  so they also fail visibly when it cannot be asked. Clone and "Replace with…" compose the new command. On a host that
-  asks before YOLO launches, an agent's request to clone or spawn from any Codex session started before this release is
-  refused, because those saved commands no longer match what Farhelm composes now. Using "Replace with…" on the session
-  once composes the new command, after which agents can copy it again. The release note draft says so; the docs page on
-  approving agent requests does not (see the follow-ups).
+- **Older sessions otherwise keep working, with three narrowings.** Sessions started before this release keep their
+  saved command, `-c` words included, through a plain Restart or Replace, but those launches now ask Codex for its
+  folder too, so they also fail visibly when it cannot be asked. And a Guarded Codex session started before 0.47.0-rc.6
+  gains Codex's automatic reviewer at that Restart or Replace, as you accepted (see "Since the last review"). Clone and
+  "Replace with…" compose the new command. On a host that asks before YOLO launches, an agent's request to clone or
+  spawn from any Codex session started before this release is refused, because those saved commands no longer match what
+  Farhelm composes now. Using "Replace with…" on the session once composes the new command, after which agents can copy
+  it again. The release note draft says so; the docs page on approving agent requests does not (see the follow-ups).
 - **Leftover profile files.** A supervisor crash can leave a profile file behind in Codex's folder. As you decided,
   nothing sweeps them.
 - **Codex's workspace trust is no longer visible in a session's saved command.** It used to show there only as a raw
@@ -109,6 +118,9 @@ working"):
 - A live check that a `/new` conversation in a Guarded Codex session keeps Guarded's settings (one session, a few vendor
   turns), and a check of which Codex versions before 0.177.4 answer the folder question: any that do not would fail
   every Codex session that needs a profile (see "Things you should know").
+- Mention in the launcher's Guarded hover and in the agent manual that Guarded Codex sessions started before 0.47.0-rc.6
+  gain Codex's automatic reviewer at their next Restart or Replace. Both still say only that a plain Restart reuses the
+  saved command, which stays true but no longer tells the whole story for those sessions.
 - Show workspace trust on the session's summary card for every agent that has it.
 - Mention on the docs page about approving agent requests that agents cannot copy Codex sessions started before this
   release on a host that asks before YOLO launches, until the session is relaunched with "Replace with…".
@@ -137,73 +149,67 @@ working"):
 
 ### Checks
 
-Run in this round (test runs through `scripts/record-test-run.py`, identified by run id). The test runs and clippy ran
-on the top of the stack; `cargo check` also ran at the two lower PRs' heads. After the test runs, only Markdown spec and
-docs text changed (including the launch module's rule declaration, which sits in its spec file's header).
-`dprint check`, `scripts/spec-for check` and the docs website build ran again after those changes.
+This round changed no code, only specs, docs, release-note drafts and two code comments, so the earlier test runs still
+cover the code.
 
-- `cargo check -p farhelm-supervisor -p farhelm-helm -p farhelm-proto -p farhelm --all-targets` at #5402's and #5406's
-  heads, so each PR builds on its own: clean.
-- `cargo nextest run -p farhelm-supervisor --lib` over the launch shim and the agent kinds: run b1e36192, 253 passed, no
-  runtime `SKIPPED`. This covers the profile write, the question and its refusal, the error text with and without the
-  advice sentence, and cleanup.
-- `cargo nextest run -p farhelm --test e2e` over the structured-launch, Codex identity, hook identity, prompting a
-  running agent, host creation and containerized-session tests: run 62be939d, 100 passed, no runtime `SKIPPED`. This
-  covers a real launch's profile, a wrapper that moves `CODEX_HOME`, a Codex that cannot be asked failing with the
-  error, Guarded's profile, and Restart and Delete cleanup.
-- `cargo clippy -p farhelm-supervisor -p farhelm --all-targets -- -D warnings -A dead_code`: clean. Without
-  `-A dead_code` it stops on one unused function in the helm's notification settings, which is already on main and which
-  this plan does not touch.
-- `cargo fmt`, `releasing/check-changelog.py format`, `dprint check` on the changed Markdown files,
-  `scripts/check-test-sleeps.py` (321 test delays, none without a stated reason), and `scripts/spec-for check` (no
-  errors): all clean.
-- The docs website build: 41 pages built.
+Run in this round:
 
-Reused: the protocol, desktop and helm suites the landing monitor ran on this stack before its block (its block lists
-recorder runs `18c11ce0`, `16251ed3`, `fe334c94`, `71917d18` and `b282fd08` for clippy and the supervisor, protocol,
-desktop, end-to-end launch and helm suites). The helm, protocol and desktop code is unchanged since then, in every PR;
-this round changed the supervisor, its tests, the end-to-end tests, specs, docs and the release note.
+- `cargo check -p farhelm-supervisor -p farhelm-helm -p farhelm-proto -p farhelm --all-targets` at each of the three
+  PRs' heads after the rebase and again after this round's edits: clean.
+- `cargo fmt --check`, `releasing/check-changelog.py format`, `dprint fmt` on the changed Markdown files, and
+  `scripts/spec-for check` at each PR's head (no errors): all clean.
+- The docs website build at the stack's top: 41 pages built.
 
-Skipped: the full workspace battery (the targeted runs cover every changed area); the real-agent drift tests and a live
+Reused:
+
+- From the previous delivery (before its landing blocked on the older Guarded sessions question), on this same code
+  before the rebase:
+  - `cargo nextest run -p farhelm-supervisor --lib` over the launch shim and the agent kinds: run b1e36192, 253 passed;
+  - `cargo nextest run -p farhelm --test e2e` over the structured-launch, Codex identity, hook identity, prompting a
+    running agent, host creation and containerized-session tests: run 62be939d, 100 passed;
+  - `cargo clippy -p farhelm-supervisor -p farhelm --all-targets -- -D warnings -A dead_code`: clean (clippy is not a
+    recorded test run, so it has no run id);
+  - `python -B scripts/check-test-sleeps.py`: 321 test delays, none without a stated reason.
+- From that landing (the one that blocked on the older Guarded sessions question), which ran this same code rebased onto
+  the main of that day:
+  - clippy over the workspace, twice: clean apart from one unused function already on main (no run id);
+  - `cargo nextest run` on the supervisor library (run 6342a4f0, 1995 passed), the helm library (run 9bc858e0, 2144
+    passed), the protocol library (run ea30c0ac, 364 passed) and the desktop library (run 2405edd5, 4062 passed);
+  - `cargo nextest run -p farhelm --test e2e` over the launch modules: run 0e30037d, 140 passed;
+  - in all of those, no runtime `SKIPPED`.
+
+The code is byte-for-byte the same as then apart from the two comments. What main gained since changes other code
+(directly integrated agents, tunnels, settings, launcher wording); the rebase compiled cleanly at every PR, and the
+landing monitor reruns the suites at landing.
+
+Skipped: runtime tests this round, because no code behavior changed; the rebased combination with what main gained is
+tested again by the landing monitor's runs at landing; the full workspace battery; the real-agent drift tests and a live
 Guarded `/new` turn (they spend vendor turns and are opt-in).
 
 ### Review gate
 
-Code review: reviewed, then corrected locally. A fresh Opus 5.5 review at high effort covered this round's changes. It
-found that the first two PRs did not build on their own (a test helper sat in the last PR; moved). Its other findings
-were fixed; the fixes were not re-reviewed by it, and are covered by the supervisor and end-to-end runs under Checks and
-by the spec reviews below:
+Code review: no new code this round. The Opus 5.5 code review from the previous delivery stands.
 
-- the 30-second limit above;
-- the error's wording for a question that got no answer;
-- two end-to-end checks that could not fail, since a failed launch's cleanup removes a written profile anyway (the unit
-  test shows that nothing is written);
-- design notes that wrongly described sessions from development builds as surviving an upgrade;
-- missing tests for the error without its Codex advice;
-- an end-to-end test that did not check its question reached the stand-in `codex`;
-- a duplicated sentence in the release note and inconsistent dates in comments.
+Spec-compliance review: reviewed, then corrected locally. A full fresh review of the whole stack ran on the rebased
+stack with this round's edits (five reviewers, one per group of rules). A full review was required because your answer
+changes an approvals rule. Three reviewers found nothing to fix. The other two asked for three wording fixes to rules
+this plan edits, none needing you, all made in #5402:
 
-One finding was declined: folding a small test helper into its callers. The helper supplies the stand-in `codex` those
-tests need now that a launch fails when Codex cannot be asked, and its comment says so. The custom-command finding is
-the first point under "Things you should know".
+- the Restart rule's list of accepted cases where a Restart may lose the conversation did not include the Codex profile
+  rule, which two neighbouring rules already list;
+- the summaries of two Codex rules said a launch asks "Codex" for its folder, hiding that a custom command launch asks
+  plain `codex` on the session's `PATH` (the first point under "Things you should know");
+- the rule on what a launch's saved specification may hold named the profile only as the carrier of the blocked-agent
+  instruction, not of the custom API endpoint's address.
 
-Spec-compliance review: reviewed, then verified via delta review. A full review of the whole stack (four reviewers, one
-per group of rules) found nothing that needs you, and four rule texts to fix:
+These made the rules match details the review had already checked, and changed no rule routing, so per the review
+procedure they closed without another review pass.
 
-- the rule on which launches run through `bash -c` did not mention the question;
-- the rules on when a session shows Error rather than Exited did not cover a Codex launch whose question goes
-  unanswered;
-- two rules claimed a non-UTF-8 `CODEX_HOME` refuses the launch, which holds only without the question;
-- the Codex rule's "oldest verified version" did not cover the question.
+Recorded only, for your information:
 
-It also flagged that one spec file had grown past its size budget. All were fixed. Because the fix touched the rules on
-creating sessions, a fresh delta review of just those changes ran, with the result below.
-
-That delta review (two reviewers) found one more summary line to align (a missing wrapper behind a Codex launch now
-shows Error, not Exited) and asked the supervisor's launch module to declare the two wrapper-prefix rules it now carries
-out, so later changes to it are checked against them. Both were made, plus a docs line naming the Codex version the
-folder question was checked on. The module declaration changes which rules a review routes, so one more delta review
-covered it, and came back clean.
-
-Recorded only, for your information: the design history's entry for your answer sits above the last entry dated the day
-before, so the file is not in strict date order.
+- A recipe snapshot built with a Codex older than 0.172.0 will fail Codex launches until it is rebuilt. That follows the
+  existing support policy.
+- On a host that asks before YOLO launches, an agent cannot clone or spawn from a Codex session saved before this
+  release. That is already in "Things you should know", and the reviewers suggested an optional test for it.
+- If a user's shell startup files export `CODEX_HOME`, the drift tests' private Codex folder is overridden. The drift
+  docs say so, and the drift sessions are deleted at the end, which removes their profiles.
