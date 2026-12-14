@@ -759,6 +759,127 @@ impl SessionLaunch {
     }
 }
 
+// ---------------------------------------------------------------------------
+// The combined create bound (R-34SJ0), shared by the helm and the supervisor
+// ---------------------------------------------------------------------------
+
+/// The 64 KiB that every caller-supplied field of one create shares
+/// (R-34SJ0): parent, directory, launch, named start, initial prompt,
+/// checkout fields and title together.
+///
+/// The supervisor enforces it at create admission, where it exists so that
+/// the `SessionCreated` reply (the same fields again, plus the id and the
+/// frame wrapper) can never outgrow the frame limit and leave a created
+/// session its caller was told failed, and so that the stored fingerprint
+/// copy stays bounded. The helm checks the same sum before it starts a
+/// billed sandbox or container, or shows an agent's approval card, for a
+/// create that host's supervisor would refuse anyway. Both count through
+/// [`CreateFields`], so the two cannot drift apart (R-D11RG).
+pub const CREATE_FIELD_CAP: usize = 64 * 1024;
+
+/// Whether `launch` carries the YOLO permission the supervisor's schema 39
+/// writes in place of an omitted agent permission: an explicit YOLO equal to
+/// the harness's own stored default. Such a launch spells `"yolo"` where it
+/// used to spell `null` (R-DC0AK), which [`create_launch_field_bytes`] does not charge.
+pub fn has_legacy_yolo_stamp(launch: &SessionLaunch) -> bool {
+    launch.agent_selection().is_some_and(|selection| {
+        selection.permissions == Some(crate::LaunchPermission::Yolo)
+            && selection.harness.stored_permission(None) == selection.permissions
+    })
+}
+
+/// The bytes `launch` counts toward [`CREATE_FIELD_CAP`]: its JSON size
+/// ([`SessionLaunch::field_bytes`]), less the fixed two bytes a schema 39
+/// classification adds (R-DC0AK). A saved command that fit before that
+/// migration still fits after it; the overhead is nothing the caller sized.
+pub fn create_launch_field_bytes(launch: &SessionLaunch) -> usize {
+    const CLASSIFICATION_BYTES: usize = r#""yolo""#.len() - "null".len();
+    launch.field_bytes() - usize::from(has_legacy_yolo_stamp(launch)) * CLASSIFICATION_BYTES
+}
+
+/// Every caller-supplied field of one create that counts toward
+/// [`CREATE_FIELD_CAP`], plus the launch whose resume command
+/// [`RESUME_TEMPLATE_ELEMENT_CAP`](crate::RESUME_TEMPLATE_ELEMENT_CAP)
+/// bounds.
+///
+/// The supervisor fills it from the create it was sent. The helm fills it
+/// before a new environment exists, when the checkout's resolved fields are
+/// not known yet, so it passes a lower bound for `checkout_bytes`: a create
+/// the helm refuses would be refused by the supervisor too, never the other
+/// way round (R-D11RG).
+#[derive(Debug, Clone, Copy)]
+pub struct CreateFields<'a> {
+    /// The organizational parent's id, when the create names one.
+    pub parent: Option<&'a str>,
+    /// The working directory as sent (empty for a fresh managed checkout,
+    /// whose directory travels in the checkout fields).
+    pub cwd: &'a str,
+    /// The launch as the create stores it, counted through
+    /// [`create_launch_field_bytes`]; its resume command is also what the
+    /// element cap checks.
+    pub launch: &'a SessionLaunch,
+    /// A named conversation start, counted at its JSON size.
+    pub named_start: Option<&'a crate::NamedConversationStart>,
+    /// The initial prompt, counted at its UTF-8 length.
+    pub prompt: Option<&'a str>,
+    /// The serialized size of the resolved managed-checkout fields; zero
+    /// without a managed checkout.
+    pub checkout_bytes: usize,
+    /// The session title the create sends. The helm, which fills this before
+    /// a launch's naming policy runs, passes the requested title (or the
+    /// managed checkout's), which the policy can only lengthen.
+    pub title: Option<&'a str>,
+}
+
+impl CreateFields<'_> {
+    /// The combined size R-34SJ0 bounds. A named start counts at its JSON
+    /// size, the form it travels and is stored in.
+    pub fn bytes(&self) -> usize {
+        self.parent.map_or(0, str::len)
+            + self.cwd.len()
+            + create_launch_field_bytes(self.launch)
+            + self.named_start.map_or(0, |named| {
+                serde_json::to_vec(named)
+                    .expect("named start serializes")
+                    .len()
+            })
+            + self.prompt.map_or(0, str::len)
+            + self.checkout_bytes
+            + self.title.map_or(0, str::len)
+    }
+
+    /// Refuse a create over [`CREATE_FIELD_CAP`], or whose resume command
+    /// has more than
+    /// [`RESUME_TEMPLATE_ELEMENT_CAP`](crate::RESUME_TEMPLATE_ELEMENT_CAP)
+    /// elements. The element count is bounded apart from the bytes: ten
+    /// thousand EMPTY elements cost almost nothing and are still nothing a
+    /// resume command could legitimately be. The message names only fields
+    /// and sizes, never their text.
+    pub fn check(&self) -> Result<(), String> {
+        let bytes = self.bytes();
+        if bytes > CREATE_FIELD_CAP {
+            return Err(format!(
+                "parent, cwd, launch, title, initial prompt, and checkout fields together are {bytes} bytes, \
+                 exceeding the {CREATE_FIELD_CAP}-byte limit"
+            ));
+        }
+        let elements = self
+            .launch
+            .resume_argv()
+            .ok()
+            .flatten()
+            .map_or(0, |resume| resume.len());
+        if elements > crate::RESUME_TEMPLATE_ELEMENT_CAP {
+            return Err(format!(
+                "resume command has {elements} elements, exceeding the \
+                 {}-element limit",
+                crate::RESUME_TEMPLATE_ELEMENT_CAP
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// A resume command with a user-entered conversation selector in its
 /// [`CONVERSATION_PLACEHOLDER`] slots: the argv a named conversation start
 /// runs.

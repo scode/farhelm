@@ -642,6 +642,11 @@ async fn next_control_frame<R: tokio::io::AsyncRead + Unpin>(
 /// an inherited default and the home fallback, on a registered environment.
 /// Launch history must allow checkout without setup, and the actual Create
 /// must carry trust for the new host with Codex Settings off.
+///
+/// It also pins the direction of the helm's pre-launch combined-size check
+/// (R-D11RG): the checkout bytes it counts before the environment exists
+/// are at most what the create the host receives carries, so the helm never
+/// refuses a checkout launch the new host's supervisor would accept.
 async fn assert_new_environment_checkout(root: Option<&'static str>, canonical_root: &'static str) {
     use farhelm_proto::ControlMsg;
     use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
@@ -672,6 +677,7 @@ async fn assert_new_environment_checkout(root: Option<&'static str>, canonical_r
             .unwrap();
         let mut previews = Vec::new();
         let mut creates = 0;
+        let mut checkout_bytes = 0;
         loop {
             let frame = tokio::select! {
                 // Count a duplicate already readable when the create completes.
@@ -728,6 +734,7 @@ async fn assert_new_environment_checkout(root: Option<&'static str>, canonical_r
                     assert_eq!(selection.harness, farhelm_proto::LaunchHarness::Codex);
                     assert_eq!(selection.workspace_trust, Some(true));
                     let checkout = github_checkout.expect("exact managed-checkout admission");
+                    checkout_bytes = serde_json::to_vec(&checkout).unwrap().len();
                     assert_eq!(checkout.root, requested_root);
                     assert_eq!(
                         checkout.preview.cwd,
@@ -744,7 +751,7 @@ async fn assert_new_environment_checkout(root: Option<&'static str>, canonical_r
             };
             writer.write_control(&reply).await.unwrap();
         }
-        (previews, creates)
+        (previews, creates, checkout_bytes)
     });
     h.manager.sync_registry().await.unwrap();
     h.await_refreshed_as(owned, "fresh-recipe-install", 0).await;
@@ -782,6 +789,8 @@ async fn assert_new_environment_checkout(root: Option<&'static str>, canonical_r
         .prepare_sandbox_launch(&h.state.store)
         .await
         .unwrap();
+    let repo = farhelm_proto::parse_github_repo("acme/project").unwrap();
+    let estimated_checkout_bytes = super::checkout_bytes_lower_bound(&request, repo).unwrap();
     let session = tokio::time::timeout(
         Duration::from_secs(15),
         super::create_in_session_sandbox(&h.state, owned, request, Some(TemplateNameKind::Base)),
@@ -797,9 +806,14 @@ async fn assert_new_environment_checkout(root: Option<&'static str>, canonical_r
         session.id
     );
     done.send(()).unwrap();
-    let (previews, creates) = responder.await.unwrap();
+    let (previews, creates, checkout_bytes) = responder.await.unwrap();
     assert_eq!(previews, ["review", "review-2"]);
     assert_eq!(creates, 1);
+    assert!(
+        estimated_checkout_bytes <= checkout_bytes,
+        "the pre-launch estimate ({estimated_checkout_bytes} bytes) must not exceed the \
+         checkout the host receives ({checkout_bytes} bytes)"
+    );
 }
 
 /// Replace with in a session's own sandbox starts the replacement in the

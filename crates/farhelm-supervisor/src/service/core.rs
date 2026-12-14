@@ -114,6 +114,10 @@ use crate::store::{
 };
 use crate::terminal_process::TerminalProbe;
 use anyhow::Context;
+// Schema 39 stores a YOLO value in place of an omitted agent permission. The
+// predicate and the create-field budget that forgives it are shared with the
+// helm, so both count a create the same way (R-D11RG; R-DC0AK, R-34SJ0).
+use farhelm_proto::session_launch::{create_launch_field_bytes, has_legacy_yolo_stamp};
 use farhelm_proto::{
     AgentKind, ControlMsg, DetachCode, ErrorKind, Frame, LaunchKind, NamedConversationCapture,
     RestartOffer, SessionInfo, SessionLaunch, SessionStatus, TabInfo,
@@ -1818,22 +1822,6 @@ fn same_plain_create_after_permission_migration(recorded: &str, requested: &str)
         return false;
     }
     serde_json::to_string(&(tag, parent, cwd, title, launch)).is_ok_and(|prior| prior == recorded)
-}
-
-/// Schema 39 stores this YOLO value in place of an omitted agent permission.
-fn has_legacy_yolo_stamp(launch: &SessionLaunch) -> bool {
-    launch.agent_selection().is_some_and(|selection| {
-        selection.permissions == Some(farhelm_proto::LaunchPermission::Yolo)
-            && selection.harness.stored_permission(None) == selection.permissions
-    })
-}
-
-/// Preserve the create-field budget of a saved command across schema 39.
-/// The fixed overhead from spelling the classified permission as `"yolo"`
-/// in place of `null` is separate from everything the caller can size.
-pub(crate) fn create_launch_field_bytes(launch: &SessionLaunch) -> usize {
-    const CLASSIFICATION_BYTES: usize = r#""yolo""#.len() - "null".len();
-    launch.field_bytes() - usize::from(has_legacy_yolo_stamp(launch)) * CLASSIFICATION_BYTES
 }
 
 /// Recover the old representation for exact comparison of the saved command.

@@ -77,6 +77,10 @@ rule here names the shared type or function every side uses, so no side keeps it
   still decodes.
 - R-NQHRB: `LaunchSelection.wrapper_prefix` stores optional raw shell words before both composed commands; it is omitted
   when absent, and the protocol bump refuses older peers rather than translating.
+- R-D11RG: The 64 KiB combined create-field byte budget (parent, directory, stored-JSON launch bytes with R-DC0AK's
+  legacy-YOLO allowance, named start, initial prompt, checkout fields and title) is computed by one shared helper in
+  farhelm-proto used by both helm pre-launch environment validation and supervisor create admission; the helm counts
+  what the new environment will decide at its smallest, so it never refuses a create the supervisor would accept.
 
 **Permissions**
 
@@ -223,6 +227,21 @@ words.
 
 enforced_by: test:crates/farhelm-proto/src/launch.rs::wrapper_prefix_preserves_raw_spelling_and_join_roundtrips,
 test:crates/farhelm-helm/src/launches.rs::wrapper_prefix_surrounds_every_agent_start_and_resume
+
+### R-D11RG: Shared 64 KiB create-field budget
+
+Beyond R-34SJ0 and R-AR07K: sharing the byte accounting in farhelm-proto (`CreateFields`) prevents helm pre-billing /
+pre-approval-card recipe checks (`prepare_sandbox_launch`) and supervisor create admission from drifting apart, while
+preserving R-DC0AK's two-byte deduction for legacy-YOLO-stamped stored launches on the supervisor path. Before the new
+environment exists the helm counts what it cannot know yet (the new host's checkout paths) at its smallest, so it never
+refuses a create the supervisor would accept. A managed-checkout launch that fits that count can still exceed the bound
+once the new host has resolved its paths; the new host's supervisor then refuses it, as it did before the helm checked.
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::recipe_launch_over_the_combined_create_bound_is_refused_before_rest_provisioning,
+test:crates/farhelm-helm/src/agent_requests.rs::an_environment_launch_over_the_combined_create_bound_gets_no_card,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_recipe_checkout_binds_its_new_machine_preview_before_one_create,
+review
 
 ### R-4W7XQ: One source of default permissions
 

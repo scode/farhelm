@@ -187,7 +187,10 @@ pub mod command_shell;
 pub mod launcher;
 /// What a session runs, resolved: the launch kinds of R-DTKM4 and R-M92Q2.
 pub mod session_launch;
-pub use session_launch::{CommandLaunch, LaunchKind, LaunchRequest, SessionLaunch};
+pub use session_launch::{
+    CREATE_FIELD_CAP, CommandLaunch, CreateFields, LaunchKind, LaunchRequest, SessionLaunch,
+    create_launch_field_bytes,
+};
 
 /// Entry-bound session references at the helm's client boundary. Supervisor messages
 /// continue carrying bare IDs; this module adds no wire fields or protocol change.
