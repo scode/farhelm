@@ -47,6 +47,8 @@ conversation (the failed Restart's error gives its ID), continues it. A new sess
 agent cannot open fails the same way, with an error naming it, opens no new conversation and does not send its initial
 prompt; Replace starts it over.
 
+After a Restart, a tool call the earlier run left unfinished shows as cancelled above the Restart line.
+
 The desktop view draws the session as a transcript with a prompt editor: a prompt typed while the agent works goes at
 once and ends the turn it was on, while one typed before the previous prompt reached the agent, or while a permission
 question waits, waits in a local queue; a permission question shows the whole command or diff and is answered with its

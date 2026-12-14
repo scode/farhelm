@@ -1511,6 +1511,74 @@ fn a_restarts_carried_transcript_matches_what_it_resumes() {
     );
 }
 
+/// Why: a Restart ends the process that ran the earlier run, so a tool
+/// call it left open will never finish; carried verbatim, it draws as
+/// running above the separator for as long as the transcript keeps it
+/// (R-TK73X). The earlier run's metadata and plan updates draw nothing,
+/// since the new run announces its own, yet each would still take a share
+/// of the new run's bounded transcript (R-PS4ZX).
+///
+/// Specified: the carried transcript of a run with a finished call, two
+/// open calls (one reported started twice), a metadata update, a plan
+/// update and an exit keeps every other event in order, drops the metadata
+/// and plan updates, and ends with one cancelled finish per open call, in
+/// the order the calls started.
+#[farhelm_testtrace::test]
+fn a_restart_closes_the_earlier_runs_open_tool_calls_and_drops_its_state_updates() {
+    use crate::direct_agent::runtime::{CarriedRun, Link};
+    use crate::service::core::direct_agents::restart_carry;
+    use farhelm_proto::direct_agent::{SessionMeta, ToolKind, ToolOutcome};
+
+    let started = |id: &str| DirectAgentOutput::ToolCallStarted {
+        id: id.to_string(),
+        kind: ToolKind::Execute,
+        title: format!("call {id}"),
+        locations: Vec::new(),
+        body: Vec::new(),
+    };
+    let finished = |id: &str, outcome: ToolOutcome| DirectAgentOutput::ToolCallFinished {
+        id: id.to_string(),
+        outcome,
+        body: None,
+    };
+    let exited = DirectAgentOutput::Exited {
+        code: Some(0),
+        signal: None,
+    };
+    let run = CarriedRun {
+        transcript: vec![
+            started("open-1"),
+            DirectAgentOutput::SessionMetaUpdated(SessionMeta::default()),
+            started("done"),
+            finished("done", ToolOutcome::Completed),
+            DirectAgentOutput::PlanUpdated {
+                entries: Vec::new(),
+            },
+            started("open-2"),
+            started("open-1"),
+            exited.clone(),
+        ],
+        conversation: Some("c-1".to_string()),
+        replaying: false,
+    };
+
+    let carried =
+        restart_carry(Some(run), Some(&Link::Connected), false, "c-1", |_| true).expect("carried");
+    assert_eq!(
+        carried,
+        vec![
+            started("open-1"),
+            started("done"),
+            finished("done", ToolOutcome::Completed),
+            started("open-2"),
+            started("open-1"),
+            exited,
+            finished("open-1", ToolOutcome::Cancelled),
+            finished("open-2", ToolOutcome::Cancelled),
+        ]
+    );
+}
+
 /// Whether `ops` signalled any scope: what a sweep that stops an agent
 /// does, and what a refused Restart must not.
 #[cfg(target_os = "linux")]
