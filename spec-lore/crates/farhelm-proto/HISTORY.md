@@ -170,3 +170,9 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
   needs a protocol bump. The rule had said every defaulted optional field was additive, which a code comment on
   `SessionInfo::launch` and R-4X5BZ already contradicted; source: the maintainer's triage decision of 2026-12-12
   (outcome `trailing-additive-protocol-rule-false-for-launch-types.md`)
+- 2026-12-14 (R-6A50T): a snapshot taken while the agent starts or after its start failed now puts a bounded prefix of
+  the current run's checkout-preparation notices ahead of the newest transcript that fits, so a `session/load` replay
+  longer than the snapshot no longer pushes out the notices that say why a start failed; `earlier_omitted` covers events
+  dropped between them. The manifest now declares `durability-and-upgrades`, which the stream's checkpointed separator
+  and replay ordering serve. Source: the maintainer's triage decision of 2026-12-12 (outcome
+  `trailing-replay-startup-notices.md`).

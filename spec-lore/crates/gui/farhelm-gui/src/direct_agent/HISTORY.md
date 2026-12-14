@@ -199,3 +199,8 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   while the agent starts takes that prompt off the shown held list early, since held prompts are matched by text alone;
   telling them apart needs the supervisor's held list on the wire. Every prompt is still delivered once and in order.
   Decided at triage of `trailing-launch-prompt-same-text.md` (fix spec); source: plan direct-agent-startup-and-replay.
+- 2026-12-14 (R-9AFFA): the model's trim keeps the current run's startup notices while they show, bounded as the
+  supervisor bounds those it keeps ahead of a long replay, because a viewer attached through a long `session/load`
+  replay gets no new snapshot when the start then fails, and the trim was dropping the notices that say why. Accepted
+  that the cut's marker then stands above the kept notices rather than at the gap. Decided in execution of
+  `trailing-replay-startup-notices.md`; source: plan direct-agent-startup-and-replay.

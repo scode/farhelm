@@ -140,7 +140,7 @@ use std::time::Duration;
 use agent_host::protocol::{ChildExit, Info, InputOutcome, StdinState, Stream};
 use farhelm_proto::direct_agent::{
     ActiveTurn, DIRECT_AGENT_MAX_PROMPT_MESSAGE, DirectAgentInput, DirectAgentOutput,
-    DirectAgentPhase, DirectAgentSnapshot, NoticeKind, RESTART_SEPARATOR,
+    DirectAgentPhase, DirectAgentSnapshot, NoticeKind,
 };
 use farhelm_proto::{FailedRun, SessionStatus};
 use tokio::sync::{Notify, broadcast, watch};
@@ -150,7 +150,9 @@ use super::checkpoint::{
     MAX_STDERR_TAIL, Restored, RuntimeV1Out, Unreadable,
 };
 use super::driver::{DirectAgentDriver, DriverPhase, Effects, LaunchPlan, OutboundKind, Rehydrate};
-use super::transcript::{Transcript, clamp_text, fit_event, snapshot};
+use super::transcript::{
+    Transcript, clamp_text, current_run_checkout_notices, fit_event, snapshot,
+};
 use crate::hosts::agent_client::{AgentConnection, AgentEvent, CheckpointReply};
 use crate::hosts::client::{ClientDeadlines, ClientError, ConnectError};
 use crate::hosts::tag::{HostRole, HostTag, TAG_VERSION, UnreadableTag};
@@ -370,35 +372,6 @@ impl Lines {
     }
 }
 
-/// The checkout-preparation notices of the run `transcript` ends with: those
-/// after its last Restart separator, or all of them when it has none. An
-/// earlier run's are left behind, as a viewer hides them anyway.
-fn current_run_checkout_notices(transcript: &Transcript) -> Vec<DirectAgentOutput> {
-    let separator = |event: &DirectAgentOutput| {
-        matches!(
-            event,
-            DirectAgentOutput::Notice { kind: NoticeKind::Info, text } if text == RESTART_SEPARATOR
-        )
-    };
-    let mut notices: Vec<DirectAgentOutput> = transcript
-        .events()
-        .rev()
-        .take_while(|event| !separator(event))
-        .filter(|event| {
-            matches!(
-                event,
-                DirectAgentOutput::Notice {
-                    kind: NoticeKind::CheckoutPrep,
-                    ..
-                }
-            )
-        })
-        .cloned()
-        .collect();
-    notices.reverse();
-    notices
-}
-
 /// The runtime's whole state, as one agent run sees it.
 pub(crate) struct Core {
     /// Derived from the tag the host supplied on adoption. The checkpoint
@@ -567,6 +540,7 @@ impl Core {
             deferred: false,
         };
         core.told_phase = core.direct_agent_phase();
+        core.pin_if_starting();
         core
     }
 
@@ -640,7 +614,24 @@ impl Core {
             core.apply(out, 0);
         }
         core.told_phase = core.direct_agent_phase();
+        core.pin_if_starting();
         core
+    }
+
+    /// Pin the transcript's current-run startup notices if the run is
+    /// starting or its start failed, so the trim keeps them ahead of a long
+    /// `session/load` replay (R-PS4ZX). A new run pins before any notice
+    /// arrives, and so keeps those that come before or during a replay; a
+    /// re-adopted run pins again from its restored transcript, since the
+    /// pin is not checkpointed. [`Core::note_phase`] lets go once the run
+    /// is past starting.
+    fn pin_if_starting(&mut self) {
+        if matches!(
+            self.told_phase,
+            DirectAgentPhase::Starting | DirectAgentPhase::Failed
+        ) {
+            self.transcript.pin_startup_notices();
+        }
     }
 
     /// The output offset processed through.
@@ -1332,6 +1323,10 @@ impl Core {
                 for notice in current_run_checkout_notices(&carried) {
                     self.transcript.push(notice);
                 }
+                // A replay longer than the transcript's bound would push them
+                // out from the front, where they sit (R-PS4ZX): pin as many
+                // as a snapshot keeps ahead of it, until the run is ready.
+                self.transcript.pin_startup_notices();
                 self.set_aside = Some(carried);
             }
             Some(Rehydrate::Done) => {
@@ -1428,6 +1423,12 @@ impl Core {
         if phase != self.told_phase {
             self.told_phase = phase;
             self.fresh.push(DirectAgentOutput::PhaseChanged { phase });
+            // Startup notices matter only while starting or after a failed
+            // start (R-20EX4); once past that, the trim drops the oldest
+            // events again.
+            if !matches!(phase, DirectAgentPhase::Starting | DirectAgentPhase::Failed) {
+                self.transcript.unpin();
+            }
         }
     }
 

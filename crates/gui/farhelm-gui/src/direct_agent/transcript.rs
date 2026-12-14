@@ -49,7 +49,10 @@
 //! ([`Transcript::fold_rows`]), which keeps the view's new-lines count honest.
 //!
 //! Both bounds (a snapshot's cut and the model's own trim) drop the oldest items first, so a separator never goes while
-//! an earlier run's notice above it stays.
+//! an earlier run's notice above it stays. The one exception keeps that true: while startup output shows, both keep a
+//! bounded set of the current run's notices ahead of a longer transcript, so a `session/load` replay cannot push out
+//! what says how the start is going or why it failed (R-20EX4, R-ZE9PQ), and those notices are all after the last
+//! separator ([`KEPT_STARTUP_ITEMS`]).
 //!
 //! ## Bounds and the view's cache
 //!
@@ -114,6 +117,14 @@ pub(crate) const TRIM_ITEMS: usize = MAX_ITEMS / 4 * 3;
 /// How much item text a trim leaves at most, in bytes: three quarters of [`MAX_ITEM_BYTES`], for the same reason as
 /// [`TRIM_ITEMS`]. The newest item stays even past it.
 pub(crate) const TRIM_BYTES: usize = MAX_ITEM_BYTES / 4 * 3;
+
+/// The most current-run checkout-preparation notices a trim keeps while startup output shows: the supervisor's own
+/// bound on the notices it keeps ahead of a longer transcript (`PINNED_NOTICE_EVENTS`), so a viewer attached through a
+/// long `session/load` replay keeps what a fresh snapshot of the failed start would show (R-20EX4, R-PS4ZX).
+pub(crate) const KEPT_STARTUP_ITEMS: usize = 64;
+
+/// The most text of the notices [`KEPT_STARTUP_ITEMS`] counts, in bytes: the supervisor's `PINNED_NOTICE_BYTES`.
+pub(crate) const KEPT_STARTUP_BYTES: usize = 128 * 1024;
 
 /// What a drawer is, across rebuilds: a tool call by its stream ID, which names one call and is never given to another
 /// (R-5B6V2), a thought by its turn and its place among that turn's thoughts (thoughts have no ID of their own).
@@ -313,33 +324,82 @@ impl Transcript {
     }
 
     /// Once the model is past either bound, drop the oldest items until it is under three quarters of both, keeping the
-    /// newest whatever its size; count the rows they made and say that earlier events are gone (see "Bounds and the
-    /// view's cache" in the module docs).
+    /// newest whatever its size and the startup notices [`Transcript::kept_startup_items`] names; count the rows they
+    /// made and say that earlier events are gone (see "Bounds and the view's cache" in the module docs).
     fn trim(&mut self) {
         if self.items.len() <= 1 || (self.items.len() <= MAX_ITEMS && self.bytes <= MAX_ITEM_BYTES)
         {
             return;
         }
-        let mut drop = 0;
+        let kept = self.kept_startup_items();
+        let mut kept = kept.iter().peekable();
+        let mut doomed = Vec::new();
+        let mut remaining = self.items.len();
         let mut bytes = self.bytes;
-        while drop + 1 < self.items.len()
-            && (self.items.len() - drop > TRIM_ITEMS || bytes > TRIM_BYTES)
-        {
-            bytes -= item_bytes(&self.items[drop]);
-            drop += 1;
+        for index in 0..self.items.len() - 1 {
+            if remaining <= TRIM_ITEMS && bytes <= TRIM_BYTES {
+                break;
+            }
+            if kept.next_if_eq(&&index).is_some() {
+                continue;
+            }
+            bytes -= item_bytes(&self.items[index]);
+            remaining -= 1;
+            doomed.push(index);
         }
-        // The rows the dropped items made as last drawn (their folds as they stand), for the view's pill and scroll
-        // position. Laid out here only on a trim, which the slack above keeps rare.
-        let mut dropped = Vec::new();
-        for (index, item) in self.items[..drop].iter().enumerate() {
-            self.item_rows(index, item, &mut dropped);
+        let Some(&last) = doomed.last() else {
+            return;
+        };
+        // Where the dropped items' rows stand as last drawn (their folds as they stand), for the view's pill and
+        // scroll position. Laid out here only on a trim, which the slack above keeps rare.
+        let mut leaving = Vec::new();
+        let mut at = 0;
+        let mut rows = Vec::new();
+        let mut next = doomed.iter().peekable();
+        for (index, item) in self.items[..=last].iter().enumerate() {
+            rows.clear();
+            self.item_rows(index, item, &mut rows);
+            if next.next_if_eq(&&index).is_some() {
+                leaving.extend(at..at + rows.len());
+            }
+            at += rows.len();
         }
-        self.trimmed_rows += dropped.len();
-        self.left(0..dropped.len());
-        self.items.drain(..drop);
-        self.run_start = self.run_start.saturating_sub(drop);
+        self.trimmed_rows += leaving.len();
+        self.left(leaving);
+        let mut index = 0;
+        let mut next = doomed.iter().peekable();
+        self.items.retain(|_| {
+            let gone = next.next_if_eq(&&index).is_some();
+            index += 1;
+            !gone
+        });
+        self.run_start -= doomed.partition_point(|&at| at < self.run_start);
         self.bytes = bytes;
         self.earlier_omitted = true;
+    }
+
+    /// The indices of the items a trim keeps however old: while startup output shows, the current run's
+    /// checkout-preparation notices, oldest first, as many as [`KEPT_STARTUP_ITEMS`] and [`KEPT_STARTUP_BYTES`] allow.
+    /// A `session/load` replay opens with them and can be far longer than the model's bound, and a viewer attached
+    /// through it gets no new snapshot when the start then fails, so the trim must not drop what says why (R-20EX4).
+    /// None once the agent is ready, when the notices are hidden anyway.
+    fn kept_startup_items(&self) -> Vec<usize> {
+        if self.startup_hidden() {
+            return Vec::new();
+        }
+        let mut kept = Vec::new();
+        let mut bytes = 0;
+        for (index, item) in self.items.iter().enumerate().skip(self.run_start) {
+            if !is_checkout_prep(item) {
+                continue;
+            }
+            bytes += item_bytes(item);
+            if kept.len() >= KEPT_STARTUP_ITEMS || bytes > KEPT_STARTUP_BYTES {
+                break;
+            }
+            kept.push(index);
+        }
+        kept
     }
 
     /// Take a sent prompt off the held list. The supervisor sends what it holds in order, so the prompt sent is the
@@ -657,9 +717,10 @@ impl Transcript {
         self.generation
     }
 
-    /// How many rows the model's own trims have dropped from its front since it was made, rebuilds included. The rows
-    /// a view has seen appended are its rows plus this count, less the "Earlier transcript not shown" marker, which a
-    /// trim can add but never drops; a snapshot's own cut is not counted.
+    /// How many rows the model's own trims have dropped since it was made (from its front, or from just after the
+    /// startup notices a trim keeps), rebuilds included. The rows a view has seen appended are its rows plus this count,
+    /// less the "Earlier transcript not shown" marker, which a trim can add but never drops; a snapshot's own cut is not
+    /// counted.
     pub(crate) fn trimmed_rows(&self) -> usize {
         self.trimmed_rows
     }
@@ -2605,6 +2666,68 @@ mod tests {
                 "{ready_or_lost:?}"
             );
         }
+    }
+
+    /// Why: R-20EX4, R-PS4ZX. A viewer attached when a `session/load` replay begins gets a snapshot holding only the
+    /// run's startup notices, and the replay then arrives live; it can be far longer than the model's own bound, and a
+    /// start that then fails arrives as a live phase change with no new snapshot. So the model's trim, not only the
+    /// supervisor's, must keep what says why the start failed, while dropping it as usual once the agent is ready.
+    ///
+    /// Spec: while starting, a notice ahead of about 2.4 MiB of live replies and prompts, and one arriving among them,
+    /// stay the first two items through the trims, which drop the oldest replies instead, say earlier events are gone
+    /// and count the dropped rows as they stood; once the agent is ready, the next trim drops the notices first.
+    #[test]
+    fn a_trim_keeps_the_current_runs_startup_notices_while_they_show() {
+        let reply = |n: usize| DirectAgentOutput::AssistantTextDelta {
+            text: format!("{n:04}{}", "x".repeat(100_000)),
+        };
+        let mut transcript = Transcript::default();
+        transcript.apply(in_phase(
+            DirectAgentPhase::Starting,
+            vec![notice(NoticeKind::CheckoutPrep, "preparing")],
+        ));
+        for n in 0..24 {
+            transcript.apply(reply(n));
+            transcript.apply(prompt("go on"));
+            if n == 1 {
+                transcript.apply(notice(NoticeKind::CheckoutPrep, "mid-replay"));
+            }
+        }
+        let notice_text = |item: Option<&Item>| match item {
+            Some(Item::Notice { text, .. }) => Some(text.clone()),
+            _ => None,
+        };
+        assert!(
+            transcript.earlier_omitted(),
+            "the premise: the bound trimmed"
+        );
+        let items = transcript.items();
+        assert_eq!(notice_text(items.first()).as_deref(), Some("preparing"));
+        assert_eq!(notice_text(items.get(1)).as_deref(), Some("mid-replay"));
+        assert!(
+            !matches!(items.get(2), Some(Item::Reply(text)) if text.starts_with("0000")),
+            "the oldest reply went instead"
+        );
+        let rows = transcript.rows();
+        let appended = 2 + 24 * 2;
+        assert_eq!(
+            transcript.trimmed_rows() + rows.len() - 1,
+            appended,
+            "every dropped row is counted"
+        );
+
+        transcript.apply(DirectAgentOutput::PhaseChanged {
+            phase: DirectAgentPhase::Ready,
+        });
+        for n in 24..40 {
+            transcript.apply(reply(n));
+            transcript.apply(prompt("go on"));
+        }
+        assert_ne!(
+            notice_text(transcript.items().first()).as_deref(),
+            Some("preparing"),
+            "once ready, the notices go first"
+        );
     }
 
     /// Why: a Restart ends the process that ran the earlier run's tool calls, so a call it never finished cannot still

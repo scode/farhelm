@@ -22,8 +22,8 @@ copy holds, and how a row's links are found and followed.
   (exceptions after lost output: detail).
 - R-Q76YA: Follow newest rows via explicit state (bottom/clamp/End/pill/send/`/clear` sets; upward scroll clears);
   otherwise count appended rows on `↓ N new lines` and preserve viewport offset when rows leave above (gaps in detail).
-- R-9AFFA: Trim oldest items to three-quarters past 8192 items or 2 MiB (keeping newest and excluding waiting permission
-  requests, which resolve to one line); rebuild rows on generation bumps, reusing unchanged index entries (detail).
+- R-9AFFA: Trim oldest items to three-quarters past 8192 items or 2 MiB (keeping newest and shown startup notices,
+  excluding waiting permission requests); rebuild rows on generation bumps, reusing unchanged index entries (detail).
 
 **Focus**
 
@@ -249,6 +249,15 @@ the rows they made, and marks the cut above the first row as a cut snapshot does
 remains stay as they were. The slack keeps trims rare: trimming only to the budget would cut again on every later delta
 once a long session reached it, moving the rows under a reader and every row's index.
 
+While startup output shows (R-20EX4), a trim keeps the current run's checkout-preparation notices however old, up to the
+supervisor's own bound on those it keeps ahead of a longer transcript (64 notices, 128 KiB), and drops the oldest of the
+other items instead. A viewer attached when a `session/load` replay begins gets a snapshot holding only those notices,
+the replay then arrives live, and a start that fails after it arrives as a live phase change with no new snapshot, so
+the model's trim is the one bound that could otherwise lose what says why the start failed. The notices are all after
+the last Restart separator, so no separator goes while an earlier run's notice above it stays. Accepted gap: the cut's
+marker stays above the first row, a trim's as a snapshot's (R-6A50T puts the notices ahead of a starting or failed
+snapshot's newest events), so it stands above the kept notices while what went lies below them.
+
 The bound is the history's alone. A waiting permission request is no item: the model keeps it whole beside the items
 from its arrival until the supervisor resolves it or a snapshot that omits it arrives, and the ask bar draws and answers
 it from that copy only (R-N40W8, R-2G0T3). So output that trims away the call a request is about, before the bar first
@@ -268,6 +277,7 @@ GPUI's own scroll handling redraws the view, so the view adds no notify of its o
 rows up to its last row change, since its indices would then name other rows.
 
 enforced_by: test:transcript.rs::the_model_drops_its_oldest_items_past_its_bounds_and_says_so,
+test:transcript.rs::a_trim_keeps_the_current_runs_startup_notices_while_they_show,
 test:tests.rs::a_selection_goes_when_the_rows_above_it_change,
 test:tests.rs::a_waiting_request_keeps_its_whole_action_past_the_item_bound,
 test:tests.rs::a_waiting_request_keeps_its_whole_action_past_the_byte_bound,

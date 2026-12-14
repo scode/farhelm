@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use agent_host::protocol::{ChildExit, Stream};
 use farhelm_proto::direct_agent::{
-    DirectAgentInput, DirectAgentOutput, DirectAgentPhase, NoticeKind,
+    DirectAgentInput, DirectAgentOutput, DirectAgentPhase, NoticeKind, RESTART_SEPARATOR,
 };
 use farhelm_proto::{AgentKind, SessionStatus};
 use tokio::sync::broadcast;
@@ -1343,6 +1343,166 @@ fn a_load_keeps_the_runs_own_checkout_notices_ahead_of_its_replay() {
         failed.transcript_events().starts_with(&replayed),
         "{:?}",
         failed.transcript_events()
+    );
+}
+
+/// Why: R-20EX4, R-PS4ZX, R-ZE9PQ. A `session/load` replay can be far
+/// longer than the transcript's 2 MiB bound and a snapshot's 1 MiB, and the
+/// run's startup notices sit ahead of it, at the oldest end that both drop
+/// first. A start that fails after a long replay (Guarded refused, say) is
+/// exactly when those notices say what went wrong, so neither the trim nor
+/// the snapshot may lose them (triage `trailing-replay-startup-notices.md`).
+///
+/// Specified: a Restart's Guarded core with its own checkout notice, whose
+/// load replays about 2.4 MiB of reply and then fails Guarded setup, keeps
+/// that notice as its transcript's first event although the transcript
+/// dropped earlier replay; its snapshot says failed, opens with the notice,
+/// follows it with the newest replay (not the oldest), flags the omission,
+/// and fits the stream's output bound, with the failure's own notice last.
+/// The same holds when the supervisor re-adopts the run halfway through the
+/// replay, since the pin is not checkpointed and must be taken again. The
+/// same run loaded without Guarded reaches ready, and its snapshot then
+/// puts no notice ahead.
+#[test]
+fn a_long_replay_keeps_the_runs_startup_notices_in_a_failed_snapshot() {
+    use crate::direct_agent::transcript::encoded_len;
+    use farhelm_proto::direct_agent::{DIRECT_AGENT_MAX_OUTPUT_MESSAGE, DirectAgentPhase};
+
+    let notice = DirectAgentOutput::Notice {
+        kind: NoticeKind::CheckoutPrep,
+        text: "updating the checkout".to_string(),
+    };
+    // Each chunk is too long to merge with the next (MAX_EVENT_BYTES), so
+    // the replay is that many events, numbered to tell oldest from newest.
+    let chunks = 24;
+    let chunk = |n: usize| format!("{n:04}{}", "x".repeat(100_000));
+    let replaying = |guarded: bool, readopt: bool| {
+        let (driver, protocol) =
+            new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG)
+                .expect("direct");
+        let mut core = Core::fresh(
+            LaunchPlan {
+                initial_prompt: None,
+                model: None,
+                effort: None,
+                guarded,
+                conversation: Some("c-1".to_string()),
+                restart: true,
+                ..fixture_plan()
+            },
+            protocol,
+            driver,
+            vec![DirectAgentOutput::Notice {
+                kind: NoticeKind::Info,
+                text: RESTART_SEPARATOR.to_string(),
+            }],
+        );
+        core.begin(1);
+        let at = core.offset();
+        core.on_output(at, Stream::Stderr, b"updating the checkout\n", 2);
+        stdout(
+            &mut core,
+            b"{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"agentCapabilities\":{\"loadSession\":true}}}\n",
+            3,
+        );
+        assert_eq!(
+            core.transcript_events(),
+            vec![notice.clone()],
+            "the premise: the load replaces the transcript, this run's notice first"
+        );
+        for n in 0..chunks {
+            let update = serde_json::json!({
+                "jsonrpc": "2.0", "method": "session/update",
+                "params": { "sessionId": "c-1", "update": {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": { "type": "text", "text": chunk(n) } } }
+            });
+            let mut line = serde_json::to_vec(&update).expect("encodes");
+            line.push(b'\n');
+            stdout(&mut core, &line, 4 + n as u64);
+            if readopt && n == chunks / 2 {
+                core = from_checkpoint(core.checkpoint_body(), core.offset());
+                assert_eq!(
+                    core.status().phase,
+                    DriverPhase::Starting,
+                    "the premise: re-adopted while the load replays"
+                );
+            }
+        }
+        core
+    };
+    let replayed = |event: &DirectAgentOutput| match event {
+        DirectAgentOutput::AssistantTextDelta { text } => text[..4].parse::<usize>().ok(),
+        _ => None,
+    };
+
+    for readopt in [false, true] {
+        let mut failed = replaying(true, readopt);
+        stdout(
+        &mut failed,
+        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"modes\":{\"currentModeId\":\"yolo\",\"availableModes\":[{\"id\":\"yolo\",\"name\":\"Bypass permissions\"}]}}}\n",
+        100,
+    );
+        assert!(
+            matches!(failed.status().phase, DriverPhase::Failed(_)),
+            "the premise: Guarded could not be applied: {:?}",
+            failed.status().phase
+        );
+        let kept = failed.transcript_events();
+        assert_eq!(kept.first(), Some(&notice), "the trim kept the notice");
+        assert!(
+            kept.get(1).and_then(replayed).is_some_and(|n| n > 0),
+            "the premise: the replay outgrew the transcript and lost its oldest chunk: {:?}",
+            kept.get(1)
+        );
+        let snapshot = failed.snapshot();
+        assert!(
+            encoded_len(&snapshot) <= DIRECT_AGENT_MAX_OUTPUT_MESSAGE,
+            "the snapshot fits the stream"
+        );
+        let DirectAgentOutput::Snapshot(snapshot) = snapshot else {
+            panic!("a snapshot");
+        };
+        assert_eq!(snapshot.phase, DirectAgentPhase::Failed);
+        assert!(snapshot.earlier_omitted, "the dropped replay is flagged");
+        assert_eq!(snapshot.transcript.first(), Some(&notice));
+        assert_eq!(
+            snapshot.transcript.iter().rev().find_map(replayed),
+            Some(chunks - 1),
+            "the newest replay follows the notice"
+        );
+        assert!(
+            matches!(
+                snapshot.transcript.last(),
+                Some(DirectAgentOutput::Notice {
+                    kind: NoticeKind::Error,
+                    ..
+                })
+            ),
+            "the failure's own notice comes last: {:?}",
+            snapshot.transcript.last()
+        );
+        assert!(
+            snapshot.transcript.len() > 2 && snapshot.transcript.len() < kept.len(),
+            "the snapshot holds the newest replay that fits, not all of it: {}",
+            snapshot.transcript.len()
+        );
+    }
+
+    let mut loaded = replaying(false, false);
+    stdout(
+        &mut loaded,
+        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n",
+        100,
+    );
+    assert_eq!(loaded.status().phase, DriverPhase::Ready, "the premise");
+    let DirectAgentOutput::Snapshot(ready) = loaded.snapshot() else {
+        panic!("a snapshot");
+    };
+    assert_ne!(
+        ready.transcript.first(),
+        Some(&notice),
+        "once ready, no notice is put ahead"
     );
 }
 
