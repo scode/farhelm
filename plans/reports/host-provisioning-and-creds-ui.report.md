@@ -1,0 +1,228 @@
+## What this was about
+
+Seven review findings about adding, updating and connecting remote hosts, and about a host's credentials, each fixed as
+you decided in triage on 2026-12-12 and approved at planning on 2026-12-13, one PR each:
+
+1. **Background updates starving everything else.** With automatic updates on, the helm let at most four provisioning
+   runs happen at once across all hosts, and automatic updates used the same four slots as setting up a host, a manual
+   Update or Uninstall, Tensorlake setup and launching a new sandbox or container session. On a slow link four
+   background updates could take every slot, and anything you started on any other host waited until one finished. As
+   approved at planning, automatic updates now run one host at a time in a slot of their own, the four slots are left
+   for work you start, and the rules now state these fleet-wide limits as the one accepted case of a host waiting on
+   other hosts. A host waiting its turn for an automatic update stays free for anything you do with it, including
+   updating it yourself.
+
+   While building this, it turned out that one-at-a-time updates collide with the SSH sign-in that some hosts need
+   before an automatic update can run. An answered sign-in stays usable for about a minute, so a host whose sign-in you
+   answered while another host was updating would wait its turn and then ask you again. The plan blocked on that. The
+   landing monitor answered for you and chose to start the answered host's update right away, beside the running one,
+   still without taking one of the four slots, so automatic updates can now overlap by one per sign-in you answer while
+   another update runs. The rules say so as an exception, and the promise that answering lets Farhelm run the update by
+   itself keeps its wording, with no "you may be asked again" caveat. The monitor recorded this answer in TODO.md's
+   "Plan decisions to revisit".
+2. **Oversized sandbox launches billed before refusal.** A new sandbox or container session whose title, command and
+   prompt fit their own limits but not the 64 KiB they must fit together created the environment (billed, on
+   Tensorlake), set it up, and was then refused by the new host and torn down; an agent asking for one got an approval
+   card for a launch that could not succeed. The helm now runs the same combined check as the host, using the host's own
+   accounting, before anything is created or shown.
+3. **A retargeted host showing the old destination's refusal.** Editing a host's destination while its old destination
+   was answering "Sign-in needed" or "managed by another Farhelm" could publish that answer on the edited host. The
+   ownership one stuck: Retry, setup and update stayed refused until the helm restarted or the host was edited again. An
+   answer from a destination the host no longer points at is now dropped. A helm starting with a remembered sign-in wait
+   also no longer shows "Sign-in needed" again for a host you retried or edited in the moment it was starting up.
+4. **A Tailscale toggle undoing "Sign-in needed".** Toggling Tailscale on a host waiting at **Sign-in needed** lifted
+   the wait before the toggle had changed anything. When saving the new setting then failed, the unchanged host was
+   tried again at once and asked you to sign in, and a helm restart no longer remembered the wait. The wait now survives
+   the toggle unless the setting actually changed.
+5. **Credential failures naming a host by an old name.** A failed credential replacement named the host by the alias it
+   had when it connected, so a host renamed while connected was reported under its old name or its address. It now uses
+   the current name, as every other place does.
+6. **The SSH Credentials form getting out of step.** Four glitches in Host settings' Credentials section: after a
+   refused save, untouched choices kept showing the old value and the next Save sent it back over a newer one; a change
+   to the stored choices from elsewhere did not redraw the section, so Save looked ready but did nothing; Save waited
+   for the credential catalog, so after a failed catalog read you could not save even a switch to None; and a refusal
+   reason stayed up after it no longer applied, sometimes next to a Save button shown as busy. All four are fixed, apart
+   from one rare case of the last one (under "Things you should know").
+7. **A credential warning hiding a host's real problem.** For a host that cannot connect (wrong identity, owned by
+   another helm, a protocol skew and the like), an undelivered-credentials warning turned its dot and status words
+   amber, which reads as a passing advisory, and for a protocol skew it replaced the "Update required" row in the
+   attention list with a "Credentials not delivered" row that had no Update, although updating is the only way out. As
+   approved at planning, a host shown red because it cannot connect stays red, a required update ranks above every
+   problem, and the credential or setup warning stays in Hosts details.
+
+## Things you should know
+
+- **Automatic updates across a large fleet take longer (PR 1).** They no longer run four at a time, and one slow host's
+  update holds up every other host's automatic update, including a required one, for as long as it keeps making
+  progress. Updating a host yourself still works meanwhile. The release note says so.
+- **Starting an update beside the running one is not limited to a typed answer (PR 1).** The exception applies whenever
+  the sign-in check for an automatic update succeeds. That is normally because you answered the prompt, but it also
+  happens when the SSH connection succeeds without asking (a key that became usable meanwhile, say). The rule's wording
+  names only the usual case, "an update whose sign-in the user has just answered". The spec review saw this and left it
+  as a note, since the overlap stays bounded the same way and never takes one of the four slots. No change proposed.
+- **The launch size check for a managed checkout is a lower bound (PR 2).** Before the environment exists the helm
+  cannot know the new host's checkout paths, so it counts them at their smallest. It never refuses a launch the host
+  would accept, but a checkout launch close to the limit can still be refused by the new host after creation, as before.
+  The release note says so.
+- **Two rare timing cases remain from item 4 (PR 4).** While a Tailscale toggle saves the new setting, Farhelm keeps the
+  host's connection paused for a few seconds. If that pause starts at the exact moment a connection attempt has stopped
+  at the sign-in prompt but before the host has recorded that it is waiting, the host is tried once more after the
+  toggle (before PR 4, any toggle during the wait did this). And if you press **Sign in** at the exact moment such a
+  pause starts, before the host has recorded its wait, the press is lost and the host stays at **Sign-in needed**;
+  pressing again works. Both need two things to happen within the same instant, closing them would mean reworking how
+  the pause and the sign-in wait hand over, and neither loses a setting or a session (the lost press only needs
+  repeating), so I left them. No follow-up proposed.
+- **Pressing Sign in during a Tailscale toggle now counts (PR 4).** The finishing spec review found that PR 4, as first
+  built, swallowed a **Sign in** pressed during the few seconds of that pause: the press reported success and the host
+  came back still waiting. A press now clears the remembered wait before it reaches the host, so the host is tried once
+  the toggle ends.
+- **One case of the Credentials form's stale messages remains (PR 6).** After Save is refused because another operation
+  on the host was running ("Not saved: another operation was in progress. Try again."), putting your choices back to
+  what is stored leaves that message showing, next to a Save button that shows it has nothing to save, until you edit
+  something. Rare and harmless; triage's completion criteria did not cover this route.
+- **Docs.** The "Manage hosts" page changed one sentence for item 7 (a failed or required update's row). Nothing else in
+  the docs states how many automatic updates run at once, so PR 1 left the docs alone.
+- **Two Tensorlake helm tests fail on this machine, with or without this stack.** The helm tests
+  `copied_supervisor_state_refuses_before_installation` and
+  `late_ssh_discovery_cannot_admit_a_refused_tensorlake_install` failed at the stack's tip, and then failed the same way
+  at the stack's base commit with none of this plan's changes (recorder runs 5c4d2829, 5265e87f, 2a2b4f79). They had
+  passed in the same checkout about twelve hours earlier on an older base (runs af9a5de9, 4ae8c3d3), and that older base
+  now fails them too (run e9d62043), so the cause is not in the code this stack or main changed. Something outside the
+  code changed in between, and I could not tell whether it is this machine or something that would make main fail these
+  two tests everywhere now. Either way, expect main to fail them on this machine. From their traces, both get past their
+  checks that a refused Tensorlake host is never connected to, and time out in their last step, where the host the test
+  then admits reaches its supervisor but never finishes connecting. I did not find the cause and did not fix it here,
+  since it is outside this plan; the runs are kept. I recorded nothing in FLAKES.md or TODO.md: they failed every time
+  here, so they are not an established intermittent flake, and a TODO entry is yours to ask for.
+- **Main moved after this stack was based.** You landed the spec-module splits and spec-summary tightening on main; the
+  stack was not rebased onto them, as you asked, so the landing monitor's careful rebase reconciles any rule this stack
+  edits that those changes moved or reworded.
+
+## Open questions and possible follow-ups
+
+- **The two failing Tensorlake tests (above).** The first thing to settle is whether main fails them everywhere or only
+  on this machine. Options: an on-demand CI run of main (it runs these tests, and CI only runs when asked), running just
+  those two tests on another machine, or leaving them until they fail somewhere else. Leaving them is risky if main
+  already fails them everywhere, since the release checks would then fail too. Recommendation: the on-demand CI run now;
+  if it fails them too, they need a fix on main, and if it passes them, something on this machine changed.
+- **Screen readers miss the setup warning on sign-in rows.** A host's row in the attention list above your sessions
+  names an unacknowledged setup or Update warning to assistive technology for every other kind of row, but not for the
+  SSH sign-in row (R-R6TZG). This predates the plan; PR 7 documents it in the code. Recommendation: add the warning to
+  that row's accessible label as a small follow-up.
+- **The Credentials form's "another operation was in progress" message (above).** Options: hide it whenever there is
+  nothing to save, or leave it. Recommendation: hide it, as a small follow-up; it is a one-line condition.
+- **A sign-in your own action took over can be asked again.** When an automatic update and an Update or Uninstall you
+  started on the same host both wait on that host's sign-in, your action goes first and uses the answer. If your action
+  then does not go ahead (you do not confirm it, say), the automatic update comes back later through the ordinary
+  automatic check rather than as an answered sign-in, so if another host's automatic update is running at that moment it
+  waits its turn, and the answer can lapse and be asked for again. The same could happen before PR 1 when all four slots
+  were busy. The answer to the plan's block (start an answered host's update right away, beside the running one) did not
+  cover this case. Recommendation: leave it unless it shows up in practice.
+- **Wording that could be tighter.** The helm has two separate pools of four slots: one for the runs themselves (setup,
+  Update, Uninstall, launches), which item 1 is about, and one for the short checks that come first, where the helm asks
+  a host what it has installed and works out what a setup or update would do. Automatic updates now have their own run
+  slot, but their checks still share the pool of four checks with the checks for work you start. The automatic scan
+  checks one host at a time, so it holds at most one of those four, and only while it talks to the host (it gives the
+  slot back while waiting for a sign-in). A manual Update's check therefore waits only when four other checks are
+  already running, and then for as long as one of them takes to talk to its host; I did not measure that on a slow link.
+  The new rule on fleet-wide limits says automatic updates "never delay interactive provisioning" (R-WWEPC); its detail
+  says the checks share their pool, and the summary wording is the one you approved. Options: reword the summary to
+  "never delay interactive provisioning runs", or give automatic checks a slot of their own too, which would make the
+  current wording hold at the cost of a third pool for a wait that needs four other checks running at once.
+  Recommendation: reword it at the next wording change.
+- **Some new tests are not listed under the rules they cover** (the retarget fix's and the alias fix's tests, under
+  R-H7FQC and R-SD8RV). Adding them would only help future reviews find the tests. Recommendation: add them in passing.
+
+## PRs
+
+- PR 1, automatic updates get a slot of their own, with the answered-sign-in exception: #5425
+- PR 2, a launch's combined size is checked before the environment is created: #5428
+- PR 3, an old destination's refusal no longer lands on a retargeted host: #5432
+- PR 4, "Sign-in needed" survives a Tailscale toggle, and Sign in during one counts: #5438
+- PR 5, credential failures name a host by its current name: #5440
+- PR 6, the SSH Credentials form stays in step with its saves: #5444
+- PR 7, a host that cannot connect stays red, and a required update stays above credential warnings: #5447
+
+## Checks
+
+Run now, at the final tip (#5447):
+
+- `cargo fmt --all -- --check`: clean.
+- `python3 -B scripts/spec-for check`: no errors (its warnings are all from before this plan).
+- `python3 releasing/check-changelog.py format`: clean.
+- `dprint check` on the 26 changed Markdown files: clean.
+- `python -B scripts/check-test-sleeps.py`: no unexplained delays.
+- `cargo clippy -p farhelm-helm --all-targets -- -D warnings -A dead_code`: clean. Without `-A dead_code` it fails only
+  on `save_ntfy_config` in the helm's notification code, which is unused outside tests on main already and untouched by
+  this stack.
+
+Run at commit bd8ae56a and reused at the final tip. bd8ae56a was the stack's tip with every fix in place, the finishing
+fixes to PRs 4 and 6 included. The only difference between it and the final tip is PR 4's last commit, which changes
+only comments and the assertions of PR 4's new Sign in test, and that test's selection passed after the change (recorder
+b66f2475, 206 passed):
+
+- `cargo clippy -p farhelm-gui -p farhelm-proto -p farhelm-supervisor --all-targets -- -D warnings`: clean.
+- `cargo nextest run -p farhelm-helm --lib` over provisioning, Tensorlake, the connection manager, credentials, aliases,
+  holds, sign-in, hosts, sessions and the combined launch size (recorder e6580846): 1064 of 1068 passed. Two of the four
+  failures came from a stale host binary in the build directory (it spoke an older protocol); after rebuilding it they
+  passed (recorder 25befcfe). The other two are the Tensorlake tests under "Things you should know", which fail without
+  this stack too.
+- `cargo nextest run -p farhelm-supervisor --lib` over create admission (recorder dea0907f): 145 passed.
+- `cargo nextest run -p farhelm-proto --lib` over launches and the create budget (recorder 7c4bd8d0): 95 passed.
+- `cargo nextest run -p farhelm-gui --lib` over hosts and the session list (recorder 4e955aa4): 933 passed.
+
+Per PR, while building: each fix's new tests were run failing without the fix and passing with it, for example PR 1's
+answered-sign-in tests (recorder runs f6139e1b and 3ec19094 failing, be9e0ca0 passing), PR 4's Sign in during a toggle
+(recorder run e03635a5 failing, ae682d79 passing) and PR 6's redraw on every push (recorder run 77ffde10 failing,
+c18fcec9 passing).
+
+Skipped:
+
+- The workspace-wide test battery: the targeted selections above cover the code these PRs change, and nothing touches
+  the installer or a database schema. PR 2 adds the shared size accounting to the protocol crate so the helm and the
+  host count a launch the same way, but changes no message on the wire; the protocol tests listed above cover it.
+- The desktop app's end-to-end smoke: none of its steps exercises the Credentials form, a Tailscale toggle or a host
+  with a credential warning.
+- The GUI golden screenshots: no scene draws what PRs 6 and 7 change. The only scene with a credential warning shows a
+  connected host, which stays amber, and the host settings scenes show the Credentials form with its catalog read and
+  nothing edited, which draws the same before and after.
+
+## Review gate
+
+Every PR passed the plan's code review gate, a fresh Opus 5.5 reviewer at high effort. Every PR was reviewed, then
+corrected locally: each round raised something, and every finding was fixed before the PR went up, except PR 6's
+stale-message route above, which the reviewer agreed could stay.
+
+- PR 1: four rounds. The first found two High issues, among them that a queued automatic update held its host busy for
+  the whole wait (fixed by taking the automatic slot before the host is claimed); the second found the sign-in collision
+  behind the block. The last round, after the decision, found four Lows and two Nits, all fixed.
+- PR 2: one Medium (a test that did not reach the limit the way an agent's request does), one Low and three Nits, all
+  fixed.
+- PR 3: two Lows and four Nits, all fixed.
+- PR 4: two rounds, five Lows and four Nits, then one Low and three Nits, all fixed; and a third review of the finishing
+  fix below, one Low and five Nits, all fixed.
+- PR 5: two Lows and three Nits, all fixed.
+- PR 6: two Lows and three Nits, fixed except the route above; plus the finishing fix below, reviewed with PR 4's.
+- PR 7: one Medium, three Lows and three Nits, all fixed.
+
+Spec reviews: PRs 1, 2 and 7 edit rules and each had its own review; PRs 3 to 6 change no rule and needed none, though
+the finishing review below said PR 4 was close enough to the sign-in rules that it should have had one, and served as
+its review.
+
+- PR 1: reviewed, then corrected locally. Its reviews raised the sign-in question that blocked the plan; after the
+  decision a fresh review asked for one wording fix in a test's description, made without another review.
+- PR 2: reviewed, then corrected locally. A first review asked for wording and a routing fix; a fresh review of the
+  result asked only for three rule citations in code comments, made without another review.
+- PR 7: reviewed clean. Two earlier rounds asked for wording and routing fixes, and the third, fresh review of the
+  result was clean.
+
+The finishing review of the whole stack (three reviewers, one per group of rules) was reviewed, then corrected locally,
+with no fresh spec review of the fixes. It asked for three fixes, all now in the PRs: PR 7's rule for the Credentials
+settings now names the case where a more important row takes the host (a wording fix); PR 4 now counts a Sign in pressed
+during a toggle (under "Things you should know"); and PR 6's Credentials form now reads the stored choices straight from
+the app's host list rather than keeping its own copy, which could fall behind. The last two do change behavior, but only
+to bring the code in line with rules that stay as they were, and each is the fix the reviewers themselves asked for. The
+review rules call for another spec pass only when a review's coverage was incomplete or a premise it relied on changed,
+and neither happened here. The code review gate did review both (the third PR 4 round above), and their tests ran
+failing without them and passing with them. The finishing review also left notes that need nothing now: the wording of
+the rule on fleet-wide limits and the two rare timing cases from item 4, both above.
