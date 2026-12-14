@@ -124,3 +124,135 @@ which do not affect pictures); a desktop run on a Mac (not available here).
   and a second, narrower spec review confirmed them; its remaining findings were wording and comments, which I corrected
   without a further review. The two behavior fixes were checked by spec review and the tests above, not by a separate
   code review. Its suggested tests are listed under follow-ups.
+
+### Landing
+
+#### What else landed, and how it met this plan
+
+This stack was built on an older main. Since then main gained, among others, several Settings changes this plan's Export
+& import page meets:
+
+- settings-dialogs-and-focus: when a Settings close is stopped by a refused or failed save, Settings now scrolls to the
+  control whose outcome stopped it, so the reason is in view.
+- A leftover list's Delete on Containers or Tensorlake (a container or sandbox Farhelm created and lost track of) now
+  holds a closing Save until it finishes.
+- A helm client change that added to its rules, a template check applied when a template is saved, and the tunnel
+  consent warning staying up until its save is stored.
+
+Two more plans landed in the same round, just before this one: slash-command-selection (the desktop app's slash menu for
+direct agents) and direct-agent-supervisor-lifecycle (the supervisor's Delete, Stop, Restart and startup reclaim for
+direct agents). Neither touches configuration export or import, and the configuration file carries nothing about direct
+agents.
+
+The rebase conflicted in the shared triage and review-queue records, where both sides were kept, and in three spec
+bookkeeping places, each resolved by keeping both sides: the product spec index's size allowances, the Settings module's
+list of the rules it implements, and the spec history.
+
+The cross-plan review, the monitor's and an independent one, found three interactions with no textual conflict:
+
+- Main changed how a Settings close refusal names the page to show, so this plan's page no longer compiled. The landing
+  first kept the plan's behavior (show the Export & import page from its top). The page's outcome line is its last
+  element, though, so in a short window a failed export or inspection that stopped a close could leave its reason below
+  the fold, against main's new rule that the reason is scrolled into view. The landing now reveals the Import button,
+  with the outcome line under it, and adds a test in a short window.
+- An import did not count an open Delete question, or a running Delete, on a Containers or Tensorlake leftover list. The
+  import drops those pages, so it would have dismissed the question unanswered while the container or sandbox it asks
+  about is still there. The landing refuses the import meanwhile, as a closing Save waits for one, with a line saying to
+  finish the Delete first, and adds a test.
+- The helm client's rules had grown on main, so this plan's added rule took their summary over its size limit. The
+  landing recorded an allowance for it rather than cutting rule text.
+
+A red check confirmed both new tests: with either code fix undone, its test fails.
+
+#### Reviews at landing
+
+The spec-compliance review ran on the rebased stack in five shards. Besides the three interactions above, it found these
+to fix in this work, all rule text:
+
+- The rules on prompts and on the operation store did not allow what the import does: close its question when the helm's
+  answer leaves it unknown whether the import took effect, and report that the configuration may have been replaced.
+  Both now say so, and so do the page's own rules.
+- The import's rules did not list the Delete refusal above, and the helm, its environment module and its Tensorlake
+  module did not declare rules they can affect (that an import replaces their configuration, and when an import is
+  refused), so later changes to those modules would not have been checked against them. They now do.
+- The history entry recording your confirmation that the export file is the one place stored secrets leave the database
+  was not quite true, since stored secrets also go to hosts at launch. It now says the export file is the one place a
+  stored secret is returned to the desktop app, with delivery to hosts unchanged.
+
+Those fixes changed code and widened what reviews of this change route, so a delta review covered them, in three shards.
+It found two more:
+
+- The durability rule's summary said an import replaces the whole configuration except this machine's own host. Its
+  detail and the code also keep a saved automatic remote-host update choice the file leaves unset, which is what stops
+  an import from turning automatic updates on for a development build. The summary now says so too.
+- An import resets Settings' custom agent and recipe forms, and with them takes away an unanswered Delete question in a
+  form's footer. The focus rules said nothing closes a question it did not open, with one Settings exception (a Save
+  chosen in an unsaved-changes question takes that question away). The landing added the import as a second exception
+  rather than refusing the import: the import is the user's newer answer and replaces the very configuration that
+  question is about, while a leftover list's question is about something the import leaves alone, which is why that one
+  refuses the import instead. This was decided at landing, and the spec history says so. If you would rather an import
+  be refused while such a question is open, that is a small follow-up.
+
+A second delta review, in two shards, covered those and asked for two last text fixes: a history line for that
+exception, and the Settings rule's summary naming the "may have been replaced" report. Both follow the reviewed detail
+and code, so they closed locally after the spec-tree check and the delta routing (no newly routed rules) confirmed them.
+
+So: reviewed, then verified via two delta reviews, and corrected locally.
+
+The reviews recorded points that need nothing now:
+
+- The Settings docs page lists what refuses an import as "still saving, testing, clearing or deleting something", which
+  does not mention an open Delete question on a leftover list, and it does not mention the automatic-update nuance. Both
+  are incomplete rather than untrue.
+- Tests worth adding: the Tensorlake variant of the leftover Delete refusal (only Containers is tested), an inspection
+  failure that stops a close, and what an import does to an open custom agent Delete question.
+- Optional: the helm client could declare the import rule's path check too; a few doc comments (what a configuration
+  reset does to a running container cleanup, the inspection's "template names") could be more precise; the summary of
+  the stored-secrets rule says the export file "carries" them, which the detail qualifies.
+
+Corrections to the executor's report:
+
+- Under "When an import is refused": it is now also refused while a Delete question is open, or a Delete is running, on
+  the Containers or Tensorlake leftover lists.
+- An import now also takes away an unanswered Delete question in a custom agent's or recipe's form, as described above.
+
+#### Checks
+
+The round's three plans were checked together, stacked in queue order on the rebased main: slash-command-selection, then
+direct-agent-supervisor-lifecycle, then config-export-import.
+
+Checks run now, on the round's rebased stack with the configuration plan's compile fix but before the landing's other
+fixes (each plan's notes describe its fixes):
+
+- On the arm64 Linux test worker: `cargo clippy --workspace --all-targets`, clean apart from one warning already on
+  main; `cargo build -p farhelm --bins`; the library and binary unit tests of every crate the three plans change,
+  through `python3 scripts/record-test-run.py` (`cargo nextest run --lib --bins` with `-p` for `farhelm-gui`,
+  `farhelm-helm`, `farhelm-helm-client`, `farhelm-proto`, `farhelm-supervisor` and `farhelm`, c1131013: 9105 passed, 19
+  ignored by design); the `session_hold` integration test the lifecycle plan changes (28379c0a: 7 passed); the
+  end-to-end modules over direct agents and restarts, `direct_agents`, `structured_launches`, `host_restarts` and
+  `restart_with_resume` (b10bec84: 69 passed; one test, `the_protocol_survives_a_login_zsh`, skipped itself at runtime
+  because the worker has no zsh, and none of the plans touches it).
+- Locally: the desktop app's screenshot goldens, full comparison (`python3 scripts/check-gui-goldens.py` through the
+  recorder, 925c8298: every picture matches). The slash plan changes the prompt editor's drawing and the configuration
+  plan adds a Settings page.
+
+Checks run now, after the fixes:
+
+- On the test worker, after the configuration plan's code fixes: `cargo clippy -p farhelm-gui --all-targets`, clean; the
+  desktop app's whole Settings test module (`cargo nextest run -p farhelm-gui --lib -E 'test(/^settings::/)'`). Its
+  first run (b946f980) failed one test, the configuration landing's new scroll test, whose setup shrank the window
+  before clicking Export, so the click missed; with the window shrunk after the export starts, the rerun (ebbf3757)
+  passed all 333 tests, both new tests among them. Only rule text and one code comment changed after that run.
+- A red check of the configuration landing's two new tests on the test worker: with both of its code fixes undone, both
+  tests fail (2663ffb8). Without the scroll fix, the outcome line is drawn far below the visible part of the page;
+  without the refusal, the import goes ahead.
+- Locally, at the final head: `python3 -B scripts/spec-for check` (0 errors); `cargo fmt --check`; `dprint check` on the
+  changed files; `python3 releasing/check-changelog.py format`; `python -B scripts/check-test-sleeps.py` (0
+  unexplained); `python3 scripts/check-agents-md.py`.
+
+Reused: the clippy, build, library, integration, end-to-end and golden runs above were on the head before the fixes.
+Since then the slash and lifecycle plans changed only rule text, and the configuration plan changed rule text, its
+Settings page's close refusal and import refusal, and two tests. The Settings rerun and the clippy run cover those code
+changes, and neither changes any drawing at rest, so the earlier runs still cover the final head.
+
+Skipped: the full test battery, because the runs above cover every crate and end-to-end area the plans change.

@@ -12,3 +12,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`core-regression-tests`](reports/core-regression-tests.report.md) landed 2026-12-14 in #5546, #5552, #5554, #5559, #5562, #5564, #5566, #5567, #5569, #5572, #5576, #5577, #5578, #5583: Close helm, supervisor, and desktop Settings/UI regression test gaps
 - [`slash-command-selection`](reports/slash-command-selection.report.md) landed 2026-12-14 in #5459, #5469, #5477, #5508, #5560, #5581, #5584: Run only the command the user chose
 - [`direct-agent-supervisor-lifecycle`](reports/direct-agent-supervisor-lifecycle.report.md) landed 2026-12-14 in #5548, #5553, #5557, #5563, #5565, #5571, #5574, #5579, #5585: Fix direct-agent Stop, Restart, Delete, reclaim, and pipe-inheritance lifecycle bugs
+- [`config-export-import`](reports/config-export-import.report.md) landed 2026-12-14 in #5568, #5575, #5582: Export and import Farhelm configuration between laptops
