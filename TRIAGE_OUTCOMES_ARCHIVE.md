@@ -54856,3 +54856,30 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `xpqsnpppvzwpnylsnqqvplwyxpwxnquy`, bookmark
   `plan/launcher-and-template-fixes/01-recent-setup-wrapper-prefix`,
   [#5467](https://github.com/scode/farhelm/pull/5467/changes).
+
+## trailing-custom-agents-same-name-recents-indistinguishable.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed from source at 04a8d5a6. CustomAgent::validate and validate_saved
+  (crates/farhelm-proto/src/custom_agents.rs:29-49) check only non-empty and presentation-safe characters for
+  display_name, with no uniqueness check. recent_agent_words
+  (crates/gui/farhelm-gui/src/launcher/view/search.rs:1245-1266) renders only the display name unless !term.is_empty()
+  && id.contains(&term) && !name.raw().to_lowercase().contains(&term), so empty-field recent setups and name-matching
+  search rows never show the registration ID visually. Meanwhile summary_without_wrapper
+  (crates/gui/farhelm-gui/src/launcher/recents.rs:389-396) already appends " ({id})" whenever name.raw() != id, but only
+  for hover help and screen-reader accessible names. Under R-Q6GC6 (CONTRACT/launcher-flow.md:272-277), pressing Enter
+  on a highlighted recent row in the empty command field launches it immediately through the ordinary Launch path. No
+  spec rule mandates or explicitly accepts omitting the ID on duplicate display names.
+- Decision: Accepted Q3 per-item recommendation (`fix code`: Appending the ID only when two custom agents share a
+  display name is a tiny change, keeps unique names uncluttered, and prevents keyboard users from launching the wrong
+  custom agent from the recent list.) on the 2026-12-12 triage page (submission 1). The maintainer requires an
+  actual-complexity gate.
+- Completion criteria: In recent_agent_words (crates/gui/farhelm-gui/src/launcher/view/search.rs), display the custom
+  agent ID beside the display name in visible recent-setup rows whenever another registered custom agent (or displayed
+  recent setup) shares the same display name. Add a launcher test verifying two custom agents with the same display name
+  are visually distinguishable in the empty-field recent column and search results. If execution reveals significant
+  complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
+  line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `kpnusyoytrlpvnklwwpxwkooyvxqxzpt`, bookmark
+  `plan/launcher-and-template-fixes/02-custom-agents-same-name`,
+  [#5473](https://github.com/scode/farhelm/pull/5473/changes).

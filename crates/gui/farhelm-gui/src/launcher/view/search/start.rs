@@ -263,6 +263,13 @@ impl Launcher {
     /// Draw the empty list from the live catalog and history, using the same row component as typed results.
     fn draw_start_rows(&self, list: Stateful<Div>, palette: &Palette, cx: &Context<Self>) -> Drawn {
         let (rows, unavailable) = self.start_rows(cx);
+        let orphans = super::orphaned_agent_names(
+            rows.iter().filter_map(|row| match row {
+                StartRow::Recent(entry, _) => Some(&entry.selection),
+                StartRow::Template(_) => None,
+            }),
+            self.store.read(cx).collections(),
+        );
         let weak = cx.weak_entity();
         let mut children = Vec::new();
         let mut highlighted = None;
@@ -328,6 +335,7 @@ impl Launcher {
                             RETURN_KEY.into(),
                             palette,
                             collections,
+                            &orphans,
                         ),
                     )
                 }
@@ -483,6 +491,7 @@ fn recent_choice(
     enter_cap: SharedString,
     palette: &Palette,
     collections: &farhelm_helm_client::Collections,
+    orphans: &[&str],
 ) -> AnyElement {
     let selection = &entry.selection;
     let mark = harness::glyph(selection.harness);
@@ -530,6 +539,7 @@ fn recent_choice(
             selection,
             query,
             collections,
+            orphans,
         ))
         .when(experimental_setup(selection), |line| {
             line.child(warn_badge(EXPERIMENTAL_BADGE, selected, palette))
@@ -587,6 +597,7 @@ pub(super) fn typed_choice(
     selected: bool,
     filled: bool,
     palette: &Palette,
+    orphans: &[&str],
     cx: &App,
 ) -> AnyElement {
     if let Row::Recent { entry, placement } = row {
@@ -600,6 +611,7 @@ pub(super) fn typed_choice(
             format!("{RETURN_KEY} Fill").into(),
             palette,
             launcher.store.read(cx).collections(),
+            orphans,
         );
     }
     let (ink, quiet) = row_inks(selected, palette);
