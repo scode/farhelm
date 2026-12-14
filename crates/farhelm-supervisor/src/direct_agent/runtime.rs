@@ -2488,6 +2488,23 @@ impl DirectAgentHandle {
         &self.shared.socket
     }
 
+    /// The last lines the agent wrote to stderr, oldest first and joined
+    /// with newlines: what a never-started launch's error quotes for a
+    /// directly integrated agent, whose agent host has no screen (R-NB4RF,
+    /// R-2SM19). `None` while the runtime holds no core (before its first
+    /// adoption, say). The tail is bounded by the runtime's own line limits.
+    pub(crate) fn stderr_tail_text(&self) -> Option<String> {
+        let state = self.shared.state.lock().expect("direct agent state lock");
+        let core = state.core.as_ref()?;
+        Some(
+            core.stderr_tail
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+    }
+
     /// The root Stop, Restart and Delete sweep this agent's process tree
     /// from (R-KQHJK): the agent host's child as this runtime pinned it at
     /// adoption, if the process table still shows that very process running

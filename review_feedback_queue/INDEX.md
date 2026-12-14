@@ -167,10 +167,6 @@ consequences.
 
 ## High priority: material UX degradation
 
-- [`trailing-direct-agent-stop-dead-drops-exit-code.md`](trailing-direct-agent-stop-dead-drops-exit-code.md) — Stop's
-  dead-or-absent branch ignores direct-agent runtimes, discarding the observed exit code, sentinel address, and
-  launch/wrapper-failure classification when stopping an already-exited direct agent.
-
 - [`trailing-direct-agent-restart-swallows-confirm-db-error.md`](trailing-direct-agent-restart-swallows-confirm-db-error.md)
   — Direct-agent Restart swallows a database error on `ConfirmRunning`, ending the old host and returning success while
   leaving the new agent-host address unpersisted.

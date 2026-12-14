@@ -4550,6 +4550,65 @@ pub(crate) struct SessionEntry {
     pub(crate) scope: Option<String>,
 }
 
+impl SessionEntry {
+    /// The exit code the session's agent left, as its host's processed exit
+    /// record holds it: the terminal host's, or for a directly integrated
+    /// agent the exit its runtime recorded (R-JDZK3, R-N0Z5E). `None` while
+    /// no exit record has been processed, or for one with no code. Stop and
+    /// the stop lifecycle read it here, so a direct agent's exit code is not
+    /// dropped for want of a terminal.
+    ///
+    /// The observer reaches the same direct-agent code through
+    /// `service::status::direct_evidence`, which also classifies liveness;
+    /// this reads the code alone, and the two must keep agreeing on where it
+    /// comes from.
+    pub(crate) fn exit_code(&self) -> Option<i32> {
+        match &self.direct {
+            Some(direct) => direct
+                .status()
+                .core
+                .as_ref()
+                .and_then(|core| core.exit)
+                .and_then(|exit| exit.code),
+            None => self.terminal.as_ref().and_then(|host| host.exit_code()),
+        }
+    }
+
+    /// Whether a directly integrated agent's runtime has processed its
+    /// agent's exit. For such a session this is what "dead" means: there is
+    /// no terminal to probe, and the processed exit record is already the
+    /// run's final state: the agent host passes on the output it drained at
+    /// reaping before it journals the exit (R-W8GJX), which is what the
+    /// excerpt quotes (R-NB4RF), so a caller may classify and quote it
+    /// without waiting. Always `false` for a terminal session, whose death
+    /// is read from its terminal host instead.
+    pub(crate) fn agent_exit_processed(&self) -> bool {
+        self.direct.as_ref().is_some_and(|direct| {
+            direct
+                .status()
+                .core
+                .as_ref()
+                .is_some_and(|core| core.exit.is_some())
+        })
+    }
+
+    /// What the session's row records as its terminal address, for an error
+    /// that keeps its provenance once the host is gone: the terminal host's
+    /// recorded address, or for a directly integrated agent its agent host's
+    /// socket name, which is what its row records (`DirectHost::name`).
+    pub(crate) fn recorded_address(&self) -> Option<String> {
+        match (&self.direct, &self.terminal) {
+            (Some(direct), _) => direct
+                .socket()
+                .file_name()
+                .and_then(|name| name.to_str())
+                .map(str::to_owned),
+            (None, Some(terminal)) => Some(terminal.recorded_address().to_owned()),
+            (None, None) => None,
+        }
+    }
+}
+
 /// The mutable cells that describe ONE RUN of a session (one launch
 /// generation): its liveness verdict, excerpt fence, first-input anchor,
 /// capture state, hook flags, and activity classification.

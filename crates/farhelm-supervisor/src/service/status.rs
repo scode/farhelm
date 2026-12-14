@@ -870,10 +870,7 @@ pub(crate) async fn observe_entry(
             let transition = sup.may_record().then(|| Transition::SentinelError {
                 inferred,
                 detail: detail.clone(),
-                address: entry
-                    .terminal
-                    .as_ref()
-                    .map(|terminal| terminal.recorded_address().to_owned()),
+                address: entry.recorded_address(),
             });
             return Ok(EntryObservation {
                 sentinel: Some(detail),
