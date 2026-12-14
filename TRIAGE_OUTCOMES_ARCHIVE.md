@@ -55510,3 +55510,32 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: Fixed as decided. Change `nzqzzmlkkwpnxzunyvtuywrxkkqmnqwp`, bookmark
   `plan/direct-agent-startup-and-replay/02-prompt-echo-acknowledgment`.
+
+## trailing-launch-prompt-same-text.md
+
+- Outcome: `fix spec`.
+- Assessment: Confirmed on main (`04a8d5a68`). In `crates/gui/farhelm-gui/src/direct_agent/transcript.rs:333-342`,
+  `Transcript::settle_held` matches only `held.text == text` (ignoring attachments and not distinguishing the launch
+  initial prompt from a supervisor-held prompt). When the launch prompt runs at the end of startup
+  (`acp.rs:944-946, 1597-1601`) and a supervisor-held prompt has the same text (remaining queued behind a pending
+  permission request or in a between-turn driver restored from a pre-mid-turn checkpoint), `UserPrompt` + `TurnStarted`
+  removes the held prompt from `self.held`, hiding it from the UI (even if it carries different attachments) and letting
+  `can_send()` (`view.rs:1418`) treat the supervisor's held queue as empty.
+  `crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md` `R-89Q4W` (lines 100-105) says "each leaves the held list when
+  its `UserPrompt` comes" and contains NO accepted gap for this case — only a code comment at `transcript.rs:333-337`
+  calls it an "Accepted gap". Note that the desktop app does not send prompts while `Starting` (`view.rs:1416`), and
+  agent-to-agent prompt delivery (`R-D4659`) is dormant (`R-JWP00`), so reaching a held prompt during startup currently
+  requires another client, an upgrade carrying a pre-`9b2ddc5f8` queue, or future activation of `R-D4659`. Also note
+  `TODO.md` Immediate has "Reconsider where ACP prompts queue" (single helm queue), which is not in `Planned` or
+  `plans/queue/`. Not covered by `BUGS.md` or `plans/queue/`.
+- Decision: Accepted Q2 per-item recommendation (`fix spec`: The code already explicitly documents this as a deliberate
+  tradeoff to avoid extra wire state, normal desktop use cannot trigger it today, and the dual-queue design is already
+  queued for reconsideration—so recording the accepted gap in the spec (or discarding) avoids wasted wire work.) on the
+  2026-12-12 triage page (submission 1).
+- Completion criteria: Document the existing accepted gap in `crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md`
+  `R-89Q4W` (matching the rationale already in `transcript.rs:333-337`: a launch prompt with the exact text of a
+  supervisor-held prompt settles the held entry early in the viewer, while every prompt still delivers once in order),
+  or if `fix code` is chosen instead, distinguish launch-prompt delivery from held-prompt settlement and compare
+  attachments. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `yorksolskoymtwkpwsxwxxrsnuqwnxxy`, bookmark
+  `plan/direct-agent-startup-and-replay/03-launch-prompt-same-text`.

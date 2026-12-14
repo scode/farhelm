@@ -195,3 +195,7 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   closing them would mean numbering calls by their position in the agent's output. The gap came with PR 1 of the
   `permission-request-integrity` plan; decided by the landing monitor's answer of 2026-12-13, on the maintainer's
   behalf, to that plan's question at landing (option 1).
+- 2026-12-14 (R-89Q4W, R-A70GF): accepted that a launch prompt with the exact text of a prompt the supervisor holds
+  while the agent starts takes that prompt off the shown held list early, since held prompts are matched by text alone;
+  telling them apart needs the supervisor's held list on the wire. Every prompt is still delivered once and in order.
+  Decided at triage of `trailing-launch-prompt-same-text.md` (fix spec); source: plan direct-agent-startup-and-replay.

@@ -125,6 +125,10 @@ and the local queue behind it waits until the next reattach's snapshot settles i
 
 Accepted gap: a lost prompt whose text equals the last prompt the agent did get reads as delivered.
 
+Accepted gap: when a prompt held by the supervisor while the agent starts has the exact text of the launch prompt (even
+with different attachments), the launch prompt's `UserPrompt` and `TurnStarted` remove that held entry from the
+displayed queued-at-the-agent list early (R-89Q4W); every prompt still delivers once in order.
+
 Accepted gap: a prompt the supervisor is holding until an unfinished `/clear` finishes is dropped without a warning when
 Restart replaces the agent.
 
