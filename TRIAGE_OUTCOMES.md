@@ -901,43 +901,6 @@
   feedback file and its index entry.
 - Execution: planned in `plans/queue/direct-agent-runtime-stability.md`.
 
-## trailing-direct-agent-restart-carries-earlier-run-state.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed on current main (04a8d5a6) as narrowed on 2026-12-11 (after `acp-agent-ready-cue`, commit
-  `9b2ddc5f8` #5287): - Routes 1 and 2 ARE fixed in the desktop app:
-  `crates/gui/farhelm-gui/src/direct_agent/transcript.rs:504-509` resets `self.exited = false`, `self.turn = None`, and
-  `self.last_turn = None` upon replaying `RESTART_SEPARATOR`, and `Transcript::rebuild` (transcript.rs:288-289) restores
-  `self.plan = snapshot.plan` and `self.meta = snapshot.meta` after replaying `snapshot.transcript`. - What remains
-  confirmed on main: 1. Supervisor carried events: `DirectAgentHandle::carried_run()`
-  (crates/farhelm-supervisor/src/direct_agent/runtime.rs:1861-1875) copies `core.transcript_events()`
-  (runtime.rs:1360-1362) verbatim, and `restart_direct_session` (service/core/direct_agents.rs:1756-1778) captures it
-  before stopping/closing the old run and appends `RESTART_SEPARATOR`. Thus the new run's `snapshot.transcript` still
-  contains prior-run `Exited`, `SessionMetaUpdated`, `PlanUpdated`, and unclosed `ToolCallStarted` events verbatim
-  (`SessionMetaUpdated` and `PlanUpdated` also consume transcript event/byte budget despite drawing no rows). Note that
-  `restart-carried.blob` / `restart-carried.view.json` are permanent golden fixtures under R-AE47K, so older checkpoints
-  will still contain carried `Exited`. 2. Route 3 (open tool calls draw as running above Restart separator): Confirmed
-  in `crates/gui/farhelm-gui/src/direct_agent/transcript.rs:498-510,924-925,1075-1076`. Replaying `RESTART_SEPARATOR`
-  does not close earlier `Item::Tool` rows with `outcome == None`, so tool calls that were in progress when a live
-  Restart happened keep drawing with `Mark::Running` and status `"running"` above the separator indefinitely. Not
-  covered by `plans/queue/permission-request-integrity.md` PR 09 (`trailing-approval-previous-run.md` only restricts
-  live permission-detail lookup to the current run, without closing open tool rows or filtering carried events),
-  BUGS.md, or FILTER.md. Bucket should be lowered from `high` to `other` now that the prompt-editor lockout and
-  clobbered plan/metadata are fixed; only the stale "running" indicator on pre-Restart tool calls and stream cleanliness
-  remain.
-- Decision: Accepted Q1 per-item recommendation (`fix code`: Fixing open tool calls to close on Restart and dropping
-  redundant metadata/plan updates from the carried history is straightforward and keeps carried transcripts accurate,
-  though discarding is also reasonable given the remaining impact is minor.) on the 2026-12-12 triage page (submission
-  1). The maintainer requires an actual-complexity gate.
-- Completion criteria: When building Restart's carried transcript (in `DirectAgentHandle::carried_run` /
-  `restart_direct_session`, and/or on `RESTART_SEPARATOR` in `crates/gui/farhelm-gui/src/direct_agent/transcript.rs`),
-  close any open tool calls from the previous run as `Cancelled` before the Restart separator and filter prior-run
-  `SessionMetaUpdated` / `PlanUpdated` (and optionally `Exited`, while keeping desktop handling for older golden/pre-fix
-  checkpoints under R-AE47K). Add regression tests for restarting a run with an open tool call. If execution reveals
-  significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
-  drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/direct-agent-startup-and-replay.md`.
-
 ## trailing-direct-agent-unavailable-link-serves-stale-state.md
 
 - Outcome: `fix code`.

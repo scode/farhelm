@@ -821,7 +821,56 @@ pub(super) fn restart_carry(
             )
         });
     }
-    Ok(run.transcript)
+    Ok(tidy_carried(run.transcript))
+}
+
+/// The run's transcript as the new run should show it above the Restart
+/// separator (R-TK73X): a tool call the old run left open is closed as
+/// cancelled, since that run will never finish it and the viewer would
+/// otherwise draw it as running forever; and the old run's session
+/// metadata and plan updates are dropped, since the new run announces its
+/// own and the old ones draw nothing while still taking a share of the
+/// transcript's bound (R-PS4ZX). Everything that draws a row, the old run's
+/// exit included, is kept as it was.
+///
+/// The closing events go at the end, where the separator follows them, so
+/// the earlier run's history stays in the order the agent produced it. A
+/// carried transcript from before this tidying (an older supervisor's
+/// Restart, or a frozen checkpoint golden, R-AE47K) still reaches viewers
+/// untidied; the desktop app closes such open calls at the separator too.
+fn tidy_carried(transcript: Vec<DirectAgentOutput>) -> Vec<DirectAgentOutput> {
+    use farhelm_proto::direct_agent::ToolOutcome;
+    // Started calls not yet finished, each with the place it first started
+    // at, so the closing events read in the order the calls started; a map
+    // keeps a transcript of thousands of calls linear.
+    let mut open: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut kept = Vec::with_capacity(transcript.len());
+    for event in transcript {
+        match &event {
+            DirectAgentOutput::SessionMetaUpdated(_) | DirectAgentOutput::PlanUpdated { .. } => {
+                continue;
+            }
+            DirectAgentOutput::ToolCallStarted { id, .. } => {
+                open.entry(id.clone()).or_insert(kept.len());
+            }
+            DirectAgentOutput::ToolCallFinished { id, .. } => {
+                open.remove(id);
+            }
+            _ => {}
+        }
+        kept.push(event);
+    }
+    let mut open: Vec<(usize, String)> = open.into_iter().map(|(id, at)| (at, id)).collect();
+    open.sort_unstable();
+    kept.extend(
+        open.into_iter()
+            .map(|(_, id)| DirectAgentOutput::ToolCallFinished {
+                id,
+                outcome: ToolOutcome::Cancelled,
+                body: None,
+            }),
+    );
+    kept
 }
 
 /// Restart's refusal of a run whose core is still replaying the output

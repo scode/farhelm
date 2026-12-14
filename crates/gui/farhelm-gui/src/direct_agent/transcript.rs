@@ -279,9 +279,9 @@ impl Transcript {
             ..Transcript::default()
         };
         // Replayed in order; the snapshot's own state (the turn, the plan, the metadata, the pending asks, the held
-        // prompts) wins over whatever the replay left, since the replay may be cut at its front and a Restart's carries
-        // the earlier run's plan and metadata updates. The running turn is not seeded
-        // before the replay: a thought the cut parted from its `TurnStarted` belongs to no turn seen (FoldKey).
+        // prompts) wins over whatever the replay left, since the replay may be cut at its front and a Restart carried by
+        // an earlier supervisor still holds the earlier run's plan and metadata updates (a current one drops them). The
+        // running turn is not seeded before the replay: a thought the cut parted from its `TurnStarted` belongs to no turn seen (FoldKey).
         //
         // The replay's finishes fold their reads again, and those folds are no change the reader saw: counted, every
         // rebuild would take a folded read's body out of the fold count once more. So the count is what it was.
@@ -526,6 +526,9 @@ impl Transcript {
             DirectAgentOutput::SessionMetaUpdated(meta) => self.meta = meta,
             DirectAgentOutput::Notice { kind, text } => {
                 let separator = kind == NoticeKind::Info && text == RESTART_SEPARATOR;
+                if separator {
+                    self.cancel_open_tools();
+                }
                 self.push(Item::Notice { kind, text });
                 // A Restart's separator: what follows is the new run's, and so is the lifecycle. The earlier run's
                 // exit, turn and turn count stay in its rows but say nothing of the process that runs now; a
@@ -573,6 +576,29 @@ impl Transcript {
         else {
             return;
         };
+        self.update_tool_at(index, finishes, change);
+    }
+
+    /// Close every tool call of the ending run that never finished, as cancelled, ahead of a Restart's separator.
+    ///
+    /// The process that ran them is gone, so none of them can still be running; left open, they would draw as running
+    /// above the separator for as long as the transcript keeps them. A supervisor that carries a Restart's transcript
+    /// already closes them before the separator, but a checkpoint written by an earlier build still holds them open
+    /// (R-AE47K), so the view closes them too. Only the current run's rows are scanned: an earlier run's were closed at
+    /// its own separator. Each counts as a finish, so a read, search, fetch or think folds as it would had the
+    /// supervisor reported the cancel.
+    fn cancel_open_tools(&mut self) {
+        for index in self.run_start.min(self.items.len())..self.items.len() {
+            if matches!(&self.items[index], Item::Tool(call) if call.outcome.is_none()) {
+                self.update_tool_at(index, true, |call| {
+                    call.outcome = Some(ToolOutcome::Cancelled)
+                });
+            }
+        }
+    }
+
+    /// [`Transcript::update_tool`] for the tool call at `index`, which must be an [`Item::Tool`].
+    fn update_tool_at(&mut self, index: usize, finishes: bool, change: impl FnOnce(&mut ToolCall)) {
         let item = &self.items[index];
         let was_open = self.open(item).unwrap_or(false);
         let watched = index + 1 != self.items.len() && self.since_draw.is_some();
@@ -2583,6 +2609,69 @@ mod tests {
         }
     }
 
+    /// Why: a Restart ends the process that ran the earlier run's tool calls, so a call it never finished cannot still
+    /// be running; drawn open, it would show as running above the separator for as long as the transcript keeps it. A
+    /// current supervisor closes such calls in the transcript it carries, but a checkpoint from an earlier build still
+    /// holds them open (R-AE47K), so the view must close them itself (R-TK73X).
+    ///
+    /// Spec: replaying a carried transcript whose earlier run left a read and an edit open, finished another read, and
+    /// reported a read started twice whose finish closed only the later drawer, then the separator and a new run's open
+    /// read, leaves the earlier run's open calls (the first drawer of the twice-started read included) cancelled, its
+    /// finished reads completed and the new run's read still running; the byte count still matches the items, and the cancelled read
+    /// folds as a finished read does, so only the running read shows its body.
+    #[test]
+    fn a_restart_closes_the_earlier_runs_open_tool_calls() {
+        let edit = |id: &str| DirectAgentOutput::ToolCallStarted {
+            id: id.into(),
+            kind: ToolKind::Edit,
+            title: "src/lib.rs".into(),
+            locations: Vec::new(),
+            body: Vec::new(),
+        };
+        let mut transcript = Transcript::default();
+        transcript.apply(snapshot(vec![
+            read_call("open-read"),
+            edit("open-edit"),
+            read_call("done-read"),
+            finished("done-read"),
+            read_call("twice"),
+            read_call("twice"),
+            finished("twice"),
+            restarted(),
+            read_call("new-read"),
+        ]));
+        let outcomes: Vec<_> = transcript
+            .items()
+            .iter()
+            .filter_map(|item| match item {
+                Item::Tool(call) => Some((call.id.as_str(), call.outcome)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            outcomes,
+            [
+                ("open-read", Some(ToolOutcome::Cancelled)),
+                ("open-edit", Some(ToolOutcome::Cancelled)),
+                ("done-read", Some(ToolOutcome::Completed)),
+                ("twice", Some(ToolOutcome::Cancelled)),
+                ("twice", Some(ToolOutcome::Completed)),
+                ("new-read", None),
+            ]
+        );
+        assert_eq!(
+            transcript.bytes,
+            transcript.items().iter().map(item_bytes).sum::<usize>(),
+            "the byte count follows the closed calls"
+        );
+        let rows = texts(&transcript.rows());
+        assert_eq!(
+            rows.iter().filter(|row| row.contains("fn main")).count(),
+            1,
+            "only the new run's running read shows its body: {rows:?}"
+        );
+    }
+
     /// Why: the view counts as new output the rows appended since the reader left the bottom, from the row total less
     /// the net rows changes other than output added (R-Q76YA). Startup notices hiding as the agent becomes ready, or
     /// coming back as a run fails, change the total with nothing arriving; uncounted, they would hide that many new
@@ -2627,7 +2716,7 @@ mod tests {
     /// earlier prompts with no turns of their own. The earlier run's exit and turn count are its own too: carried
     /// over, the exit closed the new run's editor for good. A snapshot rebuild must also take its phase, plan and
     /// metadata from the snapshot: a live change it missed while away reached only the viewers attached then, and a
-    /// Restart's carried transcript holds the earlier run's plan and metadata updates.
+    /// Restart carried by an earlier supervisor holds the earlier run's plan and metadata updates.
     ///
     /// Spec: before any snapshot the phase is unknown; a snapshot's phase is the model's, and a live change replaces
     /// it; a run with no turn is fresh, a prompt alone leaves it fresh, and a finished turn whose start is missing ends
