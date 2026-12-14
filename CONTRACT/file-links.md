@@ -70,10 +70,11 @@ of them can break it. Program hyperlinks and web addresses are in the terminal-l
 - R-S05N7: A contents copy reads at most 10 MB and accepts only UTF-8 text without NUL or, on macOS, signature-checked
   images of a fixed built-in set of raster formats, independent of the user's list of types to open (AVIF refused).
 - R-NY7J3: Copy status reads "Copying…", then "Copied to clipboard" (fades) or "Copy failed:" with a reason (stays until
-  next click); a copy refused for a clipped or covered disclosure says it cannot copy, and a cancelled one that it was
-  skipped (R-1JGRX).
+  next click); a copy refused for a clipped or covered disclosure says it cannot copy, and a cancelled one says it was
+  skipped without falsely claiming a newer copy succeeded (R-1JGRX).
 - R-1JGRX: Any later clipboard write inside Farhelm (a selection, a copy shortcut or button, a program's clipboard
-  write) cancels a pending contents copy; copies in other apps are not seen.
+  write) or starting another file-contents copy that begins reading cancels a pending contents copy at the click, even
+  if that newer copy later fails; copies in other apps are not seen.
 - R-4NRBB: The desktop app deliberately does not set the macOS quarantine flag on files it downloads.
 
 **File types to open with Cmd-click**
@@ -363,22 +364,27 @@ test:crates/farhelm-helm-client/src/transfers/tests.rs::download_bytes_reads_exa
 A copy's status says "Copying…", then "Copied to clipboard", which fades like a save's success, or "Copy failed:" with
 the reason, which stays until the next click. "Copied" means Farhelm handed the contents to the system clipboard, which
 stays best-effort. A copy refused for a clipped or covered disclosure says it cannot copy. A copy cancelled by a newer
-clipboard write says it was skipped (R-1JGRX).
+clipboard write or by starting another file-contents copy says it was skipped and fades like a success, using wording
+that stays truthful even if a newer file-contents copy later fails (R-1JGRX). The copy shares the terminal's one status
+line with its saves (R-GJ3JZ), so a copy's success or skipped notice that finishes while a failure shows is not shown.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_copy_refused_for_a_clipped_display_says_it_could_not_copy,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_copy_refused_for_a_held_back_display_says_it_could_not_copy,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_later_clipboard_write_in_the_app_cancels_a_pending_copy,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_copy_cancelled_by_a_newer_copy_that_fails_says_only_that_it_was_skipped,
 review
 
 ### R-1JGRX: The newer copy wins
 
 A contents copy can take several seconds to read, a big file on a remote host especially. Any clipboard write inside
-Farhelm that comes after the click and before the read finishes cancels it: another contents copy, a completed selection
-in a terminal (R-TASG4), a copy shortcut, a copy button anywhere in the app, or a terminal program's clipboard write
-(R-FARNY). The cancelled copy puts nothing on the clipboard, and its status says the copy was skipped, so the next paste
-gives what the user copied last. Copies made in other apps are not seen, and a contents copy that finishes after one
-still replaces it.
+Farhelm that comes after the click and before the read finishes — a completed selection in a terminal (R-TASG4), a copy
+shortcut, a copy button anywhere in the app, or a terminal program's clipboard write (R-FARNY) — cancels it, and so does
+starting another file-contents copy that passes pre-read checks and begins reading (including in another terminal), at
+the click, even if that newer copy later fails before writing to the clipboard. A newer contents copy refused before
+reading does not cancel an earlier one. The cancelled copy puts nothing on the clipboard, and its status says the copy
+was skipped (R-NY7J3), so an abandoned older copy never overwrites what came after it. Copies made in other apps are not
+seen, and a contents copy that finishes after one still replaces it.
 
 Why: the last thing the user copied is what a paste should give, as everywhere else.
 
@@ -388,6 +394,9 @@ and Cut; that no other code writes the clipboard without counting is review.
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::only_the_latest_copy_reaches_the_clipboard,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_later_clipboard_write_in_the_app_cancels_a_pending_copy,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_copy_survives_writes_before_it_and_writes_that_leave_the_clipboard_alone,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_file_the_hover_measured_over_the_cap_is_refused_before_reading,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_copy_refused_before_reading_keeps_this_terminals_earlier_copy,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_copy_cancelled_by_a_newer_copy_that_fails_says_only_that_it_was_skipped,
 test:crates/gui/farhelm-gui/src/components/tests/copy_button.rs::a_copy_button_click_counts_as_a_clipboard_write,
 test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::a_fields_copy_and_cut_count_as_clipboard_writes_only_when_they_write,
 review

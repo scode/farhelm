@@ -429,10 +429,6 @@ consequences.
   Settings search result for the quiet-hours Start or End select shows Notifications scrolled to the top instead of at
   the selects.
 
-- [`trailing-copy-skipped-claims-newer-copy-that-failed.md`](trailing-copy-skipped-claims-newer-copy-that-failed.md) —
-  When a second file-contents copy fails, the first one's "Copy skipped: something newer was copied" status claims a
-  copy that never reached the clipboard.
-
 - [`trailing-tab-close-reads-live-state.md`](trailing-tab-close-reads-live-state.md) — Tab close (strip, all-tabs list,
   close chord) decides whether to ask from the live Skip session confirmations value, and on a Mac a Cmd+W aimed at a
   shown shell tab can fall back to session Delete when the tab set went inert after the frame.

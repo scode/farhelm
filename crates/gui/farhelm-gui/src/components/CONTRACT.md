@@ -41,7 +41,7 @@ reason = "three merged owners (component layer, host text, ticker and local time
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "58 rule summaries come to 6.1 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
+reason = "59 rule summaries come to 6.4 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 +++
 
 # Components, host text and time
@@ -98,6 +98,8 @@ host text (`crates/gui/farhelm-gui/src/host_text.rs`), and the ticker with local
 - R-BN6N3: GPUI Kit is used only for `Root`, text inputs and named primitives, and only in the app crate.
 - R-BB5SS: GPUI Kit's own overlays are never used, even inside the component layer.
 - R-CEG08: Controls take clicks through `components::activate_on_click`.
+- R-KB6F9: Every clipboard write the app makes, and every file-contents copy started to read from a host, is counted
+  through `write_clipboard` or `note_clipboard_write`, so an earlier pending file copy stands down for any newer copy.
 
 **Time: the ticker, one-shot transitions and clock text**
 
@@ -435,6 +437,26 @@ key-down (and also turns a held key's repeat into one), so a control that activa
 per press, and a held Enter that answered one question answered the next one too.
 
 enforced_by: test:crates/gui/farhelm-gui/src/components/tests/button.rs::enter_or_space_on_a_focused_button_runs_it_once
+
+### R-KB6F9: Every app clipboard write is counted
+
+A file contents copy reads for seconds and must not land over anything copied inside Farhelm meanwhile (R-1JGRX). It
+learns of a newer copy only from the app's count of its own clipboard writes and started copies, so every clipboard
+write the app makes goes through `components::write_clipboard`, which counts and writes. A write the app does not make
+itself, but causes—and a file-contents copy that begins reading from a host—is counted by
+`components::note_clipboard_write` instead: GPUI Kit's text fields note Copy and Cut from a capture listener only when
+Kit will write, and `FileLinks::copy` notes a copy at the click before reading so a newer copy cancels an earlier
+pending one even if the newer read or classification later fails. A write that skips both silently lets a pending copy
+land over it.
+
+Known gap: nothing mechanical refuses a direct `write_to_clipboard`; review does.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/components/tests/copy_button.rs::a_copy_button_click_counts_as_a_clipboard_write,
+test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::a_fields_copy_and_cut_count_as_clipboard_writes_only_when_they_write,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_later_clipboard_write_in_the_app_cancels_a_pending_copy,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_copy_cancelled_by_a_newer_copy_that_fails_says_only_that_it_was_skipped,
+review
 
 ### R-YHQG8: Ten ticks a second, active windows only
 
