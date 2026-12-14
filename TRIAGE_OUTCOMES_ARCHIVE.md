@@ -56902,3 +56902,32 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   lines and off `bad-payload` lines for a refused sub-agent report, leaving every other `bad-payload` detail whole, and
   the Antigravity write-failure test asserts the reported identity. Change `wxmqtvuzrzuoulqwotpkpoupxtxkkquq`, bookmark
   `plan/core-regression-tests/01-hook-log-parser-drops`, [#5546](https://github.com/scode/farhelm/pull/5546/changes).
+
+## trailing-pinned-uninstall-test-cannot-tell-pins.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on main (04a8d5a6). In crates/farhelm-helm/src/provisioning.rs:8049-8260,
+  tailscale_uninstall_pins_the_confirmed_peer_or_refuses_peer_drift creates `relocated` with
+  `relocated.same_peer(&original)` and `relocated != original` (differing only in `control_dir`) and sets
+  `confirmed = relocated` for `change == "none"`. Lines 8231-8237 assert that every line of `confirmed.options()`
+  appears in the sign-in receipt (`ssh-options`). However, TailscaleSshAccess::options() in
+  crates/farhelm-helm/src/ssh/tailscale.rs:167-183 returns only HostName, HostKeyAlias, UserKnownHostsFile, static
+  options, and ProxyCommand — it omits control_dir and ControlPath. Thus `confirmed.options() == original.options()`, so
+  the setup-master check cannot distinguish the confirmation pin from the planning pin. (The backend-step check at line
+  8257 uses `SshAccess` PartialEq, which includes control_dir, and SetupSignIn::establish_for_run in
+  crates/farhelm-helm/src/provisioning/setup_sign_in.rs:510-527 correctly uses transport.prepared_access().) Governs
+  R-HG9BC and R-HMDVC (both cite this test in enforced_by). No runtime tests were executed.
+- Decision: Accepted Q7 per-item recommendation (`fix code`: The test already goes to the trouble of creating a
+  relocated pin specifically to distinguish the confirmation setup connection from the planning one; adding one
+  assertion on the recorded socket path finishes what the test already set out to check at negligible cost.) on the
+  2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
+- Completion criteria: Strengthen tailscale_uninstall_pins_the_confirmed_peer_or_refuses_peer_drift in
+  crates/farhelm-helm/src/provisioning.rs so that for the accepted (`change == "none"`) case it also asserts that the
+  sign-in fixture's recorded SSH arguments contain the ControlPath / `-S` socket under `confirmed`'s control directory
+  (`confirmed_access.control_socket(root.path(), SharedConnection::Provisioning)`), distinguishing the confirmation pin
+  from `original`. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that
+  plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided (fix code): the accepted case of the Tailscale uninstall pin test now asserts that the
+  setup check named the confirmed pin's provisioning ControlPath, after checking that the planning pin's socket differs.
+  Change `twomtspnzwplxyknzvyuvxwokkrqysrm`, bookmark `plan/core-regression-tests/02-pinned-uninstall-test-cannot`,
+  [#5552](https://github.com/scode/farhelm/pull/5552/changes).

@@ -8431,6 +8431,13 @@ if gate.exists():
                     relocated, original,
                     "the pins must differ in their setup master"
                 );
+                let provisioning = crate::ssh::SharedConnection::Provisioning;
+                assert_ne!(
+                    crate::ssh::SshAccess::Tailscale(relocated.clone())
+                        .control_socket(root.path(), provisioning),
+                    original_access.control_socket(root.path(), provisioning),
+                    "premise: the two pins name different setup master sockets"
+                );
                 Some(relocated)
             } else {
                 None
@@ -8527,6 +8534,16 @@ if gate.exists():
                         "missing {option}"
                     );
                 }
+                // The pin options above are the same for both pins of one peer; only the setup master's socket
+                // tells the confirmation's pin from the planning pin, so the check must name the confirmation's.
+                let socket = confirmed_access
+                    .control_socket(root.path(), crate::ssh::SharedConnection::Provisioning)
+                    .expect("the confirmed pin has a setup master");
+                let control_path = format!("ControlPath=\"{}\"", socket.display());
+                assert!(
+                    options.lines().any(|line| line == control_path),
+                    "the setup check must use the confirmed pin's master {control_path}: {options}"
+                );
                 &[
                     "probe",
                     "inspect",
