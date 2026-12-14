@@ -279,9 +279,9 @@ fn missed_hosts_reported_while_closing_keep_settings_on_the_overview(cx: &mut Te
     assert!(!drawn(cx, "prompt"));
     assert_eq!(super::tests::heading(cx).as_deref(), Some("Credentials"));
     assert!(drawn(cx, "credentials-undelivered-0"), "with the line");
-    // At this window size the whole overview fits, so this shows the line is in view but not that the scroll was reset:
-    // the closing editor moves focus to its list's Add button, whose scroll into view wins over the reset in a window
-    // too short for both.
+    // At this window size the whole overview fits, so this shows the line is in view but not that the scroll stayed at
+    // the top; missed_hosts_from_a_close_stay_in_view_in_a_short_window checks that in a window too short for the line
+    // and the list's Add button together.
     assert!(
         super::tests::shows_whole(cx, "credentials-undelivered-0", super::tests::DIALOG_BODY),
         "the line is in view"
@@ -311,6 +311,272 @@ fn missed_hosts_reported_while_closing_keep_settings_on_the_overview(cx: &mut Te
     assert!(any_open(cx), "the missed host keeps Settings open");
     assert!(!drawn(cx, "prompt"));
     assert!(drawn(cx, "credentials-undelivered-0"), "with the line");
+}
+
+/// How a close in [`missed_hosts_from_a_close_stay_in_view`] starts, once a replacement is typed in the editor.
+#[derive(Clone, Copy, Debug)]
+enum MissedHostsClose {
+    /// Sessions shown, then Settings' own Close and the question's Save: focus stays on that Close.
+    CloseFromAnotherPage,
+    /// Escape pressed in the editor's secret field, then the question's Save: the field holding focus goes away with
+    /// the editor.
+    EscapeInTheSecretField,
+    /// The editor's own Save clicked under macOS's click rule, which leaves focus in the secret field, then Escape
+    /// while the save is out: the close waits, and the field holding focus goes away with the editor.
+    EscapeWhileTheEditorSaves,
+    /// As [`MissedHostsClose::EscapeInTheSecretField`], then Escape pressed again while the question's Save is out, as
+    /// someone does when nothing seems to happen: the same close, not a sign of moving on.
+    EscapeAgainWhileTheCloseSaves,
+}
+
+/// R-MBG7X and R-FCTN5: a close that met missed hosts stays open "on the Credentials overview, where those hosts are
+/// listed", and R-FCTN5 keeps the reason it stayed open in view. The lines naming the hosts are the overview's first
+/// rows, while focus leaving the closed editor lands on a control further down (its list's Add button, or the closest
+/// remaining control when the editor took focus with it, R-KR9GC), and a focus move scrolls to the control it focuses
+/// (R-4XB1H). In a window too short for both, that move used to undo the close's scroll to the top. Specified, for each
+/// way of starting the close (`route`): in a window 560 pixels tall, the save's answer with a missed host keeps
+/// Settings open on Credentials with the line wholly inside the body's visible part, the GitHub tokens Add button below
+/// it, and focus on `focus_on`, outside the scrolling page.
+fn missed_hosts_from_a_close_stay_in_view(
+    cx: &mut TestAppContext,
+    route: MissedHostsClose,
+    focus_on: &str,
+) {
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    cx.simulate_resize(gpui::size(gpui::px(720.), gpui::px(560.)));
+    settle(cx);
+    show_credentials(
+        &mut helm,
+        cx,
+        json!([entry("ci-token", "github_token", 1, &[])]),
+    );
+    press(cx, "credential-edit-ci-token");
+    fill(cx, "credential-secret", "fictional-replacement");
+    match route {
+        MissedHostsClose::CloseFromAnotherPage => {
+            click_section(cx, Section::Sessions);
+            click(cx, "settings-close");
+            click(cx, "prompt-confirm");
+        }
+        MissedHostsClose::EscapeInTheSecretField => {
+            assert!(
+                editor_start_focused(cx),
+                "the premise: focus is in the secret field"
+            );
+            keys(cx, "escape");
+            assert!(drawn(cx, "prompt"), "the premise: the close asks");
+            click(cx, "prompt-confirm");
+            assert!(
+                editor_start_focused(cx),
+                "the premise: the answer returns focus to the secret field, inside the closing editor"
+            );
+        }
+        MissedHostsClose::EscapeWhileTheEditorSaves => {
+            cx.update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
+            click(cx, "credential-save");
+            assert!(
+                editor_start_focused(cx),
+                "the premise: the click left focus in the secret field"
+            );
+            keys(cx, "escape");
+            assert!(any_open(cx), "the premise: Escape waits for the save");
+        }
+        MissedHostsClose::EscapeAgainWhileTheCloseSaves => {
+            assert!(
+                editor_start_focused(cx),
+                "the premise: focus is in the secret field"
+            );
+            keys(cx, "escape");
+            assert!(drawn(cx, "prompt"), "the premise: the close asks");
+            click(cx, "prompt-confirm");
+            assert!(
+                editor_start_focused(cx),
+                "the premise: the answer returns focus to the secret field, inside the closing editor"
+            );
+            keys(cx, "escape");
+            assert!(
+                any_open(cx) && !drawn(cx, "prompt"),
+                "the premise: the second Escape neither closes nor asks"
+            );
+        }
+    }
+    let sent_now = sent(&mut helm);
+    let save = sent_now
+        .iter()
+        .find(|command| command.method == Method::Put)
+        .expect("the premise: the replacement's save went out")
+        .id;
+    for read in sent_now
+        .iter()
+        .filter(|command| command.method == Method::Get)
+    {
+        helm.reply(
+            read.id,
+            200,
+            Some(json!([entry("ci-token", "github_token", 1, &[])])),
+        );
+    }
+    helm.reply(save, 200, Some(missed_example_host()));
+    settle(cx);
+    assert!(any_open(cx), "the missed host keeps Settings open");
+    assert!(!drawn(cx, "prompt"), "and asks nothing");
+    assert_eq!(super::tests::heading(cx).as_deref(), Some("Credentials"));
+    let body = super::tests::DIALOG_BODY;
+    assert!(
+        super::tests::shows_whole(cx, "credentials-undelivered-0", body),
+        "the line {:?} is inside the body's visible part {:?}",
+        crate::test_support::bounds(cx, "credentials-undelivered-0"),
+        crate::test_support::bounds(cx, body)
+    );
+    assert!(
+        crate::test_support::bounds(cx, "credentials-add-github").bottom()
+            > crate::test_support::bounds(cx, body).bottom(),
+        "the premise: the window is too short for the line and Add together"
+    );
+    assert_eq!(focused_id(cx).as_deref(), Some(focus_on));
+}
+
+/// [`missed_hosts_from_a_close_stay_in_view`] for a close started from another page with Settings' Close, which keeps
+/// focus: the close question's answer returns it there.
+#[gpui::test]
+fn missed_hosts_from_a_close_stay_in_view_in_a_short_window(cx: &mut TestAppContext) {
+    missed_hosts_from_a_close_stay_in_view(
+        cx,
+        MissedHostsClose::CloseFromAnotherPage,
+        "settings-close",
+    );
+}
+
+/// [`missed_hosts_from_a_close_stay_in_view`] for Escape pressed in the secret field: the recovery for the field that
+/// goes away with the editor used to pick the closest control in the page and scroll the line off.
+#[gpui::test]
+fn missed_hosts_from_escape_in_the_secret_field_stay_in_view(cx: &mut TestAppContext) {
+    missed_hosts_from_a_close_stay_in_view(
+        cx,
+        MissedHostsClose::EscapeInTheSecretField,
+        "settings-footer-close",
+    );
+}
+
+/// [`missed_hosts_from_a_close_stay_in_view`] for a close that waits on the editor's own Save: Settings is closing
+/// once that save settles, so it is the same report and the same move, although the Escape that started the close came
+/// after the save's own press.
+#[gpui::test]
+fn missed_hosts_from_a_close_waiting_on_the_editors_save_stay_in_view(cx: &mut TestAppContext) {
+    missed_hosts_from_a_close_stay_in_view(
+        cx,
+        MissedHostsClose::EscapeWhileTheEditorSaves,
+        "settings-footer-close",
+    );
+}
+
+/// R-RW94D and R-8E0C9: a closing save's preference for the footer's Close is stated from the close's latest press, so
+/// it yields once the user moves on, like the waiting close itself. Without this a click in the editor while
+/// its save is out would still send focus to Close when the reply came, and a keyboard user's next Space would then
+/// close Settings although they never saw the close resume. Specified: under macOS's click rule, the editor's Save
+/// clicked, Escape while it is out, then a click in the secret field; the save's answer with a missed host leaves
+/// Settings open on Credentials and focus on a control other than the footer's Close: the one recovery picks.
+#[gpui::test]
+fn a_closing_save_that_missed_hosts_leaves_focus_to_recovery_once_the_user_moved_on(
+    cx: &mut TestAppContext,
+) {
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    show_credentials(
+        &mut helm,
+        cx,
+        json!([entry("ci-token", "github_token", 1, &[])]),
+    );
+    press(cx, "credential-edit-ci-token");
+    fill(cx, "credential-secret", "fictional-replacement");
+    cx.update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
+    click(cx, "credential-save");
+    let (save, _, _, _) = one_command(&mut helm);
+    keys(cx, "escape");
+    let waiting = cx.update(|_, cx| {
+        layers::last_opened::<super::SettingsDialog>(cx)
+            .is_some_and(|dialog| dialog.read(cx).close_waiting.is_some())
+    });
+    assert!(
+        waiting,
+        "the premise: Escape left a close waiting for the save"
+    );
+    click(cx, "credential-secret");
+    assert!(
+        editor_start_focused(cx),
+        "the premise: focus is still in the secret field, inside the closing editor"
+    );
+    helm.reply(save, 200, Some(missed_example_host()));
+    settle(cx);
+    assert!(any_open(cx), "the moved-on close does not close Settings");
+    assert_eq!(super::tests::heading(cx).as_deref(), Some("Credentials"));
+    let focused = focused_id(cx);
+    assert!(
+        focused.is_some(),
+        "recovery leaves focus on a drawn control"
+    );
+    assert_ne!(focused.as_deref(), Some("settings-footer-close"));
+}
+
+/// [`a_closing_save_that_missed_hosts_leaves_focus_to_recovery_once_the_user_moved_on`] for a close started by the
+/// question's Save, whose loop keeps the answer as the close's press. A Close or Escape pressed again renews it
+/// (`missed_hosts_stay_in_view_when_escape_is_pressed_again_while_the_close_saves`), but other input is moving on, and
+/// a press taken when the reply arrives instead would hide that. Specified: Escape in the secret field and the
+/// question's Save, then a click in the secret field while the save is out; the save's answer with a missed host leaves
+/// Settings open on Credentials and focus on a control other than the footer's Close.
+#[gpui::test]
+fn missed_hosts_from_the_questions_save_leave_focus_to_recovery_once_the_user_moved_on(
+    cx: &mut TestAppContext,
+) {
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    show_credentials(
+        &mut helm,
+        cx,
+        json!([entry("ci-token", "github_token", 1, &[])]),
+    );
+    press(cx, "credential-edit-ci-token");
+    fill(cx, "credential-secret", "fictional-replacement");
+    cx.update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
+    assert!(
+        editor_start_focused(cx),
+        "the premise: focus is in the secret field"
+    );
+    keys(cx, "escape");
+    assert!(drawn(cx, "prompt"), "the premise: the close asks");
+    click(cx, "prompt-confirm");
+    let save = sent(&mut helm)
+        .into_iter()
+        .find(|command| command.method == Method::Put)
+        .expect("the premise: the question's Save sent the replacement")
+        .id;
+    click(cx, "credential-secret");
+    assert!(
+        editor_start_focused(cx),
+        "the premise: focus is still in the secret field, inside the closing editor"
+    );
+    helm.reply(save, 200, Some(missed_example_host()));
+    settle(cx);
+    assert!(any_open(cx), "the missed host keeps Settings open");
+    assert_eq!(super::tests::heading(cx).as_deref(), Some("Credentials"));
+    let focused = focused_id(cx);
+    assert!(
+        focused.is_some(),
+        "recovery leaves focus on a drawn control"
+    );
+    assert_ne!(focused.as_deref(), Some("settings-footer-close"));
+}
+
+/// [`missed_hosts_from_a_close_stay_in_view`] for Escape pressed again while the close question's Save is out. That
+/// press is the likeliest input while nothing seems to happen; taken as moving on, it used to let recovery pick a
+/// control in the page and scroll the line off.
+#[gpui::test]
+fn missed_hosts_stay_in_view_when_escape_is_pressed_again_while_the_close_saves(
+    cx: &mut TestAppContext,
+) {
+    missed_hosts_from_a_close_stay_in_view(
+        cx,
+        MissedHostsClose::EscapeAgainWhileTheCloseSaves,
+        "settings-footer-close",
+    );
 }
 
 /// R-7HPJ6: the close answers apply to the drafts listed when the question opened, and a changed draft stays in Settings

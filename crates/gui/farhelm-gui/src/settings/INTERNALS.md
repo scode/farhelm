@@ -15,7 +15,8 @@ checkout fields, and agent trust. Section-specific internals live in `recipes/`,
 - R-5QYXT: Settings switches record a refusal as soon as it arrives; only the operation store's notification resumes a
   waiting close for a preference save no Settings form owns.
 - R-FCTN5: A refusal met while waiting to close, or a credential replacement that missed hosts, keeps Settings open on
-  that page.
+  that page, scrolled to that refusal or to the missed-host lines; a closing credential save that missed hosts moves no
+  focus into the page.
 - R-1VRAE: Closing Settings waits for the spare row's save; the shared synchronous configuration-save fence makes a save
   that outlives the dialog finish before a reopened read can seed another edit.
 
@@ -70,7 +71,28 @@ test:tests.rs::a_refused_switch_save_keeps_a_waiting_close_open_on_its_page
 
 ### R-FCTN5: A refusal met while closing keeps Settings open
 
-enforced_by: test:credential_tests.rs::missed_hosts_reported_while_closing_keep_settings_on_the_overview
+The page it keeps open is scrolled so the refusal that stopped the close is in view, chosen by which refusal stopped it
+rather than by what the page shows. A refused switch or the Terminal link choice is revealed with its failure line under
+it, and a form whose words sit in the page (the file types list, a checkout field, a Tensorlake key) has its field
+revealed. ntfy's refusal and a failed Send test take the page's bottom. The recipe, credential and custom agent editors
+pin their refusals by the footer and scroll nothing. A credential save that a close sent or waits on and that missed
+hosts moves no focus into the page, where revealing a control could scroll the missed-host lines at the overview's top
+away: focus stays where it was, or goes to the footer's Close when it was in the closing editor, unless the user moved
+on since the close's latest press (R-8E0C9): the Close or Escape that asked, the question's Save, or a Close or Escape
+pressed again while it waits.
+
+enforced_by: test:credential_tests.rs::missed_hosts_reported_while_closing_keep_settings_on_the_overview,
+test:credential_tests.rs::missed_hosts_from_a_close_stay_in_view_in_a_short_window,
+test:credential_tests.rs::missed_hosts_from_escape_in_the_secret_field_stay_in_view,
+test:credential_tests.rs::missed_hosts_from_a_close_waiting_on_the_editors_save_stay_in_view,
+test:credential_tests.rs::missed_hosts_stay_in_view_when_escape_is_pressed_again_while_the_close_saves,
+test:credential_tests.rs::a_closing_save_that_missed_hosts_leaves_focus_to_recovery_once_the_user_moved_on,
+test:credential_tests.rs::missed_hosts_from_the_questions_save_leave_focus_to_recovery_once_the_user_moved_on,
+test:tests.rs::a_refused_switch_below_the_fold_is_scrolled_into_view_when_it_stops_a_close,
+test:tests.rs::a_refused_switch_mid_page_is_scrolled_into_view_when_it_stops_a_close,
+test:tests.rs::a_refused_link_choice_is_scrolled_into_view_when_it_stops_a_close,
+test:tests.rs::a_refused_checkout_command_is_scrolled_into_view_when_it_stops_a_close,
+test:tests.rs::a_waiting_close_shows_the_refused_sounds_switch_not_an_older_ntfy_error, review
 
 ### R-1VRAE: Closing waits for the spare row's save
 

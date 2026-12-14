@@ -1818,7 +1818,13 @@ Where the port does not match the old app, and why. Each stays until the work na
   (`a_refused_editor_save_comes_back_in_front_of_the_key_form`).
 - **Focus moves to a field, not the editor's title.** The old editor put focus on its title (a heading made focusable)
   and Back returned it to the section's heading; headings are not controls here. Opening puts focus on Name for a new
-  credential and on the secret for a saved one, and closing puts it on the list's Add button.
+  credential and on the secret for a saved one, and closing puts it on the list's Add button. The exception is a save
+  that a close of Settings sent or waits on and that missed hosts: Settings stays open on the overview's top, where the
+  missed hosts are listed, and focus stays clear of the page, so revealing Add cannot scroll those lines away. Focus
+  stays where it was, or goes to the footer's Close when it was inside the closing editor
+  (`missed_hosts_from_escape_in_the_secret_field_stay_in_view`), unless, while the close was under way, the user pressed
+  a key or clicked anything other than Close, Escape or the question's Save; recovery then picks the closest control as
+  usual.
 - **Every save and delete of a credential is work on that credential's own operation key**, which this section added.
   The editor's Save and Delete wait for each other and a close waits for both, so nothing else meets that key while the
   editor is open and the editor has no busy line. The Tensorlake API key saves under the preference row's key, as all

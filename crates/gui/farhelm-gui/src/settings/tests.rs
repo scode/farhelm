@@ -4484,6 +4484,42 @@ fn close_save_stops_at_the_first_failure_and_shows_that_page(cx: &mut TestAppCon
     assert_eq!(text(cx, Field::PostClone), "make setup");
 }
 
+/// R-FCTN5: the page a refused close Save keeps open is scrolled to the field that refused it, not shown from its top.
+/// Checkouts is the tallest settings page and its command field sits low on it, so in a short window the refusal under
+/// that field used to be out of view, and nothing on screen said why Settings stayed open. The dialog tells the
+/// folder from the command by which form refused, so a mix-up there would reveal the wrong field. Specified: in a
+/// 720x560 window, where Checkouts shown from its top ends above the command field, a changed command, Sessions shown,
+/// then Close and Save; the command's refused save leaves Checkouts showing with the refusal wholly in view.
+#[gpui::test]
+fn a_refused_checkout_command_is_scrolled_into_view_when_it_stops_a_close(cx: &mut TestAppContext) {
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    cx.simulate_resize(size(px(720.), px(560.)));
+    show_checkouts(&mut helm, cx, Value::Null, Value::Null, true);
+    assert!(
+        bounds(cx, Field::PostClone.selector()).bottom() > bounds(cx, DIALOG_BODY).bottom(),
+        "the premise: from its top, Checkouts ends above the command field"
+    );
+    fill(cx, Field::PostClone.selector(), "make setup");
+    click(cx, section_button(Section::Sessions));
+    click(cx, "settings-footer-close");
+    click(cx, "prompt-confirm");
+    let (save, _) = one_put(&mut helm, Field::PostClone.path());
+    helm.reply(save, 400, Some(json!("fixture: cannot save the command")));
+    settle(cx);
+    assert!(any_open(cx), "the refusal keeps Settings open");
+    assert_eq!(heading(cx).as_deref(), Some("Checkouts"));
+    assert_eq!(
+        label_of(cx, "checkout-post-clone-error").as_deref(),
+        Some("fixture: cannot save the command")
+    );
+    assert!(
+        shows_whole(cx, "checkout-post-clone-error", DIALOG_BODY),
+        "the refusal {:?} is inside the body's visible part {:?}",
+        bounds(cx, "checkout-post-clone-error"),
+        bounds(cx, DIALOG_BODY)
+    );
+}
+
 /// R-7HPJ6: "The close answers apply to the drafts listed when the question opened, and a page Save to the drafts it
 /// started with"; new or changed drafts "stay in Settings for a fresh action". A save must never send a value the
 /// person did not approve. Specified: a Checkouts page Save sends the folder; the command edited again meanwhile is not
@@ -4581,6 +4617,200 @@ fn a_refused_switch_save_keeps_a_waiting_close_open_on_its_page(cx: &mut TestApp
         "on the switch's page"
     );
     assert!(drawn(cx, &frames.error_id()), "with its failure line");
+}
+
+/// R-NR1D5 and R-FCTN5: a refusal that stops a close keeps Settings open on its page, which tells the person why only
+/// if the refusal is on screen. A switch's failure line sits under the switch inside the scrolling page, and Checkouts'
+/// spare switch is its tallest page's last control, so showing that page from its top, as a page change does, leaves
+/// the line below the fold and Escape looks ignored. Specified: in a window 560 pixels tall, where Checkouts shown from
+/// its top ends above the spare switch, the switch turned on from the keyboard, Sessions shown and Escape pressed; the
+/// helm's refusal shows Checkouts with the spare switch's failure line wholly inside the body's visible part.
+#[gpui::test]
+fn a_refused_switch_below_the_fold_is_scrolled_into_view_when_it_stops_a_close(
+    cx: &mut TestAppContext,
+) {
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    cx.simulate_resize(size(px(720.), px(560.)));
+    settle(cx);
+    show_checkouts(&mut helm, cx, Value::Null, Value::Null, false);
+    assert!(
+        bounds(cx, super::checkouts::SPARE_ID).top() > bounds(cx, DIALOG_BODY).bottom(),
+        "the premise: from its top, the page ends above the switch"
+    );
+    reach(cx, super::checkouts::SPARE_ID);
+    keys(cx, "space");
+    let (save, body) = one_put(&mut helm, "/api/checkout-spare");
+    assert_eq!(body, json!({ "enabled": true }), "the premise");
+    click_section(cx, Section::Sessions);
+    keys(cx, "escape");
+    assert!(any_open(cx), "the premise: Escape waits for the save");
+    helm.reply(save, 503, Some(json!("fixture spare save refused")));
+    settle(cx);
+    assert!(any_open(cx), "the refusal keeps Settings open");
+    assert_eq!(heading(cx).as_deref(), Some("Checkouts"));
+    assert!(
+        shows_whole(cx, super::checkouts::SPARE_ERROR_ID, DIALOG_BODY),
+        "the failure line {:?} is inside the body's visible part {:?}",
+        bounds(cx, super::checkouts::SPARE_ERROR_ID),
+        bounds(cx, DIALOG_BODY)
+    );
+}
+
+/// R-NR1D5 and R-FCTN5: the refusal brought into view is the one that stopped the close. Notifications keeps a failed
+/// Send test's line at its very bottom, and scrolling there for every refusal on the page would carry a refused Sounds
+/// switch near the top, and its own failure line, out of view. Specified: in a window 560 pixels tall, where
+/// Notifications scrolled to its end does not show the SSH sign-in sound switch, with a failed Send test still shown,
+/// that switch turned on from the keyboard, Sessions shown and Escape pressed; the helm's refusal of the switch shows
+/// Notifications again with the switch's failure line wholly inside the body's visible part.
+#[gpui::test]
+fn a_waiting_close_shows_the_refused_sounds_switch_not_an_older_ntfy_error(
+    cx: &mut TestAppContext,
+) {
+    let sound = Choice::SoundSshSignIn;
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    cx.simulate_resize(size(px(720.), px(560.)));
+    settle(cx);
+    show_ntfy(
+        &mut helm,
+        cx,
+        ntfy("https://ntfy.sh", "alerts", "default", false),
+    );
+    reach(cx, "ntfy-send-test");
+    keys(cx, "space");
+    let requests = sent(&mut helm);
+    assert_eq!(requests.len(), 1, "the premise: {requests:?}");
+    helm.reply(
+        requests[0].id,
+        503,
+        Some(json!("fixture test send refused")),
+    );
+    settle(cx);
+    assert!(
+        painted(cx).contains("fixture test send refused"),
+        "the premise: the failed test's line is shown"
+    );
+    wheel(cx, -5000.);
+    assert!(
+        !shows_whole(cx, sound.id(), DIALOG_BODY),
+        "the premise: the page's end does not show the switch"
+    );
+
+    reach(cx, sound.id());
+    keys(cx, "space");
+    let (save, _) = one_save(&mut helm);
+    // Away from Notifications, only the resumed close can bring it back, so the heading below proves the close ran.
+    click_section(cx, Section::Sessions);
+    keys(cx, "escape");
+    assert!(any_open(cx), "the premise: Escape waits for the save");
+    helm.reply(save, 503, Some(json!("fixture preference save refused")));
+    settle(cx);
+    assert!(any_open(cx), "the refusal keeps Settings open");
+    assert_eq!(heading(cx).as_deref(), Some("Notifications"));
+    // The bounds lookup takes a static selector, and the switch's error id is built from the switch's own.
+    let error: &'static str = sound.error_id().leak();
+    assert!(
+        shows_whole(cx, error, DIALOG_BODY),
+        "the switch's failure line {:?} is inside the body's visible part {:?}",
+        bounds(cx, error),
+        bounds(cx, DIALOG_BODY)
+    );
+}
+
+/// R-NR1D5 and R-FCTN5: a refused switch in the middle of a long page is shown too, not only one near either end.
+/// Notifications' Check for announcements switch sits below the fold from the page's top and above the view at its
+/// end, so neither a page shown from its top nor one scrolled to its end shows its failure line. Specified: in a
+/// window 560 pixels tall, where Notifications shows the switch neither from its top nor at its end, the switch turned
+/// off from the keyboard, Sessions shown and Escape pressed; the helm's refusal shows Notifications with the switch's
+/// failure line wholly inside the body's visible part.
+#[gpui::test]
+fn a_refused_switch_mid_page_is_scrolled_into_view_when_it_stops_a_close(cx: &mut TestAppContext) {
+    let announcements = Choice::CheckAnnouncements;
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    cx.simulate_resize(size(px(720.), px(560.)));
+    settle(cx);
+    show_ntfy(
+        &mut helm,
+        cx,
+        ntfy("https://ntfy.sh", "alerts", "default", false),
+    );
+    assert!(
+        bounds(cx, announcements.id()).top() > bounds(cx, DIALOG_BODY).bottom(),
+        "the premise: from its top, the page ends above the switch"
+    );
+    wheel(cx, -5000.);
+    assert!(
+        bounds(cx, announcements.id()).bottom() < bounds(cx, DIALOG_BODY).top(),
+        "the premise: at its end, the page starts below the switch"
+    );
+    wheel(cx, 5000.);
+    reach(cx, announcements.id());
+    keys(cx, "space");
+    let (save, _) = one_save(&mut helm);
+    click_section(cx, Section::Sessions);
+    keys(cx, "escape");
+    assert!(any_open(cx), "the premise: Escape waits for the save");
+    helm.reply(save, 503, Some(json!("fixture preference save refused")));
+    settle(cx);
+    assert!(any_open(cx), "the refusal keeps Settings open");
+    assert_eq!(heading(cx).as_deref(), Some("Notifications"));
+    let error: &'static str = announcements.error_id().leak();
+    assert!(
+        shows_whole(cx, error, DIALOG_BODY),
+        "the switch's failure line {:?} is inside the body's visible part {:?}",
+        bounds(cx, error),
+        bounds(cx, DIALOG_BODY)
+    );
+}
+
+/// R-NR1D5 and R-FCTN5: Terminal's web link choice saves like a switch, and its failure line sits under the whole
+/// group, just below the fold of a short window when Terminal is shown from its top. The choice has no search target
+/// (search opens a choice group at its section's top), so the close reveals it on its own, through the option Tab
+/// enters the group on. Specified: in a window 560 pixels tall, where Terminal shown from its top ends inside the link
+/// choice and Terminal scrolled to its end cuts off the choice's first option, "Pass the click on only" clicked,
+/// Sessions shown and Escape pressed; the helm's refusal shows Terminal, back on the stored first option, with the
+/// choice's failure line wholly inside the body's visible part.
+#[gpui::test]
+fn a_refused_link_choice_is_scrolled_into_view_when_it_stops_a_close(cx: &mut TestAppContext) {
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    cx.simulate_resize(size(px(720.), px(560.)));
+    settle(cx);
+    open_settings(cx);
+    on_the_mac(cx);
+    click_section(cx, Section::Terminal);
+    assert!(
+        bounds(cx, super::terminal::ID).bottom() > bounds(cx, DIALOG_BODY).bottom(),
+        "the premise: from its top, the page ends inside the choice"
+    );
+    wheel(cx, -5000.);
+    assert!(
+        !shows_whole(cx, INTERCEPT, DIALOG_BODY),
+        "the premise: the page's end cuts off the choice's first option, so the bottom alone does not reveal the choice"
+    );
+    into_view(cx, PROGRAM);
+    click(cx, PROGRAM);
+    let (save, body) = one_save(&mut helm);
+    assert_eq!(
+        body,
+        json!({ "terminal_link_click": "program" }),
+        "the premise"
+    );
+    click_section(cx, Section::Sessions);
+    keys(cx, "escape");
+    assert!(any_open(cx), "the premise: Escape waits for the save");
+    helm.reply(save, 503, Some(json!("fixture preference save refused")));
+    settle(cx);
+    assert!(any_open(cx), "the refusal keeps Settings open");
+    assert_eq!(heading(cx).as_deref(), Some("Terminal"));
+    assert!(
+        shows_whole(cx, super::terminal::ERROR_ID, DIALOG_BODY),
+        "the choice's failure line {:?} is inside the body's visible part {:?}",
+        bounds(cx, super::terminal::ERROR_ID),
+        bounds(cx, DIALOG_BODY)
+    );
+    assert!(
+        shows_whole(cx, INTERCEPT, DIALOG_BODY),
+        "and so is the stored option the choice went back to"
+    );
 }
 
 /// A preference save that no Settings form owns (a hint switch outside Settings, an agent) has no completion of

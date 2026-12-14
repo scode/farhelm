@@ -38,6 +38,9 @@
 //! The section's last control, the **File types to open with Cmd-click** field, is a view of its own
 //! ([`super::file_types`]).
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use farhelm_helm_client::PathError;
 use farhelm_input_mapping::Platform;
 use farhelm_proto::ui_channel::Preferences;
@@ -132,6 +135,7 @@ pub(super) fn command(choice: LinkClick) -> Result<Command, PathError> {
 /// The three link behaviors share one keyboard radio group. A failed choice leaves its explanation beside the group.
 pub(super) fn links(
     draft: &Draft<LinkClick>,
+    entry: &Rc<RefCell<Option<FocusHandle>>>,
     preferences: Option<&Preferences>,
     refused: &Refused,
     on_change: impl Fn(&LinkClick, &mut Window, &mut App) + 'static,
@@ -145,6 +149,7 @@ pub(super) fn links(
     let group = CHOICES.iter().fold(
         RadioGroup::new(ID, LABEL, HoverHelp::tooltip(TOOLTIP), Role::RadioGroup)
             .radio_rows()
+            .report_entry_handle(entry)
             .chosen(Some(shown)),
         |group, &(value, label, description)| {
             // The description line is the option's accessible description, so the hover help repeats it, as the old

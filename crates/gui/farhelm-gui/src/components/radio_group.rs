@@ -87,6 +87,7 @@
 //!   what a sighted user sees; the label alone stays the option's key, so its element id does not change. Only chips
 //!   draw it: no other look has a consumer, and debug builds refuse it elsewhere rather than silently dropping it.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
@@ -324,6 +325,8 @@ pub struct RadioGroup<V: Clone + PartialEq + 'static> {
     fit_words: bool,
     on_change: Option<OnChange<V>>,
     on_enter: Option<MainAction>,
+    /// Where each drawing reports the focus handle of the option Tab enters on ([`RadioGroup::report_entry_handle`]).
+    entry_handle: Option<Rc<RefCell<Option<FocusHandle>>>>,
 }
 
 /// The final chips can share a separator and wrap as a unit alongside the preceding individual chips.
@@ -388,6 +391,7 @@ impl<V: Clone + PartialEq + 'static> RadioGroup<V> {
             fit_words: false,
             on_change: None,
             on_enter: None,
+            entry_handle: None,
         }
     }
 
@@ -510,6 +514,17 @@ impl<V: Clone + PartialEq + 'static> RadioGroup<V> {
     pub(crate) fn card_columns(mut self, columns: u16) -> Self {
         debug_assert!(self.look == Look::Cards);
         self.card_columns = columns;
+        self
+    }
+
+    /// Put the focus handle of the option Tab enters the group on (the focused or chosen option of a radio group, the
+    /// first available otherwise; see `tab_stops`) in `slot` each time the group is drawn, so its owner can bring the
+    /// group into view with `focus::reveal_control`, which moves no focus. The options' handles live in their element
+    /// state, out of the owner's reach otherwise, and only a tab stop's position is recorded for a reveal, which is why
+    /// it is that option's handle and no other. The slot keeps the handle of the last drawing: a group no longer drawn
+    /// leaves a handle that `reveal_control` ignores, since it reveals only drawn controls.
+    pub fn report_entry_handle(mut self, slot: &Rc<RefCell<Option<FocusHandle>>>) -> Self {
+        self.entry_handle = Some(slot.clone());
         self
     }
 
@@ -682,6 +697,9 @@ impl<V: Clone + PartialEq + 'static> RenderOnce for RadioGroup<V> {
             .zip(tab_stops(radio, &enabled, chosen, focused))
             .map(|(handle, stop)| handle.tab_stop(stop))
             .collect();
+        if let Some(slot) = &self.entry_handle {
+            slot.replace(handles.iter().find(|handle| handle.tab_stop).cloned());
+        }
         let choice = Rc::new(Choice {
             radio,
             values: self
