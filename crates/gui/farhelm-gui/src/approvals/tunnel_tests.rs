@@ -130,7 +130,7 @@ fn fixture(
         recorded,
         "premise: the pushed consent is as asked"
     );
-    let tunnels = cx.new(|cx| Tunnels::new(SESSION.to_owned(), cx));
+    let tunnels = cx.update(|cx| Tunnels::for_session(SESSION, cx));
     let (_, window) = test_support::open_view(cx, |window, cx| Empty {
         root: root::attach(window, cx),
     });
@@ -179,7 +179,7 @@ fn tunnel_and_open_is_offered_in_the_mac_app_only() {
 #[gpui::test]
 fn with_consent_the_answer_goes_at_once_and_the_tunnels_are_read_again(cx: &mut TestAppContext) {
     let (mut helm, cx, arming, _tunnels) = fixture(cx, true);
-    let _other = cx.update(|_, cx| cx.new(|cx| Tunnels::new("another-session".to_owned(), cx)));
+    let _other = cx.update(|_, cx| Tunnels::for_session("another-session", cx));
     let (pressed, _) = press(cx, &arming);
     assert_eq!(pressed, Pressed::Sent);
     let (id, body) = one_command(&mut helm, Method::Post, &answer_path());

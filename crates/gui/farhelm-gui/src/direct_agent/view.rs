@@ -808,8 +808,7 @@ impl DirectAgentView {
             }),
             cx.observe_release(session, |view, _, cx| view.retire(cx)),
         ];
-        let tunnels = Tunnels::while_closing(&target.session, cx)
-            .unwrap_or_else(|| cx.new(|cx| Tunnels::new(target.session.clone(), cx)));
+        let tunnels = Tunnels::for_session(&target.session, cx);
         let tunnel_watch = cx.observe(&tunnels, |_, _, cx| cx.notify());
         let store = session::observe_current(cx, |view: &mut Self, cx| view.follow_store(cx));
         let size_steps =

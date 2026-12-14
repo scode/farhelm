@@ -452,9 +452,6 @@ consequences.
 - [`trailing-slash-layout-test.md`](trailing-slash-layout-test.md) — Simulated glyph widths leave actual status line fit
   untested.
 
-- [`trailing-tunnel-failure-unmounted.md`](trailing-tunnel-failure-unmounted.md) — Switching sessions can hide a failed
-  tunnel open.
-
 - [`trailing-tunnel-approval-failure.md`](trailing-tunnel-approval-failure.md) — The promise to report browser failures
   misses opens from approval cards.
 

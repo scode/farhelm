@@ -2274,38 +2274,6 @@
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
 
-## trailing-tunnel-failure-unmounted.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed on main (04a8d5a6). In `crates/gui/farhelm-gui/src/terminal/tunnels.rs:429-473`,
-  `Tunnels::send_open` calls `start` with a `WeakEntity<Tunnels>` callback into `settled()`, which writes refusals to
-  `self.failures`. Switching sessions replaces `*mounted` in `crates/gui/farhelm-gui/src/session_pane.rs:507-517`,
-  dropping the old `TerminalSet` and its `Tunnels` entity. On remount,
-  `crates/gui/farhelm-gui/src/direct_agent/view.rs:725-726` and
-  `crates/gui/farhelm-gui/src/terminal/attached.rs:612-614` only reuse `Tunnels::while_closing` (`tunnels.rs:222-229`),
-  which only retains entities during a close batch (`close_next` holds a strong `cx.entity()` at `tunnels.rs:533`). No
-  GUI code reads settled refusals back from `OpKey::tunnels` in `operations.rs`. Also confirmed in
-  `crates/farhelm-helm/src/tunnels.rs:447-474`: the listener is inserted into `state.tunnels.listeners` before spawning
-  the native browser opener, so a browser launch failure leaves the listener active while its failure notice is lost on
-  switch-away. Contradicts `CONTRACT/open-url-and-tunnels.md` R-14Z7Z ("Tunnel read, open and close failures show in a
-  dismissible notice below the top row, even with no pill") and `CONTRACT/helm-connection.md` R-97RYH ("An action the
-  user started is never lost silently"). `approvals/INTERNALS.md` R-CJBKS governs retiring before the open is sent after
-  consent save, not an already-sent open. Not covered by `plans/queue/link-and-tunnel-consent.md`, `BUGS.md`, or
-  `review_feedback_queue/FILTER.md` (switching sessions while an open runs is ordinary user behavior and the failure is
-  permanently lost, not self-correcting).
-- Decision: Accepted Q3 per-item recommendation (`fix code`: Farhelm already retains tunnel-close state across session
-  switches so close notices aren't lost; doing the same for an in-flight tunnel open (and carrying an undismissed
-  refusal back on remount) is small and keeps the error-reporting promise consistent.) on the 2026-12-12 triage page
-  (submission 1). The maintainer requires an actual-complexity gate.
-- Completion criteria: Preserve pending tunnel-open state and undismissed tunnel-open (and close) failure notices across
-  session switches within the same UI session (e.g., by retaining per-session tunnel failure state or keeping the
-  session's `Tunnels` entity alive while an open is in flight and carrying undismissed refusals into a remounted view
-  until dismissed or a new UI session begins). Add regression coverage for a Cmd-click tunnel open failing while another
-  session is selected and appearing when returning to the original session. If execution reveals significant complexity
-  the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count
-  gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/tunnels-and-transcript-links.md`.
-
 ## trailing-tunnel-approval-failure.md
 
 - Outcome: `fix spec`.

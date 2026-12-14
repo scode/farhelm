@@ -278,8 +278,18 @@ fn owner(
     slot: Opened,
     cx: &mut Context<AttachedTerminal>,
 ) -> AttachedTerminal {
+    owner_of(session, "s1", slot, cx)
+}
+
+/// [`owner`], for the agent terminal of the session filed under `key`.
+fn owner_of(
+    session: &Entity<UiSession>,
+    key: &str,
+    slot: Opened,
+    cx: &mut Context<AttachedTerminal>,
+) -> AttachedTerminal {
     let target = TerminalTarget {
-        session: "s1".into(),
+        session: key.into(),
         tab: None,
         lease: AttachmentLease::new(),
     };
@@ -6498,7 +6508,7 @@ impl Harness<'_> {
             let lines: Vec<String> = owner
                 .tunnels()
                 .read(cx)
-                .notice()
+                .notice(cx)
                 .iter()
                 .map(|line| line.raw().to_string())
                 .collect();
@@ -7250,6 +7260,344 @@ fn close_all_finishes_after_the_terminal_leaves_the_pane(cx: &mut TestAppContext
     assert!(
         test_support::label(cx, tunnels::NOTICE_ID)
             .is_some_and(|notice| notice.contains(":54400 → build-box:8080: the listener is busy"))
+    );
+}
+
+impl Harness<'_> {
+    /// Show the agent terminal of the session filed under `key` in the pane, in place of the terminal it showed, as
+    /// the session pane does when the user chooses that session: the terminal shown before is dropped with the
+    /// harness's handle on it, unless something else still holds it. The new terminal opens its stream into a slot of
+    /// its own, so [`Harness::fake`] still names the first terminal's stream.
+    fn show_session(&mut self, key: &str) {
+        let (pane, connection) = (self.pane.clone(), self.connection.clone());
+        let shown = self.cx.update(|_, cx| {
+            let ui = connection
+                .read(cx)
+                .session()
+                .cloned()
+                .expect("the harness is connected");
+            let shown = cx.new(|cx| owner_of(&ui, key, Rc::default(), cx));
+            pane.update(cx, |pane, cx| {
+                pane.owner = Some(shown.clone());
+                cx.notify();
+            });
+            shown
+        });
+        self.owner = shown;
+        settle(self.cx);
+        redraw(self.cx);
+    }
+
+    /// The drawn tunnel notice's accessible name (its failure lines, joined), or `None` when no notice is drawn.
+    fn drawn_tunnel_notice(&mut self) -> Option<String> {
+        redraw(self.cx);
+        test_support::label(self.cx, tunnels::NOTICE_ID)
+    }
+}
+
+/// Why: choosing another session drops every view of the one the user left, and a tunnel open sent from it used to
+/// settle into that dropped view, so a refusal arriving after the switch was never shown (R-14Z7Z: tunnel open failures
+/// show in a dismissible notice; R-97RYH: an action the user started is never lost silently). The failure belongs to
+/// the session, not to the view, until the user dismisses it.
+///
+/// Specified: after a Cmd-click sends `POST /api/sessions/s1/tunnels/open`, showing session s2's terminal in its place
+/// releases s1's terminal; the helm's refusal then arrives while s2 is shown and nothing of s1's tunnel state is left
+/// alive, and s2's terminal shows no notice; showing s1 again draws the notice with the helm's words. Dismiss puts it
+/// away, and it stays away across another switch to s2 and back.
+#[gpui::test]
+fn a_tunnel_open_refused_while_another_session_is_open_shows_on_return(cx: &mut TestAppContext) {
+    use farhelm_helm_client::Method;
+
+    let mut h = harness(cx);
+    let on = h.tunnel_offered();
+    h.click_with(on, cmd());
+    let (open, _) =
+        test_support::one_command(&mut h.helm, Method::Post, "/api/sessions/s1/tunnels/open");
+    let old = h.owner.downgrade();
+    let old_tunnels = h.read(|owner, _| owner.tunnels().downgrade());
+
+    h.show_session("s2");
+    assert!(
+        h.cx.update(|_, _| old.upgrade().is_none()),
+        "the premise: choosing s2 released s1's terminal"
+    );
+    h.helm.reply(
+        open,
+        409,
+        Some(serde_json::json!("the helm is shutting down")),
+    );
+    settle(h.cx);
+    let (reread, _) =
+        test_support::one_command(&mut h.helm, Method::Get, "/api/sessions/s1/tunnels");
+    h.helm.reply(
+        reread,
+        200,
+        Some(serde_json::json!({"available": true, "host_name": "build-box", "tunnels": []})),
+    );
+    settle(h.cx);
+    assert!(
+        h.cx.update(|_, _| old_tunnels.upgrade().is_none()),
+        "the premise: once the refusal settled, nothing of s1's tunnel state is left alive to hold it"
+    );
+    assert_eq!(h.tunnel_notice(), None, "s2's tunnels hold nothing of s1's");
+    assert_eq!(
+        h.drawn_tunnel_notice(),
+        None,
+        "and s2's terminal shows nothing"
+    );
+
+    h.show_session("s1");
+    assert_eq!(
+        h.drawn_tunnel_notice().as_deref(),
+        Some("the helm is shutting down"),
+        "returning to s1 shows the refusal it missed"
+    );
+    click(h.cx, "terminal-tunnel-notice-dismiss");
+    settle(h.cx);
+    assert_eq!(h.drawn_tunnel_notice(), None, "Dismiss puts it away");
+    h.show_session("s2");
+    h.show_session("s1");
+    assert_eq!(
+        h.drawn_tunnel_notice(),
+        None,
+        "a dismissed failure does not come back"
+    );
+    assert_eq!(h.helm.commands(), [], "and returning sent nothing");
+}
+
+/// Why: a user who goes back to a session before its tunnel open has answered must see that answer there; a view
+/// made afresh would know nothing of the open, so its refusal would land in the state of a view no longer shown
+/// (R-14Z7Z, R-97RYH). The open keeps the session's tunnel state alive until it answers, and the view made on return
+/// shares it.
+///
+/// Specified: after a Cmd-click sends the open, switching to s2 releases s1's terminal, and switching back to s1 before
+/// the helm answers gives the new s1 terminal the same tunnel state the click used and sends no second open; the helm's
+/// refusal then shows in the new terminal's notice.
+#[gpui::test]
+fn returning_while_a_tunnel_open_is_in_flight_shows_its_answer(cx: &mut TestAppContext) {
+    use farhelm_helm_client::Method;
+
+    let mut h = harness(cx);
+    let on = h.tunnel_offered();
+    h.click_with(on, cmd());
+    let (open, _) =
+        test_support::one_command(&mut h.helm, Method::Post, "/api/sessions/s1/tunnels/open");
+    let pending = h.read(|owner, _| owner.tunnels().entity_id());
+    let old = h.owner.downgrade();
+
+    h.show_session("s2");
+    assert!(
+        h.cx.update(|_, _| old.upgrade().is_none()),
+        "the premise: choosing s2 released s1's terminal, so only the open can hold its tunnel state"
+    );
+    h.show_session("s1");
+    assert_eq!(
+        h.read(|owner, _| owner.tunnels().entity_id()),
+        pending,
+        "the terminal made on return shares the state the open is settling into"
+    );
+    assert_eq!(h.helm.commands(), [], "returning sent no second open");
+    h.helm.reply(
+        open,
+        409,
+        Some(serde_json::json!("the helm is shutting down")),
+    );
+    settle(h.cx);
+    assert_eq!(
+        h.drawn_tunnel_notice().as_deref(),
+        Some("the helm is shutting down")
+    );
+}
+
+/// Why: Close all's failures are as much the user's action as an open's (R-14Z7Z: tunnel close failures show in the
+/// notice), and the batch outlives the terminal that started it, so a refusal that arrives after the user chose another
+/// session must still be shown when they come back, not only while a view of the session happens to exist.
+///
+/// Specified: with tunnel t1 listed, Close all sends `DELETE /api/sessions/s1/tunnels/t1`; showing s2's terminal
+/// releases s1's; the helm refuses the close while s2 is shown, and once the batch's re-read is answered nothing of
+/// s1's tunnel state is left alive; showing s1 again draws the notice naming the tunnel's mapping and the helm's
+/// reason.
+#[gpui::test]
+fn a_tunnel_close_refused_while_another_session_is_open_shows_on_return(cx: &mut TestAppContext) {
+    use farhelm_helm_client::Method;
+
+    let mut h = remote_harness(cx);
+    h.attach_showing("hello");
+    h.answer_listing(&[("t1", 54321, 5173)]);
+    click(h.cx, tunnels::PILL_ID);
+    click(h.cx, tunnels::CLOSE_ALL_ID);
+    let (close, _) =
+        test_support::one_command(&mut h.helm, Method::Delete, "/api/sessions/s1/tunnels/t1");
+    let old = h.owner.downgrade();
+    let old_tunnels = h.read(|owner, _| owner.tunnels().downgrade());
+
+    h.show_session("s2");
+    assert!(
+        h.cx.update(|_, _| old.upgrade().is_none()),
+        "the premise: choosing s2 released s1's terminal"
+    );
+    h.helm
+        .reply(close, 409, Some(serde_json::json!("the listener is busy")));
+    settle(h.cx);
+    let (reread, _) =
+        test_support::one_command(&mut h.helm, Method::Get, "/api/sessions/s1/tunnels");
+    h.helm.reply(
+        reread,
+        200,
+        Some(
+            serde_json::json!({"available": true, "host_name": "build-box", "tunnels": [
+                {"id": "t1", "local_port": 54321, "remote_port": 5173}
+            ]}),
+        ),
+    );
+    settle(h.cx);
+    assert!(
+        h.cx.update(|_, _| old_tunnels.upgrade().is_none()),
+        "the premise: once the batch finished, nothing of s1's tunnel state is left alive to hold its failure"
+    );
+    assert_eq!(h.tunnel_notice(), None, "s2's tunnels hold nothing of s1's");
+
+    h.show_session("s1");
+    h.answer_listing(&[("t1", 54321, 5173)]);
+    assert_eq!(
+        h.drawn_tunnel_notice().as_deref(),
+        Some(":54321 → build-box:5173: the listener is busy"),
+        "returning to s1 shows the close failure it missed"
+    );
+}
+
+/// Why: the failures kept across a session switch are transient UI state, and a UI-channel reset starts all of that
+/// over (R-KD04V, R-2N7QS: no action tracks its own fate across a reset; the reset's generic notice is the report). A
+/// kept failure that survived the reset would be a per-action report from the connection that broke.
+///
+/// Specified: a Cmd-click's open, refused by the helm, shows in s1's notice; after the channel breaks and the helm
+/// connects again, a terminal of s1 made for the new UI session holds and draws no tunnel notice.
+#[gpui::test]
+fn a_reset_drops_a_kept_tunnel_failure(cx: &mut TestAppContext) {
+    use farhelm_helm_client::Method;
+    use farhelm_proto::ui_channel::{Collection, CollectionState, KeyedEntry, PREFERENCES_KEY};
+
+    let mut h = harness(cx);
+    let on = h.tunnel_offered();
+    h.click_with(on, cmd());
+    let (open, _) =
+        test_support::one_command(&mut h.helm, Method::Post, "/api/sessions/s1/tunnels/open");
+    h.helm.reply(
+        open,
+        409,
+        Some(serde_json::json!("the helm is shutting down")),
+    );
+    settle(h.cx);
+    let (reread, _) =
+        test_support::one_command(&mut h.helm, Method::Get, "/api/sessions/s1/tunnels");
+    h.helm.reply(
+        reread,
+        200,
+        Some(serde_json::json!({"available": true, "host_name": "build-box", "tunnels": []})),
+    );
+    settle(h.cx);
+    assert_eq!(
+        h.drawn_tunnel_notice().as_deref(),
+        Some("the helm is shutting down"),
+        "the premise: the refusal is shown and kept"
+    );
+    let before = h.cx.update(|_, cx| session::current_ui_session(cx));
+
+    h.helm.break_channel();
+    settle(h.cx);
+    h.helm.connect(vec![CollectionState {
+        collection: Collection::Preferences,
+        meta: test_support::meta(&[PREFERENCES_KEY]),
+        entries: vec![KeyedEntry {
+            key: PREFERENCES_KEY.into(),
+            value: serde_json::json!({}),
+        }],
+    }]);
+    settle(h.cx);
+    let after = h.cx.update(|_, cx| session::current_ui_session(cx));
+    assert!(
+        after.is_some() && after != before,
+        "the premise: the reconnect made a new UI session"
+    );
+
+    h.show_session("s1");
+    assert_eq!(h.tunnel_notice(), None, "the new UI session keeps nothing");
+    assert_eq!(
+        h.drawn_tunnel_notice(),
+        None,
+        "and its terminal draws nothing"
+    );
+}
+
+/// Why: a session's reference is its host entry's UUID and the supervisor's opaque id (R-VQKYV), and two entries can
+/// report the same opaque id for two different sessions (R-B37QE). The failures kept across a switch are filed by the
+/// full reference, so one session's refusal must never show in the other's notice.
+///
+/// Specified: for two sessions whose references share the opaque id `s1` on different entries, a refused open of the
+/// first leaves its refusal in the first's notice and none in the second's, and after both states are dropped, the
+/// states made again for each still show the refusal for the first only.
+#[gpui::test]
+fn sessions_sharing_a_bare_id_keep_their_own_tunnel_failures(cx: &mut TestAppContext) {
+    use farhelm_helm_client::{ApiPath, Method};
+
+    const FIRST: &str = "7f8c2b1e-6d0e-4c51-9a8e-1e2f3a4b5c6d:s1";
+    const SECOND: &str = "0a1b2c3d-4e5f-4a6b-8c7d-8e9f0a1b2c3d:s1";
+    let mut h = harness(cx);
+    h.tunnel_consent(true);
+    let (first, second) = h.cx.update(|_, cx| {
+        (
+            Tunnels::for_session(FIRST, cx),
+            Tunnels::for_session(SECOND, cx),
+        )
+    });
+    let opening = first.clone();
+    h.cx.update(|window, cx| {
+        let mark = focus::Mark::take(cx);
+        opening.update(cx, |tunnels, cx| {
+            tunnels.open("http://127.0.0.1:5173/".into(), &mark, window, cx)
+        });
+    });
+    settle(h.cx);
+    let path = ApiPath::api(&["sessions", FIRST, "tunnels", "open"]).expect("a valid path");
+    let (open, _) = test_support::one_command(&mut h.helm, Method::Post, path.as_str());
+    h.helm
+        .reply(open, 409, Some(serde_json::json!("no tunnel for you")));
+    settle(h.cx);
+    let notices =
+        |first: &Entity<Tunnels>, second: &Entity<Tunnels>, cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let words = |tunnels: &Entity<Tunnels>| -> Vec<String> {
+                    tunnels
+                        .read(cx)
+                        .notice(cx)
+                        .iter()
+                        .map(|line| line.raw().to_string())
+                        .collect()
+                };
+                (words(first), words(second))
+            })
+        };
+    assert_eq!(
+        notices(&first, &second, h.cx),
+        (vec!["no tunnel for you".to_owned()], Vec::new())
+    );
+
+    let gone = (first.downgrade(), second.downgrade());
+    drop((first, second, opening));
+    settle(h.cx);
+    assert!(
+        gone.0.upgrade().is_none() && gone.1.upgrade().is_none(),
+        "the premise: both states were dropped"
+    );
+    let (first, second) = h.cx.update(|_, cx| {
+        (
+            Tunnels::for_session(FIRST, cx),
+            Tunnels::for_session(SECOND, cx),
+        )
+    });
+    assert_eq!(
+        notices(&first, &second, h.cx),
+        (vec!["no tunnel for you".to_owned()], Vec::new())
     );
 }
 

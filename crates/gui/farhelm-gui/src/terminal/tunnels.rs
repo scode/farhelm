@@ -38,6 +38,12 @@
 //!   the last action's failures stay until the next open or close starts, and no read, failed or not, puts them away
 //!   (R-14Z7Z: "refreshing the list does not dismiss a close failure"). Dismiss clears both. A declined warning shows
 //!   nothing.
+//! - **Across a session switch** (R-G4KWT). Choosing another session drops the session's views (unless the pane parks
+//!   them while a direct agent holds submitted work, R-CZFGC), so what must outlive them is kept per session rather
+//!   than per view ([`SessionTunnels`]): the last action's failures, so returning shows them until they are dismissed,
+//!   and a weak handle on the session's live [`Tunnels`], which an open or close still in flight keeps alive until it
+//!   answers, so returning meanwhile shows the same pending state and the answer lands in it
+//!   ([`Tunnels::for_session`]). Both are kept under the UI session, so a reset starts them over.
 //! - **Settings' switch** asks the same warning through [`ask_consent`] and saves the same preference, and so does an
 //!   approval card's Tunnel and open ([`ask_consent_about`]), whose warning goes with the card's request.
 //!
@@ -114,7 +120,10 @@ pub(crate) struct Listener {
     pub(crate) remote_port: u16,
 }
 
-/// One session's tunnel state as this app knows it: the last snapshot read and the notice of the last failure.
+/// One session's live tunnel state as this app knows it: the last snapshot read, the last read's failure, and the list
+/// and closing state. The last action's failures are not here but in [`SessionTunnels`], which outlives this state;
+/// [`Tunnels::notice`] shows both. Made only through [`Tunnels::for_session`], so a session has one live state at a
+/// time.
 pub(crate) struct Tunnels {
     /// The session's served id.
     session: String,
@@ -123,12 +132,11 @@ pub(crate) struct Tunnels {
     /// Counts this terminal's own tunnel commands. A read sent before one of them answered is dropped, since it may
     /// predate what the command changed (the old app's revision rule).
     revision: u64,
-    /// Why the last read failed, until a read succeeds or the notice is dismissed.
+    /// Why the last read failed, until a read succeeds or the notice is dismissed. It lives and goes with this state,
+    /// not in [`SessionTunnels`]: a view that reuses the live state shows it as it stands (and sends no open-time read
+    /// of its own, [`Tunnels::stale`]), while a view made after the state went starts without it and reads the listing
+    /// as a new state does, at once for a remote session and otherwise on the first loopback hover.
     read_error: Option<HostText>,
-    /// Why the last tunnel action failed, a line per failure (Close all's failed tunnels each get one), until
-    /// dismissed or the next action starts. A read, successful or not, leaves these alone (R-14Z7Z: "refreshing the
-    /// list does not dismiss a close failure").
-    failures: Vec<HostText>,
     /// The shared consent as it was when the last read was sent: a read is due again once it changes
     /// ([`Tunnels::stale`]). `None` before any read; being set by every read, whatever sent it, it also marks the
     /// open-time read as sent, and no failure clears it.
@@ -151,12 +159,55 @@ pub(crate) struct Tunnels {
     settle: Option<ticker::Deadline>,
 }
 
-/// A session reopened during a close batch needs the same listing, busy state and notices. The operation's callback
-/// keeps the entity alive. These weak handles never keep a closed terminal's tunnel state after the work settles.
+/// What the app keeps of each session's tunnels apart from any view of them, by session key, so that switching to
+/// another session and back loses neither a failure the user has not seen nor an action still waiting for its answer
+/// (R-14Z7Z, R-97RYH).
+///
+/// The key is the session's key as the store files it, the full entry-bound reference (R-VQKYV), so two sessions that
+/// share a bare id on different host entries keep separate failures (R-B37QE). The map lives in
+/// [`session::PerSession`], so a reset drops it with the UI session it belonged to (R-PFA82, R-2N7QS), and a view made
+/// after the reset starts with nothing.
 #[derive(Default)]
-struct ClosingTunnels(session::PerSession<HashMap<String, WeakEntity<Tunnels>>>);
+struct SessionTunnels(session::PerSession<HashMap<String, Kept>>);
 
-impl Global for ClosingTunnels {}
+impl Global for SessionTunnels {}
+
+/// One session's entry in [`SessionTunnels`].
+struct Kept {
+    /// The session's live tunnel state, which every view made for the session shares ([`Tunnels::for_session`]).
+    /// Weak: views keep it alive while they show the session, and after they go only an open or close still in flight
+    /// does, as its operation's callback holds it until the reply. A weak handle keeps R-CJBKS's rule intact: the
+    /// tunnel warning closes with the view's state (`Subject::of`), and an Allow given before the switch opens nothing
+    /// once that state is gone.
+    live: WeakEntity<Tunnels>,
+    /// Why the last tunnel action failed, a line per failure (Close all's failed tunnels each get one), until
+    /// dismissed or the next action starts. A read, successful or not, leaves these alone (R-14Z7Z: "refreshing the
+    /// list does not dismiss a close failure"). Kept here rather than in [`Tunnels`] because a reply that arrives after
+    /// the last view went has nowhere else to stay until the user comes back.
+    failures: Vec<HostText>,
+}
+
+/// Run `change` on `session`'s entry in [`SessionTunnels`] for the current UI session, made with `live` as its live
+/// tunnel state if the session has no entry yet (a state made before this UI session, or while the window was inert,
+/// writing its first failure). An existing entry's live state is changed only by `change`, which
+/// [`Tunnels::for_session`] alone does. Entries whose state is gone and that hold no failure are dropped first, so the
+/// map holds only sessions with a view, work in flight or something left to show.
+fn keep<R>(
+    session: &str,
+    live: WeakEntity<Tunnels>,
+    cx: &mut App,
+    change: impl FnOnce(&mut Kept) -> R,
+) -> R {
+    cx.update_default_global::<SessionTunnels, _>(|kept, cx| {
+        let entries = kept.0.current(cx);
+        entries.retain(|_, kept| kept.live.upgrade().is_some() || !kept.failures.is_empty());
+        let entry = entries.entry(session.to_owned()).or_insert_with(|| Kept {
+            live,
+            failures: Vec::new(),
+        });
+        change(entry)
+    })
+}
 
 /// The session a tunnel was last opened for outside the terminal: set by [`opened_elsewhere`], observed by every
 /// [`Tunnels`]. One value: GPUI merges a global's notifications within one update, so two calls in one update would
@@ -257,18 +308,28 @@ pub(crate) fn follow_loopback_hover(
 }
 
 impl Tunnels {
-    /// The tunnel state to reuse when selecting this session again during a close batch.
-    pub(crate) fn while_closing(key: &str, cx: &App) -> Option<Entity<Self>> {
-        cx.try_global::<ClosingTunnels>()?
-            .0
-            .read(cx)?
-            .get(key)?
-            .upgrade()
-            .filter(|tunnels| tunnels.read(cx).closing)
+    /// The tunnel state for a view of the session filed under `key`: the session's live state when there is one
+    /// (another view of it, or an open or close still in flight after its views went), otherwise a new one, not read
+    /// yet, which becomes the live one. Either way its notice shows the failures kept for the session
+    /// ([`SessionTunnels`]). Every view of a session gets its tunnels here, so a session has one live state at a time.
+    pub(crate) fn for_session(key: &str, cx: &mut App) -> Entity<Self> {
+        let live = cx
+            .try_global::<SessionTunnels>()
+            .and_then(|kept| kept.0.read(cx))
+            .and_then(|entries| entries.get(key))
+            .and_then(|kept| kept.live.upgrade());
+        if let Some(live) = live {
+            return live;
+        }
+        let tunnels = cx.new(|cx| Self::new(key.to_owned(), cx));
+        let live = tunnels.downgrade();
+        keep(key, live.clone(), cx, |kept| kept.live = live);
+        tunnels
     }
 
-    /// The tunnels of `session`, not read yet.
-    pub(crate) fn new(session: String, cx: &mut Context<Self>) -> Self {
+    /// The tunnels of `session`, not read yet. Private: only [`Tunnels::for_session`] makes one, so it is registered as
+    /// the session's live state and no second state for the session can write over the first's entry.
+    fn new(session: String, cx: &mut Context<Self>) -> Self {
         let elsewhere = cx.observe_global::<OpenedElsewhere>(|tunnels: &mut Self, cx| {
             if cx.global::<OpenedElsewhere>().0 == tunnels.session {
                 tunnels.refresh(cx);
@@ -283,7 +344,6 @@ impl Tunnels {
             snapshot: None,
             revision: 0,
             read_error: None,
-            failures: Vec::new(),
             consent_read: None,
             closing: false,
             pill_focus: cx.focus_handle().tab_stop(true),
@@ -342,26 +402,44 @@ impl Tunnels {
 
     /// What the notice says, a line per failure: the last read's failure first, then the last action's; empty when
     /// there is nothing to say.
-    pub(crate) fn notice(&self) -> Vec<HostText> {
+    pub(crate) fn notice(&self, cx: &App) -> Vec<HostText> {
         self.read_error
             .iter()
-            .chain(self.failures.iter())
+            .chain(self.failures(cx).iter())
             .cloned()
             .collect()
     }
 
     /// Put the notice away, both kinds.
     pub(crate) fn dismiss(&mut self, cx: &mut Context<Self>) {
-        let had = self.read_error.take().is_some() | !std::mem::take(&mut self.failures).is_empty();
-        if had {
+        let read = self.read_error.take().is_some();
+        let actions = !self.failures(cx).is_empty();
+        if actions {
+            self.set_failures(Vec::new(), cx);
+        } else if read {
             cx.notify();
         }
     }
 
+    /// The last action's failures, as kept for the session ([`Kept::failures`]).
+    fn failures<'a>(&self, cx: &'a App) -> &'a [HostText] {
+        cx.try_global::<SessionTunnels>()
+            .and_then(|kept| kept.0.read(cx))
+            .and_then(|entries| entries.get(&self.session))
+            .map_or(&[], |kept| kept.failures.as_slice())
+    }
+
+    /// Replace the last action's failures with `failures`, kept for the session so a view made after this one goes
+    /// still shows them, and redraw this state's views.
+    fn set_failures(&mut self, failures: Vec<HostText>, cx: &mut Context<Self>) {
+        let live = cx.weak_entity();
+        keep(&self.session, live, cx, |kept| kept.failures = failures);
+        cx.notify();
+    }
+
     /// Replace the last action's failure with one line.
     fn say(&mut self, line: HostText, cx: &mut Context<Self>) {
-        self.failures = vec![line];
-        cx.notify();
+        self.set_failures(vec![line], cx);
     }
 
     /// Read the session's snapshot. A failed read shows in the notice; the snapshot already held stays.
@@ -435,14 +513,14 @@ impl Tunnels {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.failures.clear();
-        cx.notify();
+        self.set_failures(Vec::new(), cx);
         if consented(cx) {
             self.send_open(url, cx);
             return;
         }
         let tunnels = cx.weak_entity();
-        // The warning is about the session's tunnels: it closes, unanswered, if their view goes away.
+        // The warning is about the session's tunnel state: it closes, unanswered, once that state goes, which is when
+        // the session's views go unless an open or close still in flight keeps it a while longer.
         let subject = Subject::of(&cx.entity());
         let warning = prompt::ask(
             consent_question(url),
@@ -481,11 +559,15 @@ impl Tunnels {
             return;
         };
         self.revision += 1;
-        let tunnels = cx.weak_entity();
+        // A strong handle: the command is the session's, not the view's, and the user may choose another session
+        // before the helm answers, which drops every view of this one. Holding the state until the reply means a view
+        // made for the session meanwhile shares it ([`Tunnels::for_session`]) and a refusal still reaches the kept
+        // failures. The operation store owns this handle until the reply arrives or the UI session retires.
+        let tunnels = cx.entity();
         let started = operations.update(cx, |operations, cx| {
             operations.start(key, command, cx, move |settled, cx| {
                 let outcome = settled.outcome.clone();
-                let _ = tunnels.update(cx, |tunnels, cx| tunnels.settled(outcome, cx));
+                tunnels.update(cx, |tunnels, cx| tunnels.settled(outcome, cx));
             })
         });
         match started {
@@ -498,7 +580,7 @@ impl Tunnels {
     /// A tunnel command answered.
     fn settled(&mut self, outcome: Outcome, cx: &mut Context<Self>) {
         if let Outcome::Refused(refusal) = outcome {
-            self.failures = vec![refusal.words];
+            self.set_failures(vec![refusal.words], cx);
         }
         self.revision += 1;
         self.read(cx);
@@ -516,14 +598,7 @@ impl Tunnels {
             return;
         }
         self.closing = true;
-        self.failures.clear();
-        let handle = cx.weak_entity();
-        cx.update_default_global::<ClosingTunnels, _>(|closing, cx| {
-            let entries = closing.0.current(cx);
-            entries.retain(|_, tunnels| tunnels.upgrade().is_some());
-            entries.insert(self.session.clone(), handle);
-        });
-        cx.notify();
+        self.set_failures(Vec::new(), cx);
         self.close_next(listeners.into(), Vec::new(), cx);
     }
 
@@ -536,10 +611,9 @@ impl Tunnels {
     ) {
         let Some(listener) = queue.pop_front() else {
             self.closing = false;
-            self.failures = failures;
+            self.set_failures(failures, cx);
             self.revision += 1;
             self.read(cx);
-            cx.notify();
             return;
         };
         let line = |reason: &str, tunnels: &Tunnels| {
@@ -561,8 +635,8 @@ impl Tunnels {
         );
         self.revision += 1;
         let key = OpKey::tunnels(&self.session);
-        // The batch belongs to the activated session after its terminal leaves the pane. The operation store owns
-        // this handle until the reply arrives or the connection retires.
+        // The batch belongs to the session after its views leave the pane, as an open does ([`Tunnels::start`]): a
+        // strong handle, which the operation store owns until the reply arrives or the connection retires.
         let tunnels = cx.entity();
         let closing = listener.clone();
         let started = operations.update(cx, |operations, cx| {
@@ -593,8 +667,8 @@ impl Tunnels {
                 NotStarted::Retired | NotStarted::Path(_) => "not connected to the helm",
             };
             self.closing = false;
-            self.failures = vec![line(reason, self)];
-            cx.notify();
+            let line = line(reason, self);
+            self.set_failures(vec![line], cx);
         }
     }
 
@@ -915,7 +989,7 @@ fn notice_element(
     place_help: fn(HoverHelp) -> HoverHelp,
     cx: &App,
 ) -> Option<AnyElement> {
-    let lines = tunnels.read(cx).notice();
+    let lines = tunnels.read(cx).notice(cx);
     if lines.is_empty() {
         return None;
     }
@@ -1071,7 +1145,8 @@ pub(crate) fn pill(
             )
         }
     };
-    // A close batch can keep the old list alive. Its anchor belongs to the session whose tunnels it shows.
+    // An open or close in flight can keep the old list alive past its view. Its anchor belongs to the session whose
+    // tunnels it shows.
     let anchor = Anchor::for_element(format!("{PILL_ANCHOR}-{}", state.session), window, cx);
     let toggled = anchor.clone();
     let owner = tunnels.downgrade();
