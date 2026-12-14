@@ -41,7 +41,7 @@ reason = "checkpoint format 1 golden (permanent surface; never regenerated)"
 [[owns]]
 path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v1/mid-turn.view.json"
 tag = "permanent"
-reason = "checkpoint format 1 golden's expected view; never regenerated, edited by hand where a later rule changes how the frozen blob is shown (R-2G0T3's refusing-only options and the warning saying why)"
+reason = "checkpoint format 1 golden's expected view; never regenerated, edited by hand where a later rule changes how the frozen blob is shown (R-2G0T3's refusing-only options and the warning saying why; R-PS4ZX's meta and plan updates left out of the transcript)"
 
 [[owns]]
 path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v1/restart-carried.blob"
@@ -81,7 +81,7 @@ reason = "checkpoint format 2 golden (permanent surface; never regenerated)"
 [[owns]]
 path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v2/mid-turn.view.json"
 tag = "permanent"
-reason = "checkpoint format 2 golden's expected view; never regenerated, edited by hand where a later rule changes how the frozen blob is shown (R-2G0T3's refusing-only options and the warning saying why)"
+reason = "checkpoint format 2 golden's expected view; never regenerated, edited by hand where a later rule changes how the frozen blob is shown (R-2G0T3's refusing-only options and the warning saying why; R-PS4ZX's meta and plan updates left out of the transcript)"
 
 [[owns]]
 path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v2/restart-carried.blob"
@@ -111,7 +111,7 @@ reason = "checkpoint format 2 golden (permanent surface; never regenerated)"
 [[owns]]
 path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v2/clear-opening.view.json"
 tag = "permanent"
-reason = "checkpoint format 2 golden's expected view (never regenerated)"
+reason = "checkpoint format 2 golden's expected view; never regenerated, edited by hand where a later rule changes how the frozen blob is shown (R-PS4ZX's meta and plan updates left out of the transcript)"
 
 [[owns]]
 path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v2/clear-configuring.blob"
@@ -121,7 +121,7 @@ reason = "checkpoint format 2 golden (permanent surface; never regenerated)"
 [[owns]]
 path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v2/clear-configuring.view.json"
 tag = "permanent"
-reason = "checkpoint format 2 golden's expected view (never regenerated)"
+reason = "checkpoint format 2 golden's expected view; never regenerated, edited by hand where a later rule changes how the frozen blob is shown (R-PS4ZX's meta and plan updates left out of the transcript)"
 
 [[owns]]
 path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v3/clear-configuring.blob"
@@ -131,7 +131,7 @@ reason = "checkpoint format 3 golden (permanent surface; never regenerated)"
 [[owns]]
 path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v3/clear-configuring.view.json"
 tag = "permanent"
-reason = "checkpoint format 3 golden's expected view (never regenerated)"
+reason = "checkpoint format 3 golden's expected view; never regenerated, edited by hand where a later rule changes how the frozen blob is shown (R-PS4ZX's meta and plan updates left out of the transcript)"
 
 [[owns]]
 path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v3/clear-opening.blob"
@@ -141,7 +141,7 @@ reason = "checkpoint format 3 golden (permanent surface; never regenerated)"
 [[owns]]
 path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v3/clear-opening.view.json"
 tag = "permanent"
-reason = "checkpoint format 3 golden's expected view (never regenerated)"
+reason = "checkpoint format 3 golden's expected view; never regenerated, edited by hand where a later rule changes how the frozen blob is shown (R-PS4ZX's meta and plan updates left out of the transcript)"
 
 [[owns]]
 path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v3/initial.blob"
@@ -161,7 +161,7 @@ reason = "checkpoint format 3 golden (permanent surface; never regenerated)"
 [[owns]]
 path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v3/mid-turn.view.json"
 tag = "permanent"
-reason = "checkpoint format 3 golden's expected view (never regenerated)"
+reason = "checkpoint format 3 golden's expected view; never regenerated, edited by hand where a later rule changes how the frozen blob is shown (R-PS4ZX's meta and plan updates left out of the transcript)"
 
 [[owns]]
 path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v3/restart-carried.blob"
@@ -228,9 +228,9 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 - R-HADPJ: Leave a host with an unreadable checkpoint untouched (Unknown unless prior reading or R-BDDCN applies); an
   unreadable or unfittable event in a readable checkpoint becomes one notice, never a silent gap.
 - R-PS4ZX: Checkpoints stay under the 16 MiB slot (shedding oldest transcript past 2 MiB / 8192 events, retaining a
-  bounded current-run startup-notice prefix while starting or failed, and fitting tool events before keeping); unwritten
-  agent messages are bounded too, refusing new input and pausing journal reads until drained (bounds and gaps in
-  detail).
+  bounded current-run startup-notice prefix while starting or failed, and fitting tool events before keeping; meta and
+  plan updates are cut live and not kept); unwritten agent messages are bounded too, refusing new input and pausing
+  journal reads until drained (bounds and gaps in detail).
 
 **What the user does reaches the agent once**
 
@@ -422,14 +422,18 @@ budget (12 MiB) stays well below that. While the run is starting or failed, trim
 8192-event bound retains a bounded prefix of the current run's checkout-preparation notices and drops the oldest other
 events instead, marking the drop. A checkpoint that would exceed its budget is a bug, never a reason to stop
 checkpointing: the oldest transcript, which is only display history, is still shed first until it fits, ahead of the
-state the agent's protocol needs. A single event is cut to fit its own bound, with two exceptions: a permission request
-is shown and held whole (R-2G0T3), and only the transcript's record of it is cut; and the session's meta and plan are
-bounded only by their lists, so one past the bound is kept and shown as is, and kept so on restore. A tool call event is
-measured as the whole encoded event: its paths, labels and escaped text count, and one that its paths still keep past
-the bound keeps the paths that fit and at most 64 of the parts that fit, and says how many it left out. An update that
-carries no body says nothing: its paths are cut without a count, since a body added to hold one would replace what the
-call's drawer shows. That cut is made before the event is kept or shown, so a checkpoint holds tool events as viewers
-saw them, and a restore fits each again and keeps it, whichever build wrote it.
+state the agent's protocol needs. A single event is cut to fit its own bound, with one exception: a permission request
+is shown and held whole (R-2G0T3), and only the transcript's record of it is cut. The session's meta and plan are kept
+whole by the driver, which resolves a launch's or a clear's settings against the whole lists (R-A6JEC), but an update
+viewers are sent live gives way in the order a snapshot's state does (R-ZE9PQ), since one past the stream's bound would
+end every viewer's attachment. Neither is kept in the transcript: every snapshot carries the current meta and plan
+beside it, so a kept update would only take room, and a run of large ones could push a conversation clear's discard
+counts and warnings (R-BWGME, R-650Q4) out of every snapshot. A restore drops one an earlier build kept there. A tool
+call event is measured as the whole encoded event: its paths, labels and escaped text count, and one that its paths
+still keep past the bound keeps the paths that fit and at most 64 of the parts that fit, and says how many it left out.
+An update that carries no body says nothing: its paths are cut without a count, since a body added to hold one would
+replace what the call's drawer shows. That cut is made before the event is kept or shown, so a checkpoint holds tool
+events as viewers saw them, and a restore fits each again and keeps it, whichever build wrote it.
 
 Messages not yet written to the agent are bounded too (2 MiB and 4096 messages), whoever makes them: a viewer or another
 agent, and the driver's own replies to the agent's requests. Every step that can make messages (a line of the agent's
@@ -461,6 +465,10 @@ enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::pinned_startup_notices_outlive_the_trim_until_unpinned,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_long_replay_keeps_the_runs_startup_notices_in_a_failed_snapshot,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::input_is_refused_before_unwritten_messages_outgrow_a_checkpoint,
+test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::a_huge_meta_or_plan_update_is_cut_to_the_event_bound,
+test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::the_transcript_keeps_no_meta_or_plan_updates,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::huge_advertised_settings_after_a_clear_reach_viewers_and_keep_its_discard_count,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_carries_a_model_the_live_cut_leaves_out,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::agent_output_waits_at_the_first_line_without_room_under_either_bound,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_step_that_lets_every_held_prompt_go_waits_for_room_for_all_of_them,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_gap_while_output_is_deferred_comes_again_when_it_resumes,

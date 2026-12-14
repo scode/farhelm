@@ -188,11 +188,6 @@ consequences.
 
 ## High priority: material UX degradation
 
-- [`trailing-direct-agent-unbounded-live-events-detach-viewers.md`](trailing-direct-agent-unbounded-live-events-detach-viewers.md)
-  — Direct-agent event fitting leaves session metadata, plan entries, and tool-call paths unbounded, allowing live
-  events past 1 MiB to detach every attached viewer with a stream error. A large settings list can hide the discard
-  count and the warning that discarded prompts might still run. Restoring settings can disconnect the viewer again.
-
 - [`trailing-direct-agent-delete-cannot-signal-stopped-host.md`](trailing-direct-agent-delete-cannot-signal-stopped-host.md)
   — Unconditional Delete has no verified-signal fallback for a stopped or unresponsive agent host, leaving the
   direct-agent session permanently undeletable and contradicting sweep/CONTRACT.md.

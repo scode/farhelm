@@ -436,3 +436,9 @@ The plan `direct-agent-runtime-stability` fixes open Antigravity (ACP) session v
 agent host went away (context for curation): the view stayed open on a transcript that no longer moved, and anything
 typed into it was answered with "try again shortly" for good. The view now closes, and opening the session again says
 the agent's host is gone, with the way out. A Restart after that starts without the earlier transcript.
+
+The plan `direct-agent-runtime-stability` fixes Antigravity (ACP) session views that an agent advertising very long
+settings lists could cut off (context for curation): each time such an agent reported its models, modes or plan, every
+open view of the session was disconnected, and after a `/clear` those reports could push the note about discarded
+queued prompts out of the view. Very long lists are now shortened in what the view is sent, keeping the current mode
+and current choices ahead of the alternatives, and the `/clear` notes stay.

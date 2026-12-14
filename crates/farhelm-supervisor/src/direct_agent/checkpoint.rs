@@ -512,9 +512,10 @@ pub(crate) fn base64(bytes: &[u8]) -> String {
 /// cuts that it still leaves past [`MAX_EVENT_BYTES`] ([`cut_to_fit`]), or
 /// that fitting made invalid on the stream, counts as one this build cannot
 /// read: it gets the notice, never a silent gap, which for a tool call's
-/// update would show the call as an earlier update left it (R-HADPJ). A
-/// kind fitting does not cut, such as the session's advertised meta or
-/// plan, is kept past the bound, as it was kept and shown live (R-PS4ZX).
+/// update would show the call as an earlier update left it (R-HADPJ). The
+/// session's meta and plan, which earlier builds kept in the transcript
+/// uncut, come back fitted too, and the core's transcript then leaves them
+/// out (R-PS4ZX).
 /// Validating the fitted event, not only the saved one, is what keeps a
 /// mistake in fitting from writing an event into the snapshot that every
 /// viewer's attach would then reject (R-77XBE).
