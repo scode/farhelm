@@ -266,9 +266,6 @@ consequences.
   — Direct-agent view leaks paste/timer tasks on retire, grows `seen_asks`/thoughts unbounded, normalizes away
   whitespace/CRLF in diffs, overwrites plan/meta on rebuild, and mis-toggles reused tool-call drawers.
 
-- [`trailing-codex-reviewer-drift-control.md`](trailing-codex-reviewer-drift-control.md) — The Codex isolation check
-  rejects Guarded launches before it can test isolation.
-
 - [`trailing-clear-setting-reply-lost.md`](trailing-clear-setting-reply-lost.md) — Losing a setting reply can disable
   clearing until the session restarts.
 

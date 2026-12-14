@@ -728,45 +728,6 @@
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/direct-agent-surface-and-composer.md`.
 
-## trailing-codex-reviewer-drift-control.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed on main (04a8d5a68) by source inspection; no live Codex drift run executed. In
-  crates/farhelm/tests/e2e/real_agent_capture/drift/base.rs:350-366, codex_command_tree_probe builds a LaunchSelection
-  for LaunchHarness::Codex with permissions: None, model: None, effort: None, workspace_trust: None, and
-  AgentHooks::None, then compiles it via farhelm_helm::compile_agent_launch (drift/mod.rs:1648).
-  crates/farhelm-helm/src/launches.rs:458-463 (normalize_selection) fills omitted permissions via
-  LaunchHarness::Codex.omitted_permission() -> Some(LaunchPermission::Guarded)
-  (crates/farhelm-proto/src/launch.rs:622-639, per R-MH24P/R-53A55), and launches.rs:596-604 appends
-  LaunchHarness::Codex.guarded_flags() (launch.rs:713-728), which since commit 3edd3e9d7 (#5293, per R-ANTM3/R-50PZM) is
-  &["-a", "on-request", "-s", "workspace-write", "-c", "approvals_reviewer=\"auto_review\""]. Meanwhile the supervisor
-  expands {farhelm_args} to ["--no-daemon"] with hooks off (agent_kind/mod.rs:1738, per R-ZW5KV/R-07Q6M/R-RA9ED). When
-  the probe checks the running child's /proc/<pid>/cmdline at drift/base.rs:380 via check_child_lacks_words(&terminal,
-  &["-c", "--dangerously-bypass-hook-trust"]) (drift/mod.rs:1079-1095, whole NUL-separated word match), "-c" triggers an
-  immediate deterministic error before probe_shell_tree (line 383) or the negative control (lines 397-431) runs. Both
-  base.rs:328-332 and docs/harness-drift-tests.md:65-66 still state that the omitted-permission Guarded launch has no -c
-  override. Unverified without a live run: whether Codex's shared background server would accept -c
-  approvals_reviewer="auto_review" in the negative control if line 380 were merely removed
-  (spec-lore/crates/farhelm-supervisor/src/agent_kind/HISTORY.md:33-41 notes Codex rust-v0.163.0 excluded
-  non-allowlisted -c overrides from daemon mode, without recording approvals_reviewer). Note also TODO.md (## Immediate,
-  not ## Planned) has "Move Codex launches off the deprecated `-c` flag" using --approve-for-me for Guarded, which would
-  independently remove -c from Guarded launches once planned and landed.
-- Decision: Accepted Q6 per-item recommendation (`fix code`: Fixing the probe is a small test-only change that
-  immediately restores Codex's live process-isolation drift check and adds a fast unit check on the compiled probe
-  launch so future launch-flag changes cannot silently break it again. Discarding is also reasonable if you plan to move
-  Codex's Guarded mode off configuration overrides soon via the Immediate TODO item.) on the 2026-12-12 triage page
-  (submission 1). The maintainer requires an actual-complexity gate.
-- Completion criteria: Update `codex_command_tree_probe` in `crates/farhelm/tests/e2e/real_agent_capture/drift/base.rs`
-  to launch Codex with `LaunchPermission::Custom` and
-  `permission_flags: Some(vec!["-a", "on-request", "-s", "workspace-write"])` (preserving the no-`-c` and
-  no-`--dangerously-bypass-hook-trust` assertion and the negative control for R-RA9ED/R-ZW5KV), add a non-ignored unit
-  test verifying that the probe's compiled `SessionLaunch` carries `{farhelm_args}` and contains neither `-c` nor
-  `--dangerously-bypass-hook-trust`, update the probe doc comment in `drift/base.rs` and the corresponding paragraph in
-  `docs/harness-drift-tests.md`, and remove `review_feedback_queue/trailing-codex-reviewer-drift-control.md` and its
-  `INDEX.md` entry. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that
-  plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/maintainer-harness-tooling.md`.
-
 ## trailing-clear-setting-reply-lost.md
 
 - Outcome: `fix code`.
