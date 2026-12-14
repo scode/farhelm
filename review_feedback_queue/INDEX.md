@@ -13,9 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-slash-inert-clear.md`](trailing-slash-inert-clear.md) — A host outage can turn a selected agent command
-  into a clear when you press Enter after reconnecting.
-
 - [`trailing-slash-arrow-clear.md`](trailing-slash-arrow-clear.md) — If the agent removes a menu row, Down then Enter
   can clear the queue instead of selecting that row.
 

@@ -57336,3 +57336,20 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `orszsuxktwzxpvlpkwqpmlqwsmxzwllm`, bookmark
   `plan/slash-command-selection/03-trailing-slash-retry-clear`,
   [#5477](https://github.com/scode/farhelm/pull/5477/changes).
+
+## trailing-slash-inert-clear.md
+
+- Outcome: `fix spec+code`.
+- Assessment: After you Tab-complete a direct agent’s own /clear, losing and regaining the host can turn Enter into a
+  discard of queued prompts. Confirmed in code. The unavailable session hides the editor. Its menu treats automatic
+  closure like dismissal, forgetting the selection while keeping the text. A pending permission request can still hold
+  the queue after reconnect.
+- Decision: Require a fresh choice if reconnecting lost the selection. Keep the draft and attachments. The maintainer
+  requires “a gate on actual complexity”.
+- Completion criteria: Clarify R-51AQN and R-P8XKC so automatic closure retains the protection against substituting
+  Farhelm’s /clear. Require a fresh choice and test that draft, attachments and queue survive. If execution reveals
+  significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
+  drain. No line-count gate.
+- Execution: Fixed as decided. Change `kvsqnzpkoyynkkvrrsoxkqyxktwwmswx`, bookmark
+  `plan/slash-command-selection/04-trailing-slash-inert-clear`,
+  [#5508](https://github.com/scode/farhelm/pull/5508/changes).

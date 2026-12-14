@@ -46,8 +46,9 @@
 //! ## Prompt drafts
 //!
 //! A directly integrated agent's prompt editor is not over a pushed value: nothing the helm pushes is ever its text.
-//! What it shares with the drafts above is the lifetime rule. What the user typed, the attachments they added to it and
-//! the agent command name Farhelm wrote into it (R-F8PMQ) outlive the editor's view for as long as the UI session does
+//! What it shares with the drafts above is the lifetime rule. What the user typed, the attachments they added to it, the
+//! agent command name Farhelm wrote into it and the slash-command menu's pick over it (R-F8PMQ) outlive the editor's
+//! view for as long as the UI session does
 //! ([`PromptDrafts`]), so a view the session pane makes again (a session reopened, a surface rebuilt) opens on the
 //! draft where the user left it. A reset drops them with the UI session (R-PFA82), because the store remembers which UI
 //! session its drafts belong to and forgets them all when another one asks.
@@ -373,8 +374,8 @@ impl DraftInput {
 // ---- Prompt drafts --------------------------------------------------------------------------------------------------
 
 /// A prompt the user was writing to a directly integrated agent: its text, the attachments already uploaded for it
-/// (each as the name its chip shows and the host path the prompt will carry), and the agent command name Farhelm wrote
-/// into it ([`crate::direct_agent::Completed`]).
+/// (each as the name its chip shows and the host path the prompt will carry), the agent command name Farhelm wrote
+/// into it ([`crate::direct_agent::Completed`]) and the slash-command menu's pick over it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct PromptDraft {
     pub(crate) text: String,
@@ -382,6 +383,10 @@ pub(crate) struct PromptDraft {
     /// The agent command name Farhelm wrote into `text` (Tab's completion, or a prompt put back), while `text` still
     /// holds it; the text alone cannot say what was picked (R-F8PMQ, R-51AQN).
     pub(crate) completed: Option<crate::direct_agent::Completed>,
+    /// The slash-command menu row the user's pick stood on over `text`, by its row id: the open menu's highlighted row,
+    /// or one the menu lost when it closed with the editor. A view made again treats it as a pick that closure lost, so
+    /// Enter does not let the text stand in for a conflicting pick (R-51AQN). `None` with no menu and no lost pick.
+    pub(crate) pick: Option<gpui::SharedString>,
 }
 
 impl PromptDraft {

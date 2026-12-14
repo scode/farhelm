@@ -387,6 +387,21 @@ fn refusal_sentence(words: impl Into<SharedString>) -> HostSentence {
     HostSentence::new(REFUSAL_ID).text(words)
 }
 
+/// Whether reading the draft as `typed` would stand in for `picked`, a menu row (by [`slash::row_id`]) the user picked
+/// that Enter cannot run: one the menu no longer draws, the agent withdrew, or a close lost. That is the case for the
+/// agent's `/clear` (the draft could be a fragment such as `/cl`, sent with its chips as a prompt) and, while the draft
+/// reads as Farhelm's `/clear`, for any row but Farhelm's own `/clear`, which would discard the queue in place of
+/// another pick (R-51AQN). `submit` refuses then, with [`PICK_GONE_TEXT`].
+fn draft_stands_in_for(picked: &SharedString, typed: &Run) -> bool {
+    let clear = slash::Builtin::Clear;
+    let agent_clear = Entry::Agent {
+        name: clear.name().into(),
+        description: None,
+    };
+    *picked == slash::row_id(&agent_clear)
+        || (*typed == Run::NewConversation && *picked != slash::row_id(&Entry::Builtin(clear)))
+}
+
 /// What a prompt the supervisor holds for the agent says after its text: it is the agent's queue, not this view's.
 pub(crate) const HELD_SUFFIX: &str = "  queued at the agent";
 
@@ -604,6 +619,9 @@ struct Browse {
     /// The draft's completed agent command, set aside while the walk shows other entries: an entry is not what Tab
     /// completed, even when it starts with the same name, and the walk's way back to the draft restores it.
     completed: Option<slash::Completed>,
+    /// A pick the menu lost over the draft ([`slash::Slash::lost`]), set aside the same way: an entry that reads the
+    /// same is a prompt of its own, and the way back restores the pick.
+    lost: Option<slash::LostPick>,
 }
 
 /// The transcript rows a press selects, as row indices.
@@ -1085,6 +1103,13 @@ impl DirectAgentView {
         cx: &mut Context<Self>,
     ) -> Option<TunnelPill> {
         tunnels::pill(&self.tunnels, window, cx)
+    }
+
+    /// The row of a pick the menu lost over the current draft, for tests: the premise of the lost-pick tests.
+    #[cfg(test)]
+    pub(crate) fn lost_pick(&self, cx: &App) -> Option<SharedString> {
+        let text = self.composer.as_ref()?.state.text(cx).to_string();
+        self.slash.lost_pick(&text).cloned()
     }
 
     /// The prompts waiting to be sent, for tests.
@@ -1770,10 +1795,11 @@ impl DirectAgentView {
     /// Enter runs the visible choice; failing that, sends the agent command whose name Farhelm wrote into the draft
     /// (Tab's completion, or a prompt that went out and was recalled or put back) while the draft still holds it
     /// ([`slash::Completed`]), as a click on its row would; failing that, reads the draft as a command or prompt. Never
-    /// substitute Farhelm's `/clear` for a different pick or submit the draft for a hidden or withdrawn agent `/clear`
-    /// (R-51AQN), though a recalled or put-back prompt goes out as that prompt whatever its own row's state. With no
-    /// draft ([`Self::has_draft`]: neither text nor chips) Enter answers a waiting request with the option Up and Down
-    /// picked. Chips alone are a prompt, sent or queued like any other (R-P8XKC).
+    /// substitute Farhelm's `/clear` for a different pick or submit the draft for a hidden, withdrawn or lost agent
+    /// `/clear` (R-51AQN): a pick the menu lost when it closed with the editor ([`slash::Slash::lost`]) counts as a
+    /// hidden one until the user edits the draft. A recalled or put-back prompt goes out as that prompt whatever its
+    /// own row's state. With no draft ([`Self::has_draft`]: neither text nor chips) Enter answers a waiting request
+    /// with the option Up and Down picked. Chips alone are a prompt, sent or queued like any other (R-P8XKC).
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(composer) = &self.composer else {
             return;
@@ -1811,11 +1837,6 @@ impl DirectAgentView {
                 // the agent's `/clear` while the draft still says `/cl`. Don't send that fragment and its
                 // chips, or substitute Farhelm's `/clear` for any other pick (R-51AQN). A dismissal counts
                 // even before the next draw drops the highlight.
-                let clear = slash::Builtin::Clear;
-                let agent_clear = Entry::Agent {
-                    name: clear.name().into(),
-                    description: None,
-                };
                 let by_completion = completed.and_then(|completed| completed.run(&text, meta));
                 // A prompt that went out and came back highlights its own name's row in a menu an edit opens over it,
                 // whether or not the agent still offers that row and whether or not the menu is drawn; it is no pick
@@ -1830,16 +1851,16 @@ impl DirectAgentView {
                     .as_ref()
                     .filter(|_| self.slash.is_open(window, cx))
                     .filter(|picked| restored_row.as_ref() != Some(*picked))
-                    .is_some_and(|picked| {
-                        *picked == slash::row_id(&agent_clear)
-                            || (typed == Run::NewConversation
-                                && *picked != slash::row_id(&Entry::Builtin(clear)))
-                    });
+                    .is_some_and(|picked| draft_stands_in_for(picked, &typed));
+                // The same for a pick the menu lost when it closed with the editor (an inert surface, a pane not
+                // shown): nobody dismissed it, so it is still the user's, and Enter asks for a fresh choice rather than
+                // reading the draft until they edit it. The draft, its chips and the queue stay as they are.
+                let lost_pick_gone = self.lost_pick_conflicts(&text);
                 // A completed agent command the agent has since withdrawn is still a pick Farhelm's `/clear` must
                 // not stand in for, with the menu closed or not.
                 let completion_gone =
                     completed.is_some() && by_completion.is_none() && typed == Run::NewConversation;
-                if open_pick_gone || completion_gone {
+                if open_pick_gone || lost_pick_gone || completion_gone {
                     self.clear_refusal = Some(PICK_GONE_TEXT);
                     cx.notify();
                     return;
@@ -1895,6 +1916,7 @@ impl DirectAgentView {
         state.set_text("", window, cx);
         self.chips.clear();
         self.history = None;
+        self.slash.lost = None;
         self.keep_draft(cx);
         self.follow_slash(false, window, cx);
         self.refusal = None;
@@ -1972,6 +1994,7 @@ impl DirectAgentView {
                     .filter(|completed| completed.intact(&text));
                 self.cleared.push((text, completed));
                 state.set_text("", window, cx);
+                self.slash.lost = None;
                 self.history = None;
                 self.keep_draft(cx);
                 // `set_text` raises no edit, so close a menu the cleared draft had open here: left open over an empty
@@ -2249,9 +2272,10 @@ impl DirectAgentView {
                 !completed.restored() && Some(completed.row_id()) != highlighted
             }) {
                 self.slash.completed = None;
-                self.keep_draft(cx);
             }
             self.slash.highlighted = highlighted;
+            // The kept draft carries the pick, so a view made again before the next edit still knows it (R-51AQN).
+            self.keep_draft(cx);
             cx.notify();
             return true;
         }
@@ -2338,19 +2362,26 @@ impl DirectAgentView {
         let Some(newest) = entries.len().checked_sub(1) else {
             return false;
         };
-        let (index, draft, completed) = match (self.history.take(), older) {
+        let (index, draft, completed, lost) = match (self.history.take(), older) {
             (None, false) => return false,
             (None, true) => (
                 newest,
                 state.text(cx).to_string(),
                 self.slash.completed.take(),
+                self.slash.lost.take(),
             ),
             (Some(browse), true) => (
                 browse.index.min(newest).saturating_sub(1),
                 browse.draft,
                 browse.completed,
+                browse.lost,
             ),
-            (Some(browse), false) => (browse.index + 1, browse.draft, browse.completed),
+            (Some(browse), false) => (
+                browse.index + 1,
+                browse.draft,
+                browse.completed,
+                browse.lost,
+            ),
         };
         match entries.get(index) {
             Some((entry, entry_completed)) => {
@@ -2363,12 +2394,15 @@ impl DirectAgentView {
                     index,
                     draft,
                     completed,
+                    lost,
                 });
             }
             None => {
-                // Back at the draft the walk started from: whatever Tab completed in it is the pick again.
+                // Back at the draft the walk started from: whatever Tab completed in it, or a pick the menu lost over
+                // it, is the pick again.
                 state.set_text(draft, window, cx);
                 self.slash.completed = completed;
+                self.slash.lost = lost;
             }
         }
         // A walk is not an edit, so it never opens the menu (R-51AQN); nor may a menu already registered but hidden
@@ -2384,8 +2418,8 @@ impl DirectAgentView {
     /// (R-51AQN).
     fn composer_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.history = None;
-        self.keep_draft(cx);
         self.slash.dismissed = false;
+        self.slash.lost = None;
         self.clear_refusal = None;
         self.slash.highlighted = None;
         self.follow_slash(true, window, cx);
@@ -2399,13 +2433,21 @@ impl DirectAgentView {
         {
             self.slash.highlighted = Some(completed.row_id());
         }
+        // Kept after the menu followed the edit, so the kept pick is the row the new menu shows.
+        self.keep_draft(cx);
         // The ask bar's key hints follow whether the editor holds a draft (`has_draft`). A chip's arrival or removal
         // redraws the bar too.
         cx.notify();
     }
 
     /// Keep the editor's draft and chips for the UI session ([`drafts::keep_prompt`]), so a view made again for the
-    /// session opens on them. Called after every change, the user's and the view's own (`set_text` reports none).
+    /// session opens on them. Called after every change, the user's and the view's own (`set_text` reports none), and
+    /// after every change to the menu's pick (an arrow, a close that lost it).
+    ///
+    /// The kept pick is the row the user's pick stood on: the open menu's highlighted row (their arrow pick, or the
+    /// default it showed), or a pick a close lost. A view made again opens with it as a lost pick, since its menu is
+    /// closed and nobody dismissed the old one (R-51AQN). The default can change with the agent's rows after the last
+    /// keep; a stale one only ever refuses.
     fn keep_draft(&self, cx: &mut App) {
         let text = self
             .composer
@@ -2418,6 +2460,7 @@ impl DirectAgentView {
                 .completed
                 .clone()
                 .filter(|completed| completed.intact(&text)),
+            pick: self.kept_pick(&text, cx),
             text,
             attachments: self
                 .chips
@@ -2426,6 +2469,46 @@ impl DirectAgentView {
                 .collect(),
         };
         drafts::keep_prompt(&self.target.session, draft, cx);
+    }
+
+    /// The row the user's slash-command pick stands on over `text`, for the kept draft ([`Self::keep_draft`]). Only a
+    /// draft that asks for the menu has one: a draft the view just emptied (Ctrl+C, a command that ran) is kept before
+    /// the view closes the menu, whose highlight is then no pick over it.
+    fn kept_pick(&self, text: &str, cx: &App) -> Option<SharedString> {
+        slash::query(text)?;
+        if self.slash.opened() {
+            return self.shown_pick(cx);
+        }
+        self.slash.lost_pick(text).cloned()
+    }
+
+    /// The row the menu shows highlighted, by its row id: the user's arrow pick, or the default for the current draft
+    /// and the agent's rows when they have not moved it. What a close that loses the pick records, and what the kept
+    /// draft carries while the menu is open.
+    fn shown_pick(&self, cx: &App) -> Option<SharedString> {
+        self.slash.highlighted.clone().or_else(|| {
+            self.slash_shown(cx)
+                .and_then(|shown| shown.selected().map(slash::row_id))
+        })
+    }
+
+    /// Whether a pick the menu lost over `text` ([`slash::Slash::lost`]) rules out what Enter would otherwise do:
+    /// reading the draft would stand in for it ([`draft_stands_in_for`]), and it is not the command an intact record
+    /// sends (Tab's completion, or a recalled prompt's own name), which Enter runs as the pick it is. `submit` refuses
+    /// then, and render keeps that refusal up only while this holds.
+    fn lost_pick_conflicts(&self, text: &str) -> bool {
+        let meta = self.transcript.meta();
+        let typed = slash::typed(text, meta);
+        let record_row = self
+            .slash
+            .completed
+            .as_ref()
+            .filter(|completed| completed.intact(text) && completed.run(text, meta).is_some())
+            .map(slash::Completed::row_id);
+        self.slash
+            .lost_pick(text)
+            .filter(|picked| record_row.as_ref() != Some(*picked))
+            .is_some_and(|picked| draft_stands_in_for(picked, &typed))
     }
 
     // ---- The slash-command menu --------------------------------------------------------------------------------------
@@ -2541,9 +2624,10 @@ impl DirectAgentView {
             Run::Refuse(_) => None,
             Run::Fill(text) => {
                 state.set_text_at_end(text, window, cx);
-                self.keep_draft(cx);
                 self.slash.highlighted = None;
                 self.follow_slash(false, window, cx);
+                // Kept once the menu followed the new text, so the kept pick is not the row that filled it.
+                self.keep_draft(cx);
                 return;
             }
             Run::NewConversation => Some(DirectAgentInput::NewConversation),
@@ -3648,6 +3732,12 @@ impl DirectAgentView {
                 self.slash.completed = draft
                     .completed
                     .filter(|completed| completed.intact(&draft.text));
+                // The old view's menu pick, open or already lost: this view's menu is closed and nobody dismissed the
+                // old one, so it is a pick that closure lost (R-51AQN).
+                self.slash.lost = draft.pick.map(|row| slash::LostPick {
+                    row,
+                    draft: draft.text.clone(),
+                });
                 state.set_text(draft.text, window, cx);
                 for (name, path) in draft.attachments {
                     self.add_chip(name, path);
@@ -4497,10 +4587,29 @@ impl Render for DirectAgentView {
         // Keep the prompt and attachment warnings and the clear's notes under the menu and out of the transcript (and
         // thus clear of the upload strip), so a short window hides the menu before it covers one. The anchor goes away
         // with the editor, but the warnings and notes stay beside a closed agent's status line.
-        self.slash.follow(window, cx);
+        // A menu that closed with the editor (the surface went inert, its pane was not shown) was not dismissed: keep
+        // the row it showed highlighted, the user's arrow pick or the default, as a pick Enter must not read the draft
+        // in place of until the user edits it (R-51AQN).
+        // Either way the kept draft follows: a dismissal ends the pick it carried, so a view made again does not take
+        // it for one closure lost.
+        match self.slash.follow(window, cx) {
+            Some(slash::Closed::WithAnchor) => {
+                let pick = self.shown_pick(cx);
+                let draft = self
+                    .composer
+                    .as_ref()
+                    .map(|composer| composer.state.text(cx).to_string())
+                    .unwrap_or_default();
+                self.slash.lose(pick, draft);
+                self.keep_draft(cx);
+            }
+            Some(slash::Closed::ByUser) => self.keep_draft(cx),
+            None => {}
+        }
         // A resize or a change to the advertised rows can bring the pick back without an edit. Retire
         // the warning as soon as Enter would run that row again: the menu's pick shown again, and a
-        // completed agent command advertised again.
+        // completed agent command advertised again, and a lost pick no longer in conflict (the agent
+        // advertising Tab's command again, which Enter then sends).
         if self.clear_refusal == Some(PICK_GONE_TEXT) {
             let text = self
                 .composer
@@ -4514,7 +4623,8 @@ impl Render for DirectAgentView {
             let completion_back = self.slash.completed.as_ref().is_none_or(|completed| {
                 !completed.intact(&text) || completed.run(&text, self.transcript.meta()).is_some()
             });
-            if open_pick_back && completion_back {
+            let lost_pick_back = !self.lost_pick_conflicts(&text);
+            if open_pick_back && completion_back && lost_pick_back {
                 self.clear_refusal = None;
             }
         }

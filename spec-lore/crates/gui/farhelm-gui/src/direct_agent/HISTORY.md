@@ -243,3 +243,15 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   recovered message as a message until it is edited; still allow typing Farhelm's `/clear`); ending the intent on an
   edit of the leading name rather than on any edit, and sending a withdrawn command's prompt as shown, are executor
   decisions within that scope.
+- 2026-12-14 (R-51AQN, R-P8XKC, R-F8PMQ): the slash-command menu closing on its own when the editor goes (the surface
+  inert under the unavailable host's card, its pane not shown) is no dismissal by the user. The row it showed
+  highlighted (an arrow pick, or the default) stays the user's pick until they edit the draft, and Enter refuses where
+  reading the draft would stand in for it (the agent's `/clear`, or any row but Farhelm's own while the draft reads as
+  Farhelm's `/clear`), keeping the draft, chips and queue. Before, every close the layer manager made counted as Escape,
+  so the agent's `/clear` picked with the arrows, then a lost and regained link, left Enter running Farhelm's `/clear`
+  and discarding the queue. Tab's pick already survived any close (the first 2026-12-13 entry), and a lost pick that is
+  the command Tab completed (or a recalled prompt's own name) is still sent as before. Source: PR 4 of the
+  `slash-command-selection` plan, executing the triage decision on `trailing-slash-inert-clear.md` (require a fresh
+  choice if reconnecting lost the selection; keep the draft and attachments); telling the closes apart by whether the
+  editor is still drawn, and keeping a lost pick with the draft so a view made again keeps it, are executor decisions
+  within that scope.
