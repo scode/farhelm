@@ -47,14 +47,14 @@ terminal is in the terminal-links part.
 - R-CQK03: With the matching permission on, the link opens at once without a card.
 - R-3WMPV: Dismiss on a link card refuses the request.
 - R-6D18Q: Link approval cards and tunneled loopback clicks never open a link from the window; the embedded helm opens
-  it through the desktop's native opener (plain clicks on links in a terminal or transcript open directly from the app,
-  subject to R-47Y29 for Mac loopback links).
+  it through the desktop's native opener (plain clicks open directly from the app in transcripts, and in terminals when
+  the terminal link-handling choice lets Farhelm open them, R-VSRPH; subject to R-47Y29 for Mac loopback links).
 
 **Tunnels: the offer and consent**
 
-- R-EAST9: In the Mac app, a loopback link in a remote session's terminal or directly integrated agent's transcript
-  offers Cmd-click to tunnel and open it; the hover names host and port, says a plain click opens on the Mac, and keeps
-  any mismatch warning.
+- R-EAST9: In the Mac app, a loopback link in a remote session's directly integrated agent transcript, or in a terminal
+  when Farhelm handles terminal link clicks (R-VSRPH), offers Cmd-click to tunnel and open it; the hover names host and
+  port, says a plain click opens on the Mac, and keeps any mismatch warning.
 - R-47Y29: In the Mac app, until Farhelm knows whether a session runs on this Mac, a click or Cmd-click on a loopback
   link (R-RN9SB) in its terminal or directly integrated agent's transcript is refused with an explanation; in a remote
   session either click also needs the host-and-port hover on screen at mouse down.
@@ -230,8 +230,10 @@ test:crates/farhelm/tests/e2e/agent_listing_real_stack.rs::browser_link_cli_wait
 
 An approval card's Open or Tunnel answer and a Cmd-click tunnel in a terminal or directly integrated agent's transcript
 never open the link from the window: the request goes to the embedded helm, which opens the link (or the rewritten
-tunnel URL) through the desktop's native opener. Plain clicks on links in a terminal or transcript open directly from
-the desktop app through the native opener without going through the helm.
+tunnel URL) through the desktop's native opener. Plain clicks on links open directly from the desktop app through the
+native opener without going through the helm: always in a directly integrated agent's transcript (R-Z6HX9, R-99F5K), and
+in a terminal when the terminal link-handling choice lets Farhelm open clicks rather than passing them only to the
+program (R-VSRPH).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_cmd_click_asks_the_warning_then_opens_the_tunnel_through_the_helm,
@@ -241,10 +243,13 @@ review
 ### R-EAST9: The Cmd-click tunnel offer
 
 The hover explains that a plain click still opens the link on the Mac, and preserves any OSC hyperlink mismatch warning.
+In a terminal, the offer follows the terminal link-handling choice (R-VSRPH), so passing clicks only to the program
+disables it; a directly integrated agent's transcript always handles link clicks directly (R-Z6HX9, R-99F5K).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_loopback_address_in_a_remote_session_offers_a_tunnel_on_a_mac,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_lookalike_loopback_hyperlink_keeps_its_warning_and_adds_the_hint,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::no_tunnel_is_offered_when_the_program_owns_clicks,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_remote_loopback_address_offers_a_tunnel_and_a_plain_click_opens_it_here,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_cmd_click_asks_the_warning_then_opens_the_tunnel_through_the_helm
 

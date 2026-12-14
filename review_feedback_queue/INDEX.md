@@ -452,9 +452,6 @@ consequences.
 - [`trailing-slash-layout-test.md`](trailing-slash-layout-test.md) — Simulated glyph widths leave actual status line fit
   untested.
 
-- [`trailing-tunnel-gesture-summary.md`](trailing-tunnel-gesture-summary.md) — The rules for opening web links and
-  offering tunnels omit the setting that passes clicks only to the terminal program.
-
 - [`trailing-tunnel-overlay.md`](trailing-tunnel-overlay.md) — A floating indicator can cover part of the warning about
   where a tunnel opens.
 

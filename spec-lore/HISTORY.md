@@ -1581,6 +1581,13 @@ retired: R-0TFT7
   terminal and transcript, and the desktop never learned of a failure after a card's approval; source: the maintainer's
   triage decision of 2026-12-12 (outcome `trailing-tunnel-approval-failure.md`), with the rule wording approved in the
   `tunnels-and-transcript-links` plan's planning answers of 2026-12-13.
+- 2026-12-13 (R-6D18Q, R-EAST9): the maintainer approved, word for word, saying that a plain click on a terminal link
+  opens directly from the app, and a remote loopback link in a terminal offers the Cmd-click tunnel, only while the
+  terminal link-handling choice lets Farhelm handle clicks (R-VSRPH), while a directly integrated agent's transcript
+  always handles them. That was already the behavior; both rules had stated the terminal case without the setting.
+  R-6D18Q's summary keeps the R-47Y29 clause approved on 2026-12-12 beside the new wording; source: the maintainer's
+  triage decision of 2026-12-12 (outcome `trailing-tunnel-gesture-summary.md`), with the rule wording approved in the
+  `tunnels-and-transcript-links` plan's planning answers of 2026-12-13.
 
 ## Agent CLI
 

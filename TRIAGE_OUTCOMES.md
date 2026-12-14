@@ -2274,40 +2274,6 @@
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
 
-## trailing-tunnel-gesture-summary.md
-
-- Outcome: `fix spec`.
-- Assessment: Bundled 2-sub-item spec finding; both sub-items (2 of 2) confirmed on main (04a8d5a6): (1) `link/l10`: In
-  `crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md:69-70`, R-NFHM0's summary describes only recognition, drawn-text
-  layout, and file-link routing, leaving drag/jitter/inert cancellation obligations solely in its detail (lines
-  451-455), while lines 456-464 open with an unqualified "A web address opens on click as printed" and enumerate
-  concrete helper names already documented in `direct_agent/links.rs` (`tunnels::follow_loopback_hover`,
-  `Tunnels::hint`, `place_disclosure`, `tunnels::is_open_gesture`, `Tunnels::open`, `cx.open_url`,
-  `tunnels::notice_line`). Similarly, `crates/gui/farhelm-gui/src/direct_agent/CONTRACT.md:72-75` R-99F5K's summary
-  omits that a click without a visible hover is refused with the terminal's explanation (stated only in detail lines
-  213-214). Both violate `.agents/spec-compliance-review.md:226-230` (conservative standalone summaries; no helper
-  inventory in spec rules). (2) `link/l17`: `CONTRACT/open-url-and-tunnels.md` R-6D18Q (lines 49-50, 228-229) and
-  R-EAST9 (lines 54-56, 236-238) state without qualification that plain clicks on terminal/transcript links open
-  directly from the app and that remote terminal loopback links offer Cmd-click tunnels, omitting the terminal's
-  pass-clicks-to-program-only setting (`CONTRACT/terminal-links.md` R-VSRPH, R-MMYJW, R-8W33D; implemented in
-  `terminal/attached.rs:2639-2641,2849-2852` and `terminal/tunnels.rs:377-379`, whereas `direct_agent/links.rs:255-256`
-  passes `false`). Note `CONTRACT/global.md` R-765KA says general statements need not repeat narrow exceptions
-  everywhere, so whether sub-item 2 needs qualification is a judgment call. Not covered by
-  `plans/queue/link-and-tunnel-consent.md` (its PR 01 edit to R-NFHM0 only updates the style-boundary sentence in
-  detail, not the summaries or R-6D18Q/R-EAST9).
-- Decision: Accepted Q5 per-item recommendation (`fix spec`: Spec summaries are meant to be safe to follow on their own
-  during reviews and edits; tightening these two summary lines and adding a brief pointer to the terminal link setting
-  is a tiny, zero-risk cleanup.) on the 2026-12-12 triage page (submission 1). Planning priority (maintainer): queue
-  this plan at the head of the queue as much as possible so spec reviewers for remaining work see these fixes first.
-- Completion criteria: 1. Update the summary lines of R-NFHM0 (`crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md`)
-  and R-99F5K (`crates/gui/farhelm-gui/src/direct_agent/CONTRACT.md`) so they mention drag/inert cancellation and the
-  visible-disclosure refusal explanation (or point explicitly to detail), qualify R-NFHM0's opening sentence for web
-  addresses, and trim redundant helper-function inventory from R-NFHM0's detail while keeping invariants intact. 2. In
-  `CONTRACT/open-url-and-tunnels.md`, qualify R-6D18Q and R-EAST9 (summaries and details) to note that terminal web
-  clicks follow the terminal link-handling choice (R-VSRPH), while direct-agent transcripts always handle clicks
-  directly (R-Z6HX9, R-99F5K). 3. Run `python3 -B scripts/spec-for check`. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/tunnels-and-transcript-links.md`.
-
 ## trailing-tunnel-overlay.md
 
 - Outcome: `fix spec+code`.
