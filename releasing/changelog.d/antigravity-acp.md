@@ -94,6 +94,12 @@ Switching to a shell tab while holding the mouse button down on a link in an age
 you return to the same link before letting go. Farhelm also cancels the click if you start another click or your Mac
 treats the release as a right-click because you pressed Control partway through.
 
+Links in a reply follow a terminal's click rules too. A refused click stays refused until you move the pointer to
+another link, the reason shows above any approval card, a file download's result replaces an earlier refusal, and a
+link's preview closes when the reply scrolls under the pointer. In a window too small for a preview to fit beside the
+pointer, a click explains that the window needs to be larger. A single line longer than 8,192 characters gets no links,
+as in a terminal.
+
 Only files that have finished uploading go with a prompt, but waiting and running uploads count toward its limit of 32
 attachments. If a drop or paste would put you over the limit, Farhelm uploads none of those files and says so even when
 it also shows a note about an unsent prompt.

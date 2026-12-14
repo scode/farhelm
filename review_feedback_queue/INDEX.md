@@ -397,12 +397,6 @@ consequences.
   — Direct-agent `open_tab` accepts `Link::Connecting`, two Restart rollback paths read `hosts_stopping` outside the
   sessions lock, and direct-agent Restart skips stored/reported conversation validation.
 
-- [`trailing-direct-agent-link-detection-and-disclosure-bugs.md`](trailing-direct-agent-link-detection-and-disclosure-bugs.md)
-  — Direct-agent transcript links lack line-length bounds, reopen refused loopback disclosures, hide late file-link
-  status updates, diverge from terminal refusal/layering rules, and stay pinned over scrolled rows. A second click can
-  open a previously refused tunnel. The larger tunnel preview can cover its own link and a card can hide the reason a
-  click was refused.
-
 - [`trailing-direct-agent-ime-and-escape-focus-bugs.md`](trailing-direct-agent-ime-and-escape-focus-bugs.md) — Stale IME
   marked text after blur/exit locks out session shortcuts, ended direct-agent surfaces mishandle focus/scroll/Mac Copy,
   and idle Escape in an empty prompt editor blocks tooltip and focus-help dismissal. After setup fails, a selection left

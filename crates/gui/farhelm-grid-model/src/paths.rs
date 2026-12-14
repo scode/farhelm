@@ -178,17 +178,21 @@ fn path_tokens(text: &str) -> Vec<(usize, usize)> {
 /// The recognizers are the terminal's own, so a line reads the same here as printed in a terminal: web addresses come
 /// first and own their bytes (a path overlapping one is dropped, as [`GridModel::path_link_at`] lets a printed address
 /// own its cells), and paths follow the same conservative rules. A line over [`MAX_TEXT_UNITS`] UTF-16 units has no
-/// path links at all, as a terminal's over-long logical line has none.
+/// links at all, web or path, as a terminal's over-long logical line has none (R-1A6GH).
+///
+/// The bound is also what keeps this cheap on a transcript: an agent can print one huge unwrapped line (minified
+/// output, a long tool result), and every streamed delta to it rebuilds the row. Counting stops one unit past the
+/// limit, so such a line costs at most [`MAX_TEXT_UNITS`] units of work however long it grows, and neither the
+/// address regex nor the path splitter ever reads it.
 ///
 /// This is recognition only, as everywhere in this crate: a web range still passes [`crate::web_target`] before a click
 /// opens it, and a path still needs the session's host to say what it names (R-F53V8).
 pub fn text_links(text: &str) -> Vec<(LinkKind, std::ops::Range<usize>)> {
+    if text.encode_utf16().take(MAX_TEXT_UNITS + 1).count() > MAX_TEXT_UNITS {
+        return Vec::new();
+    }
     let web = crate::links::text_web_ranges(text);
-    let paths = if text.encode_utf16().count() > MAX_TEXT_UNITS {
-        Vec::new()
-    } else {
-        path_tokens(text)
-    };
+    let paths = path_tokens(text);
     let mut found: Vec<(LinkKind, std::ops::Range<usize>)> = paths
         .into_iter()
         .filter(|&(start, end)| {

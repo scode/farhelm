@@ -2,7 +2,7 @@
 summary = "The layer manager and notices: the one owner of overlays (dialogs, popovers, menus, approval region, pills, cues, tooltips), the z-order ladder and link-cover hit test; the notice center (alone posts and withdraws banners and approval cards), the session row bell, the host rail's notices panel and status sounds."
 depends = ["crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/desktop","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/store"]
 wire_depends = ["crates/farhelm-helm/src/notices","crates/farhelm-helm/src/ui_channel"]
-implements = ["keyboard-focus","desktop-chrome-and-ui","agent-cli-approvals","terminal-links","notifications-alerts","notifications-notices","hosts-ui","helm-connection","launcher-flow","templates-quick-launch","session-status-row","open-url-and-tunnels","direct-agents","session-list","session-view","checkouts-trash"]
+implements = ["keyboard-focus","desktop-chrome-and-ui","agent-cli-approvals","terminal-links","file-links","notifications-alerts","notifications-notices","hosts-ui","helm-connection","launcher-flow","templates-quick-launch","session-status-row","open-url-and-tunnels","direct-agents","session-list","session-view","checkouts-trash"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/layers_tests.rs"
@@ -135,9 +135,10 @@ bell, the host rail's notices panel, status sounds).
   drawn.
 - R-8WQ97: Sequence pill and launch pill have separate slots, each hidden only through the id its show returned.
 - R-T05PQ: The launch pill is unanchored, centered 20 px above the window's bottom and 20 px from its sides.
-- R-FV5SS: A third slot raises the terminal's refused-link explanation above the approval cards.
-- R-GZTRS: Each window draws in one bottom-to-top order, the z-order ladder, and a new slot gets a rung on it first; the
-  terminal link refusal drops below the layers while a layer holds the keyboard (rungs in detail).
+- R-FV5SS: A third slot raises a terminal's or direct-agent transcript's refused-link explanation above the approval
+  cards.
+- R-GZTRS: Each window draws in one bottom-to-top order, the z-order ladder, and a new slot gets a rung on it first; a
+  raised link refusal drops below the layers while a layer holds the keyboard (rungs in detail).
 
 **The approval region and the raised warning**
 
@@ -432,12 +433,13 @@ enforced_by: review
 
 ### R-2B4KQ: Terminal surfaces stay off the disclosure
 
-The terminal's own raised refusal line is kept off the reopened disclosure panel instead of counting as a blocker: it is
-raised only while the panel is held back. The drag-copy notice stays off the disclosure by never opening while the
-disclosure is shown.
+A terminal's or transcript's own raised refusal line is kept off the reopened disclosure panel instead of counting as a
+blocker: it is raised only while the panel is held back. The drag-copy notice stays off the disclosure by never opening
+while the disclosure is shown.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::hovering_again_after_a_refusal_shows_the_display_and_a_click_opens,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_link_refusal_is_raised_above_an_approval_card_while_the_link_is_held_back,
 review
 
 ### R-35JH4: Only what the user started opens a layer
@@ -529,12 +531,15 @@ test:crates/gui/farhelm-gui/src/layers_tests.rs::the_launch_pill_sits_at_the_win
 
 ### R-FV5SS: The refused-link explanation slot
 
-A third anchored slot (`layers::show_terminal_refusal`) puts the terminal's refused-link explanation above the approval
-cards. The ordinary line's placeholder supplies its location and keeps room for a tunnel notice below. The raised line
-takes no input. Moving the pointer off the link lowers the explanation, and a new terminal press clears it.
+A third anchored slot (`layers::show_terminal_refusal`) puts a terminal's or direct-agent transcript's refused-link
+explanation above the approval cards. The ordinary line's placeholder supplies its location and keeps room for a tunnel
+notice below. The raised line takes no input. Moving the pointer off the link lowers the explanation, and a new press in
+that surface clears it.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::with_consent_a_cmd_click_opens_at_once_and_a_refusal_shows_until_dismissed,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_link_refusal_is_raised_above_an_approval_card_while_the_link_is_held_back,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_refusal_hold_ends_when_its_row_is_rebuilt_with_another_link,
 review
 
 ### R-GZTRS: The z-order ladder
@@ -548,8 +553,8 @@ on it, and a new slot gets a rung on the ladder first:
 3. The launch pill, over every dialog but a raised one.
 4. The lowest raised dialog's veil, under the approval cards (R-JTDP4).
 5. The approval region.
-6. The terminal link refusal while the pointer stays on the refused link. While a layer holds the keyboard the refusal
-   is drawn below the layers instead, leaving a confirmation readable.
+6. A terminal's or direct-agent transcript's link refusal while the pointer stays on the refused link. While a layer
+   holds the keyboard the refusal is drawn below the layers instead, leaving a confirmation readable.
 7. The lowest raised layer's box and every layer opened over it, whole, veils included.
 8. The quick-launch sequence pill.
 9. The tooltip, at the top.

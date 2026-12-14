@@ -473,8 +473,9 @@ pub struct AttachedTerminal {
     /// The line stays above approvals as long as the pointer is still on the refused link, even if moving within
     /// the span has already restarted the disclosure.
     refusal_target: Option<RefusalTarget>,
-    /// The display-only copy over the approval cards, anchored to the ordinary message line.
-    refusal_pill: Option<layers::PillId>,
+    /// The explanation's line, and its display-only copy over the approval cards while raised
+    /// ([`super::disclosure::RefusalLine`]).
+    refusal_line: super::disclosure::RefusalLine,
     /// The session's tunnels: what the destination display offers for a remote host's loopback link, and what a
     /// Cmd-click opens through ([`super::tunnels`]). One per session: a tab shares its agent terminal's
     /// ([`AttachedTerminal::sharing`]).
@@ -676,7 +677,7 @@ impl AttachedTerminal {
             refusal_waits_for_hover: false,
             held_back_file: None,
             refusal_target: None,
-            refusal_pill: None,
+            refusal_line: super::disclosure::RefusalLine::default(),
             tunnels,
             files,
             _files: files_watch,
@@ -3212,15 +3213,11 @@ impl AttachedTerminal {
             .is_some_and(|link| link.kind != LinkKind::Path || self.file_hover_ready(link, cx))
     }
 
-    /// Keep the line at its ordinary position even when an approval card could cover it. The hidden placeholder
-    /// preserves its height for the tunnel notice below. It supplies the anchor without announcing a second line.
+    /// Keep the line at its ordinary position even when an approval card could cover it, raising a copy over the cards
+    /// while the refused link's panel is held back ([`super::disclosure::RefusalLine`] does the handoff).
     fn refusal_line(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let pill = self
-            .refusal_pill
-            .filter(|id| layers::pill_shown(*id, window, cx));
-        if self.refusal_pill.is_some() && pill.is_none() {
+        if self.refusal_line.lost(window, cx) {
             // The terminal left the frame. Its cached hover cannot justify raising a notice when it returns.
-            self.refusal_pill = None;
             self.refusal_target = None;
         } else if !self.refusal_still_raised(cx) {
             self.refusal_target = None;
@@ -3232,63 +3229,12 @@ impl AttachedTerminal {
             && self.refusal_target.is_some()
             && !self.inert
             && self.refusal.is_some();
-        if let Some(id) = pill.filter(|_| !raise) {
-            let owner = cx.weak_entity();
-            window.defer(cx, move |window, cx| {
-                layers::hide_pill(id, window, cx);
-                let _ = owner.update(cx, |owner, cx| {
-                    if owner.refusal_pill == Some(id) {
-                        owner.refusal_pill = None;
-                        cx.notify();
-                    }
-                });
-            });
-        }
-        let text = self.refusal.clone()?;
-        if !raise && pill.is_none() {
-            return Some(link_refusal(text, cx));
-        }
-        let anchor = Anchor::for_element("terminal-link-refusal-anchor", window, cx);
-        let tracker = anchor.track();
-        if raise && pill.is_none() {
-            let owner = cx.weak_entity();
-            let expected = text.clone();
-            window.defer(cx, move |window, cx| {
-                let _ = owner.update(cx, |owner, cx| {
-                    // A move, new press or retirement can arrive before the anchor is ready.
-                    if owner.refusal_still_raised(cx)
-                        && owner.refusal_waits_for_hover
-                        && !owner.inert
-                        && owner.refusal.as_ref() == Some(&expected)
-                        && owner.refusal_pill.is_none()
-                    {
-                        let view = cx.new(|_| RefusalPill { text: expected });
-                        owner.refusal_pill =
-                            layers::show_terminal_refusal(view.into(), anchor, window, cx);
-                        if owner.refusal_pill.is_some() {
-                            cx.notify();
-                        }
-                    }
-                });
-            });
-        }
-        // Publish exactly one status during the handoff in either direction, including the frame that removes
-        // the old pill. The placeholder only measures the text and tracks its bounds.
-        let line = if pill.is_some() {
-            disclosure::message_frame(cx)
-                .invisible()
-                .child(text)
-                .into_any_element()
-        } else {
-            link_refusal(text, cx)
-        };
-        Some(
-            div()
-                .relative()
-                .child(line)
-                .child(tracker)
-                .into_any_element(),
-        )
+        let text = self.refusal.clone();
+        // A terminal sets no font or line height of its own over its message lines, so both copies inherit the
+        // window's and already match.
+        let look = super::disclosure::LineLook::default();
+        self.refusal_line
+            .draw(TERMINAL_REFUSAL, text, look, raise, window, cx)
     }
 
     /// Compare the hovered link itself. A redraw can change the link while leaving the pointer in its former cells.
@@ -3327,21 +3273,20 @@ enum RefusalTarget {
     Golden,
 }
 
-/// The same status element paints at either rung without grabbing the pointer or keyboard.
-fn link_refusal(text: SharedString, cx: &App) -> AnyElement {
-    disclosure::message_line("terminal-link-refusal", text.clone(), text, cx)
-}
-
-/// The fixed text from a refused click. Its next press drops this instance before another refusal can replace it.
-struct RefusalPill {
-    text: SharedString,
-}
-
-impl Render for RefusalPill {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div().w_full().child(link_refusal(self.text.clone(), cx))
-    }
-}
+/// The terminal's refused-click explanation: its ids, and when a raised copy may still go up after the frame (a move,
+/// a new press or a retirement can come first).
+const TERMINAL_REFUSAL: super::disclosure::RefusalOwner<AttachedTerminal> =
+    super::disclosure::RefusalOwner {
+        line: "terminal-link-refusal",
+        anchor: "terminal-link-refusal-anchor",
+        slot: |owner| &mut owner.refusal_line,
+        still_raised: |owner, expected, cx| {
+            owner.refusal_still_raised(cx)
+                && owner.refusal_waits_for_hover
+                && !owner.inert
+                && owner.refusal.as_ref() == Some(expected)
+        },
+    };
 
 // ---- The drag-copy notice --------------------------------------------------------------------------------------------
 
@@ -3914,9 +3859,7 @@ impl AttachedTerminal {
     /// modifier, of any button, is the running program's ([`AttachedTerminal::report_press`]) and selects nothing.
     fn press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         // A refused click's explanation stays until the next press in the terminal, as the old app's did.
-        if let Some(id) = self.refusal_pill.take() {
-            layers::hide_pill(id, window, cx);
-        }
+        self.refusal_line.hide(window, cx);
         if self.refusal.take().is_some() {
             cx.notify();
         }

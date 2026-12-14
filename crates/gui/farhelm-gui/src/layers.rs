@@ -157,9 +157,9 @@
 //!    blocking backdrop ([`above_approval_region`] has the decision).
 //! 5. **The approval region** ([`install_approval_region`]). Old: the approval cards at 45 (line 2247), above every
 //!    modal backdrop.
-//! 6. **The terminal link refusal** ([`show_terminal_refusal`]), at its ordinary line's bounds with pointer input
-//!    still going to the approval card beneath it. While a layer holds the keyboard, draw the refusal under the
-//!    layers so it cannot obscure the question there.
+//! 6. **The link refusal** of a terminal or direct-agent transcript ([`show_terminal_refusal`]), at its ordinary
+//!    line's bounds with pointer input still going to the approval card beneath it. While a layer holds the keyboard,
+//!    draw the refusal under the layers so it cannot obscure the question there.
 //! 7. **The raised layers**: the lowest raised layer's box, and every layer opened over it, whole, veils included, each
 //!    over the one before. Old: the tunnel consent dialog at 50 (line 2261). A dialog opened over it would have sat at
 //!    40, under it; here it goes over it, so that the drawn order stays the stack's ([`above_approval_region`]).
@@ -2104,8 +2104,10 @@ pub fn show_pill(pill: Pill, window: &mut Window, cx: &mut App) -> Option<PillId
     show_anchored_pill(pill, |stack| &mut stack.pill, window, cx)
 }
 
-/// Show a terminal refusal over the approval cards when no layer holds the keyboard. The caller anchors it to the
-/// line's normal place and supplies a view without input, so the approval cards' controls keep working underneath.
+/// Show a refused link click's explanation, a terminal's or a direct-agent transcript's, over the approval cards when no
+/// layer holds the keyboard (R-FV5SS). The caller anchors it to the line's normal place and supplies a view without
+/// input, so the approval cards' controls keep working underneath. Both kinds of surface share the one slot through
+/// `terminal::disclosure::RefusalLine`, which notices when a later show replaced its copy.
 pub(crate) fn show_terminal_refusal(
     view: AnyView,
     anchor: Anchor,

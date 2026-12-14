@@ -53,8 +53,10 @@ copy holds, and how a row's links are found and followed.
 **Links**
 
 - R-NFHM0: Beyond R-Z6HX9/R-99F5K, match links across styled host text (excluding escapes and ambiguous fragments) via
-  painted `TextProbe` layout; clicks require one undisturbed primary press/release on the same link with disclosure
-  visible (cancellation and tunnel rules in detail).
+  painted `TextProbe` layout; clicks require one undisturbed primary press/release on the same link, with its disclosure
+  visible when it has one; a clamped self-covering display is held back like a terminal's (R-8CCXS), and a refused
+  click's explanation is raised above approval cards while its link is held back (cancellation, hold and tunnel rules in
+  detail).
 
 ## Rules
 
@@ -514,7 +516,11 @@ that `web_target`'s strict rule refuses is no link. The ask bar's copy of a requ
 The pointer is mapped to a link by the row's drawn text itself (`TextProbe`: the GPUI text layout of the last painted
 frame), never by measuring the monospace face, so wrapping and emphasis cannot shift a link from where it is drawn. A
 probe answers nothing until its row has been painted. A hover is the row, the link's number in the row and what it does;
-a redraw in which the row does not hold that link at that number ends it.
+a redraw in which the row does not hold that link at that number ends it. Scrolling, following new output and rows
+rebuilt in place move text under a pointer that has not moved, so after every paint, while the pointer rests over the
+transcript with no press or selection drag under way, the hover is looked up again where the pointer is: a link that
+moved away loses its hover and its display, and one that moved under the pointer gains them (R-Q76YA's scrolling is
+untouched). The same link found again keeps its hover, its check and any hold.
 
 A click needs one primary press and its matching release on the same link. The press also starts a row selection.
 Another press or a release of a different button anywhere in the window cancels both the pending click and the
@@ -524,8 +530,20 @@ same. A drag past the selection threshold, movement past the click jitter anywhe
 the click.
 
 The terminal's file links take the row, byte range in the row's shown text and path as printed. They handle the check,
-display, click, refusals, save, copy and status line. The display opens by the pointer. A display drawn over the pointer
-keeps the hover and takes the click itself, so the link underneath cannot act.
+display, click, refusals, save, copy and status line. The display opens by the pointer.
+
+A refused click holds its link back, web or file: no display opens for it and no new check starts until the pointer
+reaches another link or leaves, or a redraw draws another link, or none, at its place (a row rebuilt with other text
+ends the hold with the hover, so a different link drawn there is never held back), so a second click with the pointer
+still in place is refused again rather than borrowing a display that reopened under it. A display drawn over a pointer
+that has not moved (taller than the room above and below it, so the layer manager's clamp pushed it back over the
+pointer) holds its link back the same way, as a terminal's does (R-8CCXS, R-5V0FF), and a click on the link then gets
+the "not visible" refusal, except on a file over the download limit, whose click stays silent. A refusal takes the file
+status line's place, and a newer file status (a save or copy starting or finishing) replaces the refusal and ends the
+hold. While the hold lasts the explanation is raised above the approval cards through the layer manager's refusal slot
+(R-FV5SS), sharing the terminal's handoff between the ordinary line and the raised copy, both set in the transcript's
+terminal font and line height so raising it changes neither its look nor its wrapping; the hold also keeps the display
+closed, so the raised line never covers it (R-2B4KQ). A new press in the transcript takes the explanation down.
 
 A web address opens as printed except for the disclosure and tunnel rules in R-99F5K. In the Mac app, hovering over a
 loopback address (R-RN9SB's set) reads the session's tunnels through the terminal's code. For a remote session the
@@ -553,5 +571,13 @@ test:tests.rs::a_click_on_a_checked_path_saves_the_disclosed_file,
 test:tests.rs::a_link_inside_escaped_text_stays_escaped_and_plain,
 test:tests.rs::a_tunnel_at_the_printed_byte_limit_needs_the_whole_encoded_display,
 test:tests.rs::a_shorter_serialization_cannot_qualify_an_overlong_link_for_a_tunnel,
+test:tests.rs::a_refused_loopback_address_stays_held_back_under_a_still_pointer,
+test:tests.rs::a_newer_file_status_replaces_a_link_refusal,
+test:tests.rs::a_file_display_drawn_over_its_pointer_is_held_back_and_a_click_explains_why,
+test:tests.rs::a_link_refusal_is_raised_above_an_approval_card_while_the_link_is_held_back,
+test:tests.rs::the_link_hover_follows_rows_that_move_under_a_still_pointer,
+test:tests.rs::the_link_hover_follows_rows_the_wheel_moves_under_a_still_pointer,
+test:tests.rs::a_link_the_wheel_brings_under_a_still_pointer_gains_the_hover,
+test:tests.rs::a_refusal_hold_ends_when_its_row_is_rebuilt_with_another_link,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::switching_to_a_shell_tab_cancels_a_transcript_link_press,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_late_press_on_a_hidden_transcript_leaves_the_selection_alone

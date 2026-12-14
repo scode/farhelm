@@ -292,6 +292,7 @@ use crate::session::{self, UiSession};
 use crate::terminal::attached::{BATCH, Measured, yield_now};
 use crate::terminal::attachments::{self, Attachments, Offered, Paste, Uploaded};
 use crate::terminal::chrome::{self, Hold, NoticeHold, StatusLine};
+use crate::terminal::disclosure::LineLook;
 use crate::terminal::tunnels::{self, TunnelPill, Tunnels};
 use crate::terminal::{CellMetrics, TextSize, text_size};
 use crate::{render_count, theme, ticker};
@@ -972,6 +973,7 @@ impl DirectAgentView {
             // Nor a link press still pending, as a terminal drops its own: GPUI dispatches input against the last
             // frame drawn, so a release can land before the scrim is, and would open a page or a tunnel.
             self.links.dropped();
+            self.links.lower_refusal();
         } else {
             self.flush();
             if self.is_live() {
@@ -2642,6 +2644,13 @@ impl DirectAgentView {
         }
     }
 
+    /// A frame was painted with the pointer at `pointer`: let the links follow what now lies under it
+    /// ([`TranscriptLinks::repainted`]), unless a selection drag owns the pointer.
+    pub(super) fn transcript_painted(&mut self, pointer: Point<Pixels>, cx: &mut Context<Self>) {
+        let dragging = self.selection.is_some_and(|selection| selection.dragging);
+        self.links.repainted(pointer, dragging, cx);
+    }
+
     // ---- Selection -------------------------------------------------------------------------------------------------
 
     /// A press can still become either a link click or a row selection. Cancel both without copying anything.
@@ -4142,7 +4151,13 @@ impl Render for DirectAgentView {
         // (a failed tunnel read, open or close, R-14Z7Z), over the top of the transcript, stacked as a terminal
         // stacks them over the top of its grid so neither hides the other; they take no room. Neither is drawn under
         // the inert veil (R-CZFGC), where the notice's Dismiss would be a control nobody may use.
-        let link_message = self.links.message(cx);
+        // The transcript's root sets the terminal font and line height, which the explanation's raised copy, drawn
+        // outside the transcript, would otherwise lose.
+        let look = LineLook {
+            font_family: Some(TERMINAL_FONT),
+            line_height: Some(self.metrics.line_height()),
+        };
+        let link_message = self.links.message(look, window, cx);
         let tunnel_notice = tunnels::notice_line(&self.tunnels, window, cx);
         let link_message = (!self.inert && (link_message.is_some() || tunnel_notice.is_some()))
             .then(|| {
@@ -4180,7 +4195,9 @@ impl Render for DirectAgentView {
                 view.links.moved(event.position, cx)
             }))
             .on_hover(cx.listener(|view, hovered: &bool, window, cx| {
-                if !*hovered {
+                if *hovered {
+                    view.links.entered();
+                } else {
                     view.links.left(window, cx);
                 }
             }))
@@ -4418,7 +4435,7 @@ impl Render for DirectAgentView {
                     .children(self.frame.map(|color| chrome::host_frame(color, cx)))
                     .child(transcript)
                     .child(offset_recorder)
-                    .child(self.links.origin_recorder())
+                    .child(self.links.origin_recorder(cx.weak_entity()))
                     .child(super::links::TranscriptLinks::press_follower(
                         cx.weak_entity(),
                     ))

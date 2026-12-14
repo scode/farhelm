@@ -27,7 +27,17 @@
 //!   file gets the underline and the pointing hand, and it or a file over the download limit gets the disclosure,
 //!   drawn by the pointer through the same popover as a terminal's. A click is judged on that painted disclosure, and
 //!   only a downloadable file's can vouch for one, so a click on a file over the limit does nothing. The status line
-//!   and a refused click's explanation sit over the top of the transcript.
+//!   and a refused click's explanation share one place over the top of the transcript, the newer of the two showing.
+//! - **A refusal holds the link back, as a terminal's does** (R-8CCXS, R-KJ5VF). After a refused click no display
+//!   opens for that link, web or file, until the pointer reaches another link or leaves, so a stationary second click
+//!   is judged against no display and refused again rather than borrowing one that reopened under it. A display the
+//!   window could only draw over its own pointer (a long destination in a short window, pushed back over the pointer
+//!   by the layer manager's clamp) is held back the same way, so a click on the link explains how to make it readable
+//!   instead of landing on the display. The explanation is raised above the approval cards while that hold lasts
+//!   ([`RefusalLine`], R-FV5SS), since a card covering the display can cover the ordinary line too.
+//! - **The hover follows the rows under a resting pointer.** Scrolling and following new output move rows without
+//!   moving the pointer, so after every paint the link under the pointer is looked up again
+//!   ([`TranscriptLinks::repainted`]); a display never stays over rows that scrolled past.
 //! - **A click needs a primary press and release on the same link** within the terminal's jitter (R-Y6G4A), with
 //!   no other press or release in between. A press on a link still starts a row selection (R-D132T). A drag from a
 //!   link selects rows and opens nothing. A hidden transcript misses moves and releases, so a switch to a shell tab
@@ -51,13 +61,28 @@ use crate::focus::Mark;
 use crate::host_text::{HostSentence, HostText, TextProbe};
 use crate::layers::{self, Anchor, LayerId, Popover};
 use crate::terminal::attached::CLICK_JITTER;
-use crate::terminal::disclosure::{self, DisclosureView, Drawn, Hidden};
-use crate::terminal::files::{FileDisclosureView, FileLinks, LinkRange};
+use crate::terminal::disclosure::{
+    self, DisclosureView, Drawn, Hidden, LineLook, RefusalLine, RefusalOwner,
+};
+use crate::terminal::files::{ClickAction, FileDisclosureView, FileLinks, LinkRange, StatusShown};
 use crate::terminal::tunnels::{self, Tunnels};
 
 /// The element id of a refused click's explanation, named as the other refusal lines' ids are (`rail_notices`'
-/// `CLEAR_REFUSAL_ID`, say), and how the tests find it.
+/// `CLEAR_REFUSAL_ID`, say), and how the tests find it, raised or not.
 pub(super) const REFUSAL_ID: &str = "direct-agent-link-refusal";
+
+/// The transcript's refused-click explanation for [`RefusalLine`]: its ids, and when a raised copy may still go up
+/// after the frame. An inert surface lowers the copy for good ([`TranscriptLinks::lower_refusal`]), so the check needs
+/// no word from the view about the veil.
+const TRANSCRIPT_REFUSAL: RefusalOwner<DirectAgentView> = RefusalOwner {
+    line: REFUSAL_ID,
+    anchor: "direct-agent-link-refusal-anchor",
+    slot: |view| &mut view.links.refusal_line,
+    still_raised: |view, expected, _| {
+        let links = &view.links;
+        links.raises() && links.refusal.as_ref() == Some(expected)
+    },
+};
 
 /// Where a file disclosure's anchor sits against the pointer, as a terminal's does (`attached`'s
 /// `DISCLOSURE_OFFSET_X` and its neighbours): 12 pixels right of it, from 4 above to 12 below.
@@ -147,8 +172,7 @@ impl Hover {
     }
 }
 
-/// A primary press on a link, followed to its release (`attached`'s `LinkPress`, without the held-back panel, which
-/// does not arise here).
+/// A primary press on a link, followed to its release (`attached`'s `LinkPress`).
 struct Press {
     row: usize,
     link: usize,
@@ -160,7 +184,13 @@ struct Press {
     visibility: Result<(), Hidden>,
     /// The painted file disclosure that vouched for the press, by generation; a later disclosure cannot borrow it.
     disclosure: Option<u64>,
+    /// A downloadable file's display was held back over this link at the press ([`TranscriptLinks::held_back_file`]):
+    /// it can explain a refusal but cannot transfer.
+    file_held_back: bool,
 }
+
+/// The link a hold is on ([`TranscriptLinks::refused`]): its row, its number within the row, and what it points at.
+type Held = (usize, usize, LinkTarget);
 
 /// The destination display beside the pointer (`attached`'s `Disclosure`): a file path's whose check found a
 /// downloadable file or one over the download limit, or a remote loopback address's carrying its host-and-port line. An
@@ -193,10 +223,24 @@ pub(super) struct TranscriptLinks {
     disclosure: Option<Disclosure>,
     disclosure_anchor: Option<Anchor>,
     disclosures: u64,
-    /// A refused click's explanation, until the next press.
+    /// A refused click's explanation, until the next press or a newer file status line ([`StatusShown`]).
     refusal: Option<SharedString>,
-    /// The link a refusal was for: it gets no display and no new check until the pointer reaches another link.
-    refused: Option<(usize, usize)>,
+    /// The link held back, by row, number and target: a refused click's, or one whose display was drawn over its own
+    /// pointer ([`TranscriptLinks::left`]). It gets no display, web or file, and no new check until the pointer
+    /// reaches another link or leaves, a newer file status line ends the hold, or a draw no longer holds that link at
+    /// its place ([`TranscriptLinks::drawn`]). The target is part of it so a different link drawn at the same place
+    /// is never mistaken for the held one.
+    refused: Option<Held>,
+    /// The held-back link was a path whose check had found a downloadable file when its display was held back over the
+    /// pointer, so a click on it is refused as "not visible". A file over the download limit is held back the same way,
+    /// but its click stays silent, as nothing could act on it (R-8CCXS). Ends with the hold.
+    held_back_file: bool,
+    /// The explanation may be raised above the approval cards while the hold lasts (R-FV5SS). Set with a refusal,
+    /// cleared by a press, a newer file status line, the surface going inert, and the raised copy's anchor leaving the
+    /// frame.
+    raise_refusal: bool,
+    /// The explanation's line, and its raised copy ([`RefusalLine`]).
+    refusal_line: RefusalLine,
     /// The session's tunnels, shared with the session's terminals, which say whether a loopback address is a remote
     /// host's port.
     tunnels: Entity<Tunnels>,
@@ -205,10 +249,17 @@ pub(super) struct TranscriptLinks {
     /// The transcript area's top left in window coordinates, recorded at paint, which the disclosure's anchor is placed
     /// against.
     origin: Rc<Cell<Option<Point<Pixels>>>>,
-    /// Where the pointer last moved over the transcript, which tells a display drawn over the pointer from the pointer
-    /// leaving ([`TranscriptLinks::left`]).
+    /// Where the pointer last moved over the transcript, or rested when a paint looked again
+    /// ([`TranscriptLinks::repainted`]), which tells a display drawn over the pointer from the pointer leaving
+    /// ([`TranscriptLinks::left`]).
     pointer: Option<Point<Pixels>>,
+    /// The transcript is hovered, by the last frame's hit test: the pointer is over it and nothing that blocks the
+    /// pointer (a display, an approval card, the inert veil) is over that spot.
+    over: bool,
     _files: Subscription,
+    /// Puts a refused click's explanation away when the file status line shows something newer
+    /// ([`TranscriptLinks::file_status_shown`]).
+    _file_status: Subscription,
 }
 
 impl TranscriptLinks {
@@ -222,6 +273,10 @@ impl TranscriptLinks {
     ) -> Self {
         let files = cx.new(|_| FileLinks::new(session, transfers));
         let watch = cx.observe(&files, |_, _, cx| cx.notify());
+        let status = cx.subscribe(
+            &files,
+            |view: &mut DirectAgentView, _, _: &StatusShown, cx| view.links.file_status_shown(cx),
+        );
         TranscriptLinks {
             files,
             rows: Vec::new(),
@@ -233,11 +288,16 @@ impl TranscriptLinks {
             disclosures: 0,
             refusal: None,
             refused: None,
+            held_back_file: false,
+            raise_refusal: false,
+            refusal_line: RefusalLine::default(),
             tunnels,
             platform: THIS_PLATFORM,
             origin: Rc::default(),
             pointer: None,
+            over: false,
             _files: watch,
+            _file_status: status,
         }
     }
 
@@ -260,7 +320,9 @@ impl TranscriptLinks {
 
     // ---- Drawing --------------------------------------------------------------------------------------------------
 
-    /// Take this draw's rows, and drop a hover or a press whose link the new rows no longer hold at its place.
+    /// Take this draw's rows, and drop a hover, a hold or a press whose link the new rows no longer hold at its place.
+    /// A row rebuilt with other text under a resting pointer must end the hold with the hover: otherwise the raised
+    /// explanation would outlive its link, and a later, different link at that place would be held back with no word.
     pub(super) fn drawn(&mut self, rows: Vec<RowLinks>, cx: &mut Context<DirectAgentView>) {
         self.rows = rows;
         let holds = |row: usize, link: usize, target: &LinkTarget, rows: &[RowLinks]| {
@@ -269,12 +331,19 @@ impl TranscriptLinks {
                 .is_some_and(|held| held == target)
         };
         if self
+            .refused
+            .as_ref()
+            .is_some_and(|(row, link, target)| !holds(*row, *link, target, &self.rows))
+        {
+            self.end_hold();
+            cx.notify();
+        }
+        if self
             .hover
             .as_ref()
             .is_some_and(|hover| !holds(hover.row, hover.link, &hover.target, &self.rows))
         {
-            self.hover = None;
-            cx.notify();
+            self.hover_to(None, cx);
         }
         if self
             .press
@@ -351,7 +420,8 @@ impl TranscriptLinks {
     /// anchor to draw in the transcript area. A disclosed path ([`TranscriptLinks::file_disclosed`]) or a remote
     /// loopback address under the pointer gets a display, opened after this frame once its anchor is drawn; another
     /// link, none, or a display a press closed, once the press ended, gets a fresh one or none. One closed with no
-    /// press (Escape) stays closed while the pointer rests on the same link.
+    /// press (Escape) stays closed while the pointer rests on the same link, and a held-back link
+    /// ([`TranscriptLinks::refused`]) gets none.
     pub(super) fn place_disclosure(
         &mut self,
         pressing: bool,
@@ -359,16 +429,22 @@ impl TranscriptLinks {
         cx: &mut Context<DirectAgentView>,
     ) -> Option<AnyElement> {
         let pressing = pressing || self.press.is_some();
-        let wanted = self.hover.as_ref().and_then(|hover| match &hover.target {
-            LinkTarget::File(link) if self.file_disclosed(link, cx) => {
-                Some((hover.target.clone(), hover.at, None))
-            }
-            LinkTarget::File(_) => None,
-            LinkTarget::Web(_) => self
-                .destination(&hover.target, cx)
-                .hint()
-                .map(|hint| (hover.target.clone(), hover.at, Some(hint))),
-        });
+        // A held-back web address gets no display either, as a held-back path gets none from `file_disclosed`:
+        // reopening one under a pointer that has not moved would let a second click borrow it.
+        let wanted = self
+            .hover
+            .as_ref()
+            .filter(|_| self.refused.is_none())
+            .and_then(|hover| match &hover.target {
+                LinkTarget::File(link) if self.file_disclosed(link, cx) => {
+                    Some((hover.target.clone(), hover.at, None))
+                }
+                LinkTarget::File(_) => None,
+                LinkTarget::Web(_) => self
+                    .destination(&hover.target, cx)
+                    .hint()
+                    .map(|hint| (hover.target.clone(), hover.at, Some(hint))),
+            });
         if let Some(shown) = &mut self.disclosure
             && !shown.pressed
             && !shown.dismissed
@@ -511,12 +587,24 @@ impl TranscriptLinks {
         )
     }
 
-    /// A canvas recording the transcript area's top left, for the anchor ([`TranscriptLinks::anchor_element`]).
-    pub(super) fn origin_recorder(&self) -> impl IntoElement + use<> {
+    /// A canvas recording the transcript area's top left, for the anchor ([`TranscriptLinks::anchor_element`]), and
+    /// asking after each paint what lies under the resting pointer now ([`DirectAgentView::transcript_painted`]). It
+    /// is drawn after the transcript, so the rows' probes hold this frame's layout by then, and its deferred step runs
+    /// after the transcript's own hover update for the frame.
+    pub(super) fn origin_recorder(
+        &self,
+        view: WeakEntity<DirectAgentView>,
+    ) -> impl IntoElement + use<> {
         let origin = self.origin.clone();
         gpui::canvas(
             move |bounds, _, _| origin.set(Some(bounds.origin)),
-            |_, (), _, _| (),
+            move |_, (), window, cx| {
+                let pointer = window.mouse_position();
+                let view = view.clone();
+                window.defer(cx, move |_, cx| {
+                    let _ = view.update(cx, |view, cx| view.transcript_painted(pointer, cx));
+                });
+            },
         )
         .absolute()
         .top_0()
@@ -524,17 +612,50 @@ impl TranscriptLinks {
         .size_full()
     }
 
-    /// The line over the top of the transcript: a refused click's explanation, or else the file links' status line
-    /// (`FileLinks::status_line`), as a terminal shows them.
-    pub(super) fn message(&self, cx: &App) -> Option<AnyElement> {
-        match &self.refusal {
-            Some(text) => Some(disclosure::message_line(
-                REFUSAL_ID,
-                text.clone(),
-                text.clone(),
-                cx,
-            )),
-            None => self.files.read(cx).status_line(cx),
+    /// The line over the top of the transcript: a refused click's explanation, raised above the approval cards while
+    /// its link is held back ([`RefusalLine`]), or else the file links' status line (`FileLinks::status_line`), as a
+    /// terminal shows them. Called every frame, the inert one included, so a raised copy is taken down as soon as it
+    /// should go. `look` is the transcript's own text style, which the explanation's raised copy must carry with it
+    /// ([`LineLook`]); the status line inherits it in place.
+    pub(super) fn message(
+        &mut self,
+        look: LineLook,
+        window: &mut Window,
+        cx: &mut Context<DirectAgentView>,
+    ) -> Option<AnyElement> {
+        if self.refusal_line.lost(window, cx) {
+            // The transcript left the frame (a shell tab is shown). The hover it raised for is stale when it returns.
+            self.raise_refusal = false;
+        }
+        let raise = self.raises();
+        let text = self.refusal.clone();
+        self.refusal_line
+            .draw(TRANSCRIPT_REFUSAL, text, look, raise, window, cx)
+            .or_else(|| self.files.read(cx).status_line(cx))
+    }
+
+    /// Whether the explanation is raised now: there is one, its link is still held back, and nothing lowered it.
+    fn raises(&self) -> bool {
+        self.raise_refusal && self.refused.is_some() && self.refusal.is_some()
+    }
+
+    /// The surface went inert: its explanation is not drawn under the veil, and when the veil goes the hover it was
+    /// raised for is stale, as a terminal's is (`AttachedTerminal::set_inert`).
+    pub(super) fn lower_refusal(&mut self) {
+        self.raise_refusal = false;
+    }
+
+    /// The file status line shows something new (a save or copy started or finished): it replaces a refused click's
+    /// explanation, as in a terminal (`AttachedTerminal::file_status_shown`), so a late result or failure is seen
+    /// rather than hidden behind the refusal and cleared with it at the next press (R-9XT34, R-NY7J3). The hold ends
+    /// with it, so a display held back over its pointer is drawn again, and held back again if it still covers it.
+    fn file_status_shown(&mut self, cx: &mut Context<DirectAgentView>) {
+        let refused = self.refusal.take().is_some();
+        let held = self.refused.take().is_some();
+        self.held_back_file = false;
+        self.raise_refusal = false;
+        if refused || held {
+            cx.notify();
         }
     }
 
@@ -582,26 +703,92 @@ impl TranscriptLinks {
         }
     }
 
-    /// The pointer left the transcript. A file display drawn over the pointer takes the hover from the transcript
-    /// without the pointer moving; that keeps the hover (and the display) rather than closing the display, uncovering
-    /// the pointer and opening it again without end. A click then lands on the display, never on the link under it.
+    /// The pointer is over the transcript again, by this frame's hit test.
+    pub(super) fn entered(&mut self) {
+        self.over = true;
+    }
+
+    /// The pointer left the transcript, or something that blocks the pointer was drawn over it.
+    ///
+    /// When that something is the hovered link's own display, drawn over a pointer that has not moved, the pointer did
+    /// not leave: the layer manager pushed a display taller than the room above and below the pointer back over it (a
+    /// long destination in a short window). Clearing the hover would close the display, uncover the pointer and open it
+    /// again, every frame; keeping the display would leave a click on the link landing on the display with no word of
+    /// why. So, as a terminal does (R-8CCXS, `AttachedTerminal::display_covers_pointer`), the link is held back with
+    /// the hover kept ([`TranscriptLinks::refused`]) until the pointer reaches another link or leaves, and a click on it
+    /// then finds no display and gets the "not visible" refusal, whose advice (enlarge the window) is what helps. A
+    /// downloadable file's readiness is read before the hold withdraws it ([`TranscriptLinks::held_back_file`]).
     pub(super) fn left(&mut self, window: &Window, cx: &mut Context<DirectAgentView>) {
+        self.over = false;
         let pointer = window.mouse_position();
-        let covered = self.hover.is_some()
-            && self.pointer == Some(pointer)
+        let covered = self.pointer == Some(pointer)
             && self
                 .disclosure
                 .as_ref()
                 .and_then(|shown| shown.drawn.get())
                 .is_some_and(|panel| panel.bounds.contains(&pointer));
-        if !covered {
-            self.hover_to(None, cx);
+        if let Some(hover) = self.hover.as_ref().filter(|_| covered) {
+            self.held_back_file = match &hover.target {
+                LinkTarget::File(link) => self.file_ready(link, cx),
+                LinkTarget::Web(_) => false,
+            };
+            self.refused = Some((hover.row, hover.link, hover.target.clone()));
+            cx.notify();
+            return;
         }
+        self.hover_to(None, cx);
+    }
+
+    /// A frame was painted with the pointer at `pointer`: follow the link under it, if any, as a move there would.
+    /// Scrolling, following new output and rows rebuilt in place all move text under a pointer that has not moved,
+    /// and only this sees it (a terminal looks again the same way once its grid is drawn). Nothing changes while the
+    /// pointer is off the transcript or a selection is being dragged or a link press is pending: those keep their own
+    /// gesture. The same link found again keeps its hover, its check and its hold.
+    ///
+    /// The search goes over every row's probe, which costs a few comparisons per wrapped line and only runs on frames
+    /// the transcript already redraws in full.
+    pub(super) fn repainted(
+        &mut self,
+        pointer: Point<Pixels>,
+        dragging: bool,
+        cx: &mut Context<DirectAgentView>,
+    ) {
+        if !self.over || dragging || self.press.is_some() {
+            return;
+        }
+        self.pointer = Some(pointer);
+        let still = self.hover.as_ref().is_some_and(|hover| {
+            self.link_at(hover.row, pointer)
+                .is_some_and(|(link, target)| link == hover.link && target == hover.target)
+        });
+        if still {
+            return;
+        }
+        let found = (0..self.rows.len()).find_map(|row| {
+            self.link_at(row, pointer).map(|(link, target)| Hover {
+                row,
+                link,
+                target,
+                at: pointer,
+            })
+        });
+        self.hover_to(found, cx);
     }
 
     /// Make `hover` the hover, keeping the old one (and where it started) when it is the same link. Reaching another
-    /// link, or none, ends a refusal's hold.
+    /// link, or none, ends a hold, and the explanation drops back to its ordinary line.
     fn hover_to(&mut self, hover: Option<Hover>, cx: &mut Context<DirectAgentView>) {
+        // The hold is judged before the same-hover shortcut: a hold can outlast the hover it was set on (no hover,
+        // then no hover again), and must still end when the pointer is on no link or on another one.
+        let held_here = |(row, link, target): &Held| {
+            hover.as_ref().is_some_and(|hover| {
+                hover.row == *row && hover.link == *link && hover.target == *target
+            })
+        };
+        if self.refused.as_ref().is_some_and(|held| !held_here(held)) {
+            self.end_hold();
+            cx.notify();
+        }
         let same = match (&self.hover, &hover) {
             (Some(old), Some(new)) => old.same_link(new),
             (None, None) => true,
@@ -610,23 +797,27 @@ impl TranscriptLinks {
         if same {
             return;
         }
-        if self.refused.is_some()
-            && self.refused != hover.as_ref().map(|hover| (hover.row, hover.link))
-        {
-            self.refused = None;
-        }
         self.hover = hover;
         cx.notify();
     }
 
+    /// End the hold and what lasts only with it: a held-back file's readiness and the raised explanation, which drops
+    /// back to its ordinary line.
+    fn end_hold(&mut self) {
+        self.refused = None;
+        self.held_back_file = false;
+        self.raise_refusal = false;
+    }
+
     /// Before anything handles a press in the transcript (the layer manager closes the display on a press outside
     /// it), record whether the display of the link under it was fully visible, and clear what a press clears: a
-    /// refused click's explanation and a failed transfer's status line.
+    /// refused click's explanation, raised or not, and a failed transfer's status line. The hold stays: only the
+    /// pointer reaching another link ends it.
     pub(super) fn capture_press(
         &mut self,
         button: MouseButton,
         position: Point<Pixels>,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<DirectAgentView>,
     ) {
         self.press_visibility = (button == MouseButton::Left)
@@ -637,6 +828,8 @@ impl TranscriptLinks {
                     .is_some_and(|(link, _)| link == hover.link)
             })
             .map(|hover| self.click_visibility(&hover.target, window, cx));
+        self.refusal_line.hide(window, cx);
+        self.raise_refusal = false;
         if self.refusal.take().is_some() {
             cx.notify();
         }
@@ -690,6 +883,11 @@ impl TranscriptLinks {
         self.press = Some(Press {
             destination,
             visibility,
+            file_held_back: self.held_back_file
+                && self
+                    .refused
+                    .as_ref()
+                    .is_some_and(|held| *held == (row, link, target.clone())),
             disclosure: match &target {
                 LinkTarget::File(file) => self
                     .disclosure
@@ -794,12 +992,13 @@ impl TranscriptLinks {
             return;
         }
         let current = self.destination(&press.target, cx);
+        let held = (press.row, press.link, press.target.clone());
         match press.target {
             LinkTarget::Web(url) => {
                 if let Err(reason) = press.destination.check(current, press.visibility) {
-                    self.refusal = Some(reason.into());
-                    self.refused = Some((press.row, press.link));
-                    cx.notify();
+                    self.refuse(reason, held, cx);
+                    // The refusal takes the file status line's place, as in a terminal: the newer of the two shows.
+                    self.files.update(cx, |files, cx| files.clear_status(cx));
                     return;
                 }
                 // Give the helm the same printed bytes that qualified for the tunnel offer (R-EAST9).
@@ -818,24 +1017,44 @@ impl TranscriptLinks {
                 }
             }
             LinkTarget::File(link) => {
-                let Some(shown) = self
-                    .disclosure
-                    .as_ref()
-                    .filter(|shown| Some(shown.generation) == press.disclosure)
-                else {
-                    return;
+                let refusal = if press.file_held_back {
+                    // The display was held back over the pointer: no display could vouch for the click, and the
+                    // file links' own judgement needs one, so the refusal is given here, in the file links' words.
+                    self.files.update(cx, |files, cx| files.clear_status(cx));
+                    let action = ClickAction::of(modifiers, self.platform);
+                    Some(Hidden::NotVisible.file_words(action))
+                } else {
+                    let Some(shown) = self
+                        .disclosure
+                        .as_ref()
+                        .filter(|shown| Some(shown.generation) == press.disclosure)
+                    else {
+                        return;
+                    };
+                    let released = disclosure::visibility(&shown.drawn, window);
+                    self.files.update(cx, |files, cx| {
+                        files.clicked(&link, press.visibility, released, modifiers, cx)
+                    })
                 };
-                let released = disclosure::visibility(&shown.drawn, window);
-                let refusal = self.files.update(cx, |files, cx| {
-                    files.clicked(&link, press.visibility, released, modifiers, cx)
-                });
                 if let Some(refusal) = refusal {
-                    self.refusal = Some(refusal.into());
-                    self.refused = Some((press.row, press.link));
-                    cx.notify();
+                    self.refuse(refusal, held, cx);
                 }
             }
         }
+    }
+
+    /// Refuse the click on link `held` with `words`: show them, raised above the approval cards while the link stays
+    /// held back, and hold the link back until the pointer reaches another one.
+    fn refuse(
+        &mut self,
+        words: impl Into<SharedString>,
+        held: Held,
+        cx: &mut Context<DirectAgentView>,
+    ) {
+        self.refusal = Some(words.into());
+        self.refused = Some(held);
+        self.raise_refusal = true;
+        cx.notify();
     }
 
     /// Where to point at link `link` of row `row`, for tests.
@@ -850,6 +1069,19 @@ impl TranscriptLinks {
     pub(super) fn hover_visibility(&self, window: &Window, cx: &App) -> Result<(), Hidden> {
         let hover = self.hover.as_ref().expect("the pointer is over a link");
         self.click_visibility(&hover.target, window, cx)
+    }
+
+    /// Whether a link is held back now, for tests: refused, or its display drawn over its own pointer.
+    #[cfg(test)]
+    pub(super) fn held_back(&self) -> bool {
+        self.refused.is_some()
+    }
+
+    /// Whether the file links have a status line to show (a save started, finished or failed), for tests, which
+    /// cannot read it in the frame while a refusal holds its place.
+    #[cfg(test)]
+    pub(super) fn file_status_pending(&self, cx: &App) -> bool {
+        self.files.read(cx).status_line(cx).is_some()
     }
 
     /// Move the recorded panel below the window, leaving the link exposed so a test can press it and

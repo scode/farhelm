@@ -28,9 +28,10 @@ use std::rc::Rc;
 
 use farhelm_grid_model::{LinkDisclosure, WarningReason};
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, FontWeight, HighlightStyle, HitboxBehavior, HitboxId,
-    InteractiveElement, IntoElement, ParentElement, Pixels, Render, Stateful,
-    StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, Bounds, Context, Div, FontWeight, HighlightStyle,
+    HitboxBehavior, HitboxId, InteractiveElement, IntoElement, ParentElement, Pixels, Render,
+    Stateful, StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder as _,
+    px,
 };
 
 use super::files::ClickAction;
@@ -229,7 +230,18 @@ pub(crate) fn message_line(
     content: impl IntoElement,
     cx: &App,
 ) -> gpui::AnyElement {
-    message_frame(cx)
+    message_line_in(message_frame(cx), id, label, content)
+}
+
+/// [`message_line`]'s status element around an already styled `frame`, for a line whose text follows its surface's
+/// own look ([`LineLook`]).
+fn message_line_in(
+    frame: Div,
+    id: &'static str,
+    label: gpui::SharedString,
+    content: impl IntoElement,
+) -> gpui::AnyElement {
+    frame
         .id(id)
         .debug_selector(move || id.into())
         .role(crate::components::Role::Status)
@@ -250,6 +262,198 @@ pub(super) fn message_frame(cx: &App) -> Div {
         .bg(theme::color(palette.bg_2))
         .text_color(theme::color(palette.fg_1))
         .text_size(metrics::TEXT_SM)
+}
+
+// ---- A refused click's explanation, at its line or raised ----------------------------------------------------------
+
+/// The text style a surface's message line takes from the surface, set on the line itself rather than inherited, so
+/// that its raised copy looks the same. The raised copy is drawn in the layer manager's tree, outside the surface, and
+/// inherits nothing from it: without this a directly integrated agent's transcript, whose lines are set in the terminal
+/// font at its line height, would see the explanation change font and height (and maybe wrap differently) as it is
+/// raised. The default inherits, as a terminal's line does, whose surface sets neither.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct LineLook {
+    /// The font family the line is set in, or `None` to inherit.
+    pub(crate) font_family: Option<&'static str>,
+    /// The line height, or `None` to inherit.
+    pub(crate) line_height: Option<Pixels>,
+}
+
+impl LineLook {
+    /// `frame` with this look set on it.
+    fn apply(self, frame: Div) -> Div {
+        frame
+            .when_some(self.font_family, |frame, family| frame.font_family(family))
+            .when_some(self.line_height, |frame, height| frame.line_height(height))
+    }
+}
+
+/// What [`RefusalLine`] needs to know about the surface `T` that owns one, given once as a constant by each owner.
+pub(crate) struct RefusalOwner<T> {
+    /// The status line's element id, which tests and assistive technology read the explanation by, raised or not.
+    pub(crate) line: &'static str,
+    /// The element id of the anchor the raised copy is placed by.
+    pub(crate) anchor: &'static str,
+    /// Where the owner keeps its [`RefusalLine`], for the steps that run after the frame.
+    pub(crate) slot: fn(&mut T) -> &mut RefusalLine,
+    /// Whether the owner still wants explanation `text` raised, asked again after the frame because a move, a new
+    /// press or a retirement can come first.
+    pub(crate) still_raised: fn(&T, &gpui::SharedString, &App) -> bool,
+}
+
+impl<T> Clone for RefusalOwner<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for RefusalOwner<T> {}
+
+/// A refused link click's explanation, which a terminal and a directly integrated agent's transcript draw the same way:
+/// on its ordinary line over the top of the surface, or raised above the approval cards (R-FV5SS) while the owner says
+/// so. An approval card can cover the ordinary line, and a click refused because a card covered the link's display
+/// would then hide its own reason.
+///
+/// The owner decides when to raise; this owns the handoff between the two rungs. While raised, the ordinary line stays
+/// as an invisible placeholder of the same height, so the tunnel notice stacked under it keeps its place and the raised
+/// copy has an anchor, and exactly one of the two is the announced status in every frame, the frame that takes the
+/// raised copy down included. The raised copy is display only (R-FQ0R9): a press on it reaches the card under it.
+///
+/// The owner must also keep two rules this cannot see: raise only while the link's display is held back, so the raised
+/// line never paints over a reopened display the cover check cannot see it on (R-2B4KQ), and take the raised copy down
+/// at once on a new press in the surface ([`RefusalLine::hide`]).
+#[derive(Default)]
+pub(crate) struct RefusalLine {
+    /// The raised copy, while the layer manager shows it.
+    pill: Option<crate::layers::PillId>,
+}
+
+impl RefusalLine {
+    /// Forget a raised copy the layer manager no longer shows, which it drops with no word to the owner when the
+    /// anchor leaves the frame (the surface was hidden, or the owner drew no line). Returns whether that happened, so
+    /// the owner can stop raising: the hover it raised for is stale once the surface comes back.
+    pub(crate) fn lost(&mut self, window: &Window, cx: &App) -> bool {
+        let lost = self
+            .pill
+            .is_some_and(|id| !crate::layers::pill_shown(id, window, cx));
+        if lost {
+            self.pill = None;
+        }
+        lost
+    }
+
+    /// Take the raised copy down now: a new press in the surface clears the explanation.
+    pub(crate) fn hide(&mut self, window: &mut Window, cx: &mut App) {
+        if let Some(id) = self.pill.take() {
+            crate::layers::hide_pill(id, window, cx);
+        }
+    }
+
+    /// The element to draw where the explanation `text` belongs, or `None` when there is no explanation. Call
+    /// [`RefusalLine::lost`] first in the same frame.
+    ///
+    /// With `raise`, the raised copy is shown after this frame, once the placeholder's anchor is drawn, and only if
+    /// the owner's [`RefusalOwner::still_raised`] still holds for that text then. Without it, a raised copy is taken
+    /// down after this frame. The line, its placeholder and the raised copy all take `look`; a raised copy keeps the
+    /// look it went up with, as it keeps its text.
+    pub(crate) fn draw<T: 'static>(
+        &mut self,
+        owner: RefusalOwner<T>,
+        text: Option<gpui::SharedString>,
+        look: LineLook,
+        raise: bool,
+        window: &mut Window,
+        cx: &mut Context<T>,
+    ) -> Option<AnyElement> {
+        let RefusalOwner {
+            line: line_id,
+            anchor: anchor_id,
+            slot,
+            still_raised,
+        } = owner;
+        if let Some(id) = self.pill.filter(|_| !raise) {
+            let owner = cx.weak_entity();
+            window.defer(cx, move |window, cx| {
+                crate::layers::hide_pill(id, window, cx);
+                let _ = owner.update(cx, |owner, cx| {
+                    let line = slot(owner);
+                    if line.pill == Some(id) {
+                        line.pill = None;
+                        cx.notify();
+                    }
+                });
+            });
+        }
+        let text = text?;
+        if !raise && self.pill.is_none() {
+            return Some(message_line_in(
+                look.apply(message_frame(cx)),
+                line_id,
+                text.clone(),
+                text,
+            ));
+        }
+        let anchor = crate::layers::Anchor::for_element(anchor_id, window, cx);
+        let tracker = anchor.track();
+        if raise && self.pill.is_none() {
+            let owner = cx.weak_entity();
+            let expected = text.clone();
+            window.defer(cx, move |window, cx| {
+                let _ = owner.update(cx, |owner, cx| {
+                    if !still_raised(owner, &expected, cx) || slot(owner).pill.is_some() {
+                        return;
+                    }
+                    let view = cx.new(|_| RefusalPill {
+                        id: line_id,
+                        text: expected,
+                        look,
+                    });
+                    let shown =
+                        crate::layers::show_terminal_refusal(view.into(), anchor, window, cx);
+                    slot(owner).pill = shown;
+                    if shown.is_some() {
+                        cx.notify();
+                    }
+                });
+            });
+        }
+        // The placeholder only measures the text and tracks its bounds; the announced status is the raised copy.
+        let line = if self.pill.is_some() {
+            look.apply(message_frame(cx))
+                .invisible()
+                .child(text)
+                .into_any_element()
+        } else {
+            message_line_in(look.apply(message_frame(cx)), line_id, text.clone(), text)
+        };
+        Some(
+            div()
+                .relative()
+                .child(line)
+                .child(tracker)
+                .into_any_element(),
+        )
+    }
+}
+
+/// The raised copy's view: the fixed text of one refusal. The owner's next press takes this instance down before
+/// another refusal can replace it.
+struct RefusalPill {
+    id: &'static str,
+    text: gpui::SharedString,
+    /// The owner's line look, so the copy matches the line it stands in for.
+    look: LineLook,
+}
+
+impl Render for RefusalPill {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div().w_full().child(message_line_in(
+            self.look.apply(message_frame(cx)),
+            self.id,
+            self.text.clone(),
+            self.text.clone(),
+        ))
+    }
 }
 
 /// The panel's view: one disclosure, as the grid model judged it when the hover started (R-7ED6A: the warning is
