@@ -2258,10 +2258,18 @@ impl AcpDriver {
     }
 
     /// Whether a prompt sent now goes to the agent rather than waiting: the
-    /// session is ready, and no turn is open or the open one takes a prompt
-    /// ([`Self::mid_turn_open`]).
+    /// session is ready, no permission request waits on the user, and no
+    /// turn is open or the open one takes a prompt ([`Self::mid_turn_open`]).
+    ///
+    /// The permission check stands on its own, not only inside
+    /// `mid_turn_open`: a request can wait with no turn open (one the agent
+    /// made between turns, or one a checkpoint kept), and a prompt waits for
+    /// the user's answer then too (`CONTRACT/harness-antigravity.md`,
+    /// R-7SXR6). Answering it sends what waited.
     fn takes_prompt_now(&self) -> bool {
-        self.state.phase == Phase::Ready && (self.state.turn.is_none() || self.mid_turn_open())
+        self.state.phase == Phase::Ready
+            && self.state.permissions.is_empty()
+            && (self.state.turn.is_none() || self.mid_turn_open())
     }
 
     /// Send the queued prompts the agent takes now, oldest first: one when
@@ -2309,6 +2317,16 @@ impl AcpDriver {
         self.state
             .requests
             .retain(|request| request.id != turn.rpc_id);
+        // A permission request still waiting when the turn it was asked in
+        // is over can never be acted on: the agent has moved on (a cancel
+        // raced the request, or the agent gave up on it), so it is answered
+        // cancelled rather than left to hold the session in Waiting and
+        // every later prompt behind it (`CONTRACT.md`, R-HCKBW). An agent
+        // that ended is told nothing here (`on_end` resolves its requests
+        // for viewers), and a superseded turn had none (`mid_turn_open`).
+        if how == TurnEnd::Over {
+            self.withdraw_permissions(true, out);
+        }
         out.event(DirectAgentOutput::TurnFinished {
             turn: turn.turn,
             stop_reason,
@@ -2604,6 +2622,24 @@ impl AcpDriver {
             Some("while the conversation was being loaded")
         } else if other_conversation {
             Some("for a conversation that is no longer the session's")
+        } else if self
+            .state
+            .turn
+            .as_ref()
+            .is_some_and(|turn| turn.cancel_sent)
+        {
+            // The user already cancelled this turn, and the cancel answered
+            // every request pending then. One the agent wrote before it read
+            // the cancel would otherwise hold the cancelled turn in Waiting
+            // until a second cancel (`CONTRACT.md`, R-HCKBW). It is answered
+            // as the cancel answered the others, with no notice: the race is
+            // an ordinary interrupt's, and the user asked for exactly this.
+            out.send(
+                OutboundKind::PermissionAnswer,
+                &json!({ "jsonrpc": "2.0", "id": id,
+                         "result": { "outcome": { "outcome": "cancelled" } } }),
+            );
+            return;
         } else if self.state.permissions.len() >= MAX_PENDING_PERMISSIONS {
             Some("while too many requests were waiting")
         } else if params.options.is_empty() {

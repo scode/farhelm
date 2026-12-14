@@ -2101,6 +2101,190 @@ fn a_cancel_with_no_turn_open_does_nothing_and_a_turn_is_cancelled_once() {
     assert_eq!(cancels, 1, "sent {:?}", &agent.sent[from..]);
 }
 
+/// The cancelled answer the driver sends a permission request with `id`.
+fn cancelled_answer(id: u64) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "result": { "outcome": { "outcome": "cancelled" } } })
+}
+
+/// Why: the desktop interrupts as soon as the user presses Esc, and the
+/// agent may already have written a permission request it had not yet
+/// matched against the cancel. Kept, that request held the cancelled turn
+/// in Waiting until a second Esc, or for good if the turn then finished
+/// (R-HCKBW).
+///
+/// Specified: after a cancel was sent on the open turn, a permission
+/// request for it is answered cancelled in the same step, with no notice
+/// (the user's own interrupt explains it), and never becomes pending or
+/// shown; the turn then ends as cancelled when the agent says so, with
+/// nothing pending.
+#[test]
+fn a_permission_request_after_a_cancel_is_answered_cancelled_at_once() {
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.input(prompt("go")).expect("prompt");
+    let prompt_id = agent.expect_request("session/prompt");
+    agent.input(DirectAgentInput::CancelTurn).expect("cancel");
+    assert!(
+        agent.driver.view().turn.is_some_and(|turn| turn.turn == 1),
+        "premise: the cancelled turn is still open"
+    );
+
+    let (sent, events) = (agent.sent.len(), agent.events.len());
+    agent.line(permission_request(77));
+    assert_eq!(agent.sent[sent..], [cancelled_answer(77)]);
+    assert!(agent.driver.view().pending_permissions.is_empty());
+    assert_eq!(
+        events_since(&agent, events),
+        [],
+        "never shown, and no notice"
+    );
+
+    agent.line(
+        json!({ "jsonrpc": "2.0", "id": prompt_id, "result": { "stopReason": "cancelled" } }),
+    );
+    let view = agent.driver.view();
+    assert!(view.turn.is_none() && view.pending_permissions.is_empty());
+}
+
+/// Why: an agent can finish a turn while one of its permission requests is
+/// still pending (a cancel raced the request, or the agent timed it out).
+/// That request can never be acted on, yet kept it held the session in
+/// Waiting for good, with an ask bar nothing could dismiss and every prompt
+/// refused behind it (R-HCKBW, `CONTRACT/harness-antigravity.md` R-CGZ9J).
+///
+/// Specified: when the agent answers a turn's prompt with a request of
+/// that turn still pending, the request is answered cancelled to the agent
+/// and resolved as cancelled for viewers before the turn's `TurnFinished`,
+/// nothing stays pending, and a prompt held behind the request goes once
+/// the turn has finished.
+#[test]
+fn a_turn_that_finishes_withdraws_its_leftover_permission_requests() {
+    let mut agent = Agent::with_adapter(&BETWEEN_TURNS, plan());
+    agent.open(json!({}), json!({}));
+    agent.input(prompt("go")).expect("prompt");
+    let prompt_id = agent.expect_request("session/prompt");
+    agent.line(permission_request(5));
+    let pending = agent.driver.view().pending_permissions;
+    assert_eq!(pending.len(), 1, "premise: the request is pending");
+    let request_id = pending[0].request_id.clone();
+    agent.input(prompt("next")).expect("held");
+    assert_eq!(prompts_sent(&agent), ["go"], "premise: the prompt is held");
+
+    let (sent, events) = (agent.sent.len(), agent.events.len());
+    agent
+        .line(json!({ "jsonrpc": "2.0", "id": prompt_id, "result": { "stopReason": "end_turn" } }));
+    assert_eq!(
+        agent.sent.get(sent),
+        Some(&cancelled_answer(5)),
+        "the request is answered first: {:?}",
+        &agent.sent[sent..]
+    );
+    assert_eq!(prompts_sent(&agent), ["go", "next"]);
+    assert!(agent.driver.view().pending_permissions.is_empty());
+    let step = events_since(&agent, events);
+    let resolved = step
+        .iter()
+        .position(|event| {
+            event
+                == &DirectAgentOutput::PermissionResolved {
+                    request_id: request_id.clone(),
+                    outcome: PermissionOutcome::Cancelled,
+                }
+        })
+        .expect("resolved for viewers");
+    let finished = step
+        .iter()
+        .position(|event| matches!(event, DirectAgentOutput::TurnFinished { turn: 1, .. }))
+        .expect("turn 1 finished");
+    assert!(resolved < finished, "{step:?}");
+}
+
+/// Why: R-7SXR6 (`CONTRACT/harness-antigravity.md`) holds a prompt while a
+/// permission request is pending, turn or no turn. With no turn open the
+/// driver used to send it at once, so the agent got a prompt while its
+/// question waited unanswered.
+///
+/// Specified: with no turn open and a permission request pending, a prompt
+/// is accepted and held, nothing is sent, and it goes as soon as the
+/// request is answered, after the answer.
+#[test]
+fn a_prompt_waits_for_a_permission_request_made_between_turns() {
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.line(permission_request(6));
+    let view = agent.driver.view();
+    assert!(
+        view.turn.is_none() && view.pending_permissions.len() == 1,
+        "premise: a request waits with no turn open"
+    );
+    agent.input(prompt("held")).expect("accepted");
+    assert!(prompts_sent(&agent).is_empty(), "nothing is sent");
+    assert_eq!(agent.driver.queued_prompts().len(), 1);
+
+    let sent = agent.sent.len();
+    agent
+        .input(DirectAgentInput::RespondPermission {
+            request_id: view.pending_permissions[0].request_id.clone(),
+            option_id: "o0".to_string(),
+        })
+        .expect("answer");
+    let step: Vec<_> = agent.sent[sent..]
+        .iter()
+        .map(|message| message["method"].as_str().unwrap_or("<reply>"))
+        .collect();
+    assert_eq!(
+        step,
+        ["<reply>", "session/prompt"],
+        "the answer, then the prompt"
+    );
+    assert_eq!(agent.sent[sent]["id"], 6);
+    assert_eq!(prompts_sent(&agent), ["held"]);
+    assert!(agent.driver.queued_prompts().is_empty());
+}
+
+/// Why: a request can be pending on a turn whose cancel was already sent:
+/// one an earlier supervisor's checkpoint kept from before the guard on
+/// late requests existed. R-HCKBW promises a second cancel still answers
+/// it, without a second protocol cancel, or nothing would.
+///
+/// Specified: a run restored with a cancel sent on its open turn and a
+/// request pending answers that request cancelled on the next cancel,
+/// resolving it for viewers, and sends no `session/cancel`.
+#[test]
+fn a_second_cancel_answers_a_request_still_pending() {
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.input(prompt("go")).expect("prompt");
+    agent.line(permission_request(8));
+    let mut saved = agent.driver.save();
+    assert_eq!(
+        saved["turn"]["cancel_sent"], false,
+        "premise: no cancel yet"
+    );
+    saved["turn"]["cancel_sent"] = json!(true);
+    agent.driver = AcpDriver::restore(&ADAPTER, saved).expect("restores");
+    assert_eq!(
+        agent.driver.view().pending_permissions.len(),
+        1,
+        "premise: the request is pending on the cancelled turn"
+    );
+
+    let (sent, events) = (agent.sent.len(), agent.events.len());
+    agent.input(DirectAgentInput::CancelTurn).expect("cancel");
+    assert_eq!(agent.sent[sent..], [cancelled_answer(8)]);
+    assert!(agent.driver.view().pending_permissions.is_empty());
+    assert!(
+        events_since(&agent, events).iter().any(|event| matches!(
+            event,
+            DirectAgentOutput::PermissionResolved {
+                outcome: PermissionOutcome::Cancelled,
+                ..
+            }
+        )),
+        "resolved for viewers"
+    );
+}
+
 /// Why: tool calls a mid-turn prompt carried into the new turn are that
 /// turn's now, so cancelling it must end them too (R-7SXR6 says a cancel
 /// ends the commands the agent left running), or they would show running

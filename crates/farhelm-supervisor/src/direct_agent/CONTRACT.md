@@ -263,8 +263,9 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   viewers on re-adoption, Restart, transcript replacement, or nonempty `/clear` discard; phase changes are live-only
   (ordering in detail).
 - R-HCKBW: Hold the attachments lock from ownership check through delivery; runtime refusals warn without closing
-  (bounded backlog, R-1RGP7), non-direct input closes the attachment, and cancel acts at most once per open turn
-  (detail).
+  (bounded backlog, R-1RGP7), non-direct input closes the attachment, and cancel acts at most once per open turn; once a
+  cancel is sent on the open turn its pending and later permission requests are answered cancelled, and a turn that
+  finishes withdraws those still pending (detail).
 - R-D4659: (Dormant: R-JWP00) Delivered prompts go immediately to mid-turn-capable open sessions unless held (R-S4ME6,
   R-BWGME), else queue up to 16 prompts / 128 KiB unless discarded by `/clear`, and refuse past bounds or while waiting,
   ended, backpressured, or unreadable (detail).
@@ -905,15 +906,20 @@ The ownership check and the delivery happen under one hold of the attachments lo
 cannot answer the winner's permission request.
 
 A cancel names no turn. The runtime applies it to whichever turn is open when it handles the input, which may be a newer
-one than the viewer has seen. A second cancel for the same turn sends no second protocol cancel (Antigravity (ACP):
-`session/cancel`); like the first, it answers as cancelled any permission request pending then. With no turn open, a
-cancel is accepted and changes nothing: nothing reaches the agent and no warning is raised. The desktop relies on this
-to send an interrupt before it knows whether a turn has started (R-DBDAA). The refusals every input gets still apply: a
-cancel to an agent that has ended, or that is not reading its input (R-PS4ZX), is refused like any other.
+one than the viewer has seen. Once a cancel has been sent for the open turn, any permission request arriving for it is
+answered cancelled immediately; a second cancel for the same turn sends no second protocol cancel (Antigravity (ACP):
+`session/cancel`) and still answers as cancelled any permission request remaining pending (such as from an earlier
+checkpoint). When a turn finishes, any leftover pending permission requests are withdrawn. With no turn open, a cancel
+is accepted and changes nothing: nothing reaches the agent and no warning is raised. The desktop relies on this to send
+an interrupt before it knows whether a turn has started (R-DBDAA). The refusals every input gets still apply: a cancel
+to an agent that has ended, or that is not reading its input (R-PS4ZX), is refused like any other.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_refused_input_is_shown_and_a_malformed_one_detaches,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_cancel_with_no_turn_open_does_nothing_and_a_turn_is_cancelled_once,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_permission_request_after_a_cancel_is_answered_cancelled_at_once,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_turn_that_finishes_withdraws_its_leftover_permission_requests,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_second_cancel_answers_a_request_still_pending,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::cancelling_after_a_mid_turn_prompt_ends_the_carried_commands
 
 ### R-D4659: Prompts from other agents
@@ -948,22 +954,26 @@ their end arrives under the new turn. The agent's own later answer to the ended 
 
 Delivery of held prompts below excludes any discarded by a later clear (R-BWGME). Nothing goes mid-turn while a
 permission request is pending, since the user answers it first and nobody has checked what an agent does with a prompt
-during one; held prompts go as soon as no request is pending (answered, or withdrawn by an output gap). Nothing goes
-after a cancel was sent on the turn either: the turn must end as cancelled when the agent says so, not as finished under
-a newer prompt; held prompts go when it has. An uncertain turn (R-2G0T3) takes a prompt like any other: ending it
-locally is what a cancel already does to one, and its late answer is ignored either way. Prompts that arrive while the
-session starts are held and go, oldest first, right after the initial prompt or as soon as the session is ready, and
-those that arrive while a conversation clear runs wait for the conversation it leaves, then go the same way (R-BWGME).
+during one; held prompts go as soon as no request is pending (answered, or withdrawn by an output gap or the turn's
+end). Once the session is ready, a request the agent makes with no turn open holds prompts the same way until it is
+answered (`CONTRACT/harness-antigravity.md`, R-7SXR6). Nothing goes after a cancel was sent on the turn either: the turn
+must end as cancelled when the agent says so, not as finished under a newer prompt; held prompts go when it has. An
+uncertain turn (R-2G0T3) takes a prompt like any other: ending it locally is what a cancel already does to one, and its
+late answer is ignored either way. Prompts that arrive while the session starts are held and go, oldest first, right
+after the initial prompt or as soon as the session is ready, and those that arrive while a conversation clear runs wait
+for the conversation it leaves, then go the same way (R-BWGME).
 
 Whether a request is pending is decided on what the runtime has read when it takes the prompt. The agent may ask in the
 moment before the prompt reaches it (the request is on its way, or arrives while the prompt waits for its checkpoint to
 be accepted, R-650Q4); the prompt then reaches the agent with the request open, and the request stays shown until the
-user answers it. A later clear can discard any of these prompts while still queued (R-BWGME). The runtime never reorders
-or takes back a prompt already taken for delivery to the agent (R-PXT0D).
+user answers it, or until it is withdrawn (its turn ended, R-HCKBW). A later clear can discard any of these prompts
+while still queued (R-BWGME). The runtime never reorders or takes back a prompt already taken for delivery to the agent
+(R-PXT0D).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_prompt_during_a_turn_ends_it_and_goes_at_once_to_an_agent_that_takes_one,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::prompts_wait_while_a_permission_is_pending_or_a_cancel_was_sent,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_prompt_waits_for_a_permission_request_made_between_turns,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_discard_refreshes_the_queue_and_keeps_the_question,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_gap_releases_held_prompts_and_an_uncertain_turn_takes_one,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::prompts_held_while_the_session_starts_follow_the_initial_prompt_in_order,
