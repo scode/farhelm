@@ -19,6 +19,8 @@ enum Transcript {
     Saved,
     /// A directory where the file should be: neither missing nor a transcript.
     NotAFile,
+    /// A symlink to nothing where the file should be: missing only to a check that follows links.
+    DanglingSymlink,
     /// Missing when the Restart begins, and written once the old agent has stopped.
     SavedWhileStopping,
     /// None recorded: a bare id, as an older build stored it.
@@ -129,6 +131,10 @@ async fn claude_session(
         Transcript::NotAFile => {
             std::fs::create_dir(&path).expect("a directory where the file goes")
         }
+        Transcript::DanglingSymlink => {
+            std::os::unix::fs::symlink(path.with_extension("nowhere"), &path)
+                .expect("a symlink to nothing where the file goes")
+        }
         Transcript::Missing | Transcript::SavedWhileStopping | Transcript::NotRecorded => {}
     }
     // The old agent: alive until stopped, so Restart stops it the ordinary way.
@@ -213,11 +219,22 @@ async fn claude_session(
             "the fixture premise: the first launch carried the initial prompt"
         );
     }
+    // `symlink_metadata`, not `exists`: a dangling symlink is something at the path, which `exists` (following it) would
+    // report as missing.
     assert_eq!(
-        path.exists(),
-        matches!(transcript, Transcript::Saved | Transcript::NotAFile),
+        path.symlink_metadata().is_ok(),
+        matches!(
+            transcript,
+            Transcript::Saved | Transcript::NotAFile | Transcript::DanglingSymlink
+        ),
         "the fixture premise: the transcript's state before the Restart"
     );
+    if transcript == Transcript::DanglingSymlink {
+        assert!(
+            !path.exists(),
+            "the fixture premise: following the link finds nothing"
+        );
+    }
     ClaudeSession {
         sup,
         id: created.id,
@@ -460,20 +477,109 @@ async fn a_restart_after_claude_saved_its_conversation_resumes_it() {
 }
 
 /// Only a missing file means "nothing saved": an unreadable answer is not evidence that the conversation is gone, and
-/// starting over on one would lose a conversation a resume could still reopen. Specified: with a directory where the
-/// transcript should be, the resume command runs.
+/// starting over on one would lose a conversation a resume could still reopen. The check opens the transcript without
+/// following a symlink (R-K0Y45), so a link to nothing is something at the path rather than a missing file. Specified:
+/// with a directory, or a symlink to nothing, where the transcript should be, the resume command runs.
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn a_transcript_that_is_not_a_file_still_resumes() {
+    for transcript in [Transcript::NotAFile, Transcript::DanglingSymlink] {
+        let state = StateDir::new();
+        let (_, _, spec) =
+            restart_claude(&state, transcript, Launch::Command, How::Plain, None).await;
+        assert!(!ran_start(&spec), "{transcript:?}: {:?}", spec.argv);
+    }
+}
+
+/// Give a live session's entry another stored launch and the integration snapshot that launch resolves to, sharing
+/// everything else with the entry it replaces, as a rename does (`renamed_entry`). It stands in for a session whose stored start command an older build accepted and this one
+/// refuses: no create path can make one now, since a create checks the start command the same way.
+async fn with_stored_launch(sup: &Supervisor, id: &str, launch: SessionLaunch) {
+    let mut sessions = sup.sessions.lock().await;
+    let entry = &sessions[id];
+    let mut info = entry.info.clone();
+    let snapshot = IntegrationSnapshot::of(&launch);
+    info.launch = launch;
+    let replaced = Arc::new(SessionEntry {
+        info,
+        terminal: entry.terminal.clone(),
+        direct: entry.direct.clone(),
+        run: entry.run.clone(),
+        session: entry.session.clone(),
+        snapshot,
+        canonical_cwd: entry.canonical_cwd.clone(),
+        generation: entry.generation,
+        scope: entry.scope.clone(),
+    });
+    sessions.insert(id.to_string(), replaced);
+}
+
+/// The check may add a fresh start where resuming would fail, but must never refuse a Restart that resumed before the
+/// check existed (R-3NW63). A start command this build refuses only loses the fresh option: the Restart resumes without
+/// checking the transcript and says so in the supervisor log. Specified: with the transcript missing and a stored start
+/// command that fails its placeholder check, a plain Restart succeeds, logs the warning, runs the resume command of the
+/// reported id, and keeps the capture and the Resume offer (checked as in [`restart_claude`]).
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_start_command_that_fails_its_checks_resumes_unchecked() {
     let state = StateDir::new();
-    let (_, _, spec) = restart_claude(
-        &state,
-        Transcript::NotAFile,
-        Launch::Command,
-        How::Plain,
-        None,
-    )
-    .await;
-    assert!(!ran_start(&spec), "{:?}", spec.argv);
+    let session = claude_session(&state, Transcript::Missing, Launch::Command, None).await;
+    let (sup, id) = (&session.sup, &session.id);
+    let refused = declared_command(
+        "echo ran-start {farhelm_args};",
+        LaunchHarness::Claude,
+        Some("echo ran-resume {conversation} {farhelm_args}"),
+    );
+    let refusal = format!(
+        "{:#}",
+        sup.fresh_restart_argv(&refused)
+            .expect_err("the fixture premise: this build refuses the start command")
+    );
+    assert!(
+        refusal.contains("unquoted as its own word"),
+        "the fixture premise: the placeholder check refuses it: {refusal}"
+    );
+    with_stored_launch(sup, id, refused).await;
+    let before = sup.store.session(id).await.unwrap().unwrap();
+    let capture = farhelm_testtrace::current_capture().expect("annotated test has a trace capture");
+
+    restart(&session, Launch::Command, How::Plain)
+        .await
+        .expect("the Restart resumes rather than refusing");
+    // The warning is also the evidence that the Restart took the refused-start branch, rather than resuming because
+    // the transcript check somehow found a file.
+    let warned = capture
+        .matching("this session's start command fails its checks")
+        .expect("a complete trace window");
+    assert_eq!(
+        warned.len(),
+        1,
+        "one warning for the one Restart: {warned:?}"
+    );
+    assert_eq!(warned[0].level, "WARN");
+    let after = sup.store.session(id).await.unwrap().unwrap();
+    assert_eq!(
+        after.generation,
+        before.generation + 1,
+        "the Restart relaunched once"
+    );
+    let spec = spec_of(&state, id, after.generation);
+    assert!(
+        !ran_start(&spec),
+        "the resume command runs: {:?}",
+        spec.argv
+    );
+    assert_eq!(
+        (&after.captured_conversation, &after.conversation_source),
+        (&before.captured_conversation, &before.conversation_source),
+        "a Restart that resumed keeps its capture"
+    );
+    assert_eq!(
+        sup.session_snapshot(id)
+            .await
+            .unwrap()
+            .unwrap()
+            .restart_offer,
+        RestartOffer::Resume
+    );
 }
 
 /// The choice is made once the old agent has stopped, so a prompt Claude saved at the last moment is resumed rather

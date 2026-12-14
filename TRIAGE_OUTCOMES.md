@@ -880,28 +880,6 @@
   continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/maintainer-harness-tooling.md`.
 
-## trailing-claude-refused-start-command-restart-untested.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed on main (04a8d5a6). R-3NW63 (crates/farhelm-supervisor/src/service/core/INTERNALS.md:267-271,
-  enforced_by: review) specifies that a start command failing pre-stop checks only loses the fresh option and resumes
-  unchecked with a warning. Shipped code in crates/farhelm-supervisor/src/service/core.rs:13154-13166 implements this
-  correctly (logs a warning and sets `fresh_start = None` on `Err` from `fresh_restart_argv`). Searching crates/
-  confirms no test exercises `fresh_restart_argv` returning `Err` during Claude Restart: every fixture in
-  crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs uses a valid start command. Likewise, for R-K0Y45
-  (INTERNALS.md:283-291), a_transcript_that_is_not_a_file_still_resumes tests only a directory (`Transcript::NotAFile`),
-  not a dangling symlink or FIFO. No runtime tests were executed.
-- Decision: Accepted Q7 per-item recommendation (`fix code`: Adding a small test to the existing Claude restart suite
-  directly protects the safety promise that an invalid start command cannot turn a working Restart into a refusal during
-  future refactors.) on the 2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
-- Completion criteria: Add a test in crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs where a Claude
-  session has a missing transcript and a stored start command that fails pre-stop validation (e.g. invalid placeholder
-  or non-executable argv), and assert that Restart still succeeds and runs the resume command. Optionally add a
-  dangling-symlink transcript case to pin symlink non-following under R-K0Y45. If execution reveals significant
-  complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
-  line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/core-regression-tests.md`.
-
 ## trailing-blocked-alert-master-switch-untested.md
 
 - Outcome: `fix code`.
