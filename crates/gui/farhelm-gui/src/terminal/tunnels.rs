@@ -36,8 +36,7 @@
 //! - **Failures** show in one notice ([`Tunnels::notice`], a line per failure), drawn under the top row, or inside
 //!   the list while it is open, which would otherwise cover it. The last read's failure stays until a read succeeds;
 //!   the last action's failures stay until the next open or close starts, and no read, failed or not, puts them away
-//!   (R-14Z7Z: "refreshing the list does not dismiss a close failure"). Dismiss clears both. A declined warning shows
-//!   nothing.
+//!   (R-14Z7Z). Dismiss clears both. A declined warning shows nothing.
 //! - **Across a session switch** (R-G4KWT). Choosing another session drops the session's views (unless the pane parks
 //!   them while a direct agent holds submitted work, R-CZFGC), so what must outlive them is kept per session rather
 //!   than per view ([`SessionTunnels`]): the last action's failures, so returning shows them until they are dismissed,
@@ -180,10 +179,10 @@ struct Kept {
     /// tunnel warning closes with the view's state (`Subject::of`), and an Allow given before the switch opens nothing
     /// once that state is gone.
     live: WeakEntity<Tunnels>,
-    /// Why the last tunnel action failed, a line per failure (Close all's failed tunnels each get one), until
-    /// dismissed or the next action starts. A read, successful or not, leaves these alone (R-14Z7Z: "refreshing the
-    /// list does not dismiss a close failure"). Kept here rather than in [`Tunnels`] because a reply that arrives after
-    /// the last view went has nowhere else to stay until the user comes back.
+    /// Why the last tunnel action failed, a line per failure (Close all's failed tunnels each get one, and a refusal
+    /// said while a close ran follows the close's lines, [`Tunnels::end_close`]), until dismissed or the next action
+    /// starts. A read, successful or not, leaves these alone (R-14Z7Z). Kept here rather than in [`Tunnels`] because
+    /// a reply that arrives after the last view went has nowhere else to stay until the user comes back.
     failures: Vec<HostText>,
 }
 
@@ -611,7 +610,7 @@ impl Tunnels {
     ) {
         let Some(listener) = queue.pop_front() else {
             self.closing = false;
-            self.set_failures(failures, cx);
+            self.end_close(failures, cx);
             self.revision += 1;
             self.read(cx);
             return;
@@ -668,8 +667,21 @@ impl Tunnels {
             };
             self.closing = false;
             let line = line(reason, self);
-            self.set_failures(vec![line], cx);
+            self.end_close(vec![line], cx);
         }
+    }
+
+    /// End a close run with `batch`, the run's own failure lines, keeping any failure said while it ran.
+    ///
+    /// [`Tunnels::close`] cleared the kept failures as the run started, and the run collects its own lines apart from
+    /// them, so whatever is kept now was said during the run and not dismissed: a Cmd-click refused as busy (no gesture
+    /// checks for a close under way), or a consent save refused after its warning was answered. Replacing them with the
+    /// run's lines would put that refusal away, before it was ever drawn if the run ended before the next paint, though
+    /// nothing newer started (R-14Z7Z, R-97RYH). So the run's lines come first, as the run started before anything it
+    /// overlapped, and the kept ones after them; all stay until dismissed or the next open or close starts.
+    fn end_close(&mut self, mut batch: Vec<HostText>, cx: &mut Context<Self>) {
+        batch.extend(self.failures(cx).iter().cloned());
+        self.set_failures(batch, cx);
     }
 
     /// Drop tunnel `id` from the listing, as its close succeeded, ahead of the read that confirms it, and redraw: its

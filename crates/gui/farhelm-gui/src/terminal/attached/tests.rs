@@ -7279,6 +7279,128 @@ fn close_all_closes_in_order_and_keeps_failures_with_their_reasons(cx: &mut Test
     );
 }
 
+impl Harness<'_> {
+    /// Start Close all over `listed` in a remote session on a Mac whose terminal shows [`LOOPBACK_LINE`], with consent
+    /// given, and return the first close's command id, still unanswered, and the loopback link's point. The list is
+    /// closed again (Escape), as a user may close it while the run goes on, so the link is free to be hovered.
+    fn close_all_in_flight(&mut self, listed: &[(&str, u16, u16)]) -> (u64, Point<Pixels>) {
+        self.on_a_mac();
+        self.attach_showing(LOOPBACK_LINE);
+        let owner = self.owner.clone();
+        self.choose(&owner);
+        self.answer_listing(listed);
+        // Consent given after the open-time read, as the pill tests do: the change reads the listing again.
+        self.tunnel_consent(true);
+        self.answer_listing(listed);
+        assert!(
+            self.pill_label().is_some(),
+            "the premise: the pill offers the listed tunnels"
+        );
+        click(self.cx, tunnels::PILL_ID);
+        settle(self.cx);
+        click(self.cx, tunnels::CLOSE_ALL_ID);
+        settle(self.cx);
+        let (close, _) = test_support::one_command(
+            &mut self.helm,
+            farhelm_helm_client::Method::Delete,
+            &format!("/api/sessions/s1/tunnels/{}", listed[0].0),
+        );
+        keys(self.cx, "escape");
+        settle(self.cx);
+        assert!(
+            self.cx.debug_bounds(tunnels::LIST_ID).is_none(),
+            "the premise: the list is closed while the run goes on"
+        );
+        (close, self.at_cell(12, 0))
+    }
+
+    /// Cmd-click the loopback link at `on` once its display is on screen, while the session's tunnel key is held, and
+    /// check that the click was refused as busy: nothing sent, and the busy line is the notice.
+    fn cmd_click_refused_as_busy(&mut self, on: Point<Pixels>) {
+        self.rest_on(on);
+        assert_eq!(
+            self.hint().as_deref(),
+            Some(LOOPBACK_HINT),
+            "the premise: the link offers a tunnel"
+        );
+        test_support::show_next_frame(self.cx);
+        assert_eq!(
+            self.loopback_visibility(on),
+            Ok(()),
+            "the premise: the link's display is on screen, so the Cmd-click is eligible"
+        );
+        self.click_with(on, cmd());
+        assert_eq!(
+            self.helm.commands(),
+            [],
+            "no open is sent while the close holds the key"
+        );
+        assert_eq!(
+            self.tunnel_notice().as_deref(),
+            Some("Another tunnel action is still waiting"),
+            "the premise: the Cmd-click was refused as busy"
+        );
+    }
+}
+
+/// R-14Z7Z, R-97RYH: a Cmd-click refused because a close is still in flight is an action the user started, and its
+/// refusal must stay in the notice until the user dismisses it or starts another tunnel action. The close run used to
+/// replace the notice with its own result as it ended, so the refusal vanished, empty-handed on success, before or
+/// soon after it was drawn. Specified: with Close all's one close in flight, a Cmd-click on a loopback link sends
+/// nothing and says "Another tunnel action is still waiting"; the close succeeds and its re-read answers, and the busy
+/// line is still drawn in the notice; Dismiss puts it away.
+#[gpui::test]
+fn a_busy_refusal_during_close_all_outlasts_the_close(cx: &mut TestAppContext) {
+    let mut h = remote_harness(cx);
+    let (close, on) = h.close_all_in_flight(&[("t1", 54321, 5173)]);
+    h.cmd_click_refused_as_busy(on);
+    h.helm.reply(close, 204, None);
+    settle(h.cx);
+    h.answer_listing(&[]);
+    assert_eq!(
+        h.tunnel_notice().as_deref(),
+        Some("Another tunnel action is still waiting"),
+        "the finished close keeps the refusal"
+    );
+    assert_eq!(
+        h.drawn_tunnel_notice().as_deref(),
+        Some("Another tunnel action is still waiting"),
+        "and it is drawn"
+    );
+    click(h.cx, "terminal-tunnel-notice-dismiss");
+    settle(h.cx);
+    assert_eq!(h.drawn_tunnel_notice(), None, "Dismiss puts it away");
+}
+
+/// R-SGXW9 keeps every close failure of Close all with its reason, and R-14Z7Z keeps a refusal said while the run went
+/// on; neither may cost the other its line. Specified: Close all over two tunnels, the first refused by the helm, the
+/// second in flight when a Cmd-click is refused as busy; once the second closes, the notice holds the first's failure
+/// and then the busy line, the run's lines first since it started first.
+#[gpui::test]
+fn close_all_keeps_its_failures_and_a_busy_refusal_said_while_it_ran(cx: &mut TestAppContext) {
+    let mut h = remote_harness(cx);
+    let (first, on) = h.close_all_in_flight(&[("t1", 54321, 5173), ("t2", 54400, 8080)]);
+    h.helm
+        .reply(first, 409, Some(serde_json::json!("the listener is busy")));
+    settle(h.cx);
+    let (second, _) = test_support::one_command(
+        &mut h.helm,
+        farhelm_helm_client::Method::Delete,
+        "/api/sessions/s1/tunnels/t2",
+    );
+    h.cmd_click_refused_as_busy(on);
+    h.helm.reply(second, 204, None);
+    settle(h.cx);
+    h.answer_listing(&[("t1", 54321, 5173)]);
+    assert_eq!(
+        h.tunnel_notice().as_deref(),
+        Some(
+            ":54321 → build-box:5173: the listener is busy\nAnother tunnel action is still waiting"
+        ),
+        "the batch's own failure first, then the busy refusal said while it ran"
+    );
+}
+
 /// Close all must attempt its captured listeners after navigation drops the original terminal. Returning while it
 /// closes the second listener shows the active batch and its refusal, so the view never presents an outdated list.
 #[gpui::test]

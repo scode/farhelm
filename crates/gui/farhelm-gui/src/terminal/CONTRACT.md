@@ -38,7 +38,7 @@ reason = "32 rule summaries come to 5.9 KB, over the 3.0 KB summary cap for a mo
 [[allowance]]
 file = "INTERNALS.md"
 kind = "size"
-reason = "the over-limit file disclosure (R-HS80C, R-E8249) and the tunnel state across a session switch (R-G4KWT) took the file past 20.0 KB, to about 23.1 KB; splitting the link and tunnel rules out needs a submodule, left for spec maintenance"
+reason = "the over-limit file disclosure (R-HS80C, R-E8249) and the tunnel state across a session switch (R-G4KWT) took the file past 20.0 KB, to about 23.9 KB; splitting the link and tunnel rules out needs a submodule, left for spec maintenance"
 +++
 
 # Session terminal: contract
