@@ -53,9 +53,9 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   ready-cue rules in detail).
 - R-XJGTX: Desktop side of R-Q52B9: transcript and editor follow shared terminal text size and its shortcut never
   reaches the editor.
-- R-99F5K: Beyond R-Z6HX9/R-EAST9: on macOS, remote loopback links require visible tunnel hover at press, Cmd-click
-  tunnels with consent while other clicks open locally, and tunnel failures show in the terminal's notice unless inert
-  (local/non-Mac exclusions in detail).
+- R-99F5K: Beyond R-Z6HX9/R-EAST9: on macOS, remote loopback links require visible tunnel hover at press (a click
+  without it is refused with the terminal's explanation), Cmd-click tunnels with consent while other clicks open
+  locally, and tunnel failures show in the terminal's notice unless inert (local/non-Mac exclusions in detail).
 
 ## Rules
 

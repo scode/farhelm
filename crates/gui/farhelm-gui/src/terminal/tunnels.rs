@@ -1,10 +1,10 @@
 //! A remote session's localhost tunnels: what the Mac app offers for a loopback link, in a terminal or a directly
 //! integrated agent's transcript, and how a Cmd-click opens one.
 //!
-//! R-EAST9 (in the Mac app, a remote session's loopback link offers Cmd-click to tunnel and open it, in a terminal or
-//! a transcript) and R-NM54E's tunnel warning. Ported from the old app's `tunnels.rs` and `terminal-links.js`
-//! (`tunnelTarget`, `shouldTunnel`, the hint in `showLinkTarget`) at reference commit `24bc0580`. Here's the TLDR of
-//! the mechanics:
+//! R-EAST9 (in the Mac app, a remote session's loopback link offers Cmd-click to tunnel and open it, in a transcript,
+//! or in a terminal unless its link choice leaves clicks to the program) and R-NM54E's tunnel warning. Ported from the
+//! old app's `tunnels.rs` and `terminal-links.js` (`tunnelTarget`, `shouldTunnel`, the hint in `showLinkTarget`) at
+//! reference commit `24bc0580`. Here's the TLDR of the mechanics:
 //!
 //! - **What the helm says.** [`Tunnels`] holds the session's tunnel snapshot, `GET /api/sessions/{id}/tunnels`: whether
 //!   the session's host is remote (`available`), the host's name, and the open listeners. It is not pushed state, so it
