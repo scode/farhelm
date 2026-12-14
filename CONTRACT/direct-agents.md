@@ -251,6 +251,8 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::a_snapshot_names_its_run_through
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_prompt_on_its_way_settles_while_another_session_is_open,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_held_escape_takes_back_one_prompt_per_press,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_held_ctrl_c_clears_the_draft_and_interrupts_only_on_fresh_presses,
+test:crates/farhelm/tests/e2e/direct_agents.rs::queued_prompts_outlive_their_viewer_and_a_supervisor_restart,
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_retraction_takes_back_the_newest_prompt_and_a_stale_one_changes_nothing,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::held_keys_still_copy_a_selection_and_close_the_menu, review
 
 ### R-Z6HX9: Markdown and copy
@@ -349,6 +351,7 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_unknown_slash_command_
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::escape_closes_the_menu_and_keeps_the_draft_and_the_turn,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_menu_opens_above_the_editor_and_any_waiting_request,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_status_line_shows_the_model_and_effort_beside_the_mode,
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_clear_discards_the_queue_for_good_and_keeps_its_viewer,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_restart_starts_again_from_the_launchs_model_and_effort, review
 
 ### R-RRTQ6: Host-side durability

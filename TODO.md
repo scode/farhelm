@@ -297,19 +297,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 ## Immediate
 
-- **Reconsider where ACP prompts queue.** I want a single queue in the helm and nothing else, unless there's an actual
-  user experience reason we can't do that. Having separate queues in the desktop app and the supervisor makes things
-  like `/clear` more complicated: `/clear` has to discard each side separately without a transaction (so a disconnect
-  can drop the local queue while the host queue still runs, an in-flight `sending…` prompt can land in
-  uncertain-delivery limbo, and checkpoint recovery can resurrect discarded host prompts), both sides have to report
-  separate discard counts, and per-view local queues don't share across windows and can be lost when switching sessions.
-  When evaluating a single helm queue, check the UX behaviors that currently depend on the split: Escape in an empty
-  editor instantly retracting the newest locally queued prompt back into the draft (it never retracts from the
-  supervisor today), whether queued prompts should survive a helm restart or wait while the helm is disconnected from
-  the supervisor (unlike the supervisor's queue, which currently releases held startup prompts across a helm
-  disconnect), and how initial launch prompts interact with the queue. Plan:
-  `plans/queue/acp-supervisor-prompt-queue.md`.
-
 ## Plan follow-ups
 
 - **Review the two-lane desktop channel before moving more commands.** Check how the shared queue limit, per-lane

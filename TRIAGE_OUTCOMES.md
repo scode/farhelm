@@ -348,37 +348,6 @@
   its index entry.
 - Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
 
-## trailing-direct-agent-reconnect-flushes-queued-prompt-out-of-order.md
-
-- Outcome: `fix spec+code`.
-- Assessment: Confirmed on main (04a8d5a6) in crates/gui/farhelm-gui/src/direct_agent/view.rs. Trace
-  DirectAgentView::deliver (view.rs:1082-1099) when self.sending holds Prompt #1 (stale: true, before_clear: false) and
-  self.queued holds Prompt #2: (1) output(Snapshot) applies a snapshot where the agent is Ready/idle and Prompt #1 is
-  absent from transcript.last_prompt() and transcript.held(); (2) replay_ended -> went_live (view.rs:1268-1270) ->
-  settle_stale (view.rs:1197-1223) takes self.sending (setting it to None) and sets self.restore = Some(sending.text);
-  (3) still inside the same deliver() call at view.rs:1096, self.flush() runs and checks self.can_send()
-  (view.rs:1412-1421), which does not check self.restore.is_none() or pause on an unconfirmed prompt; (4) flush()
-  (view.rs:1459-1481) immediately pops Prompt #2 and sends DirectAgentInput::SendPrompt via handle.input before the next
-  frame even renders the restored Prompt #1 or UNSENT_TEXT notice. Violates CONTRACT/direct-agents.md R-ATSYP ("queue
-  locally and are sent in order once it is ready or the turn ends") and undermines direct_agent/CONTRACT.md R-A70GF. Not
-  covered by plans/queue/queued-prompt-delivery.md (whose 5 PRs address Escape retraction, Restart retargeting,
-  session-switch unmount, slash-refusal notice preservation, and held Escape/Ctrl+C). Needs a product decision because
-  R-A70GF and R-89Q4W do not specify what becomes of subsequent queued prompts when an earlier prompt is unconfirmed
-  (pause queue until user acts vs drop dependent queue back with a warning vs reorder on resend).
-- Decision: Accepted Q1 per-item recommendation (`fix spec+code`: Running a dependent follow-up prompt after its
-  prerequisite silently dropped breaks the core ordered-queue promise and could cause unwanted agent edits, and choosing
-  between pausing or dropping the remaining queue needs an explicit rule.) on the 2026-12-12 triage page (submission 1).
-  The maintainer requires an actual-complexity gate.
-- Completion criteria: Decide and specify in CONTRACT/direct-agents.md R-ATSYP,
-  crates/gui/farhelm-gui/src/direct_agent/CONTRACT.md R-A70GF, and INTERNALS.md R-89Q4W what happens to locally queued
-  prompts behind an unconfirmed prompt settled as missing on reconnect (e.g., drop the dependent local queue with a
-  clear notice, or pause auto-flushing until the user resolves/dismisses the unconfirmed prompt). Update
-  DirectAgentView::settle_stale / can_send / flush so no later queued prompt is sent ahead of an unconfirmed
-  predecessor, and add regression tests covering reconnect with a missing in-flight prompt plus queued follow-ups. If
-  execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
-  and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/acp-supervisor-prompt-queue.md`.
-
 ## trailing-clear-unwritten-gap.md
 
 - Outcome: `fix code`.
@@ -731,26 +700,6 @@
   feedback file and its index entry.
 - Execution: planned in `plans/queue/direct-agent-clear-recovery.md`.
 
-## trailing-clear-warning-count.md
-
-- Outcome: `fix spec`.
-- Assessment: Confirmed in crates/farhelm-supervisor/src/direct_agent/acp.rs:1254-1304,1409-1415 and
-  crates/gui/farhelm-gui/src/direct_agent/view.rs:2069-2085 on main (04a8d5a6). Desktop always prints local discard
-  counts on /clear dispatch even when 0. Supervisor only emits host discard counts when discarded.prompts != 0 (and
-  returns an ordinary refusal when busy/blocked with an empty queue). CONTRACT/direct-agents.md R-QHC43 (lines 52-54,
-  232-233) states 'each side reporting how many prompts and attachment references it discarded' without a nonempty
-  qualifier, whereas supervisor CONTRACT.md R-BWGME (lines 203-204, 514-521) says 'on a nonempty discard, which is
-  reported with counts' and 'With nothing discarded this is an ordinary refusal'. Neither rule explicitly states an
-  accepted gap against R-QHC43 for idle empty opens. Not covered by clear-and-restart.md.
-- Decision: Accepted Q2 per-item recommendation (`fix spec`: Suppressing a zero-count host warning keeps a freshly
-  cleared conversation clean and matches the supervisor's existing module specification; clarifying the product wording
-  resolves the mismatch cleanly.) on the 2026-12-12 triage page (submission 1).
-- Completion criteria: Clarify CONTRACT/direct-agents.md R-QHC43 (and align
-  crates/farhelm-supervisor/src/direct_agent/CONTRACT.md R-BWGME detail) to state explicitly that the host reports
-  discard counts only when it actually discarded waiting prompts (and an empty blocked clear is an ordinary refusal),
-  while the desktop app reports its local count on dispatch. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/acp-supervisor-prompt-queue.md`.
-
 ## trailing-checkpoint-inconsistent-turn.md
 
 - Outcome: `fix code`.
@@ -893,34 +842,6 @@
   hover help. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
-
-## trailing-clear-discarded-wait.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed on main (04a8d5a6) in crates/farhelm-supervisor/src/direct_agent/acp.rs:1537-1563,2479-2488,
-  runtime.rs:976-1001,1173-1209,1266-1271,1341-1356,1895-1906,
-  crates/gui/farhelm-gui/src/direct_agent/transcript.rs:290,357-388,498-518, and view.rs:1412-1421,3388-3401. If a
-  prompt is held at the supervisor during /clear (e.g., viewer reattaches after new_conversation_opened detaches viewers
-  during setup and gets a snapshot listing queued_prompts) and the agent closes stdin while keeping stdout/process
-  alive, InputOutcome::Discarded on ClearSetup/NewConversation calls clear_undelivered(), which drops self.state.queued
-  with warnings and returns Phase::Ready without setting discarded_prompts or fresh_transcript. runtime.rs therefore
-  broadcasts only warnings without detaching/refreshing viewers (reset_viewers stays false). In the GUI, notices never
-  clear transcript.held, so the dropped prompt stays shown as 'queued at the agent' and view.rs can_send()
-  (!transcript.held().is_empty()) stays blocked until reconnect or agent exit (even another /clear sees an empty host
-  queue and does not refresh). Not covered by clear-and-restart.md or FILTER.md (wrong state persists and blocks local
-  dispatch, not merely inaccurate status history).
-- Decision: Accepted Q2 per-item recommendation (`fix code`: Showing a prompt as still queued at the agent right next to
-  a warning that it was dropped is confusing and leaves the desktop queue stuck; triggering a viewer refresh on a
-  nonempty drop is a small, clean fix consistent with how other held-queue drops already work.) on the 2026-12-12 triage
-  page (submission 1). The maintainer requires an actual-complexity gate.
-- Completion criteria: When AcpDriver::clear_undelivered drops a nonempty held prompt queue in
-  crates/farhelm-supervisor/src/direct_agent/acp.rs, signal the runtime to refresh attached viewers (resetting the
-  viewer channel so they reattach with an empty held list) without setting the user-/clear-specific unrecorded_discard
-  marker. Add a regression test verifying an attached viewer holding a snapshot with queued prompts gets refreshed when
-  a live clear write is discarded. If execution reveals significant complexity the plan didn’t anticipate, use
-  `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and
-  its index entry.
-- Execution: planned in `plans/queue/acp-supervisor-prompt-queue.md`.
 
 ## trailing-clear-reconnected-warning.md
 

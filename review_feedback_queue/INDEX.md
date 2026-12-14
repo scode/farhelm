@@ -171,10 +171,6 @@ consequences.
   — An inert direct-agent view leaves the new-lines pill focusable beneath the scrim, keeps its key context and capture
   active, and fails to clear floating link disclosures or selection.
 
-- [`trailing-direct-agent-reconnect-flushes-queued-prompt-out-of-order.md`](trailing-direct-agent-reconnect-flushes-queued-prompt-out-of-order.md)
-  — When an unconfirmed direct-agent prompt is restored to the editor after a reconnect, the next queued prompt is
-  immediately flushed to the agent out of order.
-
 - [`trailing-direct-agent-composer-sync-paste-breaks-files.md`](trailing-direct-agent-composer-sync-paste-breaks-files.md)
   — The direct-agent prompt editor reads the clipboard synchronously on paste, breaking file and screenshot attachments
   on Wayland and pasting text labels instead of images on macOS.
@@ -264,9 +260,6 @@ consequences.
 - [`trailing-clear-stale-capture.md`](trailing-clear-stale-capture.md) — A late status update can temporarily restore an
   obsolete Restart target and cause a refusal.
 
-- [`trailing-clear-warning-count.md`](trailing-clear-warning-count.md) — The host omits a count when it discards
-  nothing.
-
 - [`trailing-checkpoint-inconsistent-turn.md`](trailing-checkpoint-inconsistent-turn.md) — An inconsistent saved session
   can interrupt recovery in debug builds or replace a turn unexpectedly in release builds.
 
@@ -284,9 +277,6 @@ consequences.
 
 - [`trailing-slash-layout-test.md`](trailing-slash-layout-test.md) — Simulated glyph widths leave actual status line fit
   untested.
-
-- [`trailing-clear-discarded-wait.md`](trailing-clear-discarded-wait.md) — When the agent stops reading during a clear,
-  a dropped prompt can still appear to be waiting and hold up later sends.
 
 - [`trailing-clear-reconnected-warning.md`](trailing-clear-reconnected-warning.md) — After reconnecting, an old refusal
   can say the agent is disconnected beside the Ready cue.
