@@ -964,6 +964,13 @@ retired: R-M5WZD
   it is not given, so a template repaired from a retired agent keeps an explicit YOLO visible in the editor and on the
   approval card. Until then the rule did not say which surface it governed; source: the maintainer's planning answers of
   2026-12-13 for the `retired-cursor-polish` plan (triage outcome `trailing-cursor-repair-permissions.md`).
+- 2026-12-13 (R-P2C21): the maintainer approved scoping the clearing of Custom and its words on an agent-type change to
+  the launcher. The Templates editor had always kept them across an agent switch, as it keeps every other field, so a
+  Custom-to-Custom switch (a retired Cursor or old Grok template repaired to another agent included) carried the old
+  agent's words into the saved template. The rule now says so: the editor keeps them visible for review before Save and
+  refuses Save when the new agent type offers no Custom (R-BKGDB). Clearing them in the editor was the rejected
+  alternative; source: triage outcome `trailing-template-switch-custom-flags.md`, planned in the
+  `launcher-and-template-fixes` plan.
 
 ## Settings and shared preferences
 

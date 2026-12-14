@@ -55109,3 +55109,37 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: Fixed as decided in [#5525](https://github.com/scode/farhelm/pull/5525/changes). Change
   `rnytknvtpuwyyrxxyulpmnyxnotmoxyv`, bookmark `plan/launcher-and-template-fixes/09-acp-tooltip-empty-flags`.
+
+## trailing-template-switch-custom-flags.md
+
+- Outcome: `fix spec`.
+- Assessment: Confirmed on main (04a8d5a6). In crates/gui/farhelm-gui/src/templates/editor/rows.rs:440-446, changing the
+  Agent type in the Templates editor updates only fields.agent and fields.custom_agent, leaving fields.permissions and
+  fields.permission_flags untouched. When switching from one Custom-capable agent to another (including repairing a
+  retired Cursor or Old Grok template to Codex, Claude, Grok Build 2.x, Antigravity TUI, Muse, or OMP),
+  Field::Permissions::refusal (crates/gui/farhelm-gui/src/templates/fields.rs:301-310) accepts the unchanged Custom mode
+  because the new agent also offers Custom, rows.rs:634-655 redraws the Custom flags editor with the new agent's label
+  and the old agent's flags still intact, and Save stores them verbatim. Applying that saved template in the launcher
+  (crates/farhelm-proto/src/launcher.rs:1153-1164) applies the new agent first and then sets the old Custom flags on top
+  of it. By contrast, changing agent type inside the launcher itself clears Custom and its flags. Spec tension:
+  CONTRACT/launch-agent-options.md R-P2C21 states without qualification "Changing agent type clears Custom and its
+  words, even when the new agent type also offers Custom... Why: the words belong to the previous agent type's command
+  line." Meanwhile CONTRACT/templates.md R-BKGDB and crates/gui/farhelm-gui/src/templates/INTERNALS.md R-72V1B embody
+  the template editor's general policy of keeping existing fields intact when switching agent type (blocking Save only
+  if incompatible) rather than auto-clearing them. Not clearly_settled because resolving the tension between R-P2C21 and
+  R-BKGDB/R-72V1B in the template editor is a product choice.
+- Decision: Accepted Q3 per-item recommendation (`fix spec`: The Templates editor deliberately preserves every other
+  field (model, effort, permissions) when you switch the agent dropdown so an accidental pick never wipes your template,
+  and the Custom flags box stays visible right in the editor before you click Save. Scoping the auto-clear rule in the
+  spec to the launcher matches that design with zero code risk—though clearing Custom flags on switch is also a small,
+  clean option if you prefer preventing cross-agent flag carryover automatically.) on the 2026-12-12 triage page
+  (submission 1).
+- Completion criteria: Clarify CONTRACT/launch-agent-options.md R-P2C21 to state explicitly whether auto-clearing Custom
+  and its words on an agent-type change applies only in the launcher (while the Templates editor preserves fields for
+  explicit review before Save per R-BKGDB), OR update crates/gui/farhelm-gui/src/templates/editor/rows.rs to clear
+  Custom and its flags (or require re-selection/edit before Save) when changing agent type in the Templates editor, with
+  regression tests covering a Custom-to-Custom agent switch (including retired Cursor/old Grok repair). Remove the
+  feedback file and its index entry.
+- Execution: Fixed as decided (spec: R-P2C21 scoped to the launcher, with a Templates editor regression test) in
+  [#5528](https://github.com/scode/farhelm/pull/5528/changes). Change `qlxymorowrwpurulptolmqukpvkormzk`, bookmark
+  `plan/launcher-and-template-fixes/10-template-switch-custom-flags`.
