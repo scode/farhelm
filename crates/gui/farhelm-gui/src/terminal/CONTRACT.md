@@ -25,6 +25,11 @@ tag = "permanent"
 reason = "renderer fixtures (grid recordings through the real encoder) used by src/terminal/tests.rs"
 
 [[allowance]]
+file = "CONTRACT.md"
+kind = "summary"
+reason = "the file status line precedence (R-GJ3JZ) needs a summary that names its shared line and what a refused click does to be followed alone, which takes the summary about 0.12 KB past the 2.5 KB cap; left for summary maintenance"
+
+[[allowance]]
 file = "INTERNALS.md"
 kind = "summary"
 reason = "31 rule summaries come to 5.4 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
@@ -62,6 +67,8 @@ hovers and clicks) is in `INTERNALS.md`.
 - R-FS5ZT: A copy-contents click asks the download route for neither `save_to_downloads` nor `open`.
 - R-9JKZT: On Linux a file copy puts only text on the clipboard.
 - R-5Q508: Accepted gap: "Copy failed" covers only Farhelm's side; a write the system drops still shows as copied.
+- R-GJ3JZ: Saves and the copy share one status line: a success never replaces a showing failure; progress returns when a
+  line leaves mid-run; a refused click clears it.
 - R-2K6VH: No GUI code touches a downloaded file: saving and opening happen in the helm.
 - R-QYD9H: The file display's stripe and size color use decimal sizes (1000 bytes per KB) and exact byte thresholds.
 - R-8D3PZ: Admitted downloads ask the helm to save into Downloads, adding `open` only on modifier-click when stat
@@ -153,6 +160,24 @@ cap, the classification). A dropped write (Wayland ignores one from an unfocused
 copied.
 
 enforced_by: review
+
+### R-GJ3JZ: One status line, failures first
+
+Beyond R-9XT34 and R-NY7J3: a terminal's saves and its copy share one status line (`files/download.rs`; a direct agent's
+surface uses the same line, R-Z6HX9), and they overlap, so the line keeps a precedence rather than showing whatever
+finished last. A success (a save's "Saved to", the copy's "Copied to clipboard" or its skipped notice) that finishes
+while a failure shows is not shown: the failure stays until the next press, download or copy. When a success fades, or a
+failure is pressed away, while the copy or a save still runs, the line says "Copying…" (the copy is named when both run)
+or "Downloading…" again rather than going blank. A refused click still clears the line outright.
+
+Why: a failure is the user's only explanation for a transfer that did nothing, and a later success fading it away left
+none; a blank line while a save runs reads as nothing in progress. A hidden success's work is still done: the file is in
+Downloads, or the contents are on the clipboard; a hidden skipped notice loses only the news that the copy stood down
+for a newer one (R-1JGRX).
+
+enforced_by: test:files/tests.rs::a_save_finishing_behind_a_copy_failure_leaves_the_failure,
+test:files/tests.rs::a_copy_outcome_leaving_while_a_save_runs_goes_back_to_downloading,
+test:files/tests.rs::with_a_copy_and_a_save_running_the_line_names_the_copy_and_a_refusal_still_clears_it
 
 ### R-2K6VH: The helm saves and opens downloads
 

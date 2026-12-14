@@ -316,6 +316,9 @@ test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_click_saves_into_down
 
 ### R-9XT34: Download status
 
+A terminal's saves and its contents copy share one status line (R-GJ3JZ): a success that finishes while a failure shows
+is not shown.
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_success_fades_and_a_failure_stays_until_the_next_press_or_download
 
