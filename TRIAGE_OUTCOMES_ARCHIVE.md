@@ -58232,3 +58232,27 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `nmxqxqwo`, bookmark
   `plan/maintainer-harness-tooling/06-brick-addendum-checks-after`,
   [#5599](https://github.com/scode/farhelm/pull/5599/changes).
+
+## trailing-docs-shots-marks-left-after-failure.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on main (04a8d5a6). In scripts/docs-shots/release-notes.py:486-497, restart_replace_bar marks
+  each session in STOPPED_SESSIONS via mark_stopped_session, waits for "2 marked" and id:session-marked-start, and only
+  returns clear_marks at line 497. In scripts/docs_shots.py:423-449, capture_pages runs cleanup() only after
+  shot.steps(bridge) returns; an exception inside steps logs the failure and continues to the next shot. reset()
+  (docs_shots.py:305-325) only sends Escape while layer-* entries exist and toggles hosts-panel / clicks
+  session-terminal-tab-agent; it never clears session-list marks. Contrast terminal_tab_close
+  (release-notes.py:515-539), which wraps post-mutation waits in try/except and calls close_tab() before re-raising.
+  Minor unverified runtime detail: whether any subsequent shot's clicks happen to clear marks before capture (reset()
+  itself does not, and the immediately following right_click_session right-clicks another row without clearing marks).
+  No spec rule governs docs-shots cleanup.
+- Decision: Accepted Q6 per-item recommendation (`fix code`: A few-line cleanup guard matches the pattern already used
+  right below it in the same file and prevents one failed screenshot from contaminating later ones.) on the 2026-12-12
+  triage page (submission 1). The maintainer requires an actual-complexity gate.
+- Completion criteria: Wrap the marking and wait steps of restart_replace_bar in scripts/docs-shots/release-notes.py in
+  try/except that clears any applied marks before re-raising (matching terminal_tab_close), or clear marks in reset() in
+  scripts/docs_shots.py. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on
+  that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `tkytlsys`, bookmark
+  `plan/maintainer-harness-tooling/07-docs-shots-marks-left-after`,
+  [#5600](https://github.com/scode/farhelm/pull/5600/changes).

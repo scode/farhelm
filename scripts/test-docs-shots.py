@@ -456,6 +456,34 @@ class DocsShots(unittest.TestCase):
         engine.reset(engine.Bridge(harness, self.root, {}))
         self.assertIn(["click", "id:hosts-panel-toggle"], harness.calls)
 
+    def test_reset_clears_marks_a_failed_shot_left(self):
+        """A shot that marks sessions clears them only when its steps succeed; a failure there must not leave the marked
+        bar in every later shot. Specified: when the marked bar's Clear control is present, reset presses it, and when
+        it is absent reset presses nothing, since a stray click would land on whatever the next shot shows."""
+
+        class Marked(Harness):
+            def cli(self, run, record, args, capture=False):
+                if args[0] == "snapshot":
+                    self.calls.append(args)
+                    out = json.dumps({"entries": [{"key": {"path": "root/session-marked-clear"}}]})
+                    return subprocess.CompletedProcess(args, 0, stdout=out, stderr="")
+                return super().cli(run, record, args, capture)
+
+        harness = Marked()
+        engine.reset(engine.Bridge(harness, self.root, {}))
+        self.assertIn(["click", "id:session-marked-clear"], harness.calls)
+
+        class Unmarked(Harness):
+            def cli(self, run, record, args, capture=False):
+                if args[0] == "snapshot":
+                    self.calls.append(args)
+                    return subprocess.CompletedProcess(args, 0, stdout=json.dumps({"entries": []}), stderr="")
+                return super().cli(run, record, args, capture)
+
+        harness = Unmarked()
+        engine.reset(engine.Bridge(harness, self.root, {}))
+        self.assertEqual([call for call in harness.calls if call[0] == "click"], [])
+
     def test_a_container_id_takes_its_whole_box_from_the_tree(self):
         """A launcher form row has no snapshot entry, so `get box` would crop to its first label and cut the field off;
         an id one element holds in the raw tree gives that element's whole box, and anything else falls back."""

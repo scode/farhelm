@@ -54,15 +54,16 @@ hosts") to check it as a reachable machine with nothing set up and the scenario'
 helm's real setup plan for it; no shot confirms that setup. The remote hosts' destinations are invented host names that
 the run's private ssh configuration sends to its own sshd, so host settings and details show them as they are.
 
-Before each shot the engine presses Escape until no layer remains, giving up after six presses, and hides the Hosts
-panel, which is not a layer. The page's steps then reach the state to photograph; a shot whose steps start, replace or
-delete a session fails, since the helm's session list is compared before and after. Every shot uses the scenario's
-viewport and dark appearance, in one shared app run. The harness's `capture --keep-focus` parks the pointer, waits for
-idle, checks for machine details before and after the screenshot, crops the Linux window frame and checks the full
-picture's size. The Linux engine asks its private Mutter for the scenario's scale so GPUI renders the 1600x1500-point
-viewport as 3200x3000 pixels. Capture leaves focus alone. Only a passing capture is cropped to the union of the page's
-region boxes, padded by 16 logical pixels, clamped to the window and scaled to image pixels. A failed shot writes no
-output and the engine continues to the next; `stop` runs at the end even after a failure.
+Before each shot the engine presses Escape until no layer remains, giving up after six presses, hides the Hosts panel,
+which is not a layer, and clears any session marks an earlier shot left after failing before its own cleanup. The page's
+steps then reach the state to photograph; a shot whose steps start, replace or delete a session fails, since the helm's
+session list is compared before and after. Every shot uses the scenario's viewport and dark appearance, in one shared
+app run. The harness's `capture --keep-focus` parks the pointer, waits for idle, checks for machine details before and
+after the screenshot, crops the Linux window frame and checks the full picture's size. The Linux engine asks its private
+Mutter for the scenario's scale so GPUI renders the 1600x1500-point viewport as 3200x3000 pixels. Capture leaves focus
+alone. Only a passing capture is cropped to the union of the page's region boxes, padded by 16 logical pixels, clamped
+to the window and scaled to image pixels. A failed shot writes no output and the engine continues to the next; `stop`
+runs at the end even after a failure.
 
 ## Where the images live
 
