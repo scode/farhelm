@@ -633,7 +633,8 @@ fn creating_and_deleting_a_custom_agent_follows_the_catalog(cx: &mut TestAppCont
     settle(cx);
     assert!(!any_open(cx), "the saved close closed Settings");
 
-    // Changes and Reply arrive together. A deliberate Delete abandons this edit instead of retaining it for recovery.
+    // A deliberate Delete abandons this edit instead of retaining it for recovery. Here the push that removes the
+    // registration is settled before the Delete's reply; the tests after this one cover the reply arriving first.
     open_settings(cx);
     click_nav(cx, "settings-section-custom-example-code");
     assert_eq!(
@@ -668,6 +669,149 @@ fn creating_and_deleting_a_custom_agent_follows_the_catalog(cx: &mut TestAppCont
         sent(&mut helm).is_empty(),
         "closing must not re-register it"
     );
+}
+
+/// The registration the custom agent Delete tests below delete: Example Code, `example-code`.
+const DELETED_AGENT: &str = "example-code";
+
+/// The unsaved command [`deleting_a_registered_custom_agent`] types before its Delete.
+const EDITED_COMMAND: &str = "~/bin/example-edited";
+
+/// The catalog removal of [`DELETED_AGENT`], as the helm pushes it once a Delete went through.
+fn deleted_agent_removal() -> CollectionChanges {
+    CollectionChanges {
+        collection: Collection::CustomAgents,
+        meta: meta(&[]),
+        upsert: vec![],
+        remove: vec![DELETED_AGENT.into()],
+    }
+}
+
+/// Settings open on the page of the registered custom agent [`DELETED_AGENT`], with an unsaved edit of its command
+/// ([`EDITED_COMMAND`]) and its confirmed Delete out: the start the custom agent Delete tests below share. Returns the
+/// Delete's command id, unanswered. The edit is there so that a close which wrongly treated the deleted registration's
+/// draft as unsaved work would ask about it, which each test's "asks nothing" check would then catch.
+///
+/// The registration arrives as a catalog push after Settings opened, the way the helm delivers one, rather than by
+/// replaying [`creating_and_deleting_a_custom_agent_follows_the_catalog`]'s registration flow, which these tests do not
+/// exercise.
+fn deleting_a_registered_custom_agent(
+    cx: &mut TestAppContext,
+) -> (FakeHelm, &mut VisualTestContext, u64) {
+    let collection = Collection::CustomAgents;
+    let (mut helm, cx, _gear) = open_rail_with(
+        cx,
+        &Preferences::default(),
+        vec![CollectionState {
+            collection,
+            meta: meta(&[]),
+            entries: vec![],
+        }],
+    );
+    open_settings(cx);
+    helm.push(CollectionChanges {
+        collection,
+        meta: meta(&[DELETED_AGENT]),
+        upsert: vec![KeyedEntry {
+            key: DELETED_AGENT.into(),
+            value: json!({
+                "id": DELETED_AGENT,
+                "display_name": "Example Code",
+                "command": "~/bin/example",
+                "supports_resumption": false,
+                "supports_reporting": false,
+            }),
+        }],
+        remove: vec![],
+    });
+    settle(cx);
+    click_nav(cx, "settings-section-custom-example-code");
+    assert_eq!(heading(cx).as_deref(), Some("Example Code"), "the premise");
+    fill(cx, "custom-agent-command", EDITED_COMMAND);
+    assert!(cx.update(|_, cx| super::draft_changed_for_opened(
+        Section::CustomAgent(DELETED_AGENT.into()),
+        cx
+    )));
+    click(cx, "custom-agent-delete-custom-example-code");
+    click(cx, "prompt-confirm");
+    let (delete, _) = one_command(&mut helm, Method::Delete, "/api/custom-agents/example-code");
+    (helm, cx, delete)
+}
+
+/// The Delete's own reply, not only the catalog push, has to let a waiting close go on (R-NR1D5). The helm sends the
+/// catalog change before the reply (R-6XCCZ), but Settings applies a change only when it next draws, so when both land
+/// in the same frame the Delete's completion runs first. Specified: Escape while the Delete of an edited registration
+/// is out keeps Settings open and asks nothing; the Delete's done reply, with no push yet, closes Settings without
+/// asking about the deleted draft, and the push that follows sends nothing.
+///
+/// Two routes let the close go on at the reply: the completion settles the close's receipt, and retiring the editor
+/// drops the receipt anyway. This test holds either way, since it pins what the user sees; the refused Delete test below
+/// is the one that fails without the completion's own settle.
+#[gpui::test]
+fn a_close_waiting_on_a_custom_agent_delete_goes_on_at_its_reply(cx: &mut TestAppContext) {
+    let (mut helm, cx, delete) = deleting_a_registered_custom_agent(cx);
+    keys(cx, "escape");
+    assert!(any_open(cx), "Escape waits for the Delete");
+    assert!(!drawn(cx, "prompt"), "and asks nothing yet");
+    helm.reply(delete, 204, None);
+    settle(cx);
+    assert!(!any_open(cx), "the done reply let the close go on");
+    helm.push(deleted_agent_removal());
+    settle(cx);
+    assert!(!any_open(cx), "the late push opens nothing");
+    assert!(sent(&mut helm).is_empty(), "the late push sends nothing");
+}
+
+/// A close waits on a Delete so that a refusal is not closed over unseen (R-NR1D5). Specified: with the Delete of an
+/// edited registration out and Sessions shown, Escape keeps Settings open and asks nothing; the helm's refusal then
+/// stops the close and brings the agent's page back with the helm's reason and the unsaved edit, still asking nothing.
+#[gpui::test]
+fn a_refused_custom_agent_delete_stops_the_close_that_waited_for_it(cx: &mut TestAppContext) {
+    const REFUSAL: &str = "The registration database is locked. Try again.";
+    let (mut helm, cx, delete) = deleting_a_registered_custom_agent(cx);
+    // Away from the agent's page, so the refusal has to bring the page back rather than find it already shown.
+    click_section(cx, Section::Sessions);
+    assert_eq!(
+        heading(cx).as_deref(),
+        Some("Sessions"),
+        "the premise: the agent's page is out of view"
+    );
+    keys(cx, "escape");
+    assert!(any_open(cx), "Escape waits for the Delete");
+    assert!(!drawn(cx, "prompt"), "the wait asks nothing");
+    helm.reply(delete, 409, Some(json!(REFUSAL)));
+    settle(cx);
+    assert!(any_open(cx), "the refusal stopped the close");
+    assert!(!drawn(cx, "prompt"), "and asked nothing");
+    assert_eq!(heading(cx).as_deref(), Some("Example Code"));
+    assert_eq!(label(cx, "custom-agent-error").as_deref(), Some(REFUSAL));
+    assert!(
+        painted(cx).contains(EDITED_COMMAND),
+        "the refused Delete kept the edit"
+    );
+}
+
+/// After a Delete, Settings must not keep showing the page of a registration that is gone, nor offer it in the
+/// navigation. Specified: with Settings left open, the Delete's done reply shows Add custom agent, and the catalog push
+/// that follows takes the agent's navigation entry away, all without a question.
+#[gpui::test]
+fn a_deleted_custom_agent_leaves_settings_on_add_custom_agent(cx: &mut TestAppContext) {
+    const NAV: &str = "settings-section-custom-example-code";
+    let (mut helm, cx, delete) = deleting_a_registered_custom_agent(cx);
+    helm.reply(delete, 204, None);
+    settle(cx);
+    assert_eq!(heading(cx).as_deref(), Some("Add custom agent"));
+    // The navigation follows the catalog, which has not heard of the Delete yet.
+    assert!(drawn(cx, NAV), "the premise: the entry waits for the push");
+    helm.push(deleted_agent_removal());
+    settle(cx);
+    assert!(any_open(cx), "Settings stays open");
+    assert!(
+        !drawn(cx, "prompt"),
+        "and asks nothing about the deleted draft"
+    );
+    assert_eq!(heading(cx).as_deref(), Some("Add custom agent"));
+    assert!(!drawn(cx, NAV), "the push took the entry away");
 }
 
 /// GPUI can install a footer's handlers before the window presents it, and a press then must not act on what the
