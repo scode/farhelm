@@ -54784,3 +54784,44 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   since planning; edited there. Change `tyvuozspwpklvxykplkqtnvroyxmrwwq`, bookmark
   `plan/experimental-agent-labels/06-experimental-model-accessibility`,
   [#5516](https://github.com/scode/farhelm/pull/5516/changes).
+
+## trailing-experimental-slot-tooltip.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed (2 of 2 sub-items still hold on main 04a8d5a6; 0 fixed or covered). In
+  crates/gui/farhelm-gui/src/launcher/view/search.rs:1068-1144, each typed search result row is given a position-based
+  ID format!("launcher-search-option-{index}"), contradicting crates/gui/farhelm-gui/INTERNALS.md:180-185 R-SAMRN
+  ("Element ids are (component, domain id) pairs. Ids from indices go wrong: the same id with a different state type
+  panics, and an index id follows the position, not the thing"). Two confirmed effects follow when a background
+  catalog/template push removes the template at slot index and shifts another template into that slot while the pointer
+  stays still: (1) badge22: OptionRow (components/option_row.rs:213, components/mod.rs:386-410) keys TooltipOwner by
+  that slot ID, so GPUI keeps the same TooltipOwner entity and hover_listener_state
+  (vendor/gpui-pre/src/elements/div.rs:3228-3258); layers::help_drawn (layers/tooltip.rs:568-600, implementing R-KYSGE)
+  preserves a waiting or showing tooltip for the same owner, leaving the removed experimental template's tooltip over
+  its ordinary replacement (or vice versa) until the pointer moves away. (2) badge23: GPUI stores pending_mouse_down
+  under the element's global ID (vendor/gpui-pre/src/elements/div.rs:3178-3225); if a template is removed and the list
+  redraws between mouse-down and mouse-up while the pointer stays in that slot, release fires the replacement row's
+  on_click closure (capturing SearchChoice::new(replacement)), so take_drawn_search_row (view/search.rs:366-379) sees
+  the replacement exists and applies it to the draft (clearing the query) instead of refusing the vanished choice per
+  CONTRACT/launcher-composer.md R-WHFSN. Note: existing tests rely on launcher-search-option-{index} debug selectors
+  (e.g., goldens/launcher.rs, view_tests.rs, environment_*_tests.rs), so test selectors must remain distinct or be
+  updated, and fixing badge23 also requires deciding whether mid-click removal silently cancels the press (via
+  choice-keyed ID alone) or preserves the pressed choice to show R-WHFSN's stale-choice banner. Source-verified only; no
+  runtime observation.
+- Decision: Accepted Q3 per-item recommendation (`fix code`: Keying search rows by choice identity fixes both the stale
+  Experimental tooltip and the wrong-row click transfer in one clean change that aligns with the app's own rule against
+  position-based element identifiers.) on the 2026-12-12 triage page (submission 1). The maintainer requires an
+  actual-complexity gate.
+- Completion criteria: Key launcher search OptionRow element and tooltip-owner identity by stable choice identity
+  (rather than slot index) in crates/gui/farhelm-gui/src/launcher/view/search.rs per R-SAMRN, while preserving or
+  cleanly updating test selector lookups (launcher-search-option-*) used by existing tests. Decide and test whether
+  removing a row between mouse-down and mouse-up silently drops the press or reports R-WHFSN's stale-choice refusal, and
+  add regression tests for both a template removal under a stationary pointer (clearing/updating the Experimental
+  tooltip) and a template removal between press and release (never applying the replacement). If execution reveals
+  significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
+  drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided (fix code): typed search results are keyed by the choice they offer, so a press whose row
+  is removed and redrawn before release is dropped silently, and a click on a row withdrawn before any redraw still
+  gets the stale-choice refusal. Change `llqptluoommrxzonlpwmyswxwmvzqpsz`, bookmark
+  `plan/experimental-agent-labels/07-experimental-slot-tooltip`,
+  [#5517](https://github.com/scode/farhelm/pull/5517/changes).

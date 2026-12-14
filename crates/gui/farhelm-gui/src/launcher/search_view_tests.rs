@@ -17,8 +17,8 @@ use super::recents_view_tests::{
 };
 use super::view_tests::{
     answer_catalog, click_in_body, codex, draft, fixture_hosts, launcher_on, launcher_with_hosts,
-    name_of, read, retarget_history_host, search_focused, search_text, selected_state,
-    shown_refusal,
+    name_of, option_name, option_selected, read, retarget_history_host, search_focused,
+    search_option, search_text, selected_state, shown_refusal,
 };
 use crate::layers;
 use crate::test_support::{self, keys, settle, withdraw_presented_choice};
@@ -62,10 +62,7 @@ fn a_word_and_enter_choose_it_and_empty_the_box(cx: &mut TestAppContext) {
     assert!(search_focused(cx), "focus starts in the search box");
     type_in(cx, "codex");
     assert!(results_shown(cx), "typing shows the results");
-    assert_eq!(
-        name_of(cx, "launcher-search-option-0").as_deref(),
-        Some("Harness: Codex")
-    );
+    assert_eq!(option_name(cx, 0).as_deref(), Some("Harness: Codex"));
     keys(cx, "enter");
     assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::Codex));
     assert_eq!(search_text(cx), "", "the box is emptied");
@@ -99,7 +96,8 @@ fn a_custom_agent_rename_keeps_its_search_highlight(cx: &mut TestAppContext) {
     );
     assert!(search_focused(cx));
     type_in(cx, &agent.id);
-    let row = "launcher-search-option-0";
+    // Captured before the rename: the row keeps its id because a registration's ID, not its name, is its choice.
+    let row = search_option(cx, 0);
     assert!(name_of(cx, row).is_some_and(|name| name.starts_with("Acme Code")));
     keys(cx, "down");
     assert_eq!(selected_state(cx, row), Some(true));
@@ -196,7 +194,7 @@ fn model_search_draws_the_older_group_and_selects_with_enter(cx: &mut TestAppCon
     type_in(cx, "model:sol");
     assert!(results_shown(cx));
     assert_eq!(
-        name_of(cx, "launcher-search-option-0").as_deref(),
+        option_name(cx, 0).as_deref(),
         Some("Model: sol-current (Codex)")
     );
     assert_eq!(
@@ -204,7 +202,7 @@ fn model_search_draws_the_older_group_and_selects_with_enter(cx: &mut TestAppCon
         Some("Older models")
     );
     assert_eq!(
-        name_of(cx, "launcher-search-option-1").as_deref(),
+        option_name(cx, 1).as_deref(),
         Some("Model: sol-old (Codex)")
     );
 
@@ -221,7 +219,7 @@ fn unmatched_text_and_enter_name_the_session(cx: &mut TestAppContext) {
     let (_helm, cx) = new_launcher(cx);
     type_in(cx, "fix parser");
     assert_eq!(
-        name_of(cx, "launcher-search-option-0").as_deref(),
+        option_name(cx, 0).as_deref(),
         Some("Set session name: fix parser")
     );
     keys(cx, "enter");
@@ -295,7 +293,7 @@ fn arrows_move_the_highlight_and_enter_or_a_click_takes_a_row(cx: &mut TestAppCo
     let (_helm, cx) = new_launcher(cx);
     type_in(cx, "c");
     assert_eq!(
-        name_of(cx, "launcher-search-option-1").as_deref(),
+        option_name(cx, 1).as_deref(),
         Some("Harness: Claude"),
         "the premise: Claude is the second row"
     );
@@ -311,7 +309,8 @@ fn arrows_move_the_highlight_and_enter_or_a_click_takes_a_row(cx: &mut TestAppCo
     keys(cx, "up enter");
     assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::OpenCode));
     type_in(cx, "cod");
-    test_support::click(cx, "launcher-search-option-0");
+    let row = search_option(cx, 0);
+    test_support::click(cx, row);
     assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::Codex));
     assert!(search_focused(cx), "a click leaves focus in the box");
 }
@@ -346,13 +345,13 @@ fn reopening_the_narrow_popover_drops_its_old_arrow_pick(cx: &mut TestAppContext
     answer_catalog(&mut helm, cx, Some(serde_json::json!([])));
     type_in(cx, "tl:");
     keys(cx, "down");
-    assert_eq!(selected_state(cx, "launcher-search-option-1"), Some(true));
+    assert_eq!(option_selected(cx, 1), Some(true));
     keys(cx, "escape");
     assert!(!results_shown(cx));
     let before = draft(cx);
     keys(cx, "enter");
     assert!(results_shown(cx));
-    assert_eq!(selected_state(cx, "launcher-search-option-0"), Some(true));
+    assert_eq!(option_selected(cx, 0), Some(true));
     assert_eq!(draft(cx), before);
 }
 
@@ -392,9 +391,9 @@ fn navigation_reveals_the_highlight_and_a_miss_clears_it(cx: &mut TestAppContext
         24
     );
     let target = |cx: &mut VisualTestContext| {
-        test_support::frame(cx)
-            .into_iter()
-            .find(|node| node.element_id.as_deref() == Some("launcher-search-option-20"))
+        let nodes = test_support::frame(cx);
+        test_support::search_option(&nodes, 20)
+            .cloned()
             .expect("the catalog contributed the distant row")
     };
     let before = target(cx);
@@ -427,7 +426,7 @@ fn navigation_reveals_the_highlight_and_a_miss_clears_it(cx: &mut TestAppContext
     assert!(search_focused(cx));
     crate::test_support::select_all_text(cx);
     type_in(cx, "scroll-model");
-    assert_eq!(selected_state(cx, "launcher-search-option-0"), Some(true));
+    assert_eq!(option_selected(cx, 0), Some(true));
     assert_eq!(
         target(cx).selected,
         Some(false),
@@ -467,10 +466,7 @@ fn a_defaults_only_setup_clears_explicit_choices_without_launching(cx: &mut Test
     assert_eq!(before.agent.permissions, Some(LaunchPermission::Yolo));
 
     type_in(cx, "recent:saved-defaults");
-    assert!(
-        name_of(cx, "launcher-search-option-0")
-            .is_some_and(|label| label.contains("/saved-defaults"))
-    );
+    assert!(option_name(cx, 0).is_some_and(|label| label.contains("/saved-defaults")));
     keys(cx, "enter");
     let after = draft(cx);
     assert_eq!(after.folder.value(), "/saved-defaults");
@@ -501,7 +497,8 @@ fn host_and_folder_rows_set_the_destination(cx: &mut TestAppContext) {
         rows.first(),
         Some(&super::search::Row::UsePath("/src/app".into()))
     );
-    test_support::click(cx, "launcher-search-option-0");
+    let row = search_option(cx, 0);
+    test_support::click(cx, row);
     let after = draft(cx);
     assert_eq!(after.folder.value(), "/src/app");
     assert_eq!(after.tab, Tab::Command);
@@ -811,8 +808,7 @@ fn the_command_field_shows_a_searchable_short_host_example(cx: &mut TestAppConte
     assert!(search_focused(cx), "typing goes to the command editor");
     type_in(cx, "host:buildbox");
     assert!(
-        name_of(cx, "launcher-search-option-0")
-            .is_some_and(|name| name.contains("deploy@buildbox.example.invalid")),
+        option_name(cx, 0).is_some_and(|name| name.contains("deploy@buildbox.example.invalid")),
         "the displayed example matched the host"
     );
     keys(cx, "enter");
@@ -832,8 +828,9 @@ fn clicking_a_withdrawn_host_result_preserves_the_query(cx: &mut TestAppContext)
     settle(cx);
     assert!(search_focused(cx));
     type_in(cx, "host:host2");
-    assert!(name_of(cx, "launcher-search-option-0").is_some_and(|name| name.contains("host2")));
-    let at = test_support::center(cx, "launcher-search-option-0");
+    assert!(option_name(cx, 0).is_some_and(|name| name.contains("host2")));
+    let row = search_option(cx, 0);
+    let at = test_support::center(cx, row);
     cx.update(|window, cx| {
         withdraw_presented_choice::<HostView>("2", cx);
         test_support::click_before_redraw(at, window, cx);
@@ -891,7 +888,7 @@ fn assert_withdrawn_custom_registration(
     );
     assert!(search_focused(cx));
     type_in(cx, &agent.id);
-    let row = "launcher-search-option-0";
+    let row = search_option(cx, 0);
     assert!(name_of(cx, row).is_some_and(|name| name.starts_with("Acme Code")));
     let at = test_support::center(cx, row);
     let before = draft(cx);
@@ -1121,10 +1118,7 @@ fn a_tl_row_applies_its_template_and_keeps_the_launch_kind(cx: &mut TestAppConte
     let (mut helm, cx) = new_launcher_with_templates(cx, None);
     answer_catalog(&mut helm, cx, Some(serde_json::json!([])));
     type_in(cx, "tl:partial");
-    assert_eq!(
-        name_of(cx, "launcher-search-option-0").as_deref(),
-        Some("Template: partial")
-    );
+    assert_eq!(option_name(cx, 0).as_deref(), Some("Template: partial"));
     keys(cx, "enter");
     let applied = draft(cx);
     assert_eq!(applied.folder.value(), "/srv/partial", "the folder applied");
@@ -1138,19 +1132,151 @@ fn a_tl_row_applies_its_template_and_keeps_the_launch_kind(cx: &mut TestAppConte
     assert_eq!(applied.command.command, "true");
 }
 
+/// The launcher with two templates, `bench-acp` choosing the experimental Antigravity (ACP) and `bench-codex` choosing
+/// Codex, listed in that order, and `tl:bench` typed so the experimental one is the first result and the ordinary one
+/// the second. Removing `bench-acp` then shifts `bench-codex` into the slot it held, which is the live update the two
+/// tests below need: before results were keyed by their choice (R-SAMRN), that shift handed the removed row's hover,
+/// tooltip and pending press to its replacement.
+fn shifted_template_fixture(
+    cx: &mut TestAppContext,
+) -> (farhelm_helm_client::fake::FakeHelm, &mut VisualTestContext) {
+    let (helm, cx) = launcher_with_these_templates(
+        cx,
+        templates_choosing(&[
+            ("bench-acp", LaunchHarness::AntigravityAcp),
+            ("bench-codex", LaunchHarness::Codex),
+        ]),
+        LaunchDraft::new(Some(1), "~".into(), None),
+    );
+    assert!(
+        search_focused(cx),
+        "the premise: the search field has focus"
+    );
+    type_in(cx, "tl:bench");
+    assert!(
+        option_name(cx, 0).is_some_and(|name| name.contains("bench-acp"))
+            && option_name(cx, 1).is_some_and(|name| name.contains("bench-codex")),
+        "the premise: the experimental template leads the results"
+    );
+    (helm, cx)
+}
+
+/// After the removal and its redraw, `at` lies on `bench-codex`, now the first result: the premise that the pointer did
+/// not move off the slot while the row under it changed.
+fn assert_replacement_under(cx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>) {
+    assert!(
+        option_name(cx, 0).is_some_and(|name| name.contains("bench-codex")),
+        "the premise: the ordinary template moved into the first slot"
+    );
+    let row = search_option(cx, 0);
+    assert!(
+        test_support::bounds(cx, row).contains(&at),
+        "the premise: the pointer rests on the replacement"
+    );
+}
+
+/// A template removed from under a resting pointer takes its tooltip with it. Why this matters: the Experimental
+/// badge's hover help warns about one template, and when a live update slid an ordinary template into the removed
+/// one's slot, a slot-keyed row kept the warning up over the ordinary template until the pointer left (the
+/// stationary-pointer case of the triage outcome behind R-SAMRN and R-KYSGE).
+///
+/// Specified: with the pointer resting on `bench-acp` until its help shows the Experimental hint, removing that
+/// template while the pointer stays put leaves no tooltip carrying the hint, both right after the redraw and after
+/// another full hover delay.
+#[gpui::test]
+fn a_removed_templates_tooltip_does_not_stay_over_its_replacement(cx: &mut TestAppContext) {
+    let (_helm, cx) = shifted_template_fixture(cx);
+    let removed = search_option(cx, 0);
+    let at = test_support::center(cx, removed);
+    cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+    test_support::advance(cx, layers::HOVER_DELAY);
+    let shown = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| layers::shown_tooltip(window, cx))
+            .map(|shown| shown.text.to_string())
+    };
+    assert!(
+        shown(cx).is_some_and(|help| help.ends_with(super::words::EXPERIMENTAL_HINT)),
+        "the premise: the experimental template's help is showing: {:?}",
+        shown(cx)
+    );
+
+    cx.update(|_, cx| withdraw_presented_choice::<LaunchTemplate>("bench-acp", cx));
+    settle(cx);
+    test_support::show_next_frame(cx);
+    assert_replacement_under(cx, at);
+    let warns = |help: &Option<String>| {
+        help.as_deref()
+            .is_some_and(|help| help.contains(super::words::EXPERIMENTAL_HINT))
+    };
+    let after = shown(cx);
+    assert!(
+        !warns(&after),
+        "the removed row's warning left with it: {after:?}"
+    );
+    test_support::advance(cx, layers::HOVER_DELAY);
+    let later = shown(cx);
+    assert!(
+        !warns(&later),
+        "the replacement never shows the warning: {later:?}"
+    );
+}
+
+/// A press whose template is removed and redrawn before the release does nothing. Why this matters: the release
+/// landed on whatever row had slid into the slot, so a slot-keyed row applied a template the user never pressed
+/// (R-2J825, R-G9KB0). The maintainer settled on 2026-12-13 that such a press is dropped silently: no template is
+/// applied and the query stays, while a click on a row that vanished before any redraw still gets the stale-choice
+/// refusal (R-WHFSN; `clicking_a_withdrawn_template_warns_in_both_lists`).
+///
+/// Specified: press on `bench-acp`, remove it and redraw with the button still down, release at the same point; the
+/// draft's agent is unchanged, the query still reads `tl:bench`, no refusal is shown and nothing is launched.
+#[gpui::test]
+fn a_press_whose_template_is_removed_before_release_applies_nothing(cx: &mut TestAppContext) {
+    let (mut helm, cx) = shifted_template_fixture(cx);
+    let pressed = search_option(cx, 0);
+    let at = test_support::center(cx, pressed);
+    let before = draft(cx).agent.harness;
+    let [down, up] = test_support::click_at(at);
+    cx.update(|window, cx| {
+        window.dispatch_event(down, cx);
+    });
+    cx.update(|_, cx| withdraw_presented_choice::<LaunchTemplate>("bench-acp", cx));
+    settle(cx);
+    test_support::show_next_frame(cx);
+    assert_replacement_under(cx, at);
+
+    cx.update(|window, cx| {
+        window.dispatch_event(up, cx);
+    });
+    settle(cx);
+    assert_eq!(
+        draft(cx).agent.harness,
+        before,
+        "neither the removed template nor its replacement was applied"
+    );
+    assert_eq!(search_text(cx), "tl:bench", "the query stays");
+    assert_eq!(
+        name_of(cx, "launcher-search-refusal"),
+        None,
+        "a press across a redraw is dropped silently"
+    );
+    assert!(creates(&mut helm, cx).is_empty());
+}
+
 /// With and without a query, clicking a template from a catalog frame that has since changed keeps the draft intact.
 /// The template would edit the folder if the handler accidentally used the withdrawn row.
 #[gpui::test]
 fn clicking_a_withdrawn_template_warns_in_both_lists(cx: &mut TestAppContext) {
     for (query, id) in [
-        ("tl:partial", "launcher-search-option-0"),
-        ("", "launcher-template-partial"),
+        ("tl:partial", None),
+        ("", Some("launcher-template-partial")),
     ] {
         let (mut helm, cx) = new_launcher_with_templates(cx, None);
         if !query.is_empty() {
             assert!(search_focused(cx));
             type_in(cx, query);
         }
+        // A typed result's id names its choice, so the typed list's only row is found by position.
+        let id = id.unwrap_or_else(|| search_option(cx, 0));
         assert_eq!(name_of(cx, id).as_deref(), Some("Template: partial"));
         let at = test_support::center(cx, id);
         cx.update(|window, cx| {
@@ -1532,17 +1658,17 @@ fn the_inline_search_reflows_and_a_form_click_still_edits(cx: &mut TestAppContex
             <= test_support::bounds(cx, "launcher-body").left()
     );
     keys(cx, "down");
-    assert_eq!(selected_state(cx, "launcher-search-option-1"), Some(true));
+    assert_eq!(option_selected(cx, 1), Some(true));
     cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
     settle(cx);
     assert!(cx.debug_bounds("launcher-command-pane").is_none());
     assert!(results_shown(cx));
     assert_eq!(search_text(cx), "tl:");
-    assert_eq!(selected_state(cx, "launcher-search-option-1"), Some(true));
+    assert_eq!(option_selected(cx, 1), Some(true));
     cx.simulate_resize(wide);
     settle(cx);
     assert!(results_shown(cx));
-    assert_eq!(selected_state(cx, "launcher-search-option-1"), Some(true));
+    assert_eq!(option_selected(cx, 1), Some(true));
     test_support::click(cx, "launcher-harness-Codex");
     assert!(!results_shown(cx));
     assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::Codex));
@@ -1557,11 +1683,8 @@ fn the_arrow_choice_follows_a_template_after_a_catalog_push(cx: &mut TestAppCont
     answer_catalog(&mut helm, cx, Some(serde_json::json!([])));
     type_in(cx, "tl:");
     keys(cx, "down");
-    assert_eq!(
-        name_of(cx, "launcher-search-option-1").as_deref(),
-        Some("Template: go")
-    );
-    assert_eq!(selected_state(cx, "launcher-search-option-1"), Some(true));
+    assert_eq!(option_name(cx, 1).as_deref(), Some("Template: go"));
+    assert_eq!(option_selected(cx, 1), Some(true));
     helm.push(CollectionChanges {
         collection: Collection::Templates,
         meta: test_support::meta(&["go", "nowhere", "reset-codex", "reset-goose", "to-opencode"]),
@@ -1569,11 +1692,8 @@ fn the_arrow_choice_follows_a_template_after_a_catalog_push(cx: &mut TestAppCont
         remove: vec!["partial".into()],
     });
     settle(cx);
-    assert_eq!(
-        name_of(cx, "launcher-search-option-0").as_deref(),
-        Some("Template: go")
-    );
-    assert_eq!(selected_state(cx, "launcher-search-option-0"), Some(true));
+    assert_eq!(option_name(cx, 0).as_deref(), Some("Template: go"));
+    assert_eq!(option_selected(cx, 0), Some(true));
     keys(cx, "enter");
     assert_eq!(draft(cx).tab, Tab::Command);
     assert_eq!(draft(cx).command.command, "true");
@@ -1591,10 +1711,7 @@ fn enter_on_a_held_template_keeps_its_query_and_never_queues_the_edit(cx: &mut T
     let (mut helm, cx) =
         launcher_with_templates_on(cx, None, LaunchDraft::replace_with("a", &source, Some(1)));
     type_in(cx, "tl:nowhere");
-    assert_eq!(
-        name_of(cx, "launcher-search-option-0").as_deref(),
-        Some("Template: nowhere")
-    );
+    assert_eq!(option_name(cx, 0).as_deref(), Some("Template: nowhere"));
     let before = draft(cx);
     keys(cx, "enter");
     assert_eq!(search_text(cx), "tl:nowhere");
@@ -1748,7 +1865,7 @@ fn unavailable_templates_are_the_reason_in_the_results(cx: &mut TestAppContext) 
         name_of(cx, "launcher-search-reason").as_deref(),
         Some("Couldn't load templates: busy")
     );
-    assert_eq!(name_of(cx, "launcher-search-option-0"), None, "no row");
+    assert_eq!(option_name(cx, 0), None, "no row");
 }
 
 // ---- Rows from the launch history ----------------------------------------------------------------------------------
@@ -1789,7 +1906,7 @@ fn a_recent_setup_from_search_fills_and_launches_nothing(cx: &mut TestAppContext
     test_support::click(cx, "launcher-tabs-Command");
     test_support::click(cx, "launcher-search-row");
     type_in(cx, "recent:claude");
-    let name = name_of(cx, "launcher-search-option-0").unwrap_or_default();
+    let name = option_name(cx, 0).unwrap_or_default();
     assert!(
         name.starts_with("Recent setup: /tmp · ") && name.contains(" · Claude · "),
         "the premise: the Claude setup is the first row: {name}"
@@ -1816,7 +1933,7 @@ fn a_saved_folder_from_search_sets_the_folder(cx: &mut TestAppContext) {
     let (_helm, cx) = new_in_tmp(cx, &saved_folder("/srv/project"));
     type_in(cx, "project");
     assert_eq!(
-        name_of(cx, "launcher-search-option-0").as_deref(),
+        option_name(cx, 0).as_deref(),
         Some("Use this path: /srv/project"),
         "the premise: the saved folder is offered"
     );
@@ -1871,8 +1988,7 @@ fn history_rows_are_refused_where_they_cannot_apply(cx: &mut TestAppContext) {
     let before = draft(cx);
     type_in(cx, "recent:");
     assert!(
-        name_of(cx, "launcher-search-option-0")
-            .is_some_and(|name| name.starts_with("Recent setup: /src/project · ")),
+        option_name(cx, 0).is_some_and(|name| name.starts_with("Recent setup: /src/project · ")),
         "the first result is the recent setup"
     );
     keys(cx, "enter");
@@ -1886,7 +2002,7 @@ fn history_rows_are_refused_where_they_cannot_apply(cx: &mut TestAppContext) {
     }
     type_in(cx, "folder:project");
     assert_eq!(
-        name_of(cx, "launcher-search-option-0").as_deref(),
+        option_name(cx, 0).as_deref(),
         Some("Use this path: /srv/project"),
         "the premise: the saved folder is offered"
     );
@@ -1938,7 +2054,7 @@ fn history_rows_are_refused_where_they_cannot_apply(cx: &mut TestAppContext) {
     let (_helm, cx) = new_in_tmp(cx, &history(vec![launched("/tmp", &retired)]));
     let before = draft(cx);
     type_in(cx, "recent:");
-    assert_eq!(selected_state(cx, "launcher-search-option-0"), Some(true));
+    assert_eq!(option_selected(cx, 0), Some(true));
     assert_eq!(name_of(cx, "launcher-recent-enter"), None);
     keys(cx, "enter");
     assert!(
@@ -1999,7 +2115,7 @@ fn arrow_then_answer(
     let picked = *picked;
     keys(cx, "down");
     assert_eq!(
-        selected_state(cx, "launcher-search-option-1"),
+        option_selected(cx, 1),
         Some(true),
         "the premise: Down highlighted the second row"
     );
@@ -2010,10 +2126,7 @@ fn arrow_then_answer(
         .iter()
         .position(|row| *row == super::search::Row::Harness(picked))
         .unwrap();
-    assert_eq!(
-        selected_state(cx, &format!("launcher-search-option-{index}")),
-        Some(true)
-    );
+    assert_eq!(option_selected(cx, index), Some(true));
     keys(cx, "enter");
     (draft(cx).agent.harness, picked)
 }
@@ -2046,11 +2159,8 @@ fn a_reconnect_preserves_the_template_arrow_choice(cx: &mut TestAppContext) {
     answer_catalog(&mut helm, cx, Some(serde_json::json!([])));
     type_in(cx, "tl:reset");
     keys(cx, "down");
-    assert_eq!(
-        name_of(cx, "launcher-search-option-1").as_deref(),
-        Some("Template: reset-goose"),
-    );
-    assert_eq!(selected_state(cx, "launcher-search-option-1"), Some(true));
+    assert_eq!(option_name(cx, 1).as_deref(), Some("Template: reset-goose"),);
+    assert_eq!(option_selected(cx, 1), Some(true));
 
     let mut hosts = fixture_hosts(&[0]);
     let host = &mut hosts.entries[0].value;
@@ -2068,7 +2178,7 @@ fn a_reconnect_preserves_the_template_arrow_choice(cx: &mut TestAppContext) {
             .any(|cmd| cmd.path.starts_with("/api/launch-history")),
         "the premise: the replacement connection caused another history read"
     );
-    assert_eq!(selected_state(cx, "launcher-search-option-1"), Some(true));
+    assert_eq!(option_selected(cx, 1), Some(true));
     keys(cx, "enter");
     assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::Goose));
 }
@@ -2085,12 +2195,12 @@ fn enter_on_a_withdrawn_typed_host_does_not_take_the_default(cx: &mut TestAppCon
     assert!(search_focused(cx));
     type_in(cx, "host:host");
     keys(cx, "down");
-    assert!(name_of(cx, "launcher-search-option-1").is_some_and(|name| name.contains("host2")));
-    assert_eq!(selected_state(cx, "launcher-search-option-1"), Some(true));
+    assert!(option_name(cx, 1).is_some_and(|name| name.contains("host2")));
+    assert_eq!(option_selected(cx, 1), Some(true));
     cx.update(|_, cx| withdraw_presented_choice::<HostView>("2", cx));
     settle(cx);
-    assert!(name_of(cx, "launcher-search-option-1").is_some_and(|name| name.contains("host3")));
-    assert_eq!(selected_state(cx, "launcher-search-option-0"), Some(false));
+    assert!(option_name(cx, 1).is_some_and(|name| name.contains("host3")));
+    assert_eq!(option_selected(cx, 0), Some(false));
     assert!(search_focused(cx));
     keys(cx, "enter");
     assert_stale_choice(cx, "host:host");
@@ -2111,7 +2221,7 @@ fn enter_refuses_a_folder_from_the_previous_installation(cx: &mut TestAppContext
     answer_history(&mut helm, cx, &answer);
     assert!(search_focused(cx));
     type_in(cx, "folder:project");
-    let row = "launcher-search-option-0";
+    let row = search_option(cx, 0);
     let saved = Some("Use this path: /srv/project");
     assert_eq!(name_of(cx, row).as_deref(), saved);
     keys(cx, "down");
@@ -2544,15 +2654,8 @@ fn an_experimental_agents_models_are_badged_wide_and_narrow(cx: &mut TestAppCont
                 "{layout}: {model} paints its whole badge: {:?}",
                 super::view_tests::painted_under(cx, &id)
             );
-            let id: &'static str = [
-                "launcher-search-option-0",
-                "launcher-search-option-1",
-                "launcher-search-option-2",
-                "launcher-search-option-3",
-            ]
-            .into_iter()
-            .find(|known| *known == id)
-            .expect("one of the first four results");
+            // The hover helper takes a `&'static str` selector; a result's id names its model, so leak this one.
+            let id: &'static str = id.leak();
             let help = super::recents_view_tests::recent_help(cx, id);
             assert!(
                 help.as_deref()

@@ -991,6 +991,59 @@ fn same_search_choice(a: &Row, b: &Row) -> bool {
     }
 }
 
+/// The element id of a typed search result: the choice it offers, never its slot (R-SAMRN). GPUI keeps a row's hover
+/// state, its tooltip owner and a pending mouse-down under this id, so a slot id handed all three to whichever choice
+/// a live update shifted into the slot: the removed template's Experimental tooltip stayed up over its replacement,
+/// and a release after a mid-press redraw clicked the replacement. Keyed by the choice, a shifted row is a new element
+/// with no hover, tooltip or press of its own, so a press whose row vanished across a redraw simply does nothing.
+///
+/// Two rows share an id exactly when [`same_search_choice`] calls them the same choice (for recent setups, up to a
+/// 64-bit hash collision), so a rename keeps a host's or a registration's row (and its tooltip) while a different model
+/// or template never inherits one. Results therefore must not offer one choice twice; `search` keeps them distinct.
+/// Agent types, efforts and permissions are spelled by their Rust names, which the docs screenshot steps
+/// (`scripts/docs-shots/`) also name, so renaming a variant moves those ids. Every free-text
+/// part is written with its length in front, so no id is another's prefix plus a suffix: the row's own child ids
+/// (`-words`, `-help`, `-tooltip-owner`) can never equal the id of a row whose name happens to end that way, which
+/// would hand two element types one id (R-VZ0AB). A recent setup has no short spelling, so its identity is hashed.
+fn search_option_id(row: &Row) -> String {
+    let harness = |harness: &farhelm_proto::launch::LaunchHarness| format!("{harness:?}");
+    let (kind, parts): (&str, Vec<String>) = match row {
+        Row::Name(name) => ("name", vec![name.clone()]),
+        Row::Host { id, .. } => ("host", vec![id.to_string()]),
+        Row::Harness(agent) => ("agent", vec![harness(agent)]),
+        Row::CustomAgent { id, .. } => ("custom-agent", vec![id.clone()]),
+        Row::Template(name) => ("template", vec![name.clone()]),
+        Row::Model {
+            id, harness: agent, ..
+        } => ("model", vec![harness(agent), id.clone()]),
+        Row::HistoryModel { id, harness: agent } => {
+            ("past-model", vec![harness(agent), id.clone()])
+        }
+        Row::Effort(effort) => (
+            "effort",
+            vec![effort.map_or_else(|| "default".to_owned(), |effort| format!("{effort:?}"))],
+        ),
+        Row::Permission(permission) => ("permission", vec![format!("{permission:?}")]),
+        Row::UsePath(path) => ("use-path", vec![path.clone()]),
+        Row::BrowsePath(path) => ("browse-path", vec![path.clone()]),
+        Row::Folder(folder) => ("folder", vec![folder.clone()]),
+        Row::Recent { entry, .. } => {
+            use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+            // The same fields `same_search_choice` compares. `DefaultHasher::new` uses fixed keys, so the id is the
+            // same in every frame of this process, which is all an element id needs.
+            let mut hasher = DefaultHasher::new();
+            format!("{:?} {:?}", entry.host, setup_key(entry)).hash(&mut hasher);
+            ("recent", vec![format!("{:016x}", hasher.finish())])
+        }
+        Row::Github(repo) => ("github", vec![repo.owner.clone(), repo.name.clone()]),
+    };
+    let mut id = format!("launcher-search-option-{kind}");
+    for part in parts {
+        id.push_str(&format!("-{}-{part}", part.len()));
+    }
+    id
+}
+
 /// Why `row` cannot apply while a new environment is chosen, or `None` when it can (R-GMYWK: folder destinations "use
 /// its home without Browse or recents"). A folder row would move the folder off the environment's fixed home, and
 /// Browse would list a machine that does not exist yet; both are refused in the old search's words. A recent setup
@@ -1098,7 +1151,7 @@ fn draw_search_rows(
             if selected {
                 active_child = Some(children.len());
             }
-            let id = format!("launcher-search-option-{index}");
+            let id = search_option_id(row);
             let words = row.words(SharedString::from(format!("{id}-words")), collections);
             let label = row.label(&words, collections);
             let help = row.help(

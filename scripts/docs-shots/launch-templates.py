@@ -42,8 +42,9 @@ def apply(bridge):
     bridge.click("id:new-session-button")
     # New session hands focus to Search. Typing there avoids a redundant click while the dialog opens.
     bridge.type_into_focused("id:launcher-search", "tl:")
-    # The catalog is name-ordered: api-repo precedes codex-deep in this scenario's unfiltered tl: results.
-    bridge.wait("id:launcher-search-option-1")
+    # The catalog is name-ordered: api-repo precedes codex-deep in this scenario's unfiltered tl: results. A result's
+    # id names its choice, with the length of each name in front: template-<length>-<name>.
+    bridge.wait("id:launcher-search-option-template-10-codex-deep")
 
 
 def applied(bridge):
@@ -54,13 +55,13 @@ def applied(bridge):
     """
     bridge.click("id:new-session-button")
     bridge.type_into_focused("id:launcher-search", "tl:codex")
-    bridge.wait("id:launcher-search-option-0")
-    bridge.click("id:launcher-search-option-0")
+    bridge.wait("id:launcher-search-option-template-10-codex-deep")
+    bridge.click("id:launcher-search-option-template-10-codex-deep")
     # The empty launcher has no Codex effort row. Wait for the first template's agent controls before stacking.
     bridge.wait("id:launcher-effort-High")
     bridge.type_into_focused("id:launcher-search", "tl:api")
-    bridge.wait("id:launcher-search-option-0")
-    bridge.click("id:launcher-search-option-0")
+    bridge.wait("id:launcher-search-option-template-8-api-repo")
+    bridge.click("id:launcher-search-option-template-8-api-repo")
     bridge.wait_text("~/src/api", target="id:launcher-folder")
 
 
@@ -138,7 +139,7 @@ SHOTS = [
         annotations=[
             Callout("id:launcher-search", "tl: lists your templates. Type part of a name to narrow the list.",
                     side="left"),
-            Callout("id:launcher-search-option-0",
+            Callout("id:launcher-search-option-template-8-api-repo",
                     "Choosing one makes its choices in the launcher, just as if you had made them by hand.",
                     side="left", dy=60),
         ],

@@ -24,7 +24,7 @@ use super::request::{
 };
 use super::view_tests::{
     answer_catalog, click_in_body, draft, fixture_hosts, launcher_on, launcher_with_hosts, name_of,
-    read, shown_refusal,
+    option_name, read, shown_refusal,
 };
 use crate::layers;
 use crate::test_support::{self, settle};
@@ -847,13 +847,10 @@ fn gh_search_offers_recent_repositories_and_a_valid_typed_pair(cx: &mut TestAppC
         repositories(&[("acme", "widgets"), ("other", "x")]),
     );
     assert_eq!(
-        name_of(cx, "launcher-search-option-0").as_deref(),
+        option_name(cx, 0).as_deref(),
         Some("Managed checkout: acme/widgets")
     );
-    assert!(
-        name_of(cx, "launcher-search-option-1").is_none(),
-        "only the match"
-    );
+    assert!(option_name(cx, 1).is_none(), "only the match");
     assert_eq!(
         name_of(cx, "launcher-search-group-GitHub repositories").as_deref(),
         Some("GitHub repositories")
@@ -861,7 +858,7 @@ fn gh_search_offers_recent_repositories_and_a_valid_typed_pair(cx: &mut TestAppC
 
     test_support::keys(cx, "/ n e w");
     assert_eq!(
-        name_of(cx, "launcher-search-option-0").as_deref(),
+        option_name(cx, 0).as_deref(),
         Some("Managed checkout: widg/new"),
         "the typed pair is offered before any answer about it"
     );

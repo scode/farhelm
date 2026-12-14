@@ -1,6 +1,6 @@
 +++
 summary = "Launcher recent setups, saved folder history, and installation-claim checks when applying remembered choices."
-depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/launcher/search","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/session_list"]
+depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/launcher/search","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/settings"]
 wire_depends = ["crates/farhelm-helm/src/launches","crates/farhelm-helm/src/ui_channel"]
 implements = ["launcher-composer","launcher-flow","launch-agent-options","checkouts","desktop-chrome-and-ui","direct-agents","environments-containers","environments-sandbox-sessions","harness-grok","sessions-lifecycle"]
 implements_rules = ["R-07RYQ","R-WQSFF"]

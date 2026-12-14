@@ -496,6 +496,36 @@ pub(super) fn name_of(cx: &mut VisualTestContext, id: &str) -> Option<String> {
         .and_then(|node| node.label.map(|label| label.to_string()))
 }
 
+/// The element id of the `index`th typed search result in a fresh frame, for the selector helpers that take one
+/// ([`test_support::click`], [`test_support::center`]). Result ids name their choice, not their slot (R-SAMRN), so
+/// tests that check the list's order ask by position here. The id is leaked because the debug-bounds helpers take
+/// `&'static str`, and a test leaks only a handful. Panics when there is no such row, since every caller goes on to act
+/// on it.
+pub(crate) fn search_option(cx: &mut VisualTestContext, index: usize) -> &'static str {
+    let nodes = test_support::frame(cx);
+    let row = test_support::search_option(&nodes, index)
+        .unwrap_or_else(|| panic!("search result {index} was not drawn"));
+    let id = row
+        .element_id
+        .as_deref()
+        .expect("a search result has an id")
+        .to_owned();
+    id.leak()
+}
+
+/// The accessible name of the `index`th typed search result in a fresh frame, or `None` when there is no such row.
+pub(crate) fn option_name(cx: &mut VisualTestContext, index: usize) -> Option<String> {
+    let nodes = test_support::frame(cx);
+    test_support::search_option(&nodes, index)
+        .and_then(|node| node.label.as_deref().map(str::to_owned))
+}
+
+/// The selected state of the `index`th typed search result in a fresh frame, or `None` when there is no such row.
+pub(crate) fn option_selected(cx: &mut VisualTestContext, index: usize) -> Option<bool> {
+    let nodes = test_support::frame(cx);
+    test_support::search_option(&nodes, index).and_then(|node| node.selected)
+}
+
 /// Whether the element under `selector` was drawn in the last frame.
 fn drawn(cx: &mut VisualTestContext, selector: &'static str) -> bool {
     cx.debug_bounds(selector).is_some()
@@ -1668,10 +1698,7 @@ fn effort_default_search_clears_the_custom_input(cx: &mut TestAppContext) {
     };
     assert!(search_focused(cx) && shows_effort(cx, "extra-deep"));
     super::search_view_tests::type_in(cx, "effort:default");
-    assert_eq!(
-        name_of(cx, "launcher-search-option-0").as_deref(),
-        Some("Effort: Default")
-    );
+    assert_eq!(option_name(cx, 0).as_deref(), Some("Effort: Default"));
     keys(cx, "enter");
     assert!(shows_effort(cx, "Agent default"));
     assert!(search_focused(cx) && search_text(cx).is_empty());

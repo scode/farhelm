@@ -26,8 +26,8 @@ use super::launch_tests::{creates, launched_with, press};
 use super::search_view_tests::type_in;
 use super::view_tests::{
     Field, answer_catalog, click_in_body, draft, fixture_hosts, focused, has_node, launch_help,
-    launcher_on, launcher_over, model_catalog, model_text, name_of, read, search_focused,
-    search_text, shown_refusal,
+    launcher_on, launcher_over, model_catalog, model_text, name_of, option_name, read,
+    search_focused, search_text, shown_refusal,
 };
 use super::yolo_tests::refuse_for_yolo;
 use crate::session_list::tests::{listing, open_main, preferences, preferences_state, session};
@@ -128,7 +128,7 @@ fn reset_then_another_agents_custom_starts_empty(cx: &mut TestAppContext) {
     test_support::click(cx, "launcher-search-row");
     type_in(cx, "harness:codex");
     assert_eq!(
-        name_of(cx, "launcher-search-option-0").as_deref(),
+        option_name(cx, 0).as_deref(),
         Some("Harness: Codex"),
         "the premise: search offers Codex"
     );
@@ -201,7 +201,7 @@ fn same_agent_choices_keep(cx: &mut TestAppContext, typed: &str, words: Option<&
         assert!(search_focused(cx), "the premise: the search box has focus");
         type_in(cx, query);
         assert_eq!(
-            name_of(cx, "launcher-search-option-0").as_deref(),
+            option_name(cx, 0).as_deref(),
             Some(row),
             "the premise: search offers {row}"
         );

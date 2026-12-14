@@ -800,14 +800,16 @@ pub fn search(inputs: &Inputs<'_>) -> Results {
     if let Some(history) = inputs.history {
         // Saved folders, matched on the folder as typed (so a visible `<U+…>` never stands for the character it
         // escapes), uncapped, after a typed path's own row.
+        // The helm keys its folders by the resolved path (R-4G3AJ, R-MBK41), so two can share a spelling (a
+        // symlink, or a home that moved). Such rows would be one choice twice, and a row's element id names its
+        // choice, so keep the first.
         if any(Scope::Folder) && !blank_all {
-            rows.extend(
-                history
-                    .folders
-                    .iter()
-                    .filter(|folder| matches(&folder.display_cwd.to_ascii_lowercase()))
-                    .map(|folder| Row::Folder(folder.display_cwd.clone())),
-            );
+            for folder in &history.folders {
+                let row = Row::Folder(folder.display_cwd.clone());
+                if matches(&folder.display_cwd.to_ascii_lowercase()) && !rows.contains(&row) {
+                    rows.push(row);
+                }
+            }
         }
         // A recent setup keeps the registration ID even after a rename or deletion. Search the current display
         // name too, since that is what the user sees in the row.

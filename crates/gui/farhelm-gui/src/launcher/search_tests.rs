@@ -1523,3 +1523,20 @@ fn experimental_rows_are_flagged_named_and_explained() {
         .accessible_name();
     assert!(!plain.contains(EXPERIMENTAL_HINT), "{plain}");
 }
+
+/// Two saved folders typed the same way are one result. Why this matters: the helm keys saved folders by the resolved
+/// path, so a symlink or a moved home can leave two entries with one spelling, and a result's element id names its
+/// choice (R-SAMRN, R-VZ0AB): two identical rows would share one id, and with it their hover, tooltip and press.
+///
+/// Specified: with `/work` saved twice under different resolved paths and `/other` once, `folder:` lists `/work` once,
+/// then `/other`.
+#[test]
+fn a_folder_saved_twice_with_one_spelling_is_one_result() {
+    let mut draft = with_history(None, Vec::new(), &["/work", "/work", "/other"]);
+    let history = draft.history.as_mut().expect("the fixture has history");
+    history.folders[1].canonical_cwd = "/srv/work".into();
+    assert_eq!(
+        draft.rows("folder:"),
+        vec![Row::Folder("/work".into()), Row::Folder("/other".into())]
+    );
+}

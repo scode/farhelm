@@ -64,7 +64,10 @@ def search_claude(bridge):
     """Type a plain word into the search box, which has the focus when the launcher opens, and wait for its results."""
     bridge.click("id:new-session-button")
     bridge.type_into_focused("id:launcher-search", "claude")
-    bridge.wait("id:launcher-search-option-1")
+    # A result's id names its choice, with the length of each name in front; the Claude agent type leads the results.
+    # The recent setups that match arrive later, with the launch history, so wait for their group too.
+    bridge.wait("id:launcher-search-option-agent-6-Claude")
+    bridge.wait("id:launcher-search-group-Recent setups")
 
 
 def search_name(bridge):
@@ -72,7 +75,7 @@ def search_name(bridge):
     bridge.click("id:new-session-button")
     bridge.type_into_focused("id:launcher-search", "name: claude")
     # The name group's one row, Set session name: claude.
-    bridge.wait("id:launcher-search-option-0")
+    bridge.wait("id:launcher-search-option-name-6-claude")
 
 
 def recent_setups(bridge):
@@ -210,7 +213,7 @@ SHOTS = [
             Callout("id:launcher-search",
                     "Type to find anything the launcher can set: hosts, agents, models, directories, recent setups.",
                     side="left"),
-            Callout("id:launcher-search-option-0",
+            Callout("id:launcher-search-option-agent-6-Claude",
                     "Enter takes the highlighted result. Once the field is empty, Enter launches your setup.",
                     side="left", dy=75),
         ],

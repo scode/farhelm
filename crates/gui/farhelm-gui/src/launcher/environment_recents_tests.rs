@@ -25,8 +25,8 @@ use super::environment_tests::recipe_json;
 use super::folder_default_tests::edit_draft;
 use super::search_view_tests::type_in;
 use super::view_tests::{
-    draft, fixture_hosts, launcher_with_hosts, name_of, retarget_history_host, search_focused,
-    search_text, selected_state,
+    draft, fixture_hosts, launcher_with_hosts, name_of, option_name, retarget_history_host,
+    search_focused, search_option, search_text, selected_state,
 };
 use crate::test_support::{self, keys, meta, settle};
 
@@ -118,7 +118,7 @@ fn an_environment_setup_shows_by_a_chosen_recipe_with_no_host_connected(cx: &mut
     test_support::click(cx, "launcher-search-row");
     cx.simulate_input("recent:");
     settle(cx);
-    let option = name_of(cx, "launcher-search-option-0").unwrap_or_default();
+    let option = option_name(cx, 0).unwrap_or_default();
     assert!(
         option.starts_with("Recent setup: ~ · api container on host1"),
         "{option}"
@@ -144,8 +144,8 @@ fn a_past_model_from_environment_history_survives_host_retargeting(cx: &mut Test
     assert!(answer(&mut helm, cx, &[recent, earlier]).is_empty());
     assert!(search_focused(cx));
     type_in(cx, "model:env-model");
-    let default = "launcher-search-option-0";
-    let row = "launcher-search-option-1";
+    let default = search_option(cx, 0);
+    let row = search_option(cx, 1);
     let text = Some("Model: env-model-earlier (Codex, past launch)");
     // The nondefault row distinguishes retaining the explicit choice from silently restoring the default.
     assert_eq!(
@@ -263,10 +263,7 @@ fn a_container_template_shows_the_recipe_and_host_it_sends(cx: &mut TestAppConte
     assert!(!super::view_tests::has_node(cx, "launcher-container-host"));
     assert!(super::view_tests::search_focused(cx));
     super::search_view_tests::type_in(cx, "tl:saved-box");
-    assert_eq!(
-        name_of(cx, "launcher-search-option-0").as_deref(),
-        Some("Template: saved-box")
-    );
+    assert_eq!(option_name(cx, 0).as_deref(), Some("Template: saved-box"));
     keys(cx, "enter");
     assert_eq!(
         draft(cx).target,

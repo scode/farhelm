@@ -12,7 +12,9 @@ use gpui::{Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContex
 use serde_json::{Value, json};
 
 use super::draft::{DestinationKind, LaunchDraft};
-use super::view_tests::{click_in_body, draft, fixture_hosts, launcher_with_hosts, name_of};
+use super::view_tests::{
+    click_in_body, draft, fixture_hosts, launcher_with_hosts, name_of, option_name,
+};
 use crate::test_support::{self, keys, settle};
 
 /// Wheel inside the launcher body so tests can reach clipped rows or change the scroll position without changing focus.
@@ -243,7 +245,7 @@ fn browse_this_path_from_search_sets_the_folder_and_browses_it(cx: &mut TestAppC
         "the premise: typing asks nothing"
     );
     assert_eq!(
-        name_of(cx, "launcher-search-option-1").as_deref(),
+        option_name(cx, 1).as_deref(),
         Some("Browse this path: ~/src"),
         "the premise: the row after Use this path"
     );

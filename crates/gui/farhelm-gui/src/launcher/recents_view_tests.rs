@@ -15,7 +15,7 @@ use super::draft::{LaunchDraft, Tab};
 use super::search_view_tests::assert_stale_choice;
 use super::view_tests::{
     click_in_body, codex, draft, fixture_hosts, launcher_with_hosts, name_of,
-    retarget_history_host, search_focused,
+    retarget_history_host, search_focused, search_option,
 };
 use crate::test_support::{self, keys, settle, withdraw_presented_choice};
 
@@ -194,18 +194,19 @@ fn narrow_recent_search_shows_custom_flags_before_enter(cx: &mut TestAppContext)
     assert!(!test_support::drawn(cx, "launcher-command-pane"));
     assert!(search_focused(cx));
     super::search_view_tests::type_in(cx, "recent:codex");
-    assert_recent_flag_choices(cx, ["launcher-search-option-0", "launcher-search-option-1"]);
+    let rows = [search_option(cx, 0), search_option(cx, 1)];
+    assert_recent_flag_choices(cx, rows);
     assert_recent_flag_detail(
         cx,
         "launcher-search-results-viewport",
-        "launcher-search-option-0",
+        rows[0],
         "--policy=review-only",
     );
     keys(cx, "down");
     assert_recent_flag_detail(
         cx,
         "launcher-search-results-viewport",
-        "launcher-search-option-1",
+        rows[1],
         "--policy=ask-every-time",
     );
     assert!(creates(&mut helm, cx).is_empty());
@@ -241,7 +242,7 @@ fn assert_can_page_recent_flags(cx: &mut TestAppContext, narrow: bool) {
         assert!(!test_support::drawn(cx, "launcher-command-pane"));
         assert!(search_focused(cx));
         super::search_view_tests::type_in(cx, "recent:codex");
-        ("launcher-search-option-0", "launcher-search-option-1")
+        (search_option(cx, 0), search_option(cx, 1))
     } else {
         cx.simulate_resize(gpui::size(gpui::px(1080.), minimum.height));
         settle(cx);
@@ -858,10 +859,11 @@ fn recent_custom_agent_uses_its_current_name_in_both_layouts(cx: &mut TestAppCon
     };
     paints_name(cx, "launcher-recent-0");
     super::search_view_tests::type_in(cx, "recent:acme-code");
-    paints_name(cx, "launcher-search-option-0");
+    let row = search_option(cx, 0);
+    paints_name(cx, row);
     cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
     settle(cx);
-    paints_name(cx, "launcher-search-option-0");
+    paints_name(cx, row);
     assert!(creates(&mut helm, cx).is_empty());
 }
 
@@ -886,14 +888,17 @@ fn a_recent_model_fills_escaped_and_launches_verbatim(cx: &mut TestAppContext) {
     );
 }
 
-/// The id of the first row a fresh frame draws as `prefix` plus an index whose accessible name contains `words`. Only
-/// the row itself matches, not ids its parts derive from it (`launcher-recent-0-...`).
+/// The id of the first row a fresh frame draws under `prefix` whose accessible name contains `words`. Only the row
+/// itself matches, by its option role, not ids its parts derive from it (`launcher-recent-0-...`): a search result's id
+/// names its choice rather than an index (R-SAMRN), so the id's tail cannot tell a row from its parts.
 fn row_naming(cx: &mut VisualTestContext, prefix: &str, words: &str) -> Option<String> {
     test_support::frame(cx).into_iter().find_map(|node| {
         let id = node.element_id?;
         let label = node.label?;
-        let index = id.strip_prefix(prefix)?;
-        (index.chars().all(|c| c.is_ascii_digit()) && label.contains(words)).then(|| id.to_string())
+        (id.starts_with(prefix)
+            && node.role == Some(gpui::Role::ListBoxOption)
+            && label.contains(words))
+        .then(|| id.to_string())
     })
 }
 

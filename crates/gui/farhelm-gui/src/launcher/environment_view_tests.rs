@@ -19,7 +19,9 @@ use super::environment_launch_tests::{
 };
 use super::launch_tests::command_draft;
 use super::recents_view_tests::{answer_history, chosen, history, launched};
-use super::view_tests::{click_in_body, draft, fixture_hosts, name_of, pick_host_menu_row, read};
+use super::view_tests::{
+    click_in_body, draft, fixture_hosts, name_of, option_name, pick_host_menu_row, read,
+};
 use crate::test_support::{self, keys, meta, settle};
 
 /// [`window_with`] on [`command_draft`], host1 to host3 and [`plain_preferences`].
@@ -477,7 +479,7 @@ fn new_container_refuses_folder_rows_and_takes_recent_setups_back_to_their_host(
     cx.simulate_input("folder:project");
     settle(cx);
     assert_eq!(
-        name_of(cx, "launcher-search-option-0").as_deref(),
+        option_name(cx, 0).as_deref(),
         Some("Use this path: /srv/project"),
         "the premise: the saved folder is offered"
     );
@@ -491,12 +493,12 @@ fn new_container_refuses_folder_rows_and_takes_recent_setups_back_to_their_host(
     cx.simulate_input("folder:/srv/other");
     settle(cx);
     assert_eq!(
-        name_of(cx, "launcher-search-option-0").as_deref(),
+        option_name(cx, 0).as_deref(),
         Some("Use this path: /srv/other"),
         "the premise: the typed path is offered first"
     );
     assert_eq!(
-        name_of(cx, "launcher-search-option-1").as_deref(),
+        option_name(cx, 1).as_deref(),
         Some("Browse this path: /srv/other"),
         "the premise: and its Browse after it"
     );
@@ -517,8 +519,7 @@ fn new_container_refuses_folder_rows_and_takes_recent_setups_back_to_their_host(
     cx.simulate_input("recent:");
     settle(cx);
     assert!(
-        name_of(cx, "launcher-search-option-0")
-            .is_some_and(|name| name.starts_with("Recent setup: /tmp")),
+        option_name(cx, 0).is_some_and(|name| name.starts_with("Recent setup: /tmp")),
         "the premise: the existing host's setup is offered"
     );
     keys(cx, "enter");
