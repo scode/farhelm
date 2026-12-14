@@ -174,7 +174,8 @@ pub enum DirectAgentOutput {
     TurnStarted {
         /// Supervisor-minted, increasing within one agent run.
         turn: u64,
-        /// Unix milliseconds, for the viewer's elapsed-time display.
+        /// Unix milliseconds, for the viewer's elapsed-time display and, with `turn`, to tell a Restart's new turn
+        /// from an earlier run's turn of the same number (R-6A50T, R-W4Y0S).
         started_at_ms: u64,
     },
     /// The agent finished a turn and waits for the next prompt.

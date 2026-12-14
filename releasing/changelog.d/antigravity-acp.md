@@ -59,6 +59,9 @@ error.
 Curator context, not for the entry: after a Restart, the line an answered permission request leaves in the transcript
 names the new run's request, never a request the earlier run left waiting under the same ID.
 
+Curator context, not for the entry: after a Restart, a thought the user opened or folded keeps that state when the
+session is reopened later, also once the earlier run has aged out of the transcript.
+
 Curator context, not for the entry: an echo of the user's own message from the agent outside a conversation load shows
 as a dim "unhandled user_message_chunk" note rather than as a prompt. No current Antigravity version is known to send
 one.
