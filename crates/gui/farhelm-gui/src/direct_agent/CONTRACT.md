@@ -296,6 +296,7 @@ Closing (R-0HQSX): once the agent has ended, could not be set up to take prompts
 replaces the prompt editor and says which of the three happened, without blame and without promising a way back.
 
 enforced_by: test:transcript.rs::an_answered_ask_leaves_one_record_line,
+test:transcript.rs::a_new_runs_answer_never_names_an_earlier_runs_request_under_its_id,
 test:transcript.rs::an_open_drawer_is_capped_and_says_what_it_hides,
 test:transcript.rs::a_multi_line_title_heads_its_drawer_and_leads_its_body,
 test:tests.rs::a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends,

@@ -55640,3 +55640,34 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   item appended after `mark_drawn` and add a regression test). Remove the feedback file and its index entry.
 - Execution: Fixed as decided. Change `krznvzpmlvxxmtytnrznzmylzronwylq`, bookmark
   `plan/direct-agent-startup-and-replay/06-ready-scroll-position`.
+
+## trailing-approval-replay-caption.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed in crates/gui/farhelm-gui/src/direct_agent/transcript.rs:272-298,456-472,499-509 and
+  crates/farhelm-supervisor/src/direct_agent/acp.rs:457,1956-1968,2342-2345. On Restart with session/resume (R-TK73X),
+  the supervisor carries the prior transcript separated by RESTART_SEPARATOR while starting a fresh AcpDriver whose
+  next_permission resets to 0, so both runs assign request_id "p0" and option_id "o0". When the bounded snapshot
+  (crates/farhelm-supervisor/src/direct_agent/transcript.rs:435-449) trims the prior run's PermissionRequested("p0")
+  while retaining its PermissionResolved("p0", Selected { option_id: "o0" }), and the new run's "p0" is pending on
+  reattach, GUI Transcript::rebuild() seeds self.seen_asks from snapshot.pending_permissions at lines 272-275 before
+  replaying snapshot.transcript at lines 284-286 (whereas plan, meta, held, turn, and asks are applied after replay at
+  lines 288-297), and RESTART_SEPARATOR at lines 504-509 does not clear seen_asks. Replaying the earlier
+  PermissionResolved therefore looks up the new pending "p0" and renders an Item::Permission row above the Restart
+  separator with the new question's title and option label. Does not affect live approval dispatch or
+  plans/queue/permission-request-integrity.md PR 09 (which scopes live tool-detail lookup, not historical
+  PermissionResolved labels). R-F20D9 requires one record line per answered permission request without prescribing
+  fallback text when the original request was trimmed.
+- Decision: Accepted Q2 per-item recommendation (`fix code`: The fix is tiny and directly matches how the rest of
+  snapshot replay already installs current-run state only after replaying history, preventing confusing false history
+  lines without any wire or spec change.) on the 2026-12-12 triage page (submission 1). The maintainer requires an
+  actual-complexity gate.
+- Completion criteria: In crates/gui/farhelm-gui/src/direct_agent/transcript.rs, clear seen_asks at RESTART_SEPARATOR
+  and seed seen_asks from snapshot.pending_permissions only after replaying snapshot.transcript (so live resolutions of
+  trimmed current-run requests still resolve their labels without relabelling prior-run resolutions). Add a regression
+  test for a snapshot containing a clipped prior-run PermissionResolved("p0", "o0"), a RESTART_SEPARATOR, and a pending
+  current-run PermissionRequest("p0") with different title/option labels. If execution reveals significant complexity
+  the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count
+  gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `ukkrtqysxqqqkysxpluupolkzorqwpwl`, bookmark
+  `plan/direct-agent-startup-and-replay/07-approval-replay-caption`.

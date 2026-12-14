@@ -66,8 +66,8 @@
 //! ([`Transcript::trimmed_rows`]) so the view can tell new rows from a trim's shrinking.
 //!
 //! The bounds are the history's alone. A permission request still waiting is no item: the model keeps it whole beside
-//! the items, from its arrival until the supervisor resolves it, and the ask bar draws and answers it from that copy
-//! alone ([`Transcript::ask`], [`detail_rows`]). So output that trims away the call a request is about, before the bar
+//! the items, from its arrival until the supervisor resolves it (or a Restart separator ends the run that asked), and
+//! the ask bar draws and answers it from that copy alone ([`Transcript::ask`], [`detail_rows`]). So output that trims away the call a request is about, before the bar
 //! first draws it or while the user reads it, changes neither what the bar shows nor what an answer approves (R-2G0T3).
 //!
 //! A fold changes the row count too, without anything arriving: a drawer the user opens adds its body's rows, and a
@@ -208,13 +208,16 @@ pub(crate) struct Transcript {
     /// Permission requests still waiting, oldest first, each whole as it arrived: the one copy of its action the ask
     /// bar draws and answers from (R-N40W8, R-2G0T3). They are not items, so no trim ([`MAX_ITEMS`],
     /// [`MAX_ITEM_BYTES`]) reaches them, however much output follows while one waits; each leaves only when the
-    /// supervisor resolves it or a snapshot replaces the list.
+    /// supervisor resolves it, a snapshot replaces the list, or a Restart separator ends the run that asked (with its
+    /// record in `seen_asks`).
     asks: Vec<PermissionRequest>,
     /// The record of each request seen in this attachment and not yet resolved, by ID, so a resolution can name the
     /// option label it chose: each without its action ([`resolution_record`]). While requests wait, an ID names the
     /// first waiting request with it, the one the ask bar would show, even when a later request reuses the ID. A
     /// resolution takes its record away with it: past that, it would name nothing still asked, and kept until the
-    /// attachment ends, the records would grow with every request a long session makes, beyond the items' bounds.
+    /// attachment ends, the records would grow with every request a long session makes, beyond the items' bounds. A
+    /// Restart separator clears them all: the earlier run's requests can no longer be answered, and the new run reuses
+    /// their IDs.
     seen_asks: HashMap<String, PermissionRequest>,
     /// Prompts the supervisor accepted and holds until the agent can take them, oldest first: the snapshot's
     /// `queued_prompts`, each gone when its `UserPrompt` comes (or the agent ends, or its run fails or loses its
@@ -590,12 +593,17 @@ impl Transcript {
                 self.push(Item::Notice { kind, text });
                 // A Restart's separator: what follows is the new run's, and so is the lifecycle. The earlier run's
                 // exit, turn and turn count stay in its rows but say nothing of the process that runs now; a
-                // snapshot's own turn, applied after its replay, still wins (see `rebuild`).
+                // snapshot's own turn, applied after its replay, still wins (see `rebuild`). Nor can the earlier
+                // run's waiting requests be answered now, and the new run can reuse their IDs, so their records go
+                // too: kept, they would name the earlier request in the line a new run's answer leaves (R-F20D9).
+                // A snapshot's waiting requests are the new run's, recorded after its replay.
                 if separator {
                     self.run_start = self.items.len();
                     self.exited = false;
                     self.turn = None;
                     self.last_turn = None;
+                    self.asks.clear();
+                    self.seen_asks.clear();
                 }
             }
             DirectAgentOutput::OutputGap { omitted } => self.push(Item::Gap { omitted }),
@@ -2913,6 +2921,68 @@ mod tests {
             started_at_ms: 0,
         });
         assert!(!transcript.fresh_run());
+    }
+
+    /// Why: R-F20D9, R-TK73X. A Restart's new agent process numbers its permission requests from the start again, so
+    /// it reuses the earlier run's request IDs, which a carried transcript keeps. A request the earlier run left waiting
+    /// kept its record past the separator, so the line the new run's answer to its own request under that ID left named
+    /// the earlier request's title and option (triage `trailing-approval-replay-caption.md`). Nor may a waiting
+    /// request's record name a replayed resolution whose own request the snapshot's cut dropped.
+    ///
+    /// Spec: replaying the earlier run's unanswered `p0` ("Old"), the separator, then the new run's `p0` ("New") and
+    /// its resolution records "New" and its option; a snapshot whose cut kept only the earlier run's resolution of `p0`,
+    /// followed by the separator, with the new run's `p0` waiting, records that resolution under the bare IDs, and the
+    /// waiting request, resolved live, records its own title and option.
+    #[test]
+    fn a_new_runs_answer_never_names_an_earlier_runs_request_under_its_id() {
+        let records = |transcript: &Transcript| -> Vec<(String, Answer)> {
+            transcript
+                .items()
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Permission { title, answer } => Some((title.clone(), answer.clone())),
+                    _ => None,
+                })
+                .collect()
+        };
+        let resolved = DirectAgentOutput::PermissionResolved {
+            request_id: "p0".into(),
+            outcome: PermissionOutcome::Selected {
+                option_id: "o1".into(),
+            },
+        };
+
+        let mut replayed = Transcript::default();
+        replayed.apply(snapshot(vec![
+            DirectAgentOutput::PermissionRequested(asked("p0", "Old", "Old option")),
+            restarted(),
+            DirectAgentOutput::PermissionRequested(asked("p0", "New", "New option")),
+            resolved.clone(),
+        ]));
+        assert_eq!(
+            records(&replayed),
+            [("New".to_owned(), Answer::Chose("New option".to_owned()))]
+        );
+
+        let mut clipped = Transcript::default();
+        clipped.apply(DirectAgentOutput::Snapshot(DirectAgentSnapshot {
+            pending_permissions: vec![asked("p0", "New", "New option")],
+            earlier_omitted: true,
+            ..match snapshot(vec![resolved.clone(), restarted()]) {
+                DirectAgentOutput::Snapshot(snapshot) => snapshot,
+                _ => unreachable!("snapshot() makes a snapshot"),
+            }
+        }));
+        assert_eq!(
+            records(&clipped),
+            [("p0".to_owned(), Answer::Chose("o1".to_owned()))]
+        );
+        assert_eq!(clipped.ask().map(|ask| ask.title.as_str()), Some("New"));
+        clipped.apply(resolved);
+        assert_eq!(
+            records(&clipped).last(),
+            Some(&("New".to_owned(), Answer::Chose("New option".to_owned())))
+        );
     }
 
     /// Why: a Restart carries the earlier run's rows above its separator (R-TK73X), and the ask bar once took a
