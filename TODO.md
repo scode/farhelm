@@ -50,6 +50,14 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   accepting a repeat sign-in, or holding the signed-in connection open until the slot frees. Plan:
   `plans/queue/host-provisioning-and-creds-ui.md`.
 
+- **Revisit letting an automatic update start early when its sign-in check succeeds without asking you.** On 2026-12-14
+  the landing monitor answered the `host-provisioning-and-creds-ui` plan's landing block on your behalf. The earlier
+  exception lets a host's automatic update start beside another host's running update once you answer its sign-in. The
+  code also takes that path when the sign-in check succeeds without asking (a key that became usable meanwhile), so
+  updates can overlap once per such check. The monitor accepted that and had the rules reworded to match (R-R4XDT). The
+  alternative was changing the code so an unanswered success waits its turn, at the risk of its connection lapsing and
+  you being asked to sign in. Plan: `plans/queue/host-provisioning-and-creds-ui.md`.
+
 - **Revisit accepting that an Antigravity drawer's fold choice can reset or move to another call after lost output.** On
   2026-12-13 the landing monitor answered the `permission-request-integrity` plan's landing block on your behalf. A tool
   call's drawer you folded or opened can go back to its default, or pass its state to another call, when the process
