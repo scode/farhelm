@@ -57610,3 +57610,37 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `rwvnnukt`, bookmark
   `plan/direct-agent-supervisor-lifecycle/04-direct-agent-restart-unwind`,
   [#5563](https://github.com/scode/farhelm/pull/5563/changes).
+
+## trailing-direct-agent-mac-keep-version-inherits-pipes.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on main (04a8d5a6). In crates/farhelm-supervisor/src/service/core/direct_agents.rs:695-715 and
+  781-785, spawn_direct_agent_in_host runs prepare_launch (wrapping the login shell in
+  session_hold::held_window_command, `farhelm internal hold <spec> -- ...`, in the macOS versioned bundle layout) and
+  then wraps that command outside it in launch::protocol_stdio_command (`farhelm internal agent-stdio -- ...`).
+  launch::exec_protocol_stdio (crates/farhelm-supervisor/src/launch.rs:328-378) dup2s stdout and stdin onto
+  PROTOCOL_STDOUT_FD (40) and PROTOCOL_STDIN_FD (41) without FD_CLOEXEC and execs `farhelm internal hold`.
+  session_hold::run_hold (crates/farhelm-supervisor/src/session_hold.rs:150-186) calls start_keeper (lines 206-266),
+  whose pre_exec closure (lines 233-256) double-forks, calls setsid, redirects 0..2 to /dev/null, and clears FD_CLOEXEC
+  on lock_fd and ready_fd, but never closes or marks FD_CLOEXEC on FDs 40 and 41. Thus `farhelm internal keep-version`
+  inherits both protocol pipes before launch::take_protocol_stdio (launch.rs:396-428) runs in the shim. Verified normal
+  child exit is NOT blocked (crates/agent-host/CONTRACT.md R-W8GJX journals child exit independently of stdout EOF, and
+  session_hold.rs:379-454 watches the watched PID via macOS kqueue EVFILT_PROC/NOTE_EXIT). While the keeper lives (100
+  ms–1 s polling `.launched`, or for the whole run if best-effort mark_launched fails at session_hold.rs:127-129 or
+  shell startup execs another shell per R-JFMA1), it keeps both pipe ends open, suppressing agent-host
+  StreamClosed(Stdout) (R-8SQ2T) and stdin EPIPE (R-650Q4) if a live agent closes its streams without exiting. R-HRGEV
+  (crates/farhelm-supervisor/src/launch/CONTRACT.md:132-145) accepts pipe inheritance only for daemons left behind by
+  the user's login-shell startup files, not Farhelm's own keep-version helper. Not covered by BUGS.md, FILTER.md, or any
+  unlanded plan in plans/queue/.
+- Decision: Accepted Q2 per-item recommendation (`fix code`: Closing two descriptors before exec in the Mac
+  version-keeper helper is a tiny, low-risk fix that keeps Farhelm's own helper from holding protocol pipes open.) on
+  the 2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
+- Completion criteria: In crates/farhelm-supervisor/src/session_hold.rs::start_keeper's pre_exec closure (lines
+  233-256), close or mark FD_CLOEXEC on crate::launch::PROTOCOL_STDOUT_FD and crate::launch::PROTOCOL_STDIN_FD (ignoring
+  EBADF for terminal launches and ensuring neither collides with lock_fd or ready_fd). Add regression coverage verifying
+  that `keep-version` started behind `farhelm internal agent-stdio` does not inherit the parked protocol descriptors. If
+  execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
+  and continue the drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `vstvwkyq`, bookmark
+  `plan/direct-agent-supervisor-lifecycle/05-direct-agent-mac-keep`,
+  [#5565](https://github.com/scode/farhelm/pull/5565/changes).

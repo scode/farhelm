@@ -298,10 +298,6 @@ consequences.
   stale `SyncCredentialFile` test comment, TUI `hook_snapshot` for ACP, `ZDOTDIR` leak and wrong rule citations in
   `direct_agents.rs`, untested fd handoff wrappers, and `FakeDirectAgent` divergence.
 
-- [`trailing-direct-agent-mac-keep-version-inherits-pipes.md`](trailing-direct-agent-mac-keep-version-inherits-pipes.md)
-  — On macOS versioned layouts, `session_hold`'s detached keep-version process inherits direct-agent protocol pipes on
-  FDs 40 and 41, keeping pipe ends open until the keeper exits.
-
 - [`trailing-direct-agent-startup-reclaim-and-record-handling.md`](trailing-direct-agent-startup-reclaim-and-record-handling.md)
   — Direct-agent orphan reclaim races pending scope cleanups, lacks timeouts, and leaves stale `.host` records behind;
   `settle_earlier_agent_hosts` silently skips unreadable or newer-version records instead of failing closed.

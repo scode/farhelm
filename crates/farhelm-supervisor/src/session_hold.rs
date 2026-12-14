@@ -245,6 +245,29 @@ fn start_keeper(exe: &Path, spec_path: &Path, lock: &File) -> anyhow::Result<()>
             for signal in [libc::SIGINT, libc::SIGQUIT, libc::SIGTSTP, libc::SIGHUP] {
                 libc::signal(signal, libc::SIG_IGN);
             }
+            // A directly integrated agent's protocol pipes sit parked on
+            // these descriptors until the shim takes them back
+            // (`crate::launch::exec_protocol_stdio`), and this process
+            // inherited them so the shell can pass them on. The keeper is
+            // Farhelm's own helper, not the agent, and only what the user's
+            // startup files leave running may hold them (R-HRGEV): for as
+            // long as the keeper lived, the agent host could not see the
+            // agent close its protocol stream. A terminal launch has
+            // nothing there (`EBADF`, ignored), and there the lock or ready
+            // descriptor may have been given one of these numbers, which
+            // must stay inherited.
+            for fd in [
+                crate::launch::PROTOCOL_STDOUT_FD,
+                crate::launch::PROTOCOL_STDIN_FD,
+            ] {
+                if fd != lock_fd
+                    && fd != ready_fd
+                    && libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) < 0
+                    && io::Error::last_os_error().raw_os_error() != Some(libc::EBADF)
+                {
+                    return Err(io::Error::last_os_error());
+                }
+            }
             // Both descriptors are close-on-exec in this process; only the
             // keeper's copies may survive its exec.
             for fd in [lock_fd, ready_fd] {
