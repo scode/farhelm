@@ -245,8 +245,8 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 **The protocol**
 
 - R-A6JEC: Apply mode, model and effort before the first turn and after `/clear`; named starts continue by resume or
-  load or fail (uncontinuable runs capture nothing new and withdraw Restart of that launch; >128 B IDs fail; load replay
-  rules in detail).
+  load or fail (uncontinuable runs capture nothing new and withdraw Restart of that launch; unusable or >128 B opening
+  IDs fail; load replay rules in detail).
 - R-GB1W8: Unhandled agent updates show once as a dim notice, unhandled agent requests are refused, and non-protocol
   output is noticed a few times then skipped (detail).
 - R-3CZP5: Switching to an unrestricted mode latches YOLO for the run (kept across `/clear`); a Guarded launch that
@@ -417,7 +417,8 @@ test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::corrupted_a
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_hostile_driver_state_is_refused,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::unreadable_events_become_one_notice_and_the_rest_are_kept,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_checkpoints_large_tool_events_are_kept_fitted,
-test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_checkpoints_full_tool_body_is_fitted_valid
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_checkpoints_full_tool_body_is_fitted_valid,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restore_refuses_unbounded_counters_and_identifiers
 
 ### R-PS4ZX: Compact checkpoints
 
@@ -659,23 +660,28 @@ and effort the cleared conversation had, which may be the user's later picks rat
 new conversation does not already have them, each judged against the configuration the agent reports when its turn
 comes, so an effort whose options the model's change replaced is set on the new ones; a value is sent although it looks
 current only while the agent has not yet reported the new conversation's options. A carried value is the choice ID the
-old conversation reported, matched by ID alone, never by a choice's label as a launch's selector may be. The launch's
-other modes are not set again: the new conversation starts in the agent's own. The runtime reports the new conversation
-for capture by the rule above, so Restart continues it, and a run whose agent can continue no conversation still
-captures nothing.
+old conversation reported, matched by ID alone, never by a choice's label as a launch's selector may be. A launch's own
+effort waits the same way behind a model it changes: it is judged when its turn comes, against the configuration the
+model's answer reports, its selector matched by choice ID or label as at launch, and is sent although it looks current
+until that answer reports the options; one not offered then is a warning, leaving the agent's own. The launch's other
+modes are not set again: the new conversation starts in the agent's own. The runtime reports the new conversation for
+capture by the rule above, so Restart continues it, and a run whose agent can continue no conversation still captures
+nothing.
 
-Every prompt, setting and cancel names the conversation, so its ID is held to 128 bytes, the size a conversation clear
-already requires of a new conversation (the capture's bound); only the size, not the capture's other checks on the ID.
-An agent that answers the opening (`session/new`, `session/resume` or `session/load`) with a longer ID fails the start
-(R-N0Z5E) before anything else is sent: the error gives the ID's size and the bound and says no prompt was sent, a
-load's carried transcript stays, and each prompt held while the session started is dropped with a warning that quotes
-its start, escaped and cut short, and counts its attachments, as every warning about a dropped held prompt does. A
-launch whose own named conversation is longer fails before opening, as one that cannot be continued. A run saved by a
-build without this bound, holding a longer ID, stays readable with its transcript: if its session is open, each prompt
-it holds is dropped with such a warning when it is restored, and a prompt, a cancel, a mode or a setting is refused
-afterwards, naming the bound, while a permission answer and a conversation clear, which do not name the conversation,
-still work; a clear is the way on within the run, and Replace starts over. Such a run saved while starting fails at its
-next setup step.
+Every prompt, setting and cancel names the conversation, so its ID must be non-empty, free of control characters and at
+most 128 bytes, the size a conversation clear already requires of a new conversation (the capture's bound); the
+capture's other checks on the ID do not apply here. An agent that answers the opening (`session/new`, `session/resume`
+or `session/load`) with a longer ID, an empty one or one holding a control character, or whose `session/new` answer
+names no conversation, fails the start (R-N0Z5E) before anything else is sent: the error gives the cause (for a longer
+ID, its size and the bound) and says no prompt was sent, a load's carried transcript stays, and each prompt held while
+the session started is dropped with a warning that quotes its start, escaped and cut short, and counts its attachments,
+as every warning about a dropped held prompt does. A launch whose own named conversation is longer fails before opening,
+as one that cannot be continued. A run saved by a build without this bound, holding a longer ID, stays readable with its
+transcript: if its session is open, each prompt it holds is dropped with such a warning when it is restored, and a
+prompt, a cancel, a mode or a setting is refused afterwards, saying why, while a permission answer and a conversation
+clear, which do not name the conversation, still work; a clear is the way on within the run, and Replace starts over.
+Such a run saved while starting fails at its next setup step. A run an earlier build saved with an empty or
+control-character ID is handled the same way.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_conversation_id_past_the_bound_fails_the_start_and_names_held_prompts,
@@ -686,6 +692,8 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_reapplies_
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_carried_effort_is_chosen_after_the_model_it_depends_on,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_clear_opens_a_fresh_conversation_on_the_running_agent,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::launch_settings_apply_one_at_a_time_before_the_initial_prompt,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_launch_effort_is_chosen_after_its_model,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_opening_without_a_usable_conversation_fails_the_start,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::no_instructions_means_no_meta,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_named_start_continues_by_resume_or_load_and_fails_when_it_cannot,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restart_whose_agent_cannot_continue_opens_no_conversation_and_fails,

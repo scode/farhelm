@@ -448,3 +448,9 @@ for curation): when the agent stopped reading its input while its session was op
 never left Starting and held typed prompts it could never send. Five seconds later it now shows Error, saying the agent
 stopped reading its input, and the held prompts are reported as not delivered. Unverified whether a real Antigravity
 build ever does this.
+
+The plan `direct-agent-runtime-stability` fixes Antigravity (ACP) launch settings and malformed agent answers (context
+for curation): a session launched with both a model and an effort now applies the effort after the model change, so it
+lands on the efforts the chosen model offers; an agent answer that sends `null` for an optional field is no longer
+misread; and a session whose agent opens it without a usable conversation ID now shows an error instead of sending
+prompts nowhere. Whether a real Antigravity build ever sends such answers is unverified.

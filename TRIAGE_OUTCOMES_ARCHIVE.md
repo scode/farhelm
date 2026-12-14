@@ -56442,3 +56442,50 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   during startup still reads Exited. Change `tzqurwuukvlryzknxpoqktvlstrtumzm`, bookmark
   `plan/direct-agent-runtime-stability/08-startup-write-discarded`,
   [#5551](https://github.com/scode/farhelm/pull/5551/changes).
+
+## trailing-direct-agent-acp-protocol-parsing-and-limits.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on main (04a8d5a6) across all 4 of 4 sub-items in
+  crates/farhelm-supervisor/src/direct_agent/acp.rs: 1. [g13/f5, confirmed] AcpDriver::opened (acp.rs:893-898) still
+  stores result.session_id verbatim without length/empty/control-char checks (unlike new_conversation_opened for /clear
+  at acp.rs:1359-1386, which checks non-empty and adapter.accepts_conversation). On session/new with omitted sessionId
+  and plan.conversation == None, the driver enters Phase::Ready with session_id: None (sending "sessionId": null); an
+  overlong sessionId (> 1 MiB, up to 4 MiB MAX_PARTIAL) breaks outbound RPCs and checkpoint decode_v1.
+  AcpDriver::restore (acp.rs:621-715) also does not validate state.session_id. 2. [g13/f7, confirmed] AcpDriver::restore
+  (acp.rs:621-715) does not guard state.next_id, state.next_turn, or state.next_permission against u64::MAX while
+  request() (acp.rs:720), send_prompt() (acp.rs:1585), and on_request() (acp.rs:1995) use unchecked += 1; open_tools
+  entries are count-bounded (acp.rs:637) but not ID-validated against DirectAgentOutput::ToolCallFinished::validate()
+  (end_turn at acp.rs:1655 emits them, failing encode); unhandled/requests/startup strings are not length-bounded on
+  restore. Relevant rule: R-HADPJ ("Restored blobs are untrusted... refused without a panic"). 3. [g13/f10, confirmed]
+  AcpDriver::opened (acp.rs:921-943) still resolves both plan.model and plan.effort upfront against pre-model
+  self.state.meta before SetConfig(model) executes, contradicting R-A6JEC / R-GXK7M / R-MM2GQ / R-GSEYX. Notably, /clear
+  (new_conversation_opened at acp.rs:1424-1432 and StartupStep::Carry at acp.rs:1089-1109) already defers effort
+  resolution until after the model change updates config_options (pinned by
+  a_carried_effort_is_chosen_after_the_model_it_depends_on), whereas initial launch in opened() was never updated.
+  Adding a new persisted StartupStep variant interacts with checkpoint format compatibility (R-AE47K). 4. [g13/f11,
+  confirmed] parse<T> (acp.rs:2572-2574) still uses serde_json::from_value(value).unwrap_or_default(), and
+  InitializeResult.agent_capabilities, AgentCapabilities.load_session, AgentCapabilities.session_capabilities,
+  ModeState.available_modes, PermissionParams.tool_call, and PermissionParams.options (acp.rs:478-556) remain non-Option
+  with #[serde(default)] only, so explicit JSON null zeroes the entire struct. on_line (acp.rs:2237-2245) still matches
+  (_, Some(error)) without !error.is_null(), turning {"result": {...}, "error": null} into an RPC error. (Note:
+  plans/queue/agent-launch-and-mode.md PR 06 covers the (None, None) incomplete-reply arm, not error: null or parse()
+  null handling.) None of the 4 sub-items is covered by plans/queue/, BUGS.md, or FILTER.md.
+- Decision: Accepted Q2 per-item recommendation (`fix code`: Deferring launch effort after the model change fixes a
+  concrete launch bug that conversation clear already handles properly, and the other three fixes are clean, localized
+  hardening in the same driver file that bring initial open and checkpoint restore in line with existing invariants.) on
+  the 2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
+- Completion criteria: In crates/farhelm-supervisor/src/direct_agent/acp.rs: (1) defer resolving plan.effort until after
+  SetConfig(model) updates config_options (preserving R-AE47K checkpoint compatibility for formats 1 and 2, adding a
+  format bump and golden fixtures if a new persisted step variant is introduced); (2) validate result.session_id in
+  opened() (rejecting empty/missing on session/new and overlong/control-char IDs) and validate state.session_id in
+  restore(); (3) guard next_id/next_turn/next_permission overflow and validate open_tools IDs (plus bound
+  unhandled/requests/startup strings) in restore(); (4) tolerate explicit JSON null per field in incoming ACP wire
+  structs (InitializeResult, AgentCapabilities, ModeState, PermissionParams, etc.) and guard the error arm in on_line
+  with !error.is_null(). Add unit tests in acp/tests.rs and checkpoint/tests.rs. If execution reveals significant
+  complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
+  line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided, with no checkpoint format change: the launch's effort waits behind its model as a
+  clear's carried effort does, and a restore keeps a conversation ID openings now refuse (empty, over-long or holding
+  control characters) readable, sending nothing that names it. Change `qqpzzmyynzkywrvlzzkssuwnykxkmvys`, bookmark `plan/direct-agent-runtime-stability/09-direct-agent-acp-protocol`,
+  [#5556](https://github.com/scode/farhelm/pull/5556/changes).
