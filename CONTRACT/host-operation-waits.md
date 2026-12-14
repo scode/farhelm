@@ -26,8 +26,8 @@ host causes are the global part's, not this one's.
   four interactive host setups, manual updates, uninstalls or new environment launches may run at once, up to four host
   probes or planning checks may run at once, and automatic background updates run one host at a time in their own slot
   (except an update whose sign-in check has just succeeded, normally on the user's answer, which may run beside it) so
-  they never delay interactive provisioning or new environment launches; extra operations of the same kind wait for a
-  slot (accepted).
+  they never delay interactive provisioning runs or new environment launches; extra operations of the same kind wait for
+  a slot (accepted).
 
 **What never waits**
 
