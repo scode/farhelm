@@ -350,12 +350,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
     background commands while pinning the `agy` process, and four overlapping watchdogs (3 s / 10 s / 2 min / 15 min /
     30 min) — and still has residual parallel-wake races, private disk-format fragility, and stuck-running bugs.
 
-- **Warn in `spec-for check` on unrouted paths named in rules and undeclared module dependencies.** Add two automatic
-  warnings to `scripts/spec-for check` so routing gaps surface without manual review: warn when a rule names a
-  repository path whose own routing does not reach that rule, and warn when a module's code uses another module it does
-  not declare as a dependency. Follow-up from the `spec-manifest-routing` plan review (2026-12-13). Plan:
-  `plans/queue/spec-for-check-routing-warnings.md`.
-
 - **Let Delete stop leftover earlier agent runs instead of refusing or telling the user to Restart first.** PR #5374 (in
   `agent-run-cleanup`) added recorded earlier-run direct agent hosts to Delete's consent guard (`R-PEZB3`), creating a
   UI deadlock when the displayed latest run shows Exited or Error while an earlier run from a botched Restart is still

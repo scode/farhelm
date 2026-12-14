@@ -3215,6 +3215,199 @@ class UnroutedRulePathTest(unittest.TestCase):
         self.assertIn("R-8HE1M names crates/proto/src/lib.rs", err)
 
 
+def rust_workspace_files() -> dict[str, str]:
+    """`base_files` as a Cargo workspace: proto (library), the helm (library `farhelm_helm`, depending on proto) and
+    the GUI (a library named `gui` by `[lib] name`, rooted at `crates/gui/src/main.rs` by `[lib] path`), with every
+    Rust file free of uses, so a check 17 test adds exactly the uses it asserts on. The ntfy module's claim on the helm's `ntfy.rs` is shared with the helm, giving a
+    file two owners."""
+    files = base_files()
+    files.update({
+        "Cargo.toml": '[workspace]\nmembers = ["crates/proto", "crates/helm", "crates/gui", "crates/*"]\n',
+        "crates/proto/Cargo.toml": '[package]\nname = "proto"\n',
+        "crates/helm/Cargo.toml": '[package]\nname = "farhelm-helm"\n',
+        "crates/gui/Cargo.toml": '[package]\nname = "farhelm-gui-app"\n\n[lib]\nname = "gui"\npath = "src/main.rs"\n',
+    })
+    files["crates/ntfy/CONTRACT.md"] = files["crates/ntfy/CONTRACT.md"].replace(
+        'reason = "moves to crates/ntfy later"\n', 'reason = "moves to crates/ntfy later"\nshared_with = ["crates/helm"]\n')
+    files["crates/helm/CONTRACT.md"] = files["crates/helm/CONTRACT.md"].replace(
+        'exports = ["crates/helm/store"]',
+        'exports = ["crates/helm/store"]\n\n[[owns]]\npath = "crates/helm/src/ntfy.rs"\ntag = "permanent"\n'
+        'reason = "the helm keeps building it"\nshared_with = ["crates/ntfy"]',
+    )
+    return files
+
+
+class UndeclaredDependencyTest(unittest.TestCase):
+    """Check 17: a module's Rust code using a module its manifest does not declare.
+
+    Routing a change lists the CONTRACT of every module the changed file's owner declares in `depends` or
+    `wire_depends`. A module the code uses without that declaration is a contract nobody changing this code is shown.
+    The check is advisory (exit 0): it points the spec-compliance review at manifests that under-declare.
+    """
+
+    def check(self, files: dict[str, str]):
+        result = sf.run_checks(mapping_of(files))
+        self.assertEqual(result.errors, [])
+        return result.warnings
+
+    def test_the_workspace_fixture_is_clean(self):
+        """Fixture premise: the workspace fixture passes every check with no warning."""
+        self.assertEqual(self.check(rust_workspace_files()), [])
+
+    def test_uses_of_undeclared_modules_warn_and_declared_ones_do_not(self):
+        """Spec: a use of the module itself, of an ancestor (through `crate::` or `super::`) or of a declared
+        dependency is fine; any other module warns, a descendant included (its CONTRACT is not routed for the parent's
+        files either). Workspace crates resolve by their library name (`farhelm-helm` as `farhelm_helm`), a `use`
+        tree's braces, `self` and `as` are followed, and a qualified path outside `use` counts too.
+        """
+        files = rust_workspace_files()
+        files["crates/helm/src/lib.rs"] = "use proto::Frame;\nuse {proto::Frame as F, gui::{self, Window as W}};\n"
+        files["crates/gui/src/main.rs"] = "use crate::focus::Ring;\nfn f() { proto::Frame::new(); }\n"
+        files["crates/gui/src/focus/ring.rs"] = "use super::super::App;\nuse crate::Frame;\n"
+        files["crates/proto/src/lib.rs"] = "pub struct Frame;\nfn f() { farhelm_helm::Helm::new(); }\n"
+        self.assertEqual(self.check(files), [
+            "crates/gui/src/main.rs (owned by crates/gui) uses crates/gui/src/focus, which crates/gui does not "
+            "declare in depends or wire_depends",
+            "crates/gui/src/main.rs (owned by crates/gui) uses crates/proto, which crates/gui does not declare in "
+            "depends or wire_depends",
+            "crates/helm/src/lib.rs (owned by crates/helm) uses crates/gui, which crates/helm does not declare in "
+            "depends or wire_depends",
+            "crates/proto/src/lib.rs (owned by crates/proto) uses crates/helm, which crates/proto does not declare in "
+            "depends or wire_depends",
+        ])
+
+    def test_comments_literals_and_test_code_are_not_uses(self):
+        """A path in a doc comment, a string or a test module is not a dependency of the module's shipped code.
+
+        Spec: line, doc and nested block comments, string, raw string, byte and character literals, `#[cfg(test)]`
+        items (a `mod` body, a `use`) and a `#![cfg(test)]` file are skipped; a lifetime is not mistaken for a
+        character literal, so the use after it still counts.
+        """
+        files = rust_workspace_files()
+        files["crates/helm/src/lib.rs"] = (
+            "// gui::A\n/// gui::B\n/* outer /* gui::C */ gui::D */\n"
+            'const S: &str = "gui::E \\" gui::F";\nconst R: &str = r#"gui::"G""#;\nconst B: &[u8] = b"gui::H";\n'
+            "const Q: char = '\"'; const T: char = '\\'';\n"
+            "#[cfg(test)]\n#[allow(unused)]\nmod tests {\n    use gui::I;\n    fn f() { if true { gui::J; } }\n}\n"
+            "#[cfg(test)]\nuse gui::K;\n"
+            "#[cfg(test)]\nfn bytes() -> [u8; 4] { gui::N::new() }\n"
+            "#[cfg(all(unix, test))]\nmod unix_tests { use gui::O; }\n"
+            "struct Helm {\n    #[cfg(test)]\n    turns: std::collections::HashMap<u8, Box<dyn Fn() -> u8>>,\n"
+            "    #[cfg(test)]\n    last: gui::P\n}\n"
+            "fn capture<'a>(x: &'a str) -> impl Sized + use<'a> { x }\n"
+            "fn g<'a>(x: &'a str) -> &'a str { proto::Frame; x }\n"
+        )
+        files["crates/helm/src/harness.rs"] = "#![cfg(all(test, unix))]\nuse gui::L;\n"
+        self.assertEqual(self.check(files), [])
+        # Shipped code after each skipped item is still read: a use right after the struct whose last field is
+        # test-only, and inside the function whose return type says `use<'a>`, both warn.
+        files["crates/helm/src/lib.rs"] = files["crates/helm/src/lib.rs"].replace(
+            "    last: gui::P\n}\n", "    last: gui::P\n}\nfn shipped() { gui::M::new(); }\n").replace(
+            "use<'a> { x }", "use<'a> { gui::Q::new(); x }")
+        self.assertEqual(self.check(files), [
+            "crates/helm/src/lib.rs (owned by crates/helm) uses crates/gui, which crates/helm does not declare in "
+            "depends or wire_depends",
+        ])
+        files["crates/helm/src/lib.rs"] = files["crates/helm/src/lib.rs"].replace("gui::M::new();", "")
+        self.assertEqual(len(self.check(files)), 1, "the use inside the `use<'a>` function alone warns")
+        files["crates/helm/src/harness.rs"] = "#![cfg(any(test, unix))]\nuse proto::Frame;\nuse gui::L;\n"
+        self.assertEqual(len(self.check(files)), 2, "`any(test, ...)` code ships, so it is read")
+
+    def test_test_and_fixture_paths_are_not_scanned(self):
+        """Spec: `tests/` files and the other test paths, `test_support.rs`, anything under a `goldens/` directory,
+        the test fixture crates and `vendor/` are not module code, whatever they use."""
+        files = rust_workspace_files()
+        for path in ("crates/helm/tests/basic.rs", "crates/helm/src/test_support.rs",
+                     "crates/helm/src/goldens/frames.rs", "crates/helm/src/store_tests.rs", "vendor/v/src/lib.rs",
+                     "crates/farhelm-fixtures/src/lib.rs", "crates/farhelm-teststate/src/lib.rs"):
+            files[path] = "use gui::Window;\n"
+        self.assertEqual(self.check(files), [])
+        files["crates/helm/src/scanned.rs"] = "use gui::Window;\n"
+        self.assertEqual(len(self.check(files)), 1, "premise: the same use in a scanned helm file warns")
+
+    def test_declaring_a_module_in_wire_depends_covers_its_use(self):
+        """Spec: a module named in `wire_depends` may be used without a warning, like one in `depends`."""
+        files = rust_workspace_files()
+        files["crates/helm/src/lib.rs"] = "use gui::Window;\n"
+        self.assertEqual(len(self.check(files)), 1, "premise: the use warns while undeclared")
+        files["crates/helm/CONTRACT.md"] = files["crates/helm/CONTRACT.md"].replace(
+            'depends = ["crates/proto"]', 'depends = ["crates/proto"]\nwire_depends = ["crates/gui"]')
+        self.assertEqual(self.check(files), [])
+
+    def test_crate_roots_names_and_paths_outside_the_root(self):
+        """Only a library's name heads another crate's paths, glob workspace members are not expanded, and a file
+        outside its crate's root directory (a `src/bin/` target, a build script) cannot place `crate::` or `super::`.
+
+        Spec: a binary-only member's package name and a crate reached only through a glob member are not followed;
+        `crate::` in `src/bin/` and in `build.rs` names nothing, while the same files' workspace-crate uses still warn.
+        """
+        files = rust_workspace_files()
+        files["crates/terminal-host/Cargo.toml"] = '[package]\nname = "host"\n'
+        files["crates/ntfy/Cargo.toml"] = '[package]\nname = "ntfy"\n'
+        files["crates/ntfy/src/main.rs"] = "fn main() {}\n"
+        files["Cargo.toml"] = files["Cargo.toml"].replace('"crates/*"', '"crates/ntfy", "crates/*"')
+        files["crates/helm/src/lib.rs"] = "use host::Pty;\nuse ntfy::Alert;\n"
+        files["crates/gui/src/bin/tool.rs"] = "use crate::focus::Ring;\nuse super::focus::Ring as R;\n"
+        files["crates/gui/build.rs"] = "use crate::focus::Ring;\n"
+        self.assertEqual(self.check(files), [])
+        files["crates/gui/src/bin/tool.rs"] += "use proto::Frame;\n"
+        files["crates/gui/build.rs"] += "use proto::Frame;\n"
+        self.assertEqual(self.check(files), [
+            "crates/gui/build.rs (owned by crates/gui) uses crates/proto, which crates/gui does not declare in "
+            "depends or wire_depends",
+            "crates/gui/src/bin/tool.rs (owned by crates/gui) uses crates/proto, which crates/gui does not declare in "
+            "depends or wire_depends",
+        ])
+
+    def test_a_shared_file_warns_only_when_no_owner_may_use_the_module(self):
+        """A file several modules own is routed through all of them, so one owner's declaration covers it.
+
+        Spec: the helm declares proto and ntfy does not, so their shared `ntfy.rs` using proto is fine; neither
+        declares the GUI, so using it warns once per owner.
+        """
+        files = rust_workspace_files()
+        files["crates/helm/src/ntfy.rs"] = "use proto::Frame;\nuse gui::Window;\n"
+        self.assertEqual(self.check(files), [
+            "crates/helm/src/ntfy.rs (owned by crates/helm) uses crates/gui, which crates/helm does not declare in "
+            "depends or wire_depends",
+            "crates/helm/src/ntfy.rs (owned by crates/ntfy) uses crates/gui, which crates/ntfy does not declare in "
+            "depends or wire_depends",
+        ])
+
+    def test_a_use_reaching_into_another_subtree_names_the_missing_export(self):
+        """Declaring a dependency on another module's unexported child fails check 3, so the warning says so up front.
+
+        Spec: proto using the GUI's focus module (a child the GUI does not export) warns and names the export check
+        3 would require.
+        """
+        files = rust_workspace_files()
+        files["crates/proto/src/lib.rs"] = "use gui::focus::Ring;\n"
+        self.assertEqual(self.check(files), [
+            "crates/proto/src/lib.rs (owned by crates/proto) uses crates/gui/src/focus, which crates/proto does not "
+            "declare in depends or wire_depends; declaring it in depends also needs an export (crates/proto depends on "
+            "crates/gui/src/focus, but crates/gui does not export crates/gui/src/focus)",
+        ])
+
+    def test_warnings_filter_by_the_using_file_or_the_used_module(self):
+        """Spec: `check --warnings` filtered by the using file or by the used module's directory shows the warning."""
+        repo = GitRepo(self)
+        files = rust_workspace_files()
+        files["crates/gui/src/main.rs"] = "use proto::Frame;\n"
+        repo.write(files)
+        for path in ("crates/gui/src/main.rs", "crates/proto"):
+            code, out, err = repo.cli("check", "--warnings", path)
+            self.assertEqual(code, 0, err)
+            self.assertIn("crates/gui/src/main.rs (owned by crates/gui) uses crates/proto", err, path)
+        code, out, err = repo.cli("check", "--warnings", "crates/helm")
+        self.assertNotIn("uses crates/proto", err)
+        base = repo.commit("base")
+        repo.write({"crates/gui/src/main.rs": "use proto::Frame;\nfn main() {}\n"})
+        head = repo.commit("edit the using file only")
+        code, out, err = repo.cli("check", "--warnings", "--diff", f"{base}..{head}")
+        self.assertEqual(code, 0, err)
+        self.assertIn("crates/gui/src/main.rs (owned by crates/gui) uses crates/proto", err)
+
+
 class OldCitationCheckTest(unittest.TestCase):
     """Check 12: after the cutover nothing live may cite the deleted root specs; frozen material keeps its citations."""
 
