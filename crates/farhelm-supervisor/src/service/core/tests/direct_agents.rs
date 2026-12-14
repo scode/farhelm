@@ -6657,6 +6657,152 @@ async fn adopted_unscoped_runtime(stored: &StoredDirect) -> DirectAgentHandle {
     runtime
 }
 
+/// Stop a direct session whose agent has already exited, and return the
+/// session's stored outcome afterwards. The reply must be `SessionStopped`:
+/// with nothing running, Stop only records what it witnessed.
+#[cfg(target_os = "linux")]
+async fn stop_an_exited_direct_agent(stored: &StoredDirect) -> LastOutcome {
+    use super::host_terminals::control_reply;
+    let reply = control_reply(
+        &stored.sup,
+        ControlMsg::StopSession {
+            req_id: 1,
+            session_id: stored.id.clone(),
+            failed_run: None,
+            refuse_if_tabs_open: false,
+            refuse_if_agent_running: false,
+        },
+    )
+    .await;
+    assert!(
+        matches!(reply, ControlMsg::SessionStopped { .. }),
+        "{reply:?}"
+    );
+    stored
+        .sup
+        .store
+        .session(&stored.id)
+        .await
+        .unwrap()
+        .expect("the row stays")
+        .outcome
+}
+
+/// Wait until reloaded direct session `stored`'s runtime has processed its
+/// agent's exit, and check that nothing recorded an outcome for it yet, so
+/// that what the row holds afterwards is what a Stop recorded.
+#[cfg(target_os = "linux")]
+async fn until_exit_processed_unrecorded(stored: &StoredDirect) {
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    until(&runtime, "the agent's exit to be processed", |status| {
+        status.core.as_ref().is_some_and(|core| core.exit.is_some())
+    })
+    .await;
+    let recorded = stored
+        .sup
+        .store
+        .session(&stored.id)
+        .await
+        .unwrap()
+        .expect("the row")
+        .outcome;
+    assert!(
+        !matches!(
+            recorded,
+            LastOutcome::Exited { .. } | LastOutcome::Error { .. }
+        ),
+        "premise: no outcome recorded before the Stop: {recorded:?}"
+    );
+}
+
+/// Why: Stop on a session whose agent had already ended records the exit it
+/// witnessed, with the code the host's exit record holds (R-JDZK3). For a
+/// directly integrated agent it read only the agent terminal, which such a
+/// session does not have, so the code was dropped and the session showed
+/// an exit with none (R-N0Z5E).
+///
+/// Specified: a reloaded direct session whose agent exits with status 3,
+/// with no launch spec left (so not a launch that never started). Once its
+/// runtime has processed the exit and before anything else recorded it, a
+/// Stop replies `SessionStopped` and the row records an exit with code 3
+/// and no stop annotation.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn stop_records_an_exited_direct_agents_exit_code() {
+    let state = StateDir::new();
+    let stored = stored_direct_session_running(&state, "exit 3", launch(None), None).await;
+    until_exit_processed_unrecorded(&stored).await;
+
+    assert_eq!(
+        stop_an_exited_direct_agent(&stored).await,
+        LastOutcome::Exited {
+            exit_code: Some(3),
+            annotation: None
+        }
+    );
+}
+
+/// Why: a launch whose agent never started (its launch spec still
+/// unconsumed under a dead agent) is classified as an error quoting the
+/// agent's last output, and a Stop that witnesses it first makes that
+/// classification (R-2SM19, R-HD3P3). A directly integrated agent has no
+/// screen; its excerpt is the last lines of its stderr (R-NB4RF). Stop read
+/// only the agent terminal, so for a direct agent it never saw the agent
+/// dead, skipped the classification and recorded a plain exit, which then
+/// outran the error for good.
+///
+/// Specified: a reloaded scoped direct session whose agent writes
+/// "agent: cannot start" to stderr and exits with status 3, with its launch
+/// spec still unconsumed and no scope waypoint expected. A Stop once the
+/// exit is processed replies `SessionStopped`, and the row records an error
+/// saying the agent was never started, with code 3, quoting that stderr
+/// line.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn stop_classifies_a_never_started_direct_launch_quoting_its_stderr() {
+    let state = StateDir::new();
+    let stored = stored_direct_session_running(
+        &state,
+        "echo 'agent: cannot start' >&2; exit 3",
+        launch(None),
+        None,
+    )
+    .await;
+    assert!(
+        stored.sup.sessions.lock().await[&stored.id].scope.is_some(),
+        "premise: the launch is scoped"
+    );
+    let spec = LaunchArtifacts::for_launch(state.path(), &stored.id, 1)
+        .spec()
+        .to_path_buf();
+    std::fs::create_dir_all(spec.parent().unwrap()).expect("the launch directory");
+    std::fs::write(&spec, br#"{"scope_waypoint_expected":false}"#)
+        .expect("an unconsumed launch spec");
+    until_exit_processed_unrecorded(&stored).await;
+    // No wait for the stderr line: the agent host passes on the error
+    // output it drained before it reports the exit (R-W8GJX), so a processed exit
+    // already holds it. Waiting here would hide a regression in that order,
+    // which is exactly what makes the quoted excerpt final.
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    assert!(
+        runtime
+            .stderr_tail_text()
+            .is_some_and(|tail| tail.contains("agent: cannot start")),
+        "premise: the processed exit already holds the agent's stderr line"
+    );
+
+    let outcome = stop_an_exited_direct_agent(&stored).await;
+    let LastOutcome::Error { detail } = &outcome else {
+        panic!("a launch that never started is an error: {outcome:?}");
+    };
+    assert!(
+        detail.contains("never started")
+            && detail.contains("(code 3)")
+            && detail.contains("agent: cannot start"),
+        "{detail}"
+    );
+}
+
 /// Why: a directly integrated agent's agent host starts its child with no
 /// session marker (the launch shim adds it later), and a wrapper or a
 /// program the agent runs may scrub its environment or have it withheld.

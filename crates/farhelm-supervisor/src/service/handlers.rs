@@ -1068,10 +1068,7 @@ async fn handle_stop_session(
                 Ok(Some(detail)) => Transition::SentinelError {
                     inferred: false,
                     detail,
-                    address: entry
-                        .terminal
-                        .as_ref()
-                        .map(|t| t.recorded_address().to_owned()),
+                    address: entry.recorded_address(),
                 },
                 // The wrapper-failure shape outranks the plain exit
                 // for the same reason a sentinel does: an agent that
@@ -1080,7 +1077,7 @@ async fn handle_stop_session(
                     // A prior Stop may have recorded intent and then failed its
                     // sweep. Its dead terminal is evidence of that Stop, not a
                     // shell or wrapper that failed on its own.
-                    let exit_code = entry.terminal.as_ref().and_then(|host| host.exit_code());
+                    let exit_code = entry.exit_code();
                     Transition::ObservedExit {
                         exit_code,
                         stopped_before_start: stopped_before_start(
@@ -1104,7 +1101,11 @@ async fn handle_stop_session(
                     // once the record is in (a launch failure outranks an
                     // unannotated exit), rather than an error with a partial
                     // screen and no exit code.
-                    let dead = probe == TerminalProbe::Dead;
+                    // A directly integrated agent has no terminal to probe:
+                    // its runtime's processed exit record is what says dead,
+                    // and holding it is already the final state, so the
+                    // wait below applies only to a terminal.
+                    let dead = probe == TerminalProbe::Dead || entry.agent_exit_processed();
                     let final_state = match entry.terminal.as_ref() {
                         Some(terminal) if dead => {
                             terminal.holds_final_state(HOST_EXIT_RECORD_WAIT).await
@@ -1121,7 +1122,7 @@ async fn handle_stop_session(
                     }
                     // The probe supplies only liveness; the exit code is the
                     // runtime's processed exit record.
-                    let exit_code = entry.terminal.as_ref().and_then(|host| host.exit_code());
+                    let exit_code = entry.exit_code();
                     match wrapper_failure_detail(
                         &sup.state_dir,
                         &session_id,
@@ -1135,10 +1136,7 @@ async fn handle_stop_session(
                         Ok(Some(detail)) => Transition::SentinelError {
                             inferred: true,
                             detail: append_launch_excerpt(&entry, detail),
-                            address: entry
-                                .terminal
-                                .as_ref()
-                                .map(|t| t.recorded_address().to_owned()),
+                            address: entry.recorded_address(),
                         },
                         Ok(None) | Err(_) => Transition::ObservedExit {
                             stopped_before_start: stopped_before_start(

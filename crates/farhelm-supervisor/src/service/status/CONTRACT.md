@@ -483,7 +483,8 @@ host has no screen; its excerpt is the last lines of the agent's stderr (R-8SQ2T
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_never_started_host_launch_quotes_the_emulators_screen,
-test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_stop_before_the_exit_record_records_no_launch_failure
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_stop_before_the_exit_record_records_no_launch_failure,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::stop_classifies_a_never_started_direct_launch_quoting_its_stderr
 
 ### R-HD3P3: Who asks for the excerpt
 
@@ -495,6 +496,7 @@ and shim-reached classifications unchanged.
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_stop_classifies_a_host_launch_from_its_exit_record,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_stop_before_the_exit_record_records_no_launch_failure,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::stop_classifies_a_never_started_direct_launch_quoting_its_stderr,
 review
 
 ### R-32XBD: Earlier runs' lines in the excerpt

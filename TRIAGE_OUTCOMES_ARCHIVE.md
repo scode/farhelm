@@ -57451,3 +57451,62 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `vuyxsorn`, bookmark
   `plan/direct-agent-supervisor-lifecycle/01-direct-agent-delete-cannot`,
   [#5548](https://github.com/scode/farhelm/pull/5548/changes).
+
+## trailing-direct-agent-stop-dead-drops-exit-code.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on current main (04a8d5a6): -
+  `crates/farhelm-supervisor/src/service/handlers.rs:919-932,1015-1126` (`handle_stop_session`): computes
+  `direct_running` from `entry.direct`, and branches on `if alive_pid.is_some() || direct_running`. When the direct
+  agent has already exited (`direct_running == false`, `entry.terminal == None`, `entry.direct == Some(direct)`), it
+  enters the `else` branch (line 1023) which only reads `entry.terminal` and `probe`: 1. Line 1044
+  (`SentinelError.address`): `entry.terminal.as_ref().map(|t| t.recorded_address().to_owned())` — always `None` for
+  direct agents. 2. Line 1056 (`StopRequested` arm):
+  `let exit_code = entry.terminal.as_ref().and_then(|host| host.exit_code());` — always `None`. 3. Lines 1080-1125
+  (`Ok(None)` arm): `let dead = probe == TerminalProbe::Dead;` (always `false` since `probe` only probes
+  `entry.terminal`, giving `TerminalProbe::Gone`) and `exit_code` is always `None`. Thus
+  `wrapper_failure_detail(..., final_state && dead, exit_code)` skips never-started wrapper classification and commits
+  `Transition::ObservedExit { exit_code: None, .. }` instead of `SentinelError` or
+  `ObservedExit { exit_code: Some(code), .. }`. - Confirmed analogous `entry.terminal`-only omissions noted by the
+  reviewer: - `crates/farhelm-supervisor/src/service/sweep.rs:2199` (`stop_live_agent` reads
+  `entry.terminal.as_ref().and_then(|host| host.exit_code())`). -
+  `crates/farhelm-supervisor/src/service/status.rs:821-824` (`observe_entry` `SentinelError.address` reads only
+  `entry.terminal`). - `crates/farhelm-supervisor/src/service/launch_artifacts.rs:63` (`append_launch_excerpt` returns
+  early when `entry.terminal` is `None`, omitting the stderr excerpt that `R-2SM19` and `R-NB4RF` require for direct
+  agents). - Existing shared helper `entry_evidence` (`crates/farhelm-supervisor/src/service/status.rs:132-165`) already
+  models `entry.direct` uniformly with `entry.terminal` (`dead: true`, `exit_code: exit.code` when `core.exit` is
+  present, `Absent` when `Link::Gone`), and `direct_agent_running` (`direct_agents.rs:201-209`) returns `Some(false)`
+  only when `Link::Gone` or `core.exit.is_some()`. - Contradicts `R-JDZK3` and `R-2SM19`
+  (`crates/farhelm-supervisor/src/hosts/CONTRACT.md`), `R-NB4RF` and `R-HD3P3`
+  (`crates/farhelm-supervisor/src/service/status/CONTRACT.md`), and `R-N0Z5E`
+  (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`). Basis: All three `clearly_settled` conditions hold: (a)
+  Explicit rules with no `open-question:`: - `crates/farhelm-supervisor/src/hosts/CONTRACT.md`, `R-JDZK3`: "a processed
+  exit record is an exit, with its exit code". - `crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, `R-N0Z5E`:
+  "The runtime's status takes the precedence terminals' does, with R-BDDCN's exception for its own failure report, so an
+  exit keeps the stop annotation and exit code the session's record holds." -
+  `crates/farhelm-supervisor/src/hosts/CONTRACT.md`, `R-2SM19`: "A launch that never started is classified, and quoted
+  from the emulator's screen (a directly integrated agent's from its stderr), only after the host's exit record has been
+  processed." - `crates/farhelm-supervisor/src/service/status/CONTRACT.md`, `R-NB4RF` & `R-HD3P3`: "A directly
+  integrated agent's agent host has no screen; its excerpt is the last lines of the agent's stderr (R-8SQ2T)." / "Only
+  the background observer and an already-dead Stop classification request the quote, and only after proving the shape of
+  a never-started launch". (b) Current code directly contradicts them (`handlers.rs:1044,1056,1080,1097,1111`,
+  `sweep.rs:2199`, `status.rs:821-824`, `launch_artifacts.rs:63` only read `entry.terminal`). (c) Fix follows directly
+  from existing `entry_evidence` and direct-agent runtime status/stderr-tail with no design choice, no spec change, and
+  overturning no deliberate code choice.
+- Decision: Recorded without asking under the clearly settled rule (`review_feedback_queue/.agents/triage.md`,
+  "Preparing each item"). The maintainer subsequently replaced the 100-line size gate with the actual-complexity gate.
+- Completion criteria: Recorded under the clearly-settled rule (`R-JDZK3`, `R-2SM19`, `R-NB4RF`, `R-HD3P3`, `R-N0Z5E`):
+  - Update `handle_stop_session`'s dead-or-absent branch (`crates/farhelm-supervisor/src/service/handlers.rs:1023-1126`)
+    to derive `dead`, `exit_code`, and recorded host address from `entry.direct` as well as `entry.terminal` (reusing
+    `status::entry_evidence` / a small helper on `SessionEntry`). - Update the sibling `entry.terminal`-only reads in
+    `service/sweep.rs:2199` (exit code), `service/status.rs:821-824` (recorded address), and
+    `service/launch_artifacts.rs:63` (`append_launch_excerpt` quoting direct-agent stderr tail per
+    `R-2SM19`/`R-NB4RF`). - Add focused regression tests covering Stop on an already-exited direct-agent session with a
+    non-zero exit code and with an unconsumed launch spec (wrapper failure with stderr excerpt). - Size gate: ~100 lines
+    of diff (code, tests, docs, excluding `TRIAGE_OUTCOMES.md`, queue removal, and changelog fragment); if execution
+    exceeds this gate, block and return the item to the user. If execution reveals significant complexity the plan
+    didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
+    Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `sumlwxul`, bookmark
+  `plan/direct-agent-supervisor-lifecycle/02-direct-agent-stop-dead`,
+  [#5553](https://github.com/scode/farhelm/pull/5553/changes).

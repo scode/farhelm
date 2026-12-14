@@ -326,7 +326,8 @@ test:crates/farhelm-supervisor/src/service/status.rs::a_direct_agents_failure_re
 test:crates/farhelm-supervisor/src/service/status.rs::a_stop_during_a_direct_agents_startup_is_exited_not_its_early_end_error,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_failed_restarts_error_outlives_its_agents_exit,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_early_end_is_flagged_whatever_stderr_it_quotes,
-test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_start_whose_input_breaks_fails_unless_the_agent_ends
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_start_whose_input_breaks_fails_unless_the_agent_ends,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::stop_records_an_exited_direct_agents_exit_code
 
 ### R-KS6WW: `terminal_missing`
 

@@ -56,10 +56,26 @@ impl LaunchError {
 /// view and into the excerpt. The client shows the exit state itself,
 /// outside the terminal's content, so there is no exit banner to leave
 /// out. The read is in memory and cannot fail.
+///
+/// A directly integrated agent's agent host has no screen, so its excerpt
+/// is the last lines of the agent's stderr instead (R-NB4RF), quoted once
+/// its runtime has processed the agent's exit, by which point the host has
+/// passed on the error output it drained at reaping (R-W8GJX, R-2SM19).
 pub(crate) fn append_launch_excerpt(
     entry: &super::core::SessionEntry,
     mut detail: String,
 ) -> String {
+    if let Some(direct) = entry.direct.as_ref() {
+        if entry.agent_exit_processed()
+            && let Some(excerpt) = direct
+                .stderr_tail_text()
+                .and_then(|tail| launch_excerpt_of_text(&tail))
+        {
+            detail.push_str("; last agent error output: ");
+            detail.push_str(&excerpt);
+        }
+        return detail;
+    }
     let Some(host) = entry.terminal.as_ref() else {
         return detail;
     };

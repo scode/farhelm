@@ -2196,7 +2196,7 @@ pub(crate) async fn stop_live_agent(
     // The host's exit record may not have arrived right after the sweep,
     // which reads as no code; the store's monotonic enrichment lets a later
     // tick fill it in.
-    let exit_code = entry.terminal.as_ref().and_then(|host| host.exit_code());
+    let exit_code = entry.exit_code();
     // The cleanup above ended this launch's writers. Sample its spec before any
     // cleanup can remove the startup evidence; an observer may already have
     // committed the same choice, which the store preserves monotonically.
