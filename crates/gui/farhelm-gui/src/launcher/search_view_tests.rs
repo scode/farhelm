@@ -1528,7 +1528,7 @@ fn narrowing_before_down_is_drawn_cannot_restart(cx: &mut TestAppContext) {
 }
 
 /// Replace with can retire the source session. Enter after Down must wait for the new main action
-/// even if the window never had a chance to draw the highlighted template.
+/// even if the window never had a chance to draw the highlighted template, and explains the lost pick (R-WHFSN).
 #[gpui::test]
 fn narrowing_before_down_is_drawn_cannot_replace(cx: &mut TestAppContext) {
     let source = super::draft_tests::session(super::view_tests::codex(None, None, None));
@@ -1546,7 +1546,7 @@ fn narrowing_before_down_is_drawn_cannot_replace(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     assert!(super::launch_tests::sent_to(&mut helm, cx, route).is_empty());
     assert_eq!(draft(cx), before);
-    assert!(search_focused(cx));
+    assert_stale_choice(cx, "");
     keys(cx, "enter");
     assert_eq!(super::launch_tests::sent_to(&mut helm, cx, route).len(), 1);
 }
@@ -1594,8 +1594,9 @@ fn narrowing_clone_cannot_turn_a_template_pick_into_a_launch(cx: &mut TestAppCon
     assert_narrowing_drops_enter(cx, LaunchDraft::clone_of(&source, Some(1)), "/api/sessions");
 }
 
-/// In New, Clone and Replace with, Enter meant for a template hidden by narrowing must not submit the draft.
-/// Each caller supplies a complete draft so validation alone cannot prevent the unintended launch.
+/// In New, Clone and Replace with, Enter meant for a template hidden by narrowing must not submit the draft; it
+/// explains the lost choice instead, as Restart with does. Each caller supplies a complete draft so validation alone
+/// cannot prevent the unintended launch.
 fn assert_narrowing_drops_enter(cx: &mut TestAppContext, draft: LaunchDraft, route: &str) {
     let (mut helm, cx) = launcher_with_templates_on(cx, None, draft);
     cx.simulate_resize(gpui::size(gpui::px(1080.), gpui::px(900.)));
@@ -1603,8 +1604,9 @@ fn assert_narrowing_drops_enter(cx: &mut TestAppContext, draft: LaunchDraft, rou
     narrow_over_template(&mut helm, cx, "launcher-template-partial", route);
 }
 
-/// Enter before the narrow frame is shown must neither apply the template nor submit the draft. Return the one
-/// request a fresh Enter sends after presentation so the caller can check what it authorized.
+/// Enter before the narrow frame is shown must neither apply the template nor submit the draft, and must show the
+/// vanished-choice notice with the field still empty (R-WHFSN). Return the one request a fresh Enter sends after
+/// presentation so the caller can check what it authorized.
 fn narrow_over_template(
     helm: &mut farhelm_helm_client::fake::FakeHelm,
     cx: &mut VisualTestContext,
@@ -1618,7 +1620,6 @@ fn narrow_over_template(
     assert_eq!(selected_state(cx, template), Some(true));
     assert!(search_focused(cx));
     let before = draft(cx);
-    let restart = matches!(before.mode, super::draft::Mode::RestartWith(_));
 
     cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
     // Draw the narrow frame without presenting it. Losing the pane alone should say nothing.
@@ -1631,11 +1632,8 @@ fn narrow_over_template(
     assert!(super::launch_tests::sent_to(helm, cx, route).is_empty());
     assert!(cx.debug_bounds("launcher-command-pane").is_none());
     assert_eq!(draft(cx), before);
-    if restart {
-        assert_stale_choice(cx, "");
-    } else {
-        assert!(search_focused(cx));
-    }
+    // Every mode says why the key did nothing (R-WHFSN), so the user does not press it again blind.
+    assert_stale_choice(cx, "");
     keys(cx, "enter");
     let mut sent = super::launch_tests::sent_to(helm, cx, route);
     assert_eq!(sent.len(), 1);
