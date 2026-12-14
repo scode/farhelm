@@ -397,3 +397,8 @@ its whole name on screen and the badge moves below it when the line is full.
 The plan `launcher-and-template-fixes` drops a stray line (context for curation, probably too small to list): Guarded
 help for Antigravity (ACP), in the launcher and on a session's permission shield, ended its explanation with an empty
 "Flags:" line, because Farhelm sets its Guarded mode over the protocol rather than with flags. That line is gone.
+
+The plan `direct-agent-runtime-stability` fixes a session list that could break (context for curation): an Antigravity
+(ACP) agent that refused to start with a very long error message made the supervisor refuse to list any session on
+that host. Farhelm now shortens such a message, as it already did for the agent's other errors, and a session saved that
+way by an earlier build shows the shortened message once the supervisor is updated.

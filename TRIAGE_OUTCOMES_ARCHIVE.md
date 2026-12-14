@@ -56092,3 +56092,38 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the
   feedback file and its index entry.
 - Execution: change `zlxrqtwlokmk` on `plan/settings-dialogs-and-focus/11-focus-return-change-loose`, [#5550](https://github.com/scode/farhelm/pull/5550/changes).
+
+## trailing-direct-agent-unbounded-error-breaks-listing.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on current main (04a8d5a6). In crates/farhelm-supervisor/src/direct_agent/acp.rs:1727-1737
+  (`AcpDriver::on_response`), the `Call::Initialize` and `Call::NewSession` error arms pass the agent's JSON-RPC error
+  `message` verbatim into `self.fail(...)` without clamping, unlike `Call::NewConversation` (1744), `Call::LoadSession`
+  (1757), `Call::ResumeSession` (1768, 1785), `Call::SetMode` (1819), and `Call::SetConfig` (1873) which use
+  `clamp_label` (1024 B), and `Call::Prompt` (1798) which uses `clamp_text(&message, 4096)`. `AcpDriver::fail`
+  (acp.rs:752-760) stores the untruncated string in `Phase::Failed { detail }`, and `AcpDriver::restore`
+  (acp.rs:621-715) does not bound `Phase::Failed { detail }` either (whereas `checkpoint::decode_body` at
+  checkpoint.rs:414-416 clamps `runtime.error` via `clamp_label`). Because stdout lines can be up to `MAX_PARTIAL` (4
+  MiB, checkpoint.rs:85), a multi-megabyte error message (especially with JSON escaping expansion, or combined across
+  sessions) flows verbatim through `Core::status()` (runtime.rs:1290-1297) -> `service::status::session_status()`
+  (status.rs:248-255) -> `service::listing::list_all()` (listing.rs:132-138) -> `list_reply()` (handlers.rs:637-645).
+  When the encoded `ControlMsg::SessionList` exceeds `MAX_FRAME_LEN` (8 MiB, R-069ZK), `reply_frame`
+  (connection.rs:1100-1118) replaces the entire listing with `ControlMsg::Error { kind: ErrorKind::Internal }` per
+  R-17MFR, breaking session listing for the whole host until the session is removed or replaced. Both reviewer records
+  (`g13/f4` and cross-group confirmation `g17/c8`) hold. Not covered by any queued plan, BUGS.md, or FILTER.md (failure
+  persists until deletion/replacement). No spec rule mandates the exact cap (1024 B vs 4096 B), so this is
+  needs_decision.
+- Decision: Accepted Q1 per-item recommendation (`fix code`: Every other error path in the same protocol handler already
+  clamps error text; clamping the two missed startup error paths and checkpoint restore is a tiny, low-risk fix that
+  closes a host-wide listing outage.) on the 2026-12-12 triage page (submission 1). The maintainer requires an
+  actual-complexity gate.
+- Completion criteria: Clamp the JSON-RPC error `message` in both `(Call::Initialize, Err(message))` and
+  `(Call::NewSession, Err(message))` in `crates/farhelm-supervisor/src/direct_agent/acp.rs` (matching the existing
+  `clamp_label` or `clamp_text` convention used by the other RPC error arms), and clamp `Phase::Failed { detail }` in
+  `AcpDriver::restore()` so restored checkpoints are bounded too. Add unit tests verifying oversized `initialize` and
+  `session/new` errors and restored `Phase::Failed` details are clipped. If execution reveals significant complexity the
+  plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
+  Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `qnsynmlymrzmkmoqpvsuxoxlorlptrzl`, bookmark
+  `plan/direct-agent-runtime-stability/01-direct-agent-unbounded-error`,
+  [#5526](https://github.com/scode/farhelm/pull/5526/changes).

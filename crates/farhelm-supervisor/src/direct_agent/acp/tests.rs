@@ -648,6 +648,67 @@ fn a_failed_run_ignores_a_late_answer_to_its_startup_requests() {
     }
 }
 
+/// Why: a failed run's detail is its error in every session listing, and
+/// one listing carries every session on the host in a single bounded frame
+/// (R-17MFR, R-069ZK). An agent that refused to start with a multi-megabyte
+/// message used to store it whole, and a listing over the frame limit is
+/// refused outright, so one session broke the list for the whole host. A
+/// checkpoint an earlier build wrote can hold such a detail too.
+///
+/// Specified: an `initialize` or `session/new` refusal of any size leaves a
+/// run error (and its one error notice) of at most a label's bytes beyond
+/// the driver's own wording, cut with the marker that says so; a restored
+/// failed run whose stored detail is over [`MAX_FAILURE_DETAIL`] restores
+/// (it is not refused) with the detail clamped to that bound, and one
+/// within it comes back unchanged.
+#[test]
+fn an_oversized_refusal_or_restored_failure_is_clamped() {
+    let huge = "x".repeat(4 << 20);
+    for (refuses, prefix) in [
+        ("initialize", "the agent refused to start its protocol: "),
+        ("session/new", "the agent could not open a session: "),
+    ] {
+        let mut agent = Agent::new(plan());
+        agent.begin();
+        if refuses == "session/new" {
+            agent.answer("initialize", json!({ "agentCapabilities": {} }));
+        }
+        agent.fail(refuses, &huge);
+        let DriverPhase::Failed(detail) = agent.driver.view().phase else {
+            panic!("{refuses}: the refusal fails the run");
+        };
+        assert!(detail.starts_with(prefix), "{refuses}: {detail:.80}");
+        assert!(
+            detail.len() <= prefix.len() + clamp_label(&huge).len(),
+            "{refuses}: {} bytes",
+            detail.len()
+        );
+        assert!(detail.ends_with("bytes cut]"), "{refuses}: {detail:.80}");
+        assert_eq!(errors(&agent), vec![detail], "{refuses}");
+    }
+
+    let mut failed = Agent::new(plan());
+    failed.begin();
+    failed.fail("initialize", "no");
+    let saved = failed.driver.save();
+    assert_eq!(saved["phase"]["t"], "failed", "the fixture is a failed run");
+
+    let mut oversized = saved.clone();
+    oversized["phase"]["detail"] = json!(huge);
+    let restored = AcpDriver::restore(&ADAPTER, oversized).expect("an oversized detail restores");
+    let DriverPhase::Failed(detail) = restored.view().phase else {
+        panic!("the restored run is still failed");
+    };
+    assert!(detail.len() <= MAX_FAILURE_DETAIL, "{} bytes", detail.len());
+    assert!(detail.starts_with("xxx") && detail.ends_with("bytes cut]"));
+
+    let within = "y".repeat(MAX_FAILURE_DETAIL);
+    let mut exact = saved;
+    exact["phase"]["detail"] = json!(within);
+    let restored = AcpDriver::restore(&ADAPTER, exact).expect("restores");
+    assert_eq!(restored.view().phase, DriverPhase::Failed(within));
+}
+
 /// Why: a Restart's carried transcript is the conversation's only history
 /// on screen while `session/load` replays it over the top (R-A6JEC). A
 /// replay that never finishes (the agent's output gaps and fails the run,

@@ -188,10 +188,6 @@ consequences.
 
 ## High priority: material UX degradation
 
-- [`trailing-direct-agent-unbounded-error-breaks-listing.md`](trailing-direct-agent-unbounded-error-breaks-listing.md) —
-  Unbounded direct-agent initialize or session-open error messages can push the supervisor's session-list reply past the
-  8 MiB frame limit and break listing every session on that host.
-
 - [`trailing-direct-agent-turn-end-strands-pending-ask.md`](trailing-direct-agent-turn-end-strands-pending-ask.md) —
   Ending a direct-agent turn does not clear pending permission requests, leaving the session stuck in Waiting with an
   un-dismissible stale ask bar that blocks Escape and agent prompt delivery. Fast interruption can leave a late

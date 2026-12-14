@@ -236,6 +236,20 @@ pub(crate) const MAX_NEXT_CALL: u64 = u64::MAX / 2;
 /// The most kinds of unhandled update remembered, each shown once.
 const MAX_UNHANDLED_KINDS: usize = 64;
 
+/// The longest failure detail a run keeps ([`Phase::Failed`]), in bytes.
+///
+/// The detail is the run's error in every session listing, and one
+/// listing carries every session on the host in a single bounded frame
+/// (R-17MFR), so an agent's error text cannot pass into it whole. The
+/// bound is a turn failure's (`clamp_text(.., 4096)` in `on_response`)
+/// rather than a label's: a driver's own failure can embed up to three
+/// labels and the way out (`cannot_continue` after a refused resume and a
+/// refused load names the conversation and both refusals, each up to a
+/// label long, before its recovery guidance, about 3.3 KiB in all), and
+/// that must reach the user whole. An agent's own message is clamped to a
+/// label before it is embedded, so this bound only backs that up.
+const MAX_FAILURE_DETAIL: usize = 4096;
+
 /// The most lines of non-protocol stdout shown as notices; the rest are
 /// counted silently.
 const NOISE_NOTICES: u32 = 3;
@@ -1100,6 +1114,15 @@ impl AcpDriver {
             .validate()
             .map_err(|error| format!("a queued prompt: {error}"))?;
         }
+        // A failed run's detail is its error in every listing. Earlier builds
+        // stored some unclamped (an agent's refusal to start, word for word),
+        // so an oversized one is clamped rather than refused: the run stays
+        // readable, with a shorter error.
+        if let Phase::Failed { detail } = &mut state.phase
+            && detail.len() > MAX_FAILURE_DETAIL
+        {
+            *detail = clamp_text(detail, MAX_FAILURE_DETAIL);
+        }
         if DirectAgentOutput::SessionMetaUpdated(state.meta.clone())
             .validate()
             .is_err()
@@ -1183,7 +1206,11 @@ impl AcpDriver {
     /// request is ignored, like any answer to nothing this driver waits on.
     /// A `session/load` among them was replaying the conversation over the
     /// carried transcript, which goes back first ([`Self::abandon_load`]).
+    ///
+    /// `detail` is held to [`MAX_FAILURE_DETAIL`] whoever built it, since
+    /// it is the run's error for good.
     fn fail(&mut self, detail: String, out: &mut Effects) {
+        let detail = clamp_text(&detail, MAX_FAILURE_DETAIL);
         self.abandon_load(out);
         out.notice(NoticeKind::Error, detail.clone());
         // A failed start never took work. A clear keeps the run's
@@ -2340,14 +2367,23 @@ impl AcpDriver {
                 self.state.continues_none = !self.can_continue();
                 self.open(plan, out);
             }
+            // The agent's own message is clamped like every other refusal's
+            // here: it becomes the run's error, which the session list
+            // carries (R-17MFR).
             (Call::Initialize, Err(message)) => self.fail(
-                format!("the agent refused to start its protocol: {message}"),
+                format!(
+                    "the agent refused to start its protocol: {}",
+                    clamp_label(&message)
+                ),
                 out,
             ),
             (Call::NewSession, Ok(result)) => self.opened(parse(result), plan, now_ms, out),
             (Call::NewSession, Err(message)) => {
                 self.fail(
-                    format!("the agent could not open a session: {message}"),
+                    format!(
+                        "the agent could not open a session: {}",
+                        clamp_label(&message)
+                    ),
                     out,
                 );
             }
