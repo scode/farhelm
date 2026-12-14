@@ -234,7 +234,16 @@ open questions are input for the spec-compliance review.
     ambiguous and skipped); a bare name found in neither counts only when exactly one tracked file has it, so `lib.rs`
     names nothing while the root's `Cargo.toml` is still checked. Spec files, the nested legacy specs, `spec-lore/`,
     `lore/` and files whose routing already fails are skipped. The warning names both files, so `--warnings` filtered
-    by either shows it.
+    by either shows it;
+17. (warning) a module's Rust code uses a module that is neither itself, an ancestor, nor in its manifest's `depends`
+    or `wire_depends`. Uses are `use` trees and other qualified paths starting at `crate`, `super`, `self` or a
+    workspace member crate (the root `Cargo.toml`'s `[workspace] members`, by library name), resolved to the file
+    holding the deepest module named and that file's owners; comments, literals and test-only items (`cfg(test)`,
+    `cfg(all(test, ...))`) are not read, nor are `vendor/`, test files (`is_test_path`), `test_support.rs`,
+    `goldens/` and the test fixture crates. Paths are placed from the file's position, so `super::` inside an inline
+    `mod` block or a `#[path]` module can resolve one level off. A file several modules own warns only when none of
+    them may make the use. The warning names the file, its owner and the used module, and the export check 3 would
+    also want when declaring the dependency in `depends` would reach into another subtree.
 
 Subcommands
 -----------
@@ -4475,6 +4484,381 @@ def looks_like_path(token: str, roots: Iterable[str] = ()) -> str | None:
     return None
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# Check 17: module dependencies Rust code uses
+# ---------------------------------------------------------------------------------------------------------------------
+
+# Rust files check 17 does not read as module code, beside `vendor/` and `is_test_path`: test helpers and fixtures.
+# Their uses are test scaffolding, not the dependencies a module's contract has to declare. Farhelm-specific on purpose
+# (the maintainer's call when planning the check): this tool already encodes the repository's layout.
+DEPENDENCY_SCAN_EXEMPT_PREFIXES = ("vendor/", "crates/farhelm-fixtures/", "crates/farhelm-teststate/")
+DEPENDENCY_SCAN_EXEMPT_DIRS = frozenset({"goldens"})
+DEPENDENCY_SCAN_EXEMPT_BASENAMES = frozenset({"test_support.rs"})
+
+# What check 17 blanks out before it looks for paths: comments (nested block comments are found by hand), string, byte
+# and raw string literals, and character literals. A lifetime (`'a`) is not a character literal and stays.
+_RUST_NOISE = re.compile(
+    r"""//[^\n]*"""
+    r"""|/\*"""
+    r"""|b?r(#*)\""""
+    r"""|b?"(?:\\.|[^"\\])*\""""
+    r"""|b?'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]{1,6}\}|.)|[^\\'\n])'""",
+    re.S,
+)
+# A `cfg` attribute, outer (`#[cfg(...)]`) or inner (`#![cfg(...)]`, group 1), up to its predicate's opening parenthesis.
+_CFG_ATTRIBUTE = re.compile(r"#\s*(!?)\s*\[\s*cfg\s*\(")
+_ATTRIBUTE_START = re.compile(r"\s*#\s*\[")
+# The `use` keyword of a use declaration. Not `r#use` (an identifier) and not Rust 2024's precise capturing
+# (`impl Trait + use<'a>`), which would otherwise swallow the function body up to the next `;` as a use tree.
+_USE_KEYWORD = re.compile(r"(?<![\w$#])use\b(?!\s*<)")
+
+
+@dataclasses.dataclass(frozen=True)
+class RustCrate:
+    """A workspace member crate as check 17 needs it: where its module tree is rooted.
+
+    `ident` is the name other crates write in paths (`farhelm_proto`), `root_file` the crate root (`src/lib.rs`, or
+    `src/main.rs` for a crate with no library), and `root_dir` the directory `crate::` paths resolve under.
+    """
+
+    directory: str
+    ident: str
+    root_file: str
+    root_dir: str
+    # Whether the root is a library: only a library's name can head another crate's paths, so a binary-only crate
+    # (`crates/farhelm`) keeps its root for its own `crate::` paths but registers no name.
+    library: bool
+
+
+def workspace_crates(tree: Tree) -> list[RustCrate]:
+    """The root `Cargo.toml`'s workspace members that have a package and a crate root, read with `tomllib`.
+
+    Only the crate identifiers and roots are wanted. Crate-level `[dependencies]` are deliberately not compared with
+    manifests: module dependencies are finer than crates, so a crate dependency says nothing about which of its modules
+    are used. A member that cannot be read (bad TOML, a glob, no root file) is left out, which only makes check 17 see
+    less.
+    """
+    def toml_of(path: str) -> dict:
+        text = tree.read(path)
+        if text is None:
+            return {}
+        try:
+            return tomllib.loads(text)
+        except tomllib.TOMLDecodeError:
+            return {}
+
+    members = toml_of("Cargo.toml").get("workspace", {}).get("members", [])
+    crates: list[RustCrate] = []
+    for member in members if isinstance(members, list) else []:
+        if not isinstance(member, str) or re.search(r"[*?\[]", member):
+            continue
+        directory = module_dir(member)
+        data = toml_of(join(directory, "Cargo.toml"))
+        package = data.get("package")
+        if not isinstance(package, dict) or not isinstance(package.get("name"), str):
+            continue
+        lib = data.get("lib") if isinstance(data.get("lib"), dict) else {}
+        root_file = join(directory, lib.get("path", "src/lib.rs"))
+        library = root_file in tree.paths
+        if not library:
+            root_file = join(directory, "src/main.rs")
+            if root_file not in tree.paths:
+                continue
+        ident = str(lib.get("name") or package["name"]).replace("-", "_")
+        crates.append(RustCrate(directory, ident, root_file, parent_dir(root_file), library))
+    return crates
+
+
+def scans_dependencies(path: str) -> bool:
+    """Whether check 17 reads `path` as module code: Rust source outside tests, fixtures and test helpers."""
+    return (
+        path.endswith(".rs")
+        and not path.startswith(DEPENDENCY_SCAN_EXEMPT_PREFIXES)
+        and not is_test_path(path)
+        and not DEPENDENCY_SCAN_EXEMPT_DIRS.intersection(path.split("/")[:-1])
+        and posixpath.basename(path) not in DEPENDENCY_SCAN_EXEMPT_BASENAMES
+    )
+
+
+def strip_rust_noise(text: str) -> str:
+    """`text` with comments and literals blanked, so a path in a doc comment or a string is never read as a use."""
+    out: list[str] = []
+    pos = 0
+    length = len(text)
+    while True:
+        match = _RUST_NOISE.search(text, pos)
+        if match is None:
+            out.append(text[pos:])
+            return "".join(out)
+        out.append(text[pos:match.start()])
+        token = match.group(0)
+        end = match.end()
+        if token == "/*":
+            depth = 1
+            while depth and end < length:
+                opening = text.find("/*", end)
+                closing = text.find("*/", end)
+                if closing == -1:
+                    end = length
+                    break
+                if opening != -1 and opening < closing:
+                    depth += 1
+                    end = opening + 2
+                else:
+                    depth -= 1
+                    end = closing + 2
+        elif match.group(1) is not None:
+            closing = text.find('"' + match.group(1), end)
+            end = length if closing == -1 else closing + 1 + len(match.group(1))
+        out.append(" ")
+        pos = end
+
+
+def _skip_balanced(text: str, start: int, opening: str, closing: str) -> int:
+    """The index just past the bracket that closes the one at `start` (the end of `text` when it never closes)."""
+    depth = 0
+    for index in range(start, len(text)):
+        if text[index] == opening:
+            depth += 1
+        elif text[index] == closing:
+            depth -= 1
+            if depth == 0:
+                return index + 1
+    return len(text)
+
+
+def cfg_is_test_only(predicate: str) -> bool:
+    """Whether a `cfg(...)` predicate holds only in test builds: `test`, or an `all(...)` with such a member.
+
+    `any(test, ...)` and `not(...)` can hold in a shipped build, so code under them is read as module code.
+    """
+    predicate = predicate.strip()
+    if predicate == "test":
+        return True
+    match = re.fullmatch(r"all\s*\((.*)\)", predicate, re.S)
+    return match is not None and any(cfg_is_test_only(member) for member in _split_top(match.group(1), "(", ")"))
+
+
+def _item_end(text: str, index: int) -> tuple[int, int]:
+    """Where the item starting at `index` ends, as (resume position, end of the skipped text).
+
+    An item ends at the first `;` or `,` outside parentheses, brackets and generics (a `use`, a field, a variant, an
+    arm), at a balanced `{...}` body (`mod tests { ... }`, `fn`, `impl`), or just before the `}` that closes the block
+    around it (a last field with no trailing comma). `->` and `=>` are not generics' closing brackets.
+    """
+    depth = 0
+    length = len(text)
+    while index < length:
+        char = text[index]
+        if depth == 0 and char in ";,":
+            return index + 1, index + 1
+        if depth == 0 and char == "{":
+            end = _skip_balanced(text, index, "{", "}")
+            return end, end
+        if depth == 0 and char == "}":
+            return index, index
+        if char in "([<":
+            depth += 1
+        elif char in ")]" or (char == ">" and text[index - 1] not in "-="):
+            depth = max(0, depth - 1)
+        index += 1
+    return length, length
+
+
+def strip_cfg_test(text: str) -> str | None:
+    """`text` without its test-only items, or None for a file that is test-only as a whole (`#![cfg(test)]`).
+
+    Test-only means a `cfg` predicate `cfg_is_test_only` accepts, on any item: a module, a `use`, a function, an
+    `impl`, a struct field, an enum variant or a match arm (`_item_end`). Expects comments and literals already
+    blanked (`strip_rust_noise`), so a brace in a string cannot unbalance it.
+    """
+    out: list[str] = []
+    pos = 0
+    search = 0
+    while True:
+        match = _CFG_ATTRIBUTE.search(text, search)
+        if match is None:
+            out.append(text[pos:])
+            return "".join(out)
+        closing = _skip_balanced(text, match.end() - 1, "(", ")")
+        bracket = re.match(r"\s*\]", text[closing:])
+        if bracket is None or not cfg_is_test_only(text[match.end():closing - 1]):
+            search = match.end()
+            continue
+        if match.group(1):
+            return None
+        out.append(text[pos:match.start()])
+        index = closing + bracket.end()
+        while (attribute := _ATTRIBUTE_START.match(text, index)) is not None:
+            index = _skip_balanced(text, attribute.end() - 1, "[", "]")
+        pos, search = _item_end(text, index)
+
+
+def _split_top(text: str, opening: str = "{", closing: str = "}") -> list[str]:
+    """Split a use tree's brace contents (or a predicate's parentheses) at the commas outside nested brackets."""
+    parts, depth, start = [], 0, 0
+    for index, char in enumerate(text):
+        if char == opening:
+            depth += 1
+        elif char == closing:
+            depth -= 1
+        elif char == "," and depth == 0:
+            parts.append(text[start:index])
+            start = index + 1
+    parts.append(text[start:])
+    return [p for p in parts if p.strip()]
+
+
+def use_tree_paths(tree_text: str, prefix: tuple[str, ...] = ()) -> list[tuple[str, ...]]:
+    """Every path a `use` tree names, as segments: `crate::a::{b, c::d as e, self}` gives `crate::a::b`,
+    `crate::a::c::d` and `crate::a`. A glob (`*`) names its prefix."""
+    text = re.sub(r"\s+", " ", tree_text).strip()
+    text = re.sub(r"\s*(::|[{},])\s*", r"\1", text)
+    if "{" in text:
+        head, rest = text.split("{", 1)
+        segments = prefix + tuple(s for s in head.split("::") if s)
+        inner = rest[: rest.rfind("}")] if "}" in rest else rest
+        out: list[tuple[str, ...]] = []
+        for part in _split_top(inner):
+            out += use_tree_paths(part, segments)
+        return out
+    text = text.split(" as ", 1)[0].strip()
+    segments = prefix + tuple(s for s in text.split("::") if s)
+    while segments and segments[-1] in ("self", "*"):
+        segments = segments[:-1]
+    return [segments] if segments else []
+
+
+@functools.cache
+def _qualified_path_pattern(crate_idents: tuple[str, ...]) -> re.Pattern:
+    """A qualified path headed by `crate`, `super`, `self` or one of `crate_idents` (compiled once per crate set)."""
+    heads = "|".join(["crate", "super", "self", *map(re.escape, crate_idents)])
+    return re.compile(rf"(?<![\w:$])(?:::\s*)?((?:{heads})(?:\s*::\s*\w+)+)")
+
+
+def rust_paths(text: str, crate_idents: Iterable[str]) -> list[tuple[str, ...]]:
+    """The module paths stripped Rust code names: every `use` tree's leaves, and every other qualified path that starts
+    at `crate`, `super`, `self` or a workspace crate. Other first segments (std, external crates, a child module in
+    scope) are not followed."""
+    out: list[tuple[str, ...]] = []
+    rest: list[str] = []
+    pos = 0
+    while (match := _USE_KEYWORD.search(text, pos)) is not None:
+        rest.append(text[pos:match.start()])
+        index = match.end()
+        depth = 0
+        while index < len(text) and not (text[index] == ";" and depth == 0):
+            depth += {"{": 1, "}": -1}.get(text[index], 0)
+            index += 1
+        out += use_tree_paths(text[match.end():index])
+        pos = index + 1
+    rest.append(text[pos:])
+    for match in _qualified_path_pattern(tuple(sorted(crate_idents))).finditer(" ".join(rest)):
+        out.append(tuple(s.strip() for s in match.group(1).split("::")))
+    return out
+
+
+def module_file(tree: Tree, root_dir: str, root_file: str, segments: tuple[str, ...]) -> str:
+    """The file holding the deepest module of `segments` under `root_dir` (`a/b.rs` or `a/b/mod.rs`), else the crate
+    root. Trailing item names (`a::b::Frame`) fall away because no file carries them."""
+    for depth in range(len(segments), 0, -1):
+        base = join(root_dir, "/".join(segments[:depth]))
+        for candidate in (base + ".rs", base + "/mod.rs"):
+            if candidate in tree.paths:
+                return candidate
+    return root_file
+
+
+def used_files(tree: Tree, crates: list[RustCrate], path: str, text: str) -> set[str]:
+    """The source files whose modules the Rust file `path` uses (check 17), from its stripped text.
+
+    `crate::` resolves under the file's own crate root, `super::` and `self::` from the file's place in that tree, and
+    `<crate>::` under that workspace crate's root. A file outside its crate's root directory (a `src/bin/` target, a
+    build script) has no `crate::` or `super::` this can place, so those paths are skipped there.
+
+    Known blind spot: a path is placed from the file's position, so `super::` inside an inline `mod x { ... }` block or
+    in a module mounted with `#[path]` resolves one level off. On the tree this was written against, every such use
+    landed on an ancestor, which can only hide a warning, not invent one.
+    """
+    by_ident = {c.ident: c for c in crates if c.library}
+    own = max((c for c in crates if child_of(path, c.directory)), key=lambda c: len(c.directory), default=None)
+    own_segments: tuple[str, ...] | None = None
+    if own is not None and child_of(path, own.root_dir) and not child_of(path, join(own.root_dir, "bin")):
+        relative = path[len(own.root_dir) + 1:] if own.root_dir != "." else path
+        parts = tuple(relative[:-3].split("/"))
+        own_segments = parts[:-1] if parts[-1] == "mod" or path == own.root_file else parts
+    files: set[str] = set()
+    for segments in rust_paths(text, by_ident):
+        head, tail = segments[0], segments[1:]
+        if head in ("crate", "super", "self"):
+            if own is None or own_segments is None:
+                continue
+            if head == "crate":
+                place = tail
+            else:
+                place = own_segments
+                while tail and tail[0] in ("super", "self"):
+                    place = place[:-1] if tail[0] == "super" else place
+                    tail = tail[1:]
+                place = (place[:-1] if head == "super" else place) + tail
+            files.add(module_file(tree, own.root_dir, own.root_file, place))
+        elif head in by_ident:
+            crate = by_ident[head]
+            files.add(module_file(tree, crate.root_dir, crate.root_file, tail))
+    files.discard(path)
+    return files
+
+
+def undeclared_dependencies(
+    mapping: Mapping, path: str, text: str, crates: list[RustCrate], cache: dict[str, list[str]]
+) -> list[str]:
+    """Check 17 (warning): modules the Rust file `path` uses that none of its owners may reach undeclared.
+
+    A module may use itself, its ancestors (their specs already route to it, `resolve` step 2) and what its manifest
+    lists in `depends` or `wire_depends`; anything else is a dependency the module's contract does not declare, so
+    routing a change of this file never lists the used module's CONTRACT. A file several modules own
+    (`shared_with`) warns only when no co-owner may make the use. One warning per owner and used module names the
+    file, the owner and the used module, and adds the export check 3 would also want when declaring it would cross
+    another subtree's internals (`visibility_error`). `cache` maps a used file to its owning modules.
+    """
+    stripped = strip_cfg_test(strip_rust_noise(text))
+    if stripped is None:
+        return []
+    owners = [o for o in owners_of(mapping, path).owners if o in mapping.modules]
+    if not owners:
+        return []
+
+    def may_use(owner: str, target: str) -> bool:
+        module = mapping.modules[owner]
+        return (
+            target == owner
+            or target in ancestors(mapping, owner)
+            or target in module.depends
+            or target in module.wire_depends
+        )
+
+    out: list[str] = []
+    for used in sorted(used_files(mapping.tree, crates, path, stripped)):
+        targets = cache.get(used)
+        if targets is None:
+            targets = [t for t in owners_of(mapping, used).owners if t in mapping.modules]
+            cache[used] = targets
+        if not targets or any(may_use(o, t) for o in owners for t in targets):
+            continue
+        for owner in owners:
+            for target in targets:
+                warning = (
+                    f"{path} (owned by {owner}) uses {target}, which {owner} does not declare in depends or "
+                    "wire_depends"
+                )
+                problem = visibility_error(mapping, owner, target)
+                if problem:
+                    warning += f"; declaring it in depends also needs an export ({problem})"
+                if warning not in out:
+                    out.append(warning)
+    return out
+
+
 def run_checks(mapping: Mapping) -> CheckResult:
     """Every structural check of the module tree, in check-number order (see "The checks" in the module docstring);
     errors fail, warnings inform."""
@@ -4663,8 +5047,8 @@ def run_checks(mapping: Mapping) -> CheckResult:
                     if problem:
                         errors.append(f"{rule.path}: {rule_id} enforced_by {value}: {problem}")
 
-    # 6 and 14 (rule citations) plus 12 (old-spec citations) share one disk-reading pass over the tree, keeping check
-    # 12's errors and warnings buffered until check 12's slot below so output order stays unchanged.
+    # 6 and 14 (rule citations), 12 (old-spec citations) and 17 (module uses) share one disk-reading pass over the
+    # tree, keeping check 12's and 17's findings buffered until their own slots below so output order stays unchanged.
     rule_exact, rule_prefixes = _split_exempt(RULE_CITATION_EXEMPT)
     rule_exact = rule_exact | unlanded_plan_reports(tree)
     run_old = after_cutover(tree)
@@ -4676,14 +5060,21 @@ def run_checks(mapping: Mapping) -> CheckResult:
     else:
         old_exact, old_prefixes = set(), ()
         queued_plans, partial_exempt, both_set = set(), (), set()
+    # Check 17 reads Rust sources in the same pass; its warnings are held back to its own slot like check 12's.
+    crates = workspace_crates(tree)
+    dependency_warnings: list[str] = []
+    dependency_owner_cache: dict[str, list[str]] = {}
     for path in sorted(tree.paths):
         want_rule = not _is_exempt(path, rule_exact, rule_prefixes)
         want_old = run_old and not _is_exempt(path, old_exact, old_prefixes)
-        if not want_rule and not want_old:
+        want_deps = bool(crates) and scans_dependencies(path)
+        if not want_rule and not want_old and not want_deps:
             continue
         text = tree.read(path, cache=False)
         if text is None:
             continue
+        if want_deps:
+            dependency_warnings += undeclared_dependencies(mapping, path, text, crates, dependency_owner_cache)
         if want_rule and "R-" in text:
             cited = set()
             line_no = 1
@@ -4798,6 +5189,9 @@ def run_checks(mapping: Mapping) -> CheckResult:
 
     # 16. Repository files a rule names, whose own routing must list that rule.
     warnings += unrouted_rule_paths(mapping, path_roots, paths_by_basename)
+
+    # 17. Modules Rust code uses without declaring them (scanned with 6).
+    warnings += dependency_warnings
     return CheckResult(errors, warnings, sorted(open_questions))
 
 
