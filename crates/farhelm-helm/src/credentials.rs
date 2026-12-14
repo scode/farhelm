@@ -485,7 +485,7 @@ pub(crate) async fn create(
 /// which comes within the helm's host reply bound
 /// (`crate::sessions::HOST_REPLY_BOUND`) counted from this handler's start:
 /// hosts not reached by then are reported as not delivered while their
-/// delivery carries on (see `CredentialDelivery::push`).
+/// delivery carries on (see `CredentialDelivery::push_with_manager`).
 pub(crate) async fn save(
     State(state): State<Arc<AppState>>,
     Path(name): Path<String>,
@@ -513,7 +513,12 @@ pub(crate) async fn save(
                     state
                         .tensorlake
                         .credential_delivery()
-                        .push(&row.name, reply_by, state.manager.events())
+                        .push_with_manager(
+                            &row.name,
+                            reply_by,
+                            state.manager.events(),
+                            Some(Arc::clone(&state.manager)),
+                        )
                         .await
                 } else {
                     Vec::new()

@@ -4489,6 +4489,83 @@ mod tests {
         );
     }
 
+    /// The bug this pins (R-SD8RV: a host's alias replaces its destination
+    /// everywhere but host details): a credential replacement's delivery
+    /// failure named its host from the row its connection registered with,
+    /// and an alias edit renames a connected host without reconnecting it, so
+    /// the report went on naming the host by its address until it reconnected.
+    /// Specified: an ordinary SSH host connected without an alias, its GitHub
+    /// token chosen and delivered, is given one through
+    /// `POST /api/hosts/{id}/alias` with the same connection still up; a
+    /// replacement of that token, which its supervisor refuses to install,
+    /// then reports the failure under the new alias, not `user@build`.
+    #[farhelm_testtrace::test]
+    async fn a_failed_replacement_names_an_ssh_host_by_the_alias_it_was_just_given() {
+        let (harness, host, mut peer) = spliced_ssh_helm().await;
+        create_credential(&harness, "gh", "github_token").await;
+        assert_eq!(
+            listed_host(&harness, host).await["alias"],
+            Value::Null,
+            "premise: the host has no alias, so it is named by its destination"
+        );
+        let path = format!("/api/hosts/{host}/credentials");
+        let ((status, saved, text), ()) = tokio::join!(
+            call(&harness, "PUT", &path, Some(build_host_save())),
+            async {
+                let (req_id, _, _) = next_file_sync(&mut peer).await;
+                peer.send(&farhelm_proto::ControlMsg::CredentialFileSynced { req_id })
+                    .await;
+            }
+        );
+        assert_eq!(status, StatusCode::OK, "{text}");
+        assert_eq!(
+            saved["delivery"], "confirmed",
+            "premise: the connection holds the token, so a replacement goes to it"
+        );
+        let connection = harness.manager.status(host).unwrap().incarnation;
+
+        let (status, _, text) = call(
+            &harness,
+            "POST",
+            &format!("/api/hosts/{host}/alias"),
+            Some(serde_json::json!({ "alias": "Build box" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        assert_eq!(
+            harness.manager.status(host).unwrap().incarnation,
+            connection,
+            "premise: the rename kept the connection the delivery registered"
+        );
+
+        let ((status, replaced, text), slot) = tokio::join!(
+            call(
+                &harness,
+                "PUT",
+                "/api/credentials/gh",
+                Some(serde_json::json!({ "secret": "fictional-second-token" })),
+            ),
+            async {
+                let (req_id, slot, _) = next_file_sync(&mut peer).await;
+                peer.send(&farhelm_proto::ControlMsg::Error {
+                    create_unaccepted: false,
+                    req_id,
+                    kind: farhelm_proto::ErrorKind::InvalidRequest,
+                    message: "fixture refusal".into(),
+                })
+                .await;
+                slot
+            }
+        );
+        assert_eq!(status, StatusCode::OK, "{text}");
+        assert_eq!(slot, farhelm_proto::CredentialFileSlot::GithubToken);
+        let named: Vec<&Value> = replaced["delivery_failures"]
+            .as_array()
+            .map(|failures| failures.iter().map(|failure| &failure["host"]).collect())
+            .unwrap_or_default();
+        assert_eq!(named, [&Value::from("Build box")], "{replaced}");
+    }
+
     /// Spec: a host credential save makes its committed choices the
     /// selection snapshot of the host's connection without waiting for its
     /// own delivery: with the host's delivery lock held, so the save's
