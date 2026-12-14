@@ -170,3 +170,105 @@ repeated. Its other record-only notes:
   two gaps that today only code comments mention: the Wayland paste at a second cursor and the Escape case, both under
   things you should know.
 - Optional test: a supervisor test that a prompt whose text is `/clear` discards nothing on the host.
+
+### Landing
+
+#### What else landed, and how it met this plan
+
+This stack was built on an older main. Since then main gained, among others:
+
+- direct-agent-runtime-stability and direct-agent-startup-and-replay: a direct agent's views close when its host goes
+  away, it shows as unknown while its host is unreachable, and it catches up with its host before it is served.
+- direct-agent-clear-and-restart: the supervisor's side of `/clear` and Restart for direct agents.
+- tunnels-and-transcript-links: transcript links in a direct agent's view behave like terminal links.
+- A compression of the desktop app's direct-agent rule summaries, to keep that module's summary section under its size
+  limit.
+
+Two more plans landed in the same round, after this one: direct-agent-supervisor-lifecycle (the supervisor's Delete,
+Stop, Restart and startup reclaim for direct agents) and config-export-import (a configuration export and import in
+Settings). Neither touches the slash menu or the prompt editor.
+
+The rebase conflicted in the shared triage and review-queue records, where both sides were kept, and in the desktop
+app's direct-agent rules. Main had compressed the summary lines of the rules this plan edits: what Enter does in the
+prompt editor, how the slash menu picks and refuses rows, and what a prompt draft keeps. The landing rewrote the plan's
+three summary edits in main's compressed form, kept main's other compressed lines, and put the plan's history entries
+after main's.
+
+The cross-plan review, the monitor's and an independent one, found no interaction in the code. Main's direct-agent
+changes since the stack's base reached the prompt editor only through transcript links and the reconnect path. A
+transcript link press never touches the slash menu's press, and prompts put back on a reconnect still take this plan's
+put-back path. It did find that the landing's rewrite of the Enter rule's summary had dropped the pointer to the
+exceptions this plan added, such as an agent command that was Tab-completed and then withdrawn by the agent (Enter then
+asks for a fresh choice rather than sending it). The summary alone would have promised a send the code refuses.
+
+#### Reviews at landing
+
+The spec-compliance review ran on the rebased stack in one shard. It found two things to fix in this work, both in that
+same Enter rule's summary line:
+
+- The compressed wording ended the special handling of a Tab-completed agent command, and of a recalled or put-back
+  prompt, on any edit of the draft. The plan's rule detail and its recorded decision end it only on an edit of the
+  command's name, so a summary-only reader would have let Farhelm's `/clear` run (and discard queued prompts) after a
+  user merely typed a space.
+- The rewritten line took that module's summary section 12 bytes over its size limit, which made the spec-tree check
+  fail.
+
+The landing replaced the line with one that ends the handling only on an edit of the command's name and points to the
+exceptions in the menu rule's detail. That fixes the dropped pointer and both review findings at once. The new line
+follows the rules' unchanged detail and history and changes no behavior or routing, so it closed locally without another
+review, after the spec-tree check and the delta routing (no newly routed rules) confirmed it.
+
+So: reviewed, then corrected locally.
+
+The reviews recorded points that need nothing now:
+
+- The product-level rule about the direct-agent slash menu (R-QHC43) says its summary leaves navigation to the detail,
+  but since main's compression the detail no longer describes navigation, and the product rules no longer say that
+  Escape closes the menu without clearing the draft. The module rules still say so. Worth a small follow-up on main.
+- The prompt module's new declaration that it implements the terminal-tabs part could be narrowed to the one close-chord
+  rule it touches.
+- Two optional wording suggestions on the menu and read-back summaries.
+
+Nothing in the executor's report was made untrue by the landing, beyond the summary wording above being rewritten in
+main's compressed form.
+
+#### Checks
+
+The round's three plans were checked together, stacked in queue order on the rebased main: slash-command-selection, then
+direct-agent-supervisor-lifecycle, then config-export-import.
+
+Checks run now, on the round's rebased stack with the configuration plan's compile fix but before the landing's other
+fixes (each plan's notes describe its fixes):
+
+- On the arm64 Linux test worker: `cargo clippy --workspace --all-targets`, clean apart from one warning already on
+  main; `cargo build -p farhelm --bins`; the library and binary unit tests of every crate the three plans change,
+  through `python3 scripts/record-test-run.py` (`cargo nextest run --lib --bins` with `-p` for `farhelm-gui`,
+  `farhelm-helm`, `farhelm-helm-client`, `farhelm-proto`, `farhelm-supervisor` and `farhelm`, c1131013: 9105 passed, 19
+  ignored by design); the `session_hold` integration test the lifecycle plan changes (28379c0a: 7 passed); the
+  end-to-end modules over direct agents and restarts, `direct_agents`, `structured_launches`, `host_restarts` and
+  `restart_with_resume` (b10bec84: 69 passed; one test, `the_protocol_survives_a_login_zsh`, skipped itself at runtime
+  because the worker has no zsh, and none of the plans touches it).
+- Locally: the desktop app's screenshot goldens, full comparison (`python3 scripts/check-gui-goldens.py` through the
+  recorder, 925c8298: every picture matches). The slash plan changes the prompt editor's drawing and the configuration
+  plan adds a Settings page.
+
+Checks run now, after the fixes:
+
+- On the test worker, after the configuration plan's code fixes: `cargo clippy -p farhelm-gui --all-targets`, clean; the
+  desktop app's whole Settings test module (`cargo nextest run -p farhelm-gui --lib -E 'test(/^settings::/)'`). Its
+  first run (b946f980) failed one test, the configuration landing's new scroll test, whose setup shrank the window
+  before clicking Export, so the click missed; with the window shrunk after the export starts, the rerun (ebbf3757)
+  passed all 333 tests, both new tests among them. Only rule text and one code comment changed after that run.
+- A red check of the configuration landing's two new tests on the test worker: with both of its code fixes undone, both
+  tests fail (2663ffb8). Without the scroll fix, the outcome line is drawn far below the visible part of the page;
+  without the refusal, the import goes ahead.
+- Locally, at the final head: `python3 -B scripts/spec-for check` (0 errors); `cargo fmt --check`; `dprint check` on the
+  changed files; `python3 releasing/check-changelog.py format`; `python -B scripts/check-test-sleeps.py` (0
+  unexplained); `python3 scripts/check-agents-md.py`.
+
+Reused: the clippy, build, library, integration, end-to-end and golden runs above were on the head before the fixes.
+Since then the slash and lifecycle plans changed only rule text, and the configuration plan changed rule text, its
+Settings page's close refusal and import refusal, and two tests. The Settings rerun and the clippy run cover those code
+changes, and neither changes any drawing at rest, so the earlier runs still cover the final head.
+
+Skipped: the full test battery, because the runs above cover every crate and end-to-end area the plans change.
