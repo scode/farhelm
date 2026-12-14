@@ -1,3 +1,26 @@
+## Since the last review
+
+This plan was delivered once before and blocked while landing. The landing monitor rebased the whole stack onto the
+current main and pushed it, so every PR was rebased, but only PRs 1 and 7 changed beyond that:
+
+- **PR 1 (#5425), changed.** Landing found that the exception letting an automatic update start beside another host's
+  automatic update applied more widely in the code than in the rules. The rules said "an update whose sign-in the user
+  has just answered"; the code starts early whenever the host's sign-in check succeeds, including when nobody was asked
+  because the host's key became usable meanwhile (loaded into the SSH agent while the check waited, say). The monitor
+  answered for you: accept the wider behavior and make the rules match, with no code change. The rule that automatic
+  updates run one host at a time, the rule on fleet-wide limits and the helm's rule on the automatic slot now all say
+  "an update whose sign-in check has just succeeded (normally on the user's answer)", and the detail names the
+  unanswered case. The rules' change log records the decision, and the release note mentions the unanswered case. Two
+  code comments say the same; no code changed. No test was added for the unanswered case (the monitor called one welcome
+  but not required): the code admits every successful check the same way, and the existing test of the answered case
+  covers that branch.
+- **PR 7 (#5447), changed by the landing monitor while rebasing.** Main had tightened the wording of the rule on SSH
+  host Credentials settings, so the monitor re-applied this PR's change onto the new text, made its short form say the
+  warning always stays in Hosts details, and completed the list of rows that outrank a credential warning in the helm's
+  rule on delivery warnings. Wording only, closed without another review.
+- **PRs 2 to 6 (#5428, #5432, #5438, #5440, #5444):** rebased only. Their own changes are identical to what you would
+  have reviewed before, apart from merging their bookkeeping entries with main's.
+
 ## What this was about
 
 Seven review findings about adding, updating and connecting remote hosts, and about a host's credentials, each fixed as
@@ -18,8 +41,9 @@ you decided in triage on 2026-12-12 and approved at planning on 2026-12-13, one 
    landing monitor answered for you and chose to start the answered host's update right away, beside the running one,
    still without taking one of the four slots, so automatic updates can now overlap by one per sign-in you answer while
    another update runs. The rules say so as an exception, and the promise that answering lets Farhelm run the update by
-   itself keeps its wording, with no "you may be asked again" caveat. The monitor recorded this answer in TODO.md's
-   "Plan decisions to revisit".
+   itself keeps its wording, with no "you may be asked again" caveat. When landing, the monitor also decided that the
+   exception covers a sign-in check that succeeds without asking you (see "Since the last review"). It recorded both
+   answers in TODO.md's "Plan decisions to revisit".
 2. **Oversized sandbox launches billed before refusal.** A new sandbox or container session whose title, command and
    prompt fit their own limits but not the 64 KiB they must fit together created the environment (billed, on
    Tensorlake), set it up, and was then refused by the new host and torn down; an agent asking for one got an approval
@@ -57,9 +81,10 @@ you decided in triage on 2026-12-12 and approved at planning on 2026-12-13, one 
   progress. Updating a host yourself still works meanwhile. The release note says so.
 - **Starting an update beside the running one is not limited to a typed answer (PR 1).** The exception applies whenever
   the sign-in check for an automatic update succeeds. That is normally because you answered the prompt, but it also
-  happens when the SSH connection succeeds without asking (a key that became usable meanwhile, say). The rule's wording
-  names only the usual case, "an update whose sign-in the user has just answered". The spec review saw this and left it
-  as a note, since the overlap stays bounded the same way and never takes one of the four slots. No change proposed.
+  happens when the SSH connection succeeds without asking (a key that became usable meanwhile, say). Each waiting host
+  has one sign-in check at a time, so each adds at most one extra update, and none takes one of the four slots. The
+  rules now say so (see "Since the last review"). If you would rather only an answered sign-in start early, that needs
+  new code to tell the two apart, and is a follow-up.
 - **The launch size check for a managed checkout is a lower bound (PR 2).** Before the environment exists the helm
   cannot know the new host's checkout paths, so it counts them at their smallest. It never refuses a launch the host
   would accept, but a checkout launch close to the limit can still be refused by the new host after creation, as before.
@@ -93,18 +118,21 @@ you decided in triage on 2026-12-12 and approved at planning on 2026-12-13, one 
   checks that a refused Tensorlake host is never connected to, and time out in their last step, where the host the test
   then admits reaches its supervisor but never finishes connecting. I did not find the cause and did not fix it here,
   since it is outside this plan; the runs are kept. I recorded nothing in FLAKES.md or TODO.md: they failed every time
-  here, so they are not an established intermittent flake, and a TODO entry is yours to ask for.
-- **Main moved after this stack was based.** You landed the spec-module splits and spec-summary tightening on main; the
-  stack was not rebased onto them, as you asked, so the landing monitor's careful rebase reconciles any rule this stack
-  edits that those changes moved or reworded.
+  here, so they are not an established intermittent flake, and a TODO entry is yours to ask for. Since then the landing
+  monitor ran both at main itself, without this plan, on a second machine of a different architecture, and they failed
+  the same way there (recorder run ed4a1c32, and run af32ef9d on this stack), so main fails them on more than one
+  machine.
+- **Main moved after this stack was first built.** The landing monitor's careful rebase brought the stack onto the
+  current main, including your spec-module splits and spec-summary tightening, and found no conflict in behavior. Since
+  that rebase, main gained only plan bookkeeping and a fix to the spec checker, so the stack was not rebased again, as
+  the monitor's answer asked.
 
 ## Open questions and possible follow-ups
 
-- **The two failing Tensorlake tests (above).** The first thing to settle is whether main fails them everywhere or only
-  on this machine. Options: an on-demand CI run of main (it runs these tests, and CI only runs when asked), running just
-  those two tests on another machine, or leaving them until they fail somewhere else. Leaving them is risky if main
-  already fails them everywhere, since the release checks would then fail too. Recommendation: the on-demand CI run now;
-  if it fails them too, they need a fix on main, and if it passes them, something on this machine changed.
+- **The two failing Tensorlake tests (above).** Main fails them on two machines, so they most likely fail everywhere,
+  and the release checks would fail on them too. Options: investigate and fix them on main, or run CI on main once first
+  to confirm before spending time on it. Recommendation: a fix on main, as a separate task; this plan does not touch
+  them.
 - **Screen readers miss the setup warning on sign-in rows.** A host's row in the attention list above your sessions
   names an unacknowledged setup or Update warning to assistive technology for every other kind of row, but not for the
   SSH sign-in row (R-R6TZG). This predates the plan; PR 7 documents it in the code. Recommendation: add the warning to
@@ -130,12 +158,14 @@ you decided in triage on 2026-12-12 and approved at planning on 2026-12-13, one 
   "never delay interactive provisioning runs", or give automatic checks a slot of their own too, which would make the
   current wording hold at the cost of a third pool for a wait that needs four other checks running at once.
   Recommendation: reword it at the next wording change.
-- **Some new tests are not listed under the rules they cover** (the retarget fix's and the alias fix's tests, under
-  R-H7FQC and R-SD8RV). Adding them would only help future reviews find the tests. Recommendation: add them in passing.
+- **Some new tests are not listed under the rules they cover** (the retarget fix's and the alias fix's tests, under the
+  rule that a host list never pairs an edited destination with the old connection's state (R-H7FQC) and the rule that a
+  host's alias replaces its address everywhere but host details (R-SD8RV)). Adding them would only help future reviews
+  find the tests. Recommendation: add them in passing.
 
 ## PRs
 
-- PR 1, automatic updates get a slot of their own, with the answered-sign-in exception: #5425
+- PR 1, automatic updates get a slot of their own, with the exception for a sign-in check that has just succeeded: #5425
 - PR 2, a launch's combined size is checked before the environment is created: #5428
 - PR 3, an old destination's refusal no longer lands on a retargeted host: #5432
 - PR 4, "Sign-in needed" survives a Tailscale toggle, and Sign in during one counts: #5438
@@ -145,7 +175,24 @@ you decided in triage on 2026-12-12 and approved at planning on 2026-12-13, one 
 
 ## Checks
 
-Run now, at the final tip (#5447):
+This round, on PR 1's rule wording (it changed only rule text, its change log, the release note and code comments):
+
+- `dprint fmt` on the changed Markdown files, `cargo fmt -p farhelm-helm -- --check`,
+  `python3 releasing/check-changelog.py format`: clean.
+- `python3 -B scripts/spec-for check --warnings` on the touched files: no errors and no new warnings.
+- `cargo check -p farhelm-helm --tests`: clean.
+- Reused from the landing round, which ran at the rebased stack with the same code (only rule text and comments differ
+  since), as the landing monitor's record gives them: clippy over all targets and binaries, clean apart from the known
+  `save_ntfy_config` warning on main; the supervisor's library tests (1970 passed) and the protocol crate's (363
+  passed), on a second machine; the format, changelog, Markdown, spec and test-delay checks locally. The record gives
+  neither the exact clippy command nor recorder run ids for those two test runs, so I cannot name them.
+- Not rerun at the rebased stack: the helm and desktop test selections from the first delivery (below). The landing
+  monitor's careful rebase found every PR's own changes identical to before apart from merging two rule files' text, and
+  its review of what main gained found no interaction with this stack, so the first delivery's runs still apply. It did
+  run the two Tensorlake helm tests (above), which fail on main too.
+- Skipped: every runtime test this round. No code changed, only rule text and comments.
+
+From the first delivery, run at the final tip of that round (#5447):
 
 - `cargo fmt --all -- --check`: clean.
 - `python3 -B scripts/spec-for check`: no errors (its warnings are all from before this plan).
@@ -189,9 +236,18 @@ Skipped:
 
 ## Review gate
 
-Every PR passed the plan's code review gate, a fresh Opus 5.5 reviewer at high effort. Every PR was reviewed, then
-corrected locally: each round raised something, and every finding was fixed before the PR went up, except PR 6's
-stale-message route above, which the reviewer agreed could stay.
+This round: PR 1's rule rewording had a fresh spec review of its own, checking the change against every rule it touches
+across the stack. It was reviewed, then corrected locally: the review was clean and only offered optional wording, which
+I applied (three code comments that still named only the answered case, and the rule's ID added to its change-log
+entry), with no further review since they change no rule's meaning. The code review gate did not run again: no code
+changed, only rule text and comments. Before that, at landing, the monitor's own reviews of the rebased stack asked for
+PR 7's two wording fixes described under "Since the last review" and raised the question that blocked the plan. PR 7 is
+therefore reviewed clean at its first-delivery revision, then corrected locally by the landing monitor while rebasing
+(wording only), with no fresh review of the result.
+
+From the first delivery: every PR passed the plan's code review gate, a fresh Opus 5.5 reviewer at high effort. Every PR
+was reviewed, then corrected locally: each round raised something, and every finding was fixed before the PR went up,
+except PR 6's stale-message route above, which the reviewer agreed could stay.
 
 - PR 1: four rounds. The first found two High issues, among them that a queued automatic update held its host busy for
   the whole wait (fixed by taking the automatic slot before the host is claimed); the second found the sign-in collision
@@ -213,8 +269,8 @@ its review.
   decision a fresh review asked for one wording fix in a test's description, made without another review.
 - PR 2: reviewed, then corrected locally. A first review asked for wording and a routing fix; a fresh review of the
   result asked only for three rule citations in code comments, made without another review.
-- PR 7: reviewed clean. Two earlier rounds asked for wording and routing fixes, and the third, fresh review of the
-  result was clean.
+- PR 7: reviewed clean at that revision. Two earlier rounds asked for wording and routing fixes, and the third, fresh
+  review of the result was clean.
 
 The finishing review of the whole stack (three reviewers, one per group of rules) was reviewed, then corrected locally,
 with no fresh spec review of the fixes. It asked for three fixes, all now in the PRs: PR 7's rule for the Credentials
