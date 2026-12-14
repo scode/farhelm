@@ -3359,33 +3359,6 @@
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/direct-agent-surface-and-composer.md`.
 
-## trailing-experimental-results-clipped.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed in source on main 04a8d5a6; no runtime rendering observed. In narrow launcher search popovers
-  (crates/gui/farhelm-gui/src/launcher/view/search.rs:1117-1128,1224-1241), badged() returns words directly when
-  !experimental, but for experimental rows wraps them in div().min_w_0().truncate() beside a non-shrinking warn_badge.
-  GPUI's .truncate() disables wrapping and ellipsizes the tail (vendor/gpui-pre/src/styled.rs:137-141), whereas wide
-  typed search uses middle truncation (.text_ellipsis_middle(), launcher/view/search/start.rs:705) and non-experimental
-  narrow rows do not apply .truncate(). Because Row::words (launcher/search.rs:349-362) places the full template name
-  (up to 128 bytes) or model ID (up to 256 bytes) before the trailing agent suffix and Row::help
-  (launcher/search.rs:450-459) uses identical fixed hover text for all experimental templates or models, two long
-  experimental names or model IDs differing only at the end can render identically and show identical tooltips in a
-  narrow window (minimum 720px), and a long model ID can clip its "(Antigravity (ACP), past launch)" suffix. Accessible
-  names remain distinct, and picking a row only edits the draft without launching. No spec rule forbids truncation here
-  (CONTRACT/desktop-chrome-and-ui.md R-SXMET applies only to quick-switcher result counts).
-- Decision: Accepted Q3 per-item recommendation (`fix code`: The wide search pane already preserves endings with middle
-  truncation and wraps the experimental badge; bringing narrow rows into line (and/or naming the item in hover help) is
-  a small, low-risk usability improvement that closes an unintended regression from adding the badge.) on the 2026-12-12
-  triage page (submission 1). The maintainer requires an actual-complexity gate.
-- Completion criteria: Make long experimental template and model search results distinguishable in narrow launcher
-  windows—for example by using middle truncation (matching wide typed search) or wrapping the experimental badge below
-  the text, and/or including the full escaped template name or model ID in the row's hover help—and add a
-  real-text-layout test (per R-VE9DD) at minimum window width covering two long shared-prefix experimental names. If
-  execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
-  and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/experimental-agent-labels.md`.
-
 ## trailing-codex-reviewer-drift-control.md
 
 - Outcome: `fix code`.

@@ -826,10 +826,11 @@ pub(super) fn launcher_replace_setup(state: &SceneState, window: &mut Window, cx
     setup(state, LauncherScene::Replace, window, cx);
 }
 
-/// An experimental integration chosen in New, marked the way R-X7A0R asks: the amber badge on its chip and on its
-/// recent setup in the wide pane, or on its search result in the narrow popover, and the amber warning callout right
-/// under the agent choices. No other scene chooses such an agent, so without these nothing pins how the callout and the
-/// badges on those rows look.
+/// An experimental integration chosen in New, marked the way R-X7A0R asks: the Experimental badge on its chip and on
+/// its recent setup in the wide pane, or on its search result in the narrow popover (inverse rather than amber on the
+/// chosen chip and the marked or highlighted row, whose accent fill amber cannot be read on), and the amber
+/// warning callout right under the agent choices. No other scene chooses such an agent, so without these nothing pins
+/// how the callout and the badges on those rows look.
 pub(super) fn launcher_experimental_setup(
     state: &SceneState,
     narrow: bool,
