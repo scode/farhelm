@@ -227,14 +227,16 @@ and after the view is made again, and R-51AQN governs while a menu is open over 
 it, or once what is typed after it brings up Farhelm's own choices. A submitted prompt (sent, on its way or queued) that
 a history walk or a reattach put back is no typed text either: until its leading name is edited or what is typed after
 it brings up Farhelm's own choices, Enter sends it to the agent again as a prompt unless a drawn menu's highlighted row
-is run instead or Enter refuses a hidden menu's arrow pick (R-51AQN), even when its text is exactly `/clear` or names
-another built-in, with a command name it escaped read back as R-51AQN says; a draft cleared with Ctrl+C comes back as
-the text it was, typed unless Farhelm wrote its name (R-51AQN). Only with neither draft text nor completed attachments
-does Enter answer a waiting permission request with the option Up and Down picked (R-N40W8). A completed attachment
-alone is a prompt for Enter, sent or queued as above.
+is run instead or Enter refuses the menu's pick as R-51AQN says (a hidden menu's arrow pick, a withdrawn pick Farhelm's
+`/clear` would stand in for, or an arrow's pick the agent withdrew before a shown frame drew it highlighted), even when
+its text is exactly `/clear` or names another built-in, with a command name it escaped read back as R-51AQN says; a
+draft cleared with Ctrl+C comes back as the text it was, typed unless Farhelm wrote its name (R-51AQN). Only with
+neither draft text nor completed attachments does Enter answer a waiting permission request with the option Up and Down
+picked (R-N40W8). A completed attachment alone is a prompt for Enter, sent or queued as above.
 
 enforced_by: test:tests.rs::enter_sends_and_shift_enter_breaks_the_line,
 test:tests.rs::a_hidden_agent_clear_never_runs_the_builtin,
+test:tests.rs::a_pick_withdrawn_before_it_was_shown_is_refused,
 test:tests.rs::a_pick_lost_with_the_link_never_falls_back_to_clear,
 test:tests.rs::a_fragment_over_a_pick_lost_with_the_link_is_never_sent,
 test:tests.rs::a_completed_agent_clear_lost_with_the_link_still_goes_to_the_agent,

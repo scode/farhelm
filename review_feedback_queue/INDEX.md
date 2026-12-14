@@ -13,9 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-slash-arrow-clear.md`](trailing-slash-arrow-clear.md) — If the agent removes a menu row, Down then Enter
-  can clear the queue instead of selecting that row.
-
 - [`trailing-slash-scrolled-clear.md`](trailing-slash-scrolled-clear.md) — Enter can run the default clear after its
   discard warning scrolls out of view.
 

@@ -356,7 +356,8 @@ pub(crate) const UNSENT_TEXT: &str =
 pub(crate) const UNSENT_NAMED_TEXT: &str = "Connection dropped before confirmation: ";
 
 /// Falling back to the draft could run Farhelm's `/clear` in place of another pick, or send a partial
-/// filter and its chips as a prompt in place of the agent's `/clear`.
+/// filter and its chips as a prompt in place of the agent's `/clear` or of a command an arrow picked that
+/// the agent withdrew before the user saw the menu settle on it.
 const PICK_GONE_TEXT: &str = "That command is no longer shown. Choose again.";
 
 /// The note naming the first prompt the agent's exit left unsent (see "Prompts and the queue").
@@ -1159,6 +1160,38 @@ impl DirectAgentView {
             .map(|composer| composer.state.text(cx).to_string())
     }
 
+    /// The slash-command menu's pick by row id, for tests: unlike the drawn highlight, it still names a row the agent
+    /// has withdrawn, which is what tells an arrow onto a withdrawn row from no pick at all.
+    #[cfg(test)]
+    pub(crate) fn slash_pick(&self) -> Option<SharedString> {
+        self.slash.highlighted.clone()
+    }
+
+    /// Apply one agent output at once, for tests: unlike the fake stream, inside the caller's update, so a test can
+    /// change the agent's state and run a frame request's callbacks before any draw, in the order GPUI's frame loop
+    /// does.
+    #[cfg(test)]
+    pub(crate) fn output_now(&mut self, output: DirectAgentOutput, cx: &mut Context<Self>) {
+        self.output(output, cx);
+        cx.notify();
+    }
+
+    /// How many rows the open menu's latest shown frame drew for `draft`, for tests: what the arrows step over
+    /// ([`slash::Slash::presented_rows`]); `None` when no frame for that draft has gone up.
+    #[cfg(test)]
+    pub(crate) fn presented_rows(&self, draft: &str) -> Option<usize> {
+        self.slash.presented_rows(draft).map(|rows| rows.ids.len())
+    }
+
+    /// The row id the open menu's latest shown frame drew highlighted for `draft`, for tests: what tells a pick the
+    /// user saw the menu settle on from one an arrow made since ([`slash::Slash::unseen_pick`]).
+    #[cfg(test)]
+    pub(crate) fn presented_highlight(&self, draft: &str) -> Option<SharedString> {
+        self.slash
+            .presented_rows(draft)
+            .and_then(|rows| rows.highlighted)
+    }
+
     /// The prompt editor's focus handle, for tests; `None` before the first draw.
     #[cfg(test)]
     pub(crate) fn composer_focus(&self, cx: &App) -> Option<FocusHandle> {
@@ -1796,10 +1829,12 @@ impl DirectAgentView {
     /// (Tab's completion, or a prompt that went out and was recalled or put back) while the draft still holds it
     /// ([`slash::Completed`]), as a click on its row would; failing that, reads the draft as a command or prompt. Never
     /// substitute Farhelm's `/clear` for a different pick or submit the draft for a hidden, withdrawn or lost agent
-    /// `/clear` (R-51AQN): a pick the menu lost when it closed with the editor ([`slash::Slash::lost`]) counts as a
-    /// hidden one until the user edits the draft. A recalled or put-back prompt goes out as that prompt whatever its
-    /// own row's state. With no draft ([`Self::has_draft`]: neither text nor chips) Enter answers a waiting request
-    /// with the option Up and Down picked. Chips alone are a prompt, sent or queued like any other (R-P8XKC).
+    /// `/clear`, or for any arrow pick the agent withdrew before a shown frame drew it highlighted (R-51AQN), whether
+    /// gone when the arrow reached it or just after. A pick the menu lost when it closed with the editor
+    /// ([`slash::Slash::lost`]) counts as a hidden one until the user edits the draft. A recalled or put-back prompt
+    /// goes out as that prompt whatever its own row's state. With no draft
+    /// ([`Self::has_draft`]: neither text nor chips) Enter answers a waiting request with the option Up and Down
+    /// picked. Chips alone are a prompt, sent or queued like any other (R-P8XKC).
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(composer) = &self.composer else {
             return;
@@ -1836,7 +1871,9 @@ impl DirectAgentView {
                 // The agent can withdraw a picked row or the menu can run out of room. Down alone can pick
                 // the agent's `/clear` while the draft still says `/cl`. Don't send that fragment and its
                 // chips, or substitute Farhelm's `/clear` for any other pick (R-51AQN). A dismissal counts
-                // even before the next draw drops the highlight.
+                // even before the next draw drops the highlight. An arrow pick withdrawn before any shown
+                // frame drew it highlighted is refused whatever the draft reads as: the user aimed at a
+                // command and never saw the menu settle on it.
                 let by_completion = completed.and_then(|completed| completed.run(&text, meta));
                 // A prompt that went out and came back highlights its own name's row in a menu an edit opens over it,
                 // whether or not the agent still offers that row and whether or not the menu is drawn; it is no pick
@@ -1845,13 +1882,22 @@ impl DirectAgentView {
                 let restored_row = completed
                     .filter(|completed| completed.restored())
                     .map(slash::Completed::row_id);
+                // The unseen-pick refusal is for a withdrawn row only. `selected` is also empty while the menu is
+                // open but hidden for want of room, and a live pick there follows the hidden-menu rules instead
+                // (R-51AQN), so ask the live rows whether the pick is still listed.
+                let pick_withdrawn = !self
+                    .slash_shown(cx)
+                    .is_some_and(|shown| shown.selected().is_some());
                 let open_pick_gone = self
                     .slash
                     .highlighted
                     .as_ref()
                     .filter(|_| self.slash.is_open(window, cx))
                     .filter(|picked| restored_row.as_ref() != Some(*picked))
-                    .is_some_and(|picked| draft_stands_in_for(picked, &typed));
+                    .is_some_and(|picked| {
+                        (self.slash.unseen_pick_held(&text) && pick_withdrawn)
+                            || draft_stands_in_for(picked, &typed)
+                    });
                 // The same for a pick the menu lost when it closed with the editor (an inert surface, a pane not
                 // shown): nobody dismissed it, so it is still the user's, and Enter asks for a fresh choice rather than
                 // reading the draft until they edit it. The draft, its chips and the queue stay as they are.
@@ -2260,8 +2306,7 @@ impl DirectAgentView {
         // would otherwise start a walk.
         if let Some(shown) = self.slash_shown_open(window, cx) {
             self.clear_refusal = None;
-            let highlighted = slash::step(shown.highlighted, vertical, shown.entries.len())
-                .map(|index| slash::row_id(&shown.entries[index]));
+            let highlighted = self.slash_step(&shown, vertical);
             // Choosing another row with the arrows replaces a completed agent command as the pick (R-51AQN), in the
             // kept draft too, so a view made again does not bring the replaced pick back. An arrow that leaves the
             // highlight on the command's own row (a menu of that one row) leaves it the pick; one that moves away ends
@@ -2273,6 +2318,11 @@ impl DirectAgentView {
             }) {
                 self.slash.completed = None;
             }
+            // Every arrow pick starts out unseen: until a frame that went up draws it highlighted, the user has not
+            // seen what the key chose, so if the agent withdraws the row meanwhile (before the key or just after it)
+            // Enter refuses rather than reading the draft (R-51AQN). The render clears the mark once such a frame is
+            // in ([`slash::Slash::note_seen`]).
+            self.slash.unseen_pick = highlighted.clone();
             self.slash.highlighted = highlighted;
             // The kept draft carries the pick, so a view made again before the next edit still knows it (R-51AQN).
             self.keep_draft(cx);
@@ -2307,6 +2357,31 @@ impl DirectAgentView {
             }
             Vertical::Up | Vertical::Down => false,
         }
+    }
+
+    /// The row an arrow moves the open menu's highlight to, by its row id: one step over the rows the user was last
+    /// shown for this draft ([`slash::Slash::presented_rows`]), from the highlighted row's place among them, wrapping.
+    /// A row the agent added since that frame is skipped until a frame shows it, and a row it withdrew since is
+    /// still stepped onto, becoming a withdrawn pick that Enter refuses ([`slash::Slash::unseen_pick`], R-51AQN)
+    /// rather than letting the step slide onto a row the user never saw there, such as Farhelm's `/clear` past the end.
+    /// The same refusal covers a live row stepped onto and withdrawn before any shown frame drew it highlighted.
+    /// A highlight on a row those shown rows lack (a pick withdrawn before that frame) steps as from no row. With no
+    /// arrow pick yet, the step starts from the highlight that frame drew, not the default the live rows give now: the
+    /// agent can move that default unseen (by withdrawing the default row, or changing a value command's active
+    /// choice), and stepping from the moved one would skip the row the user expected. Before any frame for this draft
+    /// has gone up, the rows and default as drawn now are all there are.
+    fn slash_step(&self, shown: &Shown, vertical: Vertical) -> Option<SharedString> {
+        let Some(rows) = self.slash.presented_rows(&shown.draft) else {
+            return slash::step(shown.highlighted, vertical, shown.entries.len())
+                .map(|index| slash::row_id(&shown.entries[index]));
+        };
+        let from = self
+            .slash
+            .highlighted
+            .clone()
+            .or(rows.highlighted)
+            .and_then(|current| rows.ids.iter().position(|row| *row == current));
+        slash::step(from, vertical, rows.ids.len()).map(|index| rows.ids[index].clone())
     }
 
     /// The prompt history, oldest first: the transcript's prompts, the drafts the user cleared, then the prompt on its
@@ -2422,6 +2497,7 @@ impl DirectAgentView {
         self.slash.lost = None;
         self.clear_refusal = None;
         self.slash.highlighted = None;
+        self.slash.unseen_pick = None;
         self.follow_slash(true, window, cx);
         // An agent command Tab completed, or a recalled or put-back prompt, whose name the edit left intact is still
         // the pick, so a menu the edit opened again (a Backspace over the space after the name) highlights its row
@@ -2528,6 +2604,7 @@ impl DirectAgentView {
             None => (!entries.is_empty()).then(|| slash::default_highlight(query, &entries)),
         };
         Some(Shown {
+            draft: text.to_string(),
             entries,
             highlighted,
         })
@@ -2625,6 +2702,7 @@ impl DirectAgentView {
             Run::Fill(text) => {
                 state.set_text_at_end(text, window, cx);
                 self.slash.highlighted = None;
+                self.slash.unseen_pick = None;
                 self.follow_slash(false, window, cx);
                 // Kept once the menu followed the new text, so the kept pick is not the row that filled it.
                 self.keep_draft(cx);
@@ -2729,6 +2807,7 @@ impl DirectAgentView {
             Entry::Choice { .. } | Entry::Agent { .. } => Some(slash::row_id(entry)),
             Entry::Builtin(_) => None,
         };
+        self.slash.unseen_pick = None;
         self.slash.completed = slash::Completed::of(entry);
         // Kept only now, with the record, so a view made again on this draft still sends what Tab completed.
         self.keep_draft(cx);
@@ -4606,16 +4685,21 @@ impl Render for DirectAgentView {
             Some(slash::Closed::ByUser) => self.keep_draft(cx),
             None => {}
         }
+        // An arrow pick is refused once withdrawn only while no frame that went up has drawn it highlighted
+        // (R-51AQN). Settle that here, on every draw, against the frame the user last saw: a draw comes before the
+        // callback that admits its own frame as shown, so a frame that showed the pick is still the one compared when
+        // the next frame (perhaps one without the row) is drawn. From then on the pick is an ordinary one.
+        let text = self
+            .composer
+            .as_ref()
+            .map(|composer| composer.state.text(cx).to_string())
+            .unwrap_or_default();
+        self.slash.note_seen(&text);
         // A resize or a change to the advertised rows can bring the pick back without an edit. Retire
         // the warning as soon as Enter would run that row again: the menu's pick shown again, and a
         // completed agent command advertised again, and a lost pick no longer in conflict (the agent
         // advertising Tab's command again, which Enter then sends).
         if self.clear_refusal == Some(PICK_GONE_TEXT) {
-            let text = self
-                .composer
-                .as_ref()
-                .map(|composer| composer.state.text(cx).to_string())
-                .unwrap_or_default();
             let open_pick_back = self.slash.highlighted.is_none()
                 || self
                     .slash_shown_open(window, cx)

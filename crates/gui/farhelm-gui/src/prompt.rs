@@ -1194,8 +1194,11 @@ impl<T: Clone + 'static> Render for Prompt<T> {
 }
 
 /// Run `shown` at the next frame GPUI shows: by then the frame drawn now is on screen, or, when it was drawn early to
-/// handle a key, it goes up right after the callback, with no input dispatched in between. A pending callback asks for
-/// that frame. This is the presentation signal for questions, menu focus changes and action snapshots.
+/// handle a key, it goes up right after the callback, with no input dispatched in between, unless the window changed
+/// since that draw: GPUI runs these callbacks before it redraws a dirty window, and the redraw goes up in its place. A
+/// caller that must know the very frame went up checks what it drew against what a draw now would give. A pending
+/// callback asks for that frame. This is the presentation signal for questions, menu focus changes and action
+/// snapshots.
 #[allow(
     clippy::disallowed_methods,
     reason = "a one-shot visibility check for user input, with no redraws scheduled over time"
