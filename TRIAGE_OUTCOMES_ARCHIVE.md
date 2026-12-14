@@ -58137,3 +58137,28 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: Fixed as decided. Change `wywmllyq`, bookmark `plan/maintainer-harness-tooling/02-drift-runner-budget-too`,
   [#5592](https://github.com/scode/farhelm/pull/5592/changes).
+
+## trailing-drift-codex-server-outlives-killed-case.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on main (04a8d5a6). In crates/farhelm/tests/e2e/real_agent_capture/drift/base.rs:25-31,
+  execute() runs base_session() first and then codex_command_tree_probe(). DAEMON_SCOPE_MAX (lines 310-314) is hardcoded
+  to "--property=RuntimeMaxSec=720" with the comment "The whole case cannot outlive that limit, so neither may the
+  server." In with_private_codex_daemon (lines 612-631), that fixed 720 s property is inserted into the transient scope
+  created only once codex_command_tree_probe() begins. Because systemd counts RuntimeMaxSec from scope activation, if
+  base_session() ran for T seconds before the probe started and the drift runner's 720 s timeout kills the test process,
+  the detached private Codex server can live up to T additional seconds past the case's timeout (and similarly up to 720
+  s after a Ctrl-C). Systemd's RuntimeMaxSec semantics are confirmed by documentation, not executed here. No spec rule
+  governs this drift-test helper timeout.
+- Decision: Accepted Q6 per-item recommendation (`fix code`: Passing the remaining budget from case start is a few lines
+  and makes the timeout match what the comment already promises.) on the 2026-12-12 triage page (submission 1). The
+  maintainer requires an actual-complexity gate.
+- Completion criteria: In crates/farhelm/tests/e2e/real_agent_capture/drift/base.rs, either record the case start time
+  in execute() and pass the remaining 720-second budget (clamped to a small floor) as RuntimeMaxSec to
+  with_private_codex_daemon, or update the DAEMON_SCOPE_MAX comment (and docs/harness-drift-tests.md if it states the
+  tighter bound) to describe the actual per-scope 720-second bound accurately. If execution reveals significant
+  complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
+  line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `mnslkvkp`, bookmark
+  `plan/maintainer-harness-tooling/08-drift-codex-server-outlives`,
+  [#5593](https://github.com/scode/farhelm/pull/5593/changes).

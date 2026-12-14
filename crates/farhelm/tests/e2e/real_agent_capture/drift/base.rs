@@ -23,10 +23,13 @@ use farhelm_supervisor::scope::ScopeManager;
 /// OpenCode's second launch shares the base supervisor. Codex needs a separate supervisor with hooks off so the
 /// only thing keeping it off the shared server is `--no-daemon`.
 async fn execute(kind: LaunchHarness) -> DriftResult {
+    // The drift runner's limit runs from about here (it starts when the test process does), so the private server's
+    // scope limit is counted from here.
+    let case_start = tokio::time::Instant::now();
     let profile = profile(kind).expect("a drift case must name a supported agent");
     base_session(kind, &profile).await?;
     if let Some(CommandProbe::Codex) = command_probe(kind) {
-        codex_command_tree_probe(kind).await?;
+        codex_command_tree_probe(kind, case_start).await?;
     }
     Ok(())
 }
@@ -307,11 +310,28 @@ const DAEMON_LIMIT: Duration = Duration::from_secs(60);
 /// How long the scope may take to disappear once its processes were asked or told to end.
 const SCOPE_GONE_LIMIT: Duration = Duration::from_secs(10);
 
-/// The most the private server's scope may live, as systemd's `RuntimeMaxSec=`. Teardown runs on return, error and
-/// panic, but not when the drift runner's limit for this case (`CASE_BUDGETS` in `scripts/run-harness-drift.py`, which
-/// its tests hold equal to this) or a Ctrl-C ends the test process: the server has `setsid()`ed out of its process
-/// group, so nothing else would ever stop it. The whole case cannot outlive that limit, so neither may the server.
-const DAEMON_SCOPE_MAX: &str = "--property=RuntimeMaxSec=1800";
+/// The drift runner's limit for the whole Codex base case (`CASE_BUDGETS` in `scripts/run-harness-drift.py`, which its
+/// tests hold equal to this).
+///
+/// Teardown of the private server runs on return, error and panic, but not when this limit or a Ctrl-C ends the test
+/// process: the server has `setsid()`ed out of its process group, so nothing else would ever stop it. Its scope gets
+/// what is left of this budget as systemd's `RuntimeMaxSec=` ([`scope_runtime_max`]). systemd counts that from the
+/// scope's own start, which comes only after the base session, so a fresh full budget would let the server outlive a
+/// killed case by however long the base session took.
+const CASE_BUDGET: Duration = Duration::from_secs(1800);
+
+/// The least the scope is given when the case is already at or past [`CASE_BUDGET`]. A zero limit is not "no limit":
+/// systemd treats it as already expired and ends the scope, and the server with it, the moment it starts. The floor
+/// lets a probe that started late still start the server and fail on its own step limits.
+const SCOPE_FLOOR: Duration = Duration::from_secs(30);
+
+/// The scope's `RuntimeMaxSec=` property once the case has run for `elapsed`: what remains of [`CASE_BUDGET`], rounded
+/// up to whole seconds, and at least [`SCOPE_FLOOR`].
+fn scope_runtime_max(elapsed: Duration) -> String {
+    let remaining = CASE_BUDGET.saturating_sub(elapsed).max(SCOPE_FLOOR);
+    let seconds = remaining.as_secs() + u64::from(remaining.subsec_nanos() > 0);
+    format!("--property=RuntimeMaxSec={seconds}")
+}
 
 /// What the probes wait for once Codex's trust dialog is answered: its composer's input hint. Not the profile's
 /// footer cue, which the private home never shows: with only the dummy API key, its footer read "GPT-6.2-Sol default ·
@@ -344,7 +364,10 @@ const PROBE_COMPOSER: &[&str] = &["ask codex to do anything"];
 /// processes and the private server never read or write the real `~/.codex`, beyond what R-J8PDG requires: the
 /// supervisor's launch environment gives every session `CODEX_HOME` set to the private home, ahead of the login
 /// shell (`codex_home_launch_env`), and the control's own command names it again.
-async fn codex_command_tree_probe(kind: LaunchHarness) -> DriftResult {
+async fn codex_command_tree_probe(
+    kind: LaunchHarness,
+    case_start: tokio::time::Instant,
+) -> DriftResult {
     let profile = profile(kind).expect("the probe runs only for a supported agent");
     // The home must outlive the server, which runs from a copy of the CLI inside it.
     let home = farhelm_teststate::tempdir().map_err(anyhow::Error::from)?;
@@ -377,7 +400,7 @@ async fn codex_command_tree_probe(kind: LaunchHarness) -> DriftResult {
             for work in [&positive, &negative] {
                 git_init(work).await?;
             }
-            with_private_codex_daemon(profile.binary, home.path(), async |daemon| {
+            with_private_codex_daemon(profile.binary, home.path(), case_start, async |daemon| {
                 daemon_answers(profile.binary, home.path()).await?;
                 let checked = env
                     .in_work(&positive)
@@ -666,11 +689,12 @@ impl PrivateDaemon {
 /// Run `body` with a private Codex shared server started in `home`, inside a transient user scope named for this run
 /// (`farhelm-<uuid>-codex-daemon.scope`), and end it afterwards whatever `body` did, a panic included (R-NVVVC). The
 /// server `setsid()`s away from its starter, so the scope is the only handle that is sure to reach everything it
-/// leaves running. Without a systemd user manager to make one, the probe COULD NOT RUN: a server outside any scope
-/// could outlive the test.
+/// leaves running, and the scope ends itself when the case's budget, counted from `case_start`, runs out. Without a
+/// systemd user manager to make one, the probe COULD NOT RUN: a server outside any scope could outlive the test.
 async fn with_private_codex_daemon(
     binary: &str,
     home: &Path,
+    case_start: tokio::time::Instant,
     body: impl AsyncFnOnce(&PrivateDaemon) -> DriftResult,
 ) -> DriftResult {
     let scopes = ScopeManager::systemd();
@@ -687,7 +711,7 @@ async fn with_private_codex_daemon(
         .iter()
         .rposition(|arg| arg == "--")
         .ok_or_else(|| anyhow::anyhow!("the scope launch prefix has no `--`: {prefix:?}"))?;
-    prefix.insert(options_end, DAEMON_SCOPE_MAX.into());
+    prefix.insert(options_end, scope_runtime_max(case_start.elapsed()));
     // From here the scope may exist whatever the start reports, so the teardown always runs.
     let result = AssertUnwindSafe(async {
         let started = daemon_command(&prefix, binary, home, "start").await?;
@@ -1097,4 +1121,33 @@ fn the_negative_control_is_the_checked_launch_without_no_daemon() {
     let mut expected = vec!["exec".to_owned(), "env".into(), entry.into()];
     expected.extend(control);
     assert_eq!(shell_words::split(&command).unwrap(), expected);
+}
+
+/// A killed Codex base case must not leave its private server running past the case's own limit, and the scope's
+/// limit must never be zero, which would end the server at once. Specified: the property is what remains of the case
+/// budget, rounded up to whole seconds, and never less than the floor, including once the budget is spent.
+#[farhelm_testtrace::test]
+fn the_server_scope_gets_what_remains_of_the_case_budget() {
+    assert_eq!(
+        scope_runtime_max(Duration::ZERO),
+        format!("--property=RuntimeMaxSec={}", CASE_BUDGET.as_secs())
+    );
+    assert_eq!(
+        scope_runtime_max(Duration::from_secs(1000)),
+        format!("--property=RuntimeMaxSec={}", CASE_BUDGET.as_secs() - 1000)
+    );
+    assert_eq!(
+        scope_runtime_max(Duration::from_millis(1000 * 1000 + 500)),
+        format!("--property=RuntimeMaxSec={}", CASE_BUDGET.as_secs() - 1000)
+    );
+    for spent in [
+        CASE_BUDGET - Duration::from_secs(1),
+        CASE_BUDGET,
+        CASE_BUDGET * 2,
+    ] {
+        assert_eq!(
+            scope_runtime_max(spent),
+            format!("--property=RuntimeMaxSec={}", SCOPE_FLOOR.as_secs())
+        );
+    }
 }

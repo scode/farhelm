@@ -265,10 +265,6 @@ consequences.
   tooling: a failed bulk Restart/Replace release-notes shot leaves sessions marked, so later shots can be captured with
   a stray marked bar.
 
-- [`trailing-drift-codex-server-outlives-killed-case.md`](trailing-drift-codex-server-outlives-killed-case.md) —
-  Maintainer tooling: the private Codex server's 720 s scope limit counts from the server's start, so a drift case
-  killed by its budget or Ctrl-C can leave it running for minutes, against its comment.
-
 - [`trailing-boat-harness-comment-and-test-overclaims.md`](trailing-boat-harness-comment-and-test-overclaims.md) —
   Maintainer tooling: the boat target-directory test claims to pin a refusal before anything is packed but only
   exercises pure helpers, and reset.sh's header says it never touches /tmp/farhelm-tmp while it removes the checkout

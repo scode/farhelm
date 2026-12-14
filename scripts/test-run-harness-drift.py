@@ -287,9 +287,9 @@ class DriftRunnerTests(unittest.TestCase):
         """A case must run under the budget the runner's table gives it, or sizing the table achieves nothing.
 
         Specified: a case gets its own budget, else its category's, else the default; main hands each case that budget
-        and the recorder receives it as --timeout; and the Codex base case's budget equals the private server's scope
-        limit in drift/base.rs. Whether each budget covers its case's step limits is reasoned in the runner's comments,
-        not tested here."""
+        and the recorder receives it as --timeout; and the Codex base case's budget equals the one drift/base.rs counts
+        the private server's scope limit down from. Whether each budget covers its case's step limits is reasoned in the
+        runner's comments, not tested here."""
         self.assertEqual(runner["case_budget"]("base", "claude"), runner["DEFAULT_CASE_BUDGET"])
         self.assertEqual(runner["case_budget"]("base", "codex"), runner["CASE_BUDGETS"][("base", "codex")])
         self.assertEqual(
@@ -301,8 +301,10 @@ class DriftRunnerTests(unittest.TestCase):
         for budget in [*runner["CATEGORY_BUDGETS"].values(), *runner["CASE_BUDGETS"].values()]:
             self.assertGreater(budget, runner["DEFAULT_CASE_BUDGET"])
 
-        scope = re.search(r'RuntimeMaxSec=(\d+)"', (DRIFT_SOURCE / "base.rs").read_text())
-        self.assertIsNotNone(scope, "premise: drift/base.rs states the private server's scope limit")
+        scope = re.search(
+            r"const CASE_BUDGET: Duration = Duration::from_secs\((\d+)\);", (DRIFT_SOURCE / "base.rs").read_text()
+        )
+        self.assertIsNotNone(scope, "premise: drift/base.rs states the Codex base case's budget")
         self.assertEqual(int(scope.group(1)), runner["case_budget"]("base", "codex"))
 
         cases = {("base", "claude"): "base-claude", ("base", "codex"): "base-codex", ("subagent_rejection", "omp"): "sub"}
