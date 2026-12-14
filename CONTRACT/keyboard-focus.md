@@ -99,8 +99,9 @@ the test in R-8E0C9.
 
 **Things changing underneath**
 
-- R-ZQ9X6: Focus follows the thing, not the position: when the session list reorders, a focused row or its open menu
-  moves with its session.
+- R-ZQ9X6: Focus follows the thing, not the position: when the session list shifts or reorders, a focused row or a menu
+  opened from its ⋯ button (or Shift+F10) moves with its session; a context menu opened at the pointer stays where it
+  opened and closes if its row disappears.
 - R-RBT5F: A refresh never changes what the user is typing: text, caret and focus stay, and only what the user is not
   editing updates.
 - R-WNTDZ: If refreshed information makes the input invalid, the field shows that and saving refuses, but focus does not
@@ -502,6 +503,10 @@ test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::the_leave_questi
 test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::keep_editing_keeps_an_unanswered_delete_question, review
 
 ### R-ZQ9X6: Focus follows the thing
+
+A menu opened from a row's ⋯ button or with Shift+F10 follows its row when the list shifts or reorders. A context menu
+opened at the pointer by a right press stays at its opening coordinates while the list shifts and closes if its row
+disappears (R-0R196).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::an_open_menu_follows_its_button_through_what_the_helm_pushes,

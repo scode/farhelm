@@ -95,7 +95,9 @@ sessions-lifecycle, and the main pane in session-view.
 **Row and group menus**
 
 - R-0R196: A right press anywhere on a session row opens its actions menu at the pointer, inside the window, with the ⋯
-  button's commands (⋯ still shows on hover and focus); a group header's right press opens the group's menu.
+  button's commands (⋯ still shows on hover and focus); a group header's right press opens the group's menu. A menu
+  opened at the pointer stays at its opening position while the list shifts and closes if its row or group disappears;
+  menus opened from ⋯ or Shift+F10 move with their row or header.
 - R-0SXN6: Shift+F10 on a focused row or group header, or a control inside it, opens its menu beside the row, where ⋯
   opens it.
 - R-5MDE7: A right press while another row's menu or the marked menu is open closes it and opens the new menu in the
@@ -548,7 +550,10 @@ review
 ### R-0R196: Right press opens the menu at the pointer
 
 Anywhere on a session row includes its status dot, notification bell and pin grip. The menu is kept inside the window. A
-right press on a group header opens the group's menu the same way.
+right press on a group header opens the group's menu the same way. Unlike a menu opened from the row's or header's ⋯
+button or with Shift+F10, which moves with its row or header, a menu opened at the pointer stays at its opening
+coordinates if the list shifts (for example when a row above disappears, changes height, or the list scrolls) and closes
+if its row or group disappears.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::a_right_press_on_a_row_opens_its_menu_at_the_pointer,

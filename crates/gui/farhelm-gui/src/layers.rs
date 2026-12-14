@@ -21,13 +21,14 @@
 //!   dialog stays unseen until a later window start or reset (the maintainer's decision, 2026-11-14). Upgrade
 //!   highlights use the session-start mark when no batch opens, or a new mark when the user dismisses that batch.
 //! - **An overlay closes when its subject is gone, not when it moves.** A popover is anchored to an element through an
-//!   [`Anchor`], state the anchor element keeps in its element state: it follows the element wherever it is drawn,
-//!   and closes when the element is no longer drawn (a deleted row's menu). A layer may also name a [`Subject`]: an
-//!   entity whose release closes it, or a session the helm's listing proves gone (`Subject::session`, a
-//!   confirmation about a session that was deleted elsewhere). Every overlay is anchored to an element. The one menu
-//!   R-0R196 opens at a pointer position, a session row's or group header's context menu opened by a right press, is
-//!   still anchored to its row's ⋯ button and only placed at the press ([`Anchor::at_point`]), so it closes with its row
-//!   as any row menu does.
+//!   [`Anchor`], state the anchor element keeps in its element state: it follows the element wherever it is drawn
+//!   (unless placed at a point, below), and closes when the element is no longer drawn (a deleted row's menu). A layer
+//!   may also name a [`Subject`]: an entity whose release closes it, or a session the helm's listing proves gone
+//!   (`Subject::session`, a confirmation about a session that was deleted elsewhere). Every overlay is anchored to an
+//!   element. The one menu R-0R196 opens at a pointer position, a session row's, marked selection's or group header's
+//!   context menu opened by a right press, is still anchored to its row's ⋯ button and only placed at the press
+//!   ([`Anchor::at_point`]), so it closes with its row as any row menu does, but stays at the press when the row moves
+//!   (R-MRDFC, R-SH3DN).
 //! - **Three kinds of layer.** A dialog is centered over a veil (or near the window's top, for an opener that asks:
 //!   [`Dialog::placement`]). A popover (a menu, opened from [`Popover::menu`]) is drawn below its anchor, or
 //!   beside it when the anchor asks for that ([`Anchor::beside`], the session row's menu flying out beside the

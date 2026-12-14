@@ -612,7 +612,7 @@ fn apply(push: Push, now: &mut Registry, helm: &mut FakeHelm, cx: &mut VisualTes
     }
 }
 
-/// Why this matters: R-ZQ9X6: "a focused row or its open menu moves with its session",
+/// Why this matters: R-ZQ9X6: "a focused row or a menu opened from its ⋯ button (or Shift+F10) moves with its session",
 /// and nothing closes a menu it did not open; a host's menu likewise goes only when its host does. The old app closed
 /// an open host menu whenever its toggle moved (`popover-host-movement.spec.ts` and
 /// `popover-expanded-host-movement.spec.ts` at reference commit `24bc0580`, inverted by that rule); each of their host

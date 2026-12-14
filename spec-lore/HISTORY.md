@@ -476,6 +476,11 @@ retired: R-976QA
   sentence the old product spec had dropped in #4216, so the rules as written contradicted the code; source: the
   maintainer's planning answers of 2026-12-13 for the `docs-and-comment-cleanup` plan (triage outcome
   `trailing-citation-rewrite-misattributions.md`).
+- 2026-12-13 (R-ZQ9X6, R-0R196, R-MRDFC, R-SH3DN): the maintainer approved narrowing "focus follows the thing" for
+  menus. A menu opened from a row's ⋯ button or with Shift+F10 moves with its row, while a context menu opened at the
+  pointer by a right press stays at its opening coordinates while the list shifts and closes if its row disappears, the
+  usual desktop behavior the code had already chosen on purpose; source: the maintainer's planning answers of 2026-12-13
+  for the `terminal-tabs-menus-and-streams` plan (triage outcome `trailing-pointer-menu-does-not-follow-row.md`).
 
 ## Input that arrives before the screen catches up
 
