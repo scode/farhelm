@@ -10,7 +10,9 @@
 //!
 //! - **One row per host, one reason each** ([`classify`]): SSH sign-in takes precedence so the user can answer a
 //!   pending question even while setup is under way. Otherwise work going on (a setup, Update or uninstall run, or its
-//!   requests out) over a problem, over an update, so a host whose Update loses its connection stays one working row.
+//!   requests out) over a required update, over a problem, over an optional update (R-2CZJV). A host whose Update loses
+//!   its connection stays one working row, and a skewed host keeps its required Update beside undelivered credentials,
+//!   which it cannot take until it is updated, or a setup or Update warning (R-2CZJV, R-X9NQB).
 //!   Rows are grouped problems, then working hosts, then updates, each group in the registry's order (the rail's order;
 //!   a host a session owns has no avatar but keeps its row, as R-PQK43 has the attention area keep ordinary
 //!   diagnostics and controls for it). Every fact is [`crate::hosts::status`]'s, read per frame: the update badge's
@@ -71,8 +73,8 @@
 //!   hosts that need none.
 //! - "Credentials not delivered" ([`phase::credential_warning`]) and "Tunnels failed" ([`phase::tunnels_failed`],
 //!   which counts only while the host reads connected, so stale forwarding health of a host that is away claims
-//!   nothing) follow the phase's words on any row, before the setup warning, joined by "; " as the old line was. They
-//!   are the same tests the Hosts row and the rail read, so the three cannot disagree about one host.
+//!   nothing) follow the phase's words on any problem row, before the setup warning, joined by "; " as the old line
+//!   was. They are the same tests the Hosts row and the rail read, so the three cannot disagree about one host.
 //!
 //! These rows offer Details like every problem row, and nothing else: the old list never had an inline Retry or Resume.
 //! Hosts offers Retry for a failed deletion, in the host's menu (`hosts/remedies.rs`).
@@ -196,10 +198,14 @@ pub(super) struct Row {
 
 /// The rows for `hosts` (each with what [`crate::hosts::status`] reads about it, in the registry's order), grouped and
 /// in order, with the optional update rows left out while `dismissed`. A host appears once, for its first reason of:
-/// work going on, a problem, an update (R-2CZJV: live setup, update or uninstall progress in preference to a problem,
-/// and a problem in preference to an available update). An environment being destroyed counts as work going on:
-/// as a reason it ranks after a live run and above a problem, as the old `classify` ranked it, and its row is drawn in
-/// the working group. Pure, so the rules are tested without a window.
+/// work going on, a required update, a problem, an optional update (R-2CZJV). Only a host in protocol skew with the
+/// lower protocol has a required update ([`crate::hosts::update::urgency`] gives `Required` for nothing else; a new
+/// required reason there must be weighed against the problems here), and the only problems such a host can also have
+/// are undelivered credentials and a setup or Update warning ([`phase_problem`] gives the skew itself no words then),
+/// so the required update outranks exactly those: the host cannot reconnect to take its credentials until it is updated
+/// (R-JPHQX, R-X9NQB). An environment being destroyed counts as work going on: as a reason it ranks after a live run
+/// and above a problem, as the old `classify` ranked it, and its row is drawn in the working group. Pure, so the rules
+/// are tested without a window.
 pub(super) fn classify<'a>(
     hosts: impl IntoIterator<Item = (&'a HostView, &'a HostStatus)>,
     dismissed: bool,
@@ -227,19 +233,26 @@ pub(super) fn classify<'a>(
             } else if matches!(host.state, HostStateView::Deleting { failure: None }) {
                 // The destruction has no steps to show, so the bar stays empty, as the old row's did.
                 (Kind::Working, "Deleting".to_owned(), None, None)
+            } else if status.update == Some(Urgency::Required) {
+                (
+                    Kind::Update { required: true },
+                    "Update required".to_owned(),
+                    None,
+                    None,
+                )
             } else if let Some((words, reason)) = problem(host, status) {
                 (Kind::Problem, words, None, reason)
             } else {
-                let required = status.update? == Urgency::Required;
-                if !required && dismissed {
+                // Only an optional update is left, and the user may have closed those reminders.
+                if status.update.is_none() || dismissed {
                     return None;
                 }
-                let words = if required {
-                    "Update required"
-                } else {
-                    "Update available"
-                };
-                (Kind::Update { required }, words.to_owned(), None, None)
+                (
+                    Kind::Update { required: false },
+                    "Update available".to_owned(),
+                    None,
+                    None,
+                )
             };
             Some(Row {
                 host: host.clone(),
@@ -247,7 +260,8 @@ pub(super) fn classify<'a>(
                 words,
                 steps,
                 cue,
-                // Live progress owns the visible text. The edge and accessible name also report the unresolved warning.
+                // Live progress or a required update owns the visible text. The edge and accessible name also report
+                // the unresolved warning.
                 warning: status.warned,
             })
         })
@@ -257,7 +271,9 @@ pub(super) fn classify<'a>(
     rows
 }
 
-/// The warning is named both on a problem row and alongside the accessible status of a working row.
+/// The warning is named both on a problem row and alongside the accessible status of a working row or a required
+/// update row, whose words leave it out. A sign-in row draws the warning's edge without naming it; that gap predates the
+/// required update rows.
 const SETUP_WARNING: &str = "Setup or update needs attention";
 
 /// What is wrong with `host`, or `None` when nothing is: its phase's words for a phase that waits for someone (R-JPHQX:
@@ -833,7 +849,10 @@ fn row_element(
     }
     let sentence = sentence.text("; open Hosts for details");
     let mut label = sentence.accessible_name();
-    if row.kind == Kind::Working && row.warning {
+    // A problem row's words already name the warning. On a working row or a required update row the words leave it out
+    // while the edge shows it, so the name must carry it (R-R6TZG). An optional update row never carries the warning (a
+    // warned host is a problem first).
+    if row.warning && matches!(row.kind, Kind::Working | Kind::Update { required: true }) {
         label = format!("{label}; {SETUP_WARNING}").into();
     }
     // A working row with a run's steps shows the progress card, made only while it shows; before the steps arrive it

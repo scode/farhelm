@@ -140,8 +140,9 @@ R-..." adds only what this module does past that product rule.
 - R-RACCN: Host details report earlier launch-lookup and cleanup warnings alongside a failure that stops the GitHub
   step.
 - R-6X9Q3: Delivery warnings are ordered by attempt, so an older timeout never replaces a newer result.
-- R-B3HPR: Delivery warning changes invalidate the host feed and show in host details, rail color and attention grouping
-  regardless of connection phase.
+- R-B3HPR: Delivery warning changes invalidate the host feed and show in host details regardless of connection phase;
+  they turn rail color amber unless a blocking (red) phase keeps its own, and appear in the attention list unless a row
+  that outranks them takes the host (R-2CZJV).
 - R-JS8RW: Read and parse failures of agent settings omit file contents and parser details, so tokens stay out of
   progress.
 
@@ -553,9 +554,12 @@ enforced_by: review
 
 ### R-B3HPR: Warnings reach the host feed
 
-Beyond R-JP9V3 (a failed delivery turns the host's status and mark amber with a sanitized reason): warning changes
-invalidate the host feed and project through host details, rail color and attention grouping, independently of
-connection phase.
+Beyond R-JP9V3 (a failed delivery turns the host's status and mark amber with a sanitized reason, unless a blocking red
+phase keeps its own): warning changes invalidate the host feed and project through host details independently of
+connection phase. Rail color and the attention list follow them only where nothing outranks them: a blocking (red) host
+phase keeps its color (R-X5SGW), and a row that outranks a problem keeps the host's attention row: an SSH sign-in row
+(R-9ZQ3Y), live setup, Update or uninstall progress or an environment's working **Deleting** row (R-2CZJV, R-JPHQX,
+R-EQYJ5), or a required protocol-skew Update (R-2CZJV, R-JPHQX).
 
 enforced_by: review
 

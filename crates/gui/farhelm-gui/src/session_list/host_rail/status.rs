@@ -62,9 +62,9 @@ const ICON_BOX: f32 = 40.;
 /// "update available" when the badge shows; "credentials not delivered" for any host whose Farhelm-managed
 /// credentials were not delivered, an ordinary SSH host's own or an environment's ([`phase::credential_warning`]),
 /// and "tunnels failed, retrying" for a connected environment host whose forwards failed ([`phase::tunnels_failed`]),
-/// both of which also turn its dot amber; the too-new explanation for a host running a newer Farhelm; the last-read
-/// wording after a failed registry refresh (`last_read`); and the warning's explanation. The rail joins it to the
-/// host's identity as "<identity>: <words>".
+/// both of which also turn its dot amber unless its phase is already red ([`phase::host_tone`], R-X5SGW); the too-new
+/// explanation for a host running a newer Farhelm; the last-read wording after a failed registry refresh
+/// (`last_read`); and the warning's explanation. The rail joins it to the host's identity as "<identity>: <words>".
 pub(super) fn state_words(host: &HostView, status: &HostStatus, last_read: bool) -> String {
     let mut words = status
         .sign_in

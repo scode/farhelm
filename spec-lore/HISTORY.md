@@ -576,6 +576,16 @@ retired: R-976QA
   protocol-skewed hosts without one still register (R-DMXPN, R-FG2Z5); it now covers only a host owned by another helm;
   source: the maintainer's planning answers of 2026-12-13 for the `spec-text-accuracy` plan (triage outcome
   `trailing-spec-text-product-parts.md`).
+- 2026-12-13 (R-2CZJV, R-JPHQX, R-X9NQB, R-EQYJ5, R-B3HPR, R-JP9V3, R-WTKZZ): the maintainer decided that a host in
+  protocol skew whose required Update is on offer stays a required Update row in the attention list even when
+  **Credentials not delivered** or an unacknowledged setup or Update warning is also present, amending the 2026-12-08
+  decision above that made undelivered credentials a problem row on any host. Such a host cannot reconnect to take its
+  credentials until it is updated, and as a problem row it lost **Update required**, the line saying its sessions stay
+  unreachable, and its place in Update all and Always update. The warnings stay in Hosts details, and a setup or Update
+  warning keeps the row's amber edge and accessible status. R-EQYJ5, R-B3HPR, R-WTKZZ and R-JP9V3 (a blocking red phase
+  keeps its red beside undelivered credentials, as the triage decision asked) were reconciled per R-4DGJ9; source: plan
+  `host-provisioning-and-creds-ui`, "Must change" items 9 to 11, approved on its planning questions page (triage outcome
+  `trailing-ssh-creds-warning-masks-attention-and-update.md`).
 
 ## Host setup and provisioning
 

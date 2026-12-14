@@ -2814,49 +2814,6 @@
   and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/direct-agent-test-gaps.md`.
 
-## trailing-ssh-creds-warning-masks-attention-and-update.md
-
-- Outcome: `fix spec+code`.
-- Assessment: Confirmed on current main (04a8d5a6): both bundled sub-items still hold (2/2 open): 1. `g06/f6`
-  (`phase::host_tone` downgrades red `Tone::Attention` to amber `Tone::Advisory`): in
-  `crates/gui/farhelm-gui/src/hosts/identity/phase.rs:161-166`, `host_tone(host)` returns `Tone::Advisory` whenever
-  `credential_warning(host).is_some() || tunnels_failed(host)`, without checking whether `tone(&host.state)` is
-  `Tone::Attention`. Unlike `tunnels_failed(host)` (line 208, gated on `HostStateView::Connected`),
-  `credential_warning(host)` (lines 176-189) reads top-level `HostView::credential_warning` unconditionally, so blocking
-  red states (`IdentityMismatch`, `OwnedElsewhere`, `IdentityUnverified`, `Duplicate`, `Retired`, `VersionSkew`,
-  `Stopped`, `Deleting { failure: Some(_) }`) are downgraded from red to amber on the host rail dot and Hosts panel
-  status dot + text (`hosts.rs:1241-1259, 1304-1320`), conflicting with `Tone::Attention` (`phase.rs:119-121`) and
-  `CONTRACT/hosts-ui.md` R-X5SGW ("A connection dot keeps the phase's meaning"). Note that `Connecting` turning amber is
-  explicitly tested (`phase/tests.rs:762-764`). 2. `g06/f7` (attention list drops `'Needs update'` and required `Update`
-  action when `VersionSkew` also has `credential_warning`): in
-  `crates/gui/farhelm-gui/src/session_list/attention.rs:233-246`, `classify` checks `problem(host, status)` before
-  `Kind::Update` (per `CONTRACT/hosts-ui.md` R-2CZJV). Inside `problem()` (lines 275-289), `phase_problem()` (lines
-  319-325) returns `(None, None)` for `HostStateView::VersionSkew` when `status.update == Some(Urgency::Required)` on
-  the assumption that the `Kind::Update { required: true }` branch will render it (`CONTRACT/hosts-ui.md` R-JPHQX: "A
-  protocol skew whose required Update is on offer is an Update row (R-X9NQB), not a problem"). When `credential_warning`
-  (or `status.warned`) is also present, `problem()` returns `Some(("Credentials not delivered", None))`, emitting
-  `Kind::Problem` with only `"Credentials not delivered"` and `Details`—omitting `"Needs update"`/`"Update required"`,
-  omitting R-X9NQB's warning that sessions stay unreachable until updated, and dropping the host from `Update`,
-  `Update all`, and `Always update` (R-KNYCP, R-4NQ49), even though the host cannot reconnect to deliver credentials
-  until it is updated. Not covered by `BUGS.md`, `review_feedback_queue/FILTER.md`, `TODO.md` Planned, or
-  `plans/queue/host-credentials-and-cleanup.md`. Requires a product/spec decision on how `R-2CZJV`, `R-JPHQX`, and
-  `R-X9NQB` prioritize a required protocol-skew update alongside a non-blocking credential warning.
-- Decision: Accepted Q3 per-item recommendation (`fix spec+code`: Blocking red conditions should never look like amber
-  advisories, and a host stuck in protocol skew literally cannot reconnect to deliver credentials until it is updated—so
-  keeping the required Update action visible and updating the attention precedence rule is the cleanest fix for users.)
-  on the 2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
-- Completion criteria: (1) Update `phase::host_tone` (`crates/gui/farhelm-gui/src/hosts/identity/phase.rs:161-166`) to
-  preserve `Tone::Attention` (red) over amber `Tone::Advisory` when `credential_warning` is present, keeping existing
-  amber behavior for `Connecting` and `Connected`, with tests in `phase/tests.rs`. (2) Clarify `CONTRACT/hosts-ui.md`
-  R-2CZJV, R-JPHQX, and R-X9NQB for a required protocol-skew update combined with a credential (or setup) warning, and
-  update `crates/gui/farhelm-gui/src/session_list/attention.rs` (recommended: keep `Kind::Update { required: true }`—or
-  show `"Needs update; Credentials not delivered"` per maintainer's choice—so required version-skew updates are never
-  hidden and the host stays updatable) with tests in `attention/tests.rs`. Remove
-  `review_feedback_queue/trailing-ssh-creds-warning-masks-attention-and-update.md` and its index entry. If execution
-  reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and
-  continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/host-provisioning-and-creds-ui.md`.
-
 ## trailing-acp-command-template-allows-direct-agent.md
 
 - Outcome: `fix code`.

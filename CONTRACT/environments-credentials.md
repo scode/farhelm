@@ -49,7 +49,7 @@ credentials (R-RCF9H in the global part); the only agent credentials it supplies
 
 - R-WTKZZ: Ordinary SSH hosts (not local or recipe-backed hosts) offer a Host settings Credentials section (GitHub token
   and Claude/Codex None or API endpoint) with explicit Save, 20 s supervisor push, private-state-only delivery, and
-  nonfatal warning surfacing (detail).
+  nonfatal warning surfacing, always in Host details (rail and attention list per R-B3HPR; detail).
 
 **Delivery to hosts**
 
@@ -238,7 +238,7 @@ how the dialog treats a save that is out, or unsaved choices, is R-0GZCQ's and R
 change within 20 s over the supervisor protocol; a disconnected one at its next connection (R-CZ971). Delivery writes
 private-state files only (no `~/.claude.json` onboarding seed or vendor-config edits). A failed delivery is a warning
 beside a successful save, shown in Host details, on the rail avatar and as **Credentials not delivered** in the
-attention list.
+attention list unless a row that outranks it takes the host (R-B3HPR).
 
 enforced_by: test:crates/gui/farhelm-gui/src/hosts/offers/tests.rs::each_kind_decides_its_own_offers,
 test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::save_credentials_sends_the_selection_and_holds_the_dialog_while_out,

@@ -792,6 +792,75 @@ fn an_ssh_hosts_top_level_credential_warning_is_said_and_turns_it_amber() {
     assert_eq!(super::credential_warning(&both), Some("from the host"));
 }
 
+/// Why this matters: a red phase (a skew, an identity or ownership refusal, a duplicate, a retired entry, a stopped
+/// environment, a failed delete) stays as it is until someone acts. Undelivered credentials used to turn every host
+/// amber, so such a host's rail dot and Hosts row read as merely worth knowing about while it could not be used at all
+/// (R-X5SGW: the dot keeps the phase's meaning). Specified: an SSH host in each red phase, the premise checked for each,
+/// keeps the red tone with a top-level credential warning, and a sandbox whose delete failed keeps it with only its
+/// sandbox's copy of the warning; connected and connecting hosts with a warning still read amber, which the two tests
+/// above cover.
+#[test]
+fn a_red_phase_stays_red_beside_undelivered_credentials() {
+    let red = [
+        skew(1, 2),
+        skew(3, 2),
+        HostStateView::IdentityMismatch {
+            recorded: "a".into(),
+            reported: "b".into(),
+        },
+        HostStateView::IdentityUnverified {
+            recorded: "a".into(),
+        },
+        HostStateView::OwnedElsewhere {
+            host_identity: "a".into(),
+            owner: farhelm_proto::HelmOwnerRefusal {
+                tag: "cd34".into(),
+                owner_revision: "owner-2".into(),
+                connected: true,
+                last_connected_at: 42,
+            },
+        },
+        HostStateView::Duplicate {
+            twin: 3,
+            identity: "a".into(),
+        },
+        HostStateView::Retired {
+            reason: String::new(),
+        },
+        HostStateView::Stopped {
+            start_failed: None,
+            waiting_for_place: false,
+        },
+        HostStateView::Deleting {
+            failure: Some("quota".into()),
+        },
+    ];
+    for state in red {
+        let mut ssh = host(2, "ssh", state);
+        assert_eq!(
+            tone(&ssh.state),
+            Tone::Attention,
+            "the premise: {:?} is red",
+            ssh.state
+        );
+        ssh.credential_warning = Some("the supervisor refused".into());
+        assert_eq!(host_tone(&ssh), Tone::Attention, "{:?}", ssh.state);
+    }
+
+    let mut deleting = sandbox(None);
+    deleting.state = HostStateView::Deleting {
+        failure: Some("quota".into()),
+    };
+    if let Some(binding) = deleting.tensorlake.as_mut() {
+        binding.credential_warning = Some("the vault refused".into());
+    }
+    assert!(
+        super::credential_warning(&deleting).is_some(),
+        "the premise: the sandbox's copy warns"
+    );
+    assert_eq!(host_tone(&deleting), Tone::Attention);
+}
+
 /// Why this matters: while a sandbox or container changes, its details say whom Farhelm asked and when, so a change
 /// that hangs can be told from one just asked; the old row named the provider ("Asked Tensorlake …", "Asked the
 /// container host …"), which the shared words without a provider cannot.

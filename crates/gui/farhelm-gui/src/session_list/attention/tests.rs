@@ -680,6 +680,69 @@ fn an_ssh_hosts_undelivered_credentials_are_a_problem_row() {
     );
 }
 
+/// Why this matters: a host in protocol skew cannot reconnect until it is updated, so it cannot take its credentials
+/// either. When undelivered credentials or a setup or Update warning made its row a problem, the row lost "Update
+/// required", the line saying its sessions stay unreachable, and its Update, and the host dropped out of Update all
+/// and Always update (R-2CZJV, R-JPHQX, R-X9NQB, R-KNYCP). Specified: a skewed SSH host with a required update and a
+/// credential warning, whose problem words alone would be "Credentials not delivered", is a required Update row
+/// reading "Update required"; warned too, it still is, with the warning kept on the row for its edge and accessible
+/// status; so is a warned skewed host without a credential warning, and a skewed container whose environment reports
+/// the credential warning; while an older build's optional update with a credential warning stays a problem row
+/// ("Credentials not delivered"), problems still ranking ahead of optional updates.
+#[test]
+fn a_required_update_stays_an_update_row_beside_undelivered_credentials_or_a_warning() {
+    let undelivered = |id: i64, state: HostStateView| {
+        let mut view = remote(id, "build", state);
+        view.credential_warning = Some("the supervisor refused the file".into());
+        view
+    };
+    let warned = HostStatus {
+        warned: true,
+        ..behind(Urgency::Required)
+    };
+    let listed = [
+        (undelivered(2, skew(28, 29)), behind(Urgency::Required)),
+        (undelivered(3, skew(28, 29)), warned.clone()),
+        (remote(4, "warned", skew(28, 29)), warned),
+        (
+            troubled(5, skew(28, 29), Some("the vault refused"), None),
+            behind(Urgency::Required),
+        ),
+        (undelivered(6, old_build()), behind(Urgency::Optional)),
+    ];
+    // The premise: each skewed host has a problem of the kind the required update outranks, so the rows below show
+    // the precedence rather than a host with nothing else to say.
+    for ((host, status), words) in listed.iter().zip([
+        "Credentials not delivered",
+        "Credentials not delivered; Setup or update needs attention",
+        "Setup or update needs attention",
+        "Credentials not delivered",
+    ]) {
+        assert_eq!(
+            problem_words(host, status).as_deref(),
+            Some(words),
+            "the premise for host {}",
+            host.id
+        );
+    }
+    let rows = classify(listed.iter().map(|(host, status)| (host, status)), false);
+    let shape: Vec<(i64, Kind, &str, bool)> = rows
+        .iter()
+        .map(|row| (row.host.id, row.kind, row.words.as_str(), row.warning))
+        .collect();
+    let required = Kind::Update { required: true };
+    assert_eq!(
+        shape,
+        [
+            (6, Kind::Problem, "Credentials not delivered", false),
+            (2, required, "Update required", false),
+            (3, required, "Update required", true),
+            (4, required, "Update required", true),
+            (5, required, "Update required", false),
+        ]
+    );
+}
+
 /// Why this matters: R-Y6P3D: the close control dismisses only optional Update rows; required updates, problems and
 /// working hosts cannot be dismissed, and R-M8TK3 keeps the reminders hidden "until a host outside the dismissed update
 /// set gains an update". Specified: dismissed, an optional update has no row while a required one, a problem with an
@@ -851,6 +914,48 @@ fn the_list_draws_one_row_per_host_with_its_words_and_action(cx: &mut TestAppCon
     };
     assert!(required("host-attention-row-6"));
     assert!(!required("host-attention-row-3"));
+}
+
+/// Why this matters: a required Update row is drawn in place of the problem row a skewed host's undelivered
+/// credentials and failed Update would otherwise have, and its words no longer name the setup or Update warning, so
+/// the row must keep its Update (R-X9NQB) and still give the warning to assistive technology, as its amber edge shows
+/// it (R-JPHQX, R-R6TZG). Specified: a skewed host with undelivered credentials whose Update failed while Hosts was
+/// closed draws one row, offering Update and no Details, saying its sessions stay unreachable, and named "<identity>:
+/// Update required; open Hosts for details; Setup or update needs attention".
+#[gpui::test]
+fn a_required_update_row_keeps_its_update_and_names_its_warning(cx: &mut TestAppContext) {
+    use farhelm_proto::provisioning::ProvisioningOperation::Update;
+    let mut skewed = remote(6, "skewed", skew(28, 29));
+    skewed.credential_warning = Some("the supervisor refused the file".into());
+    let listed = [host(1, "local", connected()), skewed];
+    let (_fake, cx) = open(
+        cx,
+        &listed,
+        &[run(6, Update, RunStatus::Failed)],
+        &[session("a")],
+        false,
+    );
+    assert!(
+        cx.update(|_, cx| crate::hosts::status::warned(6, cx)),
+        "the premise: the failed Update warns"
+    );
+    assert_eq!(row_ids(cx), [6]);
+    let nodes = frame(cx);
+    assert_eq!(
+        label(&nodes, "host-attention-open-6"),
+        "skewed (ops@skewed.example.invalid): Update required; open Hosts for details; \
+         Setup or update needs attention"
+    );
+    assert!(node(&nodes, "host-attention-update-6").is_some());
+    assert!(node(&nodes, "host-attention-details-6").is_none());
+    assert!(
+        texts_within(&nodes, "host-attention-row-6")
+            .iter()
+            .any(|text| {
+                REQUIRED.starts_with(text.text.as_ref()) && text.text.starts_with("Sessions stay")
+            }),
+        "the row says its sessions stay unreachable"
+    );
 }
 
 /// Why this matters: R-6SPBZ: the list "is absent when nothing needs attention and while Hosts is open", and a failed
