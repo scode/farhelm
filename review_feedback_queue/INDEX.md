@@ -367,10 +367,6 @@ consequences.
   — For a running sandbox or container session with no terminal tabs, the row menu's Stop and suspend item, its hover
   help and its confirmation still say it will close terminal tabs.
 
-- [`trailing-template-editor-controls-edit-live-editor.md`](trailing-template-editor-controls-edit-live-editor.md) — In
-  the Templates dialog, a click on the old editor's controls just after another template was opened applies to the newly
-  opened template; 446755516c fixed only Save and Duplicate.
-
 - [`trailing-wayland-submit-overtakes-field-paste.md`](trailing-wayland-submit-overtakes-field-paste.md) — On Wayland,
   Enter right after a paste can submit a text field before the pasted text arrives; the SSH sign-in prompt then sends an
   empty or partial password.

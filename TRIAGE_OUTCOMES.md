@@ -1706,35 +1706,6 @@
   feedback file and its index entry.
 - Execution: planned in `plans/queue/terminal-tabs-menus-and-streams.md`.
 
-## trailing-template-editor-controls-edit-live-editor.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed on main (04a8d5a6). In crates/gui/farhelm-gui/src/templates/editor.rs:1575-1596, on_editor and
-  with_editor apply their mutation closure directly to dialog.editor.as_mut() without checking whether dialog.editor is
-  still the editor instance whose frame drew the control. By contrast, footer() (editor.rs:1278-1329) captures
-  name_focus = self.name_focus(cx) and checks dialog.is_open_editor(name, cx) on Save and Duplicate. Every non-footer
-  editor control still routes through on_editor/with_editor: Replace name (editor.rs:1079), + Add field toggle
-  (editor.rs:1193), add-field items (editor.rs:1219), and all row controls in
-  crates/gui/farhelm-gui/src/templates/editor/rows.rs (launch-kind switch, field remove, agent select, radio/select
-  choices including permissions, model suggestions, placement/host/destination/session-name controls). Not covered by
-  plans/queue/visible-control-actions.md PR 04 (trailing-template-delete-after-save.md), which only guards Delete after
-  Save. Not covered by FILTER.md "Races a person would have to win inside a sub-second window" because the stray draft
-  edit is not automatically replaced on refresh/prompt—it remains in the newly opened template's unsaved draft until
-  discarded or saved. Not clearly_settled because R-DT3YT literally scopes to controls that ask a question or send a
-  request, whereas these controls edit a local unsaved draft.
-- Decision: Accepted Q3 per-item recommendation (`fix code`: All field controls already go through two small shared
-  helpers in the same file as Save and Duplicate, so adding the exact same editor-identity check there fixes every
-  control in one tiny, low-risk change.) on the 2026-12-12 triage page (submission 1). The maintainer requires an
-  actual-complexity gate.
-- Completion criteria: Capture the drawn editor's identity (the name field's focus handle, matching footer()'s
-  TemplatesDialog::is_open_editor check) in on_editor and with_editor in crates/gui/farhelm-gui/src/templates/editor.rs
-  so every non-footer editor control ignores clicks once another editor has replaced it. Add regression coverage in
-  crates/gui/farhelm-gui/src/templates/leave_tests.rs using click_before_redraw on a list row followed by a press on a
-  field control (add/remove/radio) to verify the newly opened template's draft is unchanged. If execution reveals
-  significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
-  drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/launcher-and-template-fixes.md`.
-
 ## trailing-wayland-submit-overtakes-field-paste.md
 
 - Outcome: `fix spec`.

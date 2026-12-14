@@ -1061,9 +1061,11 @@ impl Editor {
         } else {
             self.typed_text(Text::Flags, cx)
         };
+        // Every non-footer control's handler reaches the editor through this frame's identity of it.
+        let drawn = DrawnEditor::new(weak, self, cx);
         let rows = rows::Rows {
             editor: self,
-            weak,
+            drawn: &drawn,
             palette,
             hosts: &hosts,
             custom_agents: &custom_agents,
@@ -1106,7 +1108,7 @@ impl Editor {
                         )
                         .tier(Tier::Neutral)
                         .busy(busy)
-                        .on_click(on_editor(weak, |editor, window, cx| {
+                        .on_click(on_editor(&drawn, |editor, window, cx| {
                             editor.replace_name(window, cx)
                         })),
                     ),
@@ -1133,7 +1135,7 @@ impl Editor {
         for field in Field::ALL.into_iter().filter(|field| field.is_set(fields)) {
             pane = pane.child(rows.field(field));
         }
-        pane.child(self.add_area(busy, weak, palette))
+        pane.child(self.add_area(busy, &drawn, palette))
             .child(rows::hint(
                 "templates-fields-hint",
                 "Fields not shown are left as is. Another template can supply choices this one leaves out.",
@@ -1202,12 +1204,7 @@ impl Editor {
 
     /// "+ Add field" and, while it is open, its menu (`.templates-add-menu`): every field the template's switch and
     /// agent type offer and it does not set yet, two to a line, in the editor's order.
-    fn add_area(
-        &self,
-        busy: bool,
-        weak: &WeakEntity<TemplatesDialog>,
-        palette: &Palette,
-    ) -> impl IntoElement {
+    fn add_area(&self, busy: bool, drawn: &DrawnEditor, palette: &Palette) -> impl IntoElement {
         let toggle = Button::new(
             "templates-add",
             "+ Add field",
@@ -1220,7 +1217,7 @@ impl Editor {
         .focus(&self.add_focus)
         .expanded(self.add_open)
         .busy(busy)
-        .on_click(on_editor(weak, |editor, _, cx| {
+        .on_click(on_editor(drawn, |editor, _, cx| {
             if editor.writing.is_none() {
                 editor.add_open = !editor.add_open;
                 cx.notify();
@@ -1246,7 +1243,7 @@ impl Editor {
                 )
                 .tier(Tier::TemplateRow)
                 .busy(busy)
-                .on_click(on_editor(weak, move |editor, window, cx| {
+                .on_click(on_editor(drawn, move |editor, window, cx| {
                     editor.add(field, window, cx)
                 }))
                 .into_any_element()
@@ -1611,23 +1608,57 @@ pub(super) fn save_command(template: &LaunchTemplate) -> Option<Command> {
     ))
 }
 
-/// A click handler that runs `act` on the dialog's open editor, if it still has one.
-pub(super) fn on_editor(
-    weak: &WeakEntity<TemplatesDialog>,
-    act: impl Fn(&mut Editor, &mut Window, &mut Context<TemplatesDialog>) + 'static,
-) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
-    let weak = weak.clone();
-    move |_, window, cx| with_editor(&weak, window, cx, &act)
+/// The editor a frame drew, as that frame's controls reach it: the dialog, plus the drawn editor's identity (its name
+/// field's focus handle, compared the way [`TemplatesDialog::is_open_editor`] compares it for Save and Duplicate).
+///
+/// A press is dispatched against the frame the user saw, and a list row's press can open another template before the
+/// old editor's controls are drawn again. Reaching "the dialog's open editor" alone, a press on the old editor's ✕, a
+/// radio choice or an "+ Add field" item then landed on the newly opened template's draft: an edit the user never made
+/// there, which stayed in its unsaved draft until discarded or saved. Every non-footer control goes through this, so
+/// one identity check covers them all (input acts on the frame shown, R-G9KB0).
+#[derive(Clone)]
+pub(super) struct DrawnEditor {
+    dialog: WeakEntity<TemplatesDialog>,
+    /// The drawn editor's name field. An open editor always has one (its inputs are made with it and never drop it);
+    /// were it ever `None`, it would match no editor and the controls would simply do nothing.
+    name: Option<FocusHandle>,
 }
 
-/// Run `act` on the dialog's open editor, if the dialog is still open and has one, and redraw.
+impl DrawnEditor {
+    /// The editor `editor` as this frame draws it, reached through `dialog`.
+    pub(super) fn new(dialog: &WeakEntity<TemplatesDialog>, editor: &Editor, cx: &App) -> Self {
+        DrawnEditor {
+            dialog: dialog.clone(),
+            name: editor.name_focus(cx),
+        }
+    }
+}
+
+/// A click handler that runs `act` on the drawn editor, if the dialog still has it open.
+pub(super) fn on_editor(
+    drawn: &DrawnEditor,
+    act: impl Fn(&mut Editor, &mut Window, &mut Context<TemplatesDialog>) + 'static,
+) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
+    let drawn = drawn.clone();
+    move |_, window, cx| with_editor(&drawn, window, cx, &act)
+}
+
+/// Run `act` on the drawn editor and redraw, if the dialog is still open and that editor is still the one it has open.
+/// A press on an editor another one has replaced does nothing (see [`DrawnEditor`]).
 pub(super) fn with_editor(
-    weak: &WeakEntity<TemplatesDialog>,
+    drawn: &DrawnEditor,
     window: &mut Window,
     cx: &mut App,
     act: impl FnOnce(&mut Editor, &mut Window, &mut Context<TemplatesDialog>),
 ) {
-    let _ = weak.update(cx, |dialog, cx| {
+    let _ = drawn.dialog.update(cx, |dialog, cx| {
+        if !drawn
+            .name
+            .as_ref()
+            .is_some_and(|name| dialog.is_open_editor(name, cx))
+        {
+            return;
+        }
         if let Some(editor) = dialog.editor.as_mut() {
             act(editor, window, cx);
         }
