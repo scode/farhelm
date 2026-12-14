@@ -3626,10 +3626,14 @@ impl ConnectionManager {
             .map(|after| ProvisioningRetry { after, preserved }))
     }
 
-    /// The shared body of [`Self::retry_now`] and
-    /// [`Self::retry_now_with_fresh_window`]: interrupt the live actor, or
-    /// revive a dead entry, exactly as `retry_now` documents. Only the
-    /// window the nudge carries differs. Returns the attempt ticket
+    /// The shared body of [`Self::retry_now`],
+    /// [`Self::retry_now_with_fresh_window`] and
+    /// [`Self::retry_for_provisioning`]: interrupt the live actor, or revive
+    /// a dead entry, exactly as `retry_now` documents. The callers differ in
+    /// the window the nudge carries and in whether it preserves a sign-in
+    /// freeze; a nudge that does not (every caller but provisioning's) also
+    /// lifts the host's persisted freeze before it is sent, as R-K0SBY makes
+    /// a retry end the wait. Returns the attempt ticket
     /// [`Self::retry_now_with_fresh_window`] documents, or `None` when there
     /// is no such host.
     async fn nudge_now(
@@ -3644,21 +3648,56 @@ impl ConnectionManager {
         // below the ticket, and its refusal (a frozen mismatch or duplicate
         // publishes only once per nudge) would then never count.
         let ticket = self.attempts.load(std::sync::atomic::Ordering::SeqCst);
+        let live = |handle: &ActorHandle| {
+            !matches!(handle.status.borrow().state, HostState::Retired { .. })
+                && !handle.nudge.is_closed()
+                && !handle.task.is_finished()
+        };
+        // A user's retry ends a "Sign-in needed" wait (R-K0SBY), so lift
+        // the persisted freeze here, before the nudge, rather than only in
+        // the actor's wait. An actor parked by a hold (a Tailscale toggle,
+        // say) swallows the nudge, and the pass after the release restores
+        // the freeze from the row: without this, the press would get a 200
+        // and the host would come back waiting as if nobody had pressed.
+        // The published state cannot tell us whether there is a freeze to
+        // lift (a hold publishes its own), so this runs for every
+        // non-preserving nudge to a live actor; on an unfrozen row it
+        // changes nothing. It must come BEFORE the nudge: a lift after it
+        // could erase a freeze the woken actor has just persisted from a
+        // fresh sign-in stop. A dead entry's revival lifts the freeze itself
+        // (see below), and provisioning's preserving nudge leaves it
+        // (R-MX1T3). A failed lift is logged and the retry still answers
+        // success: a live actor not under a hold still lifts the freeze when
+        // the nudge wakes it, so only a press during a hold is lost then, and
+        // the host stays at Sign-in needed where pressing again works.
+        let live_now = {
+            let map = self.actors.lock().expect("actor map mutex poisoned");
+            let Some(handle) = map.actors.get(&host) else {
+                return Ok(None);
+            };
+            live(handle)
+        };
+        if live_now
+            && preserved_attempt.is_none()
+            && let Err(error) = self.store.clear_sign_in_needed(host).await
+        {
+            warn!(host, error = %error, "could not lift the persisted sign-in freeze on retry");
+        }
         // A nudge is only meaningful to a LIVE actor. Two things make one
         // meaningless, and both used to be reported as success: a retired
         // entry (its task is gone), and an entry whose nudge receiver has
         // been dropped — which is the same thing observed a moment earlier,
         // while the supervising task is still on its way to publishing
         // `Retired`. Sending into either and answering 200 tells a user
-        // their retry happened when nothing will ever act on it.
+        // their retry happened when nothing will ever act on it. Checked
+        // again here, not taken from `live_now`: the actor can die (or the
+        // entry go) during the freeze lift's await.
         let needs_revival = {
             let map = self.actors.lock().expect("actor map mutex poisoned");
             let Some(handle) = map.actors.get(&host) else {
                 return Ok(None);
             };
-            let retired = matches!(handle.status.borrow().state, HostState::Retired { .. });
-            let unreachable_actor = handle.nudge.is_closed() || handle.task.is_finished();
-            if !(retired || unreachable_actor) {
+            if live(handle) {
                 handle.nudge(fresh_window, preserved_attempt);
                 return Ok(Some(ticket));
             }
@@ -4043,6 +4082,28 @@ async fn next_nudge(nudge: &mut NudgeReceiver) -> Nudge {
     }
 }
 
+/// How [`HostActor::wait_out_sign_in_freeze`] ended, which decides whether
+/// the freeze is still in force.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use]
+enum FreezeWait {
+    /// A retry lifted it, in memory and in the store. (An edit ends the wait
+    /// as [`Self::Held`]: its own write has already cleared the store.)
+    Lifted,
+    /// A manager withdrawal (a hold, a retarget) interrupted the wait. The
+    /// freeze stands until the row says otherwise: the caller re-arms the
+    /// restore so the pass after the release reads the row again (R-MX1T3),
+    /// and marks the row it holds frozen, so a pass whose reload fails
+    /// decides from the freeze rather than from a row read before it.
+    ///
+    /// That mark has one cost: a retarget whose following reload fails
+    /// shows Sign-in needed over the edited row and waits, although the
+    /// store holds no freeze, until the next retry, nudge or restart. The
+    /// alternative, deciding from the pre-dial row, dials the old
+    /// destination instead, which is no better.
+    Held,
+}
+
 /// A stopped SSH attempt needs a user retry or a registry change. Provisioning cannot start it again.
 async fn wait_after_sign_in_stopped(nudge: &mut NudgeReceiver) {
     while next_nudge(nudge).await.preserves_sign_in() {}
@@ -4406,12 +4467,45 @@ impl HostActor {
     /// wait, not concurrently with it, keeps the order "set, then lift" even
     /// when a retry lands at once.
     ///
-    /// Whatever ends the wait lifts the in-memory freeze, so the persisted
-    /// one is lifted with it. A store failure on either side is logged and
-    /// not retried here: the in-memory freeze stays the authority while
-    /// this actor runs, a set that failed only costs the restart promise,
-    /// and a lift that failed is repaired by [`Self::lift_stale_sign_in_freeze`].
-    async fn wait_out_sign_in_freeze(&self, dialed: Option<DialedAs>, nudge: &mut NudgeReceiver) {
+    /// A retry ends the wait and lifts the in-memory freeze, so the
+    /// persisted one is lifted with it. A store failure on either side is
+    /// logged and not retried here: the in-memory freeze stays the authority
+    /// while this actor runs, a set that failed costs the promise across a
+    /// restart and across a hold (both read the row back), and a lift that
+    /// failed is repaired by [`Self::lift_stale_sign_in_freeze`].
+    ///
+    /// A manager withdrawal also ends the wait, since the actor has to
+    /// start over for it, but a hold is not a request to sign in: toggling
+    /// Tailscale holds the host before it writes the new setting, and that
+    /// write can still fail. So a withdrawal during the wait, which moves
+    /// the connection token away from `incarnation` (the token the freeze
+    /// was published under), leaves both copies of the freeze alone and
+    /// returns [`FreezeWait::Held`]. The caller parks if held and, once
+    /// released, restores the freeze from the row if it is still there. An
+    /// edit that did commit, under a hold or as a retarget, cleared the row
+    /// in its own write, which is what lets that pass dial instead (R-K0SBY,
+    /// R-SKZ9H).
+    ///
+    /// Keying on the token rather than on the hold still being set matters
+    /// when the hold's park wait times out: its caller may release before
+    /// this check runs, and the released hold would then read as a retry.
+    /// A retry this wait cannot honor (one sent while the host is held, which
+    /// the park takes in, or one that wakes the wait just before a
+    /// withdrawal lands and so reads as [`FreezeWait::Held`]) still counts:
+    /// the retry route lifts the persisted freeze before it nudges, so the
+    /// pass after the release finds the row unfrozen and dials. That fails
+    /// only when the retry's lift runs before this actor's own freeze write
+    /// above lands and a hold then arrives before the nudge: the release
+    /// restores the freeze the write left. A hold landing
+    /// between a dial's sign-in stop and its publication, before this wait
+    /// is reached, is not covered: the outcome is dropped unpersisted and
+    /// the host is tried after the release. That window has no await in it.
+    async fn wait_out_sign_in_freeze(
+        &self,
+        dialed: Option<DialedAs>,
+        incarnation: u64,
+        nudge: &mut NudgeReceiver,
+    ) -> FreezeWait {
         if let Some(dialed) = dialed {
             match self.store.set_sign_in_needed(self.id, &dialed).await {
                 Ok(true) => {}
@@ -4425,15 +4519,23 @@ impl HostActor {
             }
         }
         wait_after_sign_in_stopped(nudge).await;
+        // Every withdrawal moves the token before it nudges, and nothing
+        // else moves it while the actor waits here (the actor's own
+        // publications are the only other movers).
+        if self.status.borrow().incarnation != incarnation {
+            return FreezeWait::Held;
+        }
         if let Err(error) = self.store.clear_sign_in_needed(self.id).await {
             warn!(error = %error, "could not lift the persisted sign-in freeze; the next pass will try again");
         }
+        FreezeWait::Lifted
     }
 
     /// Lift a persisted freeze this actor is not in: a row that still says
-    /// "Sign-in needed" on any pass but the first one describes a lift that
-    /// failed to reach the store, and would otherwise freeze the host at
-    /// the next helm start although the user already retried.
+    /// "Sign-in needed" on any pass but the first, or the first after a
+    /// withdrawal interrupted a freeze ([`FreezeWait::Held`]), describes a
+    /// lift that failed to reach the store, and would otherwise freeze the
+    /// host at the next helm start although the user already retried.
     async fn lift_stale_sign_in_freeze(&self) {
         if let Err(error) = self.store.clear_sign_in_needed(self.id).await {
             warn!(error = %error, "could not lift a stale persisted sign-in freeze");
@@ -4442,7 +4544,9 @@ impl HostActor {
 
     /// Publish a refusal state together with the number of the dial it
     /// answers (see [`ActorStatus::refusal_attempt`]), unless a manager
-    /// withdrawal has overtaken this pass. Returns whether it published.
+    /// withdrawal has overtaken this pass. Returns the connection token it
+    /// published under, or `None` when it did not publish (see
+    /// [`Self::publish_refresh`]).
     ///
     /// `incarnation` is the token the pass read before reloading its row.
     /// A retarget that lands after that read has already published the
@@ -4454,7 +4558,7 @@ impl HostActor {
     /// publish was dropped waits for nothing and starts the next pass
     /// ([`overtaken_refusal`]).
     #[must_use]
-    fn set_refusal(&self, state: HostState, attempt: u64, incarnation: u64) -> bool {
+    fn set_refusal(&self, state: HostState, attempt: u64, incarnation: u64) -> Option<u64> {
         self.publish_refresh(
             state,
             None,
@@ -4528,7 +4632,10 @@ impl HostActor {
         let mut stopped = StoppedEpisode::default();
         let mut last_settled_interrupt = 0;
         // Taken on the first pass that reaches the dial, so only an actor's
-        // start honors the persisted freeze. See the check below.
+        // start honors the persisted freeze, and re-armed when a
+        // withdrawal (a hold, a retarget) interrupts a freeze
+        // ([`FreezeWait::Held`]), so the first pass after it honors the row
+        // again. See the check below.
         let mut restore_sign_in_freeze = row.sign_in_needed;
         loop {
             // Read BEFORE the reload: see `PublishGuard::WhileIncarnation`.
@@ -4558,9 +4665,10 @@ impl HostActor {
                 continue;
             }
 
-            // R-MX1T3: a freeze the previous helm left on the row holds
-            // without dialing, exactly as if this actor's own dial had just
-            // asked, until a retry or an edit lifts it. Both halves of the
+            // R-MX1T3: a freeze the previous helm, or this actor before a
+            // withdrawal interrupted it, left on the row holds without
+            // dialing, exactly as if this actor's own dial had just asked,
+            // until a retry or an edit lifts it. Both halves of the
             // condition matter: the spawn-time row is what an explicit retry
             // that revives the actor clears (`ConnectionManager::nudge_now`),
             // and the reloaded row is what a connection-settings edit
@@ -4578,17 +4686,35 @@ impl HostActor {
                 // pass instead, so an edit is dialed from its own row and
                 // not from the one read before it. Provisioning's nudge
                 // preserves the freeze (R-MX1T3), as it does in the wait.
+                //
+                // A withdrawal after the token read above (a hold placed
+                // after the park check, a retarget) takes both of these
+                // exits too, its nudge looking like a retry's and its token
+                // dropping the publish. A hold is no more a request to sign
+                // in here than in the wait ([`FreezeWait::Held`]), so a moved
+                // token re-arms the restore and the row decides on the pass
+                // after: a retarget has cleared it, a failed held edit has
+                // not.
                 if let Some(request) = taken_nudge(&mut nudge)
                     && !request.preserves_sign_in()
                 {
+                    restore_sign_in_freeze = self.status.borrow().incarnation != incarnation;
                     active = true;
                     continue;
                 }
-                if !self.set_refusal(HostState::SignInNeeded, 0, incarnation) {
+                let Some(published) = self.set_refusal(HostState::SignInNeeded, 0, incarnation)
+                else {
+                    restore_sign_in_freeze = true;
                     active |= overtaken_refusal(&mut nudge);
                     continue;
+                };
+                if self
+                    .wait_out_sign_in_freeze(None, published, &mut nudge)
+                    .await
+                    == FreezeWait::Held
+                {
+                    restore_sign_in_freeze = true;
                 }
-                self.wait_out_sign_in_freeze(None, &mut nudge).await;
                 active = true;
                 continue;
             }
@@ -4653,16 +4779,24 @@ impl HostActor {
                 // A failed retry or a stopped supervisor provides no new
                 // ownership evidence. Keep provisioning blocked, including
                 // while the attempt is in flight above.
-                if !self.set_refusal(refusal, attempt, incarnation) {
+                let Some(published) = self.set_refusal(refusal, attempt, incarnation) else {
                     active |= overtaken_refusal(&mut nudge);
                     continue;
-                }
+                };
                 if matches!(outcome, AttemptOutcome::SignInNeeded) {
                     // Persisted like the plain freeze below: a restarted
                     // helm has no ownership evidence to show, so it shows
-                    // Sign-in needed and still dials nothing.
-                    self.wait_out_sign_in_freeze(Some(DialedAs::of(&row)), &mut nudge)
-                        .await;
+                    // Sign-in needed and still dials nothing. A hold ends
+                    // the ownership evidence too (it replaces the shown
+                    // state), so the pass after its release does the same.
+                    if self
+                        .wait_out_sign_in_freeze(Some(DialedAs::of(&row)), published, &mut nudge)
+                        .await
+                        == FreezeWait::Held
+                    {
+                        row.sign_in_needed = true;
+                        restore_sign_in_freeze = true;
+                    }
                 } else {
                     next_nudge(&mut nudge).await;
                 }
@@ -4751,11 +4885,14 @@ impl HostActor {
                     active = self.hold(&mut nudge, self.cadence.reprobe).await;
                 }
                 AttemptOutcome::Mismatch { recorded, reported } => {
-                    if !self.set_refusal(
-                        HostState::IdentityMismatch { recorded, reported },
-                        attempt,
-                        incarnation,
-                    ) {
+                    if self
+                        .set_refusal(
+                            HostState::IdentityMismatch { recorded, reported },
+                            attempt,
+                            incarnation,
+                        )
+                        .is_none()
+                    {
                         active |= overtaken_refusal(&mut nudge);
                         continue;
                     }
@@ -4775,14 +4912,17 @@ impl HostActor {
                     host_identity,
                     owner,
                 } => {
-                    if !self.set_refusal(
-                        HostState::OwnedElsewhere {
-                            host_identity,
-                            owner,
-                        },
-                        attempt,
-                        incarnation,
-                    ) {
+                    if self
+                        .set_refusal(
+                            HostState::OwnedElsewhere {
+                                host_identity,
+                                owner,
+                            },
+                            attempt,
+                            incarnation,
+                        )
+                        .is_none()
+                    {
                         active |= overtaken_refusal(&mut nudge);
                         continue;
                     }
@@ -4790,20 +4930,33 @@ impl HostActor {
                     active = true;
                 }
                 AttemptOutcome::SignInNeeded => {
-                    if !self.set_refusal(HostState::SignInNeeded, attempt, incarnation) {
+                    let Some(published) =
+                        self.set_refusal(HostState::SignInNeeded, attempt, incarnation)
+                    else {
                         active |= overtaken_refusal(&mut nudge);
                         continue;
+                    };
+                    if self
+                        .wait_out_sign_in_freeze(Some(DialedAs::of(&row)), published, &mut nudge)
+                        .await
+                        == FreezeWait::Held
+                    {
+                        // See `FreezeWait::Held`: the row read before this
+                        // dial predates the freeze.
+                        row.sign_in_needed = true;
+                        restore_sign_in_freeze = true;
                     }
-                    self.wait_out_sign_in_freeze(Some(DialedAs::of(&row)), &mut nudge)
-                        .await;
                     active = true;
                 }
                 AttemptOutcome::Unverified { recorded } => {
-                    if !self.set_refusal(
-                        HostState::IdentityUnverified { recorded },
-                        attempt,
-                        incarnation,
-                    ) {
+                    if self
+                        .set_refusal(
+                            HostState::IdentityUnverified { recorded },
+                            attempt,
+                            incarnation,
+                        )
+                        .is_none()
+                    {
                         active |= overtaken_refusal(&mut nudge);
                         continue;
                     }
@@ -4824,11 +4977,14 @@ impl HostActor {
                         active |= request.fresh_window;
                         continue;
                     }
-                    if !self.set_refusal(
-                        HostState::Duplicate { twin, identity },
-                        attempt,
-                        incarnation,
-                    ) {
+                    if self
+                        .set_refusal(
+                            HostState::Duplicate { twin, identity },
+                            attempt,
+                            incarnation,
+                        )
+                        .is_none()
+                    {
                         active |= overtaken_refusal(&mut nudge);
                         continue;
                     }
@@ -6580,9 +6736,12 @@ impl HostActor {
     /// Publish one coherent refresh and its truncation evidence. A failed
     /// refresh leaves the previous cap flag intact because it produced no new list.
     ///
-    /// Returns whether the publish was applied. A hold, or a guard a
-    /// withdrawal has overtaken, drops it whole, and a caller that would
-    /// otherwise go on to wait on what it just published must not.
+    /// Returns the connection token the publish left in place, or `None`
+    /// when it was dropped. A hold, or a guard a withdrawal has overtaken,
+    /// drops it whole, and a caller that would otherwise go on to wait on
+    /// what it just published must not. The token is the one a withdrawal
+    /// during that wait would move: this publish may itself have moved it
+    /// (a changed client, a new skew), so the token read before it is not.
     ///
     /// ## The changed-only rule lives here
     ///
@@ -6623,7 +6782,7 @@ impl HostActor {
         truncated: Option<bool>,
         guard: PublishGuard,
         refusal: Option<RefusalPublication>,
-    ) -> bool {
+    ) -> Option<u64> {
         let previous = self.status.borrow().state.phase();
         let next = state.phase();
         // `send_replace`, never `send`: a `watch` send is a NO-OP when the
@@ -6645,7 +6804,7 @@ impl HostActor {
         // retired below, outside the `send_modify`, since teardown must not
         // run under the watch's lock.
         let mut withdrawn: Option<Arc<SupervisorClient>> = None;
-        let mut applied = false;
+        let mut applied = None;
         self.status.send_modify(|status| {
             // Under a hold the manager owns what is published (see
             // `ActorStatus::hold`); the actor's own word waits.
@@ -6664,7 +6823,6 @@ impl HostActor {
             if overtaken {
                 return;
             }
-            applied = true;
             // Captured BEFORE the match below, which `take`s on the retain
             // path: comparing against the field afterwards would see the
             // hole `take` left and call every retaining publish a change —
@@ -6724,11 +6882,12 @@ impl HostActor {
             // Not part of `observable_change`: nothing outside the manager
             // shows it. See `ActorStatus::refusal_attempt`.
             status.refusal_attempt = refusal.map_or(0, |refusal| refusal.attempt);
+            applied = Some(status.incarnation);
         });
         retire_withdrawn(withdrawn);
         // Logged only for a publish that happened, so a dropped one cannot
         // claim a transition for a destination the host no longer has.
-        if applied && previous != next {
+        if applied.is_some() && previous != next {
             info!(
                 from = previous,
                 to = next,
@@ -10169,6 +10328,142 @@ mod tests {
         manager.shutdown_and_wait().await;
     }
 
+    /// The bug this pins (R-K0SBY: a host waiting at Sign-in needed is not tried, and does not
+    /// ask again, until the user presses Sign in or edits its connection settings): a hold
+    /// woke the freeze's wait like a retry, which lifted the persisted freeze before the held
+    /// operation had changed anything. Toggling Tailscale holds the host before it writes the
+    /// new setting, so a write that then failed released the hold onto an unchanged host, which
+    /// was dialed at once and asked to sign in again, and a helm restart no longer remembered
+    /// the freeze. Specified: a hold and a release with no settings change in between leave
+    /// the freeze persisted throughout, bring the host back to Sign-in needed without signing
+    /// in, keep it there past several re-probe intervals, and leave Retry as the way out.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn a_hold_released_without_an_edit_keeps_the_sign_in_freeze() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = HelmStore::open(&dir.path().join("helm.db")).await.unwrap();
+        let host = store
+            .add_ssh_host("asks.example", None, None)
+            .await
+            .unwrap();
+        let transport = SignInCounter::new(host, true);
+        let manager = start_manager(&store, &transport).await;
+        wait_for_exact_state(&manager, host, HostState::SignInNeeded).await;
+        wait_for_persisted_freeze(&store, host, true).await;
+        assert_eq!(
+            transport.sign_ins(),
+            1,
+            "premise: exactly one sign-in asked"
+        );
+
+        let connecting = HostState::Connecting {
+            attempt: 0,
+            stage: ConnectionStage::WaitingToConnect,
+            last_error: None,
+        };
+        assert!(manager.hold_connection(host, connecting).await);
+        // Parked means the actor has left the freeze's wait and done whatever it does with the
+        // persisted copy. `hold_connection` returns after a bounded wait either way.
+        assert!(
+            status_receiver(&manager, host).borrow().parked.is_some(),
+            "premise: the actor parked under the hold"
+        );
+        assert!(
+            store
+                .list_hosts()
+                .await
+                .unwrap()
+                .iter()
+                .any(|row| row.id == host && row.sign_in_needed),
+            "the hold lifted the persisted freeze"
+        );
+
+        manager.release_hold(host, true);
+        wait_for_exact_state(&manager, host, HostState::SignInNeeded).await;
+        assert_eq!(
+            transport.sign_ins(),
+            1,
+            "the unchanged host was signed in to after the release"
+        );
+        // sleep-ok: an observation window, several re-probe intervals long, in which no sign-in may happen
+        tokio::time::sleep(REPROBE_INTERVAL * 4).await;
+        assert_eq!(transport.sign_ins(), 1, "no timer lifts the kept freeze");
+        assert_eq!(manager.state(host), Some(HostState::SignInNeeded));
+        wait_for_persisted_freeze(&store, host, true).await;
+
+        assert!(manager.retry_now(host).await.unwrap());
+        transport.wait_for_sign_ins(2).await;
+        manager.shutdown_and_wait().await;
+    }
+
+    /// A Sign in pressed while a hold has the host parked still ends its "Sign-in needed" wait
+    /// once the hold is released (R-K0SBY: the wait lasts until the user presses Sign in).
+    ///
+    /// Why it matters: keeping the freeze through a hold (the test above) means the pass after
+    /// the release restores it from the row, and the parked actor takes in any nudge without
+    /// acting on it. A press during the seconds a Tailscale toggle holds the host would then be
+    /// answered 200 and leave the host waiting as if nobody had pressed. Specified: the press
+    /// during the hold lifts the persisted freeze at once, and the release dials the host,
+    /// which asks to sign in again (the fixture's peer always asks).
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn a_sign_in_pressed_during_a_hold_counts_after_the_release() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = HelmStore::open(&dir.path().join("helm.db")).await.unwrap();
+        let host = store
+            .add_ssh_host("asks.example", None, None)
+            .await
+            .unwrap();
+        let transport = SignInCounter::new(host, true);
+        let manager = start_manager(&store, &transport).await;
+        wait_for_exact_state(&manager, host, HostState::SignInNeeded).await;
+        wait_for_persisted_freeze(&store, host, true).await;
+        assert_eq!(
+            transport.sign_ins(),
+            1,
+            "premise: exactly one sign-in asked"
+        );
+
+        let connecting = HostState::Connecting {
+            attempt: 0,
+            stage: ConnectionStage::WaitingToConnect,
+            last_error: None,
+        };
+        assert!(manager.hold_connection(host, connecting).await);
+        assert!(
+            status_receiver(&manager, host).borrow().parked.is_some(),
+            "premise: the actor parked under the hold"
+        );
+        // Without this, a hold that lifted the freeze itself (the bug the
+        // test above pins) would pass the rest of this test unnoticed.
+        assert!(
+            store
+                .list_hosts()
+                .await
+                .unwrap()
+                .iter()
+                .any(|row| row.id == host && row.sign_in_needed),
+            "premise: the hold left the persisted freeze in place"
+        );
+
+        assert!(manager.retry_now(host).await.unwrap());
+        wait_for_persisted_freeze(&store, host, false).await;
+        // The parked actor must take in the press without dialing, over several re-probe intervals.
+        // sleep-ok: an observation window in which no sign-in may happen
+        tokio::time::sleep(REPROBE_INTERVAL * 4).await;
+        assert_eq!(
+            transport.sign_ins(),
+            1,
+            "nothing dials while the host is held"
+        );
+        assert!(
+            status_receiver(&manager, host).borrow().parked.is_some(),
+            "the press did not end the hold's park"
+        );
+
+        manager.release_hold(host, true);
+        transport.wait_for_sign_ins(2).await;
+        manager.shutdown_and_wait().await;
+    }
+
     /// Start a manager whose one SSH host, `asks.example`, carries a persisted sign-in freeze,
     /// and hold its actor at the refusal gate, just before it would restore that freeze. The
     /// host's peer is down, so whatever the actor dials once released fails, and the dial ends
@@ -10352,6 +10647,62 @@ mod tests {
         assert!(
             fixture.transport.dialed_destinations(host).is_empty(),
             "provisioning's nudge lifted the restored freeze"
+        );
+        assert_eq!(fixture.manager.state(host), Some(HostState::SignInNeeded));
+        wait_for_persisted_freeze(&fixture.store, host, true).await;
+        fixture.manager.shutdown_and_wait().await;
+    }
+
+    /// A hold can reach a starting actor between its park check and the restored freeze, and
+    /// then takes the restore's own exits rather than the freeze's wait: its nudge reads like
+    /// a retry's. It is no more a request to sign in there than in the wait (R-K0SBY). The
+    /// actor held at the restore gate cannot park, so `hold_connection` returns after its
+    /// bounded park wait with the hold set and its nudge pending, which is that window made
+    /// deterministic. This pins the restore's pending-nudge exit; the other one, a publish
+    /// dropped under a hold whose nudge has not arrived yet, takes a multi-threaded
+    /// interleaving to reach. Specified: released into that state, the actor parks under the hold;
+    /// after the hold is released with no settings change, the host is back at Sign-in needed,
+    /// undialed through several re-probe intervals, with the freeze still persisted.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn a_hold_reaching_the_restored_freeze_keeps_it() {
+        let (fixture, host, gate) = held_before_restoring_a_freeze().await;
+        let connecting = HostState::Connecting {
+            attempt: 0,
+            stage: ConnectionStage::WaitingToConnect,
+            last_error: None,
+        };
+        assert!(fixture.manager.hold_connection(host, connecting).await);
+        let mut status = status_receiver(&fixture.manager, host);
+        assert!(
+            status.borrow().parked.is_none(),
+            "premise: held at the gate, the actor could not park, so the hold's nudge is pending"
+        );
+        release_refusal_gate(&fixture.manager, &gate);
+        tokio::time::timeout(
+            Duration::from_secs(600),
+            status.wait_for(|status| status.parked.is_some()),
+        )
+        .await
+        .expect("the actor parked under the hold")
+        .expect("the actor is running");
+        assert!(
+            fixture
+                .store
+                .list_hosts()
+                .await
+                .unwrap()
+                .iter()
+                .any(|row| row.id == host && row.sign_in_needed),
+            "the hold lifted the persisted freeze"
+        );
+
+        fixture.manager.release_hold(host, true);
+        wait_for_exact_state(&fixture.manager, host, HostState::SignInNeeded).await;
+        // sleep-ok: an observation window, several re-probe intervals long, in which no dial may happen
+        tokio::time::sleep(REPROBE_INTERVAL * 4).await;
+        assert!(
+            fixture.transport.dialed_destinations(host).is_empty(),
+            "the unchanged host was dialed after the release"
         );
         assert_eq!(fixture.manager.state(host), Some(HostState::SignInNeeded));
         wait_for_persisted_freeze(&fixture.store, host, true).await;
