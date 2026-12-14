@@ -2360,6 +2360,12 @@ pub(crate) struct DirectAgentHandle {
     /// The conversation the session last tried to commit from this runtime's
     /// report ([`Self::first_commit_attempt`]).
     commit_attempted: Arc<Mutex<Option<String>>>,
+    /// Set by [`Self::close_for_stop`]: this runtime was closed only because
+    /// an orderly supervisor stop had begun, not because its launch failed
+    /// or its session was deleted. Shared without the runtime, so the
+    /// stop's hold wait can read it without keeping the runtime open
+    /// ([`Self::stop_closed_flag`]).
+    stop_closed: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// Closes the runtime when the last [`DirectAgentHandle`] goes away (see
@@ -2419,6 +2425,7 @@ impl DirectAgentHandle {
             _closer: Arc::new(CloseOnDrop(Arc::clone(&shared))),
             shared,
             commit_attempted: Arc::new(Mutex::new(None)),
+            stop_closed: Arc::default(),
         }
     }
 
@@ -2448,6 +2455,7 @@ impl DirectAgentHandle {
             _closer: Arc::new(CloseOnDrop(Arc::clone(&shared))),
             shared,
             commit_attempted: Arc::new(Mutex::new(None)),
+            stop_closed: Arc::default(),
         }
     }
 
@@ -2721,6 +2729,25 @@ impl DirectAgentHandle {
     /// host keeps running for whoever adopts it next.
     pub(crate) fn close(&self) {
         close_shared(&self.shared);
+    }
+
+    /// [`Self::close`], for a runtime closed only because an orderly stop has
+    /// begun: its host and agent keep running for the next supervisor, and
+    /// its launch's window may still be starting, so the stop's wait for
+    /// that window to hold its version keeps waiting (R-PZH2F). The flag is
+    /// set before the close, so a reader that sees the runtime closed also
+    /// sees why.
+    pub(crate) fn close_for_stop(&self) {
+        self.stop_closed
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        self.close();
+    }
+
+    /// Whether [`Self::close_for_stop`] closed this runtime, as a flag that
+    /// outlives the handle: the stop's hold wait keeps this rather than a
+    /// handle, which would keep a closed runtime alive.
+    pub(crate) fn stop_closed_flag(&self) -> Arc<std::sync::atomic::AtomicBool> {
+        Arc::clone(&self.stop_closed)
     }
 
     /// Whether [`Self::close`] has been called on this runtime, as of the

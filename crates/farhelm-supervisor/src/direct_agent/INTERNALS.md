@@ -50,8 +50,8 @@ reclaim do with agent hosts.
 
 **Supervisor stop and start**
 
-- R-4TAK1: Orderly stop closes every runtime (and any published after stop starts) and leaves agent hosts running with
-  no final checkpoint.
+- R-4TAK1: Orderly stop closes runtimes after the hold wait (ones published mid-stop at once), leaves agent hosts
+  running, and takes no final checkpoint.
 - R-45HRB: Startup reclaim ends only agent hosts tagged for unknown sessions; it also fences record-only launches and
   clears ended ones, leaving pending Restart cleanups to their retry (limits in detail).
 
@@ -420,7 +420,10 @@ The next runtime replays output after the stored checkpoint. An input change mis
 queue discard, can be lost. Closing waits, up to the stop's deadline, for each runtime to let go of its host; one whose
 host has gone holds nothing already. The stop sets `stopping` under the session map's lock before it closes anything, so
 a create or Restart that publishes a runtime afterwards must close it at publication (`publishable_direct`), as
-`publishable` does for a terminal host; otherwise that runtime would hold the host past the stop.
+`publishable` does for a terminal host; otherwise that runtime would hold the host past the stop. The runtimes on the
+map close only after the stop's wait for new windows to hold their version (R-PZH2F), beside the final close of terminal
+hosts, not while their checkpoints are gathered; a runtime closed at publication is marked as closed for the stop, so
+that wait still waits for its window.
 
 enforced_by: test:crates/farhelm/tests/e2e/direct_agents.rs::a_pending_permission_survives_a_supervisor_restart, review
 

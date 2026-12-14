@@ -1,7 +1,7 @@
 +++
 summary = "The local installation as installs, uninstall, the updater and the desktop share it: install lock and ownership record, side-by-side version layout and Running record, version locks, the session hold through login-shell startup, the desktop's record of the supervisor it started."
 depends = ["crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service"]
-implements = ["install-local","durability-and-upgrades","hosts-supported-setup","host-operation-waits","hosts-provisioning","security","session-creation"]
+implements = ["install-local","durability-and-upgrades","hosts-supported-setup","host-operation-waits","hosts-provisioning","security","session-creation","direct-agents"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/app_bundle.rs"
@@ -476,11 +476,15 @@ On an orderly stop the supervisor waits up to three seconds for the agent termin
 agent hosts it started to show a `held` mark, a terminal's naming its host child's pid (R-CXYPQ), including ones still
 being created when the stop begins. A directly integrated agent's mark is not matched against a pid, because its runtime
 holds the host's only connection; any mark at its launch's path counts, and an agent that ended, or whose runtime was
-closed, needs no wait.
+closed because the launch failed or its session was deleted, needs no wait. A runtime closed at publication only because
+the orderly stop had already begun still waits for its mark, up to the three-second bound: a closed runtime cannot see
+its agent end.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::the_hold_wait_waits_for_a_host_agents_child,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::the_hold_wait_waits_for_a_direct_agent_s_mark_or_its_end,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::the_hold_wait_still_waits_for_a_runtime_the_stop_closed,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_runtime_published_after_the_stop_began_is_closed_for_the_stop,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::the_hold_wait_uses_the_recovered_agent_terminal
 
 ### R-BBM85: The unprotected window

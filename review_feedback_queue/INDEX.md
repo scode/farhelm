@@ -298,10 +298,6 @@ consequences.
   stale `SyncCredentialFile` test comment, TUI `hook_snapshot` for ACP, `ZDOTDIR` leak and wrong rule citations in
   `direct_agents.rs`, untested fd handoff wrappers, and `FakeDirectAgent` divergence.
 
-- [`trailing-direct-agent-host-connection-and-shutdown-bugs.md`](trailing-direct-agent-host-connection-and-shutdown-bugs.md)
-  — Agent-host client misclassifies all first-Info failures as `Malformed`, orderly stop closes direct runtimes in the
-  wrong phase without waiting for `.held`, and `end_unreported_host` uses terminal-host's protocol version.
-
 - [`trailing-direct-agent-supervisor-status-and-exit-bugs.md`](trailing-direct-agent-supervisor-status-and-exit-bugs.md)
   — Supervisor direct-agent reporting marks replayed creates `terminal_missing`, bypasses activity throttling, drops
   wrapper stderr excerpts and `SentinelError` socket addresses, and discards exit codes on Stop.

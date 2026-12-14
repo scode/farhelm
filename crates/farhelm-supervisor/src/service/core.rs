@@ -8371,19 +8371,25 @@ impl Supervisor {
     }
 
     /// [`Self::track_pending_hold`] for a directly integrated agent's launch,
-    /// whose runtime `status` stands in for the terminal (R-PZH2F).
+    /// whose runtime `status` stands in for the terminal (R-PZH2F), and whose
+    /// `stop_closed` flag says whether a close of that runtime came from the
+    /// orderly stop itself (`DirectAgentHandle::stop_closed_flag`).
     pub(super) fn track_pending_direct_hold(
         &self,
         session_id: &str,
         generation: i64,
         spec_path: &Path,
         status: tokio::sync::watch::Receiver<crate::direct_agent::DirectStatus>,
+        stop_closed: Arc<std::sync::atomic::AtomicBool>,
     ) {
         self.track_pending_pane(
             session_id,
             generation,
             spec_path,
-            PendingPane::Direct(status),
+            PendingPane::Direct {
+                status,
+                stop_closed,
+            },
         );
     }
 
@@ -8499,14 +8505,23 @@ impl Supervisor {
     async fn hold_settled(&self, hold: &PendingHold) -> bool {
         let tracked = match &hold.pane {
             PendingPane::Terminal(terminal) => terminal,
-            PendingPane::Direct(status) => {
+            PendingPane::Direct {
+                status,
+                stop_closed,
+            } => {
                 use super::status::{OwnedTerminal, TerminalEvidence, direct_evidence};
                 // The hold protects this launch. Its witnessed exit
                 // settles the wait even if a later reconnect refused
-                // the host and Stop can't act on it.
+                // the host and Stop can't act on it. A closed runtime
+                // settles it only when its launch failed or its session
+                // was deleted: one the stop itself closed at publication
+                // (`publishable_direct`) leaves its agent and window
+                // running, so its mark is still waited for (R-PZH2F).
                 let status = status.borrow().clone();
+                let closed_by_launch = status.link == crate::direct_agent::runtime::Link::Closed
+                    && !stop_closed.load(std::sync::atomic::Ordering::SeqCst);
                 return crate::session_hold::read_mark(&hold.held).is_some()
-                    || status.link == crate::direct_agent::runtime::Link::Closed
+                    || closed_by_launch
                     || matches!(
                         direct_evidence(&status),
                         TerminalEvidence::Absent
@@ -17830,9 +17845,14 @@ enum PendingPane {
     /// host's only connection (a second one would take the host over), so no
     /// pid is read: any mark at this launch's path settles it, since the
     /// path names the session and generation and retake and delete clear it.
-    /// A receiver, not a handle, so a tracked launch never keeps a closed
-    /// runtime alive.
-    Direct(tokio::sync::watch::Receiver<crate::direct_agent::DirectStatus>),
+    /// A receiver and a flag, not a handle, so a tracked launch never keeps
+    /// a closed runtime alive.
+    Direct {
+        status: tokio::sync::watch::Receiver<crate::direct_agent::DirectStatus>,
+        /// Whether the runtime was closed only because the stop had begun
+        /// (`DirectAgentHandle::close_for_stop`), which settles nothing.
+        stop_closed: Arc<std::sync::atomic::AtomicBool>,
+    },
 }
 
 /// A terminal host [`Supervisor::reload_sessions_with_hosts`] found for a
