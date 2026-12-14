@@ -415,15 +415,18 @@ test:/crates/farhelm-helm/src/provisioning.rs::tailscale_setup_plan_keeps_the_mo
 
 The listener tracks a pending check by host and connection incarnation, and observes settlement independently of the
 bounded UI completion history. A successful check starts batch replanning through the listener's per-host attempt; it
-can use a planning slot while the ordinary fleet scan is waiting on another host. A failed check consumes that
-incarnation's automatic attempt. A new skew refusal advances the incarnation on entry to that state or after an explicit
-interrupt; an identical background probe within that state keeps the previous incarnation.
+can use a planning slot while the ordinary fleet scan is waiting on another host, and its admission starts the update
+even while another host's automatic update holds the automatic run slot, beside that one and without a slot (R-5PK8W,
+R-R4XDT). A failed check consumes that incarnation's automatic attempt. A new skew refusal advances the incarnation on
+entry to that state or after an explicit interrupt; an identical background probe within that state keeps the previous
+incarnation.
 
 enforced_by:
 test:tests/automatic_sign_in.rs::waiting_for_setup_sign_in_does_not_stall_other_hosts_and_ready_runs_update,
 test:tests/automatic_sign_in.rs::ready_setup_sign_in_resumes_while_another_hosts_probe_is_held,
 test:tests/automatic_sign_in.rs::cancelling_an_automatic_setup_question_waits_for_a_new_incarnation,
-test:tests/automatic_sign_in.rs::automatic_admission_declines_when_skew_gives_way_to_sign_in_needed
+test:tests/automatic_sign_in.rs::automatic_admission_declines_when_skew_gives_way_to_sign_in_needed,
+test:tests/automatic_sign_in.rs::an_answered_sign_in_updates_beside_a_running_automatic_update_without_a_shared_slot
 
 ### R-P94FS: Opting out releases automatic checks
 

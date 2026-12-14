@@ -2,10 +2,17 @@
 //!
 //! The fleet revision is the wake source: connection transitions, provisioning
 //! completion and preference writes all publish there. A shared sign-in's handoff expiry also
-//! wakes this scan so an otherwise idle host can become eligible again.
+//! wakes this scan so an otherwise idle host can become eligible again, and so does the
+//! release of the automatic run slot (R-5PK8W), since a host passed over while it was taken
+//! is waiting for exactly that. A host whose sign-in check succeeds (normally on the user's
+//! answer) does not wait for that release: its update starts beside the slot's holder
+//! (R-R4XDT's exception).
 
 use super::super::setup_sign_in::{AutomaticSignIn, Pending, SetupSettlement, SignInIntent};
-use super::{HostPlanResponse, ProvisionRequest, ProvisioningRequestError, ProvisioningService};
+use super::{
+    AutomaticAdmission, HostPlanResponse, ProvisionRequest, ProvisioningRequestError,
+    ProvisioningService,
+};
 use crate::manager::{HostSnapshot, HostState};
 use crate::store::{HostId, HostKind};
 use farhelm_proto::ui_channel::SshSignInOutcome;
@@ -217,6 +224,13 @@ pub(super) async fn scan(
         return Ok(());
     }
     for host in hosts {
+        // While another host's update holds the one automatic slot, a scan's
+        // admission would decline anyway (R-5PK8W): planning now would only
+        // probe hosts, or ask sign-in questions whose answers would each start
+        // an update beside it. The slot's release wakes the scan again.
+        if service.automatic_run_slots.available_permits() == 0 {
+            return Ok(());
+        }
         if service.store.preferences().await?.auto_update_remote_hosts == Some(false) {
             // The preference commit cancelled auto-only checks. The next scan settles
             // any observed failures before it forgets the listener's interest.
@@ -272,7 +286,7 @@ pub(super) async fn scan(
             }
             result => result,
         };
-        if let Some(incarnation) = admit(service, &host, plan).await {
+        if let Some(incarnation) = admit(service, &host, plan, AutomaticAdmission::Scan).await {
             attempts.insert(host.id, AttemptState::Attempted(incarnation));
         } else {
             attempts.remove(&host.id);
@@ -304,7 +318,12 @@ async fn still_eligible(
 }
 
 /// Once planning yields its slot, order prompt activation against a committing opt-out. The Ready continuation
-/// waits for this specific check and dispatches immediately, behind only the service's ordinary planning limits.
+/// waits for this specific check and then plans and admits at once, behind only the service's ordinary planning
+/// limits. Another host's automatic update holding the automatic run slot does not hold it back: the fresh
+/// connection lapses after about a minute, so its update starts beside that one rather than waiting its turn and
+/// asking the user again (R-R4XDT's exception), and it still takes no interactive slot. The continuation runs on any
+/// Ready settlement of this check, which is normally the user's answer; a check whose SSH child authenticated
+/// without asking (a key that became usable meanwhile) is admitted the same way, since its connection lapses too.
 async fn begin_sign_in(
     service: &Arc<ProvisioningService>,
     host: &HostSnapshot,
@@ -334,7 +353,7 @@ async fn begin_sign_in(
         let disposition = match still_eligible(&service, &host, &helm_build).await {
             Ok(true) => {
                 let plan = service.plan_update(host.id).await;
-                admit(&service, &host, plan).await
+                admit(&service, &host, plan, AutomaticAdmission::AnsweredSignIn).await
             }
             Ok(false) => None,
             Err(error) => refused(&service, &host, &error),
@@ -351,11 +370,13 @@ async fn begin_sign_in(
     }))
 }
 
-/// Fresh plans and resumed plans share the final preference, connection and busy checks.
+/// Fresh plans and resumed plans share the final preference, connection and busy checks. They differ only in
+/// what a taken automatic slot means (`admission`).
 async fn admit(
     service: &Arc<ProvisioningService>,
     host: &HostSnapshot,
     plan: anyhow::Result<HostPlanResponse>,
+    admission: AutomaticAdmission,
 ) -> Option<u64> {
     let result = async {
         service
@@ -366,6 +387,7 @@ async fn admit(
                 ProvisionRequest {
                     probe_id: plan?.probe_id,
                 },
+                admission,
             )
             .await
     }

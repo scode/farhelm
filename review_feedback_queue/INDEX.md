@@ -200,10 +200,6 @@ consequences.
   because a close met a refused save or missed hosts, the page it shows can scroll to the top or bottom, leaving the
   reason off-screen, so Close seems to do nothing.
 
-- [`trailing-provisioning-run-cap-blocks-other-hosts.md`](trailing-provisioning-run-cap-blocks-other-hosts.md) — The
-  helm admits at most four provisioning runs fleet-wide (Setup, Update, Uninstall and new environment session launches),
-  so with four hosts updating, another host's Update or a new sandbox or container session waits, against R-AHFM9.
-
 - [`trailing-direct-agent-unbounded-error-breaks-listing.md`](trailing-direct-agent-unbounded-error-breaks-listing.md) —
   Unbounded direct-agent initialize or session-open error messages can push the supervisor's session-list reply past the
   8 MiB frame limit and break listing every session on that host.

@@ -1468,6 +1468,18 @@ mod tests {
     /// The empty view is Completed with no run ID; that idle state must not
     /// satisfy a caller whose listener has not yet started its Update.
     async fn wait_finished(service: &ProvisioningService, host: HostId) -> ProvisioningView {
+        try_wait_finished(service, host)
+            .await
+            .expect("provisioning run did not finish")
+    }
+
+    /// [`wait_finished`] that returns `None` at its bound instead of
+    /// panicking, so a caller whose competing failure modes all look like
+    /// "never finished" can report the state that tells them apart.
+    async fn try_wait_finished(
+        service: &ProvisioningService,
+        host: HostId,
+    ) -> Option<ProvisioningView> {
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 let view = service.view(host).await.unwrap();
@@ -1480,7 +1492,7 @@ mod tests {
             }
         })
         .await
-        .expect("provisioning run did not finish")
+        .ok()
     }
 
     /// Staged archives require a manual Update even with a saved opt-in and
@@ -1590,6 +1602,7 @@ mod tests {
                 ProvisionRequest {
                     probe_id: plan.probe_id.clone(),
                 },
+                AutomaticAdmission::Scan,
             )
             .await
             .unwrap();
@@ -2334,6 +2347,16 @@ mod tests {
             attempted.get(&host),
             Some(super::service::AttemptState::Attempted(seen)) if *seen == original_incarnation
         ));
+        // A scan returns at once while the automatic slot is taken (R-5PK8W),
+        // which would make the no-retry check below pass vacuously. The run
+        // gives the slot back just after publishing its end.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while service.automatic_run_slots.available_permits() == 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("premise: the failed run gave the automatic slot back");
         service
             .scan_automatic_updates(&mut attempted)
             .await
@@ -2348,6 +2371,275 @@ mod tests {
                 .filter(|operation| operation.as_str() == "daemon-reload")
                 .count(),
             1
+        );
+    }
+
+    /// Automatic updates run one host at a time in a slot of their own
+    /// (R-WWEPC, R-R4XDT, R-5PK8W): while one is stuck on a slow host, every
+    /// interactive run slot stays free, the scan's admission of a second
+    /// host's automatic update is declined rather than queued (an update
+    /// whose sign-in check just succeeded is the exception; the answered case
+    /// is covered in
+    /// `an_answered_sign_in_updates_beside_a_running_automatic_update_without_a_shared_slot`),
+    /// the automatic scan probes no host, that
+    /// host stays free for the user's own Update, which runs to completion,
+    /// and once the stuck update ends the scan plans again and the declined
+    /// host's automatic update is admitted.
+    ///
+    /// Why it matters: automatic updates used to take the same four slots as
+    /// setups, manual Updates, uninstalls and new environment launches, so
+    /// four slow background updates (a large fleet on a slow link) stalled
+    /// every one of those across the fleet until an update finished. And an
+    /// automatic update queued for its slot would have held its host busy and
+    /// locked behind every other host's update, refusing that host's Update,
+    /// edits and environment actions, and letting an answered sign-in's
+    /// connection lapse before the run used it.
+    #[farhelm_testtrace::test]
+    async fn automatic_updates_run_one_at_a_time_without_taking_an_interactive_slot() {
+        let older = || HostScript {
+            build: "1.0.0".into(),
+            ..Default::default()
+        };
+        let (builder, first) = FleetBuilder::new()
+            .await
+            .ssh("first.example", older())
+            .await;
+        let (builder, second) = builder.ssh("second.example", older()).await;
+        let harness = builder.start().await;
+        harness.state._automatic_updates.stop();
+        for host in [first, second] {
+            harness
+                .await_state(host, |state| matches!(state, HostState::Connected { .. }))
+                .await;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let backend = FakeBackend::skewed(root.path().into());
+        // The first run to reach its first action parks there: the slow
+        // background update holding the automatic budget.
+        backend
+            .block_first
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let service = service(&harness, backend.clone(), root.path());
+        *service.helm_build_override.lock().unwrap() = Some("2.0.0".into());
+        harness
+            .store
+            .update_preferences(crate::store::PreferencePatch {
+                auto_update_remote_hosts: Some(Some(true)),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        // The fixture's probe answer is one-shot: planning spends one and a
+        // run's revalidation another, so each is set right before its use.
+        let arm_probe = || {
+            *backend.probe.lock().unwrap() = Some(Ok(ProbeObservation::SkewedSupervisor {
+                database_schema: None,
+                peer_build: "0.1.1-old".to_string(),
+                dial_farhelm: root.path().join("farhelm"),
+                dial_state_dir: Some(root.path().join("state")),
+            }));
+        };
+        let admit_automatic = |host: HostId, probe_id: String| {
+            let status = harness.manager.status(host).expect("connected host");
+            let service = Arc::clone(&service);
+            async move {
+                service
+                    .start_automatic_update(
+                        host,
+                        status.entry_uuid,
+                        status.incarnation,
+                        ProvisionRequest { probe_id },
+                        AutomaticAdmission::Scan,
+                    )
+                    .await
+                    .unwrap()
+            }
+        };
+        let interactive_slots_free = || {
+            assert_eq!(
+                service.run_slots.available_permits(),
+                MAX_CONCURRENT_RUNS,
+                "an automatic update holds no interactive run slot"
+            );
+        };
+
+        let plan = service.plan_update(first).await.unwrap();
+        arm_probe();
+        admit_automatic(first, plan.probe_id)
+            .await
+            .expect("premise: the first eligible host is admitted");
+        tokio::time::timeout(Duration::from_secs(5), backend.entered.notified())
+            .await
+            .expect("premise: the first automatic update reached its first action");
+        assert_eq!(
+            service.automatic_run_slots.available_permits(),
+            0,
+            "premise: the stuck update holds the automatic slot"
+        );
+        interactive_slots_free();
+
+        arm_probe();
+        let plan = service.plan_update(second).await.unwrap();
+        assert!(
+            admit_automatic(second, plan.probe_id).await.is_none(),
+            "a second host's automatic update is declined while the slot is taken"
+        );
+        interactive_slots_free();
+
+        // The automatic scan plans nothing while the slot is taken: planning
+        // would only probe hosts, or open sign-in questions whose answers
+        // would each start another update beside the stuck one. The premise
+        // that this scan would plan a host with the slot free is shown once
+        // the slot is given back.
+        let probes_before = backend.probes.load(std::sync::atomic::Ordering::SeqCst);
+        let mut attempted = HashMap::new();
+        service
+            .scan_automatic_updates(&mut attempted)
+            .await
+            .unwrap();
+        assert_eq!(
+            backend.probes.load(std::sync::atomic::Ordering::SeqCst),
+            probes_before,
+            "a scan probes no host while the automatic slot is taken"
+        );
+        assert!(
+            attempted.is_empty(),
+            "a scan that planned nothing spends no host's attempt: {:?}",
+            attempted.keys().collect::<Vec<_>>()
+        );
+
+        // The declined host is neither busy nor locked: the user's own Update
+        // of it is admitted at once and runs to completion beside the stuck
+        // automatic update. Queued for the slot, it would be refused as busy.
+        arm_probe();
+        let plan = service.plan_update(second).await.unwrap();
+        arm_probe();
+        service
+            .start_update(
+                second,
+                ProvisionRequest {
+                    probe_id: plan.probe_id,
+                },
+            )
+            .await
+            .expect("the declined host takes the user's Update");
+        let finished = wait_finished(&service, second).await;
+        assert_eq!(
+            finished.status,
+            RunStatus::Completed,
+            "the user's Update finished while the automatic update was stuck: {:?}",
+            finished.message
+        );
+        assert_eq!(
+            service.view(first).await.unwrap().status,
+            RunStatus::Running,
+            "premise: the first automatic update is still stuck"
+        );
+        // The user's run gives its interactive slot back just after
+        // publishing its end, so wait for it rather than assert at once.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while service.run_slots.available_permits() < MAX_CONCURRENT_RUNS {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the user's ended Update gave its interactive slot back");
+        assert_eq!(
+            service.automatic_run_slots.available_permits(),
+            0,
+            "premise: the stuck update still holds the automatic slot"
+        );
+
+        backend.release.notify_one();
+        let finished = wait_finished(&service, first).await;
+        assert_eq!(
+            finished.status,
+            RunStatus::Completed,
+            "{:?}",
+            finished.message
+        );
+        // The run's task gives the slot back just after publishing its end.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while service.automatic_run_slots.available_permits() == 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the ended automatic update gave its slot back");
+
+        // The host declined earlier is admitted once the slot is free.
+        arm_probe();
+        let plan = service.plan_update(second).await.unwrap();
+        arm_probe();
+        admit_automatic(second, plan.probe_id)
+            .await
+            .expect("the freed slot admits the declined host's automatic update");
+        let finished = wait_finished(&service, second).await;
+        assert_eq!(
+            finished.status,
+            RunStatus::Completed,
+            "{:?}",
+            finished.message
+        );
+
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while service.automatic_run_slots.available_permits() == 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the declined host's ended update gave the slot back");
+
+        // With the slot free, the same scan does plan: it reaches a host's
+        // probe. This comes last because aborting the scan does not end that
+        // planning, which runs on a task of its own and stays parked at the
+        // probe (holding a planning slot and that host's route read lock)
+        // until the test ends.
+        backend
+            .block_probe
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let scan = tokio::spawn({
+            let service = Arc::clone(&service);
+            async move {
+                let mut attempted = HashMap::new();
+                service.scan_automatic_updates(&mut attempted).await
+            }
+        });
+        tokio::time::timeout(Duration::from_secs(5), backend.entered.notified())
+            .await
+            .expect("with the automatic slot free, the scan probes a host");
+        scan.abort();
+        let _ = scan.await;
+    }
+
+    /// Dropping an automatic update's slot frees it before it wakes the
+    /// fleet's watchers, so the automatic scan that wakes finds it free.
+    ///
+    /// Why it matters: the scan stops planning while the slot is taken, and
+    /// only a fleet event wakes it again. A run publishes its end (and bumps)
+    /// before its task drops the slot, so if the drop's own wake came before
+    /// the release, the last wake would find the slot still taken and no
+    /// further automatic update would start until some unrelated event.
+    #[farhelm_testtrace::test]
+    async fn an_automatic_run_slot_is_free_by_the_time_its_drop_wakes_the_fleet() {
+        let slots = Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_AUTOMATIC_RUNS));
+        let events = Arc::new(crate::feed::FleetEvents::new());
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        events.observe_bumps({
+            let slots = Arc::clone(&slots);
+            let seen = Arc::clone(&seen);
+            move || seen.lock().unwrap().push(slots.available_permits())
+        });
+        let slot = AutomaticRunSlot::new(
+            Arc::clone(&slots).try_acquire_owned().unwrap(),
+            Arc::clone(&events),
+        );
+        assert_eq!(slots.available_permits(), 0, "premise: the slot is held");
+        drop(slot);
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [MAX_CONCURRENT_AUTOMATIC_RUNS],
+            "one wake, which sees the slot already free"
         );
     }
 

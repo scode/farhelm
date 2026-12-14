@@ -54059,3 +54059,37 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
 - Execution: Fixed as decided. Change `lrntvtzsupmlrzrlvulwlxouskkxmutt`, bookmark
   `plan/clear-and-restart/04-keep-recovery-warnings`, [#5464](https://github.com/scode/farhelm/pull/5464/changes).
+
+## trailing-provisioning-run-cap-blocks-other-hosts.md
+
+- Outcome: `fix spec+code`.
+- Assessment: Confirmed on current main (04a8d5a6). `crates/farhelm-helm/src/provisioning/service.rs:74-75` defines
+  `MAX_CONCURRENT_RUNS = 4` (`run_slots`, lines 306, 811, 851) and `MAX_CONCURRENT_PLANS = 4` (`plan_slots`, lines 314,
+  813, 853). `run_slots` is acquired fleet-wide by `launch_claimed_run` (`service.rs:2748`, covering Add/Setup
+  confirmation, manual and automatic Update, and Uninstall), `start_session_environment`
+  (`crates/farhelm-helm/src/provisioning/tensorlake_add.rs:506`, new sandbox and container session launches), and
+  `execute_tensorlake_add` (`tensorlake_add.rs:1029`, Tensorlake host setup). `plan_slots` is acquired fleet-wide by
+  probes (`service.rs:968, 1800, 2157`, `tensorlake_add.rs:731`). `CONTRACT/host-operation-waits.md` R-AHFM9 ("Other
+  hosts never wait on one host's management operations, install or update, or other slow work") and R-N7GHQ forbid
+  cross-host waits, and none of the accepted waits (R-EMX7P, R-F39XV, R-V1P6N, R-AJH9F, R-R4XDT) accept a fleet-wide
+  cap. `crates/farhelm-helm/src/tensorlake/CONTRACT.md` R-DMA03 mentions "the fleet-wide run limit" without accepting
+  cross-host blocking or naming the bound. Furthermore, R-R4XDT states automatic updates may run "one host at a time",
+  whereas automatic updates currently use `launch_claimed_run` and can occupy all four slots concurrently. Source
+  analysis only; real wait durations depend on link speed. Not covered by `BUGS.md`, `review_feedback_queue/FILTER.md`,
+  `TODO.md` Planned, or `plans/queue/`.
+- Decision: Accepted Q1 per-item recommendation (`fix spec+code`: The helm legitimately wants some concurrency bound,
+  but automatic updates should not be able to fill all four slots and stall interactive setups or new sandbox launches;
+  separating or capping background updates and documenting the remaining fleet bound resolves both the user pain and the
+  spec contradiction cleanly.) on the 2026-12-12 triage page (submission 1). The maintainer requires an
+  actual-complexity gate.
+- Completion criteria: Update `CONTRACT/host-operation-waits.md` (R-AHFM9 / a new exception rule) and
+  `crates/farhelm-helm/src/tensorlake/CONTRACT.md` (R-DMA03) to record the chosen fleet concurrency policy, and align
+  `crates/farhelm-helm/src/provisioning/service.rs` and `tensorlake_add.rs` with it (e.g., cap automatic updates to one
+  slot per R-R4XDT or give interactive environment launches/manual runs their own budget so background updates cannot
+  starve them, with regression tests covering cross-host progress while updates occupy their budget). Remove
+  `review_feedback_queue/trailing-provisioning-run-cap-blocks-other-hosts.md` and its index entry. If execution reveals
+  significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
+  drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `wpmzzsqlmzkpynlztvvwpsrywpmvrxyl`, bookmark
+  `plan/host-provisioning-and-creds-ui/01-provisioning-run-cap-blocks`,
+  [#5425](https://github.com/scode/farhelm/pull/5425/changes).

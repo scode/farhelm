@@ -71,8 +71,21 @@ const ATTACH_TIMEOUT: Duration = Duration::from_secs(30);
 const BUNDLED_TMUX_MAY_REMAIN: &str = "the bundled tmux may have been left in place";
 
 const MAX_PENDING_PLANS: usize = 64;
-const MAX_CONCURRENT_RUNS: usize = 4;
+/// The fleet-wide bounds of R-WWEPC (`CONTRACT/host-operation-waits.md`):
+/// interactive runs (setup, manual Update, uninstall, Tensorlake setup and
+/// new environment launches) share [`MAX_CONCURRENT_RUNS`], probes and
+/// planning share [`MAX_CONCURRENT_PLANS`], and automatic background updates
+/// get [`MAX_CONCURRENT_AUTOMATIC_RUNS`] of their own, so however slow a
+/// host's background update is, it never holds a slot a user is waiting on.
+pub(super) const MAX_CONCURRENT_RUNS: usize = 4;
 const MAX_CONCURRENT_PLANS: usize = 4;
+/// One host at a time (R-R4XDT): automatic updates take turns with each
+/// other, never with interactive runs. Unlike the other two budgets, nothing
+/// queues for it: admission declines while it is taken ([`AutomaticRunSlot`]),
+/// except for an update whose SSH sign-in check has just succeeded (normally
+/// on the user's answer), which starts beside the one holding it
+/// ([`AutomaticAdmission::AnsweredSignIn`]).
+pub(super) const MAX_CONCURRENT_AUTOMATIC_RUNS: usize = 1;
 const MAX_CONCURRENT_PROGRESS_READS: usize = 8;
 /// How many failed session launches whose environment is gone the helm keeps
 /// listing ([`ProvisioningMemory::ended_launches`]). Each is the only record
@@ -182,6 +195,79 @@ impl ProvisioningMemory {
         }
         self.ended_launches.iter_mut().find(|run| is_it(run))
     }
+}
+
+/// An automatic update's hold on [`MAX_CONCURRENT_AUTOMATIC_RUNS`], taken at
+/// admission and kept by the run's task until the task ends.
+///
+/// Admission only claims a host once this is in hand, so a host never sits
+/// busy and locked in a queue behind other hosts' updates (R-5PK8W): it
+/// stays unclaimed, and the automatic scan admits it once the slot frees.
+/// That makes the release a wake-up the scan depends on. The scan skips
+/// planning while the slot is taken, and a scan woken by the run's own end
+/// (`end_run` bumps before the task finishes) can still see it taken. So
+/// dropping this releases the permit first and bumps the fleet's events
+/// after, on every path that ends the run's hold: a normal end, a launch
+/// withdrawn before its task started, a Remove aborting the task, a panic.
+///
+/// An update admitted beside the slot's holder ([`Self::beside`]) carries
+/// no permit at all. It still counts as an automatic run for
+/// `launch_claimed_run`, which is what keeps it off the interactive slots.
+pub(super) struct AutomaticRunSlot {
+    permit: Option<tokio::sync::OwnedSemaphorePermit>,
+    events: Arc<crate::feed::FleetEvents>,
+}
+
+impl AutomaticRunSlot {
+    /// Hold `permit` until dropped, then wake whoever watches `events`.
+    pub(super) fn new(
+        permit: tokio::sync::OwnedSemaphorePermit,
+        events: Arc<crate::feed::FleetEvents>,
+    ) -> Self {
+        Self {
+            permit: Some(permit),
+            events,
+        }
+    }
+
+    /// The update of a host whose sign-in check just succeeded (normally the
+    /// user's answer), running beside the one that holds the automatic slot
+    /// (R-R4XDT's exception): no permit, so the scan's
+    /// one-at-a-time turn is untouched, and no interactive slot either.
+    /// Dropping it wakes nobody: it frees nothing the scan waits for, and
+    /// `end_run` has already woken the fleet for the host it frees.
+    pub(super) fn beside(events: Arc<crate::feed::FleetEvents>) -> Self {
+        Self {
+            permit: None,
+            events,
+        }
+    }
+}
+
+impl Drop for AutomaticRunSlot {
+    fn drop(&mut self) {
+        // Release before waking: a scan woken first could still see the
+        // slot taken and plan nothing, with no later wake to retry.
+        if let Some(permit) = self.permit.take() {
+            drop(permit);
+            self.events.bump();
+        }
+    }
+}
+
+/// Which automatic update is asking to start, for the one case where that
+/// changes the answer: the automatic slot is taken.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AutomaticAdmission {
+    /// The fleet scan found the host eligible. It waits its turn: admission
+    /// declines while another host's update holds the slot (R-5PK8W).
+    Scan,
+    /// The host's automatic SSH sign-in check has just succeeded, normally
+    /// because the user answered it. The update starts at once, beside any
+    /// update holding the slot, because the fresh connection lapses after
+    /// about a minute and waiting would mean asking the same question again
+    /// (R-R4XDT's exception, decided 2026-12-13).
+    AnsweredSignIn,
 }
 
 /// The connection at failure, which can differ from the one planning observed:
@@ -303,7 +389,16 @@ pub(crate) struct ProvisioningService {
     /// Held only for local authorization and admission, never for host locks or
     /// remote work; manual Update does not acquire it.
     pub(crate) automatic_update_admission: tokio::sync::Mutex<()>,
-    run_slots: Arc<tokio::sync::Semaphore>,
+    /// Interactive runs' fleet-wide budget ([`MAX_CONCURRENT_RUNS`]), shared
+    /// with Tensorlake setup and environment session launches in
+    /// `tensorlake_add.rs`. Automatic updates never take one of these.
+    pub(super) run_slots: Arc<tokio::sync::Semaphore>,
+    /// Automatic updates' own budget ([`MAX_CONCURRENT_AUTOMATIC_RUNS`]).
+    /// Before it existed, automatic updates took `run_slots` like any other
+    /// run, so four slow background updates could stall every setup, manual
+    /// Update, uninstall and new sandbox or container launch in the fleet.
+    /// Taken at admission, never waited for ([`AutomaticRunSlot`]).
+    pub(super) automatic_run_slots: Arc<tokio::sync::Semaphore>,
     /// Serializes ADD confirmations from looking up the destination's row
     /// to the run claiming its host, so two confirmations for the same
     /// destination cannot both see it unclaimed and the later one rewrite
@@ -809,6 +904,9 @@ impl ProvisioningService {
             memory: tokio::sync::Mutex::new(ProvisioningMemory::default()),
             automatic_update_admission: tokio::sync::Mutex::new(()),
             run_slots: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_RUNS)),
+            automatic_run_slots: Arc::new(tokio::sync::Semaphore::new(
+                MAX_CONCURRENT_AUTOMATIC_RUNS,
+            )),
             add_confirmations: Arc::default(),
             plan_slots: tokio::sync::Semaphore::new(MAX_CONCURRENT_PLANS),
             progress_read_slots: tokio::sync::Semaphore::new(MAX_CONCURRENT_PROGRESS_READS),
@@ -849,6 +947,9 @@ impl ProvisioningService {
             memory: tokio::sync::Mutex::new(ProvisioningMemory::default()),
             automatic_update_admission: tokio::sync::Mutex::new(()),
             run_slots: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_RUNS)),
+            automatic_run_slots: Arc::new(tokio::sync::Semaphore::new(
+                MAX_CONCURRENT_AUTOMATIC_RUNS,
+            )),
             add_confirmations: Arc::default(),
             plan_slots: tokio::sync::Semaphore::new(MAX_CONCURRENT_PLANS),
             progress_read_slots: tokio::sync::Semaphore::new(MAX_CONCURRENT_PROGRESS_READS),
@@ -2046,14 +2147,17 @@ impl ProvisioningService {
             let run_id = Self::claim_run(&mut memory, host, &pending, false, false)?;
             (run_id, host_write)
         };
-        self.launch_claimed_run(host, pending, run_id, Some(host_write))
+        self.launch_claimed_run(host, pending, run_id, Some(host_write), None)
             .await
     }
 
     /// Admit an automatic plan in the same order as durable policy commits.
     /// A manual-only payload source declines before admission, leaving the
     /// plan available for explicit confirmation. Otherwise, None means the policy, connection or
-    /// manual sign-in priority consumed the plan without a run or failed attempt.
+    /// manual sign-in priority, or (for a [`AutomaticAdmission::Scan`] only) another host's
+    /// automatic update holding the automatic run slot (R-5PK8W), consumed the plan without a run
+    /// or failed attempt. An [`AutomaticAdmission::AnsweredSignIn`] that finds the slot taken
+    /// starts beside its holder instead, still without an interactive slot.
     /// Admission waits belong to the cancellable listener.
     /// The gate ends at the busy/progress claim; only then does ordinary owned
     /// launch begin, with no suspension between claim and spawning that owner.
@@ -2063,6 +2167,7 @@ impl ProvisioningService {
         entry_uuid: String,
         incarnation: u64,
         request: ProvisionRequest,
+        admission: AutomaticAdmission,
     ) -> anyhow::Result<Option<RunAccepted>> {
         if !self.payloads.allows_automatic_updates() {
             return Ok(None);
@@ -2089,7 +2194,7 @@ impl ProvisioningService {
             return Ok(None);
         }
         let helm_build = self.helm_build();
-        let run_id = {
+        let (run_id, slot) = {
             let mut memory = self.memory.lock().await;
             // A skewed host can move to SignInNeeded with the same token. Recheck the update
             // rule alongside entry and incarnation, with no await before the busy claim.
@@ -2102,7 +2207,34 @@ impl ProvisioningService {
             {
                 return Ok(None);
             }
-            Self::claim_run(&mut memory, host, &pending, false, true)?
+            // The same refusal claim_run gives, checked before the slot is taken:
+            // a host found busy here would otherwise take the slot and drop it at
+            // once, and the drop wakes the scan for nothing.
+            if memory.busy.contains(&host) {
+                return Err(anyhow::Error::new(ProvisioningRequestError::Busy(host)));
+            }
+            // Another host's automatic update holds the one slot. A scan's
+            // update declines like a busy host, consuming no attempt: claiming
+            // now and waiting for the slot inside the run would keep this host
+            // busy and locked behind every update ahead of it (R-5PK8W), and
+            // the slot's release wakes the scan, which plans this host again.
+            // An update whose sign-in check just succeeded (normally on the
+            // user's answer, but also unasked) starts beside the holder instead,
+            // while its connection is still signed in (R-R4XDT's exception).
+            // Such an update that finds the slot free takes it like any
+            // other, so the scan's next update still waits for it to end.
+            let events = Arc::clone(self.manager.events());
+            let slot = match Arc::clone(&self.automatic_run_slots).try_acquire_owned() {
+                Ok(permit) => AutomaticRunSlot::new(permit, events),
+                Err(_) => match admission {
+                    AutomaticAdmission::Scan => return Ok(None),
+                    AutomaticAdmission::AnsweredSignIn => AutomaticRunSlot::beside(events),
+                },
+            };
+            (
+                Self::claim_run(&mut memory, host, &pending, false, true)?,
+                slot,
+            )
         };
         drop(policy);
         let service = Arc::clone(self);
@@ -2110,7 +2242,7 @@ impl ProvisioningService {
         // adjacent to the synchronous claim so cancellation cannot strand busy.
         crate::run_owned(async move {
             service
-                .launch_claimed_run(host, pending, run_id, None)
+                .launch_claimed_run(host, pending, run_id, None, Some(slot))
                 .await
                 .map(Some)
         })
@@ -2643,7 +2775,7 @@ impl ProvisioningService {
             let mut memory = self.memory.lock().await;
             Self::claim_run(&mut memory, host, &pending, claimed, false)?
         };
-        self.launch_claimed_run(host, pending, run_id, host_write)
+        self.launch_claimed_run(host, pending, run_id, host_write, None)
             .await
     }
 
@@ -2690,12 +2822,17 @@ impl ProvisioningService {
     /// a later opt-out acknowledgement. `host_write` is the host's
     /// provisioning lock when the caller already took it (a manual Update's
     /// confirmation, which refuses rather than waits); `None` waits for it.
+    ///
+    /// `automatic_slot` is an automatic update's slot, already taken at
+    /// admission; every other run passes `None` and waits in its task for
+    /// one of the interactive runs' shared slots (R-WWEPC).
     async fn launch_claimed_run(
         self: &Arc<Self>,
         host: HostId,
         pending: PendingPlan,
         run_id: String,
         host_write: Option<ProvisionLockGuard>,
+        automatic_slot: Option<AutomaticRunSlot>,
     ) -> anyhow::Result<RunAccepted> {
         // The provisioning lock, not the cache-write lock: the run holds it
         // for minutes, and the host's session list must keep updating
@@ -2744,11 +2881,22 @@ impl ProvisioningService {
             .automatic_runs
             .get(&host)
             .is_some_and(|run| run.run_id == run_id);
+        debug_assert_eq!(automatic, automatic_slot.is_some());
         let task = tokio::spawn(async move {
-            let _slot = Arc::clone(&service.run_slots)
-                .acquire_owned()
-                .await
-                .expect("the provisioning semaphore is never closed");
+            // An automatic update brought its own slot from admission;
+            // interactive runs queue here for the shared budget (R-WWEPC).
+            // Either way the task holds it to its end, so an aborted or
+            // panicked run still frees it.
+            let _interactive_slot = match automatic_slot {
+                Some(_) => None,
+                None => Some(
+                    Arc::clone(&service.run_slots)
+                        .acquire_owned()
+                        .await
+                        .expect("the provisioning semaphore is never closed"),
+                ),
+            };
+            let _automatic_slot = automatic_slot;
             // The run hands the lock back as it publishes its end
             // (`Self::end_run`), not when this task ends.
             service
