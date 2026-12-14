@@ -92,16 +92,17 @@ same. One relayed while the agent starts does not. A `session/load` can replay e
 their turns would leave the gate closed indefinitely. For the launch prompt or a held prompt the supervisor releases as
 the agent becomes ready, `TurnStarted` comes before the move to ready can open the gate (R-6A50T).
 
-The gate also stays closed while a snapshot shows prompts the supervisor holds for the agent's next turn
-(`DirectAgentSnapshot::queued_prompts`): they go first, and each leaves the held list when its `UserPrompt` comes,
-unless a clear discards it and a fresh snapshot replaces the list (R-BWGME). Dispatch alone never releases the gate.
-While the agent starts, a `UserPrompt` settles a held prompt only once its `TurnStarted` follows: one without (a load's
-replay, R-6A50T) is history, and taking a held prompt with the same text off the list would let the gate open while the
-supervisor still holds it. Accepted gap: the launch prompt is sent apart from the held list, and its `UserPrompt` and
-`TurnStarted` match a held prompt by text alone (ignoring attachments); when a prompt held while the agent starts has
-the launch prompt's exact text, the launch prompt takes it off this list early, so the view treats the supervisor's held
-queue as empty and may send locally queued prompts on to the supervisor beyond the reach of Escape, while every prompt
-is still delivered once and in order.
+The gate also stays closed while the supervisor holds prompts for the agent's next turn: they go first. The held list is
+the snapshot's `queued_prompts`, replaced whole by each live queue update, which the supervisor sends for every change
+to its queue, a prompt it sends to the agent included, ahead of that prompt's `UserPrompt` (R-6A50T, R-ACCKR). No
+`UserPrompt` takes a held prompt off the list by its text, so neither a load's replay nor the launch prompt, which the
+supervisor sends apart from its queue, can make the view read that queue as emptier than it is. Dispatch alone never
+releases the gate.
+
+Accepted gap: the stream can deliver a dispatch's queue update and that prompt's `UserPrompt` in different batches. A
+batch that ends between them shows no held prompt and no pending turn, so it can send the oldest locally queued prompt
+early. The supervisor queues it behind the dispatched one, so the order holds and it is sent once, but it is then out of
+reach of Escape in this view, and it shows both as `sending…` and as queued at the agent until it goes (R-A70GF).
 
 When the session's metadata says the agent takes a prompt mid-turn (`SessionMeta::mid_turn_prompts`), the running turn
 and `turn_pending` do not close the gate, as the supervisor ends the open turn there (R-S4ME6); a pending permission
@@ -114,14 +115,15 @@ test:tests.rs::a_queue_of_two_waits_for_each_turn_even_when_its_start_comes_late
 test:tests.rs::a_replayed_prompt_while_starting_does_not_hold_the_queue,
 test:tests.rs::a_launch_turn_before_ready_holds_the_queue_until_it_ends,
 test:tests.rs::a_replayed_prompt_does_not_settle_a_held_prompt_with_its_text,
-test:transcript.rs::a_starting_agents_prompt_settles_a_held_one_only_with_its_turn,
+test:transcript.rs::a_prompt_with_a_held_prompts_text_leaves_the_held_list_alone,
 test:tests.rs::a_ready_reattach_sends_the_queue_once_its_replay_ends,
 test:tests.rs::a_prompt_during_a_turn_goes_at_once_to_an_agent_that_takes_one,
 test:tests.rs::a_pending_permission_request_holds_a_mid_turn_prompt,
 test:tests.rs::a_pending_permission_request_holds_a_prompt_with_no_turn_running,
 test:tests.rs::a_prompt_the_supervisor_holds_shows_as_queued_at_the_agent,
 test:tests.rs::prompts_typed_while_the_agent_starts_wait_and_go_in_order_once_it_is_ready,
-test:transcript.rs::held_prompts_leave_when_they_are_sent_or_the_agent_ends
+test:transcript.rs::held_prompts_follow_the_supervisors_queue_updates,
+test:transcript.rs::held_prompts_leave_when_the_run_fails_or_loses_its_session
 
 ### R-DBDAA: What Escape and Ctrl+C take back
 

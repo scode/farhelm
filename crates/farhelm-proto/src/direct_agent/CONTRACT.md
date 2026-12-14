@@ -26,7 +26,8 @@ than a grid is R-HJEGZ.
 **What the stream carries**
 
 - R-MG4R6: The stream is protocol-neutral: events and inputs name no vendor or protocol, carry the protocol-session
-  phase and live phase changes (detail), and mark a Restart boundary with one frozen information notice text.
+  phase and live phase changes, the held prompts with live queue updates and a viewer's retraction of one (detail), and
+  mark a Restart boundary with one frozen information notice text.
 - R-5B6V2: Each tool call gets a unique supervisor-minted `id` across `/clear`, Restart, and lost output (pre-format-3
   checkpoints and lost-output cases in detail); a start matching a running call's agent ID keeps its `id`.
 - R-119V8: A viewer's `new_conversation` input asks the driver to discard held prompts on a ready run and, if possible,
@@ -34,10 +35,10 @@ than a grid is R-HJEGZ.
 - R-W3HK1: Each message is one `t`-tagged JSON object in one data frame, in both directions; the format follows the
   protocol version, like the grid's (R-D8EV6).
 - R-6A50T: Attach catch-up is one snapshot naming the run (input reaches only that run; `unknown` matches none), phase,
-  state, held prompts, pending permission requests with exact actions, and bounded transcript (while starting or failed,
-  a bounded prefix of the current run's checkout-preparation notices pinned ahead of the newest suffix that fits),
-  followed by live events; no nested snapshot or replayed phase change (prompt/turn ordering, a turn's unchanging start
-  time and load replay in detail).
+  state, held prompts with their ids, pending permission requests with exact actions, and bounded transcript (while
+  starting or failed, a bounded prefix of the current run's checkout-preparation notices pinned ahead of the newest
+  suffix that fits), followed by live events; no nested snapshot, replayed phase change or replayed queue update
+  (prompt/turn ordering, queue updates, a turn's unchanging start time and load replay in detail).
 - R-BGGMT: A viewer draws a diff as changed lines only; permission request diffs drop only byte-identical surrounding
   lines so both draw identically (R-2G0T3); changing either side bumps the protocol (detail).
 
@@ -59,9 +60,10 @@ The vocabulary is what agent protocols share: text and thought deltas, tool call
 body, a plan, permission requests with option IDs and labels, turns with a stop reason, the session's advertised modes,
 configuration options (model, effort and others) and commands, whether the agent takes a prompt while a turn is open,
 notices (checkout preparation, information, warnings, errors), an output gap, the user's prompt as sent or as a load
-replays it, the agent's exit, and the phase of its protocol session with each change of it. The experimental callout is
-the viewer's own, not an event. Whether the agent takes a prompt mid-turn is the supervisor's answer for that agent, not
-something its protocol reports, and the session metadata carries it as a neutral flag.
+replays it, the prompts waiting for the agent with each change to them (a queue update), the agent's exit, and the phase
+of its protocol session with each change of it. The experimental callout is the viewer's own, not an event. Whether the
+agent takes a prompt mid-turn is the supervisor's answer for that agent, not something its protocol reports, and the
+session metadata carries it as a neutral flag.
 
 The phase is where the agent's protocol session stands, whatever protocol it speaks: starting (prompts are held until it
 is ready, though any sent as it becomes ready are relayed before the move is told: R-6A50T), ready, failed (the run
@@ -75,9 +77,9 @@ shared constant (`RESTART_SEPARATOR`), not an event of its own, so a viewer find
 text. The supervisor writes it, and reads it to keep the current run's checkout notices across a load's replay
 (R-A6JEC). It is kept in checkpoints, so changing the text would leave earlier runs' lines unrecognized.
 
-The inputs are what the user does in the direct surface: send a prompt, cancel the turn, answer a permission request,
-change the mode or a configuration option, and discard waiting prompts and ask for a fresh conversation on the running
-agent (R-119V8).
+The inputs are what the user does in the direct surface: send a prompt, take a waiting prompt back by its id
+(`retract_queued`, R-6A50T), cancel the turn, answer a permission request, change the mode or a configuration option,
+and discard waiting prompts and ask for a fresh conversation on the running agent (R-119V8).
 
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::every_output_variant_round_trips,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::every_output_variant_is_covered,
@@ -162,20 +164,29 @@ recent transcript that fits — pinning a bounded prefix of the current run's ch
 newest suffix while the phase is starting or failed — with `earlier_omitted` set whenever events were dropped before or
 between. The pinned notices come after the last Restart separator, so none the snapshot keeps follows them. It holds
 these within the output bound (R-7KWMV); what gives way first is the supervisor's (R-ZE9PQ). The phase is required: a
-viewer has no safe default for it. Every other event but a phase change can appear in its transcript, so a viewer
-renders replayed and live events alike. A turn keeps the start time its `TurnStarted` carried for as long as it exists,
-across checkpoints and adoptions, and the snapshot's turn in progress carries that same time: a viewer tells a Restart's
-new turn from an earlier run's turn of the same number by it (R-W4Y0S).
+viewer has no safe default for it. Every other event but a phase change or a queue update can appear in its transcript,
+so a viewer renders replayed and live events alike. A turn keeps the start time its `TurnStarted` carried for as long as
+it exists, across checkpoints and adoptions, and the snapshot's turn in progress carries that same time: a viewer tells
+a Restart's new turn from an earlier run's turn of the same number by it (R-W4Y0S).
 
 A phase change is live only. It tells a viewer that the phase changed since the snapshot or the change before it; in a
 transcript, replayed after the snapshot's own phase, it would set a stale one. A snapshot whose transcript holds one is
 refused as one nesting a snapshot is.
 
+Each held prompt carries an id the supervisor gave it, required on the wire, which a viewer quotes to take that prompt
+back (`retract_queued`); the id holds only within one supervisor process and changes when the supervisor rebuilds its
+runtime from a checkpoint (R-ACCKR), so a viewer takes ids from its latest snapshot or queue update, never from memory.
+Every change to the held prompts after the snapshot comes live as a queue update holding the whole list, which replaces
+the viewer's copy; one that took a prompt back at a viewer's request names its id, so that viewer can return the prompt
+to its editor. A queue update is live only, like a phase change: in a transcript it would put back prompts that have
+since left, and a snapshot whose transcript holds one is refused the same way.
+
 A prompt's `UserPrompt` comes when the prompt goes to the agent, directly followed by its turn's `TurnStarted`, with no
-event between them; a held prompt is visible only in a snapshot's held prompts and leaves without a `UserPrompt` if
-discarded. A viewer whose prompt's fate a reconnect cut off therefore finds it in the transcript or among the held
-prompts, and calls it unsent only when it is in neither (R-PXT0D). If a clear followed that send and neither shows it,
-its fate stays uncertain (R-A70GF). A discard refreshes the snapshot without a delivery event.
+event between them; a held prompt that goes to the agent leaves the held list by a queue update before its `UserPrompt`,
+and one discarded or taken back leaves by a queue update alone. A viewer whose prompt's fate a reconnect cut off
+therefore finds it in the transcript or among the held prompts, and calls it unsent only when it is in neither
+(R-PXT0D). If a clear followed that send and neither shows it, its fate stays uncertain (R-A70GF). A discard also still
+makes the supervisor detach its viewers, so each gets a fresh snapshot (R-ZE9PQ).
 
 A `session/load` replay (R-TK73X) carries the conversation's earlier prompts as `UserPrompt` events too, with no
 `TurnStarted` after them, and runs only while the phase is starting. No prompt goes to the agent before it is ready
@@ -189,6 +200,11 @@ enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::snapshot_trans
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_discard_refreshes_the_queue_and_keeps_the_question,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::clear_leaves_a_missing_send_out_of_an_empty_editor,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::snapshot_transcript_refuses_a_phase_change,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::snapshot_transcript_refuses_a_queue_update,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::a_queued_prompts_id_is_required_and_a_queue_update_is_bounded,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::every_queue_change_is_one_whole_queue_update_ahead_of_the_echo,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::held_prompts_follow_the_supervisors_queue_updates,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_prompt_with_a_held_prompts_text_leaves_the_held_list_alone,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::the_phase_is_pinned_and_required,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_loads_replayed_prompts_come_while_starting_and_the_launch_turn_before_ready,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_replayed_prompt_while_starting_does_not_hold_the_queue,

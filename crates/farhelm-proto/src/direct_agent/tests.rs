@@ -161,9 +161,19 @@ fn every_event() -> Vec<DirectAgentOutput> {
 /// One of every live-only output event: those that describe the session's state as it changes and never sit in a
 /// snapshot's transcript, so [`snapshot`] cannot carry them the way it carries [`every_event`].
 fn live_only_events() -> Vec<DirectAgentOutput> {
-    vec![DirectAgentOutput::PhaseChanged {
-        phase: DirectAgentPhase::SessionLost,
-    }]
+    vec![
+        DirectAgentOutput::PhaseChanged {
+            phase: DirectAgentPhase::SessionLost,
+        },
+        DirectAgentOutput::QueueUpdated {
+            prompts: vec![QueuedPrompt {
+                id: 7,
+                text: "and then the tests".into(),
+                attachments: vec!["/home/u/.farhelm/uploads/log.txt".into()],
+            }],
+            retracted: Some(6),
+        },
+    ]
 }
 
 /// A snapshot holding every transcript event in its transcript and a pending permission.
@@ -182,6 +192,7 @@ fn snapshot() -> DirectAgentOutput {
         }),
         pending_permissions: vec![request()],
         queued_prompts: vec![QueuedPrompt {
+            id: 7,
             text: "and then the tests".into(),
             attachments: vec!["/home/u/.farhelm/uploads/log.txt".into()],
         }],
@@ -240,6 +251,7 @@ fn every_input() -> Vec<DirectAgentInput> {
             mode_id: "auto".into(),
         },
         DirectAgentInput::NewConversation,
+        DirectAgentInput::RetractQueued { id: 3 },
     ];
     for input in &all {
         match input {
@@ -248,7 +260,8 @@ fn every_input() -> Vec<DirectAgentInput> {
             | DirectAgentInput::RespondPermission { .. }
             | DirectAgentInput::SetConfigOption { .. }
             | DirectAgentInput::SetMode { .. }
-            | DirectAgentInput::NewConversation => {}
+            | DirectAgentInput::NewConversation
+            | DirectAgentInput::RetractQueued { .. } => {}
         }
     }
     all
@@ -257,7 +270,7 @@ fn every_input() -> Vec<DirectAgentInput> {
 /// Every output variant's wire tag, one per variant. The exhaustive match in [`every_output_variant_is_covered`] maps
 /// each variant to its tag, so a new variant fails to compile there until it has one, and its tag must then be listed
 /// here for the fixture check to pass.
-const OUTPUT_TAGS: [&str; 17] = [
+const OUTPUT_TAGS: [&str; 18] = [
     "snapshot",
     "user_prompt",
     "assistant_text_delta",
@@ -275,6 +288,7 @@ const OUTPUT_TAGS: [&str; 17] = [
     "output_gap",
     "exited",
     "phase_changed",
+    "queue_updated",
 ];
 
 /// The fixtures cover exactly the output variants in [`OUTPUT_TAGS`], and each fixture's `t` on the wire is its
@@ -308,6 +322,7 @@ fn every_output_variant_is_covered() {
             DirectAgentOutput::OutputGap { .. } => "output_gap",
             DirectAgentOutput::Exited { .. } => "exited",
             DirectAgentOutput::PhaseChanged { .. } => "phase_changed",
+            DirectAgentOutput::QueueUpdated { .. } => "queue_updated",
         };
         let wire: serde_json::Value = serde_json::from_slice(&event.encode().unwrap()).unwrap();
         assert_eq!(wire["t"], tag, "{event:?}");
@@ -352,6 +367,31 @@ fn json_shape_is_pinned() {
     assert_eq!(
         String::from_utf8(DirectAgentInput::NewConversation.encode().unwrap()).unwrap(),
         r#"{"t":"new_conversation"}"#
+    );
+    assert_eq!(
+        String::from_utf8(DirectAgentInput::RetractQueued { id: 4 }.encode().unwrap()).unwrap(),
+        r#"{"t":"retract_queued","id":4}"#
+    );
+    let queued = QueuedPrompt {
+        id: 4,
+        text: "next".into(),
+        attachments: vec![],
+    };
+    let update = DirectAgentOutput::QueueUpdated {
+        prompts: vec![queued.clone()],
+        retracted: None,
+    };
+    assert_eq!(
+        String::from_utf8(update.encode().unwrap()).unwrap(),
+        r#"{"t":"queue_updated","prompts":[{"id":4,"text":"next"}]}"#
+    );
+    let retraction = DirectAgentOutput::QueueUpdated {
+        prompts: vec![],
+        retracted: Some(4),
+    };
+    assert_eq!(
+        String::from_utf8(retraction.encode().unwrap()).unwrap(),
+        r#"{"t":"queue_updated","prompts":[],"retracted":4}"#
     );
     let finished = DirectAgentOutput::TurnFinished {
         turn: 2,
@@ -603,6 +643,73 @@ fn snapshot_transcript_refuses_a_phase_change() {
     assert!(nested.encode().is_err());
     let bytes = serde_json::to_vec(&nested).unwrap();
     assert!(DirectAgentOutput::decode(&bytes).is_err());
+}
+
+/// Why: a queue update is live-only (R-6A50T). The snapshot's `queued_prompts` is the queue as of the attach; an update
+/// replayed from a transcript would put back prompts that have since been sent, taken back or discarded, and a viewer
+/// would show them as still waiting.
+///
+/// Specified: a snapshot whose transcript holds a queue update is refused by `validate`, by `encode` and by `decode`,
+/// while the same event outside a snapshot is valid.
+#[test]
+fn snapshot_transcript_refuses_a_queue_update() {
+    let DirectAgentOutput::Snapshot(mut inner) = snapshot() else {
+        unreachable!()
+    };
+    let update = DirectAgentOutput::QueueUpdated {
+        prompts: inner.queued_prompts.clone(),
+        retracted: None,
+    };
+    assert!(update.validate().is_ok());
+    inner.transcript.push(update);
+    let nested = DirectAgentOutput::Snapshot(inner);
+    assert!(nested.validate().is_err());
+    assert!(nested.encode().is_err());
+    let bytes = serde_json::to_vec(&nested).unwrap();
+    assert!(DirectAgentOutput::decode(&bytes).is_err());
+}
+
+/// Why: a viewer retracts a waiting prompt by quoting its id back (R-6A50T, R-HCKBW). A peer that left the id out
+/// would decode as some default, and a retraction built on it could take back a prompt the user never chose, so the
+/// field must be required rather than defaulted. A queue update must also hold to the same bounds a snapshot's queue
+/// does, since it carries the same list.
+///
+/// Specified: a queued prompt without `id` is refused at decode, in a snapshot and in a queue update alike; a queue
+/// update listing more prompts than the list bound, or a prompt with a relative attachment path, is refused.
+#[test]
+fn a_queued_prompts_id_is_required_and_a_queue_update_is_bounded() {
+    assert!(
+        DirectAgentOutput::decode(br#"{"t":"queue_updated","prompts":[{"text":"next"}]}"#).is_err()
+    );
+    assert!(
+        DirectAgentOutput::decode(
+            br#"{"t":"snapshot","phase":"ready","run":"unknown","meta":{},"queued_prompts":[{"text":"next"}]}"#
+        )
+        .is_err()
+    );
+    assert!(
+        DirectAgentOutput::decode(br#"{"t":"queue_updated","prompts":[{"id":1,"text":"next"}]}"#)
+            .is_ok()
+    );
+    let prompt = |id| QueuedPrompt {
+        id,
+        text: "p".into(),
+        attachments: vec![],
+    };
+    let too_many = DirectAgentOutput::QueueUpdated {
+        prompts: (1..=DIRECT_AGENT_MAX_LIST as u64 + 1).map(prompt).collect(),
+        retracted: None,
+    };
+    assert!(too_many.validate().is_err());
+    let relative = DirectAgentOutput::QueueUpdated {
+        prompts: vec![QueuedPrompt {
+            id: 1,
+            text: "p".into(),
+            attachments: vec!["relative.txt".into()],
+        }],
+        retracted: None,
+    };
+    assert!(relative.validate().is_err());
 }
 
 /// Why: R-2G0T3 and R-N40W8: the ask bar shows the action a request carries, not a transcript row, so the action's

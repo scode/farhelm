@@ -252,9 +252,9 @@ Every alert, waiting or blocked, waits out the grace period before it is sent. I
 meanwhile that they are attending to that session: switching to it in an active window once the app shows it as waiting;
 typing into its terminal or clicking in it when the running program has mouse reporting on; or pressing a key, clicking
 or scrolling inside it while it is open in an active window and shows as waiting. For a directly integrated agent,
-sending a prompt, answering a permission question, cancelling the turn or clearing the conversation counts as typing
-into its terminal, and a key, click or scroll inside its waiting direct-agent surface counts the same way; changing its
-mode or a setting such as its model does not.
+sending a prompt, retracting a queued prompt, answering a permission question, cancelling the turn or clearing the
+conversation counts as typing into its terminal, and a key, click or scroll inside its waiting direct-agent surface
+counts the same way; changing its mode or a setting such as its model does not.
 
 Accepted gaps: switching to a session during the brief window after the helm observes a wait or blocked report and
 before the desktop app receives the updated row sends no switch attention signal and does not withdraw the alert;

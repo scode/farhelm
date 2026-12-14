@@ -97,6 +97,23 @@
 //! checkpoint sooner without the wait would not do: the connection can be
 //! lost before any checkpoint is accepted.
 //!
+//! ## Publishing a removal from the queue (R-650Q4)
+//!
+//! A `/clear` that discards waiting prompts, and a viewer taking one back
+//! (`DirectAgentInput::RetractQueued`), remove prompts from the queue and
+//! send the agent nothing. A core rebuilt from a checkpoint taken before
+//! the removal still holds those prompts and will send them in turn. So a
+//! removal is held back the same way a cleared conversation is: the step
+//! asks for a checkpoint at once, and its events, and every later step's,
+//! reach no viewer until the host accepts one holding it
+//! (`Core::queue_change_unsaved`); a new attach is refused meanwhile, since
+//! its snapshot would already show the removal. Once accepted, a rebuilt
+//! core holds the queue as the user left it. A connection lost first
+//! takes the withheld events with the core, so nobody was shown a removal
+//! that did not hold; the replacement then warns that removed prompts may
+//! still be sent (`Core::warn_about_lost_input`), since nothing else would
+//! tell the user the removal was undone.
+//!
 //! ## Deferring the agent's output (R-PS4ZX)
 //!
 //! A checkpoint holds every unwritten message, and one holding more than
@@ -156,7 +173,9 @@ use super::checkpoint::{
     self, CheckpointV1Out, ExitV1, IntentV1, MAX_INTENT_BYTES, MAX_INTENTS, MAX_PARTIAL,
     MAX_STDERR_TAIL, Restored, RuntimeV1Out, Unreadable,
 };
-use super::driver::{DirectAgentDriver, DriverPhase, Effects, LaunchPlan, OutboundKind, Rehydrate};
+use super::driver::{
+    DirectAgentDriver, DriverPhase, Effects, LaunchPlan, OutboundKind, QueueRemoval, Rehydrate,
+};
 use super::transcript::{
     Transcript, clamp_text, current_run_checkout_notices, fit_event, snapshot,
 };
@@ -457,24 +476,33 @@ pub(crate) struct Core {
     /// Something a checkpoint carries changed since the last one.
     dirty: bool,
     /// The next flush should checkpoint at once, even when the input
-    /// changed only the queue (adding a prompt or discarding it).
+    /// changed only the queue (adding a prompt, discarding or retracting
+    /// one).
     urgent: bool,
     /// The transcript was replaced or queued prompts discarded since
     /// viewers last caught up. Either needs a new snapshot (`sync_viewers`).
+    /// A discard still ends viewers' streams although its queue update
+    /// carries it, because the desktop app settles its own `/clear` from
+    /// that snapshot (`CONTRACT.md`, R-ZE9PQ); a retraction does not.
     reset_viewers: bool,
     /// Local order for checkpoint acceptance ([`Self::recorded_through`]).
-    /// A discard or a clear's opening ([`Self::unsaved_opening`]) shares
-    /// this order with intents but takes no position in the host's input
-    /// stream.
+    /// A queue removal ([`Self::unsaved_queue_change`]) or a clear's opening
+    /// ([`Self::unsaved_opening`]) shares this order with intents but takes
+    /// no position in the host's input stream.
     next_input_seq: u64,
-    /// Sequence of the latest discard still awaiting checkpoint acceptance.
-    /// Its checkpoint covers all earlier ones too. After a restart the
-    /// stored queue alone is authoritative.
-    unrecorded_discard: Option<u64>,
+    /// Sequence of the latest removal from the queue at the user's request
+    /// (a `/clear`'s discard or a retraction, `Effects::queue_removal`)
+    /// that no checkpoint the host accepted holds yet. Its checkpoint
+    /// covers all earlier ones too. Until then nothing reaches viewers and
+    /// an attach is refused (module docs, "Publishing a removal from the
+    /// queue"), and a core replaced meanwhile makes its replacement warn
+    /// that the removed prompts may still be sent. Not checkpointed: a core
+    /// rebuilt from a checkpoint holding the removal has it saved.
+    unsaved_queue_change: Option<u64>,
     /// The recovery warnings this core was given when it replaced a live
     /// one ([`Self::warn_about_lost_input`], R-650Q4): each lost message,
     /// each queued prompt the stored checkpoint missed, and the risk that a
-    /// discarded prompt is sent after all. They went into the transcript
+    /// discarded or retracted prompt is sent after all. They went into the transcript
     /// the checkpoint restored, so if an opening inherited on adoption then
     /// replaces that transcript (its answer replayed from the journal, or
     /// still to come), each is issued again in the new one, or no viewer
@@ -569,7 +597,7 @@ impl Core {
             urgent: false,
             reset_viewers: false,
             next_input_seq: 0,
-            unrecorded_discard: None,
+            unsaved_queue_change: None,
             repeat_recovery_warnings: Vec::new(),
             unsaved_opening: None,
             deferred: false,
@@ -638,7 +666,7 @@ impl Core {
             urgent: false,
             reset_viewers: false,
             next_input_seq,
-            unrecorded_discard: None,
+            unsaved_queue_change: None,
             repeat_recovery_warnings: Vec::new(),
             unsaved_opening: None,
             deferred: false,
@@ -1218,7 +1246,29 @@ impl Core {
 
     /// What a viewer (or a prompt delivered for another agent) asks of the
     /// agent. An `Err` is a refusal with nothing sent or discarded.
+    ///
+    /// A retraction is taken whatever else holds input back: it sends the
+    /// agent nothing, so it cannot grow the write-ahead record that
+    /// backpressure protects (R-PS4ZX), as with
+    /// `DirectAgentDriver::on_undelivered`. An ended run has normally
+    /// dropped its queue, which makes a retraction the no-op it is for any
+    /// prompt already gone (R-HCKBW); the exception is the grace after the
+    /// agent closes its output, when the queue is not dropped yet and taking
+    /// a prompt back is still a real removal. Only a retraction that removed
+    /// something asks for a checkpoint, through `apply`.
     pub(crate) fn on_input(&mut self, input: DirectAgentInput, now_ms: u64) -> Result<(), String> {
+        if let DirectAgentInput::RetractQueued { .. } = input {
+            let mut out = Effects::default();
+            self.driver.on_input(input, &self.plan, now_ms, &mut out)?;
+            debug_assert!(
+                out.outbound.is_empty(),
+                "a retraction sent the agent something"
+            );
+            if !out.is_empty() {
+                self.apply(out, now_ms);
+            }
+            return Ok(());
+        }
         if self.ended() {
             return Err("the agent is no longer running".to_string());
         }
@@ -1270,21 +1320,25 @@ impl Core {
 
     /// How many of this core's queued prompts `restored`'s driver does not
     /// hold: prompts accepted after the stored checkpoint was taken, which
-    /// the core rebuilt from it will never send.
+    /// the core rebuilt from it will never send. Prompts are matched by
+    /// text and attachments alone: a restored driver gives every prompt a
+    /// fresh id, so the same prompt never has the same id in both.
     fn queued_prompts_missing_from(&self, restored: &Core) -> usize {
         let mut kept = restored.driver.queued_prompts();
         self.driver
             .queued_prompts()
             .into_iter()
-            .filter(
-                |prompt| match kept.iter().position(|other| other == prompt) {
+            .filter(|prompt| {
+                match kept.iter().position(|other| {
+                    other.text == prompt.text && other.attachments == prompt.attachments
+                }) {
                     Some(index) => {
                         kept.remove(index);
                         false
                     }
                     None => true,
-                },
-            )
+                }
+            })
             .count()
     }
 
@@ -1323,13 +1377,15 @@ impl Core {
                     .to_string(),
             );
         }
-        // An older checkpoint can put a discarded prompt back in the queue.
-        // The user needs this warning even if replay immediately sends the
-        // prompt into a fresh conversation.
-        if old.unrecorded_discard.is_some() {
+        // An older checkpoint can put a discarded or retracted prompt back
+        // in the queue. Viewers were never shown the removal (it waited for
+        // a checkpoint), but the user asked for it, and the prompt may now
+        // be sent: the user needs this warning even if replay immediately
+        // sends the prompt into a fresh conversation.
+        if old.unsaved_queue_change.is_some() {
             warnings.push(
-                "The connection to the agent's host was lost. Prompts discarded by /clear may \
-                 still be sent. Check the current queue before using /clear again."
+                "The connection to the agent's host was lost. Prompts discarded by /clear or \
+                 taken back from the queue may still be sent. Check the current queue."
                     .to_string(),
             );
         }
@@ -1348,8 +1404,8 @@ impl Core {
                 intent.recorded = true;
             }
         }
-        if self.unrecorded_discard.is_some_and(|seq| seq < mark) {
-            self.unrecorded_discard = None;
+        if self.unsaved_queue_change.is_some_and(|seq| seq < mark) {
+            self.unsaved_queue_change = None;
         }
         if self.unsaved_opening.is_some_and(|seq| seq < mark) {
             self.unsaved_opening = None;
@@ -1361,6 +1417,14 @@ impl Core {
     /// the driver's, but not yet the session's to show or act on.
     pub(crate) fn opening_unsaved(&self) -> bool {
         self.unsaved_opening.is_some()
+    }
+
+    /// Whether the user removed prompts from the queue in a step no
+    /// checkpoint the host accepted holds yet
+    /// ([`Self::unsaved_queue_change`]): viewers are shown nothing from
+    /// that step on, and an attach is refused, until one does.
+    pub(crate) fn queue_change_unsaved(&self) -> bool {
+        self.unsaved_queue_change.is_some()
     }
 
     /// The first sequence number outside a checkpoint taken now. Take it
@@ -1437,12 +1501,19 @@ impl Core {
             events,
             rehydrate,
             fresh_transcript,
-            discarded_prompts,
+            queue_removal,
         } = out;
-        if discarded_prompts {
-            self.unrecorded_discard = Some(self.next_input_seq);
+        // A removal at the user's request waits for a checkpoint before any
+        // viewer sees it (module docs, "Publishing a removal from the
+        // queue"), so the step asks for one at once.
+        if let Some(removal) = queue_removal {
+            self.unsaved_queue_change = Some(self.next_input_seq);
             self.next_input_seq += 1;
-            self.reset_viewers = true;
+            self.urgent = true;
+            match removal {
+                QueueRemoval::Discarded => self.reset_viewers = true,
+                QueueRemoval::Retracted => {}
+            }
         }
         // A cleared conversation starts an empty transcript, with no mark
         // of earlier events omitted, before this step's events: they are
@@ -2593,10 +2664,12 @@ impl DirectAgentHandle {
 
     /// A viewer's catch-up snapshot and the live events after it, in
     /// batches of whole runtime steps ([`DirectEventBatch`]). Refused unless
-    /// the runtime is connected to its host, with the link's reason. The
-    /// receiver closes on re-adoption, transcript replacement, a `/clear`
-    /// discarding queued prompts, a host found unusable for good or gone, or
-    /// runtime closure. Reattach for the current transcript and queue (R-ZE9PQ).
+    /// the runtime is connected to its host, with the link's reason, and
+    /// while a cleared conversation or a removal from the queue waits for a
+    /// checkpoint (module docs). The receiver closes on re-adoption,
+    /// transcript replacement, a `/clear` discarding queued prompts, a host
+    /// found unusable for good or gone, or runtime closure. Reattach for the
+    /// current transcript and queue (R-ZE9PQ).
     pub(crate) fn attach(
         &self,
     ) -> Result<(DirectAgentOutput, broadcast::Receiver<DirectEventBatch>), NotServing> {
@@ -2625,6 +2698,13 @@ impl DirectAgentHandle {
             // reached while connected (above), so "shortly" is honest.
             Some(core) if core.opening_unsaved() => Err(NotServing(
                 "the agent's new conversation is not saved yet; attach again shortly".to_string(),
+            )),
+            // Likewise a removal from the queue: the snapshot would already
+            // list the queue without the removed prompts (module docs,
+            // "Publishing a removal from the queue").
+            Some(core) if core.queue_change_unsaved() => Err(NotServing(
+                "the agent's prompt queue change is not saved yet; attach again shortly"
+                    .to_string(),
             )),
             Some(core) => Ok((core.snapshot(), state.viewers.subscribe())),
             None => Err(NotServing(unserved_link(&link))),
@@ -2892,24 +2972,26 @@ fn publish(core: &mut Core, viewers: &broadcast::Sender<DirectEventBatch>) {
 /// lock, so an attach pairs its snapshot with exactly the events after it.
 ///
 /// A `session/load` replay starting or failing and a fresh conversation
-/// replace the transcript. A discard can leave the conversation intact
-/// but removes held prompts that will never get a `UserPrompt` event.
-/// Neither change can reach a viewer through live events alone (R-6A50T).
-/// End the old receivers so each viewer attaches again. Taking the
-/// snapshot under this same lock keeps a new viewer from subscribing
-/// to the channel that served the old state (R-05KGH).
+/// replace the transcript, which no live event can do (R-6A50T). A
+/// `/clear`'s discard has a live queue update, but the desktop app still
+/// settles its own `/clear` from a fresh snapshot, so it too ends the
+/// receivers (R-ZE9PQ). End the old receivers so each viewer attaches
+/// again. Taking the snapshot under this same lock keeps a new viewer from
+/// subscribing to the channel that served the old state (R-05KGH).
 ///
-/// While a cleared conversation is unsaved ([`Core::opening_unsaved`]),
-/// nothing goes out: the viewers keep the old conversation and its
-/// receivers, and the switch's events wait with every later step's, until
-/// the host accepts a checkpoint holding it. Then the pending reset ends
-/// the receivers as above, and the snapshot they attach again with carries
-/// what the waiting events said.
+/// While a cleared conversation or a removal from the queue is unsaved
+/// ([`Core::opening_unsaved`], [`Core::queue_change_unsaved`]), nothing
+/// goes out: the viewers keep what they were last shown and their
+/// receivers, and the step's events wait with every later step's, until
+/// the host accepts a checkpoint holding it. Then the waiting events go
+/// out in order as one batch, or a pending reset ends the receivers as
+/// above and the snapshot they attach again with carries what the waiting
+/// events said.
 fn sync_viewers(state: &mut SharedState) {
     let Some(core) = state.core.as_mut() else {
         return;
     };
-    if core.opening_unsaved() {
+    if core.opening_unsaved() || core.queue_change_unsaved() {
         return;
     }
     if core.take_reset_viewers() {
@@ -3373,8 +3455,12 @@ async fn serve(
             .checkpoint_stored;
     let restored = tokio::task::spawn_blocking(move || {
         let restored = checkpoint::decode(&blob)?;
-        let (driver, protocol) =
-            super::restore_driver(kind, &restored.protocol, restored.driver.clone())?;
+        let (driver, protocol) = super::restore_driver(
+            kind,
+            &restored.protocol,
+            restored.driver.clone(),
+            super::QueuedPromptIds::process(),
+        )?;
         Ok::<_, Unreadable>(Core::restore(restored, offset, driver, protocol))
     })
     .await;

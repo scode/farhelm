@@ -22,8 +22,9 @@ reclaim do with agent hosts.
 
 **Viewers**
 
-- R-05KGH: Take a viewer's snapshot and receiver in one lock, only while connected; replace the channel on re-adoption,
-  transcript replay, checkpointed `/clear`, nonempty queue discard or a host refused for good or gone.
+- R-05KGH: Take a viewer's snapshot and receiver in one lock, only while connected and while no cleared conversation or
+  queue removal awaits its checkpoint; replace the channel on re-adoption, transcript replay, checkpointed `/clear`,
+  checkpointed nonempty queue discard or a host refused for good or gone.
 
 **The checkpoint body**
 
@@ -135,9 +136,12 @@ conversation, and replaces the channel once the host has accepted a checkpoint h
 adds (the new conversation's metadata) reach only viewers attached after it. Until then nothing is published: the
 viewers keep the old conversation and their receivers, the events of that step and later ones wait, and an attach is
 refused, to retry, since a runtime rebuilt from an older checkpoint can still end the clear in the old conversation
-(`CONTRACT.md`, R-BWGME). Discarding a nonempty queue replaces the channel too, even if the conversation stays. Held
-rows are snapshot state. A discarded prompt will never have a delivery event to remove its row. Otherwise viewers keep
-their receivers until that answer and on a refusal.
+(`CONTRACT.md`, R-BWGME). A removal from the queue at the user's request (a clear's discard or a retraction) is held
+back the same way until a checkpoint holds it (`CONTRACT.md`, R-650Q4): nothing is published and an attach is refused
+meanwhile, since the snapshot would already show the queue without the removed prompts. Then a retraction's events go
+out on the same channel, its queue update carrying the change, while a nonempty discard replaces the channel even if the
+conversation stays, for the desktop app's own `/clear` (`CONTRACT.md`, R-ZE9PQ). Otherwise viewers keep their receivers
+until that answer and on a refusal.
 
 enforced_by: test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_readoption_ends_its_viewers,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_host_that_becomes_unusable_ends_its_viewers,
@@ -150,7 +154,8 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_fresh_transc
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_starts_an_empty_transcript_and_stays_idle,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_attach_waits_for_the_cleared_conversation_to_be_saved,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_that_does_not_happen_keeps_the_transcript_and_its_viewers,
-review
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_retraction_reaches_viewers_once_a_checkpoint_holds_it,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_attach_waits_for_a_retraction_to_be_saved, review
 
 ### R-FTVTY: Frozen and tolerant parts
 
@@ -419,14 +424,14 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::a_direct_agent_starts_streams_an
 Closing a runtime ends its connection only; the host keeps the agent running and its output in its journal for the next
 supervisor (R-1PMHJ). Every message the runtime sends is in an accepted checkpoint before its bytes go out (R-650Q4).
 The next runtime replays output after the stored checkpoint. An input change missing from that checkpoint, including a
-queue discard, can be lost. Closing waits, up to the stop's deadline, for each runtime to let go of its host; one whose
-host has gone holds nothing already. The stop sets `stopping` under the session map's lock before it closes anything, so
-a create or Restart that publishes a runtime afterwards must close it at publication (`publishable_direct`), as
-`publishable` does for a terminal host; otherwise that runtime would hold the host past the stop. A failed Restart or
-Delete that republishes a runtime decides whether to start one under that same lock. The runtimes on the map close only
-after the stop's wait for new windows to hold their version (R-PZH2F), beside the final close of terminal hosts, not
-while their checkpoints are gathered; a runtime closed at publication is marked as closed for the stop, so that wait
-still waits for its window.
+queue discard or a retraction, can be lost; viewers were never shown such a removal (`CONTRACT.md`, R-650Q4). Closing
+waits, up to the stop's deadline, for each runtime to let go of its host; one whose host has gone holds nothing already.
+The stop sets `stopping` under the session map's lock before it closes anything, so a create or Restart that publishes a
+runtime afterwards must close it at publication (`publishable_direct`), as `publishable` does for a terminal host;
+otherwise that runtime would hold the host past the stop. A failed Restart or Delete that republishes a runtime decides
+whether to start one under that same lock. The runtimes on the map close only after the stop's wait for new windows to
+hold their version (R-PZH2F), beside the final close of terminal hosts, not while their checkpoints are gathered; a
+runtime closed at publication is marked as closed for the stop, so that wait still waits for its window.
 
 enforced_by: test:crates/farhelm/tests/e2e/direct_agents.rs::a_pending_permission_survives_a_supervisor_restart,
 test:crates/farhelm-supervisor/src/service/core/direct_agents.rs::a_runtime_republished_as_the_stop_begins_is_not_started,

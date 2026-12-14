@@ -35,6 +35,7 @@
     "phase": "ready",
     "queued_prompts": [
       {
+        "id": 1,
         "text": "after the clear"
       }
     ],
