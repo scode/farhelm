@@ -275,10 +275,11 @@ pub(crate) fn agent_line(
             }
             .text(" · ")
             .text(words::permission_display(Some(permission)));
-            // The launcher's one rule for which choices are explicit and how each is worded (`Model: gpt-6`), each a
-            // whole value escaped as the old card's peer runs were: the model is the host's text.
+            // The launcher's one rule for which choices are explicit and how each is worded (`Model: gpt-6`). The
+            // label is the app's words and the value the host's text in an isolate of its own (R-V21EK), so a
+            // right-to-left model ID cannot reorder the label before it.
             for choice in explicit_before_permissions(selection) {
-                line = line.text(" · ").host(&HostText::from_host(choice));
+                line = choice.append_to(line.text(" · "));
             }
         }
         SessionLaunch::Command(_) | SessionLaunch::Legacy { .. } => {

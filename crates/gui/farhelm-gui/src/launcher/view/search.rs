@@ -1418,19 +1418,18 @@ fn recent_lines(
                 .text_color(theme::color(quiet))
                 .when(shell, |line| {
                     line.child(
-                        HostSentence::new(part("selection"))
-                            .host(&HostText::from_host(summary_without_wrapper(
-                                selection,
-                                collections,
-                            )))
-                            .underline_matches(query),
+                        summary_without_wrapper(
+                            HostSentence::new(part("selection")),
+                            selection,
+                            collections,
+                        )
+                        .underline_matches(query),
                     )
                 })
                 .when(!shell, |line| {
-                    // A custom model id is host-supplied text, so the line is drawn escaped.
+                    // A custom model id is host-supplied text, so it is drawn escaped in an isolate of its own.
                     line.child(
-                        HostSentence::new(part("selection"))
-                            .host(&HostText::from_host(summary_before_permissions(selection)))
+                        summary_before_permissions(HostSentence::new(part("selection")), selection)
                             .text(" · Permissions: ")
                             .underline_matches(query),
                     )
@@ -1447,9 +1446,8 @@ fn recent_lines(
                 })
                 .when_some(wrapper_summary(selection), |line, wrapper| {
                     line.child(wrapper_tail(
-                        HostSentence::new(part("wrapper"))
-                            .text(" · ")
-                            .host(&HostText::from_host(wrapper))
+                        wrapper
+                            .append_to(HostSentence::new(part("wrapper")).text(" · "))
                             .underline_matches(query),
                     ))
                 }),

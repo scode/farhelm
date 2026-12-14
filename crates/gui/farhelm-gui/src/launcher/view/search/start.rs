@@ -29,8 +29,9 @@ use crate::harness;
 use crate::host_text::{HostSentence, HostText};
 use crate::launcher::draft::harness_label;
 use crate::launcher::recents::{
-    ALL_DEFAULTS, destination_label, experimental_setup, explicit_before_permissions,
-    permission_presentation, selection_summary, uses_guarded_default, wrapper_summary,
+    ALL_DEFAULTS, Choice, append_choices, destination_label, experimental_setup,
+    explicit_before_permissions, permission_presentation, selection_summary, uses_guarded_default,
+    wrapper_summary,
 };
 use crate::launcher::words::{EXPERIMENTAL_BADGE, EXPERIMENTAL_HINT};
 use crate::templates::{rows, summary};
@@ -297,15 +298,15 @@ impl Launcher {
                 StartRow::Recent(entry, placement) => {
                     let id = format!("launcher-recent-{index}");
                     let collections = self.store.read(cx).collections();
-                    let whole = HostSentence::new(format!("{id}-whole"))
-                        .host(&HostText::from_host(destination_label(entry)))
-                        .text(" · ")
-                        .host(placement)
-                        .text(" · ")
-                        .host(&HostText::from_host(selection_summary(
-                            &entry.selection,
-                            collections,
-                        )));
+                    let whole = selection_summary(
+                        HostSentence::new(format!("{id}-whole"))
+                            .host(&HostText::from_host(destination_label(entry)))
+                            .text(" · ")
+                            .host(placement)
+                            .text(" · "),
+                        &entry.selection,
+                        collections,
+                    );
                     let label = whole.accessible_name();
                     let help = super::recent_hover(
                         whole,
@@ -503,21 +504,20 @@ fn recent_choice(
         .text(":")
         .mono(&folder)
         .underline_matches(query);
-    let mut choices = explicit_before_permissions(selection);
+    // The wrapper first, then the explicit choices and a permission the row does not otherwise show. Each value the
+    // user or host supplied is a host part of its own, isolated from the app's labels (R-V21EK, R-N9C6S).
+    let mut choices: Vec<Choice> = wrapper_summary(selection).into_iter().collect();
+    choices.extend(explicit_before_permissions(selection));
     if !selection.harness.is_shell() && !yolo && !uses_guarded_default(selection) {
-        choices.push(format!("Permissions: {permission}"));
+        choices.push(Choice::permission(permission));
     }
-    if let Some(wrapper) = wrapper_summary(selection) {
-        choices.insert(0, wrapper);
-    }
-    let words = if choices.is_empty() && !yolo {
-        ALL_DEFAULTS.to_owned()
+    let details = HostSentence::new("launcher-recent-details");
+    let details = if choices.is_empty() && !yolo {
+        details.text(ALL_DEFAULTS)
     } else {
-        choices.join(" · ")
-    };
-    let details = HostSentence::new("launcher-recent-details")
-        .host(&HostText::from_host(words))
-        .underline_matches(query);
+        append_choices(details, &choices)
+    }
+    .underline_matches(query);
     // The title wraps rather than clips, so in a narrow pane an experimental agent's badge and a YOLO chip move to a
     // second line instead of being cut off (R-X7A0R: the badge marks every place the user chooses the agent).
     let title = div()

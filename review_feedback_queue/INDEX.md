@@ -579,10 +579,6 @@ consequences.
   — Direct-agent view leaks paste/timer tasks on retire, grows `seen_asks`/thoughts unbounded, normalizes away
   whitespace/CRLF in diffs, overwrites plan/meta on rebuild, and mis-toggles reused tool-call drawers.
 
-- [`trailing-experimental-recents-direction.md`](trailing-experimental-recents-direction.md) — Recent setups and saved
-  Cursor summaries can mix the experimental warning with right-to-left text from saved settings (also check retired Grok
-  (old) during triage).
-
 - [`trailing-codex-reviewer-drift-control.md`](trailing-codex-reviewer-drift-control.md) — The Codex isolation check
   rejects Guarded launches before it can test isolation.
 

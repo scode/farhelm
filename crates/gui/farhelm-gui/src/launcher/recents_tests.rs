@@ -8,10 +8,13 @@ use farhelm_proto::{
 };
 
 use super::recents::{
-    DraftDestination, RecentFilter, destination_label, explicit_before_permissions, merged,
-    permission_value, ranked, remembered_folder, selection_summary, strip,
-    summary_before_permissions, uses_guarded_default, wrapper_summary,
+    Choice, DraftDestination, RecentFilter, append_choices, destination_label,
+    explicit_before_permissions, merged, permission_value, ranked, remembered_folder,
+    selection_summary, strip, summary_before_permissions, summary_without_wrapper,
+    uses_guarded_default, wrapper_summary,
 };
+use crate::host_text::HostSentence;
+use crate::host_text::tests::paints_isolated;
 
 // ---- Fixtures ------------------------------------------------------------------------------------------------------
 
@@ -427,7 +430,21 @@ fn the_environments_launches_merge_by_each_sources_next_launch() {
     assert_eq!(merged(None, &[]), None);
 }
 
-// ---- A row's words -------------------------------------------------------------------------------------------------
+// ---- A row's words ------------------------------------------------------------------------------------------------
+
+/// `selection`'s whole summary, as a recent row's accessible name and hover help say it.
+fn summary(selection: &LaunchSelection, collections: &farhelm_helm_client::Collections) -> String {
+    selection_summary(HostSentence::new("summary"), selection, collections)
+        .accessible_name()
+        .to_string()
+}
+
+/// `choices` as one line of words, the way the strip's selection cell lists them.
+fn listed(choices: &[Choice]) -> String {
+    append_choices(HostSentence::new("choices"), choices)
+        .accessible_name()
+        .to_string()
+}
 
 /// The full summary names every choice, defaults included, then Custom's flags; the strip's cell names only what was
 /// set. Why: the accessible name and hover help say the whole setup, while the cell stays short (old
@@ -442,16 +459,16 @@ fn summaries_name_the_setup() {
         ..selection(LaunchHarness::Codex)
     };
     assert_eq!(
-        selection_summary(&saved, &collections),
+        summary(&saved, &collections),
         "Codex · Model: gpt-6-astra · Effort: High · Permissions: YOLO"
     );
     assert_eq!(
-        summary_before_permissions(&saved),
+        summary_before_permissions(HostSentence::new("before"), &saved).accessible_name(),
         "Model: gpt-6-astra · Effort: High"
     );
     assert_eq!(
-        explicit_before_permissions(&saved),
-        ["Model: gpt-6-astra", "Effort: High"]
+        listed(&explicit_before_permissions(&saved)),
+        "Model: gpt-6-astra · Effort: High"
     );
     assert!(explicit_before_permissions(&selection(LaunchHarness::Codex)).is_empty());
     let custom = LaunchSelection {
@@ -460,7 +477,7 @@ fn summaries_name_the_setup() {
         ..selection(LaunchHarness::Codex)
     };
     assert_eq!(
-        selection_summary(&custom, &collections),
+        summary(&custom, &collections),
         "Codex · Model: Default · Effort: Default · Permissions: Custom · --yolo 'a b'"
     );
     // Two entries that restore different wrappers need distinct compact labels and complete hover names.
@@ -471,9 +488,168 @@ fn summaries_name_the_setup() {
                 ..selection(harness)
             };
             let label = format!("Wrapper: env {prefix}");
-            assert_eq!(wrapper_summary(&saved).as_deref(), Some(label.as_str()));
-            assert!(selection_summary(&saved, &collections).ends_with(&label));
+            let wrapper = wrapper_summary(&saved).expect("a wrapper choice");
+            assert_eq!(listed(std::slice::from_ref(&wrapper)), label);
+            assert!(summary(&saved, &collections).ends_with(&label));
         }
+    }
+}
+
+/// A right-to-left override, the spoofing character a host value can carry to reorder the words around it.
+const RLO: char = '\u{202E}';
+
+/// Every value a user or host supplied to a recent setup is drawn in a direction isolate of its own, apart from the
+/// app's labels around it: the model, a custom effort, Custom's flags and the wrapper prefix in the full summary, the
+/// model and effort in the strip's cell. Why this matters: R-V21EK gives each host value its own isolate and R-N9C6S
+/// forbids folding host text into the app's words any other way; these summaries used to be one host part holding the
+/// labels too, so a right-to-left model ID could reorder "Model:" and the words after it (R-07RYQ keeps it escaped
+/// either way).
+///
+/// Specified, for a Codex setup with a model ID holding a right-to-left override, a custom effort, Custom flags and a
+/// wrapper prefix: the summary's drawn text paints the escaped model ID, the effort, the joined flags and the prefix
+/// each inside an isolate of its own, keeps every label outside them, and draws the override only escaped. The strip's
+/// choices isolate the model and the custom effort alike.
+#[test]
+fn each_saved_value_is_isolated_from_the_summarys_words() {
+    let collections = Default::default();
+    let model = format!("gemini-{RLO}neon");
+    let shown_model = "gemini-<U+202E>neon";
+    let saved = LaunchSelection {
+        model: Some(model.clone()),
+        effort: Some(farhelm_proto::LaunchEffortValue::Custom("turbo".into())),
+        permissions: Some(LaunchPermission::Custom),
+        permission_flags: Some(vec!["--allow".into(), "a b".into()]),
+        wrapper_prefix: Some(vec!["env".into(), "MODE=one".into()]),
+        ..selection(LaunchHarness::Codex)
+    };
+    let whole = selection_summary(HostSentence::new("summary"), &saved, &collections);
+    assert_eq!(
+        whole.accessible_name(),
+        format!(
+            "Codex · Model: {shown_model} · Effort: turbo · Permissions: Custom · \
+             --allow 'a b' · Wrapper: env MODE=one"
+        ),
+        "the premise: the summary names every choice"
+    );
+    let drawn = whole.drawn_text();
+    for value in [shown_model, "turbo", "--allow 'a b'", "env MODE=one"] {
+        assert!(
+            paints_isolated(&drawn, value),
+            "{value} is isolated in {drawn:?}"
+        );
+    }
+    for words in [
+        "Codex",
+        "Model:",
+        "Effort:",
+        "Permissions: Custom",
+        "Wrapper:",
+    ] {
+        assert!(
+            !paints_isolated(&drawn, words),
+            "{words} stays the app's own words in {drawn:?}"
+        );
+    }
+    assert!(
+        !drawn.contains(RLO),
+        "the override is drawn escaped, never as itself: {drawn:?}"
+    );
+    let cell = append_choices(
+        HostSentence::new("cell"),
+        &explicit_before_permissions(&saved),
+    )
+    .drawn_text();
+    for value in [shown_model, "turbo"] {
+        assert!(
+            paints_isolated(&cell, value),
+            "{value} is isolated in {cell:?}"
+        );
+    }
+}
+
+/// The case the review feedback reported: an experimental integration's recent setup, whose words add
+/// " · Experimental" after its name, isolates its model and wrapper apart from that word and the labels; and a
+/// registered agent's setup isolates the agent's ID. Why this matters: "Experimental" is the warning the row's badge
+/// shows, said in words for a screen reader and the hover help (R-X7A0R), so a right-to-left value must not be able
+/// to reorder it; and a registered agent's ID is whatever its registration says, so it is host text like a model ID.
+///
+/// Specified: for an Antigravity (ACP) setup with a model ID holding a right-to-left override and a wrapper prefix,
+/// the summary names "Antigravity (ACP) · Experimental", the escaped model and the wrapper, draws the model and the
+/// prefix each inside an isolate of its own, and leaves "Experimental" outside every isolate. For a setup of a
+/// registered agent that the collections no longer hold, whose ID holds a right-to-left override, the summary names
+/// the escaped ID and draws it inside an isolate of its own.
+#[test]
+fn an_experimental_or_registered_agents_setup_isolates_its_values() {
+    let collections = Default::default();
+    let experimental = LaunchSelection {
+        model: Some(format!("gemini-{RLO}neon")),
+        wrapper_prefix: Some(vec!["env".into(), "MODE=one".into()]),
+        ..selection(LaunchHarness::AntigravityAcp)
+    };
+    let whole = selection_summary(HostSentence::new("summary"), &experimental, &collections);
+    let name = whole.accessible_name();
+    assert!(
+        name.starts_with("Antigravity (ACP) · Experimental · Model: gemini-<U+202E>neon · ")
+            && name.ends_with(" · Wrapper: env MODE=one"),
+        "the premise: the summary names the warning, the model and the wrapper: {name}"
+    );
+    let drawn = whole.drawn_text();
+    for value in ["gemini-<U+202E>neon", "env MODE=one"] {
+        assert!(
+            paints_isolated(&drawn, value),
+            "{value} is isolated in {drawn:?}"
+        );
+    }
+    assert!(
+        !paints_isolated(&drawn, "Experimental"),
+        "Experimental stays the app's own word in {drawn:?}"
+    );
+
+    let registered = LaunchSelection {
+        custom_agent: Some(format!("agent-{RLO}one")),
+        ..selection(LaunchHarness::Custom)
+    };
+    let whole = selection_summary(HostSentence::new("summary"), &registered, &collections);
+    assert!(
+        whole
+            .accessible_name()
+            .starts_with("agent-<U+202E>one · Model: "),
+        "the premise: the summary names the registration's ID: {}",
+        whole.accessible_name()
+    );
+    assert!(
+        paints_isolated(&whole.drawn_text(), "agent-<U+202E>one"),
+        "the ID is isolated in {:?}",
+        whole.drawn_text()
+    );
+}
+
+/// A saved retired agent's line in Clone and Replace with, which shows its choices through the same summary, isolates
+/// its model and Custom flags too. Why this matters: that line is drawn on its own (R-WQSFF) for the user to read
+/// before choosing another agent, so a right-to-left model ID there would reorder words the user relies on.
+///
+/// Specified, for a saved Cursor launch with a model ID holding a right-to-left override and Custom flags: the line
+/// before the wrapper names Cursor, the escaped model, the Custom permission and the flags, and draws the model and
+/// the joined flags each inside an isolate of its own.
+#[test]
+fn a_saved_retired_agents_values_are_isolated() {
+    let saved = LaunchSelection {
+        model: Some(format!("composer-{RLO}2.5")),
+        permissions: Some(LaunchPermission::Custom),
+        permission_flags: Some(vec!["--force".into()]),
+        ..selection(LaunchHarness::Cursor)
+    };
+    let line = summary_without_wrapper(HostSentence::new("saved"), &saved, &Default::default());
+    assert_eq!(
+        line.accessible_name(),
+        "Cursor · Model: composer-<U+202E>2.5 · Effort: Default · Permissions: Custom · --force"
+    );
+    let drawn = line.drawn_text();
+    for value in ["composer-<U+202E>2.5", "--force"] {
+        assert!(
+            paints_isolated(&drawn, value),
+            "{value} is isolated in {drawn:?}"
+        );
     }
 }
 
@@ -506,7 +682,7 @@ fn trust_neither_splits_nor_shows() {
     ]);
     assert_eq!(ranked(&history, &RecentFilter::default(), None).len(), 1);
     assert!(
-        !selection_summary(&trusted, &Default::default())
+        !summary(&trusted, &Default::default())
             .to_lowercase()
             .contains("trust")
     );

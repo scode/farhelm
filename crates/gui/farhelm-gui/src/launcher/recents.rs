@@ -25,6 +25,8 @@
 
 use std::cmp::Reverse;
 
+use gpui::SharedString;
+
 use farhelm_helm_client::Collections;
 use farhelm_proto::session_requests::{LaunchHistoryEntry, LaunchHistoryReply};
 use farhelm_proto::ui_channel::HostView;
@@ -35,7 +37,7 @@ use farhelm_proto::{
 
 use super::draft::{checkout_label, harness_label, joined};
 use super::words::EXPERIMENTAL_BADGE;
-use crate::host_text::HostText;
+use crate::host_text::{HostSentence, HostText};
 use crate::permission::words::{launch_effort_label, permission_display};
 
 /// The strip's row count (`matching_recents`' `take(3)`).
@@ -311,51 +313,136 @@ pub fn uses_guarded_default(selection: &LaunchSelection) -> bool {
             == Some(LaunchPermission::Guarded)
 }
 
-/// The choices `selection` sets explicitly before its permission, for the strip's selection cell: its model, its
-/// effort, a retired container; empty when all are the defaults.
-pub fn explicit_before_permissions(selection: &LaunchSelection) -> Vec<String> {
-    let mut words = Vec::new();
-    if let Some(model) = &selection.model {
-        words.push(format!("Model: {model}"));
-    }
-    if let Some(effort) = &selection.effort {
-        words.push(format!("Effort: {}", launch_effort_label(Some(effort))));
-    }
-    if selection.container.is_some() {
-        words.push("container".to_owned());
-    }
-    words
+/// One choice a recent setup's words name ("Model: gpt-6", "Effort: High", "container"): the app's own words, then the
+/// host or user value they introduce, if any, kept apart so that drawing it through [`Choice::append_to`] gives the
+/// value its own direction isolate (R-V21EK) instead of folding it into the app's words (R-N9C6S). A model ID, a custom
+/// effort and a wrapper prefix are whatever the user typed or the host reported, so a right-to-left one would
+/// otherwise reorder the labels around it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Choice {
+    words: SharedString,
+    value: Option<HostText>,
 }
 
-/// `selection`'s model and effort as a search row's second line starts them: "Model: … · Effort: …", defaults named.
-pub fn summary_before_permissions(selection: &LaunchSelection) -> String {
-    let mut words = format!(
-        "Model: {} · Effort: {}",
-        selection.model.as_deref().unwrap_or("Default"),
-        launch_effort_label(selection.effort.as_ref())
-    );
-    if selection.container.is_some() {
-        words.push_str(" · container");
+impl Choice {
+    /// App words alone ("container", "Effort: High"), with no host value to isolate.
+    fn words(words: impl Into<SharedString>) -> Self {
+        Choice {
+            words: words.into(),
+            value: None,
+        }
     }
-    words
+
+    /// A label of the app's ("Model: ") followed by the host or user value it names.
+    fn labelled(label: &str, value: &str) -> Self {
+        Choice {
+            words: SharedString::new(label),
+            value: Some(HostText::from_host(value)),
+        }
+    }
+
+    /// The effective permission ("Permissions: Guarded"), for a row that names it among the other choices. The label
+    /// is always one of the app's own permission names, so it has no host part.
+    pub(crate) fn permission(label: &str) -> Self {
+        Choice::words(format!("Permissions: {label}"))
+    }
+
+    /// `sentence` with this choice appended: the app's words as words, the value as a host part.
+    pub fn append_to(&self, sentence: HostSentence) -> HostSentence {
+        let sentence = sentence.text(self.words.clone());
+        match &self.value {
+            Some(value) => sentence.host(value),
+            None => sentence,
+        }
+    }
+}
+
+/// Appends `choices` to `sentence`, each through [`Choice::append_to`] and separated by " · ", the way every recent
+/// setup's words list its choices.
+pub fn append_choices<'a>(
+    sentence: HostSentence,
+    choices: impl IntoIterator<Item = &'a Choice>,
+) -> HostSentence {
+    choices
+        .into_iter()
+        .enumerate()
+        .fold(sentence, |sentence, (index, choice)| {
+            let sentence = if index == 0 {
+                sentence
+            } else {
+                sentence.text(" · ")
+            };
+            choice.append_to(sentence)
+        })
+}
+
+/// The model choice: the saved model ID as host text, or the app's "Default" when the setup left it to the agent.
+fn model_choice(model: Option<&str>) -> Choice {
+    model.map_or_else(
+        || Choice::words("Model: Default"),
+        |model| Choice::labelled("Model: ", model),
+    )
+}
+
+/// The effort choice: a known effort or the default in the app's words, a custom effort as the user's own text.
+fn effort_choice(effort: Option<&LaunchEffortValue>) -> Choice {
+    match effort {
+        Some(LaunchEffortValue::Custom(value)) => Choice::labelled("Effort: ", value),
+        effort => Choice::words(format!("Effort: {}", launch_effort_label(effort))),
+    }
+}
+
+/// The choices `selection` sets explicitly before its permission, for the strip's selection cell and the session
+/// card's agent line: its model, its effort, a retired container; empty when all are the defaults.
+pub fn explicit_before_permissions(selection: &LaunchSelection) -> Vec<Choice> {
+    let mut choices = Vec::new();
+    if let Some(model) = &selection.model {
+        choices.push(model_choice(Some(model)));
+    }
+    if let Some(effort) = &selection.effort {
+        choices.push(effort_choice(Some(effort)));
+    }
+    if selection.container.is_some() {
+        choices.push(Choice::words("container"));
+    }
+    choices
+}
+
+/// `selection`'s model and effort as a search row's second line starts them, appended to `sentence`:
+/// "Model: … · Effort: …", defaults named.
+pub fn summary_before_permissions(
+    sentence: HostSentence,
+    selection: &LaunchSelection,
+) -> HostSentence {
+    let mut choices = vec![
+        model_choice(selection.model.as_deref()),
+        effort_choice(selection.effort.as_ref()),
+    ];
+    if selection.container.is_some() {
+        choices.push(Choice::words("container"));
+    }
+    append_choices(sentence, &choices)
 }
 
 /// The wrapper as it appears in the editor, named in recents because it can distinguish otherwise identical
 /// setups. The session card's agent summary has its own, narrower list of choices.
-pub(super) fn wrapper_summary(selection: &LaunchSelection) -> Option<String> {
+pub(super) fn wrapper_summary(selection: &LaunchSelection) -> Option<Choice> {
     let prefix = joined(selection.wrapper_prefix.as_deref());
-    (!prefix.is_empty()).then(|| format!("Wrapper: {prefix}"))
+    (!prefix.is_empty()).then(|| Choice::labelled("Wrapper: ", &prefix))
 }
 
-/// A recent setup's complete choices for speech and hover help. Use the same current agent name as the visible row
-/// and keep the saved ID when it can distinguish registrations with the same display name.
-pub fn selection_summary(selection: &LaunchSelection, collections: &Collections) -> String {
-    let mut words = summary_without_wrapper(selection, collections);
-    if let Some(wrapper) = wrapper_summary(selection) {
-        words.push_str(" · ");
-        words.push_str(&wrapper);
+/// A recent setup's complete choices for speech and hover help, appended to `sentence`. Use the same current agent
+/// name as the visible row and keep the saved ID when it can distinguish registrations with the same display name.
+pub fn selection_summary(
+    sentence: HostSentence,
+    selection: &LaunchSelection,
+    collections: &Collections,
+) -> HostSentence {
+    let sentence = summary_without_wrapper(sentence, selection, collections);
+    match wrapper_summary(selection) {
+        Some(wrapper) => wrapper.append_to(sentence.text(" · ")),
+        None => sentence,
     }
-    words
 }
 
 /// Whether a recent setup ran an experimental integration, which its row marks with the amber badge (R-X7A0R). A
@@ -365,44 +452,50 @@ pub(super) fn experimental_setup(selection: &LaunchSelection) -> bool {
     selection.custom_agent.is_none() && selection.harness.is_experimental()
 }
 
-/// The choices before the wrapper, or just the harness for a shell. The search row draws the wrapper in its own space.
+/// The choices before the wrapper, or just the harness for a shell, appended to `sentence`. The search row draws the
+/// wrapper in its own space.
 ///
 /// An experimental integration's name is followed by " · Experimental" here. These words are a recent setup's
 /// accessible name and hover help in both the start column and the search results, and no row draws them, so this is
 /// how a screen reader and the tooltip say what the row's amber badge shows (R-X7A0R, R-4J7VJ).
+///
+/// A registered agent's name and ID, the model, a custom effort and Custom's flags are each a host part of their own,
+/// so each gets its own direction isolate (R-V21EK). Clone and Replace with also show a saved retired agent's choices
+/// through this, where a right-to-left model ID could otherwise reorder the words of a line the user reads before
+/// choosing another agent.
 pub(super) fn summary_without_wrapper(
+    sentence: HostSentence,
     selection: &LaunchSelection,
     collections: &Collections,
-) -> String {
+) -> HostSentence {
     if selection.harness.is_shell() {
-        return format!("{} shell", harness_label(selection.harness));
+        return sentence.text(format!("{} shell", harness_label(selection.harness)));
     }
-    let agent = selection.custom_agent.as_deref().map_or_else(
-        || {
-            let label = harness_label(selection.harness);
-            if experimental_setup(selection) {
-                format!("{label} · {EXPERIMENTAL_BADGE}")
-            } else {
-                label.to_owned()
-            }
-        },
-        |id| {
+    let sentence = match selection.custom_agent.as_deref() {
+        Some(id) => {
             let name = crate::harness::custom_name(id, collections);
             if name.raw() == id {
-                id.to_owned()
+                sentence.host(&HostText::from_host(id))
             } else {
-                format!("{} ({id})", name.raw())
+                sentence
+                    .host(&name)
+                    .text(" (")
+                    .host(&HostText::from_host(id))
+                    .text(")")
             }
-        },
-    );
-    let mut words = format!(
-        "{agent} · {} · Permissions: {}",
-        summary_before_permissions(selection),
-        permission_value(selection)
-    );
-    if let Some(flags) = &selection.permission_flags {
-        words.push_str(" · ");
-        words.push_str(&join_permission_flags(flags));
+        }
+        None if experimental_setup(selection) => sentence.text(format!(
+            "{} · {EXPERIMENTAL_BADGE}",
+            harness_label(selection.harness)
+        )),
+        None => sentence.text(harness_label(selection.harness)),
+    };
+    let sentence = Choice::permission(permission_value(selection))
+        .append_to(summary_before_permissions(sentence.text(" · "), selection).text(" · "));
+    match &selection.permission_flags {
+        Some(flags) => sentence
+            .text(" · ")
+            .host(&HostText::from_host(join_permission_flags(flags))),
+        None => sentence,
     }
-    words
 }

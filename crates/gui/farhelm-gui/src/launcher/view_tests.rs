@@ -1892,7 +1892,8 @@ fn an_old_catalog_cannot_supply_retired_models(cx: &mut TestAppContext) {
 }
 
 /// A Clone keeps the old model and the YOLO meaning of an omitted permission visible without
-/// offering Cursor's controls. Until the user chooses another agent, pressing Launch sends nothing.
+/// offering Cursor's controls, with the saved model painted in its own direction isolate. Until the user chooses
+/// another agent, pressing Launch sends nothing.
 #[gpui::test]
 fn a_saved_cursor_choice_shows_the_reason_and_can_be_changed(cx: &mut TestAppContext) {
     let source = super::draft_tests::session(super::draft_tests::agent_launch(
@@ -1915,6 +1916,16 @@ fn a_saved_cursor_choice_shows_the_reason_and_can_be_changed(cx: &mut TestAppCon
     for word in ["Cursor", "composer-2.5", "YOLO", "no longer offered"] {
         assert!(summary.contains(word), "{summary}");
     }
+    // The saved model is the host's text, so it is painted in a direction isolate of its own, apart from the "Model:"
+    // label (R-V21EK); `recents_tests::a_saved_retired_agents_values_are_isolated` covers Custom flags and a
+    // right-to-left ID.
+    assert!(
+        texts_under(cx, "launcher-retired-agent")
+            .iter()
+            .any(|text| crate::host_text::tests::paints_isolated(&text.text, "composer-2.5")),
+        "the saved model is isolated: {:?}",
+        painted_under(cx, "launcher-retired-agent")
+    );
     assert!(!has_node(cx, "launcher-harness-Cursor"));
     click_in_body(cx, "launcher-more-options");
     assert!(drawn(cx, "launcher-wrapper-row"));
