@@ -807,10 +807,10 @@ retry (R-ZE9PQ), nothing is reported for capture (R-K32D7), and an unnamed Resta
 to a conversation Farhelm has not recorded yet, to try again shortly (R-BQ832). A rebuild that ends the clear in the old
 conversation in that window warns that the conversation was not cleared, as above, and nobody was shown otherwise. A
 host that ends in that window takes the clear with it, with no runtime left to warn: Restart then goes on from the
-recorded conversation with no transcript carried, as for a runtime still replaying when its host went (R-BQ832), and an
-attach is told why the host cannot be served rather than to retry. Once the checkpoint is accepted, a rebuilt runtime
-starts in the new conversation, so later prompts go to it and a Restart decided after it continues it; one that chose
-its conversation before the switch may resume the old one (`CONTRACT/sessions-restart.md`, R-BPTZ2).
+recorded conversation with no transcript carried (R-BQ832), and an attach is told why the host cannot be served rather
+than to retry. Once the checkpoint is accepted, a rebuilt runtime starts in the new conversation, so later prompts go to
+it and a Restart decided after it continues it; one that chose its conversation before the switch may resume the old one
+(`CONTRACT/sessions-restart.md`, R-BPTZ2).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_is_refused_unless_the_session_is_idle_and_ready,

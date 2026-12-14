@@ -188,11 +188,6 @@ consequences.
 
 ## High priority: material UX degradation
 
-- [`trailing-direct-agent-connects-before-journal-replay.md`](trailing-direct-agent-connects-before-journal-replay.md) —
-  After reconnect or supervisor restart, the direct-agent runtime publishes Connected and serves viewers and prompts
-  from its stale checkpoint before replaying the host's journal tail. A clear admitted before catch-up can cancel a
-  permission question already waiting in the journal.
-
 - [`trailing-direct-agent-gap-before-begin-fails-startup.md`](trailing-direct-agent-gap-before-begin-fails-startup.md) —
   Pre-protocol startup output that overflows the agent host's journal before the runtime catches up permanently fails
   direct-agent startup and causes the line skipper to eat the initialize response.

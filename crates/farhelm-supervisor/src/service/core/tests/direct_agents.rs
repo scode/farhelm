@@ -1432,67 +1432,42 @@ async fn a_restart_never_carries_one_conversation_into_another() {
 
 /// Why: what a Restart carries must match what it resumes (R-BQ832), but
 /// a refusal must never outlive what it waits for, and must name a way out
-/// that works. A runtime still replaying after a reconnect may hold a
-/// conversation a clear left, yet once its host is gone nothing will ever
-/// finish that replay; and a conversation the capture refuses can never be
-/// resumed, so "try again" would refuse forever.
+/// that works: a conversation the capture refuses can never be resumed, so
+/// "try again" would refuse forever. (A runtime still catching up with its
+/// host after a reconnect is never asked: it installs no core until it has,
+/// R-K32D7.)
 ///
-/// Specified: with no runtime, Restart carries nothing. A replaying run is
-/// refused with "try again shortly" while its link is connected or still
-/// connecting, and with its link gone carries no transcript, named or not.
-/// An unnamed Restart of a run in another conversation than `c-1` is
+/// Specified: with no runtime, Restart carries nothing. An unnamed Restart
+/// of a run in another conversation than `c-1` is
 /// refused: for one the capture would record, with "try again shortly";
 /// for one it refuses, saying it cannot be resumed and naming `c-1`. A
 /// named Restart, or a run in `c-1`, carries the run's transcript.
 #[farhelm_testtrace::test]
 fn a_restarts_carried_transcript_matches_what_it_resumes() {
-    use crate::direct_agent::runtime::{CarriedRun, Link};
+    use crate::direct_agent::runtime::CarriedRun;
     use crate::service::core::direct_agents::restart_carry;
 
     let transcript = vec![DirectAgentOutput::Notice {
         kind: NoticeKind::Info,
         text: "the run".to_string(),
     }];
-    let run = |conversation: Option<&str>, replaying: bool| CarriedRun {
+    let run = |conversation: Option<&str>| CarriedRun {
         transcript: transcript.clone(),
         conversation: conversation.map(str::to_string),
-        replaying,
     };
     let recordable = |id: &str| id.len() <= 8;
-    let carry = |run: Option<CarriedRun>, link: Link, named: bool| {
-        restart_carry(run, Some(&link), named, "c-1", recordable)
-    };
+    let carry = |run: Option<CarriedRun>, named: bool| restart_carry(run, named, "c-1", recordable);
 
-    assert_eq!(
-        restart_carry(None, None, false, "c-1", recordable).expect("no runtime"),
-        Vec::new()
-    );
-    for link in [Link::Connected, Link::Connecting] {
-        let refused = carry(Some(run(None, true)), link.clone(), false).expect_err("replaying");
-        assert_eq!(refused.kind, ErrorKind::Conflict);
-        assert!(refused.message.contains("try again shortly"), "{link:?}");
-    }
-    for named in [false, true] {
-        assert_eq!(
-            carry(Some(run(None, true)), Link::Gone, named).expect("the host is gone"),
-            Vec::new(),
-            "named {named}"
-        );
-    }
+    assert_eq!(carry(None, false).expect("no runtime"), Vec::new());
 
-    let moved = carry(Some(run(Some("s2"), false)), Link::Connected, false).expect_err("moved");
+    let moved = carry(Some(run(Some("s2"))), false).expect_err("moved");
     assert_eq!(moved.kind, ErrorKind::Conflict);
     assert!(
         moved.message.contains("not recorded yet") && moved.message.contains("try again"),
         "{}",
         moved.message
     );
-    let refused = carry(
-        Some(run(Some("far-too-long"), false)),
-        Link::Connected,
-        false,
-    )
-    .expect_err("unrecordable");
+    let refused = carry(Some(run(Some("far-too-long"))), false).expect_err("unrecordable");
     assert!(
         refused.message.contains("cannot be resumed")
             && refused.message.contains("naming c-1")
@@ -1502,11 +1477,11 @@ fn a_restarts_carried_transcript_matches_what_it_resumes() {
     );
 
     assert_eq!(
-        carry(Some(run(Some("s2"), false)), Link::Connected, true).expect("named"),
+        carry(Some(run(Some("s2"))), true).expect("named"),
         transcript
     );
     assert_eq!(
-        carry(Some(run(Some("c-1"), false)), Link::Connected, false).expect("the same"),
+        carry(Some(run(Some("c-1"))), false).expect("the same"),
         transcript
     );
 }
@@ -1525,7 +1500,7 @@ fn a_restarts_carried_transcript_matches_what_it_resumes() {
 /// the order the calls started.
 #[farhelm_testtrace::test]
 fn a_restart_closes_the_earlier_runs_open_tool_calls_and_drops_its_state_updates() {
-    use crate::direct_agent::runtime::{CarriedRun, Link};
+    use crate::direct_agent::runtime::CarriedRun;
     use crate::service::core::direct_agents::restart_carry;
     use farhelm_proto::direct_agent::{SessionMeta, ToolKind, ToolOutcome};
 
@@ -1559,11 +1534,9 @@ fn a_restart_closes_the_earlier_runs_open_tool_calls_and_drops_its_state_updates
             exited.clone(),
         ],
         conversation: Some("c-1".to_string()),
-        replaying: false,
     };
 
-    let carried =
-        restart_carry(Some(run), Some(&Link::Connected), false, "c-1", |_| true).expect("carried");
+    let carried = restart_carry(Some(run), false, "c-1", |_| true).expect("carried");
     assert_eq!(
         carried,
         vec![
@@ -3930,7 +3903,6 @@ fn restart_waits_for_prompts_a_clear_holds_only_while_its_agent_runs() {
             link,
             core: Some(core.clone()),
         },
-        replaying: false,
         clear_holds_prompts,
     };
     let state = StateDir::new();
@@ -3969,15 +3941,14 @@ fn restart_waits_for_prompts_a_clear_holds_only_while_its_agent_runs() {
 /// consent, since stopping an agent Farhelm cannot see may stop work it
 /// never saw start or a host a newer Farhelm now owns. A connection lost
 /// during the Restart's own waits leaves the runtime's caught-up core
-/// installed and not replaying, so a check of the transcript alone (which
-/// looks at the link only while replaying) let such a Restart go on to stop
-/// the agent. The check made as the runtime closes must catch it.
+/// installed, so a check of the transcript alone let such a Restart go on
+/// to stop the agent. The check made as the runtime closes must catch it.
 ///
 /// Specified: an idle, caught-up session whose earlier launch record names
 /// a first stage that still runs; while the settle waits on that first
 /// stage, the agent socket directory is made unsafe and a second connection
 /// takes the host over, so the runtime loses its connection and cannot get
-/// it back, with its core still installed and not replaying. The Restart,
+/// it back, with its core still installed. The Restart,
 /// with consent to stop a working agent, then fails as a `Conflict` naming
 /// the cause the check at the close finds (the unsafe socket folder, which
 /// the settle never saw); the runtime is the one published before and not
@@ -3997,8 +3968,8 @@ async fn a_restart_refuses_a_runtime_that_lost_its_host_while_it_settled_even_wi
     let (starter, first_stage, _first_stage_ends) = waiting_starter();
     let runtime_slot: Arc<std::sync::OnceLock<(DirectAgentHandle, PathBuf)>> = Arc::default();
     // What the runtime looked like once its connection was gone: its link,
-    // whether a core was still installed, and whether it was replaying.
-    let lost: Arc<std::sync::Mutex<Option<(Link, bool, bool)>>> = Arc::default();
+    // and whether a core was still installed.
+    let lost: Arc<std::sync::Mutex<Option<(Link, bool)>>> = Arc::default();
     let faults = FaultHooks {
         launch_starter_waiting: Some(Arc::new({
             let runtime_slot = Arc::clone(&runtime_slot);
@@ -4042,11 +4013,7 @@ async fn a_restart_refuses_a_runtime_that_lost_its_host_while_it_settled_even_wi
                         Ok(Ok(link)) => link,
                         _ => Link::Connected,
                     };
-                    *lost.lock().unwrap() = Some((
-                        link,
-                        runtime.status().core.is_some(),
-                        runtime.carried_run().replaying,
-                    ));
+                    *lost.lock().unwrap() = Some((link, runtime.status().core.is_some()));
                 }
                 super::host_terminals::end_child(&first_stage);
             }
@@ -4066,7 +4033,7 @@ async fn a_restart_refuses_a_runtime_that_lost_its_host_while_it_settled_even_wi
         .restart_session(&stored.id, true, None, None)
         .await
         .expect_err("a runtime that lost its host is not restarted, even with consent");
-    let (link, core_installed, replaying) = lost
+    let (link, core_installed) = lost
         .lock()
         .unwrap()
         .clone()
@@ -4076,8 +4043,8 @@ async fn a_restart_refuses_a_runtime_that_lost_its_host_while_it_settled_even_wi
         "premise: the runtime lost its connection during the settle: {link:?}"
     );
     assert!(
-        core_installed && !replaying,
-        "premise: its caught-up core stayed installed and was not replaying"
+        core_installed,
+        "premise: its caught-up core stayed installed"
     );
     let refused = error
         .downcast_ref::<RequestError>()
