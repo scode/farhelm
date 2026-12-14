@@ -214,7 +214,8 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 **Status**
 
 - R-N0Z5E: Status comes from the runtime (Waiting, Running, Idle, Exited, Error on setup/protocol/guard failure even
-  after exit, Unknown until adopted; Stop while starting, `agent_ended`, and R-BDDCN precedence in detail).
+  after exit; Unknown until adopted and while connecting, reconnecting or refused for good (a gone host reads Exited),
+  unless an exit or failure is already recorded; Stop while starting, `agent_ended`, and R-BDDCN precedence in detail).
 - R-KS6WW: `terminal_missing` is set once nothing serves the agent's host or no runtime runs for it.
 - R-8SQ2T: Stdout closing with no exit within five seconds is an Error quoting stderr; stderr closing is not; while
   starting, up to 40 nonblank stderr lines show as checkout-preparation notices, and failing or ending before opening
@@ -259,9 +260,9 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 
 **Viewers and other agents**
 
-- R-ZE9PQ: Attach serves one snapshot, `ReplayComplete`, then live events, refusing before takeover if unready; detach
-  viewers on re-adoption, Restart, transcript replacement, or nonempty `/clear` discard; phase changes are live-only
-  (ordering in detail).
+- R-ZE9PQ: Attach serves one snapshot, `ReplayComplete`, then live events, only while connected to the host (refused
+  before takeover otherwise, with the link's reason); detach viewers on re-adoption, a host refused for good, Restart,
+  transcript replacement, or nonempty `/clear` discard; phase changes are live-only (ordering in detail).
 - R-HCKBW: Hold the attachments lock from ownership check through delivery; runtime refusals warn without closing
   (bounded backlog, R-1RGP7), non-direct input closes the attachment, and cancel acts at most once per open turn; once a
   cancel is sent on the open turn its pending and later permission requests are answered cancelled, and a turn that
@@ -278,7 +279,10 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 
 The runtime's status takes the precedence terminals' does, with R-BDDCN's exception for its own failure report, so an
 exit keeps the stop annotation and exit code the session's record holds. A runtime that cannot adopt a host has no fresh
-status to report. Without a previous reading or a settled outcome the session shows Unknown.
+status to report. Without a previous reading or a settled outcome the session shows Unknown. Only a runtime connected to
+its host can say what the agent is doing: one that is connecting, catching up, reconnecting, refused its host for good
+or closed reads Unknown even while it keeps the core it served before, so the session list changes when the connection
+does; an exit or failure that core already recorded still shows.
 
 Error is the product's Error for a directly integrated agent (R-NDD3T, R-158VX): the run could not open its protocol
 session (a failed start) or lost it (stdout closing with no exit, R-8SQ2T). Its failure report ranks above the agent's
@@ -302,6 +306,8 @@ fails the run (R-3CZP5): the session is Error, as for a failed start, but its se
 a Stop afterwards does not read it as one that never opened. An agent that ends while a clear runs is an ordinary exit.
 
 enforced_by: test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::status_follows_the_session_state,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_core_reads_unknown_unless_its_host_is_connected,
+test:crates/farhelm-supervisor/src/service/core/direct_agents.rs::losing_the_host_alone_changes_the_listing,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_starts_an_empty_transcript_and_stays_idle,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_agent_ending_while_clearing_is_an_ordinary_exit,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_failed_run_ignores_a_late_answer_to_its_startup_requests,
@@ -846,13 +852,14 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::a_clear_opens_a_fresh_conversati
 ### R-ZE9PQ: Serving viewers
 
 The snapshot and the live events after it are taken together, so nothing falls between them. A viewer that falls more
-than the runtime's backlog behind, whose runtime re-adopts its host, whose transcript a `session/load` replay or a
-conversation clear (R-BWGME) replaces, or whose supervisor discards a nonempty queue for that clear, is detached and
-attaches again for a fresh snapshot. A Restart detaches the viewers before it closes the runtime they watch, so no
-attachment outlives the run its snapshot named (R-6A50T). An attach to a session whose agent host has ended, or that no
-runtime here drives, is refused as not found, with the way out, like an attach to a missing terminal; one the runtime
-cannot serve yet is refused as unavailable, to retry. The agent exiting ends no attachment. Takeover, pause and stall
-work as for a terminal's attachment (R-CQ5K5).
+than the runtime's backlog behind, whose runtime re-adopts its host, whose host becomes unusable for good, whose
+transcript a `session/load` replay or a conversation clear (R-BWGME) replaces, or whose supervisor discards a nonempty
+queue for that clear, is detached (and attaches again when the host can still serve). A Restart detaches the viewers
+before it closes the runtime they watch, so no attachment outlives the run its snapshot named (R-6A50T). An attach to a
+session whose agent host has ended, or that no runtime here drives, is refused as not found, with the way out, like an
+attach to a missing terminal; one whose host is disconnected, reconnecting, still being caught up with or unusable is
+refused as unavailable, with the link's reason. The agent exiting ends no attachment. Takeover, pause and stall work as
+for a terminal's attachment (R-CQ5K5).
 
 The snapshot carries where the agent's protocol session stands (R-MG4R6's phase): starting until the session opens and
 its startup configuration steps finish (a model or effort the agent refuses or does not offer is a warning, not a
@@ -885,6 +892,8 @@ enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_viewer_attaches_a_direct_agent_and_drives_it,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_attach_without_a_runtime_or_with_the_wrong_stream_is_refused,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::closing_the_runtime_ends_its_viewers,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_host_that_becomes_unusable_ends_its_viewers,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_attach_is_served_only_while_connected,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_discard_refreshes_the_queue_and_keeps_the_question,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_transcript_replay_ends_the_viewers_attached_before_it,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_viewer_attached_before_a_load_replay_attaches_again,

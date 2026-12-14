@@ -188,10 +188,6 @@ consequences.
 
 ## High priority: material UX degradation
 
-- [`trailing-direct-agent-unavailable-link-serves-stale-state.md`](trailing-direct-agent-unavailable-link-serves-stale-state.md)
-  — Once a direct-agent core is restored, its status and attach handlers ignore `Unavailable` and `Connecting` host
-  links, suppressing Unknown status updates and serving stale snapshots to viewers.
-
 - [`trailing-direct-agent-gone-host-leaves-viewers-stuck.md`](trailing-direct-agent-gone-host-leaves-viewers-stuck.md) —
   When a direct-agent host exits as Gone, its runtime task returns without closing attached viewers or clearing cached
   state, leaving open views frozen with endless 'try again shortly' refusals.

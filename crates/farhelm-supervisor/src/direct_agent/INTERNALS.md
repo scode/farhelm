@@ -22,8 +22,8 @@ reclaim do with agent hosts.
 
 **Viewers**
 
-- R-05KGH: Take a viewer's snapshot and event receiver under one lock; replace the channel on re-adoption, transcript
-  replay, conversation clear (once checkpointed), or nonempty supervisor queue discard.
+- R-05KGH: Take a viewer's snapshot and receiver in one lock, only while connected; replace the channel on re-adoption,
+  transcript replay, checkpointed conversation clear, nonempty queue discard or a host refused for good.
 
 **The checkpoint body**
 
@@ -120,6 +120,14 @@ failing replaces the transcript in place, which live events cannot carry to a vi
 is replaced then too. A replay that finishes only drops the transcript it set aside, which no snapshot shows, so viewers
 that attached during the replay keep their receivers.
 
+A snapshot is taken only while the runtime is connected to its host. A core kept across a lost connection, or one being
+caught up with its host (R-K32D7), is not being kept current, and the re-adoption that follows replaces it and ends its
+viewers anyway; a viewer attached meanwhile would hold a snapshot that is already stale. A runtime that finds its host
+unusable for good (a checkpoint it cannot read, a tag that is not its session's) will never read it again, so no
+re-adoption ends those viewers: it drops the core and replaces the channel then. Its published status keeps the core's
+last report, which holds the run's YOLO latch (`CONTRACT.md`, R-3CZP5) and any exit or failure already recorded; the
+link makes the rest read as unknown.
+
 A conversation clear (R-BWGME) empties the transcript in the step that takes the agent's answer naming the new
 conversation, and replaces the channel once the host has accepted a checkpoint holding that step, so the events the step
 adds (the new conversation's metadata) reach only viewers attached after it. Until then nothing is published: the
@@ -130,6 +138,8 @@ rows are snapshot state. A discarded prompt will never have a delivery event to 
 their receivers until that answer and on a refusal.
 
 enforced_by: test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_readoption_ends_its_viewers,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_host_that_becomes_unusable_ends_its_viewers,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_dropped_core_still_says_its_agent_continues_no_conversation,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::the_phase_reaches_viewers_through_snapshots_and_live_changes_alone,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_transcript_replay_ends_the_viewers_attached_before_it,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_discard_refreshes_the_queue_and_keeps_the_question,

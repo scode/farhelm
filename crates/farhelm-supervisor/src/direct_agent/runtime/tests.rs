@@ -1091,6 +1091,7 @@ fn a_transcript_replay_ends_the_viewers_attached_before_it() {
         closed: false,
         checkpoint_stored: false,
         child: None,
+        continues_none: false,
     };
     sync_viewers(&mut state);
     let mut before = state.viewers.subscribe();
@@ -2068,6 +2069,141 @@ fn status_follows_the_session_state() {
     assert_eq!(exits, 1, "a replayed exit record is not shown twice");
 }
 
+/// Why: only a runtime talking to its host knows what the agent is doing.
+/// A core kept across a lost connection, or left behind by a host that
+/// became unusable, describes the past; reading it as Idle or Running
+/// told the session list the agent was fine while nothing could reach it,
+/// and since the status word did not change with the link, the list was
+/// not even told to look again (R-N0Z5E, `service/CONTRACT.md` R-MQYER).
+///
+/// Specified: the same idle core reads Idle while connected and Unknown
+/// while connecting, reconnecting, unusable or closed; an exit the core
+/// already recorded still reads Exited whatever the link.
+#[test]
+fn a_core_reads_unknown_unless_its_host_is_connected() {
+    let status = |link: Link, core: &Core| {
+        DirectStatus {
+            link,
+            core: Some(core.status()),
+        }
+        .session_status()
+    };
+    let unavailable = |stopped: Option<Stopped>| Link::Unavailable {
+        reason: "the host cannot be reached".to_string(),
+        stopped,
+        run_id: None,
+    };
+    let idle = idle_with_history();
+    assert_eq!(status(Link::Connected, &idle), SessionStatus::Idle);
+    for link in [
+        Link::Connecting,
+        unavailable(None),
+        unavailable(Some(Stopped::NewerCheckpoint)),
+        Link::Closed,
+    ] {
+        assert_eq!(
+            status(link.clone(), &idle),
+            SessionStatus::Unknown,
+            "{link:?}"
+        );
+    }
+
+    let mut exited = idle_with_history();
+    exited.on_exited(ChildExit::Code(0), 10);
+    assert_eq!(
+        status(unavailable(None), &exited),
+        SessionStatus::Exited { exit_code: Some(0) }
+    );
+
+    let mut failed = idle_with_history();
+    failed.on_stream_closed(Stream::Stdout, 10);
+    failed.settle_closed_output(10 + CLOSED_OUTPUT_GRACE_MS);
+    assert!(
+        matches!(
+            status(unavailable(Some(Stopped::NewerCheckpoint)), &failed),
+            SessionStatus::Error { .. }
+        ),
+        "a recorded failure still shows"
+    );
+}
+
+/// Why: a session whose agent can continue no conversation is not offered
+/// Restart (R-3XDE5), and the runtime's core is where that is known. A
+/// runtime that finds its host unusable for good drops its core; the list
+/// then offered a Restart again, only for it to be refused, and changed
+/// that offer without telling connected helms (R-MQYER).
+///
+/// Specified: a runtime whose core's agent advertised neither resume nor
+/// load answers that it continues no conversation, and still does once
+/// that core has been dropped for a host refused for good.
+#[test]
+fn a_dropped_core_still_says_its_agent_continues_no_conversation() {
+    let mut core = core();
+    core.begin(1);
+    stdout(
+        &mut core,
+        b"{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"agentCapabilities\":{}}}\n{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"sessionId\":\"s1\"}}\n",
+        2,
+    );
+    let handle = DirectAgentHandle::reporting(DirectStatus {
+        link: Link::Connected,
+        core: None,
+    });
+    handle.shared.state.lock().expect("state").core = Some(core);
+    assert!(
+        handle.continues_no_conversation(),
+        "premise: the agent continues none"
+    );
+    drop_core_and_viewers(&handle.shared);
+    assert!(handle.shared.state.lock().expect("state").core.is_none());
+    assert!(handle.continues_no_conversation());
+}
+
+/// Why: a core a runtime keeps while it cannot talk to its host (a lost
+/// connection, a reconnect catching up, a host refused for good) is not
+/// kept current; an attach handed its snapshot would show a session that
+/// nothing updates, and a reconnect would later end that viewer anyway
+/// (R-05KGH, R-ZE9PQ).
+///
+/// Specified: with an idle core installed, an attach succeeds while
+/// connected, and is refused with the link's reason while connecting or
+/// unavailable, saying to attach again only while the runtime still tries
+/// its host.
+#[test]
+fn an_attach_is_served_only_while_connected() {
+    let with_link = |link: Link| {
+        let handle = DirectAgentHandle::reporting(DirectStatus { link, core: None });
+        handle.shared.state.lock().expect("state").core = Some(idle_with_history());
+        handle
+    };
+    assert!(with_link(Link::Connected).attach().is_ok());
+    let refused = |link: Link| {
+        with_link(link)
+            .attach()
+            .expect_err("refused while not connected")
+            .0
+    };
+    assert!(refused(Link::Connecting).contains("attach again shortly"));
+    let lost = refused(Link::Unavailable {
+        reason: "connection reset".to_string(),
+        stopped: None,
+        run_id: None,
+    });
+    assert!(
+        lost.contains("connection reset") && lost.contains("attach again shortly"),
+        "{lost}"
+    );
+    let stopped = refused(Link::Unavailable {
+        reason: "a newer Farhelm wrote its checkpoint".to_string(),
+        stopped: Some(Stopped::NewerCheckpoint),
+        run_id: None,
+    });
+    assert!(
+        stopped.contains("a newer Farhelm wrote its checkpoint") && !stopped.contains("again"),
+        "{stopped}"
+    );
+}
+
 // ---- A fresh conversation (`/clear`) ---------------------------------------------
 
 /// An idle core in conversation `s1` with one finished turn (the prompt
@@ -2151,6 +2287,7 @@ fn shared_with_history() -> SharedState {
         closed: false,
         checkpoint_stored: false,
         child: None,
+        continues_none: false,
     };
     sync_viewers(&mut state);
     state
@@ -4889,6 +5026,79 @@ async fn a_readoption_ends_its_viewers() {
     })
     .await;
     assert!(handle.attach().is_ok());
+    handle.close();
+    drop(host.dir);
+}
+
+/// Why: a runtime that finds its host unusable (here, holding a checkpoint
+/// a newer Farhelm wrote) never reads it again, so no re-adoption will
+/// replace the core it served. Its viewers used to stay attached to a
+/// stream that never moved, and new attaches were handed that stale
+/// snapshot and a dead channel instead of being refused (R-05KGH,
+/// R-ZE9PQ).
+///
+/// Specified: when another client stores a checkpoint this build cannot
+/// read and lets go, the runtime stops for good with the newer-checkpoint
+/// reason; a viewer attached before then has its receiver closed, a new
+/// attach is refused with that reason, the session reads Unknown, and the
+/// published status still holds the core's last report.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_that_becomes_unusable_ends_its_viewers() {
+    let host = host(SH_AGENT, launch(None)).await;
+    let handle = DirectAgentHandle::start(host.config.clone());
+    until(&handle, "the session to open", |status| {
+        session(status) == SessionStatus::Idle
+    })
+    .await;
+    let (_, mut live) = handle.attach().expect("attach");
+    let (mut takeover, info) =
+        AgentConnection::connect_with(&host.config.socket, ClientDeadlines::default())
+            .await
+            .expect("take the host over");
+    let stored = takeover
+        .checkpoint(
+            info.end,
+            b"FHDA\x00\x09from the future".to_vec(),
+            &mut |_| {},
+        )
+        .await
+        .expect("the host answers the checkpoint");
+    assert!(
+        matches!(
+            stored,
+            crate::hosts::agent_client::CheckpointReply::Accepted { .. }
+        ),
+        "premise: the newer checkpoint is stored: {stored:?}"
+    );
+    drop(takeover);
+    until(&handle, "the refusal", |status| {
+        matches!(
+            &status.link,
+            Link::Unavailable {
+                stopped: Some(Stopped::NewerCheckpoint),
+                ..
+            }
+        )
+    })
+    .await;
+    let ended = tokio::time::timeout(WAIT, async {
+        loop {
+            match live.recv().await {
+                Err(broadcast::error::RecvError::Closed) => return,
+                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+            }
+        }
+    })
+    .await;
+    assert!(ended.is_ok(), "the viewer was not ended");
+    let refusal = handle.attach().expect_err("a new attach is refused");
+    assert!(refusal.0.contains("format 9"), "{}", refusal.0);
+    let status = handle.status();
+    assert_eq!(session(&status), SessionStatus::Unknown);
+    assert!(
+        status.core.is_some(),
+        "the published status keeps the core's last report (its YOLO latch, R-3CZP5)"
+    );
     handle.close();
     drop(host.dir);
 }
