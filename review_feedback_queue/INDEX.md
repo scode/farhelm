@@ -286,10 +286,6 @@ consequences.
   — Maintainer tooling: if a screen capture is killed mid-publication and the agent is upgraded before the rerun, the
   capture tool never repairs the half-written version directory.
 
-- [`trailing-blocked-alert-master-switch-untested.md`](trailing-blocked-alert-master-switch-untested.md) — Test gap:
-  nothing pins that a blocked-agent ntfy alert needs ntfy alerts switched on, or that it does not depend on the waiting
-  switch.
-
 - [`trailing-ntfy-criteria-refusal-test-unchecked.md`](trailing-ntfy-criteria-refusal-test-unchecked.md) — Test gap: the
   test for refusing over-long blocked criteria never checks that the refused save changed nothing.
 

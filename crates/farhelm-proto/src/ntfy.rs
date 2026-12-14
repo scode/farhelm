@@ -671,4 +671,45 @@ mod tests {
             assert!(!off.sends_waiting_alerts());
         }
     }
+
+    /// A blocked alert carries the reason the agent wrote, so it must reach ntfy only while the user has alerts on:
+    /// the master switch gates it as it gates every other alert, and the waiting switch does not. Specified: on with
+    /// the master switch on, the blocked switch on, the waiting switch off and a topic set; off when the master switch
+    /// is off, the blocked switch is off or the topic is empty.
+    #[test]
+    fn blocked_alerts_need_the_master_switch_the_blocked_switch_and_a_topic() {
+        let on = Settings {
+            enabled: true,
+            notify_blocked: true,
+            notify_waiting: false,
+            topic: "t".into(),
+            ..Settings::default()
+        };
+        assert!(on.sends_blocked_alerts());
+        for (why, off) in [
+            (
+                "master switch off",
+                Settings {
+                    enabled: false,
+                    ..on.clone()
+                },
+            ),
+            (
+                "blocked switch off",
+                Settings {
+                    notify_blocked: false,
+                    ..on.clone()
+                },
+            ),
+            (
+                "no topic",
+                Settings {
+                    topic: String::new(),
+                    ..on.clone()
+                },
+            ),
+        ] {
+            assert!(!off.sends_blocked_alerts(), "{why}");
+        }
+    }
 }
