@@ -188,12 +188,6 @@ consequences.
 
 ## High priority: material UX degradation
 
-- [`trailing-direct-agent-turn-end-strands-pending-ask.md`](trailing-direct-agent-turn-end-strands-pending-ask.md) —
-  Ending a direct-agent turn does not clear pending permission requests, leaving the session stuck in Waiting with an
-  un-dismissible stale ask bar that blocks Escape and agent prompt delivery. Fast interruption can leave a late
-  permission question waiting. A waiting prompt can reach the agent while its permission question is still open if the
-  asking turn ends first.
-
 - [`trailing-direct-agent-connects-before-journal-replay.md`](trailing-direct-agent-connects-before-journal-replay.md) —
   After reconnect or supervisor restart, the direct-agent runtime publishes Connected and serves viewers and prompts
   from its stale checkpoint before replaying the host's journal tail. A clear admitted before catch-up can cancel a

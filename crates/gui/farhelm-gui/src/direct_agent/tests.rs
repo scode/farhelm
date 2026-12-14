@@ -642,9 +642,9 @@ fn a_pending_permission_request_holds_a_mid_turn_prompt(cx: &mut TestAppContext)
     assert_eq!(h.sent(), [send_prompt("after the answer")]);
 }
 
-/// Why: the supervisor keeps a permission request through the end of its turn, and for an agent with no turn open it
-/// would forward a prompt rather than hold it; the user still answers the request first, so the view's own gate must
-/// hold the prompt whether a turn runs or not.
+/// Why: the agent can ask with no turn open (a request made between turns, or one a checkpoint kept), and the user
+/// answers it before any prompt goes; the supervisor holds such a prompt too, but the view's own gate must hold it
+/// whether a turn runs or not, so the editor never shows it as sent.
 ///
 /// Spec: with no turn running, the metadata flag set, a permission request pending and the editor focused, a submitted
 /// prompt is queued and nothing is sent; once the request is resolved the prompt goes.

@@ -402,3 +402,9 @@ The plan `direct-agent-runtime-stability` fixes a session list that could break 
 (ACP) agent that refused to start with a very long error message made the supervisor refuse to list any session on
 that host. Farhelm now shortens such a message, as it already did for the agent's other errors, and a session saved that
 way by an earlier build shows the shortened message once the supervisor is updated.
+
+The plan `direct-agent-runtime-stability` fixes a session stuck waiting on a question (context for curation): when the
+user interrupted a turn just as the agent asked a permission question, or the agent finished a turn without waiting for
+its answer, the question stayed open for good, the session read as Waiting, and prompts were held behind it. A question
+still open when its turn ends, or asked after the user interrupted the turn, is now withdrawn, and a prompt sent while
+the agent's question waits, even between turns, now waits for the answer before it goes to the agent.

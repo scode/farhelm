@@ -56127,3 +56127,50 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `qnsynmlymrzmkmoqpvsuxoxlorlptrzl`, bookmark
   `plan/direct-agent-runtime-stability/01-direct-agent-unbounded-error`,
   [#5526](https://github.com/scode/farhelm/pull/5526/changes).
+
+## trailing-direct-agent-turn-end-strands-pending-ask.md
+
+- Outcome: `fix code`.
+- Assessment: All 3 sub-items confirmed on current main (04a8d5a6): 1. Main finding (`g13/l1` — turn end leaves pending
+  permissions stuck): Confirmed. `AcpDriver::end_turn` (crates/farhelm-supervisor/src/direct_agent/acp.rs:1650-1677)
+  clears `self.state.turn`, cancels open tools, and calls `send_queued`, but never clears or withdraws
+  `self.state.permissions`. `AcpDriver::on_input(DirectAgentInput::CancelTurn)` (acp.rs:2292-2310) returns `Ok(())`
+  immediately if `self.state.turn` is `None`. `Core::status()` (runtime.rs:1299) sets
+  `waiting: !view.pending_permissions.is_empty()` regardless of `turn`, leaving the session permanently
+  `SessionStatus::Waiting` and causing `prompt_direct_agent` (service/core.rs:2359-2365) to refuse deliveries. Triggered
+  cleanly when `CancelTurn` races an in-flight `session/request_permission` and the agent answers `session/prompt` with
+  `cancelled`, or if the agent times out/aborts a permission request and finishes the turn. 2. Follow-up (`send/s2` —
+  held prompt sent while permission pending and no turn open): Confirmed. `AcpDriver::takes_prompt_now`
+  (acp.rs:1633-1635) returns `self.state.phase == Phase::Ready && (self.state.turn.is_none() || self.mid_turn_open())`.
+  Because `self.state.permissions.is_empty()` is only checked inside `mid_turn_open()` (acp.rs:1620-1628), whenever
+  `self.state.turn.is_none()` (including right inside `end_turn` when a permission request survived the turn),
+  `takes_prompt_now()` short-circuits to `true` and immediately dispatches queued or incoming prompts while a permission
+  request is still pending, contradicting `CONTRACT/harness-antigravity.md` R-7SXR6 ("While a permission request is
+  pending, a prompt waits as for any agent"). 3. Follow-up (`send/s26` — permission request arriving after cancel_sent
+  keeps turn waiting): Confirmed. `AcpDriver::on_request` (acp.rs:1927-1954) admits `session/request_permission` without
+  checking `self.state.turn.as_ref().is_some_and(|t| t.cancel_sent)`. Combined with early interrupt in
+  `crates/gui/farhelm-gui/src/direct_agent/view.rs:1603-1625`, a question already written by the agent before it reads
+  `session/cancel` lands in `self.state.permissions`, keeping the cancelled turn in `Waiting` until a second Esc/Ctrl+C
+  (or forever if the turn finishes first per `g13/l1`). Note: `R-HCKBW` (direct_agent/CONTRACT.md:632-633) says a second
+  cancel answers any permission request pending then, so auto-cancelling on `cancel_sent` vs settling at `end_turn` (and
+  whether an agent can legitimately ask outside a turn, and whether `end_turn` sends a cancelled RPC reply or resolves
+  locally) involves design choices. Not covered by `plans/queue/permission-request-integrity.md` (its 9 PRs cover tool
+  identity, truncation, keyboard guards, stale shortcuts, multiline titles, history trim, checkpoint details, and
+  cross-run tool lookup), BUGS.md, or FILTER.md (persisting stuck Waiting state is excluded from the rare-glitch and
+  sub-second-race filters).
+- Decision: Accepted Q1 per-item recommendation (`fix code`: The three issues stem from the same missing checks in the
+  direct-agent turn/permission state machine and can be fixed cleanly together so sessions never strand stale Waiting
+  prompts or send prompts past pending asks.) on the 2026-12-12 triage page (submission 1). The maintainer requires an
+  actual-complexity gate.
+- Completion criteria: Update `crates/farhelm-supervisor/src/direct_agent/acp.rs` so that: (1) `takes_prompt_now()`
+  requires `self.state.permissions.is_empty()` whether or not a turn is open (matching R-7SXR6 / R-S4ME6); (2)
+  `end_turn()` clears/withdraws any remaining `self.state.permissions` when a turn ends (deciding whether to send
+  cancelled RPC replies or resolve locally); and (3) `on_request()` immediately cancels `session/request_permission`
+  arriving while `turn.cancel_sent` is true (reconciling R-HCKBW wording if needed). Add scripted tests in
+  `acp/tests.rs` covering cancel-vs-permission races, turn completion with leftover permissions, and held prompts when a
+  permission is pending with no turn open. If execution reveals significant complexity the plan didn’t anticipate, use
+  `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and
+  its index entry.
+- Execution: Fixed as decided. Change `kzssmvtrqvskxmmstsyumuzvrqyvxvlu`, bookmark
+  `plan/direct-agent-runtime-stability/02-direct-agent-turn-end`,
+  [#5530](https://github.com/scode/farhelm/pull/5530/changes).
