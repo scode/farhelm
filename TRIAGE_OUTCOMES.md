@@ -909,28 +909,6 @@
   continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/maintainer-harness-tooling.md`.
 
-## trailing-tensorlake-key-clear-close-untested.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed on main (04a8d5a6). In crates/gui/farhelm-gui/src/settings/tensorlake_key.rs, Clear (lines
-  519-538) calls form.empty_later(cx) before form.save_receipt.settled_other(refused, cx) ("After empty_later, so a
-  waiting close sees the field emptied"), and Test (lines 577-584) passes failed = matches!(form.outcome, Some((Err(_),
-  _))) to form.save_receipt.settled_other(failed, cx). Neither close-wait route is exercised by any test:
-  tensorlake-key-clear is only pressed in credential_tests.rs:1238 and tensorlake_sandbox_tests.rs:334,862,910 (none
-  close Settings while Clear is in flight); tensorlake-key-test close waits are tested in tensorlake_tests.rs:363-406
-  (200 on clean form) and credential_tests.rs:1207-1231 (200 with typed key), never with an error reply while closing.
-  Product code matches R-4EZSC and R-FCTN5 by inspection; this is a pure test-coverage gap.
-- Decision: Accepted Q7 per-item recommendation (`fix code`: The deferred field-clearing order on key clear is subtle
-  and load-bearing, and adding two focused tests is small and keeps regressions from slipping in.) on the 2026-12-12
-  triage page (submission 1). The maintainer requires an actual-complexity gate.
-- Completion criteria: Add GPUI tests in crates/gui/farhelm-gui/src/settings/ (credential_tests.rs or
-  tensorlake_tests.rs) pinning: (1) with a typed key and tensorlake-key-clear in flight, pressing Escape/Close waits
-  without prompting and closes without a save prompt once Clear returns 200; (2) with tensorlake-key-test in flight and
-  a close waiting, an error reply keeps Settings open on the key form's page showing the failure outcome without
-  prompting. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
-  explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/core-regression-tests.md`.
-
 ## trailing-rotation-driver-echo-matches-menu-row.md
 
 - Outcome: `fix code`.
