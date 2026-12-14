@@ -290,10 +290,6 @@ consequences.
   `subagent_rejection` omits liveness/refusal checks while polling, `omp-child.py` stops `SIGKILL` escalation once the
   direct child exits, and `screen_status::Session::idle_after` omits documented trust assertions.
 
-- [`trailing-agent-host-accounting-and-test-gaps.md`](trailing-agent-host-accounting-and-test-gaps.md) — Agent-host
-  `INPUT_COST` under-accounts 48-byte segments as 32 bytes, and four agent-host tests miss oversized checkpoints,
-  simultaneous rejections, `pre_exec` fd-7 exec-pipe clobbering, and real-pipe `StreamClosed`.
-
 - [`trailing-direct-agent-test-and-helper-gaps.md`](trailing-direct-agent-test-and-helper-gaps.md) — Test/helper gaps:
   stale `SyncCredentialFile` test comment, TUI `hook_snapshot` for ACP, `ZDOTDIR` leak and wrong rule citations in
   `direct_agents.rs`, untested fd handoff wrappers, and `FakeDirectAgent` divergence.

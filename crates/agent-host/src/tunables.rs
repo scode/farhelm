@@ -29,13 +29,19 @@ use crate::protocol::MAX_INPUT;
 pub const MAX_PENDING_INPUT: usize = 2 * 1024 * 1024;
 
 /// What each pending `Input` costs against [`MAX_PENDING_INPUT`] beyond its
-/// data. Holding one really costs a queue entry of 32 bytes, up to as much
-/// again in room the queue's storage keeps to grow into, and the
-/// allocator's header and rounding on its data: between about 64 and 96
-/// bytes. So pending input takes less than one and a half times the bound
-/// however small the `Input`s are; without this cost, a client pipelining
-/// one-byte `Input`s could make the host hold two million queue entries,
-/// tens of MiB, under a bound that says 2 MiB.
+/// data. Holding one really costs a queue entry of 48 bytes (the host's
+/// `InputSegment`: the data's `Vec`, how much of it was written, its input
+/// position and its connection), up to as much again in room the queue's
+/// storage keeps to grow into, and the allocator's header and rounding on
+/// its data: between about 80 and 128 bytes. A one-byte `Input` is charged
+/// 65, so pending input takes less than twice the bound however small the
+/// `Input`s are. The charge stayed at 64 when the entry grew past the
+/// terminal host's 32 bytes, rather than being raised to win back that
+/// host's ratio of one and a half: R-WK4CM asks only for a small
+/// multiple of the budget, and keeping the value left the host's behavior
+/// unchanged. Without this cost at all, a client pipelining one-byte
+/// `Input`s could make the host hold two million queue entries, tens of
+/// MiB, under a bound that says 2 MiB.
 pub const INPUT_COST: usize = 64;
 
 // ---- Journal ------------------------------------------------------------------

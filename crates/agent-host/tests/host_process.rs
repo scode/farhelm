@@ -393,7 +393,7 @@ const DESCRIPTOR_REPORT: &str =
 /// would keep them alive long after the starter meant to release them; a
 /// child holding one of the host's own descriptors (its socket, another
 /// pipe's end) would keep the host's pipes from ever reaching end of file.
-/// Spec: with an extra descriptor (7, or 8 if the test's own file got 7)
+/// Spec: with an extra descriptor (64, or 65 if the test's own file got 64)
 /// seen open in the starter before it reads its spec, the host's
 /// descriptors 0, 1 and 2 each refer to /dev/null and none refers to the
 /// extra file, and it holds at most its socket, the child's three pipes,
@@ -431,13 +431,25 @@ fn descriptors_are_not_inherited_and_the_host_does_not_pin_a_directory() {
     let dir = tempfile::tempdir().unwrap();
     let leak = std::fs::File::create(dir.path().join("leak")).unwrap();
     let leak_fd = std::os::fd::AsRawFd::as_raw_fd(&leak);
-    // A dup2 onto the file's own number would leave it close-on-exec.
-    let target = if leak_fd == 7 { 8 } else { 7 };
+    // The target lies well above the descriptors `spawn` opens for itself
+    // in a test process of its own, as nextest runs it; `pre_exec` refuses
+    // it if it is open anyway, so a busier process fails loudly rather than
+    // weakening the check. A low one could land on the write end of the pipe `spawn` uses to
+    // learn whether exec failed (it opens it after the stdin pipe, at 7 in
+    // a fresh test process): the dup2 would close it before exec, `spawn`
+    // would return while the child had not exec'd yet, and the premise
+    // check below could look at the forked test process instead of the
+    // starter. A dup2 onto the file's own number would leave it
+    // close-on-exec, hence the fallback.
+    let target = if leak_fd == 64 { 65 } else { 64 };
     let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_agent-host"));
     command.arg("--socket").arg(dir.path().join("h"));
-    // SAFETY: dup2 is async-signal-safe.
+    // SAFETY: fcntl and dup2 are async-signal-safe.
     unsafe {
         command.pre_exec(move || {
+            if libc::fcntl(target, libc::F_GETFD) != -1 {
+                return Err(std::io::Error::other("the dup2 target is already open"));
+            }
             if libc::dup2(leak_fd, target) == -1 {
                 return Err(std::io::Error::last_os_error());
             }

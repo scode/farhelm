@@ -710,8 +710,15 @@ fn a_small_journal_streams_and_checkpoints_exactly() {
 /// reason it is given. Spec: a blob of `MAX_CHECKPOINT + 1` bytes is rejected
 /// as too large even at a valid offset, one of exactly `MAX_CHECKPOINT` is
 /// accepted as number 1; after that, an offset before it is "before
-/// current", and an offset past the end is "after the end"; nothing changes
-/// on a rejection; the end itself is accepted as number 2.
+/// current", and an offset past the end is "after the end"; a blob over the
+/// limit is "too large" even when its offset also lies before the current
+/// checkpoint or past the end, since size is the first condition checked;
+/// nothing changes on a rejection; the end itself is accepted as number 2.
+///
+/// The combined cases are the only ones that pin the order: "before
+/// current" and "after the end" cannot both hold (the current checkpoint
+/// never lies past the end), so with each reason tested alone a journal
+/// that checked the offsets before the size would still pass.
 #[test]
 fn checkpoint_rejections_come_in_order() {
     let mut journal = Journal::new(MIN_JOURNAL_CAP, None);
@@ -732,6 +739,16 @@ fn checkpoint_rejections_come_in_order() {
     assert_eq!(
         journal.accept_checkpoint(101, vec![]),
         Err(CheckpointRejection::AfterEnd)
+    );
+    assert_eq!(
+        journal.accept_checkpoint(10, vec![0; MAX_CHECKPOINT + 1]),
+        Err(CheckpointRejection::TooLarge),
+        "too large before the current checkpoint"
+    );
+    assert_eq!(
+        journal.accept_checkpoint(101, vec![0; MAX_CHECKPOINT + 1]),
+        Err(CheckpointRejection::TooLarge),
+        "too large past the end"
     );
     assert_eq!(
         (
