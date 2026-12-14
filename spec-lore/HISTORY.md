@@ -250,6 +250,12 @@ retired: R-QQQV3
 
 retired: R-CVE73
 
+- 2026-12-13 (R-2DFP2): the maintainer approved, word for word, saying that every legacy session's interrupted card
+  offers Replace with in place of Replace, whether or not it can also offer Restart, matching R-2RVX3, R-EY4Z6 and the
+  shipped card. Until then the rule named only a legacy session that cannot restart, which read as if a resumable one
+  kept plain Replace; source: the maintainer's planning answers of 2026-12-13 for the `retired-cursor-polish` plan
+  (triage outcome `trailing-cursor-recovery-rule.md`)
+
 ## Cleanup on quit
 
 - 2026-10-20 (R-NVVVC): a plan to reclaim the partial files that a desktop download interrupted by Quit leaves in

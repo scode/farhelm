@@ -298,12 +298,14 @@ a Farhelm update ended the agent and that it needs an intentional restart. The t
 restarts the session or confirms replacement (Restart needs no confirmation there, R-W0R12). The card offers Restart
 when the session can resume its conversation (R-3XDE5), and Replace, which starts a fresh session under the same
 settings and keeps its inline destructive confirmation. A session that cannot resume offers only Replace and says why.
-For a legacy session that cannot restart (R-C6P0Z) or a session that selected or declared Cursor (R-HPYP7) or old Grok,
-the card offers Replace with in place of Replace. An old Grok session can still offer Restart if resumable.
+For any legacy session (R-EY4Z6, R-C6P0Z) or a session that selected or declared Cursor (R-HPYP7) or old Grok (R-FYFY9),
+the card offers Replace with in place of Replace. A legacy or old Grok session can still offer Restart if resumable
+(R-TXQH8, R-RQBTB).
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::cursor_recovery_requires_replace_with,
 test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::old_grok_recovery_explains_both_restart_refusals,
 test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::an_interrupted_session_opens_on_its_card_with_no_terminal,
+test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::a_resumable_legacy_session_offers_restart_but_only_edited_replacement,
 review
 
 ### R-W0R12: Nothing respawns unattended
