@@ -329,10 +329,6 @@ consequences.
 
 ## Other: correctness, diagnostics, cleanup, or convenience
 
-- [`trailing-custom-agents-same-name-recents-indistinguishable.md`](trailing-custom-agents-same-name-recents-indistinguishable.md)
-  — If two registered custom agents share a display name, their Recent setups in New show the same agent name, so the
-  user cannot tell from the row which program Enter will run.
-
 - [`trailing-withdrawn-start-row-enter-silent.md`](trailing-withdrawn-start-row-enter-silent.md) — An Enter on a
   highlighted recent setup or template in the launcher's side column, pressed as the window narrows and hides the
   column, does nothing and says nothing; the next Enter launches (or in Replace with, replaces and deletes the source

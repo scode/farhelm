@@ -1141,6 +1141,13 @@ fn draw_search_rows(
     // node, which this leaves out (a recorded deviation): a nested row would scroll only its whole group into view.
     let mut active_child = None;
     let collections = launcher.store.read(cx).collections();
+    let orphans = orphaned_agent_names(
+        results.rows.iter().filter_map(|row| match row {
+            Row::Recent { entry, .. } => Some(&entry.selection),
+            _ => None,
+        }),
+        collections,
+    );
     for (group, rows) in results.groups() {
         children.push(command_heading(
             SharedString::from(format!("launcher-search-group-{}", group.label())),
@@ -1189,13 +1196,21 @@ fn draw_search_rows(
                     selected && !disabled,
                     selected,
                     palette,
+                    &orphans,
                     cx,
                 )
             } else {
                 match row {
-                    Row::Recent { entry, placement } => {
-                        recent_lines(&id, entry, placement, selected, query, palette, collections)
-                    }
+                    Row::Recent { entry, placement } => recent_lines(
+                        &id,
+                        entry,
+                        placement,
+                        selected,
+                        query,
+                        palette,
+                        collections,
+                        &orphans,
+                    ),
                     Row::Template(_) => badged_wrapping(
                         words.underline_template_matches(query),
                         row.experimental(collections),
@@ -1390,13 +1405,21 @@ pub(super) fn badged(
         .into_any_element()
 }
 
-/// Show the current name of the saved registration. When search matched its ID alone, show that ID beside the name
-/// so a match has visible text to underline. A deleted registration still has its saved ID.
+/// Show the current name of the saved registration, with its ID beside the name in two cases. When another
+/// registered custom agent, or another drawn recent setup, shows the same name, the ID is the only painted difference
+/// between their rows, and a keyboard user choosing an empty-field recent setup launches it on Enter (R-Q6GC6) with no
+/// hover help to read first. When search matched the ID alone, the ID gives the match visible text to underline.
+///
+/// A deleted registration's setup shows its saved ID as its name, so it never needs the ID twice; `orphans` holds
+/// those names for the rows drawn beside this one ([`orphaned_agent_names`]), since a live registration may have taken
+/// one of them as its display name. Names compare with outer spaces trimmed, because nothing trims a display name and
+/// the painted rows would not show the difference.
 pub(super) fn recent_agent_words(
     sentence: HostSentence,
     selection: &farhelm_proto::LaunchSelection,
     query: &str,
     collections: &farhelm_helm_client::Collections,
+    orphans: &[&str],
 ) -> HostSentence {
     let Some(id) = selection.custom_agent.as_deref() else {
         return sentence
@@ -1405,19 +1428,49 @@ pub(super) fn recent_agent_words(
     };
     let name = crate::harness::custom_name(id, collections);
     let term = query.to_lowercase();
+    let shown = name.raw().trim();
+    let shared_name = name.raw() != id
+        && (orphans.contains(&shown)
+            || collections
+                .ordered::<farhelm_proto::custom_agents::CustomAgent>()
+                .into_iter()
+                .any(|other| other.id != id && other.display_name.trim() == shown));
+    let id_matched =
+        !term.is_empty() && id.contains(&term) && !name.raw().to_lowercase().contains(&term);
     let sentence = sentence.host(&name);
-    let sentence =
-        if !term.is_empty() && id.contains(&term) && !name.raw().to_lowercase().contains(&term) {
-            sentence.text(" (").host(&HostText::from_host(id)).text(")")
-        } else {
-            sentence
-        };
+    let sentence = if shared_name || id_matched {
+        sentence.text(" (").host(&HostText::from_host(id)).text(")")
+    } else {
+        sentence
+    };
     sentence.underline_template_matches(query)
+}
+
+/// The names that the drawn recent setups of deleted custom agent registrations show: each shows its saved ID, trimmed
+/// for [`recent_agent_words`]'s comparison. A list rather than a set, since a launcher draws a few dozen rows at most.
+pub(super) fn orphaned_agent_names<'a>(
+    selections: impl IntoIterator<Item = &'a farhelm_proto::LaunchSelection>,
+    collections: &farhelm_helm_client::Collections,
+) -> Vec<&'a str> {
+    selections
+        .into_iter()
+        .filter_map(|selection| selection.custom_agent.as_deref())
+        .filter(|id| {
+            collections
+                .get::<farhelm_proto::custom_agents::CustomAgent>(id)
+                .is_none()
+        })
+        .map(str::trim)
+        .collect()
 }
 
 /// Keep a registration's name ahead of the destination in narrow results, where a deep path could otherwise
 /// hide the match, and an experimental agent's name with its badge ahead of it for the same reason (R-X7A0R). The
 /// quieter second line names the saved model, effort and permissions.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the row's drawn facts and the names drawn beside it, passed through once"
+)]
 fn recent_lines(
     id: &str,
     entry: &LaunchHistoryEntry,
@@ -1426,6 +1479,7 @@ fn recent_lines(
     query: &str,
     palette: &theme::Palette,
     collections: &farhelm_helm_client::Collections,
+    orphans: &[&str],
 ) -> AnyElement {
     let part = |name: &str| SharedString::from(format!("{id}-{name}"));
     let selection = &entry.selection;
@@ -1444,7 +1498,7 @@ fn recent_lines(
     });
     let registered = selection.custom_agent.is_some();
     let first = if registered {
-        recent_agent_words(first, selection, query, collections).text(" · ")
+        recent_agent_words(first, selection, query, collections, orphans).text(" · ")
     } else {
         first
     };
@@ -1461,6 +1515,7 @@ fn recent_lines(
             selection,
             query,
             collections,
+            orphans,
         );
         div()
             .flex()
@@ -1485,7 +1540,7 @@ fn recent_lines(
     } else if registered {
         div().min_w_0().truncate().child(first).into_any_element()
     } else {
-        let first = recent_agent_words(first.text(" · "), selection, query, collections);
+        let first = recent_agent_words(first.text(" · "), selection, query, collections, orphans);
         div().min_w_0().truncate().child(first).into_any_element()
     };
     // The old second line's `--fg-1`, and `--on-accent-dim` on the selected row's fill.

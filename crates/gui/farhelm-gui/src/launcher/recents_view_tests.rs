@@ -1015,6 +1015,126 @@ fn recent_custom_agent_uses_its_current_name_in_both_layouts(cx: &mut TestAppCon
     assert!(creates(&mut helm, cx).is_empty());
 }
 
+/// Why: registration enforces no unique display names, and Enter on a highlighted empty-field recent setup launches it
+/// at once (R-Q6GC6), so two custom agents showing one name would otherwise paint identical rows and a keyboard user
+/// could launch the wrong one. That includes a setup whose registration was deleted, which shows its saved ID as its
+/// name, beside a live registration whose display name is that ID.
+///
+/// What: with registrations "Acme Code" and "Acme Code " (outer spaces trimmed, since the rows would not show them),
+/// "Acme Solo", and "old-acme" (the saved ID of a deleted registration that also has a recent setup), the wide start
+/// column (for the three setups it draws) and the narrow `recent:` results paint each row sharing a name with its ID in
+/// parentheses, while the uniquely named row and the deleted registration's row paint their name alone.
+#[gpui::test]
+fn recent_custom_agents_sharing_a_name_paint_their_ids_in_both_layouts(cx: &mut TestAppContext) {
+    use farhelm_proto::custom_agents::CustomAgent;
+    use farhelm_proto::ui_channel::{Collection, CollectionState, KeyedEntry};
+    let agent = |id: &str, name: &str| CustomAgent {
+        id: id.into(),
+        display_name: name.into(),
+        ..super::view_tests::acme_agent()
+    };
+    let agents = [
+        agent("acme-code", "Acme Code"),
+        agent("acme-fork", "Acme Code "),
+        agent("acme-solo", "Acme Solo"),
+        agent("acme-live", "old-acme"),
+    ];
+    // Newest first: the wide column draws only the first STRIP_ROWS setups, so the deleted registration's setup, the
+    // live registration that took its name, and one half of the trailing-space pair lead.
+    let setups = [
+        "acme-live",
+        "old-acme",
+        "acme-fork",
+        "acme-code",
+        "acme-solo",
+    ]
+    .into_iter()
+    .map(|id| {
+        let mut setup = chosen(LaunchHarness::Custom, None, None, None);
+        setup.custom_agent = Some(id.to_owned());
+        launched("/tmp", &setup)
+    })
+    .collect();
+    let ids: Vec<&str> = agents.iter().map(|agent| agent.id.as_str()).collect();
+    let (mut helm, cx) = super::view_tests::launcher_over(
+        cx,
+        LaunchDraft::new(Some(1), "/tmp".into(), None),
+        vec![
+            fixture_hosts(&[0]),
+            crate::session_list::tests::preferences(&[], None),
+            CollectionState {
+                collection: Collection::CustomAgents,
+                meta: test_support::meta(&ids),
+                entries: agents
+                    .iter()
+                    .map(|agent| KeyedEntry {
+                        key: agent.id.clone(),
+                        value: serde_json::to_value(agent).unwrap(),
+                    })
+                    .collect(),
+            },
+        ],
+    );
+    answer_history(&mut helm, cx, &history(setups));
+    // Rows are found by their accessible names, which already carried a registration's ID before the fix, so the
+    // check does not depend on history order; the painted text is what this test is about. The deleted
+    // registration's row is the one naming "old-acme" without the live registration's ID.
+    let cases = [
+        ("(acme-live)", "old-acme", Some("(acme-live)")),
+        ("old-acme", "old-acme", None),
+        ("(acme-fork)", "Acme Code", Some("(acme-fork)")),
+        ("(acme-code)", "Acme Code", Some("(acme-code)")),
+        ("(acme-solo)", "Acme Solo", None),
+    ];
+    let paints = |cx: &mut VisualTestContext, prefix: &str, rows: usize| {
+        for &(finds, name, id) in &cases[..rows] {
+            let frame = test_support::frame(cx);
+            let row = frame
+                .iter()
+                .find_map(|node| {
+                    let id = node.element_id.as_deref()?;
+                    let label = node.label.as_deref()?;
+                    let index = id.strip_prefix(prefix)?;
+                    // The wide column numbers its rows (other elements share the prefix), while typed results are keyed
+                    // by their choice, so a typed result is recognized as a list option instead.
+                    let is_row = index.chars().all(|c| c.is_ascii_digit())
+                        || node.role == Some(gpui::Role::ListBoxOption);
+                    (is_row
+                        && label.contains(finds)
+                        && (finds != "old-acme" || !label.contains("(acme-live)")))
+                    .then(|| id.to_owned())
+                })
+                .unwrap_or_else(|| panic!("a {prefix} row offers {finds}"));
+            let painted = crate::session_list::host_rail::tests::texts_within(&frame, &row);
+            // Host text is direction-isolated (R-V21EK), so the name and the ID each carry isolate marks.
+            let plain = |line: &gpui::DriverText| line.text.replace(['\u{2066}', '\u{2069}'], "");
+            // The painted words count even below the narrow popover's fold, where a fifth row sits until the highlight
+            // scrolls it into view; the words are what the row would show there.
+            let paints_words = |words: &str| painted.iter().any(|line| plain(line).contains(words));
+            assert!(paints_words(name), "{row} paints {name:?}: {painted:?}");
+            match id {
+                Some(id) => assert!(paints_words(id), "{row} paints {id:?}: {painted:?}"),
+                None => assert!(
+                    painted.iter().all(|line| !plain(line).contains('(')),
+                    "{row} needs no ID: {painted:?}"
+                ),
+            }
+        }
+    };
+    assert_eq!(
+        crate::launcher::recents::STRIP_ROWS,
+        3,
+        "the wide cases below assume three rows"
+    );
+    paints(cx, "launcher-recent-", 3);
+    cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+    settle(cx);
+    assert!(!test_support::drawn(cx, "launcher-command-pane"));
+    super::search_view_tests::type_in(cx, "recent:acme");
+    paints(cx, "launcher-search-option-", cases.len());
+    assert!(creates(&mut helm, cx).is_empty());
+}
+
 /// Picking the row fills the draft without launching. The field shows the model escaped and Launch sends its raw value.
 #[gpui::test]
 fn a_recent_model_fills_escaped_and_launches_verbatim(cx: &mut TestAppContext) {
