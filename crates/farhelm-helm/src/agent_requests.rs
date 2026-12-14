@@ -352,6 +352,15 @@ const AGENT_PROMPTS_ENABLED: bool = false;
 const AGENT_PROMPTS_OFF_REFUSAL: &str = "sending prompts to other sessions is turned off in this version of Farhelm, so nothing \
      was sent";
 
+/// The remedy both agent clone paths append when the source's launch cannot
+/// be copied as it is (a legacy session, or one that chose a retired agent).
+///
+/// It names Clone alone on purpose. Replace with also opens a launcher on the
+/// source's settings, but it deletes the source once the replacement starts
+/// (R-FZD2N), so offering it to an agent that asked for a copy would steer
+/// the user toward a destructive action (R-33S1Z).
+const CLONE_REMEDY: &str = "the user can start a copy with Clone, which chooses a launch";
+
 /// The one refusal an agent in a sandbox or container session gets for
 /// anything outside its own environment (R-S521F).
 /// One fixed sentence for every verb, so an agent learns the rule rather than
@@ -4275,10 +4284,7 @@ async fn clone_for_agent(
             ))
         })?;
 
-    let mode = crate::sessions::mode_from_source(
-        &source,
-        "the user can start a copy with Clone or Replace with, which choose a launch",
-    )?;
+    let mode = crate::sessions::mode_from_source(&source, CLONE_REMEDY)?;
     let (host, host_name) = resolve_host(state, origin, target_host).await?;
     let mut cwd = request.cwd.unwrap_or(source.cwd);
     let (claim, client) = crate::sessions::host_client(state, host)?;
@@ -4725,10 +4731,7 @@ async fn clone_environment_for_agent(
                 ),
             ))
         })?;
-    let launch = crate::sessions::mode_from_source(
-        &source,
-        "the user can start a copy with Clone, which chooses a launch",
-    )?;
+    let launch = crate::sessions::mode_from_source(&source, CLONE_REMEDY)?;
     let repo = source
         .github_repo
         .as_ref()
@@ -11766,7 +11769,9 @@ mod tests {
                     intent_key: None,
                     confirm_yolo: false,
                 },
-                "Replace with",
+                // Literal rather than CLONE_REMEDY, so a change to the
+                // shared remedy's wording cannot pass unnoticed here.
+                "start a copy with Clone, which chooses a launch",
             ),
             (
                 "asker",
@@ -11817,6 +11822,9 @@ mod tests {
             let request = format!("{verb:?}");
             let old_grok_restart =
                 harness.is_old_grok() && matches!(&verb, AgentVerb::Restart { .. });
+            // A clone was asked for a copy, so its remedy must not point at
+            // Replace with, which deletes the source (R-33S1Z, R-FZD2N).
+            let clone = matches!(&verb, AgentVerb::Clone { .. });
             let outcome =
                 tokio::time::timeout(RESPONDER_JOIN_BUDGET, handler.handle(origin, asker, verb))
                     .await
@@ -11838,6 +11846,10 @@ mod tests {
                 );
             }
             assert!(message.contains(remedy), "{request}: {message}");
+            assert!(
+                !clone || !message.contains("Replace with"),
+                "{request}: {message}"
+            );
             assert!(h.state.approvals.list().is_empty(), "{request}");
         }
         assert_eq!(h.store.launch_templates().await.unwrap(), before);

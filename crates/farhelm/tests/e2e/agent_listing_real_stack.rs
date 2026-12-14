@@ -783,7 +783,7 @@ async fn retired_cursor_sessions_survive_adoption_without_permitting_new_launche
                 "--host",
                 "this machine",
             ],
-            "Replace with",
+            "Clone, which chooses a launch",
         )
         .await;
         assert_cursor_cli_refusal(
@@ -1103,7 +1103,7 @@ async fn grok_generations_survive_adoption_without_permitting_old_launches() {
                     "this machine",
                 ],
                 retired,
-                "Replace with",
+                "Clone, which chooses a launch",
             )
             .await;
             assert_cli_refusal(

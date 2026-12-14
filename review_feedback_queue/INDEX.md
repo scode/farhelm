@@ -705,9 +705,6 @@ consequences.
 - [`trailing-ready-scroll-position.md`](trailing-ready-scroll-position.md) — The transcript can jump as startup finishes
   while you read earlier messages.
 
-- [`trailing-cursor-clone-replacement.md`](trailing-cursor-clone-replacement.md) — The guidance for copying a Cursor
-  session recommends an action that deletes the original (also check retired Grok (old) during triage).
-
 - [`trailing-cursor-repair-permissions.md`](trailing-cursor-repair-permissions.md) — Repairing a template can carry
   Cursor’s default YOLO into Codex as an explicit choice. The launch still asks for confirmation where required (also
   check retired Grok (old) during triage).

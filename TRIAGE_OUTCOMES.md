@@ -4438,32 +4438,6 @@
   item appended after `mark_drawn` and add a regression test). Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/direct-agent-startup-and-replay.md`.
 
-## trailing-cursor-clone-replacement.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed on main (04a8d5a6). In crates/farhelm-helm/src/agent_requests.rs:4235-4238, ordinary
-  `agent clone` calls crate::sessions::mode_from_source(&source, "the user can start a copy with Clone or Replace with,
-  which choose a launch"), which crates/farhelm-helm/src/sessions.rs:2382-2392,2404-2417 formats into
-  `"Cursor is no longer offered. Instead, the user can start a copy with Clone or Replace with, which choose a launch."`
-  (and the same for legacy and old Grok sessions). Contrast this with environment clone right below at
-  agent_requests.rs:4684-4687, which already passes `"the user can start a copy with Clone, which chooses a launch"`.
-  CONTRACT/sessions-lifecycle.md R-33S1Z says Clone leaves the source untouched, whereas R-FZD2N says Replace with
-  creates then deletes the source. No automatic deletion occurs because Replace with requires a separate user action and
-  explicit source-deletion confirmation (R-2PHC8). Existing assertions in agent_requests.rs and
-  agent_listing_real_stack.rs:786 expect "Replace with" in that refusal string and would need updating if changed.
-- Decision: Accepted Q4 per-item recommendation (`fix code`: It is a one-line fix that removes an inaccuracy already
-  fixed in the sibling environment-clone refusal right below it and avoids agents recommending a destructive action when
-  asked to copy a session.) on the 2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity
-  gate.
-- Completion criteria: In crates/farhelm-helm/src/agent_requests.rs:4235-4238, update the ordinary `agent clone` refusal
-  remedy so it no longer describes Replace with as starting a copy—either recommend Clone alone (matching environment
-  clone at :4684-4687) or explicitly state that Clone makes a copy while Replace with replaces and deletes the original.
-  Update the matching refusal assertions in crates/farhelm-helm/src/agent_requests.rs and
-  crates/farhelm/tests/e2e/agent_listing_real_stack.rs. If execution reveals significant complexity the plan didn’t
-  anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the
-  feedback file and its index entry.
-- Execution: planned in `plans/queue/retired-cursor-polish.md`.
-
 ## trailing-cursor-repair-permissions.md
 
 - Outcome: `fix spec`.
