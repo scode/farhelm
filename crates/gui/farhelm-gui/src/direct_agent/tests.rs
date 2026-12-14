@@ -6159,18 +6159,26 @@ fn a_tunnel_open_refused_after_switching_away_shows_in_the_transcript_on_return(
     );
 }
 
-/// Why: R-EAST9's gesture is Cmd alone (the maintainer chose ⌘-click over the TODO's Shift-click, matching terminals):
-/// Cmd with Shift, Control, Option or fn means something else or nothing, and the hint says any other click opens the
-/// address on this Mac. A transcript that tunneled on those would disagree with a terminal (R-KJ5VF).
+/// Why: the tunnel gesture is a Cmd-click with no other modifier (R-EAST9, R-99F5K; the maintainer chose ⌘-click over
+/// the TODO's Shift-click, matching terminals): Cmd with Shift, Option or fn means something else or nothing, and such
+/// a click opens the address as printed on this Mac (R-99F5K), as the hint's plain click does. A transcript that
+/// tunneled on those would disagree with a terminal (R-KJ5VF).
 ///
-/// Spec: on a Mac, with consent pushed, Cmd+Shift, Cmd+Control, Cmd+Option and Cmd+fn clicks, each on an address of
-/// its own offered a tunnel, each open that address as printed, ask no warning and send the helm nothing.
+/// Cmd+Control is left out on purpose. The Mac backend turns every Control-left press and release into a right-button
+/// event with Control cleared (`vendor/gpui-pre-macos/src/window.rs`), so on a real Mac that chord never reaches the
+/// view as a primary click: the test platform does no such translation, and an earlier version of this test claimed
+/// a Cmd+Control-click opened the address, which a Mac never does.
+/// [`the_tunnel_gesture_is_not_cmd_with_control`] covers the gesture rule for that chord directly, and
+/// [`a_secondary_click_with_cmd_on_an_offered_address_does_nothing`] covers what the Mac really delivers.
+///
+/// Spec: on a Mac, with consent pushed, Cmd+Shift, Cmd+Option and Cmd+fn primary clicks, each on an address of its own
+/// offered a tunnel, each open that address as printed, ask no warning and send the helm nothing.
 #[gpui::test]
 fn cmd_with_another_modifier_opens_the_address_as_printed(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.tunnel_consent(true);
     h.on_a_mac();
-    let urls: Vec<String> = (1..=4)
+    let urls: Vec<String> = (1..=3)
         .map(|n| format!("http://localhost:5173/{n}"))
         .collect();
     let points = h.reply_printing(&urls.iter().map(String::as_str).collect::<Vec<_>>());
@@ -6181,13 +6189,6 @@ fn cmd_with_another_modifier_opens_the_address_as_printed(cx: &mut TestAppContex
             "Cmd+Shift",
             Modifiers {
                 shift: true,
-                ..cmd()
-            },
-        ),
-        (
-            "Cmd+Control",
-            Modifiers {
-                control: true,
                 ..cmd()
             },
         ),
@@ -6220,6 +6221,67 @@ fn cmd_with_another_modifier_opens_the_address_as_printed(cx: &mut TestAppContex
         assert!(h.cx.debug_bounds("prompt").is_none(), "{name} asks nothing");
         assert_eq!(h.helm.commands(), [], "{name} sends the helm nothing");
     }
+}
+
+/// Why: a transcript link acts only on one primary press and its matching release (R-NFHM0), so the link gestures of
+/// R-99F5K and R-EAST9 are primary clicks (R-765KA). A Cmd+Control-click reaches the view on a Mac as a right-button
+/// press and release with Cmd still held and Control cleared; that secondary click is none of those gestures, and it
+/// must neither open the address on this Mac nor start a tunnel. Two separate checks keep it inert today (the rows
+/// hear only the primary button, and a release of any other button cancels a pending press), so this test fails only
+/// once both stop holding. The press recording its display's visibility only for the primary button would then still
+/// keep the click from opening anything, but as a refused click, which the test also catches.
+///
+/// Spec: on a Mac, with consent pushed and an address offered a tunnel, a right-button press and release with Cmd held
+/// asks nothing, explains no refusal, sends the helm nothing and opens nothing; a plain primary click on the same
+/// address afterwards opens it as printed, so the address was live and the secondary click was what did nothing.
+#[gpui::test]
+fn a_secondary_click_with_cmd_on_an_offered_address_does_nothing(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.tunnel_consent(true);
+    let on = h.tunnel_offered();
+
+    // The buttons and modifiers the Mac backend delivers for a Cmd+Control-click. The test platform does no
+    // translation, so the test sends the translated events itself.
+    h.cx.simulate_mouse_down(on, MouseButton::Right, cmd());
+    h.cx.simulate_mouse_up(on, MouseButton::Right, cmd());
+    settle(h.cx);
+    test_support::redraw(h.cx);
+    assert!(h.cx.debug_bounds("prompt").is_none(), "it asks nothing");
+    assert_eq!(h.refusal(), None, "explains no refused click");
+    assert_eq!(h.helm.commands(), [], "sends the helm nothing");
+    assert_eq!(h.cx.opened_url(), None, "and opens nothing");
+
+    test_support::show_next_frame(h.cx);
+    h.click_with(on, Modifiers::none());
+    assert_eq!(
+        h.cx.opened_url().as_deref(),
+        Some(LOOPBACK_URL),
+        "a plain click on the same address still opens it as printed"
+    );
+    assert_eq!(h.helm.commands(), [], "without the helm");
+}
+
+/// Why: Control never belongs to the tunnel gesture, which is Cmd with no other modifier (R-99F5K). On a Mac the native
+/// event path already turns a Cmd+Control-click into a secondary click before the view sees it, so no transcript test
+/// can reach this case through input; the rule itself must still refuse the chord in case a platform ever delivers it
+/// as a primary click.
+///
+/// Spec: on a Mac, Cmd alone is the tunnel gesture and Cmd with Control is not.
+#[test]
+fn the_tunnel_gesture_is_not_cmd_with_control() {
+    use crate::terminal::tunnels::is_open_gesture;
+    use farhelm_input_mapping::Platform;
+    assert!(
+        is_open_gesture(cmd(), Platform::Mac),
+        "the premise: Cmd alone is the gesture"
+    );
+    assert!(!is_open_gesture(
+        Modifiers {
+            control: true,
+            ..cmd()
+        },
+        Platform::Mac
+    ));
 }
 
 impl Harness<'_> {

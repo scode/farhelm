@@ -2018,34 +2018,6 @@
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
 
-## trailing-mac-tunnel-click-test.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed on main (04a8d5a6) by source inspection (no live macOS run).
-  `crates/gui/farhelm-gui/src/direct_agent/tests.rs:3963-4016`
-  (`cmd_with_another_modifier_opens_the_address_as_printed`) injects synthetic `MouseButton::Left` down/up with
-  `Modifiers { control: true, platform: true, .. }` and asserts that Cmd+Control-click opens the URL as printed on a
-  Mac. However, `vendor/gpui-pre-macos/src/window.rs:2908-2926,2945-2961` translates any Control+Left mouse down and up
-  on macOS into `MouseButton::Right` with `control: false`. Because
-  `crates/gui/farhelm-gui/src/direct_agent/view.rs:2665-2685` only listens for `MouseButton::Left`, a real Mac delivers
-  a secondary click that leaves the link inert rather than opening it locally. `direct_agent/CONTRACT.md` R-99F5K (lines
-  74, 212-213) also says "any other click opens it as printed", without qualifying primary clicks. Not covered by
-  `plans/queue/link-and-tunnel-consent.md` (PR 06 handles Control changing mid-click across separate gestures, not this
-  test's Cmd+Control assertion or R-99F5K wording), `BUGS.md`, or `review_feedback_queue/FILTER.md`.
-- Decision: Accepted Q7 per-item recommendation (`fix code`: Fixing the test takes only a few lines and stops the suite
-  from documenting false macOS behavior, while Farhelm's general spec-reading principle already makes "click" mean
-  primary click without needing a spec edit.) on the 2026-12-12 triage page (submission 1). The maintainer requires an
-  actual-complexity gate.
-- Completion criteria: Update
-  `crates/gui/farhelm-gui/src/direct_agent/tests.rs::cmd_with_another_modifier_opens_the_address_as_printed` so it tests
-  realistic Mac primary modifier clicks (Cmd+Shift, Cmd+Option, Cmd+fn) opening as printed, tests a macOS-translated
-  secondary click (Right button) staying inert, and covers `tunnels::is_open_gesture` rejecting `control: true` as a
-  direct unit assertion instead of claiming Cmd+Control-click opens locally on a Mac. Optionally clarify "any other
-  primary click" in `direct_agent/CONTRACT.md` R-99F5K if chosen. If execution reveals significant complexity the plan
-  didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-  Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/core-regression-tests.md`.
-
 ## trailing-launch-settings-description.md
 
 - Outcome: `fix spec+code`.

@@ -422,9 +422,6 @@ consequences.
 - [`trailing-slash-stale-withdrawal.md`](trailing-slash-stale-withdrawal.md) — A refused model or effort choice can
   leave the warning for a different, withdrawn command beside the menu.
 
-- [`trailing-mac-tunnel-click-test.md`](trailing-mac-tunnel-click-test.md) — The Cmd+Control test skips the Mac’s
-  conversion of Control-click to a secondary click.
-
 - [`trailing-launch-settings-description.md`](trailing-launch-settings-description.md) — Launch details show requested
   model and effort even if the agent fell back to different settings.
 
