@@ -282,3 +282,128 @@ review rules call for another spec pass only when a review's coverage was incomp
 and neither happened here. The code review gate did review both (the third PR 4 round above), and their tests ran
 failing without them and passing with them. The finishing review also left notes that need nothing now: the wording of
 the rule on fleet-wide limits and the two rare timing cases from item 4, both above.
+
+### Landing
+
+#### What landed with it
+
+This plan was the only one in its round. It reached landing twice. The first landing rebased it, fixed two rule
+wordings, and blocked on one question, which the monitor answered on your behalf. The executor then made the rules match
+that answer, and this landing merged the result.
+
+Since the stack was first based, main gained these code changes:
+
+- the plan clear-and-restart (#5450, #5451, #5456, #5464), which changed how the host keeps a cleared direct-agent
+  conversation and when Restart refuses;
+- spec tooling and spec-tree changes (#5454 to #5471, and #5482), which split several large spec modules into smaller
+  ones, shortened rule summaries, and stopped the spec check from failing on rules that a delivered but unlanded plan's
+  report cites. None of them changed product code.
+
+Main also gained documentation and TODO.md changes, new review-queue items and plan bookkeeping.
+
+The one place the two sides meet is the host's session-create code: this stack moves the 64 KiB size limit for a new
+session, and the way it counts a launch, into the protocol crate so the helm can count an environment launch the same
+way. An independent review read main's direct-agent changes against this and found no interaction: main adds no caller
+of the moved code and does not touch session creation. Neither side bumps the protocol version or adds a database schema
+step.
+
+The first rebase left each PR's code unchanged. Its conflicts were all in text:
+
+- the triage records, where both sides added entries: the landing kept both;
+- the host service's spec manifest, where main and PR 2 each added a dependency: the landing kept both;
+- PR 7's two edits to the rule on an ordinary SSH host's Credentials section (R-WTKZZ), where main had shortened the
+  rule's summary: the landing re-applied PR 7's qualifier to main's shorter text, then corrected it (below).
+
+The second rebase applied cleanly and left every PR's own changes identical.
+
+#### Fixes made at landing
+
+The first landing's spec-compliance review asked for two wording fixes in PR 7 (#5447). The landing made them without
+changing code:
+
+- **Where an undelivered-credentials warning shows.** Re-applied onto main's shorter summary, the Credentials rule's
+  summary read as if a higher-ranked attention row hid the warning everywhere. It now says the warning always shows in
+  Host details, and that the rail and the attention list follow the rule on how credential warnings reach the host view.
+- **Which attention rows outrank that warning.** That rule (R-B3HPR) listed only a required protocol-skew Update as
+  outranking the warning in the attention list. It now names every row the attention list ranks above a problem: an SSH
+  sign-in, live setup, Update or uninstall progress, an environment's **Deleting** row, and a required Update.
+
+Both were closed locally: the reviewer gave the text, the landing checked it against the code that ranks the attention
+list, and the rule and routing checks found nothing new.
+
+The same review found that the rule on automatic updates named only an answered sign-in as the exception that may start
+beside a running update, while the code also takes that path when a sign-in check succeeds without asking you. Widening
+the rule beyond the approved scope is a product call, so the landing blocked on it, and the monitor answered on your
+behalf: accept the wider behavior and make the rules match, with no code change. The executor did that ("Since the last
+review" in the report), and TODO.md's "Plan decisions to revisit" has the entry.
+
+#### Review
+
+The first landing ran the cross-plan review and the spec-compliance review on the rebased stack. The spec-compliance
+review ran in four parts: the helm's provisioning, Tensorlake and environment rules; the host-operation, provisioning
+and helm credentials rules with the host service; the GPUI and protocol rules; and the root rules with the change as a
+whole. Every rule change you approved at planning matched its approved wording. A delta review then checked the
+landing's own fixes, and raised the question above. This landing ran a delta review of what main gained since (a
+spec-tool fix and bookkeeping) together with the executor's rewording, and an independent cross-plan review. That delta
+review found the reworded rules match the answer and the code, and that main's spec-tool fix changes nothing this plan
+relies on. It asked for one fix, which this landing made in PR 1 (#5425): a code comment on the automatic-update slot
+still said only an answered sign-in starts early. It now says a sign-in check that has just succeeded, normally on your
+answer. Comment only, closed locally; the rule and routing checks found nothing new. The cross-plan review found no
+interaction.
+
+Record-only findings not already in the report:
+
+- **Narrow sign-in races in the connection manager.** New code comments admit two races around holding a host while it
+  waits at Sign-in needed: a hold that lands between a dial stopping at the sign-in prompt and recording it, and a retry
+  that lands just before the wait is stored. In either, the host can be tried again without your pressing Sign in. Both
+  are narrower than before this plan. Writing them into the rules as accepted gaps would be your call.
+- **Small additions that would help reviews.** The rule on an SSH host's Credentials section could list the new
+  required-Update test. The launch-size rule's test list could include the Tensorlake recipe-launch test. The hosts
+  view's notes could say that Save no longer waits for the credential catalog.
+- **A narrower routing entry.** The session list now declares the whole environment-recipes product part, although only
+  its rule on host marks (R-JP9V3) applies. Main has since added a way to declare single rules, which would route more
+  narrowly.
+- **A docs sentence.** "Manage hosts" says a failed credential delivery shows **Credentials not delivered** in the
+  attention list. That stays true for a connected host, the ordinary case. A host needing a required Update now shows
+  the Update row instead.
+
+#### Things the report should now say differently
+
+- **Code comments.** The report says every code comment now names the wider exception. One, on the automatic-update
+  slot, still named only an answered sign-in; this landing fixed it (above).
+- **PR 7's landing fixes were reviewed.** The report says they had no fresh review. The first landing's delta review
+  checked them: it passed the Credentials summary and supplied the attention-row list the landing then applied.
+
+#### Checks
+
+Clippy and runtime tests ran in the first landing, on the SSH test worker (arm64 Linux), on the stack rebased onto the
+main of that time. Since then the stack's code changed only in comments, and main gained no product code, so those runs
+still cover the merged code. Each test run went through the test recorder with the pinned nextest, and the run IDs are
+the recorder's:
+
+- `cargo clippy --workspace --all-targets` and `cargo clippy -p farhelm --bins` (the shipped binary's feature set), both
+  without `-D warnings`: only the warning main already has (the helm's unused notification-settings save);
+- the host's library tests, `cargo nextest run -p farhelm-supervisor --lib`: run `cd251889`, 1970 passed (12 skipped,
+  the usual fixture writers, helper children and measurements);
+- the protocol crate's library tests, `cargo nextest run -p farhelm-proto --lib`: run `a6c8a67a`, 363 passed (1
+  skipped);
+- the two helm Tensorlake tests the report says fail, `cargo nextest run -p farhelm-helm --lib` filtered to
+  `copied_supervisor_state_refuses_before_installation` and
+  `late_ssh_discovery_cannot_admit_a_refused_tensorlake_install`: both failed on the stack (run `af32ef9d`) and both
+  failed the same way on main alone, without this stack (run `ed4a1c32`). The cause is not this stack.
+
+The executor's helm, GPUI and protocol test runs listed in the report still apply: main changed none of that code since
+the stack's base, and both rebases left every PR's code unchanged.
+
+Locally, on the final rebased stack:
+
+- `python3 -B scripts/spec-for check`: 0 errors at every PR of the stack.
+- `cargo fmt --all -- --check`: clean.
+- `dprint check` on the changed Markdown files: clean. The triage archive was left out: main's copy already has older
+  entries dprint would rewrap, and those records are frozen; this stack's own appended entries are formatted.
+- `python3 releasing/check-changelog.py format`: clean.
+- `python3 -B scripts/check-test-sleeps.py`: no unexplained test delays.
+
+Skipped: the full workspace battery, the GPUI golden screenshots and the end-to-end smoke (for the reasons the report
+gives), and a rerun of the runtime suites after the second rebase, which changed no code. Hosted CI runs only on demand
+and was not run.
