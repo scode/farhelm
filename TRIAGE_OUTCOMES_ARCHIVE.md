@@ -58051,3 +58051,31 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `ltqnuqvwwppsrzmxsquwxzlsozrlwowr`, bookmark
   `plan/direct-agent-test-gaps/06-clear-mode-test`,
   [Draft PR #5597](https://github.com/scode/farhelm/pull/5597/changes).
+
+## trailing-clear-gap-test.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed in source on main (04a8d5a6). Production code in
+  crates/farhelm-supervisor/src/direct_agent/runtime.rs:230-241 properly filters out cut post-gap fragments using
+  `is_whole_json_object(&line)` so they never reach `driver.on_line`. However, the enforcing test cited by R-2G0T3
+  (crates/farhelm-supervisor/src/direct_agent/CONTRACT.md:375-377,391), `a_whole_message_right_after_a_gap_is_kept` at
+  crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs:1765-1805, asserts in its docstring that "The rest of a
+  line the gap did cut must still never reach the driver" but only asserts
+  `cut.status().conversation.as_deref() == Some("s1")` after feeding the cut fragment and `Some("s2")` after the
+  subsequent valid answer. If `runtime.rs:238` stopped filtering and forwarded the cut fragment to `AcpDriver::on_line`
+  (acp.rs:2194-2213), `acp.rs` would fail JSON parsing, emit a noise warning notice, leave the conversation at `s1`, and
+  still switch to `s2` on the next answer—so the test would still pass. Pure test-coverage gap; production code already
+  obeys R-2G0T3, so not clearly_settled; no filter covers test gaps.
+- Decision: Accepted Q7 per-item recommendation (`fix code`: The test is explicitly cited as enforcing post-gap message
+  handling and its docstring already promises to test that cut fragments never reach the driver; adding a 2-line
+  assertion closes the hole cleanly (though discarding is also fine if you don't want a test-only PR).) on the
+  2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
+- Completion criteria: In `a_whole_message_right_after_a_gap_is_kept`
+  (crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs), drain `cut.take_fresh()` right after feeding the cut
+  fragment (before feeding the valid `s2` reply) and assert that no warning/noise notice was emitted, proving the cut
+  fragment was dropped before reaching the driver. If execution reveals significant complexity the plan didn’t
+  anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the
+  feedback file and its index entry.
+- Execution: Fixed as decided. Change `pwmynsxlnyzozsywtwvkzxmyzouynnsv`, bookmark
+  `plan/direct-agent-test-gaps/07-clear-gap-test`,
+  [Draft PR #5598](https://github.com/scode/farhelm/pull/5598/changes).
