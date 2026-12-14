@@ -9,7 +9,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `maintainer-harness-tooling.md` — Fix maintainer drift, brick-test, boat, and screenshot harnesses
 - [in-flight bb67c9] `settings-dialogs-and-focus.md` — Fix Settings closing, dialogs, Wayland paste spec, and focus-return loose ends
 - [in-flight 61fd1d] `launcher-and-template-fixes.md` — Fix launcher recent setups, YOLO confirmations, and template editor
-- [complete] `experimental-agent-labels.md` — Fix experimental agent labels, tooltips, and model dropdown UX
+- [landing 4e93dd] `experimental-agent-labels.md` — Fix experimental agent labels, tooltips, and model dropdown UX
 - [in-flight 83fede] `terminal-tabs-menus-and-streams.md` — Fix terminal tab close state, session menus, file copy notices, and stream decode errors
 - [in-flight 212c1b] `tunnels-and-transcript-links.md` — Fix direct-agent link parity and tunnel error, overlay, hover, and consent handling (after `reply-file-path-links.md`)
 - [in-flight 118d09] `direct-agent-runtime-stability.md` — Fix direct-agent ACP protocol parsing, stream sizing, link loss, and startup failures
