@@ -95,8 +95,9 @@ terminal is in the terminal-links part.
   several; both ports stay visible and a long host name ellipsizes.
 - R-SGXW9: The pill's list offers a close per listener and Close all, which tries each listener shown, in order, and
   keeps failures with their reasons; it works while the host is disconnected.
-- R-14Z7Z: Tunnel read, open and close failures show in a dismissible notice below the top row, even with no pill;
-  refreshing the list does not dismiss an open or close failure.
+- R-14Z7Z: Tunnel read, close, and desktop-initiated open failures show in a dismissible notice below the top row, even
+  with no pill; refreshing the list does not dismiss an open or close failure (approval-card post-approval failures go
+  to the requesting `open-url` caller, R-WD0ER).
 - R-Z7T07: Escape closes the tunnel list and returns focus as R-DK175 says (the pill if it held focus); Tab moves
   through its controls, and leaving the list closes it without reclaiming focus.
 
@@ -378,7 +379,10 @@ test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_rows_close_button_
 
 ### R-14Z7Z: Tunnel failures
 
-The notice adds no permanent row.
+The notice covers tunnel list reads, closes, and tunnel opens started from the desktop app (a terminal or a directly
+integrated agent's transcript), and adds no permanent row. An approval card's Tunnel and open reports post-approval
+tunnel or browser-opener failures back to the requesting `farhelm agent open-url` caller per R-WD0ER rather than in the
+desktop session notice.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_failed_read_after_close_all_keeps_the_close_failure_inside_the_open_list,

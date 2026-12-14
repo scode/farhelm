@@ -1047,9 +1047,10 @@ stay.
   Its header has no tunnel glyph yet: the app's icon set has none until the tunnel pill brings one. The old warning's
   third paragraph, about links from other `127.0.0.1` pages into the standalone helm, is left out for good: it was about
   the browser interface, which is gone.
-- Every tunnel failure, opening included, shows in the one tunnel notice, under the top row or inside the open list,
-  where the old app showed an opening's failure in a separate notice at the window's bottom right. R-14Z7Z places read
-  and close failures below the top row and says nothing of opening's; one place for all of them is meant to stay.
+- Every failure of a tunnel action started in the terminal, opening included, shows in the one tunnel notice, under the
+  top row or inside the open list, where the old app showed an opening's failure in a separate notice at the window's
+  bottom right. R-14Z7Z places read, close and desktop-started open failures there; one place for all of them is meant
+  to stay.
 - The tunnel notice takes the pointer over the terminal's top rows while it shows: text under it is not hovered,
   selected or scrolled through it, and a link under it opens nothing. The old app treated its notice as covering the
   links under it too; meant to stay.

@@ -2274,34 +2274,6 @@
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
 
-## trailing-tunnel-approval-failure.md
-
-- Outcome: `fix spec`.
-- Assessment: Confirmed on main (04a8d5a6). `CONTRACT/open-url-and-tunnels.md` R-14Z7Z (lines 94-95, 357-364) states
-  without qualification: "Tunnel read, open and close failures show in a dismissible notice below the top row, even with
-  no pill; refreshing the list does not dismiss an open or close failure." In the helm,
-  `crates/farhelm-helm/src/approvals.rs:582-585` sends the approval receipt (`receipt.send(())`) immediately before
-  `crates/farhelm-helm/src/browser.rs:162-163` calls `crate::tunnels::open_agent_url(...)`; any bind/rewrite/opener
-  failure from `crates/farhelm-helm/src/tunnels.rs:469-474` is returned to the requesting agent CLI
-  (`farhelm agent open-url`, per R-WD0ER). On the GUI side, `crates/gui/farhelm-gui/src/approvals/tunnel.rs:148-161`
-  only observes the approval answer receipt and calls `tunnels::opened_elsewhere(&session, cx)`, triggering
-  `GET /api/sessions/{id}/tunnels`, whose response (`TunnelList` in `crates/farhelm-helm/src/tunnels.rs:479-484`) has no
-  failure field. Thus desktop notices never learn about post-approval tunnel open failures. Crucially,
-  `spec-lore/HISTORY.md:1116-1121` records that on 2026-12-11 R-14Z7Z was widened to name open failures specifically to
-  match existing terminal/transcript behavior ("no behavior changed"), not to change the approval-card protocol. Not
-  covered by `plans/queue/link-and-tunnel-consent.md`, `BUGS.md`, or `review_feedback_queue/FILTER.md`.
-- Decision: Accepted Q5 per-item recommendation (`fix spec`: The spec history confirms the recent wording edit was
-  intended only to describe existing terminal and transcript behavior with no protocol change; scoping the rule is tiny
-  and avoids adding new helm-to-GUI error plumbing just to duplicate errors the requesting CLI already receives.) on the
-  2026-12-12 triage page (submission 1). Planning priority (maintainer): queue this plan at the head of the queue as
-  much as possible so spec reviewers for remaining work see these fixes first.
-- Completion criteria: Narrow `CONTRACT/open-url-and-tunnels.md` R-14Z7Z (summary and detail) so it clearly scopes the
-  desktop tunnel notice's open failures to tunnel opens started from the desktop app (terminal or direct-agent
-  transcript), noting that an approval card's Tunnel and open reports post-approval tunnel or browser opener failures
-  back to the requesting `open-url` caller per R-WD0ER. Run `python3 -B scripts/spec-for check`. Remove the feedback
-  file and its index entry.
-- Execution: planned in `plans/queue/tunnels-and-transcript-links.md`.
-
 ## trailing-tunnel-gesture-summary.md
 
 - Outcome: `fix spec`.
