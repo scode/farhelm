@@ -22,7 +22,8 @@ credentials (R-RCF9H in the global part); the only agent credentials it supplies
   nor can a saved credential's kind.
 - R-RW2E7: Editing a credential opens in place with Back, Name, a write-only secret field, Delete, Cancel and Save.
 - R-N95H3: The credential editor keeps its fields in one card.
-- R-4G1V6: An empty credential replacement keeps the saved value, and Settings never returns a saved secret.
+- R-4G1V6: An empty credential replacement keeps the saved value, and Settings never returns a saved secret except in an
+  explicit opt-in configuration export with credentials included.
 - R-87W6Z: A failed credential save keeps the draft and shows its reason; closing Settings counts the credential draft
   as unsaved.
 - R-JTP60: A successful credential save with failed deliveries closes and clears the editor and shows the failures on
@@ -91,8 +92,9 @@ credentials (R-RCF9H in the global part); the only agent credentials it supplies
 
 - R-F1MV9: Agent credentials normally live on the host running the agent, in the agent's own standard configuration
   (exception: R-52Y2H).
-- R-52Y2H: The helm stores Settings credential-catalog entries unencrypted, never returns them, and sends selected
-  values only to the environment recipe hosts and ordinary SSH hosts that use them (into Farhelm's own state there).
+- R-52Y2H: The helm stores Settings credential-catalog entries unencrypted, never returns them except in an explicit
+  opt-in configuration export, and sends selected values only to the environment recipe hosts and ordinary SSH hosts
+  that use them (into Farhelm's own state there).
 - R-4Z3DG: Farhelm never reads credentials out of any agent configuration, proxies them, logs them or passes them as
   command-line arguments.
 - R-8SJ0X: When Farhelm supplies an agent's credentials, credentials for that agent already in the image or host
@@ -389,8 +391,8 @@ enforced_by: review
 ### R-52Y2H: The credential catalog
 
 The Settings credential catalog is an explicit exception to R-F1MV9: the helm stores tokens the user enters there,
-unencrypted, and never returns their saved values. It sends selected values only to the environment recipe hosts and
-ordinary SSH hosts that use them, into Farhelm's own state there.
+unencrypted, and never returns their saved values except in an explicit opt-in configuration export. It sends selected
+values only to the environment recipe hosts and ordinary SSH hosts that use them, into Farhelm's own state there.
 
 enforced_by: test:crates/farhelm-helm/src/credentials_tests.rs::routes_never_return_secrets_and_refuse_identity_changes,
 review

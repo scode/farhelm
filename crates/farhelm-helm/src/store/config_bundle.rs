@@ -53,9 +53,9 @@
 //!   about to delete and refuses as busy if they differ, so a host added or
 //!   removed after the locks were taken is never deleted unlocked.
 //! - After a successful apply it reconciles the running helm from
-//!   [`ConfigImportApplied`]: tear down the removed SSH hosts (each reported
-//!   with the ID, destination and Tailscale choice the transaction read
-//!   before deleting it, since the rows are gone), close
+//!   [`ConfigImportApplied`]: tear down the removed SSH hosts (reported by
+//!   the IDs the transaction read before deleting them, since the rows are
+//!   gone; anything else it needs from them it read under its locks), close
 //!   tunnels (tunnel consent is reset), cancel automatic sign-ins when automatic
 //!   updates are now off, sync the registry so imported hosts get actors, and
 //!   refresh when waiting alerts are on. The store already updated its own
@@ -65,16 +65,6 @@
 //! directory, are removed when the operation ends, and are never swept at
 //! start-up: a crash can leave one behind, but only an explicit user export or
 //! import creates them, which R-CH45P accepts and R-7NVTN prefers to a sweep.
-
-// The `/api/config/*` routes that call this module land in the next change of
-// the same plan (config-export-import, PR 2); until then only tests reach it.
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the configuration export and import routes are its first production callers"
-    )
-)]
 
 use std::collections::{BTreeSet, HashMap};
 use std::io::{Read as _, Write as _};
@@ -554,6 +544,15 @@ pub(crate) struct StateDirNotUtf8 {
     folder: String,
 }
 
+/// The refusal of an export whose bundle another helm would refuse to load:
+/// over any of the import caps (R-XQSR9). A fixed sentence the export route
+/// shows as is, since it tells the user why there is no file. Apart from
+/// [`StateDirNotUtf8`], which names the folder, every other export failure
+/// is shown generically.
+#[derive(Debug, thiserror::Error)]
+#[error("this helm's configuration is larger than a configuration file Farhelm can import")]
+pub(crate) struct ExportTooLarge;
+
 impl From<anyhow::Error> for ConfigBundleError {
     fn from(error: anyhow::Error) -> Self {
         Self::Storage(error)
@@ -616,13 +615,13 @@ impl LoadedConfigBundle {
 pub(crate) struct ConfigImportApplied {
     /// The reply body.
     pub(crate) result: ConfigImportResult,
-    /// The ordinary SSH hosts the import deleted, read inside the import's
-    /// transaction. Their rows are gone by the time the caller sees this, so
-    /// everything its teardown needs is carried here: it stops their actors
-    /// by ID and closes what it held for each destination.
-    pub(crate) removed_ssh_hosts: Vec<RemovedSshHost>,
-    /// The ordinary SSH hosts the import created, in the bundle's order.
-    pub(crate) imported_ssh_hosts: Vec<HostId>,
+    /// The IDs of the ordinary SSH hosts the import deleted, read inside the
+    /// import's transaction. Their rows are gone by the time the caller sees
+    /// this, so the caller's teardown works from these IDs alone: it stops
+    /// their actors and forgets what it kept per host by ID (R-74XK6).
+    /// Anything the teardown needs from the rows themselves (a Tailscale
+    /// route to retire) the caller read under its locks before the import.
+    pub(crate) removed_ssh_hosts: Vec<HostId>,
     /// Whether automatic remote updates are now explicitly off, so pending
     /// automatic sign-ins must be cancelled.
     pub(crate) auto_update_remote_hosts_disabled: bool,
@@ -630,21 +629,10 @@ pub(crate) struct ConfigImportApplied {
     pub(crate) ntfy_waiting: bool,
 }
 
-/// One ordinary SSH host an import replaced, as it was when the import's
-/// transaction deleted it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RemovedSshHost {
-    /// The deleted row's ID, which the caller's actors and locks are keyed by.
-    pub(crate) id: HostId,
-    /// The ssh destination the row connected to.
-    pub(crate) destination: String,
-    /// Whether the row reached its host through Tailscale SSH.
-    pub(crate) tailscale: bool,
-}
-
 /// The `what` of the [`ConfigImportBlocker::Busy`] an import reports when the
-/// destination's remote hosts are not the ones the caller locked.
-const REMOTE_HOSTS_CHANGED: &str = "a change to this Farhelm's remote hosts";
+/// destination's remote hosts are not the ones the caller locked. The caller
+/// reports the same race with the same words when it sees it first.
+pub(crate) const REMOTE_HOSTS_CHANGED: &str = "a change to this Farhelm's remote hosts";
 
 // ---- Store entry points ----------------------------------------------------
 
@@ -727,12 +715,7 @@ impl HelmStore {
         bytes: Vec<u8>,
     ) -> Result<ConfigBundleInspection, ConfigBundleError> {
         let loaded = self.load_config_bundle(bytes, None).await?;
-        let blockers = self
-            .conn()
-            .call("config bundle blocker read task panicked", |conn| {
-                destination_blockers(conn)
-            })
-            .await?;
+        let blockers = self.config_import_database_blockers().await?;
         Ok(ConfigBundleInspection {
             bundle_sha256: loaded.sha256.clone(),
             exported_version: loaded.manifest.farhelm_version.clone(),
@@ -742,6 +725,25 @@ impl HelmStore {
             counts: loaded.counts(),
             blockers,
         })
+    }
+
+    /// What on this machine would refuse an import right now, as the database
+    /// shows it (environment hosts, recipes with artifacts), read without a
+    /// write transaction or a sync.
+    ///
+    /// For an inspection, and for an import the caller already refuses for
+    /// its own reasons (a busy host) and wants to name everything at once:
+    /// such a refusal must not open a `BEGIN IMMEDIATE` at FULL sync just to
+    /// say no. A point-in-time answer; [`Self::apply_config_bundle`] checks
+    /// again inside its transaction.
+    pub(crate) async fn config_import_database_blockers(
+        &self,
+    ) -> anyhow::Result<Vec<ConfigImportBlocker>> {
+        self.conn()
+            .call("config bundle blocker read task panicked", |conn| {
+                destination_blockers(conn)
+            })
+            .await
     }
 
     /// Replace this helm's portable configuration with `loaded`'s, in one
@@ -799,8 +801,7 @@ impl HelmStore {
                 let replaced = replaced_ssh_hosts(&tx)?;
                 let mut blockers = extra_blockers;
                 blockers.extend(destination_blockers(&tx)?);
-                if replaced.iter().map(|host| host.id).collect::<BTreeSet<_>>() != expected_removed
-                {
+                if replaced.iter().copied().collect::<BTreeSet<_>>() != expected_removed {
                     blockers.push(ConfigImportBlocker::Busy {
                         what: REMOTE_HOSTS_CHANGED.to_string(),
                     });
@@ -943,13 +944,14 @@ fn build_bundle(
 /// saves as their configuration must be one Farhelm can read back, so the
 /// mismatch surfaces when they export, not on the machine they moved to.
 fn check_export_fits(manifest: usize, database: usize, bundle: usize) -> anyhow::Result<()> {
-    anyhow::ensure!(
-        manifest as u64 <= MAX_MANIFEST_BYTES
-            && database as u64 <= MAX_DATABASE_BYTES
-            && bundle <= MAX_BUNDLE_BYTES,
-        "this helm's configuration is larger than a configuration file Farhelm can import"
-    );
-    Ok(())
+    if manifest as u64 <= MAX_MANIFEST_BYTES
+        && database as u64 <= MAX_DATABASE_BYTES
+        && bundle <= MAX_BUNDLE_BYTES
+    {
+        Ok(())
+    } else {
+        Err(ExportTooLarge.into())
+    }
 }
 
 /// Write the archive: the two members as regular files, mode 0600, owned by
@@ -1570,7 +1572,7 @@ fn parse_manifest(bytes: &[u8]) -> Result<ConfigBundleManifest, ConfigBundleErro
         ));
     }
     // Shown back to the user in the confirmation dialog: short printable
-    // ASCII only, so it cannot carry control sequences or hide text (R-07RYQ).
+    // ASCII only, so it cannot carry control sequences or hide text (R-XQSR9).
     let version = &manifest.farhelm_version;
     if version.is_empty()
         || version.len() > MAX_VERSION_LEN
@@ -2572,12 +2574,11 @@ fn destination_blockers(conn: &Connection) -> anyhow::Result<Vec<ConfigImportBlo
     Ok(blockers)
 }
 
-/// The destination's ordinary SSH hosts, which an import replaces, read with
-/// what the caller's teardown needs once their rows are gone.
-fn replaced_ssh_hosts(conn: &Connection) -> anyhow::Result<Vec<RemovedSshHost>> {
+/// The IDs of the destination's ordinary SSH hosts, which an import
+/// replaces, in ascending order.
+fn replaced_ssh_hosts(conn: &Connection) -> anyhow::Result<Vec<HostId>> {
     let mut statement = conn.prepare(
-        "SELECT id, kind, tensorlake_sandbox, environment_provider, destination, tailscale \
-         FROM hosts ORDER BY id",
+        "SELECT id, kind, tensorlake_sandbox, environment_provider FROM hosts ORDER BY id",
     )?;
     let rows = statement
         .query_map([], |row| {
@@ -2586,20 +2587,14 @@ fn replaced_ssh_hosts(conn: &Connection) -> anyhow::Result<Vec<RemovedSshHost>> 
                 row.get::<_, String>(1)?,
                 row.get::<_, Option<String>>(2)?,
                 row.get::<_, Option<String>>(3)?,
-                row.get::<_, Option<String>>(4)?,
-                row.get::<_, bool>(5)?,
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
     let mut hosts = Vec::new();
-    for (id, kind, environment, provider, destination, tailscale) in rows {
+    for (id, kind, environment, provider) in rows {
         let kind = HostKind::from_columns(&kind, environment.as_deref(), provider.as_deref())?;
         match kind.config_bundle_role() {
-            BundleHostRole::RemoteHost => hosts.push(RemovedSshHost {
-                id,
-                destination: destination.unwrap_or_default(),
-                tailscale,
-            }),
+            BundleHostRole::RemoteHost => hosts.push(id),
             // This machine's row is updated in place; environment hosts block
             // the import before anything is deleted.
             BundleHostRole::ThisMachine | BundleHostRole::Excluded => {}
@@ -2675,7 +2670,7 @@ const PREFERENCES_UPDATE: &str = "UPDATE preferences SET tunnel_consent = NULL, 
 fn apply_contents(
     tx: &Transaction<'_>,
     loaded: &LoadedConfigBundle,
-    replaced: Vec<RemovedSshHost>,
+    replaced: Vec<HostId>,
 ) -> Result<ConfigImportApplied, ApplyError> {
     let contents = &loaded.contents;
     let now = crate::tensorlake::recipes::now_secs();
@@ -2700,10 +2695,9 @@ fn apply_contents(
     } = &contents.local;
     tx.execute(LOCAL_HOST_UPDATE, params![local_id, alias, icon, color])?;
     for host in &replaced {
-        tx.execute("DELETE FROM hosts WHERE id = ?1", [host.id])?;
+        tx.execute("DELETE FROM hosts WHERE id = ?1", [host])?;
     }
     let mut host_map: HashMap<HostId, HostId> = HashMap::from([(*local_source, local_id)]);
-    let mut imported_ssh_hosts = Vec::with_capacity(contents.ssh_hosts.len());
     for host in &contents.ssh_hosts {
         let BundleSshHost {
             source_id,
@@ -2750,7 +2744,6 @@ fn apply_contents(
         )?;
         let id = tx.last_insert_rowid();
         host_map.insert(*source_id, id);
-        imported_ssh_hosts.push(id);
     }
     let map_host = |source: HostId| host_map.get(&source).copied();
 
@@ -2904,7 +2897,6 @@ fn apply_contents(
             removed_ssh_hosts: u32::try_from(replaced.len()).unwrap_or(u32::MAX),
         },
         removed_ssh_hosts: replaced,
-        imported_ssh_hosts,
         auto_update_remote_hosts_disabled: contents.preferences.auto_update_remote_hosts
             == Some(false),
         ntfy_waiting: contents.ntfy.settings.sends_waiting_alerts(),
@@ -3083,8 +3075,17 @@ mod tests {
         replaced_ssh_hosts(&store.conn().lock())
             .expect("ssh hosts")
             .into_iter()
-            .map(|host| host.id)
             .collect()
+    }
+
+    /// The one ordinary SSH host on `store`, for a test whose import brought
+    /// exactly one: after an import every ordinary SSH host is an imported one.
+    fn imported_ssh_host(store: &HelmStore) -> HostId {
+        let ids = ssh_host_ids(store);
+        let [id] = ids.iter().copied().collect::<Vec<_>>()[..] else {
+            panic!("expected exactly one imported SSH host, got {ids:?}");
+        };
+        id
     }
 
     /// The fixture's remote host ID on the exporting machine, which tests
@@ -3734,7 +3735,11 @@ mod tests {
         let database = MAX_DATABASE_BYTES as usize;
         let bundle = MAX_BUNDLE_BYTES;
         assert!(check_export_fits(manifest, database, bundle).is_ok());
-        assert!(check_export_fits(manifest + 1, database, bundle).is_err());
+        let refusal = check_export_fits(manifest + 1, database, bundle).unwrap_err();
+        assert!(
+            refusal.downcast_ref::<ExportTooLarge>().is_some(),
+            "an over-cap export is refused with the typed sentence the route shows: {refusal:#}"
+        );
         assert!(check_export_fits(manifest, database + 1, bundle).is_err());
         assert!(check_export_fits(manifest, database, bundle + 1).is_err());
     }
@@ -3775,9 +3780,8 @@ mod tests {
     /// permission grants (the source's "always allow" does not arrive, the
     /// destination's own grant stays) and takes the bundle's alias and
     /// appearance; every previous
-    /// SSH host is deleted with its cache and notices and reported with its
-    /// ID, destination and Tailscale choice as they were; the
-    /// bundle's SSH host is inserted with a fresh entry UUID and its remote
+    /// SSH host is deleted with its cache and notices and reported by its
+    /// ID; the bundle's SSH host is inserted with a fresh entry UUID and its remote
     /// identity; the registry namespace, app-wide notices and announcements are
     /// untouched; environment hosts never arrive.
     #[farhelm_testtrace::test]
@@ -3819,11 +3823,7 @@ mod tests {
 
         assert_eq!(
             moved.applied.removed_ssh_hosts,
-            vec![RemovedSshHost {
-                id: moved.destination.old_ssh,
-                destination: "old@gone.example".to_string(),
-                tailscale: true,
-            }]
+            vec![moved.destination.old_ssh]
         );
         assert_eq!(moved.applied.result.removed_ssh_hosts, 1);
         let old_rows: i64 = one(
@@ -3840,12 +3840,7 @@ mod tests {
             "the replaced host and what was filed under it are gone"
         );
 
-        let [imported] = moved.applied.imported_ssh_hosts[..] else {
-            panic!(
-                "expected one imported host, got {:?}",
-                moved.applied.imported_ssh_hosts
-            );
-        };
+        let imported = imported_ssh_host(store);
         let row: (String, String, Option<String>, Option<String>, bool) = store
             .conn()
             .lock()
@@ -3943,7 +3938,7 @@ mod tests {
     async fn import_moves_host_references_onto_the_destination() {
         let moved = moved(false, Some("dest-identity")).await;
         let store = &moved.destination.store;
-        let imported = moved.applied.imported_ssh_hosts[0];
+        let imported = imported_ssh_host(store);
         let overrides: Vec<(HostId, Option<String>)> = store
             .conn()
             .lock()
@@ -4028,7 +4023,7 @@ mod tests {
     async fn an_imported_host_claiming_this_machine_arrives_without_its_identity() {
         let moved = moved(false, Some("remote-identity-1")).await;
         let store = &moved.destination.store;
-        let imported = moved.applied.imported_ssh_hosts[0];
+        let imported = imported_ssh_host(store);
         let identity: Option<String> = one(
             store,
             &format!("SELECT host_identity FROM hosts WHERE id = {imported}"),
@@ -4092,7 +4087,7 @@ mod tests {
             store,
             &format!(
                 "SELECT credentials_json FROM hosts WHERE id = {}",
-                applied.imported_ssh_hosts[0]
+                imported_ssh_host(store)
             ),
         );
         let host: StoredHostCredentials = serde_json::from_str(&host).expect("host choices");
@@ -4473,14 +4468,16 @@ mod tests {
         drop(conn);
 
         let destination = destination(Some("dest-identity")).await;
-        let applied = import(&destination.store, &older).await;
+        import(&destination.store, &older).await;
         let store = &destination.store;
+        // Read before the query below: it holds the connection's lock.
+        let imported = imported_ssh_host(store);
         let host: (String, Option<String>) = store
             .conn()
             .lock()
             .query_row(
                 "SELECT destination, credentials_json FROM hosts WHERE id = ?1",
-                [applied.imported_ssh_hosts[0]],
+                [imported],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .expect("host");

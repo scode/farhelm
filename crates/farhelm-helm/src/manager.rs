@@ -3210,6 +3210,27 @@ impl ConnectionManager {
         }
     }
 
+    /// Whether anyone holds or waits on `host`'s provisioning lock right now,
+    /// answered without taking it.
+    ///
+    /// For read-only reports (a configuration import's inspection), which
+    /// must never make a concurrent [`Self::try_host_provision_lock`] fail:
+    /// host removal refuses as busy on a failed try (R-09A25), so a report
+    /// that took the lock even for an instant could refuse a removal nobody
+    /// raced. The answer reads the entry's reference count under the map's
+    /// mutex: every holder and waiter keeps a reference, and new references
+    /// are taken only under that mutex ([`ProvisionLockGuard`]), so the count
+    /// cannot grow while it is read. A point-in-time answer: it can be stale
+    /// the moment it returns, and a waiter being cancelled at that moment can
+    /// still be counted.
+    pub fn host_provision_lock_in_use(&self, host: HostId) -> bool {
+        self.provision_locks
+            .lock()
+            .expect("provision lock map mutex poisoned")
+            .get(&host)
+            .is_some_and(|lock| Arc::strong_count(lock) > 1)
+    }
+
     /// [`Self::host_provision_lock`] without waiting: `None` while a
     /// provisioning run (or another registry edit) holds it.
     ///
@@ -12436,6 +12457,65 @@ mod tests {
         assert_eq!(size(), 1);
         drop(second);
         assert_eq!(size(), 0, "the last release removes the entry");
+    }
+
+    /// Why: a configuration import's inspection reports busy hosts with
+    /// this probe, and host removal refuses as busy whenever its own
+    /// non-waiting try fails (R-09A25). A probe that took the lock, even for
+    /// an instant, could refuse a removal nobody raced; one that missed a
+    /// waiter would report a host idle while a run is about to start on it.
+    /// Spec: `host_provision_lock_in_use` is false for an idle host, true
+    /// while the lock is held and while a waiter is queued for it, false
+    /// again after the last release, and a probe never leaves the lock taken
+    /// (a try right after one succeeds).
+    #[farhelm_testtrace::test]
+    async fn the_provision_lock_probe_sees_holders_and_waiters_without_taking_the_lock() {
+        let fixture = fixture(Cadence::default(), |store, _transport| async move {
+            store
+                .add_ssh_host("provision-probe.example", None, None)
+                .await
+                .unwrap();
+        })
+        .await;
+        let manager = &fixture.manager;
+        let host = fixture.store.list_hosts().await.unwrap()[1].id;
+
+        assert!(!manager.host_provision_lock_in_use(host), "idle");
+        // The probe leaves nothing held: a try right behind it wins. A take
+        // and release inside the probe would be invisible here; that it
+        // takes nothing at all is the implementation's reference-count read,
+        // which this test pins only through what it reports.
+        drop(
+            manager
+                .try_host_provision_lock(host)
+                .expect("a try right after a probe of an idle host succeeds"),
+        );
+        assert!(!manager.host_provision_lock_in_use(host), "released");
+
+        let held = manager.host_provision_lock(host).await;
+        assert!(manager.host_provision_lock_in_use(host), "held");
+        let mut waiter = std::pin::pin!(manager.host_provision_lock(host));
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(waiter.as_mut().poll(&mut cx).is_pending());
+        drop(held);
+        assert!(
+            manager.host_provision_lock_in_use(host),
+            "a queued waiter still counts once the holder is gone"
+        );
+        let second = tokio::time::timeout(Duration::from_secs(10), waiter)
+            .await
+            .expect("the waiter acquires the released lock");
+        assert!(
+            manager.host_provision_lock_in_use(host),
+            "held by the waiter"
+        );
+        drop(second);
+        assert!(!manager.host_provision_lock_in_use(host), "after release");
+        drop(
+            manager
+                .try_host_provision_lock(host)
+                .expect("the probe never leaves the lock taken"),
+        );
     }
 
     /// Adoption must not hide a supervisor's retirement when the registry

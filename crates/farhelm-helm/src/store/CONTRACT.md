@@ -6,7 +6,7 @@ summary = "helm.db: where it lives and what it holds, WAL/NORMAL with FULL for t
 depends = ["crates/farhelm-common","crates/farhelm-helm/src/client","crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/tensorlake","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/store"]
 wire_depends = ["crates/farhelm-supervisor"]
 implements = ["durability-and-upgrades","environments-credentials","harness-claude","settings-and-preferences","session-list","sessions-restart","destructive-consent","terminal-links","open-url-and-tunnels","file-links","hosts-provisioning","terminal-core","app-updates","feedback-announcements-help","desktop-chrome-and-ui","agent-integration","launch-agent-options","templates-quick-launch","session-view","hosts-connection","templates","launcher-flow","harness-grok","agent-cli-approvals","agent-cli-launch","session-status-row","session-identity","environments-sandbox-sessions","environments-containers","tensorlake-hosts","harness-cursor","checkouts","notifications-notices","notifications-alerts"]
-implements_rules = ["R-2CQ24", "R-XYM7C"]
+implements_rules = ["R-2CQ24", "R-XYM7C", "R-GTD84"]
 mixed = ["crates/farhelm-helm/src/store"]
 
 [[allowance]]
@@ -209,9 +209,9 @@ Records are checked with the live write paths' validators, templates and custom 
 R-SN1KA, R-7K330), except that a template's session name kind is held to R-E1FN4. Refused: an environment host, anything
 but one row for the exporting machine, two hosts under one name, an override for a host the bundle lacks, and a manifest
 claiming no credentials over a database holding any secret or reference to one. With a confirmed digest, any other
-bundle is refused before unpacking (R-MSEN9). Refusals are fixed sentences that name no bundle value but the manifest's
-`farhelm_version` (validated as printable ASCII of at most 64 bytes) and no decoder or SQLite diagnostic (R-TD045); a
-state folder that is not valid UTF-8 is refused by name (R-039HR).
+bundle is refused before unpacking (R-MSEN9, R-D49ES). Refusals are fixed sentences that name no bundle value but the
+manifest's `farhelm_version` (validated as printable ASCII of at most 64 bytes) and no decoder or SQLite diagnostic
+(R-TD045); a state folder that is not valid UTF-8 is refused by name (R-039HR).
 
 enforced_by: test:crates/farhelm-helm/src/store/config_bundle.rs::hostile_archives_and_databases_are_refused,
 test:crates/farhelm-helm/src/store/config_bundle.rs::bundles_with_inconsistent_hosts_or_references_are_refused,

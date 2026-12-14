@@ -2979,6 +2979,35 @@ impl ProvisioningService {
         let destination = self.lock_tailscale_destination(&row).await?;
         let serialized = self.manager.host_write_lock(host).await;
         self.store.remove_host_row(host, deleted).await?;
+        let stopped = self.forget_deleted_host_locked(host, run_task).await;
+        drop(serialized);
+        if let Some(files) = destination {
+            self.cleanup_tailscale_route(&row, files, true).await;
+        }
+        Ok(stopped)
+    }
+
+    /// Forget everything this helm keeps for `host` once its registry row
+    /// is gone: a pending sign-in check, its provisioning memory (aborting or
+    /// detaching its run task per `run_task`), its connection actor, its
+    /// credential delivery state (R-GNCXH), its cache-write lock and its last
+    /// tagged Resume outcome. Returns whether an actor was running.
+    ///
+    /// The one teardown shared by [`Self::delete_registered_host`] and a
+    /// configuration import, which deletes every ordinary SSH row in its own
+    /// transaction and then tears each one down here. Sharing it is the
+    /// point: an import that forgot one of these would leave an actor
+    /// dialing, or a delivery warning showing, for a host the registry no
+    /// longer has.
+    ///
+    /// The caller must hold the host's provisioning lock and its cache-write
+    /// lock ([`ConnectionManager::host_write_lock`]) and keep them until this
+    /// returns, and must already have committed the row's deletion. The
+    /// actor is stopped by the committed ID with no registry read (R-74XK6),
+    /// so a failing read can never leave one running. Tailscale route cleanup
+    /// is not part of this: it must run after the cache-write lock is dropped
+    /// ([`Self::cleanup_tailscale_route`]).
+    pub(crate) async fn forget_deleted_host_locked(&self, host: HostId, run_task: RunTask) -> bool {
         if let Some(setup) = &self.setup_sign_in {
             setup.cancel_host(host);
         }
@@ -2993,11 +3022,36 @@ impl ProvisioningService {
         self.delivery.forget(host);
         self.manager.forget_cache_lock(host);
         self.manager.forget_wake_outcome(host);
-        drop(serialized);
-        if let Some(files) = destination {
-            self.cleanup_tailscale_route(&row, files, true).await;
+        stopped
+    }
+
+    /// What this service is doing right now that a configuration import must
+    /// not race, in the helm's own words for the import's busy report; empty
+    /// when nothing is.
+    ///
+    /// The import already holds every registered host's provisioning lock,
+    /// which no setup, update, uninstall or removal can run without. This
+    /// covers the work that holds no such lock yet: a run claimed for a host
+    /// (an environment session launch's fresh host, say), a run still
+    /// publishing, and an Add confirmation between its lookup and its claim.
+    /// It is a point-in-time check: work admitted after it either adds a row
+    /// the import's own transaction then refuses (an Add, a new environment)
+    /// or starts after the import and sees the imported configuration.
+    pub(crate) async fn config_import_activity(&self) -> Vec<String> {
+        let mut activity = Vec::new();
+        if self.add_confirmations.try_lock().is_err() {
+            activity.push("a host being added".to_string());
         }
-        Ok(stopped)
+        let memory = self.memory.lock().await;
+        let running = memory
+            .runs
+            .values()
+            .chain(memory.ended_launches.iter())
+            .any(|run| run.status == RunStatus::Running);
+        if running || !memory.busy.is_empty() {
+            activity.push("a host setup, update, uninstall or launch in progress".to_string());
+        }
+        activity
     }
 
     /// Test composition and Tensorlake hooks must use this service's backend.

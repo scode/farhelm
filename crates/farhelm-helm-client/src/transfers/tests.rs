@@ -804,3 +804,263 @@ async fn an_early_refusal_of_a_large_upload_fails_truthfully_either_way() {
     })
     .await;
 }
+
+// ---------------------------------------------------------------------------
+// Configuration bundles
+// ---------------------------------------------------------------------------
+
+/// The names in `dir`, sorted, to show that a write left no temporary file behind.
+fn entries(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// The permission bits of `path`.
+fn mode(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+/// An inspection answer, as the helm writes it.
+fn inspection() -> ConfigBundleInspection {
+    ConfigBundleInspection {
+        bundle_sha256: "ab12".into(),
+        exported_version: "1.2.3".into(),
+        current_version: "1.2.4".into(),
+        schema_version: 7,
+        includes_credentials: true,
+        counts: farhelm_proto::gui_api::config_bundle::ConfigBundleCounts {
+            ssh_hosts: 2,
+            launch_templates: 3,
+            recipes: 1,
+            custom_agents: 0,
+            credentials: 4,
+        },
+        blockers: vec![
+            farhelm_proto::gui_api::config_bundle::ConfigImportBlocker::Busy {
+                what: "work on recipe web".into(),
+            },
+        ],
+    }
+}
+
+/// Why: an export may hold credentials in the clear (R-GTD84), so the file must never be readable by anyone else, even
+/// when it replaces a file that was, and must appear whole or not at all (R-BX66A).
+/// Specifies: the export posts `{"include_credentials":…}` to `/api/config/export` with the device credential, and
+/// writes the answer's exact bytes to the destination with mode 0600, replacing an existing world-readable file and
+/// leaving no temporary file in the directory.
+#[tokio::test]
+async fn an_export_is_written_whole_and_private() {
+    bounded(async {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let destination = dir.path().join("farhelm.tar.gz");
+        std::fs::write(&destination, b"older export").unwrap();
+        std::fs::set_permissions(&destination, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let bundle: Vec<u8> = (0..200_000).map(|i| (i % 253) as u8).collect();
+        let stub = Stub::start(Script::Bytes(200, bundle.clone())).await;
+
+        spawn(endpoint(stub.addr))
+            .export_config(true, destination.clone())
+            .await
+            .unwrap();
+
+        let request = stub.request().await;
+        assert!(
+            request
+                .head
+                .starts_with("POST /api/config/export HTTP/1.1\r\n"),
+            "{}",
+            request.head
+        );
+        assert_eq!(
+            request.header("authorization"),
+            Some("Bearer device-secret")
+        );
+        assert_eq!(request.body, br#"{"include_credentials":true}"#);
+        assert!(
+            std::fs::read(&destination).unwrap() == bundle,
+            "the file arrived changed"
+        );
+        assert_eq!(mode(&destination), 0o600);
+        assert_eq!(entries(dir.path()), ["farhelm.tar.gz"]);
+    })
+    .await;
+}
+
+/// Why: a partial bundle written to the user's chosen path would look like a configuration file and fail only at
+/// import, or worse, replace a good export (R-BX66A).
+/// Specifies: a refused export, an answer cut short after its headers and a connection dropped before any answer each
+/// fail, leave the destination's earlier contents as they were, and leave no temporary file behind.
+#[tokio::test]
+async fn a_failed_export_leaves_the_destination_alone() {
+    bounded(async {
+        let dir = tempfile::tempdir().unwrap();
+        let destination = dir.path().join("farhelm.tar.gz");
+        std::fs::write(&destination, b"older export").unwrap();
+        for script in [
+            Script::Answer(500, "the configuration could not be exported"),
+            Script::CutShort(vec![7; 40_000]),
+            Script::Drop,
+        ] {
+            let stub = Stub::start(script).await;
+            let error = spawn(endpoint(stub.addr))
+                .export_config(false, destination.clone())
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(
+                    error,
+                    TransferError::Refused { .. } | TransferError::Lost(_)
+                ),
+                "{error:?}"
+            );
+            stub.request().await;
+            assert_eq!(std::fs::read(&destination).unwrap(), b"older export");
+            assert_eq!(entries(dir.path()), ["farhelm.tar.gz"]);
+        }
+    })
+    .await;
+}
+
+/// Why: R-039HR forbids acting on a path that is not valid UTF-8, and an export into a mangled name or an upload of a
+/// file reached through one would do exactly that.
+/// Specifies: export, inspection and import each refuse such a path as a local file error naming it, before any
+/// request (the endpoint has no listener, so an attempted request would fail as not sent instead).
+#[tokio::test]
+async fn paths_that_are_not_utf8_are_refused_before_any_request() {
+    bounded(async {
+        use std::os::unix::ffi::OsStrExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir
+            .path()
+            .join(std::ffi::OsStr::from_bytes(b"farhelm-\xff.tar.gz"));
+        // A port nothing listens on: bind, note the address, and close.
+        let addr = TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let transfers = spawn(endpoint(addr));
+        let errors = [
+            transfers
+                .export_config(false, path.clone())
+                .await
+                .unwrap_err(),
+            transfers
+                .inspect_config_import(path.clone())
+                .await
+                .unwrap_err(),
+            transfers
+                .import_config(path.clone(), "ab12", false)
+                .await
+                .unwrap_err(),
+        ];
+        for error in errors {
+            let TransferError::File(message) = &error else {
+                panic!("expected a local file refusal, got {error:?}");
+            };
+            assert!(message.contains("not valid UTF-8"), "{message}");
+            assert!(message.contains("farhelm-\u{fffd}.tar.gz"), "{message}");
+        }
+        assert_eq!(entries(dir.path()), Vec::<String>::new());
+    })
+    .await;
+}
+
+/// Why: the helm caps bundle bodies at the shared limit; a bigger file would be sent whole only to be refused, and the
+/// cap is what lets the GUI say the file is too big in those words.
+/// Specifies: inspecting a file one byte over `MAX_BUNDLE_BYTES` fails as too large without connecting.
+#[tokio::test]
+async fn a_bundle_over_the_cap_is_refused_before_sending() {
+    bounded(async {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("huge.tar.gz");
+        // Sparse: no real 64 MiB is written.
+        std::fs::File::create(&file)
+            .unwrap()
+            .set_len(MAX_BUNDLE_BYTES as u64 + 1)
+            .unwrap();
+        let addr = TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let error = spawn(endpoint(addr))
+            .inspect_config_import(file)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error,
+            TransferError::TooLarge {
+                max_bytes: MAX_BUNDLE_BYTES
+            }
+        );
+    })
+    .await;
+}
+
+/// Why: the import must apply only the file the user saw summarized (R-D49ES); the digest and the version consent
+/// travel in the query, and the file itself as a body the helm can cap before reading.
+/// Specifies: inspection posts the file's exact bytes to `/api/config/import/inspect` as `application/gzip` with its
+/// `Content-Length` and decodes the inspection; import posts the same to `/api/config/import` with `expected_sha256`
+/// and `allow_version_mismatch` in the query and decodes the result.
+#[tokio::test]
+async fn inspect_and_import_send_the_file_with_the_confirmed_digest() {
+    bounded(async {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("farhelm.tar.gz");
+        let bundle: Vec<u8> = (0..UPLOAD_READ_BYTES * 2 + 5).map(|i| (i % 249) as u8).collect();
+        std::fs::write(&file, &bundle).unwrap();
+
+        let expected = inspection();
+        let stub = Stub::start(Script::Bytes(
+            200,
+            serde_json::to_vec(&expected).unwrap(),
+        ))
+        .await;
+        let inspected = spawn(endpoint(stub.addr))
+            .inspect_config_import(file.clone())
+            .await
+            .unwrap();
+        assert_eq!(inspected, expected);
+        let request = stub.request().await;
+        assert!(
+            request.head.starts_with("POST /api/config/import/inspect HTTP/1.1\r\n"),
+            "{}",
+            request.head
+        );
+        assert_eq!(request.header("content-type"), Some("application/gzip"));
+        assert_eq!(
+            request.header("content-length"),
+            Some(bundle.len().to_string().as_str())
+        );
+        assert!(request.body == bundle, "the body arrived changed");
+
+        for (allow, query) in [(false, "false"), (true, "true")] {
+            let stub = Stub::start(Script::Answer(
+                200,
+                r#"{"imported":{"ssh_hosts":2,"launch_templates":3,"recipes":1,"custom_agents":0,"credentials":0},"removed_ssh_hosts":1}"#,
+            ))
+            .await;
+            let imported = spawn(endpoint(stub.addr))
+                .import_config(file.clone(), "ab12", allow)
+                .await
+                .unwrap();
+            assert_eq!(imported.removed_ssh_hosts, 1);
+            assert_eq!(imported.imported.launch_templates, 3);
+            let request = stub.request().await;
+            let target = format!(
+                "POST /api/config/import?expected_sha256=ab12&allow_version_mismatch={query} HTTP/1.1\r\n"
+            );
+            assert!(request.head.starts_with(&target), "{}", request.head);
+            assert_eq!(request.header("authorization"), Some("Bearer device-secret"));
+            assert!(request.body == bundle, "the body arrived changed");
+        }
+    })
+    .await;
+}

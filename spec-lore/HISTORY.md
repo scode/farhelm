@@ -214,6 +214,13 @@ where a later entry describes one of those decisions at more length, it repeats 
 - 2026-12-13 (R-3BX7G): widened the supervisor-wire manual read list to include the helm's sessions CONTRACT and the
   desktop app's direct-agent CONTRACT and INTERNALS for direct-agent stream changes, matching the automatic routing in
   `CONTRACT/index.md`; source: maintainer review of the `acp-viewer-step-order` plan
+- 2026-12-13 (R-4G1V6, R-52Y2H, R-FN3SH, R-RAVMJ, R-XYM7C, R-GTD84, R-D49ES, R-HXPNJ, R-MSEN9): confirmed that an
+  explicit opt-in configuration export with credentials included is the one exception to Settings never returning saved
+  secrets (catalog credentials, the ntfy token and the Tensorlake API key); that configuration export and import are
+  desktop-UI operations only, never reachable by supervisors or the agent CLI, with an export excluding installation
+  identity and secrets by default and an import validating untrusted bundles in a private temporary directory before
+  touching live state; and that a configuration import always asks, is never skipped by Skip session confirmations, and
+  authorizes only the exact inspected bundle digest; source: planning questions page of the `config-export-import` plan
 
 ## Durability and upgrades
 

@@ -3,10 +3,21 @@ summary = "The helm control plane embedded in the desktop app: its one HTTP clie
 depends = ["crates/farhelm-common","crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-helm/src/tensorlake","crates/farhelm-helm/src/ui_channel","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
 wire_depends = ["crates/farhelm-supervisor","website"]
 implements = ["helm-connection","durability-and-upgrades","security","destructive-consent","notifications-alerts","feedback-announcements-help","sessions-lifecycle","hosts-connection","environments-credentials","notifications-notices"]
+implements_rules = ["R-RAVMJ","R-Z0J91","R-09A25","R-VCJH0"]
 mixed = ["crates/farhelm-helm/src","crates/farhelm-helm/src/ssh","crates/farhelm-helm/src/ssh_sign_in","crates/farhelm-helm/tests/fixtures/release","crates/farhelm-helm/tests/fixtures/release/variants/legacy-signature","crates/farhelm-helm/tests/fixtures/release/variants/other-version","crates/farhelm-helm/tests/fixtures/release/variants/two-member","crates/farhelm-helm/tests/fixtures/release/variants/without-linux-aarch64","crates/farhelm-helm/units"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/auth.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-helm/src"
+
+[[owns]]
+path = "crates/farhelm-helm/src/config_routes.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-helm/src"
+
+[[owns]]
+path = "crates/farhelm-helm/src/config_routes_tests.rs"
 tag = "permanent"
 reason = "stays in crates/farhelm-helm/src"
 
@@ -134,6 +145,11 @@ requests, the store and so on) has its own contract.
   in a refusal or log.
 - R-ZHYZF: Any feedback send failure becomes one plain-text route error the dialog shows; the helm logs the failure
   without the message or the contact.
+
+**Configuration export and import**
+
+- R-TV26A: `/api/config/*` are device-authenticated UI routes with no agent verb; export and inspect are cancellable,
+  import is owned and checks the confirmed digest and version before any lock; bundle bodies are capped at 64 MiB.
 
 ## Rules
 
@@ -330,3 +346,18 @@ enforced_by: test:crates/farhelm-helm/src/feedback.rs::an_endpoint_refusal_is_a_
 test:crates/farhelm-helm/src/feedback.rs::an_unreachable_endpoint_is_a_502,
 test:crates/farhelm-helm/src/feedback.rs::a_stalled_endpoint_times_out_as_a_502,
 test:crates/farhelm-helm/src/feedback.rs::a_failed_send_logs_without_the_message_or_contact
+
+### R-TV26A: The configuration routes
+
+The routes are `POST /api/config/export`, `/api/config/import/inspect` (changes nothing) and
+`/api/config/import?expected_sha256=<hex>&allow_version_mismatch=<bool>` (R-GTD84). Import is owned (R-97TAW, R-DRTZS)
+and refuses a digest other than `expected_sha256` (R-D49ES) and an unaccepted version mismatch before any lock. Refusals
+are plain text: 400 for an unreadable request, 422 for a file this build cannot import or an export over its caps, 409
+for an unconfirmed digest or version or named blockers, 500 for storage (fixed text, R-TD045), a non-UTF-8 state folder
+(R-039HR) or a commit not yet reconciled (R-DRTZS).
+
+enforced_by:
+test:crates/farhelm-helm/src/config_routes_tests.rs::the_configuration_routes_need_the_desktop_apps_session,
+test:crates/farhelm-helm/src/config_routes_tests.rs::an_import_of_a_file_other_than_the_inspected_one_is_refused_before_any_lock,
+test:crates/farhelm-helm/src/config_routes_tests.rs::a_version_mismatch_imports_only_when_the_request_accepts_it,
+test:crates/farhelm-helm/src/config_routes_tests.rs::an_export_round_trips_through_inspect_and_import, review

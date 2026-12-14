@@ -3,6 +3,7 @@ summary = "Disposable environments across providers: the EnvironmentProvider sea
 depends = ["crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-helm/src/tensorlake","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
 wire_depends = ["crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/sweep"]
 implements = ["environments-sandbox-sessions","environments-recipes","environments-containers","environments-credentials","agent-cli-environments","agent-cli-approvals","sessions-lifecycle","sessions-delete","destructive-consent","tensorlake-hosts","launcher-flow","security","hosts-connection","host-operation-waits","harness-cursor","harness-grok"]
+implements_rules = ["R-CC2S1"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/sessions/sandbox.rs"
@@ -870,10 +871,11 @@ enforced_by: review
 
 ### R-88QNM: Where a failed place check is kept
 
-The build registry keeps it until the next job at that place or the recipe's Delete.
+The build registry keeps it until the next job at that place, the recipe's Delete, or a configuration import.
 
 enforced_by: test:podman/tests.rs::a_first_rebuild_refused_at_admission_shows_its_reason_without_a_recipe_entry,
-test:crates/farhelm-helm/src/ui_channel_tests.rs::recipe_places_show_a_failure_kept_only_in_the_build_registry
+test:crates/farhelm-helm/src/ui_channel_tests.rs::recipe_places_show_a_failure_kept_only_in_the_build_registry,
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_configuration_import_closes_recipe_admission_until_it_ends
 
 ### R-8N111: Place jobs and the fleet feed
 

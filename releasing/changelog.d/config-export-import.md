@@ -15,5 +15,8 @@ not included.
 
 This is the release note of the plan `config-export-import`, built as a stack of three PRs; read it against the plan's
 merged state. The first PR added the file format and the helm's export, inspection and import of it (what is copied,
-what is scrubbed, and how an untrusted file is checked before it touches anything). Remote SSH hosts arrive asking to
-**Take over** while the old laptop still owns them.
+what is scrubbed, and how an untrusted file is checked before it touches anything). The second added the helm's
+export and import endpoints, which only the desktop app can reach, and what a running helm does after an import: removed
+remote hosts are disconnected, open localhost tunnels close (the new machine asks its one-time tunnel warning again), and
+imported remote hosts start connecting. Remote SSH hosts arrive asking to **Take over** while the old laptop still owns
+them.

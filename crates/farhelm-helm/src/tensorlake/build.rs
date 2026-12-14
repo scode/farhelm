@@ -443,9 +443,16 @@ struct Registry {
     /// in, such as a first Rebuild refused by the fresh Podman check. Writing
     /// it to storage would create an empty build record for a place that
     /// never owned anything. It lives only in this process: admitting the
-    /// next job for that recipe and place clears it, and so does admitting
-    /// the recipe's Delete.
+    /// next job for that recipe and place clears it, and so do admitting
+    /// the recipe's Delete and a configuration import (R-88QNM).
     podman_failures: HashMap<(String, crate::store::HostId), String>,
+    /// A configuration import holds this while it replaces the recipe
+    /// catalog ([`RecipeBuilds::admit_config_import`]). Every admission
+    /// below (a build, a preparation, a place job, a Delete) refuses while it
+    /// is set, so no job can record artifacts into a recipe row the import is
+    /// about to replace, and none can start against a definition it is about
+    /// to discard.
+    importing: bool,
 }
 
 /// A Rebuild may accept launch joiners, while a preparation-only job cannot
@@ -497,8 +504,16 @@ pub(crate) enum StartRefusal {
     NoSshKey(String),
     /// The recipe is being deleted.
     Deleting,
+    /// A configuration import is replacing the recipe catalog right now.
+    ConfigImport,
     Storage(anyhow::Error),
 }
+
+/// What a refusal because of a configuration import says, wherever a build,
+/// preparation, place job or Delete meets one. The import holds its barrier
+/// only for its own transaction, so trying again shortly is the right advice.
+pub(crate) const CONFIG_IMPORT_IN_PROGRESS: &str =
+    "a configuration import is replacing this Farhelm's configuration; try again when it finishes";
 
 /// Why a delete's cleanup did not finish.
 #[derive(Debug)]
@@ -506,6 +521,8 @@ pub(crate) enum CleanupRefusal {
     Missing,
     /// Another delete of the same recipe is running.
     Deleting,
+    /// A configuration import is replacing the recipe catalog right now.
+    ConfigImport,
     NoApiKey,
     /// Tensorlake refused or failed a deletion; the text is for display.
     Tensorlake(String),
@@ -787,6 +804,7 @@ impl RecipeBuilds {
             !registry.deleting.contains(name),
             "the recipe is being deleted"
         );
+        anyhow::ensure!(!registry.importing, CONFIG_IMPORT_IN_PROGRESS);
         if let Some(job) = registry.podman_jobs.get(&key) {
             anyhow::ensure!(
                 !rebuild || job.rebuild,
@@ -1037,6 +1055,54 @@ impl RecipeBuilds {
         self.registry().deleting.contains(name)
     }
 
+    /// Close every recipe admission for a configuration import, or name the
+    /// recipes whose work must finish first.
+    ///
+    /// The import replaces the recipe catalog wholesale, so it must not race
+    /// any job that records artifacts into a recipe row (a build, a
+    /// preparation, a place job) or a Delete still cleaning one up: such a job
+    /// would write its billed resources into a row the import is replacing,
+    /// or into the imported recipe of the same name, and nothing would ever
+    /// delete them. The check and the closing happen in one hold of the
+    /// registry lock, so no job can be admitted between them; the returned
+    /// [`ConfigImportAdmission`] keeps every admission closed until it is
+    /// dropped. Refusals are the recipe names, sorted and deduplicated, for
+    /// the import's busy report.
+    pub(crate) fn admit_config_import(
+        self: &Arc<Self>,
+    ) -> Result<ConfigImportAdmission, Vec<String>> {
+        let mut registry = self.registry();
+        let busy = Self::busy_recipes(&registry);
+        // A second import cannot overlap this one: the route serializes
+        // imports itself, but refusing here keeps the flag's owner unique.
+        if registry.importing || !busy.is_empty() {
+            return Err(busy);
+        }
+        registry.importing = true;
+        Ok(ConfigImportAdmission {
+            builds: Arc::clone(self),
+        })
+    }
+
+    /// The recipes [`Self::admit_config_import`] would refuse for right now,
+    /// for an import's inspection. Closes nothing.
+    pub(crate) fn config_import_busy_recipes(&self) -> Vec<String> {
+        Self::busy_recipes(&self.registry())
+    }
+
+    /// Every recipe with a build, preparation, place job or Delete in this
+    /// registry, sorted and deduplicated.
+    fn busy_recipes(registry: &Registry) -> Vec<String> {
+        let busy: std::collections::BTreeSet<&String> = registry
+            .active
+            .keys()
+            .chain(registry.preparing.keys())
+            .chain(registry.deleting.iter())
+            .chain(registry.podman_jobs.keys().map(|(recipe, _)| recipe))
+            .collect();
+        busy.into_iter().cloned().collect()
+    }
+
     /// The saved API key, if any.
     async fn api_key(&self) -> anyhow::Result<Option<ApiKey>> {
         Ok(self.store.tensorlake_config().await?.api_key())
@@ -1095,6 +1161,9 @@ impl RecipeBuilds {
         let mut registry = self.registry();
         if registry.deleting.contains(name) {
             return Err(StartRefusal::Deleting);
+        }
+        if registry.importing {
+            return Err(StartRefusal::ConfigImport);
         }
         if registry.active.contains_key(name) {
             return Ok(());
@@ -1196,6 +1265,7 @@ impl RecipeBuilds {
                         "save a Tensorlake API key in Settings → Tensorlake first".into(),
                     StartRefusal::NoSshKey(message) => message,
                     StartRefusal::Deleting => "the recipe is being deleted".into(),
+                    StartRefusal::ConfigImport => CONFIG_IMPORT_IN_PROGRESS.into(),
                     StartRefusal::Storage(_) => "Farhelm could not read the recipe".into(),
                 })
             })?;
@@ -1936,6 +2006,9 @@ impl RecipeBuilds {
         name: &str,
     ) -> Result<DeleteGuard, CleanupRefusal> {
         let mut registry = self.registry();
+        if registry.importing {
+            return Err(CleanupRefusal::ConfigImport);
+        }
         if !registry.deleting.insert(name.to_owned()) {
             return Err(CleanupRefusal::Deleting);
         }
@@ -2345,6 +2418,7 @@ impl RecipeBuilds {
             !registry.deleting.contains(name),
             "the recipe is being deleted"
         );
+        anyhow::ensure!(!registry.importing, CONFIG_IMPORT_IN_PROGRESS);
         if let Some(active) = registry.preparing.get(name) {
             return Ok(active.progress.subscribe());
         }
@@ -2814,6 +2888,30 @@ impl DeleteGuard {
 impl Drop for DeleteGuard {
     fn drop(&mut self) {
         self.builds.registry().deleting.remove(&self.name);
+    }
+}
+
+/// Every recipe admission held closed for a configuration import; see
+/// [`RecipeBuilds::admit_config_import`]. Dropping it reopens them, whether
+/// the import committed, was refused or panicked.
+pub(crate) struct ConfigImportAdmission {
+    builds: Arc<RecipeBuilds>,
+}
+
+impl ConfigImportAdmission {
+    /// Forget every place-check failure kept only in memory, once an import
+    /// has committed. Those failures are keyed by recipe name and host ID;
+    /// after an import both name another installation's recipes and hosts,
+    /// so a kept failure would show against an imported recipe that never
+    /// ran there (R-88QNM).
+    pub(crate) fn clear_unrecorded_failures(&self) {
+        self.builds.registry().podman_failures.clear();
+    }
+}
+
+impl Drop for ConfigImportAdmission {
+    fn drop(&mut self) {
+        self.builds.registry().importing = false;
     }
 }
 

@@ -690,6 +690,11 @@ fn cleanup_refusal_response(name: &str, refusal: CleanupRefusal) -> Response {
             format!("recipe {name} is already being deleted"),
         )
             .into_response(),
+        CleanupRefusal::ConfigImport => (
+            StatusCode::CONFLICT,
+            super::build::CONFIG_IMPORT_IN_PROGRESS,
+        )
+            .into_response(),
         CleanupRefusal::NoApiKey => (
             StatusCode::BAD_REQUEST,
             format!(
@@ -738,6 +743,11 @@ pub(crate) async fn build_recipe(
         Err(StartRefusal::Deleting) => (
             StatusCode::CONFLICT,
             format!("recipe {name} is being deleted"),
+        )
+            .into_response(),
+        Err(StartRefusal::ConfigImport) => (
+            StatusCode::CONFLICT,
+            super::build::CONFIG_IMPORT_IN_PROGRESS,
         )
             .into_response(),
         Err(StartRefusal::Storage(error)) => storage_failure("start the snapshot build", error),

@@ -2332,3 +2332,67 @@ async fn a_delete_that_fails_after_its_reply_keeps_the_recipe_and_logs_why() {
     assert!(body.contains("try later"), "the retry answers why: {body}");
     assert_eq!(f.listed().await, [RECIPE]);
 }
+
+// ---------------------------------------------------------------------------
+// Configuration import barrier
+// ---------------------------------------------------------------------------
+
+/// Spec: a configuration import's admission is refused, naming the recipe,
+/// while that recipe's build runs; once admitted, it refuses every build and
+/// every Delete with the import's own reason, refuses a second import,
+/// forgets the place-check failures kept only in memory when asked, and
+/// reopens every admission when dropped.
+///
+/// Why: the import replaces the recipe catalog wholesale. A job admitted
+/// during it would record billed resources into a row the import is
+/// replacing (or into the imported recipe of the same name), where nothing
+/// would ever delete them, and a kept place-check failure would show against
+/// an imported recipe that never ran here (R-88QNM). A barrier that stayed
+/// closed after the import would block every later build.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn a_configuration_import_closes_recipe_admission_until_it_ends() {
+    let f = fixture().await;
+    f.shell.hold.send_replace(true);
+    f.start().await;
+    f.shell.started(1).await;
+    assert_eq!(f.builds.config_import_busy_recipes(), [RECIPE]);
+    assert_eq!(
+        f.builds.admit_config_import().err(),
+        Some(vec![RECIPE.to_string()]),
+        "a running build refuses the import by name"
+    );
+    f.shell.hold.send_replace(false);
+    f.finish().await;
+    assert!(f.builds.config_import_busy_recipes().is_empty());
+
+    let admission = match f.builds.admit_config_import() {
+        Ok(admission) => admission,
+        Err(busy) => panic!("an idle registry admits the import, not {busy:?}"),
+    };
+    assert!(matches!(
+        f.builds.start_or_join(RECIPE, Arc::clone(&f.events)).await,
+        Err(StartRefusal::ConfigImport)
+    ));
+    assert!(matches!(
+        f.builds.clean_for_delete(RECIPE).await,
+        Err(CleanupRefusal::ConfigImport)
+    ));
+    assert_eq!(
+        f.builds.admit_config_import().err(),
+        Some(Vec::new()),
+        "a second import is refused while the first holds the barrier"
+    );
+
+    f.builds
+        .registry()
+        .podman_failures
+        .insert((RECIPE.to_string(), 7), "the place check failed".into());
+    admission.clear_unrecorded_failures();
+    assert!(f.builds.registry().podman_failures.is_empty());
+
+    drop(admission);
+    assert!(!f.builds.registry().importing);
+    // `start` expects the build to be admitted, so this fails if the barrier
+    // outlived its admission.
+    f.build().await;
+}

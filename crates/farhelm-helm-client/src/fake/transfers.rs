@@ -1,5 +1,5 @@
-//! A stand-in for the helm's file transfers in GUI tests: the test receives each stat, download, download of bytes and
-//! upload the GUI asked for and answers it when it chooses.
+//! A stand-in for the helm's file transfers in GUI tests: the test receives each stat, download, download of bytes,
+//! upload and configuration export, inspection or import the GUI asked for and answers it when it chooses.
 //!
 //! The GUI is written against [`Transfers`]; [`FakeTransfers::new`] hands out the same type, so the GUI's file-link
 //! and attachment code runs unchanged with no socket, runtime or timer. Each transfer the GUI starts shows up in
@@ -9,9 +9,13 @@
 //! [`TransferError`] is how it stages a refusal or a dead connection.
 //!
 //! NOTE: Like the other fakes, this models outcomes, not mechanics. It reads no file and makes no HTTP request: an
-//! upload records the file path or bytes the GUI handed over, and the test reads that file itself if it cares.
+//! upload records the file path or bytes the GUI handed over, and the test reads that file itself if it cares. A
+//! configuration export writes no file either: a test that wants one at the destination writes it before answering.
 //! The real client's own tests cover the wire.
 
+use std::path::PathBuf;
+
+use farhelm_proto::gui_api::config_bundle::{ConfigBundleInspection, ConfigImportResult};
 use tokio::sync::mpsc;
 
 use crate::transfers::{
@@ -54,6 +58,25 @@ pub enum FakeTransfer {
         /// The name the GUI proposed for it on the host.
         filename: String,
         answer: FakeAnswer<String>,
+    },
+    /// A configuration export into `destination` ([`Transfers::export_config`]).
+    ExportConfig {
+        include_credentials: bool,
+        destination: PathBuf,
+        answer: FakeAnswer<()>,
+    },
+    /// An inspection of the configuration file `file` ([`Transfers::inspect_config_import`]).
+    InspectConfigImport {
+        file: PathBuf,
+        answer: FakeAnswer<ConfigBundleInspection>,
+    },
+    /// An import of the configuration file `file` ([`Transfers::import_config`]), with the digest and version
+    /// consent the GUI sent, which is what a GUI test checks it bound to the inspection the user confirmed.
+    ImportConfig {
+        file: PathBuf,
+        expected_sha256: String,
+        allow_version_mismatch: bool,
+        answer: FakeAnswer<ConfigImportResult>,
     },
 }
 
@@ -127,6 +150,30 @@ impl FakeTransfers {
                     session,
                     source,
                     filename,
+                    answer: FakeAnswer(reply),
+                },
+                Request::ExportConfig {
+                    include_credentials,
+                    destination,
+                    reply,
+                } => FakeTransfer::ExportConfig {
+                    include_credentials,
+                    destination,
+                    answer: FakeAnswer(reply),
+                },
+                Request::InspectConfigImport { file, reply } => FakeTransfer::InspectConfigImport {
+                    file,
+                    answer: FakeAnswer(reply),
+                },
+                Request::ImportConfig {
+                    file,
+                    expected_sha256,
+                    allow_version_mismatch,
+                    reply,
+                } => FakeTransfer::ImportConfig {
+                    file,
+                    expected_sha256,
+                    allow_version_mismatch,
                     answer: FakeAnswer(reply),
                 },
             });
@@ -266,6 +313,62 @@ mod tests {
         drop(fake.take());
         assert!(matches!(
             pending.now_or_never(),
+            Some(Err(TransferError::Lost(_)))
+        ));
+    }
+    /// GUI tests of the Export & import section drive this fake, so each configuration transfer must reach the test
+    /// with exactly what the GUI asked for (the credentials choice, the paths, the confirmed digest and the version
+    /// consent) and hold its future until answered, like every other transfer here.
+    #[test]
+    fn configuration_transfers_carry_what_the_gui_asked_for() {
+        let (mut fake, transfers) = FakeTransfers::new();
+        let mut export = transfers.export_config(true, PathBuf::from("/out/farhelm.tar.gz"));
+        let inspect = transfers.inspect_config_import(PathBuf::from("/in/farhelm.tar.gz"));
+        let mut import = transfers.import_config(PathBuf::from("/in/farhelm.tar.gz"), "ab12", true);
+
+        let mut taken = fake.take().into_iter();
+        let Some(FakeTransfer::ExportConfig {
+            include_credentials,
+            destination,
+            answer: export_answer,
+        }) = taken.next()
+        else {
+            panic!("the export came first");
+        };
+        assert!(include_credentials);
+        assert_eq!(destination, PathBuf::from("/out/farhelm.tar.gz"));
+        let Some(FakeTransfer::InspectConfigImport { file, answer: _ }) = taken.next() else {
+            panic!("the inspection came second");
+        };
+        assert_eq!(file, PathBuf::from("/in/farhelm.tar.gz"));
+        let Some(FakeTransfer::ImportConfig {
+            file,
+            expected_sha256,
+            allow_version_mismatch,
+            answer: import_answer,
+        }) = taken.next()
+        else {
+            panic!("the import came third");
+        };
+        assert_eq!(
+            (file, expected_sha256.as_str(), allow_version_mismatch),
+            (PathBuf::from("/in/farhelm.tar.gz"), "ab12", true)
+        );
+        assert!(taken.next().is_none());
+
+        assert!((&mut export).now_or_never().is_none());
+        assert!((&mut import).now_or_never().is_none());
+        export_answer.answer(Ok(()));
+        assert_eq!(export.now_or_never(), Some(Ok(())));
+        let imported = ConfigImportResult {
+            imported: farhelm_proto::gui_api::config_bundle::ConfigBundleCounts::default(),
+            removed_ssh_hosts: 2,
+        };
+        import_answer.answer(Ok(imported));
+        assert_eq!(import.now_or_never(), Some(Ok(imported)));
+        // The inspection's answer was dropped unanswered: a lost connection, never a hang.
+        assert!(matches!(
+            inspect.now_or_never(),
             Some(Err(TransferError::Lost(_)))
         ));
     }
