@@ -56,6 +56,9 @@ When preparing an Antigravity (ACP) session's start prints more than 40 lines (a
 the start then fails, the session says how many lines it did not show and shows the last few, which usually hold the
 error.
 
+Curator context, not for the entry: after a Restart, the line an answered permission request leaves in the transcript
+names the new run's request, never a request the earlier run left waiting under the same ID.
+
 Curator context, not for the entry: an echo of the user's own message from the agent outside a conversation load shows
 as a dim "unhandled user_message_chunk" note rather than as a prompt. No current Antigravity version is known to send
 one.
