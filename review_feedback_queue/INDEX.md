@@ -286,10 +286,6 @@ consequences.
   — Maintainer tooling: if a screen capture is killed mid-publication and the agent is upgraded before the rerun, the
   capture tool never repairs the half-written version directory.
 
-- [`trailing-pinned-uninstall-test-cannot-tell-pins.md`](trailing-pinned-uninstall-test-cannot-tell-pins.md) — Test gap:
-  the test meant to prove a confirmed Tailscale Uninstall signs in on the connection it just verified would still pass
-  if it used the planning-time connection.
-
 - [`trailing-marked-menu-close-test-no-stays-open-control.md`](trailing-marked-menu-close-test-no-stays-open-control.md)
   — Test gap: the marked right-press menu's close test would pass if the menu closed on every helm update.
 
