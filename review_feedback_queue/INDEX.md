@@ -452,9 +452,6 @@ consequences.
 - [`trailing-slash-layout-test.md`](trailing-slash-layout-test.md) — Simulated glyph widths leave actual status line fit
   untested.
 
-- [`trailing-tunnel-approval-failure.md`](trailing-tunnel-approval-failure.md) — The promise to report browser failures
-  misses opens from approval cards.
-
 - [`trailing-tunnel-gesture-summary.md`](trailing-tunnel-gesture-summary.md) — The rules for opening web links and
   offering tunnels omit the setting that passes clicks only to the terminal program.
 

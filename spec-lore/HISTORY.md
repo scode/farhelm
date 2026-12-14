@@ -1574,6 +1574,13 @@ retired: R-0TFT7
   message in both cases, would have needed custom mouse tracking; the silent drop matches the empty field's templates.
   Until then a row's identity was its position, so the release clicked whatever slid into that slot; source:
   maintainer's planning answers of 2026-12-13 for the `experimental-agent-labels` plan
+- 2026-12-13 (R-14Z7Z): the maintainer approved, word for word, limiting the tunnel notice's open failures to tunnel
+  opens started from the desktop app (a terminal or a directly integrated agent's transcript), and saying that an
+  approval card's Tunnel and open reports a failure after approval to the requesting `farhelm agent open-url` caller
+  (R-WD0ER) instead. That was already the behavior: the 2026-12-11 widening named open failures only to match the
+  terminal and transcript, and the desktop never learned of a failure after a card's approval; source: the maintainer's
+  triage decision of 2026-12-12 (outcome `trailing-tunnel-approval-failure.md`), with the rule wording approved in the
+  `tunnels-and-transcript-links` plan's planning answers of 2026-12-13.
 
 ## Agent CLI
 
