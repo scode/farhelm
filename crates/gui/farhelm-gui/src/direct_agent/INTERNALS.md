@@ -37,8 +37,8 @@ copy holds, and how a row's links are found and followed.
 
 - R-51AQN: Beyond R-QHC43, the never-focus slash popover opens only on user edits of a one-line `/` draft, holds
   highlight by row identity, and closes on Escape until next edit; built-ins never queue and `/clear` keeps chips
-  (withdrawn/hidden pick refusals in detail). A recalled or put-back submitted prompt stays a prompt until its leading
-  name is edited or what is typed after it brings up Farhelm's `model` or `effort` choices.
+  (withdrawn/hidden/lost pick refusals in detail). A recalled or put-back submitted prompt stays a prompt until its
+  leading name is edited or what is typed after it brings up Farhelm's `model` or `effort` choices.
 
 **Keys, attachments, drafts and copy**
 
@@ -47,7 +47,8 @@ copy holds, and how a row's links are found and followed.
   detail).
 - R-1S9PD: Drafts share 32 attachment slots across chips and in-flight uploads; refuse over-budget offers whole before
   upload, keep refusals beside prompt notes, send only finished chips' paths, and refuse closed surfaces (detail).
-- R-F8PMQ: The editor's draft and chips are kept per UI session and session key, and a view made again opens on them.
+- R-F8PMQ: The editor's draft and chips are kept per UI session and session key, with the command name Farhelm wrote
+  into the draft and the slash-command menu's pick over it, and a view made again opens on them.
 - R-NZ6AQ: Select whole rows and copy displayed sentences/stats via tracked clipboard write; drop selection on rebuild,
   fold, or edits up to the last selected row (detail).
 
@@ -336,7 +337,13 @@ capped to the room above it (R-JARBF), so it never covers a waiting request's de
 the frame where a request's arrival raises the ask bar. Where not one row fits it is not drawn. Enter, Tab and the
 arrows then treat it as closed, except that Enter refuses a hidden agent `/clear` pick and never runs Farhelm's `/clear`
 in place of another hidden pick (a recalled or put-back prompt's own name aside, which Enter sends as that prompt).
-Escape closes it as it would a drawn menu. It closes when the editor goes (an inert, failed, lost or ended surface).
+Escape closes it as it would a drawn menu. It closes when the editor goes (an inert, failed, lost or ended surface, or
+one kept attached out of view while another session is shown, R-CZFGC). Automatic closure is no dismissal by the user.
+If a pick was lost (the row the menu showed highlighted, the user's arrow pick or the default), require a fresh choice
+before acting on a conflicting command, the cases the refusal below covers for a hidden pick, and leave the draft, chips
+and queue alone; a lost pick that is the command an intact completed agent command or recalled prompt sends is no
+conflict, and Enter sends it. An edit is that fresh choice. The lost pick is kept with the draft when the view is made
+again (R-F8PMQ), as a completed agent command is.
 
 It opens only on the user's own edit that leaves a one-line draft starting with `/`, with that edit's mark (R-35JH4). A
 restored draft (R-F8PMQ), a prompt put back after a reattach and a history walk are not edits and never open it; the
@@ -371,7 +378,8 @@ draft is still a partial filter like `/cl`. It also refuses to run Farhelm's `/c
 example, `/clear` typed and the agent's `/clearer` picked, or the agent's `clear ` completed as `/clear  ` and then
 withdrawn). Keep the draft, chips and queue intact and ask the user to choose again. The refusal ends when the pick is
 shown again or the user edits, chooses another row or dismisses the menu, except that for a completed agent command it
-lasts until the agent advertises it again, its name is edited or another row is chosen.
+lasts until the agent advertises it again, its name is edited or another row is chosen, and for a pick automatic closure
+lost it lasts until the user edits the draft.
 
 A submitted prompt (sent, on its way or queued) that comes back, through a history walk or put back after a reattach,
 keeps its intent as a prompt until its leading name is edited or, as after Tab, what is typed after it brings up
@@ -418,6 +426,16 @@ test:tests.rs::a_hidden_agent_clear_never_runs_the_builtin,
 test:tests.rs::a_withdrawn_agent_clear_never_runs_the_builtin,
 test:tests.rs::a_missing_agent_clear_never_submits_the_partial_draft,
 test:tests.rs::a_withdrawn_agent_command_never_falls_back_to_clear,
+test:tests.rs::a_pick_lost_with_the_link_never_falls_back_to_clear,
+test:tests.rs::a_fragment_over_a_pick_lost_with_the_link_is_never_sent,
+test:tests.rs::escape_over_a_pick_is_still_a_dismissal,
+test:tests.rs::a_completed_agent_clear_lost_with_the_link_still_goes_to_the_agent,
+test:tests.rs::a_view_made_again_keeps_the_menus_pick,
+test:tests.rs::escape_then_a_view_made_again_is_still_a_dismissal,
+test:tests.rs::ctrl_c_leaves_no_pick_over_the_draft_it_empties,
+test:tests.rs::a_history_walk_brings_a_lost_pick_back_with_the_draft,
+test:tests.rs::a_recalled_prompt_reading_like_the_draft_never_meets_its_lost_pick,
+test:tests.rs::a_lost_completed_command_advertised_again_retires_the_refusal,
 test:tests.rs::a_built_in_command_waits_for_a_ready_agent_with_a_note,
 test:tests.rs::a_value_command_waits_for_a_ready_agent_rather_than_being_refused,
 test:tests.rs::an_ordinary_reattach_keeps_a_scrolled_up_reader_where_they_were,
@@ -543,15 +561,20 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_direct_agent_sessions_r
 
 ### R-F8PMQ: The draft outlives the view, not the UI session
 
-Every edit, and every change the surface makes itself (`set_text` reports none), writes the draft and chips to
-`drafts::PromptDrafts` under the current UI session, with the agent command name Farhelm wrote into it (Tab's
-completion, or a prompt put back) while that name is intact (R-51AQN); the editor is seeded from it when made. A reset
+Every edit, every change the surface makes itself (`set_text` reports none) and every change to the slash-command menu's
+pick (an arrow, a close that lost it) writes the draft and chips to `drafts::PromptDrafts` under the current UI session,
+with the agent command name Farhelm wrote into it (Tab's completion, or a prompt put back) while that name is intact
+(R-51AQN), and the slash-command menu's pick (the open menu's highlighted row, or a pick it lost when it closed with the
+editor) while the draft is still the text it was picked over (R-51AQN); the editor is seeded from it when made. A reset
 makes a new UI session, which finds nothing (R-PFA82). A history walk shows entries without touching the kept draft, so
 leaving the walk restores what the user had typed.
 
 enforced_by: test:tests.rs::up_and_down_walk_the_prompt_history_back_to_the_draft,
 test:tests.rs::a_remounted_view_opens_on_the_kept_draft, test:tests.rs::a_view_made_again_keeps_what_tab_completed,
 test:tests.rs::a_view_made_again_forgets_a_completion_the_user_replaced,
+test:tests.rs::a_view_made_again_keeps_the_menus_pick,
+test:tests.rs::escape_then_a_view_made_again_is_still_a_dismissal,
+test:tests.rs::ctrl_c_leaves_no_pick_over_the_draft_it_empties,
 test:tests.rs::a_paste_over_a_walked_entry_ends_the_walk_as_an_edit_does
 
 ### R-NZ6AQ: A copy is the drawn text

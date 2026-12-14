@@ -749,8 +749,9 @@ impl Completed {
 // ---- The open menu's state -----------------------------------------------------------------------------------------
 
 /// The menu's state besides the draft: its layer, its anchor, the highlighted row, the agent command name Farhelm wrote
-/// into the draft ([`Completed`]) and whether the user closed the menu. Owned by the view; none of it outlives the view
-/// except the completed command, which the kept draft carries (`drafts::PromptDraft`).
+/// into the draft ([`Completed`]), whether the user closed the menu, and a pick the menu lost when it closed without
+/// them ([`LostPick`]). Owned by the view; none of it outlives the view except the completed command and the pick
+/// (open or lost), which the kept draft carries (`drafts::PromptDraft`).
 #[derive(Default)]
 pub(crate) struct Slash {
     /// The open menu's layer, as last opened. The layer manager closes it on its own (Escape, a press outside, its
@@ -758,6 +759,9 @@ pub(crate) struct Slash {
     layer: Option<LayerId>,
     /// The ask bar and editor's container, refreshed every frame the editor is drawn.
     anchor: Option<Anchor>,
+    /// The anchor the open menu was opened on: the one the layer manager watches and closes the menu with, kept apart
+    /// from [`Slash::anchor`] (the latest drawn) so [`Slash::follow`] asks about the very anchor that closed it.
+    opened_on: Option<Anchor>,
     /// The row the user moved the highlight to, by its row id ([`row_id`]: what it shows, never its place); `None`
     /// until they move it, when [`default_highlight`] decides. An identity rather than an index, because the agent can
     /// change its advertised rows while the menu is open: an index would then point at another command or value, and
@@ -774,6 +778,34 @@ pub(crate) struct Slash {
     pub(crate) completed: Option<Completed>,
     /// The user closed the menu over this draft (Escape, a press outside): it stays closed until their next edit.
     pub(crate) dismissed: bool,
+    /// The row the menu showed highlighted when it closed because its anchor went (the editor no longer drawn: the
+    /// surface inert under the unavailable host's card, its pane not shown), with the draft it was picked over. Nobody
+    /// dismissed that menu, so the pick is still the user's, only no longer shown, and Enter refuses to let the draft
+    /// stand in for it until the user edits the draft (R-51AQN), unless it is the command [`Slash::completed`] sends.
+    /// Like the completed command it is kept with the draft (`drafts::PromptDraft::pick`), so a view made again (a
+    /// session switch, the pane dropped while the host is lost) opens on it too.
+    pub(crate) lost: Option<LostPick>,
+}
+
+/// A pick the menu lost to a close the user did not make ([`Slash::lost`]): the row it highlighted, by its row id
+/// ([`row_id`]), and the draft it was picked over. It counts only while the draft is still that text. The view also
+/// drops it where a draft it replaces could come back reading the same (a sent prompt, Ctrl+C) and sets it aside for
+/// a history walk, so a recalled or cleared draft that happens to read the same never meets it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LostPick {
+    pub(crate) row: SharedString,
+    pub(crate) draft: String,
+}
+
+/// Why the menu closed without the view closing it ([`Slash::follow`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Closed {
+    /// The user closed it, its anchor still drawn (Escape, a press outside): a dismissal, which holds until their next
+    /// edit.
+    ByUser,
+    /// Its anchor went (the editor was not drawn in some frame), and the layer manager closed it with it. No
+    /// dismissal: the view records the pick it showed as lost ([`Slash::lose`]).
+    WithAnchor,
 }
 
 impl Slash {
@@ -811,8 +843,19 @@ impl Slash {
         let view = cx.weak_entity();
         let menu = cx.new(|cx| SlashMenu::new(view, cx));
         let container = cx.focus_handle();
-        self.layer =
-            layers::open_popover(Popover::floating(menu, container, anchor), mark, window, cx);
+        self.layer = layers::open_popover(
+            Popover::floating(menu, container, anchor.clone()),
+            mark,
+            window,
+            cx,
+        );
+        self.opened_on = self.layer.is_some().then_some(anchor);
+    }
+
+    /// Whether the view opened the menu and has not yet seen it closed: open as far as the view's own state goes, drawn
+    /// or hidden for want of room, without asking the window. The menu's highlight is a pick only while this holds.
+    pub(crate) fn opened(&self) -> bool {
+        self.layer.is_some()
     }
 
     /// Whether the layer manager drew the menu not at all in the last frame, for want of [`MENU_MIN_ROOM`] above the
@@ -831,19 +874,58 @@ impl Slash {
         {
             layers::close(layer, window, cx);
         }
+        self.opened_on = None;
         self.highlighted = None;
     }
 
-    /// Notice a menu the layer manager closed on its own (Escape, a press outside, the anchor gone) and record it as
-    /// the user's dismissal, which holds until their next edit. Called as the view draws, which it does in every frame
-    /// its anchor is drawn in, so the first frame after the close sees it.
-    pub(crate) fn follow(&mut self, window: &Window, cx: &App) {
+    /// Notice a menu the layer manager closed on its own, and say why. Called as the view draws, so the first frame
+    /// drawn after the close sees it.
+    ///
+    /// The layer manager closes the menu for the user (Escape, a press outside) and when its anchor is no longer drawn,
+    /// and tells nobody which. The anchor it was opened on ([`Slash::opened_on`]) tells: GPUI releases an anchor's
+    /// state at the end of the first frame that does not draw it, and the layer manager closes the menu on that release
+    /// (R-RWZ0K: its anchor going closes it; R-B9746: [`Anchor::drawn_bounds`] turns `None` only once that frame has
+    /// ended), so by the time the close is seen here a gone anchor reads `None` and a drawn one does not. Still drawn
+    /// means the user closed it ([`Closed::ByUser`]): that is recorded as their dismissal and the highlight dropped.
+    /// Gone means the editor went ([`Closed::WithAnchor`]): the highlight is left for the view to read the pick from
+    /// and hand to [`Slash::lose`], since the row a menu showed without an arrow pick (the default) depends on the
+    /// draft and the agent's rows, which the view holds.
+    ///
+    /// This reads the close's cause as of the view's next draw, not as of the close. A user's close followed by the
+    /// editor going before the view draws again (Escape, then a switch to another session in the same frame) reads as
+    /// the anchor's, and Enter then refuses a conflicting pick where it would have read the draft. That is an accepted
+    /// gap on the safe side: it costs an edit, never a `/clear` the user did not choose. The layer manager reports no
+    /// cause at the close itself, which is what closing it would take.
+    pub(crate) fn follow(&mut self, window: &Window, cx: &App) -> Option<Closed> {
         if self.layer.is_none() || self.is_open(window, cx) {
-            return;
+            return None;
         }
         self.layer = None;
+        let anchor_drawn = self
+            .opened_on
+            .take()
+            .is_some_and(|anchor| anchor.drawn_bounds().is_some());
+        if !anchor_drawn {
+            return Some(Closed::WithAnchor);
+        }
         self.highlighted = None;
         self.dismissed = true;
+        Some(Closed::ByUser)
+    }
+
+    /// Record `pick`, the row a menu that closed with its anchor showed highlighted, as lost over `draft`
+    /// ([`Slash::lost`]), and drop the highlight, which a closed menu never holds.
+    pub(crate) fn lose(&mut self, pick: Option<SharedString>, draft: String) {
+        self.lost = pick.map(|row| LostPick { row, draft });
+        self.highlighted = None;
+    }
+
+    /// The row a menu that closed with its anchor lost, if `draft` is still the text it was picked over.
+    pub(crate) fn lost_pick(&self, draft: &str) -> Option<&SharedString> {
+        self.lost
+            .as_ref()
+            .filter(|lost| lost.draft == draft)
+            .map(|lost| &lost.row)
     }
 }
 

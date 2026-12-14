@@ -4829,6 +4829,7 @@ impl Harness<'_> {
                     text: text.into(),
                     attachments,
                     completed: None,
+                    pick: None,
                 },
                 cx,
             )
@@ -10996,6 +10997,414 @@ fn a_hidden_menu_reopened_over_a_completed_agent_clear_refuses_until_dismissed()
         assert_eq!(h.read(|view, _| view.queued()), ["keep", "/clear"]);
         assert!(!h.has_element(DISCARD_ID));
     });
+}
+
+impl Harness<'_> {
+    /// Make the view inert and live again, drawing a frame each way, as losing and regaining the host's link does under
+    /// its unavailable card: the inert frame draws no editor, so the slash-command menu's anchor goes and the layer
+    /// manager closes the menu with it, which nobody dismissed. The queue and the draft are checked to survive the
+    /// round trip, since a reconnect is no reason to send or drop either.
+    fn lose_and_regain_the_link(&mut self) {
+        let queued = self.read(|view, _| view.queued());
+        let draft = self.read(|view, cx| view.draft(cx));
+        let view = self.view.clone();
+        self.cx
+            .update(|_, cx| view.update(cx, |view, cx| view.set_inert(true, cx)));
+        settle(self.cx);
+        test_support::redraw(self.cx);
+        assert!(
+            !self.menu_open(),
+            "the premise: the menu closed with the editor"
+        );
+        self.cx
+            .update(|_, cx| view.update(cx, |view, cx| view.set_inert(false, cx)));
+        settle(self.cx);
+        test_support::redraw(self.cx);
+        assert!(!self.menu_open(), "nothing opened the menu again");
+        assert_eq!(self.read(|view, _| view.queued()), queued);
+        assert_eq!(self.read(|view, cx| view.draft(cx)), draft);
+    }
+
+    /// Two Enters over a pick the menu lost to such a close send nothing and keep the draft, its chip and the queued
+    /// prompt, saying the command is no longer shown: the hidden-pick refusal, with the menu closed.
+    fn check_lost_clear(&mut self, draft: &str) {
+        assert!(
+            self.editor_focused(),
+            "the premise: Enter reaches the editor"
+        );
+        keys(self.cx, "enter enter");
+        assert!(self.sent().is_empty());
+        assert_eq!(self.read(|view, _| view.queued()), ["keep"]);
+        assert_eq!(self.read(|view, _| view.chips()), ["/srv/keep"]);
+        assert_eq!(self.read(|view, cx| view.draft(cx)).as_deref(), Some(draft));
+        assert!(!self.has_element(DISCARD_ID));
+        assert_eq!(
+            test_support::label(self.cx, CLEAR_REFUSAL_ID).as_deref(),
+            Some("That command is no longer shown. Choose again.")
+        );
+        assert!(self.editor_focused());
+    }
+}
+
+/// Why: a review found that losing and regaining the host turned the user's pick into a discard. The menu closes with
+/// the editor when the surface goes inert, and that close was recorded as the user's dismissal, after which Enter read
+/// `/clear` as Farhelm's `/clear` and discarded the queue, although the user had picked the agent's `/clear` (R-51AQN:
+/// automatic closure is no dismissal by the user).
+///
+/// Spec: with a turn running, `keep` queued, a chip attached and the agent's `clear` picked with Down over the draft
+/// `/clear`, the view going inert and live again leaves the menu closed; two Enters then send nothing, keep the draft,
+/// chip and queue and say the command is no longer shown. An edit is the fresh choice: after Backspace and `r` the menu
+/// is open again on its default row, Farhelm's `/clear`, and Enter runs it, starting a new conversation and dropping
+/// `keep`.
+#[gpui::test]
+fn a_pick_lost_with_the_link_never_falls_back_to_clear(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.pick_agent_command("clear", "/clear");
+    h.lose_and_regain_the_link();
+    h.check_lost_clear("/clear");
+
+    keys(h.cx, "backspace");
+    assert!(
+        !h.has_element(CLEAR_REFUSAL_ID),
+        "the edit retired the refusal"
+    );
+    h.type_in("r");
+    assert!(h.menu_open(), "the premise: the edit opened the menu again");
+    assert_eq!(
+        h.highlighted(),
+        Some(super::slash::Entry::Builtin(super::slash::Builtin::Clear))
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+    assert!(h.read(|view, _| view.queued().is_empty()));
+}
+
+/// Why: Down alone can pick the agent's `/clear` while the draft still says `/cl`; a pick lost with the link must not
+/// send that fragment and its chip as a prompt either (R-51AQN).
+///
+/// Spec: with a turn running, `keep` queued, a chip attached and the agent's `clear` picked with Down over the draft
+/// `/cl`, the view going inert and live again leaves two Enters sending and queueing nothing, keeping the draft and
+/// chip and saying the command is no longer shown.
+#[gpui::test]
+fn a_fragment_over_a_pick_lost_with_the_link_is_never_sent(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.pick_agent_command("clear", "/cl");
+    h.lose_and_regain_the_link();
+    h.check_lost_clear("/cl");
+}
+
+/// Why: the triage report this guards against: after Tab completes the agent's `/clear`, losing and regaining the
+/// host must not turn Enter into Farhelm's `/clear`. Tab's record already survived any close; this pins that the lost
+/// pick (the completed command itself) does not turn that into a refusal either, since Enter then runs exactly what the
+/// user picked (R-51AQN, R-P8XKC).
+///
+/// Spec: with a turn running, `keep` queued, a chip attached and the agent's `clear` completed by Tab over `/cl` (the
+/// menu still open on it), the view going inert and live again leaves the menu closed, and Enter queues the agent's
+/// prompt `/clear` behind `keep` with the chip, runs no new conversation and shows no refusal.
+#[gpui::test]
+fn a_completed_agent_clear_lost_with_the_link_still_goes_to_the_agent(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.complete_agent_clear();
+    assert!(h.menu_open(), "the premise: the menu is open on the pick");
+    h.lose_and_regain_the_link();
+    assert_eq!(
+        h.read(|view, cx| view.lost_pick(cx)),
+        Some(agent_clear_row()),
+        "the premise: the close lost the pick, which the record then outranks"
+    );
+    assert!(h.editor_focused(), "the premise: Enter reaches the editor");
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty(), "nothing ran: the prompt waits");
+    assert_eq!(h.read(|view, _| view.queued()), ["keep", "/clear"]);
+    assert!(
+        h.read(|view, _| view.chips()).is_empty(),
+        "the chip went with the prompt"
+    );
+    assert!(!h.has_element(CLEAR_REFUSAL_ID));
+    assert!(!h.has_element(DISCARD_ID));
+}
+
+/// Why: the fix for picks lost with the link tells that close from the user's own by whether the editor is still
+/// drawn. This pins the other side, so a regression that took every close for a lost pick (refusing where the user
+/// dismissed the menu on purpose) fails: Escape stays a dismissal, after which Enter reads the draft (R-51AQN).
+///
+/// Spec: with a turn running, `keep` queued, a chip attached and the agent's `clear` picked with Down over the draft
+/// `/clear`, Escape closes the menu, and Enter then runs Farhelm's `/clear`: a new conversation, the queue dropped, no
+/// refusal.
+#[gpui::test]
+fn escape_over_a_pick_is_still_a_dismissal(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.pick_agent_command("clear", "/clear");
+    keys(h.cx, "escape");
+    assert!(!h.menu_open());
+    assert!(h.editor_focused(), "the premise: Enter reaches the editor");
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+    assert!(h.read(|view, _| view.queued().is_empty()));
+    assert!(!h.has_element(CLEAR_REFUSAL_ID));
+}
+
+/// The menu row id of the agent's own `clear` command, as a lost or kept pick names it.
+fn agent_clear_row() -> gpui::SharedString {
+    format!("{}-command-clear", super::slash::MENU_ID).into()
+}
+
+/// Why: a gate review found that a pick outlived neither kind of view made again. Switching to another session and
+/// back, or the pane's recovery card standing in for the surface, builds a new view whose menu is closed; it kept the
+/// draft but not the pick, so Enter read `/clear` as Farhelm's `/clear` and started a new conversation although the
+/// user had picked the agent's `/clear`. The kept draft now carries the pick, and the new view treats it as one a
+/// closure lost (R-51AQN, R-F8PMQ).
+///
+/// Spec: with the agent advertising `clear`, a chip attached and the agent's `clear` picked with Down over the draft
+/// `/clear` (the menu open on it), a new view for the same session opens on `/clear` and the chip with its menu closed
+/// and that row as its lost pick; two Enters send nothing, keep the draft and chip and say the command is no longer
+/// shown. An edit is the fresh choice: Backspace and `r` open the menu on its default, Farhelm's `/clear`, which Enter
+/// runs.
+#[gpui::test]
+fn a_view_made_again_keeps_the_menus_pick(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let mut meta = settings();
+    meta.commands.push(command("clear", None));
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        meta.clone(),
+    ));
+    h.choose();
+    h.attach_file(real_file(), "/srv/keep");
+    h.type_in("/clear");
+    keys(h.cx, "down");
+    assert_eq!(
+        h.highlighted().as_ref().map(super::slash::row_id),
+        Some(agent_clear_row()),
+        "the premise: Down picked the agent's row"
+    );
+    h.remount();
+    h.attach(advertising(snapshot(Vec::new(), None, Vec::new()), meta));
+    h.choose();
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
+    assert!(!h.menu_open(), "the premise: the new view's menu is closed");
+    assert_eq!(
+        h.read(|view, cx| view.lost_pick(cx)),
+        Some(agent_clear_row())
+    );
+    assert!(h.editor_focused());
+    keys(h.cx, "enter enter");
+    assert!(h.sent().is_empty());
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
+    assert_eq!(
+        test_support::label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
+        Some("That command is no longer shown. Choose again.")
+    );
+
+    // The restored draft's cursor is not at its end, so go there before the edit.
+    keys(h.cx, "end backspace");
+    h.type_in("r");
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
+    assert!(h.menu_open(), "the premise: the edit opened the menu again");
+    assert_eq!(h.read(|view, cx| view.lost_pick(cx)), None);
+    assert_eq!(
+        h.highlighted(),
+        Some(super::slash::Entry::Builtin(super::slash::Builtin::Clear))
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+}
+
+impl Harness<'_> {
+    /// An idle agent advertising its own `clear`, a chip attached and the menu open over `draft` with the agent's
+    /// `clear` picked with Down: the start of the view-made-again tests, where nothing is queued, so a wrongly read
+    /// draft shows as a new conversation started.
+    fn idle_agent_clear_pick(&mut self, draft: &str) -> SessionMeta {
+        let mut meta = settings();
+        meta.commands.push(command("clear", None));
+        self.attach(advertising(
+            snapshot(Vec::new(), None, Vec::new()),
+            meta.clone(),
+        ));
+        self.choose();
+        self.attach_file(real_file(), "/srv/keep");
+        self.type_in(draft);
+        keys(self.cx, "down");
+        assert_eq!(
+            self.highlighted().as_ref().map(super::slash::row_id),
+            Some(agent_clear_row()),
+            "the premise: Down picked the agent's row"
+        );
+        meta
+    }
+
+    /// Make the view again for the same session and attach it to an agent advertising `meta`, as a switch to another
+    /// session and back does.
+    fn remount_advertising(&mut self, meta: SessionMeta) {
+        self.remount();
+        self.attach(advertising(snapshot(Vec::new(), None, Vec::new()), meta));
+        self.choose();
+    }
+}
+
+/// Why: a gate review found that Ctrl+C kept the draft it emptied while the menu was still open, so the kept draft
+/// carried the agent's `clear` as a pick over nothing; after a view made again, Enter on the chips alone (a prompt) was
+/// refused as a command no longer shown. A pick only stands over a draft that asks for the menu (R-51AQN, R-F8PMQ).
+///
+/// Spec: with the agent's `clear` picked with Down over `/cl` and a chip attached, Ctrl+C empties the editor and keeps
+/// the chip; a new view for the session opens on the chip with no lost pick, and Enter sends the chip as a prompt with
+/// no refusal.
+#[gpui::test]
+fn ctrl_c_leaves_no_pick_over_the_draft_it_empties(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let meta = h.idle_agent_clear_pick("/cl");
+    keys(h.cx, "ctrl-c");
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
+    h.remount_advertising(meta);
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
+    assert_eq!(h.read(|view, cx| view.lost_pick(cx)), None);
+    assert!(h.editor_focused());
+    keys(h.cx, "enter");
+    assert!(!h.has_element(CLEAR_REFUSAL_ID));
+    assert_eq!(
+        h.sent(),
+        [(
+            DirectAgentInput::SendPrompt {
+                text: String::new(),
+                attachments: vec!["/srv/keep".into()],
+            },
+            true
+        )],
+        "the chip went as a prompt"
+    );
+    assert!(h.read(|view, _| view.chips()).is_empty());
+}
+
+/// Why: a gate review found that a dismissal never reached the kept draft, which still carried the arrow pick, so a
+/// view made again after Escape refused where the same view would have read the draft: an ordinary dismissal changed by
+/// a session switch (R-51AQN: Escape ends the pick).
+///
+/// Spec: with the agent's `clear` picked with Down over `/clear`, Escape closes the menu; a new view for the session
+/// opens on `/clear` with no lost pick, and Enter runs Farhelm's `/clear`.
+#[gpui::test]
+fn escape_then_a_view_made_again_is_still_a_dismissal(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let meta = h.idle_agent_clear_pick("/clear");
+    keys(h.cx, "escape");
+    assert!(!h.menu_open());
+    // The boundary under test: the old view learns of the dismissal, and keeps the draft without the pick, only when
+    // it next draws.
+    test_support::redraw(h.cx);
+    h.remount_advertising(meta);
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
+    assert_eq!(h.read(|view, cx| view.lost_pick(cx)), None);
+    assert!(h.editor_focused(), "the premise: Enter reaches the editor");
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+    assert!(!h.has_element(CLEAR_REFUSAL_ID));
+}
+
+/// Why: a history walk replaces the draft without an edit and its way back restores it; a pick lost over that draft
+/// must come back with it, or Enter after Up and Down would read `/clear` as Farhelm's `/clear` (R-51AQN).
+///
+/// Spec: with a turn running, `keep` queued and sent before, a chip attached and the agent's `clear` picked with Down
+/// over `/clear` and lost with the link, Up shows `keep` and Down returns to `/clear`; two Enters then send nothing,
+/// keep the draft, chip and queue and say the command is no longer shown.
+#[gpui::test]
+fn a_history_walk_brings_a_lost_pick_back_with_the_draft(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.pick_agent_command("clear", "/clear");
+    h.lose_and_regain_the_link();
+    keys(h.cx, "up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("keep"),
+        "the premise: Up walked to the sent prompt"
+    );
+    keys(h.cx, "down");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/clear"),
+        "the premise: Down walked back to the draft"
+    );
+    assert_eq!(
+        h.read(|view, cx| view.lost_pick(cx)),
+        Some(agent_clear_row())
+    );
+    h.check_lost_clear("/clear");
+}
+
+/// Why: a history walk sets a lost pick aside with the draft it was lost over, and the lost pick names only the text it
+/// was picked over. A recalled prompt can read exactly like that draft; were the pick not set aside, the recalled
+/// prompt would meet a pick the user never made over it and Enter would refuse a plain resend (R-51AQN, R-P8XKC).
+///
+/// Spec: with a turn running, the prompt `/cl` queued and sent before (the menu dismissed), a chip attached and the
+/// agent's `clear` picked with Down over a new draft `/cl` and lost with the link, Up recalls the sent `/cl` with no
+/// lost pick over it; Enter queues it again behind the first, sends nothing and shows no refusal.
+#[gpui::test]
+fn a_recalled_prompt_reading_like_the_draft_never_meets_its_lost_pick(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let mut meta = settings();
+    meta.commands.push(command("clear", None));
+    h.attach(advertising(
+        snapshot(Vec::new(), turn_one(), Vec::new()),
+        meta,
+    ));
+    h.choose();
+    h.type_in("/cl");
+    keys(h.cx, "escape enter");
+    assert_eq!(
+        h.read(|view, _| view.queued()),
+        ["/cl"],
+        "the premise: the dismissed `/cl` went as a prompt"
+    );
+    h.attach_file(real_file(), "/srv/keep");
+    h.type_in("/cl");
+    keys(h.cx, "down");
+    assert_eq!(
+        h.highlighted().as_ref().map(super::slash::row_id),
+        Some(agent_clear_row()),
+        "the premise: Down picked the agent's row"
+    );
+    h.lose_and_regain_the_link();
+    assert_eq!(
+        h.read(|view, cx| view.lost_pick(cx)),
+        Some(agent_clear_row()),
+        "the premise: the close lost the pick over `/cl`"
+    );
+    keys(h.cx, "up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/cl"),
+        "the premise: Up recalled the sent `/cl`"
+    );
+    assert_eq!(h.read(|view, cx| view.lost_pick(cx)), None);
+    assert!(h.editor_focused(), "the premise: Enter reaches the editor");
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty(), "nothing ran: the prompt waits");
+    assert_eq!(h.read(|view, _| view.queued()), ["/cl", "/cl"]);
+    assert!(!h.has_element(CLEAR_REFUSAL_ID));
+}
+
+/// Why: when the agent withdraws a Tab-completed command that a closure also lost, Enter refuses; advertising it again
+/// must retire that refusal without an edit, since Enter then sends exactly the completed command (R-51AQN). The
+/// refusal's retirement and Enter share one conflict test, and a gate review found they had disagreed.
+///
+/// Spec: with a turn running, `keep` queued, a chip attached and the agent's `clear` completed by Tab and lost with the
+/// link, the agent withdrawing `clear` makes Enter send nothing and say the command is no longer shown; advertised
+/// again, the refusal goes, and Enter queues `/clear` behind `keep`.
+#[gpui::test]
+fn a_lost_completed_command_advertised_again_retires_the_refusal(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.complete_agent_clear();
+    h.lose_and_regain_the_link();
+    h.send(DirectAgentOutput::SessionMetaUpdated(settings()));
+    h.check_lost_clear("/clear");
+    let mut meta = settings();
+    meta.commands.push(command("clear", None));
+    h.send(DirectAgentOutput::SessionMetaUpdated(meta));
+    assert!(!h.has_element(CLEAR_REFUSAL_ID), "the refusal went");
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty(), "nothing ran: the prompt waits");
+    assert_eq!(h.read(|view, _| view.queued()), ["keep", "/clear"]);
 }
 
 // ---- Startup, the ready cue and a closed agent ---------------------------------------------------------------------
