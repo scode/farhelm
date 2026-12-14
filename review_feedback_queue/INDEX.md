@@ -286,9 +286,6 @@ consequences.
   — Maintainer tooling: if a screen capture is killed mid-publication and the agent is upgraded before the rerun, the
   capture tool never repairs the half-written version directory.
 
-- [`trailing-ntfy-criteria-refusal-test-unchecked.md`](trailing-ntfy-criteria-refusal-test-unchecked.md) — Test gap: the
-  test for refusing over-long blocked criteria never checks that the refused save changed nothing.
-
 - [`trailing-restart-extra-instructions-untested.md`](trailing-restart-extra-instructions-untested.md) — Test gap: no
   supervisor test pins that a Restart's blocked-agent instruction reaches the relaunched agent.
 
