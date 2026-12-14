@@ -4066,9 +4066,10 @@ enum PublishGuard {
     /// A refresh republishing the connection it ran on: written only while
     /// that connection is still the published one.
     WhileCurrent,
-    /// Attempt progress and the first publish of a connection just dialed:
-    /// written only while the connection token is still the one the actor
-    /// read before it reloaded its row for this pass. A withdrawal before
+    /// Attempt progress, a refusal a dial (or a restored freeze) answered
+    /// with, and the first publish of a connection just dialed: written only
+    /// while the connection token is still the one the actor read before it
+    /// reloaded its row for this pass. A withdrawal before
     /// that read is visible to the reload (the row commits first); one
     /// after it moves the token. This also keeps an old attempt's stage
     /// from describing a retargeted row. That holds when the reload succeeds;
@@ -4336,6 +4337,20 @@ fn take_settled_outcome(
     None
 }
 
+/// Settle a pass whose refusal publication a manager withdrawal overtook (a
+/// retarget, an adoption or a hold; see [`HostActor::set_refusal`]).
+///
+/// The withdrawal has published the row's new state and nudges the actor
+/// right after. Taking that nudge here, as the duplicate arm does, keeps it
+/// from cutting short the next pass's first dial, which is the attempt it
+/// asked for. On a multi-threaded runtime the nudge can trail by a moment
+/// and is not there yet to take; that costs at most one interrupted dial,
+/// whose interrupt carries the withdrawal's own window. Returns whether the
+/// taken nudge asked for the active window.
+fn overtaken_refusal(nudge: &mut NudgeReceiver) -> bool {
+    taken_nudge(nudge).is_some_and(|request| request.fresh_window)
+}
+
 impl HostActor {
     /// Hold here if this actor's manager has a test gate installed for this
     /// actor's destination: the boundary just before a duplicate result is
@@ -4371,6 +4386,11 @@ impl HostActor {
     /// before it is published. A retry landing in this interval is the one
     /// whose ticket the refusal's attempt number must not pass, and a test
     /// cannot otherwise time one into it.
+    ///
+    /// A starting actor also stops here just before it restores a persisted
+    /// sign-in freeze, after it has reloaded its row: the window in which a
+    /// retry or a destination edit must keep the freeze from being shown
+    /// again.
     #[cfg(test)]
     async fn before_refusal_publication(&self) {
         hold_at_gate(&self.refusal_gate, &self.destination()).await;
@@ -4421,19 +4441,31 @@ impl HostActor {
     }
 
     /// Publish a refusal state together with the number of the dial it
-    /// answers. See [`ActorStatus::refusal_attempt`].
-    fn set_refusal(&self, state: HostState, attempt: u64) {
+    /// answers (see [`ActorStatus::refusal_attempt`]), unless a manager
+    /// withdrawal has overtaken this pass. Returns whether it published.
+    ///
+    /// `incarnation` is the token the pass read before reloading its row.
+    /// A retarget that lands after that read has already published the
+    /// edited row as connecting, and a refusal from the old destination
+    /// written over it would pair the new row with the old connection's
+    /// state (R-H7FQC). That is not only a glimpse: an ownership refusal
+    /// is read back at the top of the next pass as standing evidence, so
+    /// the new destination would keep it, Retry included. A caller whose
+    /// publish was dropped waits for nothing and starts the next pass
+    /// ([`overtaken_refusal`]).
+    #[must_use]
+    fn set_refusal(&self, state: HostState, attempt: u64, incarnation: u64) -> bool {
         self.publish_refresh(
             state,
             None,
             LiveSessions::Clear,
             None,
-            PublishGuard::Always,
+            PublishGuard::WhileIncarnation(incarnation),
             Some(RefusalPublication {
                 attempt,
                 after_interrupt: false,
             }),
-        );
+        )
     }
 
     /// Run this host's connection until the task is aborted, or until this
@@ -4537,7 +4569,25 @@ impl HostActor {
             // dial after the lift is no longer the startup dial.
             if std::mem::take(&mut restore_sign_in_freeze) && row.sign_in_needed {
                 startup = false;
-                self.set_refusal(HostState::SignInNeeded, 0);
+                #[cfg(test)]
+                self.before_refusal_publication().await;
+                // A retry or an edit that arrived while the row was being
+                // reloaded has already lifted this freeze (R-K0SBY, R-SKZ9H):
+                // restoring it would publish Sign-in needed for a moment,
+                // over an edit's new row at that (R-H7FQC). Start the next
+                // pass instead, so an edit is dialed from its own row and
+                // not from the one read before it. Provisioning's nudge
+                // preserves the freeze (R-MX1T3), as it does in the wait.
+                if let Some(request) = taken_nudge(&mut nudge)
+                    && !request.preserves_sign_in()
+                {
+                    active = true;
+                    continue;
+                }
+                if !self.set_refusal(HostState::SignInNeeded, 0, incarnation) {
+                    active |= overtaken_refusal(&mut nudge);
+                    continue;
+                }
                 self.wait_out_sign_in_freeze(None, &mut nudge).await;
                 active = true;
                 continue;
@@ -4603,7 +4653,10 @@ impl HostActor {
                 // A failed retry or a stopped supervisor provides no new
                 // ownership evidence. Keep provisioning blocked, including
                 // while the attempt is in flight above.
-                self.set_refusal(refusal, attempt);
+                if !self.set_refusal(refusal, attempt, incarnation) {
+                    active |= overtaken_refusal(&mut nudge);
+                    continue;
+                }
                 if matches!(outcome, AttemptOutcome::SignInNeeded) {
                     // Persisted like the plain freeze below: a restarted
                     // helm has no ownership evidence to show, so it shows
@@ -4698,7 +4751,14 @@ impl HostActor {
                     active = self.hold(&mut nudge, self.cadence.reprobe).await;
                 }
                 AttemptOutcome::Mismatch { recorded, reported } => {
-                    self.set_refusal(HostState::IdentityMismatch { recorded, reported }, attempt);
+                    if !self.set_refusal(
+                        HostState::IdentityMismatch { recorded, reported },
+                        attempt,
+                        incarnation,
+                    ) {
+                        active |= overtaken_refusal(&mut nudge);
+                        continue;
+                    }
                     // Frozen with NO timer: only a user decision
                     // (adopt, or a fixed destination) can resolve this,
                     // and re-probing would churn the trail with a
@@ -4715,24 +4775,38 @@ impl HostActor {
                     host_identity,
                     owner,
                 } => {
-                    self.set_refusal(
+                    if !self.set_refusal(
                         HostState::OwnedElsewhere {
                             host_identity,
                             owner,
                         },
                         attempt,
-                    );
+                        incarnation,
+                    ) {
+                        active |= overtaken_refusal(&mut nudge);
+                        continue;
+                    }
                     next_nudge(&mut nudge).await;
                     active = true;
                 }
                 AttemptOutcome::SignInNeeded => {
-                    self.set_refusal(HostState::SignInNeeded, attempt);
+                    if !self.set_refusal(HostState::SignInNeeded, attempt, incarnation) {
+                        active |= overtaken_refusal(&mut nudge);
+                        continue;
+                    }
                     self.wait_out_sign_in_freeze(Some(DialedAs::of(&row)), &mut nudge)
                         .await;
                     active = true;
                 }
                 AttemptOutcome::Unverified { recorded } => {
-                    self.set_refusal(HostState::IdentityUnverified { recorded }, attempt);
+                    if !self.set_refusal(
+                        HostState::IdentityUnverified { recorded },
+                        attempt,
+                        incarnation,
+                    ) {
+                        active |= overtaken_refusal(&mut nudge);
+                        continue;
+                    }
                     // Re-probed, unlike a mismatch: there is no decision to
                     // wait for here, only a host that might start reporting
                     // its identity again. See `HostState::IdentityUnverified`.
@@ -4750,7 +4824,14 @@ impl HostActor {
                         active |= request.fresh_window;
                         continue;
                     }
-                    self.set_refusal(HostState::Duplicate { twin, identity }, attempt);
+                    if !self.set_refusal(
+                        HostState::Duplicate { twin, identity },
+                        attempt,
+                        incarnation,
+                    ) {
+                        active |= overtaken_refusal(&mut nudge);
+                        continue;
+                    }
                     // Frozen with NO timer, like a mismatch: only the user's
                     // Retry or edit (or a restart) asks again. See
                     // `HostState::Duplicate`.
@@ -6499,6 +6580,10 @@ impl HostActor {
     /// Publish one coherent refresh and its truncation evidence. A failed
     /// refresh leaves the previous cap flag intact because it produced no new list.
     ///
+    /// Returns whether the publish was applied. A hold, or a guard a
+    /// withdrawal has overtaken, drops it whole, and a caller that would
+    /// otherwise go on to wait on what it just published must not.
+    ///
     /// ## The changed-only rule lives here
     ///
     /// This is the one place an actor's publication meets [`FleetEvents`],
@@ -6538,7 +6623,7 @@ impl HostActor {
         truncated: Option<bool>,
         guard: PublishGuard,
         refusal: Option<RefusalPublication>,
-    ) {
+    ) -> bool {
         let previous = self.status.borrow().state.phase();
         let next = state.phase();
         // `send_replace`, never `send`: a `watch` send is a NO-OP when the
@@ -6654,6 +6739,7 @@ impl HostActor {
         if observable_change {
             self.events.bump();
         }
+        applied
     }
 
     /// Sleep for `wait`, or return the [`Nudge`] that cut it short.
@@ -8517,6 +8603,9 @@ mod tests {
         /// Model an opted-in proxy's deadline. A cache-stall test must fail
         /// by losing its peer if the actual client writer stops heartbeats.
         stdin_idle_limit: Option<Duration>,
+        /// The peer's hello says another helm owns this supervisor, which the
+        /// helm settles as an ownership refusal (`HostState::OwnedElsewhere`).
+        owner_refusal: Option<farhelm_proto::HelmOwnerRefusal>,
     }
 
     impl Default for Script {
@@ -8541,6 +8630,7 @@ mod tests {
                 hint_after_hello: false,
                 hint_after_list: false,
                 stdin_idle_limit: None,
+                owner_refusal: None,
             }
         }
     }
@@ -8872,7 +8962,7 @@ mod tests {
             host_identity: hello.identity.clone(),
             auth: None,
             helm: None,
-            helm_owner_refusal: None,
+            helm_owner_refusal: hello.owner_refusal.clone(),
         };
         if writer.write_control(&greeting).await.is_err() {
             return;
@@ -10077,6 +10167,320 @@ mod tests {
         );
         wait_for_persisted_freeze(&store, host, false).await;
         manager.shutdown_and_wait().await;
+    }
+
+    /// Start a manager whose one SSH host, `asks.example`, carries a persisted sign-in freeze,
+    /// and hold its actor at the refusal gate, just before it would restore that freeze. The
+    /// host's peer is down, so whatever the actor dials once released fails, and the dial ends
+    /// at Unreachable: a definite end for [`record_states_until_unreachable`].
+    async fn held_before_restoring_a_freeze() -> (Fixture, HostId, Arc<DuplicatePublicationGate>) {
+        let (fixture, gate) = fixture_before_start(
+            Cadence::default(),
+            |store, transport| async move {
+                let host = store
+                    .add_ssh_host("asks.example", None, None)
+                    .await
+                    .unwrap();
+                let row = store
+                    .list_hosts()
+                    .await
+                    .unwrap()
+                    .into_iter()
+                    .find(|row| row.id == host)
+                    .unwrap();
+                assert!(
+                    store
+                        .set_sign_in_needed(host, &DialedAs::of(&row))
+                        .await
+                        .unwrap()
+                );
+                transport.set_script(
+                    host,
+                    Script {
+                        reachable: false,
+                        ..Script::default()
+                    },
+                );
+            },
+            |manager| install_refusal_gate(manager, "asks.example"),
+        )
+        .await;
+        let host = fixture.store.list_hosts().await.unwrap()[1].id;
+        gate.reached.notified().await;
+        // The refusal gate also guards the post-dial refusal sites. No dial yet means the
+        // actor is held at the restore.
+        assert!(
+            fixture.transport.dialed_destinations(host).is_empty(),
+            "premise: held before any dial, at the restored freeze"
+        );
+        (fixture, host, gate)
+    }
+
+    /// Clear the refusal gate, then let the actor it holds go on, so a later pass cannot stop
+    /// at the same one-shot gate.
+    fn release_refusal_gate(manager: &ConnectionManager, gate: &DuplicatePublicationGate) {
+        *manager
+            .refusal_gate
+            .lock()
+            .expect("refusal gate mutex poisoned") = None;
+        gate.release.notify_one();
+    }
+
+    /// Record every state `host`'s actor publishes from now on, up to and including the first
+    /// Unreachable.
+    ///
+    /// A `watch` keeps only the latest value, so this sees a state only if it runs before the
+    /// next publish. On the paused current-thread runtime these tests use, it does whenever the
+    /// actor awaits anything between two publishes, and the transient state these tests look
+    /// for (a restored sign-in freeze) is always followed by a store write that the actor
+    /// awaits before it publishes again.
+    fn record_states_until_unreachable(
+        manager: &ConnectionManager,
+        host: HostId,
+    ) -> tokio::task::JoinHandle<Vec<HostState>> {
+        let mut status = status_receiver(manager, host);
+        status.mark_unchanged();
+        tokio::spawn(async move {
+            let mut seen = Vec::new();
+            while status.changed().await.is_ok() {
+                let state = status.borrow_and_update().state.clone();
+                let done = matches!(state, HostState::Unreachable { .. });
+                seen.push(state);
+                if done {
+                    break;
+                }
+            }
+            seen
+        })
+    }
+
+    /// The bug this pins (R-H7FQC: a hosts list never pairs an edited destination with the old
+    /// connection's state): a helm starting with a persisted sign-in freeze reads the row, the
+    /// user edits the destination before the actor restores the freeze, and the actor then
+    /// publishes Sign-in needed over the edited row, which the edit had already published as
+    /// connecting. Specified: with the actor held just before the restore and the destination
+    /// edited through the registry sync, Sign-in needed is never published after the edit, every
+    /// dial goes to the edited destination, and no freeze stays in the store.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn an_edit_during_startup_never_shows_the_restored_freeze_on_the_new_row() {
+        let (fixture, host, gate) = held_before_restoring_a_freeze().await;
+        fixture
+            .store
+            .update_ssh_destination(host, "fixed.example")
+            .await
+            .unwrap();
+        fixture.manager.sync_registry().await.unwrap();
+        assert!(
+            matches!(
+                fixture.manager.state(host),
+                Some(HostState::Connecting { .. })
+            ),
+            "premise: the edit published the new row as connecting"
+        );
+        let states = record_states_until_unreachable(&fixture.manager, host);
+        release_refusal_gate(&fixture.manager, &gate);
+        let states = tokio::time::timeout(Duration::from_secs(600), states)
+            .await
+            .expect("the edited destination's dial settled")
+            .expect("the recorder ran");
+        assert!(
+            !states.contains(&HostState::SignInNeeded),
+            "the restored freeze was published over the edited row: {states:?}"
+        );
+        let dialed = fixture.transport.dialed_destinations(host);
+        assert!(
+            !dialed.is_empty() && dialed.iter().all(|to| to == "fixed.example"),
+            "only the edited destination is dialed: {dialed:?}"
+        );
+        wait_for_persisted_freeze(&fixture.store, host, false).await;
+        fixture.manager.shutdown_and_wait().await;
+    }
+
+    /// The same window for the other way out of the freeze (R-K0SBY: pressing Sign in lifts
+    /// it): a retry that reached the starting actor while it reloaded its row used to be
+    /// answered by restoring the freeze first, so the host showed Sign-in needed again after
+    /// the user had asked to sign in. Specified: with the actor held just before the restore, a
+    /// retry leads to a dial of the host with Sign-in needed never published, and the persisted
+    /// freeze is lifted.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn a_retry_during_startup_lifts_the_restored_freeze_without_showing_it() {
+        let (fixture, host, gate) = held_before_restoring_a_freeze().await;
+        let actor = status_receiver(&fixture.manager, host);
+        assert!(fixture.manager.retry_now(host).await.unwrap());
+        assert!(
+            status_receiver(&fixture.manager, host).same_channel(&actor),
+            "premise: the retry nudged the held actor rather than reviving a new one"
+        );
+        let states = record_states_until_unreachable(&fixture.manager, host);
+        release_refusal_gate(&fixture.manager, &gate);
+        let states = tokio::time::timeout(Duration::from_secs(600), states)
+            .await
+            .expect("the retried dial settled")
+            .expect("the recorder ran");
+        assert!(
+            !states.contains(&HostState::SignInNeeded),
+            "the freeze the retry lifted was shown again: {states:?}"
+        );
+        assert!(
+            !fixture.transport.dialed_destinations(host).is_empty(),
+            "the retry dialed the host"
+        );
+        wait_for_persisted_freeze(&fixture.store, host, false).await;
+        fixture.manager.shutdown_and_wait().await;
+    }
+
+    /// The exception in the same window (R-MX1T3: provisioning cannot lift the freeze): host
+    /// setup and update nudge the actor too, and only a user's retry or edit may end a freeze.
+    /// Specified: with the actor held just before the restore, a provisioning nudge leaves the
+    /// host at Sign-in needed, undialed through several re-probe intervals, with the freeze
+    /// still persisted.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn a_provisioning_nudge_during_startup_keeps_the_restored_freeze() {
+        let (fixture, host, gate) = held_before_restoring_a_freeze().await;
+        assert!(
+            fixture
+                .manager
+                .retry_for_provisioning(host, true)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        release_refusal_gate(&fixture.manager, &gate);
+        wait_for_exact_state(&fixture.manager, host, HostState::SignInNeeded).await;
+        // sleep-ok: an observation window, several re-probe intervals long, in which no dial may happen
+        tokio::time::sleep(REPROBE_INTERVAL * 4).await;
+        assert!(
+            fixture.transport.dialed_destinations(host).is_empty(),
+            "provisioning's nudge lifted the restored freeze"
+        );
+        assert_eq!(fixture.manager.state(host), Some(HostState::SignInNeeded));
+        wait_for_persisted_freeze(&fixture.store, host, true).await;
+        fixture.manager.shutdown_and_wait().await;
+    }
+
+    /// The scripted peer's `owner_refusal` knob is what the ownership-race test below rests on.
+    /// Specified: a peer whose hello says another helm owns it settles the host as owned
+    /// elsewhere, with nothing else in the way.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn a_peer_reporting_another_owner_settles_as_owned_elsewhere() {
+        let fixture = fixture(Cadence::default(), |store, transport| async move {
+            let host = store
+                .add_ssh_host("owned.example", None, None)
+                .await
+                .unwrap();
+            transport.set_script(
+                host,
+                Script {
+                    owner_refusal: Some(farhelm_proto::HelmOwnerRefusal {
+                        tag: "ab12".into(),
+                        owner_revision: "owner-1".into(),
+                        connected: true,
+                        last_connected_at: 42,
+                    }),
+                    ..Script::default()
+                },
+            );
+        })
+        .await;
+        let host = fixture.store.list_hosts().await.unwrap()[1].id;
+        let settled = tokio::time::timeout(
+            Duration::from_secs(600),
+            fixture
+                .manager
+                .wait_for_state(host, |state| !matches!(state, HostState::Connecting { .. })),
+        )
+        .await
+        .expect("the dial settled")
+        .expect("the actor is running");
+        assert!(
+            matches!(settled, HostState::OwnedElsewhere { .. }),
+            "the owner refusal settled as {settled:?}"
+        );
+        fixture.manager.shutdown_and_wait().await;
+    }
+
+    /// The worse half of the same race (R-H7FQC, R-QPEP8): an ownership refusal from the old
+    /// destination, published over a retargeted row, did not go away. The next pass reads a
+    /// standing ownership refusal back as evidence, so when the new destination's dial failed
+    /// it republished the old destination's refusal and waited with no timer (R-Y54PP), and Retry,
+    /// Probe, Setup and Update stayed refused until the helm restarted or the host was edited
+    /// again. Specified: with the actor held after its dial of the old destination answered
+    /// "owned by another helm", a destination edit followed by a failed dial of the new
+    /// destination leaves the host Unreachable, never owned elsewhere.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn a_retarget_overtaking_an_ownership_refusal_leaves_the_new_destination_unowned() {
+        let (fixture, gate) = fixture_before_start(
+            Cadence::default(),
+            |store, transport| async move {
+                let host = store
+                    .add_ssh_host("owned.example", None, None)
+                    .await
+                    .unwrap();
+                transport.set_script(
+                    host,
+                    Script {
+                        owner_refusal: Some(farhelm_proto::HelmOwnerRefusal {
+                            tag: "ab12".into(),
+                            owner_revision: "owner-1".into(),
+                            connected: true,
+                            last_connected_at: 42,
+                        }),
+                        ..Script::default()
+                    },
+                );
+            },
+            |manager| install_refusal_gate(manager, "owned.example"),
+        )
+        .await;
+        let host = fixture.store.list_hosts().await.unwrap()[1].id;
+        gate.reached.notified().await;
+
+        // The old destination's refusal is settled and held. Take the new one down, then edit.
+        fixture.transport.set_script(
+            host,
+            Script {
+                reachable: false,
+                ..Script::default()
+            },
+        );
+        fixture
+            .store
+            .update_ssh_destination(host, "fresh.example")
+            .await
+            .unwrap();
+        fixture.manager.sync_registry().await.unwrap();
+        assert!(
+            matches!(
+                fixture.manager.state(host),
+                Some(HostState::Connecting { .. })
+            ),
+            "premise: the edit published the new row as connecting"
+        );
+        release_refusal_gate(&fixture.manager, &gate);
+
+        let settled = tokio::time::timeout(
+            Duration::from_secs(600),
+            fixture.manager.wait_for_state(host, |state| {
+                matches!(
+                    state,
+                    HostState::Unreachable { .. } | HostState::OwnedElsewhere { .. }
+                )
+            }),
+        )
+        .await
+        .expect("the new destination's dial settled")
+        .expect("the actor is running");
+        assert!(
+            matches!(settled, HostState::Unreachable { .. }),
+            "the new destination inherited the old one's ownership refusal: {settled:?}"
+        );
+        let dialed = fixture.transport.dialed_destinations(host);
+        assert_eq!(dialed.first().map(String::as_str), Some("owned.example"));
+        assert!(
+            dialed.len() > 1 && dialed[1..].iter().all(|to| to == "fresh.example"),
+            "every dial after the edit goes to the new destination: {dialed:?}"
+        );
+        fixture.manager.shutdown_and_wait().await;
     }
 
     /// Retry is how a retired entry comes back, and it is also the explicit retry the freeze

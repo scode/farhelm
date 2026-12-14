@@ -507,11 +507,6 @@ consequences.
   question, the marked bar's bulk question, header-question Escape), comments and one test still assume the old
   return-to-opener behavior.
 
-- [`trailing-sign-in-refusal-overwrites-retarget.md`](trailing-sign-in-refusal-overwrites-retarget.md) — `set_refusal`
-  uses `PublishGuard::Always` without checking for a pending nudge, so a restored or live sign-in refusal can overwrite
-  a concurrent retarget's `Connecting` state, and on the `OwnedElsewhere` path leaves the old ownership refusal stuck on
-  the new destination until a helm restart or another edit.
-
 - [`trailing-tailscale-hold-clears-sign-in-freeze.md`](trailing-tailscale-hold-clears-sign-in-freeze.md) — Toggling
   Tailscale SSH mode on a frozen SSH host wakes `wait_out_sign_in_freeze` via `hold_connection` before the store write
   runs, so a failed save (such as a concurrent Podman place reference) erases the persisted `sign_in_needed` freeze and
