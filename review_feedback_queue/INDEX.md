@@ -363,9 +363,6 @@ consequences.
 - [`trailing-clear-discard-covered.md`](trailing-clear-discard-covered.md) — An upload error can cover the last line
   showing how many attachments the host discarded.
 
-- [`trailing-clear-gap-test.md`](trailing-clear-gap-test.md) — The recovery test can pass even if part of a cut-off
-  message reaches the agent protocol reader.
-
 - [`trailing-clear-unlisted-effort.md`](trailing-clear-unlisted-effort.md) — A second clear can skip your confirmed
   effort setting and incorrectly blame the new conversation.
 

@@ -3672,7 +3672,10 @@ fn a_gap_before_the_clear_reaches_the_agent_keeps_the_clear() {
 /// Specified: with a clear unsent, a gap followed at once by the agent's
 /// whole answer naming `s2` switches the session to `s2`. After another
 /// gap, the cut end of a message (`"id":3,...}}`, not a JSON object of its
-/// own) is dropped, and the whole answer after it still switches.
+/// own) is dropped before the driver sees it: no warning follows it, where
+/// a line that reached the driver as noise would be quoted in one
+/// (R-GB1W8), and the conversation stays `s1`. The whole answer after it
+/// still switches.
 #[test]
 fn a_whole_message_right_after_a_gap_is_kept() {
     let answer = b"{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"sessionId\":\"s2\"}}\n";
@@ -3690,10 +3693,19 @@ fn a_whole_message_right_after_a_gap_is_kept() {
     assert_eq!(saved_conversation(&mut first).as_deref(), Some("s2"));
 
     let mut cut = gapped();
+    // Whatever the clear and the gap reported so far is not the cut line's.
+    cut.take_fresh();
     stdout(
         &mut cut,
         b"\"id\":3,\"result\":{\"sessionId\":\"s9\"}}\n",
         7,
+    );
+    // The conversation alone cannot tell: a cut end that reached the driver
+    // fails to parse and leaves it at `s1` too, but as a noise warning.
+    assert_eq!(
+        warnings(&cut.take_fresh()),
+        Vec::<String>::new(),
+        "the cut end never reaches the driver"
     );
     assert_eq!(
         cut.status().conversation.as_deref(),
