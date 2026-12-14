@@ -908,6 +908,13 @@ impl SessionHosts {
     /// recorded host of the session that does not answer usefully, or a tab
     /// runtime that can no longer read its host, so that whether its program
     /// runs cannot be told.
+    ///
+    /// A tab whose close confirmed its host ended ([`HostTab::host_ended`])
+    /// is not asked about: its runtime was aborted before it read the host
+    /// dead, so it may read "unavailable" while the host is known gone, and
+    /// the tab strip already hides it. Refusing over it would block Delete on
+    /// a tab the user cannot see until the reap's retry succeeds, as
+    /// [`Self::live_tabs`] avoids for the open count (R-FECXS).
     pub(crate) fn untold(&self) -> Option<String> {
         self.hosts
             .iter()
@@ -920,7 +927,7 @@ impl SessionHosts {
                 RecordedHost::Gone { .. } | RecordedHost::Ours { .. } => None,
             })
             .or_else(|| {
-                self.tabs.iter().find_map(|tab| match tab.host.liveness() {
+                self.tabs.iter().filter(|tab| !tab.host_ended).find_map(|tab| match tab.host.liveness() {
                     Liveness::Unavailable { reason, .. } => Some(format!(
                         "terminal tab {}'s host cannot be read ({reason}), so whether its shell \
                          is still running cannot be told",
@@ -1011,16 +1018,20 @@ impl SessionHosts {
 
     /// How many of the session's tab hosts still run their program, as
     /// their `Info` said, or as a tab runtime's processed exit record has
-    /// not yet said otherwise: open tabs, for Delete's guard.
+    /// not yet said otherwise: open tabs, for Delete's guard. A tab whose
+    /// close confirmed its host ended ([`HostTab::host_ended`]) is not open
+    /// even while its aborted runtime still reads the host running, as the
+    /// tab strip and Stop's guard agree (R-FECXS).
     pub(crate) fn live_tabs(&self) -> usize {
         let held = self
             .tabs
             .iter()
             .filter(|tab| {
-                matches!(
-                    tab.host.evidence(),
-                    crate::hosts::HostEvidence::Owned { dead: false, .. }
-                )
+                !tab.host_ended
+                    && matches!(
+                        tab.host.evidence(),
+                        crate::hosts::HostEvidence::Owned { dead: false, .. }
+                    )
             })
             .count();
         held + self
@@ -1324,6 +1335,7 @@ mod tests {
                     scoped,
                     host: HostTerminal::gone(std::path::Path::new("unused-host.sock"), None),
                     end_failed: false,
+                    host_ended: false,
                     failed_ends: 0,
                     retry_at: None,
                 };
@@ -1368,6 +1380,87 @@ mod tests {
             units.needs_sweep(),
             "a missing tag cannot establish containment of old tab jobs"
         );
+    }
+
+    /// Delete's count of open tabs leaves out a tab whose close confirmed its
+    /// host ended, even while the tab's runtime still reads the host running.
+    ///
+    /// Why: a close that ends a tab's host by the verified signal aborts the
+    /// tab's runtime before it reads the host dead, and when the sweep after
+    /// the end fails the tab stays held for the reap. Counted as open, it
+    /// would make Delete ask about a tab the strip no longer shows
+    /// (R-FECXS), unlike Stop's guard and the strip, which go by the same
+    /// confirmation. Spec: with one tab on a running stand-in host, the count
+    /// is 1 without `host_ended` and 0 with it.
+    #[farhelm_testtrace::test]
+    async fn a_tab_whose_close_confirmed_its_host_ended_is_not_open_for_delete() {
+        let (running, _host) = crate::hosts::terminal::test_host::adopt_test_host(None).await;
+        let hosts = |host_ended: bool| SessionHosts {
+            session_id: uuid::Uuid::new_v4().to_string(),
+            hosts: Vec::new(),
+            agent_hosts: Vec::new(),
+            tabs: vec![HostTab {
+                tab_id: uuid::Uuid::new_v4().to_string(),
+                created_ns: 0,
+                scoped: false,
+                host: running.clone(),
+                end_failed: host_ended,
+                host_ended,
+                failed_ends: u32::from(host_ended),
+                retry_at: None,
+            }],
+            placeholder_tabs: Vec::new(),
+            budget: Duration::from_secs(1),
+        };
+        assert_eq!(
+            hosts(false).live_tabs(),
+            1,
+            "premise: a tab on a running host is open"
+        );
+        assert_eq!(hosts(true).live_tabs(), 0);
+    }
+
+    /// Delete's "cannot tell" check leaves out a tab whose close confirmed
+    /// its host ended, even while the tab's runtime reads the host
+    /// unavailable.
+    ///
+    /// Why: the close aborts the tab's runtime before it reads the host
+    /// dead, and that runtime then reads the host unattributed, which is
+    /// unavailable. Asked about, the tab would make every guarded Delete
+    /// refuse, naming a tab the strip no longer shows, until the reap's
+    /// retry succeeded up to a minute later (R-FECXS). Spec: with one tab on
+    /// a host that reads unavailable, `untold` names it without `host_ended`
+    /// and is `None` with it.
+    #[farhelm_testtrace::test]
+    async fn a_tab_whose_close_confirmed_its_host_ended_is_not_untold_for_delete() {
+        let hosts = |host_ended: bool| SessionHosts {
+            session_id: uuid::Uuid::new_v4().to_string(),
+            hosts: Vec::new(),
+            agent_hosts: Vec::new(),
+            tabs: vec![HostTab {
+                tab_id: "t1".to_owned(),
+                created_ns: 0,
+                scoped: false,
+                host: HostTerminal::fixed_for_test(Liveness::Unavailable {
+                    reason: crate::hosts::terminal::Unavailability::Busy,
+                    peer: None,
+                }),
+                end_failed: host_ended,
+                host_ended,
+                failed_ends: u32::from(host_ended),
+                retry_at: None,
+            }],
+            placeholder_tabs: Vec::new(),
+            budget: Duration::from_secs(1),
+        };
+        let untold = hosts(false).untold();
+        assert!(
+            untold
+                .as_deref()
+                .is_some_and(|why| why.contains("terminal tab t1")),
+            "premise: an unreadable tab is untold: {untold:?}"
+        );
+        assert_eq!(hosts(true).untold(), None);
     }
 
     /// The bounded join reports what finished and gives up on the rest at

@@ -1704,37 +1704,6 @@
   tradeoff for Wayland responsiveness (R-4YZ96). Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/settings-dialogs-and-focus.md`.
 
-## trailing-kept-failed-close-tab-listed-live.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed on main (04a8d5a6). In crates/farhelm-supervisor/src/service/core/host_tabs.rs:1098-1107, the
-  (Ok(()), Err(survivors)) arm of close_host_tab calls mark_end_failed(&entry.session.host_tabs, &tab.host) with a
-  comment claiming "The tab stays, hidden and marked". However, end_launch_host
-  (crates/farhelm-supervisor/src/service/core/host_launch.rs:747-776) returns Ok(()) not only on orderly host.shutdown()
-  (which updates runtime liveness so finished() is true), but also when Shutdown fails/times out, host.abort() is called
-  (crates/farhelm-supervisor/src/hosts/terminal.rs:2421-2427, which cancels the runtime task without updating liveness),
-  and end_adopted_process succeeds via verified signal. On that signal-ended path, tab.host.evidence() remains
-  HostEvidence::Owned { dead: false, .. }, so HostTab::finished() (host_tabs.rs:199-205) stays false. Because
-  listed_host_tabs (host_tabs.rs:289-295) filters only by !tab.finished() and has_open_tabs_for_stop
-  (crates/farhelm-supervisor/src/service/core.rs:14311-14312) delegates to listed_host_tabs(..., false), the
-  confirmed-dead tab remains listed as live in the tab strip and blocks Stop's refuse_if_tabs_open guard until a
-  backed-off retry sweep succeeds (up to 60 s between tries). Unverified premise: how frequently a compound Shutdown
-  timeout + signal success + AfterEnd sweep failure happens in practice, and what attaching to the aborted runtime
-  displays. Relevant rules: CONTRACT/terminal-tabs.md R-W9PAV,
-  crates/farhelm-supervisor/src/service/core/host_launch/INTERNALS.md R-P4JPM. Does not cleanly match FILTER.md "Rare,
-  self-correcting glitches" because the stale listing persists for as long as the sweep keeps failing and changes Stop's
-  refusal behavior, and the code comment itself contradicts the behavior.
-- Decision: Accepted Q3 per-item recommendation (`fix code`: Making the force-ended path hide the dead tab just like the
-  orderly-shutdown path is a small, clean change that matches the code's stated intent and avoids showing a dead tab as
-  live.) on the 2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
-- Completion criteria: Record on HostTab when a tab's terminal host has been confirmed ended (including via the
-  abort-and-signal path in end_launch_host) so HostTab::finished() returns true on the (Ok(()), Err(survivors)) arm of
-  close_host_tab, keeping listed_host_tabs and has_open_tabs_for_stop consistent with the orderly-shutdown path and the
-  existing comment. Add focused unit or e2e test coverage for a signal-ended tab whose AfterEnd sweep fails. If
-  execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
-  and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/terminal-tabs-menus-and-streams.md`.
-
 ## trailing-pointer-menu-does-not-follow-row.md
 
 - Outcome: `fix spec`.

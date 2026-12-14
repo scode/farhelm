@@ -1,6 +1,6 @@
 +++
 summary = "Ending sessions: Delete's ordered teardown (every recorded host via records only, never a scan; 60 s budgets per step; viewer verdict ordering; residuals; DeleteSessionOrSeal admission) and process-tree cleanup (marker-union sweep with start-time validation, Stop guards, systemd scopes and their limits, Podman reaping, legacy container removal)."
-depends = ["crates/agent-host","crates/farhelm-proto","crates/farhelm-supervisor/src/checkouts","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/store"]
+depends = ["crates/agent-host","crates/farhelm-proto","crates/farhelm-supervisor/src/checkouts","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/store","crates/terminal-host"]
 implements = ["process-cleanup","sessions-delete","sessions-lifecycle","destructive-consent","terminal-tabs","environments-containers","environments-sandbox-sessions","attachments","harness-claude","sessions-restart","checkouts-trash","host-operation-waits","session-creation","direct-agents"]
 
 [[owns]]
@@ -76,7 +76,7 @@ behind these promises are in this module's INTERNALS.
   of the socket directory; it checks every direct-agent launch record before teardown, keeping the active runtime in
   place and the other hosts' checked connections through cleanup.
 - R-FECXS: Delete treats a tab runtime like the agent's: pinned child as sweep root, tag's scope named, counted as open
-  while its shell runs, "cannot tell" when unreadable.
+  while its shell runs, "cannot tell" when unreadable, and neither once a close confirmed its host ended.
 - R-CKFZJ: The startup sweep of the launch directory keeps every host record; a record goes only with its session's
   Delete or a confirmed end of its host.
 - R-M9NRD: A launch record's first line names its format (`farhelm launch host 1`, or `farhelm launch agent-host 1` for
@@ -184,6 +184,10 @@ review
 A tab runtime's child, as pinned at adoption, is a sweep root; its tag's scope is named for cleanup; Delete's guard
 counts it as an open tab while its shell runs, and as "cannot tell" when it cannot read its host; and it is ended by the
 same path as the agent's host. A tab's startup placeholder is settled from its record like the rest.
+
+A tab whose close confirmed its host ended (only the sweep after it failed) is neither open nor "cannot tell", even
+while its aborted runtime still reads the host running or unreadable, as the tab strip and Stop's guard agree (R-YDVED,
+R-JGQCF).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::delete_roots_children_after_failed_agent_and_tab_reconnects,

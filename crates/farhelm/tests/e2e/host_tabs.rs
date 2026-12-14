@@ -1530,6 +1530,94 @@ async fn a_tab_close_whose_last_sweep_fails_keeps_the_tab_for_the_reap() {
     serving.stop().await;
 }
 
+/// A close that ends a tab's host only by the verified signal, and whose
+/// sweep after the end then fails, hides the tab like an orderly end does.
+///
+/// Why: when the host does not finish its `Shutdown` in time, the close
+/// aborts the tab's runtime and ends the adopted process by signal; the
+/// aborted runtime never reads the host dead, so the tab used to stay listed
+/// as a live tab, and Stop's guard against open tabs (R-9BG71) refused, for
+/// as long as the reap's retries of the failed sweep kept failing (up to a
+/// minute apart). The close's own confirmation that the host ended is what
+/// must hide it (`HostTab::host_ended`). Spec: on a served supervisor ticking
+/// every 100 ms, with the tab's host stopped by SIGSTOP (so its `Shutdown`
+/// cannot finish) and the sweep after the end failing until released: the
+/// user's close fails saying survivors could not be confirmed reaped; the
+/// host's process is gone; the tab's aborted runtime still does not read the
+/// host as ended (the premise that separates this path from the orderly
+/// one; with the host stopped it reads it unattributed rather than running,
+/// which the tab strip lists just the same); the
+/// session still holds the tab; the tab strip hides it; and a Stop that
+/// refuses while tabs are open goes through. Once released, the reap finishes
+/// the tab.
+#[farhelm_testtrace::test]
+async fn a_signal_ended_tab_whose_last_sweep_fails_is_hidden_and_does_not_hold_stop() {
+    let home = farhelm_teststate::tempdir().expect("home");
+    let (fault, _calls, release) = failing_sweep(TabCloseSweep::AfterEnd);
+    let mut seams = tab_seams(home.path());
+    seams.ticker_interval = Duration::from_millis(100);
+    seams.faults.tab_close_sweep_fault = Some(fault);
+    let h = harness_with_seams(SupervisorTimeouts::default(), seams).await;
+    let serving = crate::hook_identity::ServeTask::spawn(&h.sup, h.state.path()).await;
+    let work = farhelm_teststate::tempdir().expect("workdir");
+    let session = create(&h.client, work.path()).await;
+    let tab = h.client.open_tab(&session.id).await.expect("open a tab");
+    let host = tab_host(&h.sup, &session.id, &tab.id).await;
+    let host_pid = host_process(host.socket()).expect("the tab's host runs");
+    let record = tab_record(h.state.path(), &session.id, &tab.id);
+    let stopped = crate::host_restarts::Stopped::stop(host_pid);
+    crate::harness::wait_for_process_state(host_pid, 'T', WAIT_SECS).await;
+
+    let refused = h
+        .client
+        .close_tab(&session.id, &tab.id)
+        .await
+        .expect_err("the injected sweep failure fails the close");
+    let message = format!("{refused:#}");
+    assert!(
+        message.contains("could not be confirmed reaped")
+            && message.contains("injected sweep failure"),
+        "the host was confirmed ended and only the last sweep failed: {message}"
+    );
+    wait_until_pid_gone(host_pid, WAIT_SECS).await;
+    // The host is gone, so its pid may already name another process: the
+    // guard's SIGCONT must not reach it. Until here the guard is what
+    // resumes the host if an assertion above fails.
+    std::mem::forget(stopped);
+    let held = h
+        .sup
+        .tab_host_for_test(&session.id, &tab.id)
+        .await
+        .expect("the session still holds the tab for the reap");
+    // The premise: the aborted runtime never read the host's end. What it
+    // reads instead depends on how far its failed Shutdown got (running, or
+    // unattributed once the host stopped answering); either keeps the tab
+    // listed unless the close's own confirmation hides it.
+    assert!(
+        !matches!(
+            held.evidence(),
+            farhelm_supervisor::hosts::HostEvidence::Owned { dead: true, .. }
+                | farhelm_supervisor::hosts::HostEvidence::Absent
+        ),
+        "the premise: the aborted runtime never read the host's end ({:?})",
+        held.evidence()
+    );
+    assert!(record.exists(), "the record stays for the retry");
+    assert!(
+        listed_tabs(&h.client, &session.id).await.is_empty(),
+        "the strip hides a tab whose host the close confirmed ended"
+    );
+    h.client
+        .stop_session_guarded(&session.id, true, false, None)
+        .await
+        .expect("no open tab holds a Stop that refuses while tabs are open");
+
+    release.store(true, Ordering::SeqCst);
+    wait_for_tab_finished(&h, &session.id, &tab.id, host_pid, &record).await;
+    h.client.delete_session(&session.id).await.expect("delete");
+    serving.stop().await;
+}
+
 /// A close whose host end and whose sweep after it both fail reports both,
 /// never that the tab's processes were reaped.
 ///

@@ -2370,6 +2370,7 @@ mod tests {
             scoped: false,
             host: crate::hosts::HostTerminal::gone(socket, None),
             end_failed: false,
+            host_ended: false,
             failed_ends: 0,
             retry_at: None,
         }
