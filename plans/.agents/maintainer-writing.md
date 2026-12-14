@@ -17,7 +17,12 @@ terms, per `AGENTS.md`, "Talking to the user", state:
   they saw or lost;
 - what the maintainer decided about it during triage or in earlier Decisions, if anything;
 - what the plan did, and what execution found that the decision did not anticipate;
-- for a question: the question itself, the realistic options with their tradeoffs, and a recommendation.
+- for a question: the question itself, the realistic options with their tradeoffs, and a recommendation. Lead with the
+  user-visible guarantee and the concrete circumstance where it does not hold (for example: "X is not an absolute
+  guarantee: under circumstance Y, the user sees Z. Is that acceptable?"), rather than framing the question around
+  internal mechanics (pools, slots, internal flags) or spec wording ("how should we word this rule?"). Do not escalate
+  routine summary-to-detail wording alignments that already match approved behavior as open questions for the
+  maintainer.
 
 A PR number may follow as a pointer, never in place of that context. Spec rule IDs (`R-XXXXX`) follow the same rule:
 they are opaque search handles, never meaningful prose to a human reader. Never open a sentence or bullet with a rule ID
