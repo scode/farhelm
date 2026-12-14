@@ -132,3 +132,63 @@ Spec-compliance reviews ran on each PR that edits a spec and on the whole stack.
 fixes, all applied in their PRs: Delete's guard counting killed tabs, a stale tab-close rule, and the status-line
 wording. A second review limited to those fixes caught the accepted-gap wording described above, which was then taken
 out. Outcome: reviewed, then the fixes were verified by that second review.
+
+### Landing
+
+#### What else landed, and how it met this plan
+
+Since this stack was based, main gained the experimental-agent-labels plan (launcher badges and search results), a batch
+of retired-agent fixes, host credential and update fixes, and two spec tool changes that warn about undeclared module
+use and rule citations. launcher-and-template-fixes landed just before this plan in the same round. None of it touches
+the terminal tabs, the row menus, file links or terminal streams; the cross-plan review found no interaction. The only
+overlap was the session list's module manifest, where main and this plan each added a dependency; the landing kept both.
+
+#### Reviews at landing
+
+The cross-plan review and the spec-compliance review (three shards) ran on the rebased stack. Fixes made at landing:
+
+- A file-contents copy refused at once (a file over 10 MB, or an image on Linux) still cancelled an earlier copy pending
+  in the same terminal, so nothing reached the clipboard. The rule you approved for this plan says a copy refused before
+  reading cancels no earlier copy; this plan made that true across terminals, and the landing made it true within one
+  terminal too. The earlier copy now keeps reading and lands, while the refused copy's failure stays on the status line.
+  A new test covers it, and the not-yet-released changelog entry's context says so.
+- Three modules this plan touches used other modules without declaring them (the session list, the session sweep and
+  host launching); the landing declared them, so changes to those modules now route to their rules. This was
+  pre-existing.
+- A size note in the components module was updated for the summary this plan added.
+
+Because the copy fix changed code, a fresh delta review ran on the fixed stack. It confirmed the copy fix and the
+declarations. So: reviewed, then verified via delta review.
+
+Not fixed at landing: the reviewers again flagged that a newer failure on the file status line replaces an older one
+before the next click, while the spec says a failure stays until the next click. This is the open question the report
+already raises, and accepting it as a known gap is your call, so the landing left the spec text as the plan wrote it and
+the report's question stands.
+
+#### Checks
+
+The round's two plans were checked together, stacked in queue order (launcher-and-template-fixes below
+terminal-tabs-menus-and-streams) on the rebased main.
+
+Checks run now, on the combined stack before the landing fixes:
+
+- `python3 -B scripts/spec-for check`: 0 errors; `cargo fmt --check`; `dprint check`;
+  `python3 releasing/check-changelog.py format`; `python -B scripts/check-test-sleeps.py` (0 unexplained);
+  `python3 scripts/check-agents-md.py`: all pass.
+- GPUI goldens for the launcher, template editor, session, terminal, tab and stop screens: pass.
+- On the arm64 Linux test worker: `cargo clippy` (workspace, and all targets) clean apart from one warning already on
+  main; `cargo build`; library tests through `python3 scripts/record-test-run.py` for the supervisor (4e5556d0, 1972
+  passed), helm (7f68c863, 2144 passed), helm client (07fbee83, 95 passed) and protocol (ef3454d7, 365 passed); the
+  end-to-end host-tab, terminal-tab, tab-lifecycle and supervisor-stop modules (07ba48e1, 49 passed, no runtime skips).
+- GUI library tests (590b79a8) failed exactly two launcher tests, broken by a change main gained meanwhile (launcher
+  search results keyed by their choice instead of their slot). Both were fixed as landing fixes.
+
+Checks run again after the landing fixes: GUI `cargo clippy --all-targets` clean, and GUI library tests (3791f063, 4092
+passed, including the two fixed tests and the new copy test). After that only spec text changed (wording fixes, one of
+them reverted), checked with `spec-for check` (0 errors) and `dprint check` on the touched files.
+
+Reused: the other crates' library tests, the end-to-end modules and the goldens from the first run, because the landing
+fixes changed only GUI code, its tests and spec text, and nothing they draw.
+
+Skipped: the full test battery, desktop and browser suites, because neither plan touches the web client, installer or
+desktop packaging, and the run above covers the crates both plans change.
