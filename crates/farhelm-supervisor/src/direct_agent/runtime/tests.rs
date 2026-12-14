@@ -5193,29 +5193,65 @@ async fn reading_deferred_output_again_checks_the_socket_folder_first() {
     drop(host.dir);
 }
 
-/// Why: R-AE47K: every shipped checkpoint format, initial checkpoints
-/// included, must be adoptable by this build through the real adoption
-/// path, not only decodable.
-///
-/// Specified: a host started with format 1's golden initial checkpoint
-/// runs its launch plan (a conversation continued by `session/load`, the
-/// initial prompt answered); one started with the golden mid-turn
-/// checkpoint is adopted with its pending permission request and
-/// transcript; one started with the golden Restart plan, under an agent
-/// that advertises no way to continue a conversation, runs as a Restart:
-/// it fails saying Replace starts the session over, its carried transcript
-/// still shown, with the error a Restart gives.
-#[tokio::test(flavor = "multi_thread")]
-async fn golden_checkpoints_are_adopted() {
-    let golden = |name: &str| {
-        std::fs::read(
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/fixtures/direct-agent-checkpoint/v1")
-                .join(format!("{name}.blob")),
-        )
-        .expect("golden blob")
-    };
-    let initial = host(SH_AGENT, golden("initial")).await;
+// ---- Golden checkpoint adoption (R-AE47K) ----------------------------------------------
+//
+// Each format's golden blobs are adopted by a real runtime against a real
+// agent host. Formats 1 and 2 share four states (`initial`,
+// `restart-carried`, `mid-turn`, `restart-plan`), so one helper per state
+// adopts that state's blob and checks what it must show, whichever
+// format's file it came from; only format 2's clear in flight has checks
+// of its own.
+
+/// Format `format`'s checked-in golden blob `name`. Read only: the goldens
+/// are never regenerated (R-AE47K).
+fn golden_blob(format: u16, name: &str) -> Vec<u8> {
+    std::fs::read(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/direct-agent-checkpoint")
+            .join(format!("v{format}"))
+            .join(format!("{name}.blob")),
+    )
+    .expect("golden blob")
+}
+
+/// Send `text` as a prompt and collect `live` events until a turn ends,
+/// asserting that the turn was this prompt's and that the agent answered
+/// it. A prompt is only sent once the session can take it, so this is
+/// what proves a restored setup finished; Idle alone does not, since a
+/// clear reads Idle throughout.
+async fn prompt_answered(
+    handle: &DirectAgentHandle,
+    live: &mut broadcast::Receiver<DirectEventBatch>,
+    text: &str,
+) -> Vec<DirectAgentOutput> {
+    handle
+        .input(DirectAgentInput::SendPrompt {
+            text: text.to_string(),
+            attachments: Vec::new(),
+        })
+        .expect("prompt");
+    let events = events_until(live, |event| {
+        matches!(event, DirectAgentOutput::TurnFinished { .. })
+    })
+    .await;
+    assert!(
+        events.contains(&DirectAgentOutput::UserPrompt {
+            text: text.to_string(),
+            attachments: Vec::new(),
+        }),
+        "the turn that ended is {text:?}'s: {events:?}"
+    );
+    assert!(said(&events).starts_with("echo "), "{events:?}");
+    events
+}
+
+/// Adopt a golden `initial` blob, a launch's own first checkpoint: the
+/// runtime runs its launch plan, continuing conversation `conv-1` by
+/// `session/load` (which [`SH_AGENT`] answers as `s1`) and sending the
+/// initial prompt, and settles Idle in `s1` with that prompt in the
+/// transcript.
+async fn adopts_golden_initial(blob: Vec<u8>) {
+    let initial = host(SH_AGENT, blob).await;
     let handle = DirectAgentHandle::start(initial.config.clone());
     until(&handle, "the golden plan's first turn", |status| {
         session(status) == SessionStatus::Idle
@@ -5237,8 +5273,69 @@ async fn golden_checkpoints_are_adopted() {
     );
     handle.close();
     drop(initial.dir);
+}
 
-    let mid = host("exec cat >/dev/null", golden("mid-turn")).await;
+/// Adopt a golden `restart-carried` blob, the initial checkpoint of a
+/// launch that names conversation `conv-1`, carries an earlier run's
+/// transcript and is not marked a Restart, under an agent that offers
+/// `session/load` and refuses it: the runtime runs the launch plan and
+/// fails as a named start (not with a Restart's wording), and the carried
+/// prompt, reply and exit, set aside while the load ran, are shown again.
+/// An agent that loads the conversation would replace that transcript
+/// with its own replay, leaving nothing of the fixture's own to check.
+async fn adopts_golden_restart_carried(blob: Vec<u8>) {
+    let carried = host(
+        r#"while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}\n' "$id" ;;
+    *'"method":"session/load"'*) printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"no such conversation"}}\n' "$id" ;;
+  esac
+done"#,
+        blob,
+    )
+    .await;
+    let handle = DirectAgentHandle::start(carried.config.clone());
+    until(&handle, "the golden carried launch to fail", |status| {
+        matches!(session(status), SessionStatus::Error { .. })
+    })
+    .await;
+    let SessionStatus::Error { detail, .. } = session(&handle.status()) else {
+        panic!("the golden carried launch failed: {:?}", handle.status());
+    };
+    assert!(
+        detail.starts_with("Could not continue conversation conv-1:"),
+        "{detail}"
+    );
+    let (snapshot, _) = handle.attach().expect("attach");
+    let transcript = transcript_of(&snapshot);
+    assert!(
+        transcript.contains(&DirectAgentOutput::UserPrompt {
+            text: "earlier prompt".to_string(),
+            attachments: Vec::new(),
+        }),
+        "{transcript:?}"
+    );
+    assert!(
+        said(&transcript).contains("earlier reply"),
+        "{transcript:?}"
+    );
+    assert!(
+        transcript.contains(&DirectAgentOutput::Exited {
+            code: Some(0),
+            signal: None,
+        }),
+        "{transcript:?}"
+    );
+    handle.close();
+    drop(carried.dir);
+}
+
+/// Adopt a golden `mid-turn` blob under an agent that reads and never
+/// answers: the runtime takes over the turn with its pending permission
+/// request (Waiting) and the turn's transcript.
+async fn adopts_golden_mid_turn(blob: Vec<u8>) {
+    let mid = host("exec cat >/dev/null", blob).await;
     let handle = DirectAgentHandle::start(mid.config.clone());
     until(&handle, "the golden mid-turn state", |status| {
         session(status) == SessionStatus::Waiting
@@ -5248,14 +5345,20 @@ async fn golden_checkpoints_are_adopted() {
     assert!(said(&transcript_of(&snapshot)).contains("I'll edit lib.rs."));
     handle.close();
     drop(mid.dir);
+}
 
+/// Adopt a golden `restart-plan` blob, a Restart's initial checkpoint,
+/// under an agent that advertises no way to continue a conversation: the
+/// runtime runs it as a Restart, failing with a Restart's wording, its
+/// carried transcript still shown.
+async fn adopts_golden_restart_plan(blob: Vec<u8>) {
     let restart = host(
         r#"while IFS= read -r line; do
   case "$line" in
     *'"method":"initialize"'*) printf '{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1,"agentCapabilities":{}}}\n' ;;
   esac
 done"#,
-        golden("restart-plan"),
+        blob,
     )
     .await;
     let handle = DirectAgentHandle::start(restart.config.clone());
@@ -5283,52 +5386,55 @@ done"#,
     drop(restart.dir);
 }
 
+/// Why: R-AE47K: every shipped checkpoint format, initial checkpoints
+/// included, must be adoptable by this build through the real adoption
+/// path, not only decodable.
+///
+/// Specified: each of format 1's four golden blobs, adopted against a
+/// real host, shows what its state must: `initial` runs its launch plan
+/// ([`adopts_golden_initial`]); `restart-carried` runs as a named start
+/// and, its load refused, shows its carried transcript again
+/// ([`adopts_golden_restart_carried`]);
+/// `mid-turn` is adopted Waiting with its transcript
+/// ([`adopts_golden_mid_turn`]); `restart-plan` runs as a Restart and
+/// fails as one ([`adopts_golden_restart_plan`]).
+#[tokio::test(flavor = "multi_thread")]
+async fn golden_checkpoints_are_adopted() {
+    adopts_golden_initial(golden_blob(1, "initial")).await;
+    adopts_golden_restart_carried(golden_blob(1, "restart-carried")).await;
+    adopts_golden_mid_turn(golden_blob(1, "mid-turn")).await;
+    adopts_golden_restart_plan(golden_blob(1, "restart-plan")).await;
+}
+
 /// Why: R-AE47K: earlier builds write format 2, and a host one of them
 /// started can hold any of its states when a later build adopts it, a
-/// clear in flight included; adopting must finish that clear, not lose it.
+/// clear in flight included; adopting must finish that clear, not lose it
+/// (R-BWGME).
 ///
-/// Specified: a host started with format 2's golden initial checkpoint
-/// runs its launch plan as format 1's does; one started with the golden
-/// clear still waiting for its `session/new` sends it again and settles in
-/// the conversation the agent names (`s1`), Idle, with none of the old
-/// conversation's transcript; one started with the golden clear setting up
-/// the new conversation `conv-2` finishes the setup, sends the prompt held
+/// Specified: format 2's four states shared with format 1 are adopted as
+/// format 1's are (see [`golden_checkpoints_are_adopted`]). One started
+/// with the golden clear still waiting for its `session/new` sends it
+/// again and settles in the conversation the agent names (`s1`), Idle,
+/// with none of the old conversation's transcript, and finishes the
+/// clear's setup: a prompt sent once `s1` shows is answered, its turn
+/// ending in `s1`. One started with the golden clear setting up the new
+/// conversation `conv-2` finishes the setup, sends the prompt held
 /// meanwhile, and settles Idle in `conv-2` with that prompt as its
 /// transcript's and none of the old conversation's.
 #[tokio::test(flavor = "multi_thread")]
 async fn format_two_golden_checkpoints_are_adopted() {
-    let golden = |name: &str| {
-        std::fs::read(
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/fixtures/direct-agent-checkpoint/v2")
-                .join(format!("{name}.blob")),
-        )
-        .expect("golden blob")
-    };
     let conversation =
         |handle: &DirectAgentHandle| handle.status().core.and_then(|core| core.conversation);
     let old_reply = DirectAgentOutput::AssistantTextDelta {
         text: "I fixed the build.".to_string(),
     };
 
-    let initial = host(SH_AGENT, golden("initial")).await;
-    let handle = DirectAgentHandle::start(initial.config.clone());
-    until(&handle, "the golden plan's first turn", |status| {
-        session(status) == SessionStatus::Idle
-    })
-    .await;
-    let (snapshot, _) = handle.attach().expect("attach");
-    assert!(
-        transcript_of(&snapshot).contains(&DirectAgentOutput::UserPrompt {
-            text: "fix the build".to_string(),
-            attachments: Vec::new(),
-        })
-    );
-    assert_eq!(conversation(&handle).as_deref(), Some("s1"));
-    handle.close();
-    drop(initial.dir);
+    adopts_golden_initial(golden_blob(2, "initial")).await;
+    adopts_golden_restart_carried(golden_blob(2, "restart-carried")).await;
+    adopts_golden_mid_turn(golden_blob(2, "mid-turn")).await;
+    adopts_golden_restart_plan(golden_blob(2, "restart-plan")).await;
 
-    let opening = host(SH_AGENT, golden("clear-opening")).await;
+    let opening = host(SH_AGENT, golden_blob(2, "clear-opening")).await;
     let handle = DirectAgentHandle::start(opening.config.clone());
     until(
         &handle,
@@ -5343,13 +5449,18 @@ async fn format_two_golden_checkpoints_are_adopted() {
         },
     )
     .await;
-    let (snapshot, _) = handle.attach().expect("attach");
+    let (snapshot, mut live) = handle.attach().expect("attach");
     let transcript = transcript_of(&snapshot);
     assert!(!transcript.contains(&old_reply), "{transcript:?}");
+    // `s1` shows once the checkpoint naming it is saved (R-BWGME), while
+    // Guarded's mode and the carried model are still being set; a prompt
+    // waits until that setup ends, so its turn ending says the clear finished.
+    prompt_answered(&handle, &mut live, "after the reopened clear").await;
+    assert_eq!(conversation(&handle).as_deref(), Some("s1"));
     handle.close();
     drop(opening.dir);
 
-    let configuring = host(SH_AGENT, golden("clear-configuring")).await;
+    let configuring = host(SH_AGENT, golden_blob(2, "clear-configuring")).await;
     let handle = DirectAgentHandle::start(configuring.config.clone());
     // A clear reads Idle throughout, so Idle alone says only that the
     // checkpoint was adopted; the held prompt's turn ending, seen in the
@@ -5424,14 +5535,7 @@ fn a_refused_reconnect_must_identify_the_same_run_as_the_retained_error() {
 /// pending request naming that ID.
 #[tokio::test(flavor = "multi_thread")]
 async fn format_three_golden_checkpoints_are_adopted() {
-    let golden = |name: &str| {
-        std::fs::read(
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/fixtures/direct-agent-checkpoint/v3")
-                .join(format!("{name}.blob")),
-        )
-        .expect("golden blob")
-    };
+    let golden = |name: &str| golden_blob(3, name);
     let initial = host(SH_AGENT, golden("initial")).await;
     let handle = DirectAgentHandle::start(initial.config.clone());
     until(&handle, "the golden plan's first turn", |status| {

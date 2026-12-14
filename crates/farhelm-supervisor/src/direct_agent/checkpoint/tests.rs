@@ -803,6 +803,112 @@ fn a_clear_in_flight_restores_to_the_same_checkpoint() {
     }
 }
 
+/// Why: R-AE47K refuses a format 1 blob that holds any value only format 2
+/// can, and a clear's messages are not the only such value: once its
+/// `session/new` or setup step is written, the record holds no message of
+/// the clear, and only the driver's state still says one is under way. The
+/// refusals in [`a_clear_in_flight_restores_to_the_same_checkpoint`] all
+/// keep an unwritten clear message, so the check on the record refuses
+/// them first and a format 1 reader that read the clear's driver state
+/// would still pass them.
+///
+/// Specified: under format 1's header, with no write-ahead message in the
+/// record and the driver state otherwise in format 1's shape, each of
+/// these is refused as an unreadable body (never a newer format), with the
+/// driver-state reason that names it: the clearing phase (a clear whose
+/// `session/new` is written and unanswered); a pending `new_conversation`
+/// request outside that phase; a carried setting outside that phase with
+/// no such request (a clear that is setting up). With the clear's values
+/// taken out (ready, and neither that request nor the carried setting),
+/// each state reads under format 1, so nothing else refuses it.
+#[test]
+fn format_one_refuses_a_clears_driver_state_without_its_message() {
+    let ready = json!({ "t": "ready" });
+    let older_without_messages = |mut core: Core| {
+        let mut body = with_older_driver(body_of(&encode(core.checkpoint_body())));
+        body["runtime"]["intents"] = json!([]);
+        body
+    };
+    let refusal = |body: &serde_json::Value| match decode(&blob_in(FORMAT_V1, body)) {
+        Err(Unreadable::Body(detail)) => detail,
+        other => panic!("a refused body; got {other:?}"),
+    };
+    let reads = |body: &serde_json::Value| decode(&blob_in(FORMAT_V1, body)).is_ok();
+
+    // The clear's `session/new` is written and its answer pending.
+    let opening = older_without_messages(clearing_core(false));
+    assert_eq!(opening["driver"]["phase"], json!({ "t": "clearing" }));
+    let is_new_conversation =
+        |request: &serde_json::Value| request["call"] == json!({ "t": "new_conversation" });
+    assert!(
+        opening["driver"]["requests"]
+            .as_array()
+            .expect("requests")
+            .iter()
+            .any(is_new_conversation),
+        "premise: the clear's request is pending: {opening}"
+    );
+    assert_eq!(
+        opening["driver"]["startup"],
+        json!([]),
+        "premise: nothing is carried yet"
+    );
+    let detail = refusal(&opening);
+    assert!(
+        detail.contains("a fresh conversation is being opened"),
+        "{detail}"
+    );
+
+    let mut pending = opening.clone();
+    pending["driver"]["phase"] = ready.clone();
+    let detail = refusal(&pending);
+    assert!(
+        detail.contains("a fresh conversation's request is pending"),
+        "{detail}"
+    );
+    let mut answered = pending.clone();
+    answered["driver"]["requests"]
+        .as_array_mut()
+        .expect("requests")
+        .retain(|request| !is_new_conversation(request));
+    assert!(reads(&answered), "premise: only the request refused it");
+
+    // The agent named the new conversation; the model waits to be carried.
+    let mut carrying = older_without_messages(clearing_core(true));
+    carrying["driver"]["phase"] = ready;
+    assert!(
+        !carrying["driver"]["requests"]
+            .as_array()
+            .expect("requests")
+            .iter()
+            .any(is_new_conversation),
+        "premise: no clear request is pending: {carrying}"
+    );
+    let is_carry = |step: &serde_json::Value| step["t"] == json!("carry");
+    assert!(
+        carrying["driver"]["startup"]
+            .as_array()
+            .expect("startup")
+            .iter()
+            .any(is_carry),
+        "premise: a setting is carried: {carrying}"
+    );
+    let detail = refusal(&carrying);
+    assert!(
+        detail.contains("a setting is carried to a fresh conversation"),
+        "{detail}"
+    );
+    let mut carried = carrying.clone();
+    carried["driver"]["startup"]
+        .as_array_mut()
+        .expect("startup")
+        .retain(|step| !is_carry(step));
+    assert!(
+        reads(&carried),
+        "premise: only the carried setting refused it"
+    );
+}
+
 // ---- Hostile blobs ----------------------------------------------------------------------
 
 /// A blob's body as JSON (every format's body is one JSON object).

@@ -312,9 +312,6 @@ consequences.
 - [`trailing-clear-stale-capture.md`](trailing-clear-stale-capture.md) — A late status update can temporarily restore an
   obsolete Restart target and cause a refusal.
 
-- [`trailing-clear-checkpoint-tests.md`](trailing-clear-checkpoint-tests.md) — Checkpoint tests can skip the intended
-  compatibility checks and miss a failure to restore model and effort. They can also pass before setup finishes.
-
 - [`trailing-clear-fake-resume.md`](trailing-clear-fake-resume.md) — The fake agent can reuse the resumed conversation
   ID after a clear, masking a failure to change conversations.
 

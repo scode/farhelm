@@ -411,7 +411,8 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_about_an
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_request_adopted_without_its_action_offers_only_a_refusal,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_request_about_a_call_running_across_adoption_is_cancelled,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_checkpoints_large_tool_events_are_kept_fitted,
-test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_request_adopted_without_its_action_says_why_once
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_request_adopted_without_its_action_says_why_once,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::format_one_refuses_a_clears_driver_state_without_its_message
 
 ### R-HADPJ: An unreadable checkpoint is left alone
 
