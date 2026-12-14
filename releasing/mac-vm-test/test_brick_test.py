@@ -873,6 +873,25 @@ artifact corruption as competing causes of the new refusal.
             with self.assertRaises(Refused):
                 self.run.add_check('fresh', 'app-start')
 
+    def test_extra_checks_run_before_the_fresh_pass_window_drag(self):
+        """An extra check must not sit behind the window drag, whose failure ends the pass.
+
+window-drag is the fresh pass's last checkpoint because a missing gesture
+stops the pass, and the dispatcher follows the order of the required checks.
+Specified: extra checks added to the fresh pass keep the order they were
+added in, all before window-drag, which stays last; the baseline checks keep
+their order.
+"""
+        with self.run.locked():
+            baseline = list(self.run.selected('fresh')['required'])
+            self.assertEqual(baseline[-1], 'window-drag', 'premise: the fresh pass ends with window-drag')
+            self.run.add_check('fresh', 'extra-first', gui=True)
+            self.run.add_check('fresh', 'extra-second')
+        # Read back from the saved manifest, which is what the dispatcher uses.
+        with self.run.locked():
+            self.assertEqual(list(self.run.selected('fresh')['required']),
+                             baseline[:-1] + ['extra-first', 'extra-second', 'window-drag'])
+
     def test_fixture_smoke_exports_stops_and_deletes_only_working_guests(self):
         """The short smoke validates orchestration without manufacturing a release verdict."""
         second = Run(self.evidence / ('brick-' + str(uuid.uuid4())), self.profile,

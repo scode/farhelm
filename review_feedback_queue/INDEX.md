@@ -249,10 +249,6 @@ consequences.
   tooling: the rotation drift driver accepts the slash-menu row as the typed command's echo, so Enter can fire on a
   partial or different command.
 
-- [`trailing-brick-addendum-checks-after-window-drag.md`](trailing-brick-addendum-checks-after-window-drag.md) —
-  Maintainer tooling: a candidate's extra brick-test checks still run after window-drag on the fresh pass, so a VM that
-  cannot drag still blocks them.
-
 - [`trailing-docs-shots-marks-left-after-failure.md`](trailing-docs-shots-marks-left-after-failure.md) — Maintainer
   tooling: a failed bulk Restart/Replace release-notes shot leaves sessions marked, so later shots can be captured with
   a stray marked bar.
