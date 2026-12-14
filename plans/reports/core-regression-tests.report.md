@@ -163,3 +163,93 @@ Skipped:
   - One more docstring wording fix that both of its reviewers noted was corrected locally.
   - In the terms used for these reviews: reviewed, then verified via delta review, with one wording fix corrected
     locally.
+
+### Landing
+
+#### What else landed, and how it met this plan
+
+This stack was built on an older main. Since then main gained several plans, some of which changed the very behavior
+these tests exercise:
+
+- tunnels-and-transcript-links: transcript link clicks now behave like terminal ones, and the tunnel consent warning
+  stays up until its save is stored.
+- settings-dialogs-and-focus: a Settings close stopped by a refused save scrolls to the refused control, close-save
+  changes, and per-page names for the custom agent footer's buttons.
+- terminal-tabs-menus-and-streams: how a terminal tab closes and when the tab strip is inert, focus after a marked
+  menu's action, and Shift+F10 on a marked row.
+- direct-agent-startup-and-replay, direct-agent-runtime-stability, launcher-and-template-fixes and
+  experimental-agent-labels: elsewhere in the supervisor, the transcript view and the launcher.
+
+This was the round's only plan.
+
+The rebase conflicted in the shared triage and review-queue records, where both sides were kept, and in one place in the
+code: main had added a test (a tunnel open refused after switching sessions) right above the Mac transcript-click test
+whose description the fourteenth PR rewrites. Both were kept.
+
+The cross-plan review, the monitor's and an independent one, found one interaction with no textual conflict. Main
+renamed the custom agent page's Delete button to a per-page name. The tenth PR's new tests for closing Settings around a
+custom agent delete still clicked the old name, so all three would have failed at their first click. The test worker
+confirmed it: those three were the only failures. The landing changed the one name in that PR's shared test setup, and
+the three now pass.
+
+It found no other interaction. It checked these against main's changes:
+
+- The comment the twelfth PR adds on the terminal tab-close guard still describes main's restructured close path.
+- The fourteenth PR's right-click-then-plain-click test still holds with main's per-copy link displays.
+- The ninth and eleventh PRs' Settings close tests still match main's scroll-to-refusal and close-save changes.
+
+#### Reviews at landing
+
+The spec-compliance review ran on the rebased stack in three shards. Two came back clean. The third found one thing to
+fix in this work. The conversation-capture module's manifest, which the first PR already edits, does not declare two
+supervisor modules its code uses: the session core and the status module. A change to how Restart is offered would not
+have pulled capture into its review, although capture computes that offer through the status module. The gap predates
+the plan, and the executor's report had left it as a follow-up. The landing added both to the manifest in the first PR.
+That widened what reviews of this change route, so a delta review covered it. It came back clean: capture's code already
+used both modules on main, and nothing in the plan's changes to capture touches what those two modules promise.
+
+The button-name fix in the tenth PR changes no test's claim and no rule, so it closed locally without another review.
+
+So: reviewed, then verified via delta review (the manifest), and corrected locally (the test's button name).
+
+The reviews recorded points that need nothing now:
+
+- Several rules could name the new tests as their enforcement.
+- The plan file lists a few settings rules under the wrong module file. The plan is frozen, so this is left as is.
+- Two rule gaps predate the plan: when the marked menu closes because its actions changed, and where Settings goes after
+  a custom agent is deleted. The tenth PR pins the latter in a test.
+- Two new test doc-comment lines run past the usual line width.
+
+Two corrections to the executor's report:
+
+- Under "Open questions and possible follow-ups", the item on more missing dependency declarations: the landing did the
+  capture half. The `farhelm` agent client's use of the hook module is still undeclared.
+- The "Spec bookkeeping not done" item pairs rule IDs with the wrong tests. The blocked-alert gate is R-0880Z, the
+  over-long criteria refusal falls under R-FN3SH and R-8FS5D, and the restart extra instructions under R-6K6BY and
+  R-WZ1M0.
+
+#### Checks
+
+Checks run now, on the rebased stack:
+
+- On the arm64 Linux test worker, before the landing's fixes: `cargo clippy --workspace --all-targets` clean apart from
+  one warning already on main; `cargo build -p farhelm --bins`; the library and binary unit tests of every crate whose
+  tests changed, through `python3 scripts/record-test-run.py`
+  (`cargo nextest run -p farhelm-gui -p farhelm-helm -p farhelm-proto -p farhelm-supervisor -p farhelm --lib --bins`,
+  31984d0e: 8845 passed, 3 failed, and the 3 were exactly the tenth PR's tests that clicked the renamed Delete button);
+  the end-to-end modules the plan changed, `hook_identity`, `agent_listing_real_stack` and `structured_launches`
+  (`cargo nextest run -p farhelm --test e2e` filtered to those three modules, 24a4f5a5: 70 passed, none skipped at
+  runtime).
+- On the test worker, after the fixes: the desktop app's whole Settings test module
+  (`cargo nextest run -p farhelm-gui --lib -E 'test(/^settings::/)'`, b69598f9: 308 passed, the three fixed tests among
+  them).
+- Locally, at the final head: `python3 -B scripts/spec-for check` (0 errors; fewer warnings than main);
+  `cargo fmt --check`; `dprint check`; `python3 releasing/check-changelog.py format`;
+  `python -B scripts/check-test-sleeps.py` (0 unexplained); `python3 scripts/check-agents-md.py`.
+
+Reused: the clippy, build, library and end-to-end runs above were on the head before the fixes. Since then only one test
+element name and one manifest line changed. The Settings rerun covers the name change, and the manifest has no runtime
+effect, so they still cover the final head.
+
+Skipped: the desktop screenshot goldens, because no drawing code changed; the full test battery, because the plan
+changes tests, one test-only log reader and two manifests, which the runs above cover.
