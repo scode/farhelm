@@ -298,10 +298,6 @@ consequences.
   stale `SyncCredentialFile` test comment, TUI `hook_snapshot` for ACP, `ZDOTDIR` leak and wrong rule citations in
   `direct_agents.rs`, untested fd handoff wrappers, and `FakeDirectAgent` divergence.
 
-- [`trailing-direct-agent-startup-reclaim-and-record-handling.md`](trailing-direct-agent-startup-reclaim-and-record-handling.md)
-  — Direct-agent orphan reclaim races pending scope cleanups, lacks timeouts, and leaves stale `.host` records behind;
-  `settle_earlier_agent_hosts` silently skips unreadable or newer-version records instead of failing closed.
-
 - [`trailing-direct-agent-host-connection-and-shutdown-bugs.md`](trailing-direct-agent-host-connection-and-shutdown-bugs.md)
   — Agent-host client misclassifies all first-Info failures as `Malformed`, orderly stop closes direct runtimes in the
   wrong phase without waiting for `.held`, and `end_unreported_host` uses terminal-host's protocol version.

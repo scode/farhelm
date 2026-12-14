@@ -376,8 +376,7 @@ Nothing at all is reclaimed when:
 
 A missing launch directory holds no records and does not block the reclaim, but one that cannot be opened, or whose
 listing stops partway, leaves records unseen whose sessions and tabs would then look unknown. The agent-host reclaim
-(R-45HRB) stops for the same store and launch-directory reasons, and when the agent socket directory does not exist or
-cannot be opened.
+(R-45HRB) stops for the same store and launch-directory reasons; its own further limits are R-45HRB's.
 
 enforced_by: test:crates/farhelm/tests/e2e/host_reclaim.rs::a_symlinked_socket_directory_is_never_reclaimed_through,
 test:crates/farhelm/tests/e2e/host_reclaim.rs::nothing_is_reclaimed_for_a_missing_or_empty_database,
@@ -412,8 +411,7 @@ test:crates/farhelm/tests/e2e/host_reclaim.rs::unrecorded_orphans_are_ended_and_
 
 The verified signal goes to the process the adoption pinned, never to whatever serves the socket by then, and the socket
 file is removed. Descendants that ignore the hangup are not looked for, as with `farhelm internal stop-terminal-hosts`
-(accepted gap). An orphaned agent host is asked to shut down over the connection that read its tag, which hangs up its
-child's process group; nothing is signalled, and its socket is removed only once the shutdown was accepted.
+(accepted gap). An orphaned agent host is ended as R-45HRB says.
 
 enforced_by:
 test:crates/farhelm/tests/e2e/host_reclaim.rs::unrecorded_orphans_are_ended_and_a_stale_socket_removed_at_start, review

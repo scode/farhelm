@@ -435,7 +435,8 @@ nothing would end it until Delete.
 enforced_by: test:crates/farhelm/tests/e2e/host_relaunches.rs::a_restart_fences_an_earlier_restarts_held_start_first,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_restart_without_consent_touches_no_program_of_a_working_host_agent,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_with_no_runtime_settles_the_rows_own_launch_first,
-test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_with_no_runtime_refused_by_its_own_launchs_record_says_so
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_with_no_runtime_refused_by_its_own_launchs_record_says_so,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_refuses_an_earlier_launch_record_this_build_cannot_read
 
 ### R-BB0YW: Consent is checked again after the settle
 

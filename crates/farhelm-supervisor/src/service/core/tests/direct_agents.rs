@@ -7531,3 +7531,272 @@ fn each_run_s_host_starts_with_a_tag_of_its_own() {
         "a Restart's run shares no tag with the run it follows"
     );
 }
+
+// ---- The startup reclaim of agent hosts ------------------------------------------
+
+/// A socket file in `state`'s agent socket directory that nothing serves, as
+/// a host killed before it could remove its socket leaves one: bound and let
+/// go at once. The directory is made in the private shape the reclaim
+/// checks for.
+fn stale_agent_socket(state: &StateDir) -> PathBuf {
+    let dir = crate::hosts::ensure_agents_dir(state.path()).expect("the agent socket directory");
+    let socket = crate::hosts::HostName::random()
+        .expect("a socket name")
+        .socket_in(&dir);
+    drop(std::os::unix::net::UnixListener::bind(&socket).expect("bind a socket"));
+    assert!(socket.exists(), "premise: the stale socket file is there");
+    socket
+}
+
+/// A restarted supervisor on `state` whose store knows one session (a
+/// direct agent's launch with no host), so the agent-host reclaim does not
+/// stop at "the database knows no session" (R-45HRB).
+#[cfg(target_os = "linux")]
+async fn reclaiming_supervisor(state: &StateDir) -> Arc<Supervisor> {
+    plant_row(
+        state,
+        direct_row(&uuid::Uuid::new_v4().to_string(), 0),
+        None,
+    )
+    .await;
+    restarted_supervisor(state).await
+}
+
+/// Why: a session only its launch records know (its row lost with a
+/// database that went backwards) has no Delete to clear those records, so
+/// the startup reclaim is the only thing that ever does. Before this, the
+/// agent-host reclaim only counted such records as known and never removed
+/// one, so a record whose host had ended stayed forever, keeping its
+/// session known at every start (R-QGMNC, R-CKFZJ). The live host of such
+/// a session must still be left: it is a running agent the database merely
+/// forgot.
+///
+/// Specified: with the store knowing an unrelated session, a record-only
+/// session whose record names a socket nothing serves, and another whose
+/// record names its live agent host, one reclaim pass removes the first
+/// record and its socket file, and leaves the second record and its host
+/// answering.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn the_startup_reclaim_clears_a_record_only_agent_launch_once_its_host_is_gone() {
+    use crate::direct_agent::runtime::tests::{agent_host_answers, tagged_agent_host};
+
+    let state = StateDir::new();
+    let live_id = uuid::Uuid::new_v4().to_string();
+    let live = tagged_agent_host(state.path(), &live_id, 0).await;
+    let live_record = write_agent_launch_record(&state, &live_id, 0, &live);
+    let gone_id = uuid::Uuid::new_v4().to_string();
+    let gone = stale_agent_socket(&state);
+    let gone_record = write_agent_launch_record(&state, &gone_id, 0, &gone);
+    let sup = reclaiming_supervisor(&state).await;
+    assert!(
+        agent_host_answers(&live).await,
+        "premise: the live record-only host answers"
+    );
+
+    sup.reclaim_orphaned_agent_hosts(tokio::time::Instant::now() + WAIT)
+        .await;
+
+    assert!(
+        !gone_record.exists(),
+        "the record of a host that has ended is removed"
+    );
+    assert!(!gone.exists(), "and so is its socket file");
+    assert!(live_record.exists(), "a live host's record stays");
+    assert!(
+        agent_host_answers(&live).await,
+        "and the host it names still runs"
+    );
+    sup.end_agent_host(&live, &live_id)
+        .await
+        .expect("end the live host");
+}
+
+/// Why: a Restart that could not confirm its failed launch's processes gone
+/// leaves a pending cleanup, retried at the next start beside this reclaim
+/// and under the same deadline. The retry owns that launch's record and
+/// socket (R-3QJK3); a reclaim that connected to the socket, removed it, or
+/// cleared the record would race it, and could leave the retry without the
+/// record it needs to fence the launch's first stage.
+///
+/// Specified: with a pending cleanup for launch 1 of a session the store no
+/// longer knows, whose record names a socket nothing serves, one reclaim
+/// pass leaves both the record and the socket file.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn the_startup_reclaim_leaves_a_pending_restart_cleanup_to_its_retry() {
+    let state = StateDir::new();
+    let id = uuid::Uuid::new_v4().to_string();
+    let socket = stale_agent_socket(&state);
+    let record = write_agent_launch_record(&state, &id, 1, &socket);
+    let sup = reclaiming_supervisor(&state).await;
+    sup.store
+        .record_pending_scope_cleanup(&id, 1)
+        .await
+        .expect("record the pending cleanup");
+
+    sup.reclaim_orphaned_agent_hosts(tokio::time::Instant::now() + WAIT)
+        .await;
+
+    assert!(record.exists(), "the retry's record is left to it");
+    assert!(socket.exists(), "and so is the socket it names");
+}
+
+/// Why: the agent-host reclaim is optional cleanup that runs before the
+/// supervisor binds its socket. A pass that hung on one host, or a bug that
+/// panicked in it, must cost only that pass, never the supervisor's start
+/// (R-S9BVK, R-45HRB); a deadline checked only between sockets did neither.
+///
+/// Specified: with the pass held forever at its start, the reclaim returns
+/// once its deadline passes, having stopped the pass; with the pass
+/// panicking there, the reclaim returns well before its deadline and the
+/// panic does not reach its caller.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn the_agent_host_reclaim_ends_at_its_deadline_and_survives_a_panic() {
+    async fn supervisor_with(
+        state: &StateDir,
+        gate: crate::service::AgentReclaimGate,
+    ) -> Arc<Supervisor> {
+        Supervisor::new_with_seams(
+            state.path(),
+            dummy_exe(),
+            SupervisorTimeouts::default(),
+            SupervisorSeams {
+                faults: FaultHooks {
+                    agent_reclaim_gate: Some(gate),
+                    ..FaultHooks::default()
+                },
+                ..SupervisorSeams::default()
+            },
+        )
+        .await
+        .expect("supervisor")
+    }
+
+    /// Sets its flag when dropped: held by the gate's future, it shows that
+    /// future was dropped, so the pass was stopped rather than left parked
+    /// beside the supervisor that goes on to bind. It does not show that
+    /// the reclaim waits for a pass still mid-step: a pass parked at the
+    /// gate is idle, and aborting an idle task drops it at once, so this
+    /// passes with or without that wait (checked by mutation).
+    struct DroppedFlag(Arc<std::sync::atomic::AtomicBool>);
+    impl Drop for DroppedFlag {
+        fn drop(&mut self) {
+            self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    let state = StateDir::new();
+    let stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = Arc::clone(&stopped);
+    let held = supervisor_with(
+        &state,
+        Arc::new(move || {
+            let guard = DroppedFlag(Arc::clone(&flag));
+            Box::pin(async move {
+                let _guard = guard;
+                std::future::pending::<()>().await;
+            })
+        }),
+    )
+    .await;
+    tokio::time::timeout(
+        WAIT,
+        held.reclaim_orphaned_agent_hosts(tokio::time::Instant::now() + Duration::from_millis(200)),
+    )
+    .await
+    .expect("a pass that never finishes ends at the deadline");
+    assert!(
+        stopped.load(std::sync::atomic::Ordering::SeqCst),
+        "the pass was stopped before the reclaim returned"
+    );
+    drop(held);
+
+    // The deadline is far beyond the wait, so returning within the wait
+    // shows the panic ended the reclaim, not the deadline.
+    let state = StateDir::new();
+    let panicking = supervisor_with(
+        &state,
+        Arc::new(|| Box::pin(async { panic!("an injected bug in the agent host reclaim") })),
+    )
+    .await;
+    tokio::time::timeout(
+        WAIT,
+        panicking.reclaim_orphaned_agent_hosts(tokio::time::Instant::now() + 10 * WAIT),
+    )
+    .await
+    .expect("a pass that panics ends the reclaim at once");
+}
+
+/// Why: a Restart must account for every earlier launch's host before it
+/// starts a new agent on the same conversation (R-RZ3CE, R-BQ832). A launch
+/// record whose header this build does not read (a newer Farhelm's, or a
+/// damaged one) still names a host that may run, and skipping it silently,
+/// as the settle did, let the Restart start a second agent beside it.
+///
+/// Specified: with an earlier launch's record that carries a newer agent
+/// record header, Restart fails with a `Conflict` that names that record as
+/// one this build does not read and says to update Farhelm if a newer one
+/// wrote it (retrying alone can never succeed), before anything stops: the runtime is
+/// still published and not closed, no scope is signalled, the row keeps
+/// its generation, and the record is kept.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_restart_refuses_an_earlier_launch_record_this_build_cannot_read() {
+    use crate::direct_agent::runtime::Link;
+    use crate::direct_agent::runtime::tests::launch;
+
+    let state = StateDir::new();
+    let stored = stored_direct_session(&state, launch(None), Some("s1")).await;
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    until(&runtime, "the session to open", |status| {
+        status.link == Link::Connected && status.session_status() == SessionStatus::Idle
+    })
+    .await;
+    let record = LaunchArtifacts::for_launch(state.path(), &stored.id, 0)
+        .host()
+        .to_path_buf();
+    std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+    std::fs::write(
+        &record,
+        "farhelm launch agent-host 2\nsocket abcdefgh\nstarter 1 0\nmore 1\n",
+    )
+    .unwrap();
+
+    let error = stored
+        .sup
+        .restart_session(&stored.id, false, None, None)
+        .await
+        .expect_err("an unreadable earlier record refuses the restart");
+    let refused = error
+        .downcast_ref::<RequestError>()
+        .unwrap_or_else(|| panic!("a request error: {error:#}"));
+    assert_eq!(refused.kind, ErrorKind::Conflict, "{}", refused.message);
+    assert!(
+        refused.message.contains(&record.display().to_string())
+            && refused
+                .message
+                .contains("is not an agent host's record this build reads")
+            && refused.message.contains("update Farhelm on this machine"),
+        "the refusal names the record it cannot read: {}",
+        refused.message
+    );
+    assert_eq!(
+        published_runtime(&stored.sup, &stored.id).await,
+        runtime,
+        "the runtime Restart found is still published"
+    );
+    assert!(!runtime.is_closed(), "and it was never closed");
+    assert!(!any_kill(&stored.scope_ops), "nothing was swept");
+    let row = stored.sup.store.session(&stored.id).await.unwrap().unwrap();
+    assert_eq!(row.generation, 1, "no launch generation was claimed");
+    assert!(record.exists(), "the record is kept");
+
+    runtime.close();
+    stored
+        .sup
+        .end_agent_host(&stored.socket, &stored.id)
+        .await
+        .expect("end the session's host");
+}

@@ -131,11 +131,12 @@ pub use connection::handle_connection;
 /// The environment a terminal host's child gets, for `crate::agent_screen`.
 pub(crate) use core::host_child_env;
 pub use core::{
-    BootIdSource, CreateCrashSeam, CreateIntentWaiting, CreateStage, FaultHooks, HostRestartFault,
-    HostRestartStage, ReclaimDiscoveryGate, ReclaimListingFault, STALL_DETACH_TIMEOUT,
-    SessionSnapshot, StateDirOwnership, Supervisor, SupervisorSeams, SupervisorTimeouts,
-    TabCloseSweep, TabCloseSweepFault, TabOpenFault, TabOpenStage, TabSettleGate,
-    UPLOAD_DISK_STAGE_TIMEOUT, UPLOAD_PROGRESS_TIMEOUT, WRITER_STALL_TIMEOUT, hook_log_path,
+    AgentReclaimGate, BootIdSource, CreateCrashSeam, CreateIntentWaiting, CreateStage, FaultHooks,
+    HostRestartFault, HostRestartStage, ReclaimDiscoveryGate, ReclaimListingFault,
+    STALL_DETACH_TIMEOUT, SessionSnapshot, StateDirOwnership, Supervisor, SupervisorSeams,
+    SupervisorTimeouts, TabCloseSweep, TabCloseSweepFault, TabOpenFault, TabOpenStage,
+    TabSettleGate, UPLOAD_DISK_STAGE_TIMEOUT, UPLOAD_PROGRESS_TIMEOUT, WRITER_STALL_TIMEOUT,
+    hook_log_path,
 };
 pub use core::{
     DEFAULT_SESSION_PATH, HOST_CHECKPOINT_BUDGET, ORPHAN_RECLAIM_BUDGET, SESSION_START_PATH_ENV,
