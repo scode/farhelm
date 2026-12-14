@@ -1212,30 +1212,6 @@
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
 
-## trailing-clear-mode-test.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed in crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs:236-263,
-  crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs:1878-1904, and runtime.rs:1259-1274 on main (04a8d5a6).
-  clearing_core(true) leaves the initial ClearSetup mode-switch intent (id 6) assigned at 8192 in core.intents. In
-  a_clears_setup_is_told_apart_from_other_protocol_messages, the discarded subcase appends a later Protocol
-  (method-not-found) intent, assigns it at 16384, and calls acknowledged(end, InputOutcome::Discarded).
-  runtime.rs:1266-1271 removes only that Protocol intent, leaving the earlier ClearSetup mode-switch intent at
-  intents.back(). Feeding the id=6 mode reply and asserting intents.back().map(|i| i.kind) ==
-  Some(OutboundKind::ClearSetup) therefore passes even if the carried model step was never queued at all, and
-  acknowledging a later intent while an earlier one is unacknowledged also violates the host's in-order acknowledgment
-  contract. Test-only flaw.
-- Decision: Accepted Q7 per-item recommendation (`fix code`: A test whose assertion can pass even when the behavior
-  under test is completely broken gives false confidence, and fixing it is a few lines in one unit test.) on the
-  2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
-- Completion criteria: In
-  crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clears_setup_is_told_apart_from_other_protocol_messages,
-  acknowledge the initial ClearSetup mode-switch intent as Written before discarding the later Protocol intent, then
-  assert that the mode reply appends a new ClearSetup intent carrying the expected session/set_config_option model
-  payload. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
-  explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/direct-agent-test-gaps.md`.
-
 ## trailing-clear-discarded-wait.md
 
 - Outcome: `fix code`.

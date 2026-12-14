@@ -3761,10 +3761,13 @@ fn a_restored_core_catches_up_through_the_tail_and_any_reported_exit() {
 /// Specified: with a Guarded clear's mode switch out (its message handed to
 /// the connection) and the driver's answer to an unknown agent request
 /// unsent, a gap ends the setup with the warning that the new
-/// conversation's model or effort may differ. With the same answer
-/// discarded instead, the clear goes on: no warning that the new
-/// conversation was not set up, and once the switch is answered, the next
-/// setup step goes out as the clear's own kind.
+/// conversation's model or effort may differ. With the switch written and
+/// the same answer discarded after it (the host acknowledges in order,
+/// agent host R-2EFTN), the clear goes on: no warning that the new
+/// conversation was not set up, and once the switch is answered, a new
+/// message of the clear's own kind sets the new conversation's model to
+/// the one the old conversation had (R-A6JEC). The switch is settled first
+/// so that a leftover switch cannot stand in for that message.
 #[test]
 fn a_clears_setup_is_told_apart_from_other_protocol_messages() {
     use crate::direct_agent::checkpoint::tests::clearing_core;
@@ -3791,7 +3794,36 @@ fn a_clears_setup_is_told_apart_from_other_protocol_messages() {
         "the clear stops waiting"
     );
 
+    // The host writes one pending input at a time and acknowledges in
+    // order, so an unrelated answer queued after the mode switch can only
+    // be discarded once the switch itself was written. Settling the switch
+    // first also removes it from the queue, so the carried-model check
+    // below can only be satisfied by a message the mode reply queued.
     let mut discarded = clearing_core(true);
+    let (start, bytes) = discarded.next_unsent().expect("the clear's mode switch");
+    let switch: serde_json::Value = serde_json::from_slice(&bytes).expect("a JSON-RPC request");
+    assert_eq!(
+        (
+            discarded.intents.front().map(|intent| intent.kind),
+            switch["method"].as_str(),
+            switch["id"].as_u64(),
+        ),
+        (
+            Some(OutboundKind::ClearSetup),
+            Some("session/set_mode"),
+            Some(6)
+        ),
+        "premise: the first unsent message is the clear's mode switch"
+    );
+    discarded.mark_sent(start);
+    discarded.acknowledged(
+        start + bytes.len() as u64,
+        agent_host::protocol::InputOutcome::Written,
+    );
+    assert!(
+        discarded.delivered(),
+        "premise: the written switch was the only message waiting"
+    );
     stdout(&mut discarded, unknown, 1_020);
     discarded.assign(16_384);
     let end = discarded
@@ -3812,10 +3844,21 @@ fn a_clears_setup_is_told_apart_from_other_protocol_messages() {
         b"{\"jsonrpc\":\"2.0\",\"id\":6,\"result\":{}}\n",
         1_021,
     );
+    // Kind alone would also match a leftover mode switch; the method, the
+    // new conversation and the setting are what make this the carried
+    // model step.
+    let carry = discarded
+        .intents
+        .back()
+        .expect("the carried model goes out");
+    assert_eq!(carry.kind, OutboundKind::ClearSetup);
+    let request: serde_json::Value =
+        serde_json::from_slice(&carry.bytes).expect("a JSON-RPC request");
+    assert_eq!(request["method"], "session/set_config_option");
     assert_eq!(
-        discarded.intents.back().map(|intent| intent.kind),
-        Some(OutboundKind::ClearSetup),
-        "the carried model goes out"
+        request["params"],
+        serde_json::json!({ "sessionId": "conv-2", "configId": "model", "value": "pro" }),
+        "the model the old conversation had, for the new one"
     );
 }
 

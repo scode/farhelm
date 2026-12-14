@@ -333,9 +333,6 @@ consequences.
 - [`trailing-slash-layout-test.md`](trailing-slash-layout-test.md) — Simulated glyph widths leave actual status line fit
   untested.
 
-- [`trailing-clear-mode-test.md`](trailing-clear-mode-test.md) — The clear test can mistake a leftover mode request for
-  proof that the new model was sent.
-
 - [`trailing-clear-discarded-wait.md`](trailing-clear-discarded-wait.md) — When the agent stops reading during a clear,
   a dropped prompt can still appear to be waiting and hold up later sends.
 
