@@ -70,17 +70,19 @@ turn), inside the session: the session's Codex process is among the recorded anc
 leads its own session. The negative control then runs exactly that launch's command line with `--no-daemon` taken out,
 against a copy of the same profile (the first session's Delete removes the original), and the same script must reach the
 server: outside the session's process tree and under a process of the server's scope. Since the two launches differ only
-by `--no-daemon`, nothing else in the launch can explain the difference. A command handed to the shared server would run
-where Stop and Delete cannot reach it. Both sessions answer Codex's own trust dialog for their fresh workspace. Codex's
-hook reports are already known to come from inside the session, because the supervisor refuses one whose ancestry does
-not reach the session's terminal. Without a systemd user manager to contain the private server, the case is reported as
-COULD NOT RUN. The server's scope ends itself when the case reaches 1800 seconds, the runner's time limit for this case,
-counted from the case's start rather than the server's, so a run cut short by that limit leaves it running for seconds
-at most, and one cut short by Ctrl-C leaves it for no longer than the rest of that time. Each case has up to 1000
-seconds, including startup, checks and cleanup, except where its steps need more: the Codex base case gets 1800,
-Antigravity's `permission_modes` case 1140, and the `conversation_rotation`, `subagent_rejection`, `named_conversation`,
-`prompt_delivery`, `screen_status` and `capture_timing_hooks` categories between 1080 and 3120
-(`scripts/run-harness-drift.py` lists each case's limit and how it was counted).
+by `--no-daemon`, nothing else in the launch can explain the difference. An ordinary unit test pins the words that
+launch compiles to, so a `-c` or hook flag added to Codex's default launch fails without a live run, instead of only
+when someone next runs this case; a change to the per-session profile's lines is still caught only here. A command
+handed to the shared server would run where Stop and Delete cannot reach it. Both sessions answer Codex's own trust
+dialog for their fresh workspace. Codex's hook reports are already known to come from inside the session, because the
+supervisor refuses one whose ancestry does not reach the session's terminal. Without a systemd user manager to contain
+the private server, the case is reported as COULD NOT RUN. The server's scope ends itself when the case reaches 1800
+seconds, the runner's time limit for this case, counted from the case's start rather than the server's, so a run cut
+short by that limit leaves it running for seconds at most, and one cut short by Ctrl-C leaves it for no longer than the
+rest of that time. Each case has up to 1000 seconds, including startup, checks and cleanup, except where its steps need
+more: the Codex base case gets 1800, Antigravity's `permission_modes` case 1140, and the `conversation_rotation`,
+`subagent_rejection`, `named_conversation`, `prompt_delivery`, `screen_status` and `capture_timing_hooks` categories
+between 1080 and 3120 (`scripts/run-harness-drift.py` lists each case's limit and how it was counted).
 
 The `model_selection` category launches the current catalog models and checks which model the agent shows as active.
 Goose, Pi and OMP also start without provider or model flags and check that the agent shows an active model. Their

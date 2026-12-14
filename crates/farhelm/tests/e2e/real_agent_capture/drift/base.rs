@@ -339,6 +339,31 @@ fn scope_runtime_max(elapsed: Duration) -> String {
 /// once the dialog was seen (`codex_probe_ready`).
 const PROBE_COMPOSER: &[&str] = &["ask codex to do anything"];
 
+/// The check's launch choice: Farhelm's own launch of `kind` with every choice left out, so the compiled launch is
+/// whatever an omitted permission defaults to (Guarded, R-MH24P) and nothing else. Shared with
+/// `the_codex_probe_compiles_to_the_guarded_launch_its_checks_expect`, which pins what that compiles to without a
+/// vendor CLI, because the live probe only learns of a changed launch shape when its child's command line fails a
+/// check, and it runs only when someone opts into the drift tests.
+fn codex_probe_selection(kind: LaunchHarness) -> LaunchSelection {
+    LaunchSelection {
+        custom_agent: None,
+        harness: kind,
+        model: None,
+        effort: None,
+        permissions: None,
+        permission_flags: None,
+        wrapper_prefix: None,
+        container: None,
+        workspace_trust: None,
+    }
+}
+
+/// The words the check refuses on its child's command line: the check's launch is meant to carry no `-c` override and
+/// no hook flag (see the probe's doc comment below), so that only Farhelm's Guarded words and `--no-daemon` are in it.
+/// Shared with `the_codex_probe_compiles_to_the_guarded_launch_its_checks_expect`, so the live check and the unit test
+/// cannot drift apart.
+const PROBE_REFUSED_WORDS: &[&str] = &["-c", "--dangerously-bypass-hook-trust", "--enable"];
+
 /// Show that `--no-daemon` alone keeps Codex's shell commands in the session's process tree, against a live shared
 /// server Codex would otherwise use.
 ///
@@ -373,17 +398,7 @@ async fn codex_command_tree_probe(
     let home = farhelm_teststate::tempdir().map_err(anyhow::Error::from)?;
     prepare_private_codex_home(home.path())?;
     let home_entry = codex_home_entry(home.path())?;
-    let selection = LaunchSelection {
-        custom_agent: None,
-        harness: kind,
-        model: None,
-        effort: None,
-        permissions: None,
-        permission_flags: None,
-        wrapper_prefix: None,
-        container: None,
-        workspace_trust: None,
-    };
+    let selection = codex_probe_selection(kind);
     let seams = SupervisorSeams {
         agent_hooks: AgentHooks::None,
         launch_env: vec![codex_home_launch_env(home.path())?],
@@ -409,10 +424,7 @@ async fn codex_command_tree_probe(
                         codex_probe_ready(&mut terminal, &profile).await?;
                         check_child_words(&terminal, "cmdline", &["--no-daemon"])?;
                         check_child_words(&terminal, "cmdline", &["--approve-for-me"])?;
-                        check_child_lacks_words(
-                            &terminal,
-                            &["-c", "--dangerously-bypass-hook-trust", "--enable"],
-                        )?;
+                        check_child_lacks_words(&terminal, PROBE_REFUSED_WORDS)?;
                         check_child_words(&terminal, "environ", &[&home_entry])?;
                         let argv = child_argv(&terminal)?;
                         let guarded = guarded_profile(&argv, home.path())?;
@@ -1149,5 +1161,34 @@ fn the_server_scope_gets_what_remains_of_the_case_budget() {
             scope_runtime_max(spent),
             format!("--property=RuntimeMaxSec={}", SCOPE_FLOOR.as_secs())
         );
+    }
+}
+
+/// The Codex probe isolates `--no-daemon` by checking its child's command line for the Guarded launch and for none of
+/// `PROBE_REFUSED_WORDS`, then copying that command line into the negative control. If Farhelm's default Codex launch
+/// ever gains one of those words (as Guarded did once, a `-c` carrying an `approvals_reviewer` override), the live
+/// probe rejects a correct launch before it measures anything, and nobody finds out until someone opts into the drift
+/// tests. Specified: the probe's choice compiles to an agent launch whose permission is Guarded, whose start carries
+/// `--approve-for-me` and Farhelm's argument slot, and which holds none of the refused words. The per-session profile
+/// the supervisor writes for Guarded is not compiled here, so a change to its lines is still caught only live.
+#[farhelm_testtrace::test]
+fn the_codex_probe_compiles_to_the_guarded_launch_its_checks_expect() {
+    let launch =
+        farhelm_helm::compile_agent_launch(codex_probe_selection(LaunchHarness::Codex)).unwrap();
+    let farhelm_proto::SessionLaunch::Agent {
+        selection, start, ..
+    } = launch
+    else {
+        panic!("the probe's choice must compile to an agent launch");
+    };
+    assert_eq!(selection.permissions, Some(LaunchPermission::Guarded));
+    for word in [
+        "--approve-for-me",
+        farhelm_proto::session_launch::FARHELM_ARGS_PLACEHOLDER,
+    ] {
+        assert!(start.iter().any(|w| w == word), "{start:?} lacks {word}");
+    }
+    for &word in PROBE_REFUSED_WORDS {
+        assert!(!start.iter().any(|w| w == word), "{start:?} holds {word}");
     }
 }
