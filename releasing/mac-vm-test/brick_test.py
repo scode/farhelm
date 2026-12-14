@@ -1416,7 +1416,20 @@ discovery observation takes precedence over the selected path.
             raise Refused('add obligations before completing or failing a pass')
         if not re.fullmatch(r'extra-[a-z0-9-]+', check_id) or check_id in entry['required']:
             raise Refused('use a new extra-... check identifier')
-        entry['required'][check_id] = {'gui': gui, 'command': False, 'continuity': False}
+        obligation = {'gui': gui, 'command': False, 'continuity': False}
+        # The dispatcher and retries follow the order of `required`, and
+        # window-drag stays last (see checks()): a missing gesture ends the
+        # pass, so an extra check appended after it would be skipped whenever
+        # the drag fails or cannot run.
+        if 'window-drag' in entry['required'] and 'window-drag' not in entry['results']:
+            ordered = {}
+            for key, value in entry['required'].items():
+                if key == 'window-drag':
+                    ordered[check_id] = obligation
+                ordered[key] = value
+            entry['required'] = ordered
+        else:
+            entry['required'][check_id] = obligation
         self.save()
         self.note('decision', f'Added required addendum check `{check_id}` to `{pass_id}`.')
 

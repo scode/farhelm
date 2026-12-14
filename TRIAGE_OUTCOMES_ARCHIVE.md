@@ -58210,3 +58210,25 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `qznlwuvs`, bookmark
   `plan/maintainer-harness-tooling/05-brick-managed-envelope-feedback`,
   [#5595](https://github.com/scode/farhelm/pull/5595/changes).
+
+## trailing-brick-addendum-checks-after-window-drag.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on main (04a8d5a6). In releasing/mac-vm-test/brick_test.py:327-333, required_checks() orders
+  'fresh' as ... 'remote-terminal', 'addendum', 'window-drag' with the comment "Keep it after the addendum too, since a
+  missing gesture ends the pass and those earlier checks use different input." However, add_check() (lines 1408-1421)
+  inserts entry['required'][check_id] = {...}, appending extra-* checks after 'window-drag' in dict order. The
+  dispatcher (lines 952-953) iterates entry['required'] in dict order, and require_no_failure() (lines 1456-1474)
+  refuses further work after any non-pass bonus result. Thus any extra-* check added to 'fresh' runs after 'window-drag'
+  and is skipped if 'window-drag' fails or cannot run. No spec rule governs brick_test.py ordering.
+- Decision: Accepted Q6 per-item recommendation (`fix code`: Small, clean fix that delivers the exact protection the
+  recent window-drag reorder intended to achieve.) on the 2026-12-12 triage page (submission 1). The maintainer requires
+  an actual-complexity gate.
+- Completion criteria: Update releasing/mac-vm-test/brick_test.py so extra checks added via add_check() on the fresh
+  pass run before window-drag (either by inserting before window-drag in add_check or ordering window-drag last at
+  dispatch), and add a unit test verifying window-drag remains last after add-check. If execution reveals significant
+  complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
+  line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `nmxqxqwo`, bookmark
+  `plan/maintainer-harness-tooling/06-brick-addendum-checks-after`,
+  [#5599](https://github.com/scode/farhelm/pull/5599/changes).
