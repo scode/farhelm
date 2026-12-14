@@ -516,10 +516,11 @@ that `web_target`'s strict rule refuses is no link. The ask bar's copy of a requ
 The pointer is mapped to a link by the row's drawn text itself (`TextProbe`: the GPUI text layout of the last painted
 frame), never by measuring the monospace face, so wrapping and emphasis cannot shift a link from where it is drawn. A
 probe answers nothing until its row has been painted. A hover is the row, the link's number in the row and what it does;
-a redraw in which the row does not hold that link at that number ends it. Scrolling, following new output and rows
-rebuilt in place move text under a pointer that has not moved, so after every paint, while the pointer rests over the
-transcript with no press or selection drag under way, the hover is looked up again where the pointer is: a link that
-moved away loses its hover and its display, and one that moved under the pointer gains them (R-Q76YA's scrolling is
+a redraw in which the row does not hold that link at that number ends it. The display, and an Escape that puts it away,
+belong to that hovered copy, so another copy of the same address gets its own display. Scrolling, following new output
+and rows rebuilt in place move text under a pointer that has not moved, so after every paint, while the pointer rests
+over the transcript with no press or selection drag under way, the hover is looked up again where the pointer is: a link
+that moved away loses its hover and its display, and one that moved under the pointer gains them (R-Q76YA's scrolling is
 untouched). The same link found again keeps its hover, its check and any hold.
 
 A click needs one primary press and its matching release on the same link. The press also starts a row selection.
@@ -579,5 +580,7 @@ test:tests.rs::the_link_hover_follows_rows_that_move_under_a_still_pointer,
 test:tests.rs::the_link_hover_follows_rows_the_wheel_moves_under_a_still_pointer,
 test:tests.rs::a_link_the_wheel_brings_under_a_still_pointer_gains_the_hover,
 test:tests.rs::a_refusal_hold_ends_when_its_row_is_rebuilt_with_another_link,
+test:tests.rs::moving_straight_to_another_copy_of_an_address_moves_its_display,
+test:tests.rs::moving_straight_to_another_copy_of_an_address_shows_its_own_display_after_the_first_was_dismissed,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::switching_to_a_shell_tab_cancels_a_transcript_link_press,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_late_press_on_a_hidden_transcript_leaves_the_selection_alone

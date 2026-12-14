@@ -195,7 +195,16 @@ type Held = (usize, usize, LinkTarget);
 /// The destination display beside the pointer (`attached`'s `Disclosure`): a file path's whose check found a
 /// downloadable file or one over the download limit, or a remote loopback address's carrying its host-and-port line. An
 /// address with no such line gets none, as a printed address in a terminal does.
+///
+/// A display belongs to one occurrence of its link, by row and number in the row as a [`Hover`] is (R-NFHM0), not to
+/// its target alone. A web target is only the printed address, so two copies of one address in a reply are the same
+/// target, and a display keyed by target would carry over from one copy to the other when the pointer moves straight
+/// between them: anchored by the first copy, or, if the first copy's display was put away with Escape, not shown at
+/// all, so a click on the second copy would be refused as not visible. A terminal avoids this by keying its display
+/// by cells.
 struct Disclosure {
+    /// The link's row and its number within the row, in [`linked`] order: which copy of the target this display is for.
+    occurrence: (usize, usize),
     link: LinkTarget,
     /// The host-and-port line a remote loopback address's display carries; `None` for a file's.
     hint: Option<HostSentence>,
@@ -206,8 +215,17 @@ struct Disclosure {
     drawn: Drawn,
     /// A press came since it opened: it closed the display, which comes back after the press.
     pressed: bool,
-    /// It was closed with no press (Escape): it stays closed while the pointer rests on the same link.
+    /// It was closed with no press (Escape): it stays closed while the pointer rests on the same occurrence of the
+    /// link. Another copy of the same address is another display, which starts undismissed.
     dismissed: bool,
+}
+
+impl Disclosure {
+    /// Whether this display is for link `link` of row `row`, pointing at `target`: the occurrence a hover or a press
+    /// is on, not merely the same address printed elsewhere.
+    fn shows(&self, row: usize, link: usize, target: &LinkTarget) -> bool {
+        self.occurrence == (row, link) && self.link == *target
+    }
 }
 
 /// The transcript's link state: the file links it checks through, each row's links as last drawn, and the hover,
@@ -419,9 +437,9 @@ impl TranscriptLinks {
     /// Keep the destination display in step with the hover, as `attached`'s `place_disclosure` does, and return its
     /// anchor to draw in the transcript area. A disclosed path ([`TranscriptLinks::file_disclosed`]) or a remote
     /// loopback address under the pointer gets a display, opened after this frame once its anchor is drawn; another
-    /// link, none, or a display a press closed, once the press ended, gets a fresh one or none. One closed with no
-    /// press (Escape) stays closed while the pointer rests on the same link, and a held-back link
-    /// ([`TranscriptLinks::refused`]) gets none.
+    /// link (another copy of the same address included, [`Disclosure`]), none, or a display a press closed, once the
+    /// press ended, gets a fresh one or none. One closed with no press (Escape) stays closed while the pointer rests on
+    /// the same occurrence, and a held-back link ([`TranscriptLinks::refused`]) gets none.
     pub(super) fn place_disclosure(
         &mut self,
         pressing: bool,
@@ -436,14 +454,12 @@ impl TranscriptLinks {
             .as_ref()
             .filter(|_| self.refused.is_none())
             .and_then(|hover| match &hover.target {
-                LinkTarget::File(link) if self.file_disclosed(link, cx) => {
-                    Some((hover.target.clone(), hover.at, None))
-                }
+                LinkTarget::File(link) if self.file_disclosed(link, cx) => Some((hover, None)),
                 LinkTarget::File(_) => None,
                 LinkTarget::Web(_) => self
                     .destination(&hover.target, cx)
                     .hint()
-                    .map(|hint| (hover.target.clone(), hover.at, Some(hint))),
+                    .map(|hint| (hover, Some(hint))),
             });
         if let Some(shown) = &mut self.disclosure
             && !shown.pressed
@@ -454,26 +470,31 @@ impl TranscriptLinks {
         {
             shown.dismissed = true;
         }
+        // The occurrence counts as well as the target: a display stays only while the pointer is on the copy it was
+        // opened for, so moving straight to another copy of the same address, with no frame drawn off every link in
+        // between, re-anchors it there and does not carry over an Escape dismissal (`Disclosure`).
+        //
         // The hint counts too, as in a terminal: a display drawn before its hint's words changed (the tunnels read again,
         // or the host renamed in the pushed registry, which the hint reads as it is drawn: `tunnels::Tunnels::host`)
         // opens again with the new words rather than keeping the old ones (R-99F5K, R-SD8RV).
         let current = self.disclosure.as_ref().is_some_and(|shown| {
-            wanted.as_ref().map(|(link, _, hint)| (link, hint.as_ref()))
-                == Some((&shown.link, shown.hint.as_ref()))
-                && (pressing
-                    || shown.dismissed
-                    || shown
-                        .layer
-                        .is_none_or(|layer| layers::is_open(layer, window, cx)))
+            wanted.as_ref().is_some_and(|(hover, hint)| {
+                shown.shows(hover.row, hover.link, &hover.target) && *hint == shown.hint
+            }) && (pressing
+                || shown.dismissed
+                || shown
+                    .layer
+                    .is_none_or(|layer| layers::is_open(layer, window, cx)))
         });
         if !current {
             let old = self.disclosure.take().and_then(|shown| shown.layer);
-            if let Some((link, at, hint)) = wanted {
+            if let Some((hover, hint)) = wanted {
                 self.disclosures += 1;
                 self.disclosure = Some(Disclosure {
-                    link,
+                    occurrence: (hover.row, hover.link),
+                    link: hover.target.clone(),
                     hint,
-                    at,
+                    at: hover.at,
                     generation: self.disclosures,
                     layer: None,
                     drawn: Drawn::default(),
@@ -828,7 +849,7 @@ impl TranscriptLinks {
                 self.link_at(hover.row, position)
                     .is_some_and(|(link, _)| link == hover.link)
             })
-            .map(|hover| self.click_visibility(&hover.target, window, cx));
+            .map(|hover| self.click_visibility(hover, window, cx));
         self.refusal_line.hide(window, cx);
         self.raise_refusal = false;
         if self.refusal.take().is_some() {
@@ -841,18 +862,15 @@ impl TranscriptLinks {
     }
 
     /// A panel for the right address can still name the wrong host if the tunnel read beat the next paint.
-    /// Only a matching, open, uncovered panel can vouch for a file or remote loopback click.
-    fn click_visibility(
-        &self,
-        target: &LinkTarget,
-        window: &Window,
-        cx: &App,
-    ) -> Result<(), Hidden> {
+    /// Only a matching, open, uncovered panel can vouch for a file or remote loopback click, and only for the
+    /// occurrence `hover` is on: another copy's panel, open or dismissed, says nothing about this one ([`Disclosure`]).
+    fn click_visibility(&self, hover: &Hover, window: &Window, cx: &App) -> Result<(), Hidden> {
+        let target = &hover.target;
         let hint = self.destination(target, cx).hint();
         let shown = self
             .disclosure
             .as_ref()
-            .filter(|shown| shown.link == *target);
+            .filter(|shown| shown.shows(hover.row, hover.link, target));
         if matches!(target, LinkTarget::Web(_)) && hint.is_none() && shown.is_none() {
             return Ok(());
         }
@@ -894,7 +912,7 @@ impl TranscriptLinks {
                     .disclosure
                     .as_ref()
                     .filter(|shown| {
-                        shown.link == target
+                        shown.shows(row, link, &target)
                             && shown.drawn.get().is_some()
                             && self.file_ready(file, cx)
                     })
@@ -1069,7 +1087,7 @@ impl TranscriptLinks {
     #[cfg(test)]
     pub(super) fn hover_visibility(&self, window: &Window, cx: &App) -> Result<(), Hidden> {
         let hover = self.hover.as_ref().expect("the pointer is over a link");
-        self.click_visibility(&hover.target, window, cx)
+        self.click_visibility(hover, window, cx)
     }
 
     /// Whether a link is held back now, for tests: refused, or its display drawn over its own pointer.

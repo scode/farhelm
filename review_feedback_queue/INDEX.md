@@ -500,9 +500,6 @@ consequences.
 - [`trailing-slash-label-handling.md`](trailing-slash-label-handling.md) — The menu delays marking agent labels as
   untrusted until drawing them. No additional unsafe display was found.
 
-- [`trailing-repeated-hover.md`](trailing-repeated-hover.md) — Moving directly between identical links can retain a
-  dismissed or misplaced preview until the next hover. No change of destination.
-
 - [`trailing-slash-key-hints.md`](trailing-slash-key-hints.md) — The editor says Enter sends and Escape cancels while
   the command menu uses those keys for other actions.
 
