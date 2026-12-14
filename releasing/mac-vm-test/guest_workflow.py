@@ -217,6 +217,14 @@ bluebird; never supply it.
 Capture native images of the session after the restart and of the answers.'''
 
 
+# The live feedback send is P2's own authorized checkpoint and cannot be
+# recalled, yet the candidate's inline Welcome (like the older card) offers Send
+# feedback while the main pane is empty. Both envelopes append this one sentence
+# to the candidate's app-start and update-relaunch checkpoints, and the plain one
+# to old-fixture too, so the guard cannot drift between them.
+SEND_FEEDBACK_GUARD = 'Do not select Send feedback now or begin P2 early.'
+
+
 def instructions(check_id, pass_id, update_path=None):
     """Keep the P0, P1 and P2 declared contracts distinct from bonus acceptance work.
 
@@ -401,14 +409,12 @@ Any prerequisite refusal is permission-block/automation failure, never a pass.''
         # the empty main pane, with no Welcome card to dismiss, so their
         # startup checkpoints must not send the tester looking for one. Older
         # baselines predate the card and newer ones postdate it, hence "if it
-        # appears". The Send feedback guard stays on every startup checkpoint:
-        # the inline Welcome still offers Send feedback, and the live send
-        # belongs to P2 alone.
+        # appears". SEND_FEEDBACK_GUARD stays on every startup checkpoint.
         if check_id == 'old-fixture':
             text += ('\nIf the ordinary welcome card appears, dismiss it with got it before testing the session UI. '
-                     'Do not select Send feedback now or begin P2 early.')
+                     + SEND_FEEDBACK_GUARD)
         elif check_id in ('app-start', 'update-relaunch'):
-            text += '\nDo not select Send feedback now or begin P2 early.'
+            text += '\n' + SEND_FEEDBACK_GUARD
         return text
     return (f'Perform RECIPE.md checkpoint {check_id} for {pass_id}, and read its matching '
             'acceptance contract and the staged filled addendum.md. The context check_contracts '
@@ -433,7 +439,12 @@ Finder readiness establishes a normal file window before taking acceptance
 images: a menu over the Desktop can leave screenshots unavailable even when
 native input and ordinary window captures work.
 """
-    if check_id in ('update-discovery', 'update-relaunch'):
+    # The candidate's startup checkpoints carry SEND_FEEDBACK_GUARD as in the
+    # plain envelope: update-relaunch here, app-start after its contract below.
+    # old-fixture keeps its own "No session or feedback yet".
+    if check_id == 'update-relaunch':
+        return update_instructions(check_id, pass_id, update_path) + '\n' + SEND_FEEDBACK_GUARD
+    if check_id == 'update-discovery':
         return update_instructions(check_id, pass_id, update_path)
     if check_id in ('remote-host-remove', 'remote-host-uninstall'):
         return remote_host_instructions(check_id, pass_id)
@@ -575,6 +586,9 @@ another upgrade. Capture final native state if this checkpoint declares GUI.''',
         # failed old-version agent turn cannot fail this P0 one; bonus upgrades
         # seed their own state later.
         return contracts[check_id] + ' No session or feedback yet.'
+    if check_id == 'app-start':
+        # The candidate's first open, with Welcome inline; see SEND_FEEDBACK_GUARD.
+        return contracts[check_id] + '\n' + SEND_FEEDBACK_GUARD
     if check_id in contracts:
         return contracts[check_id]
     if check_id == 'window-drag':

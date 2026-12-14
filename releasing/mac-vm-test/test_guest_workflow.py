@@ -135,21 +135,31 @@ assertions cover the delivered instructions, not live product behavior.
                     # would still fail on a baseline without the card.
                     self.assertNotIn('got it', text.replace(conditional, ''))
 
-    def test_every_plain_startup_keeps_the_tester_off_send_feedback(self):
-        """The plain envelope's startup checkpoints all keep the tester from sending feedback before P2.
+    def test_every_startup_keeps_the_tester_off_send_feedback(self):
+        """Every startup checkpoint, in both envelopes, keeps the tester from sending feedback before P2.
 
 The live feedback send is P2's own authorized checkpoint and cannot be
 recalled, while the candidate's inline Welcome view, like the older card,
 offers Send feedback. Removing the card dismissal from the candidate starts
-must not take this guard with it. Only the plain envelope carries this
-sentence: the managed one, which live runs use, limits feedback on old-fixture
-alone ("No session or feedback yet", pinned by OldSessionInstructionsTests),
-and has no such guard on the candidate starts.
+must not take this guard with it, and the managed envelope, which live runs
+use, must carry it as well as the plain one. Specified: each plain startup
+and each managed candidate startup carries the guard exactly once; the
+managed old-fixture keeps its own "No session or feedback yet" (pinned by
+OldSessionInstructionsTests) instead of a second sentence.
 """
         for pass_id, check_id, update_path in self.CANDIDATE_STARTS + self.BASELINE_STARTS:
-            with self.subTest(pass_id=pass_id, check=check_id, path=update_path):
+            with self.subTest(pass_id=pass_id, check=check_id, path=update_path, managed=False):
                 text = self.envelope(pass_id, check_id, update_path)['instructions']
                 self.assertEqual(text.count('Do not select Send feedback now or begin P2 early.'), 1)
+        for pass_id, check_id, update_path in self.CANDIDATE_STARTS:
+            with self.subTest(pass_id=pass_id, check=check_id, path=update_path, managed=True):
+                text = self.envelope(pass_id, check_id, update_path, managed=True)['instructions']
+                self.assertEqual(text.count('Do not select Send feedback now or begin P2 early.'), 1)
+        for pass_id, check_id, update_path in self.BASELINE_STARTS:
+            with self.subTest(pass_id=pass_id, check=check_id, path=update_path, managed=True):
+                text = self.envelope(pass_id, check_id, update_path, managed=True)['instructions']
+                self.assertNotIn('Send feedback', text)
+                self.assertIn('No session or feedback yet.', text)
 
     def test_remote_agent_prompt_is_entered_in_the_visible_terminal(self):
         """Keep the tester away from the launcher field that may be offscreen after remote Update."""

@@ -249,10 +249,6 @@ consequences.
   tooling: the rotation drift driver accepts the slash-menu row as the typed command's echo, so Enter can fire on a
   partial or different command.
 
-- [`trailing-brick-managed-envelope-feedback-guard.md`](trailing-brick-managed-envelope-feedback-guard.md) — Maintainer
-  tooling: the brick test's 'do not send feedback yet' guard is only in the plain instructions, not the managed ones
-  live runs use, while Welcome now offers Send feedback.
-
 - [`trailing-brick-addendum-checks-after-window-drag.md`](trailing-brick-addendum-checks-after-window-drag.md) —
   Maintainer tooling: a candidate's extra brick-test checks still run after window-drag on the fresh pass, so a VM that
   cannot drag still blocks them.
