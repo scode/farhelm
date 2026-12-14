@@ -739,66 +739,90 @@ sandbox with its own separate Codex folder is Guarded only for the conversation 
 needed; record the maintainer's confirmation in the spec's design notes and cite it from the Codex rule listing the
 cases the profile does not reach.
 
-## Blocked
+### 2026-12-14: answer to a blocked question
 
-Blocked while landing on 2026-12-14 (claim c91497).
+The question, as the executor put it:
 
-### Landing blocked: Guarded lapsing when a wrapper redirects Codex's folder and fails the probe
+> Blocked while landing on 2026-12-14 (claim c91497).
+>
+> ### Landing blocked: Guarded lapsing when a wrapper redirects Codex's folder and fails the probe
+>
+> The landing monitor blocked this plan at landing. None of its PRs merged, and main holds none of its work. The monitor
+> rebased the stack onto the current main (which gained the host provisioning and credentials plan; nothing in it
+> interacts with Codex launches), made two wording fixes the review asked for, and pushed the result (#5402, #5406,
+> #5411). The next executor should build on the pushed stack and not rebase again. Clippy and the supervisor, protocol,
+> desktop, end-to-end launch and helm test suites passed on the rebased stack (recorder runs `18c11ce0`, `16251ed3`,
+> `fe334c94`, `71917d18`, `b282fd08`). One question is left, and it is yours: it weakens what Guarded promises, which
+> the monitor may not accept on your behalf.
+>
+> #### Background
+>
+> For a Guarded Codex session this plan uses two things: Codex's `--approve-for-me` flag, which covers only the
+> conversation the launch opens, and Guarded's approval and sandbox settings written into the session's own profile
+> file, which covers the conversations after it (`/new`, `/clear`). The profile file goes into Codex's configuration
+> folder. To find that folder, Farhelm runs the session's own command once and asks Codex where its folder is (the probe
+> you chose on 2026-12-13). When the probe gets no answer, Farhelm falls back to the folder the login shell names, and
+> writes a warning into the session's hook log.
+>
+> You have confirmed two cases where a Guarded Codex session stays Guarded only for its first conversation: a trusted
+> project's own Codex settings overriding the profile, and a wrapper that runs Codex in a container or sandbox with its
+> own Codex folder (your answer of 2026-12-13).
+>
+> #### What the landing found
+>
+> The landing's spec review found a third case. An agent wrapper (or a `codex` script earlier on `PATH`) that points
+> Codex at a different folder on the same machine, and that also does not answer the probe, because it does not pass
+> Codex's `app-server` subcommand through or takes more than ten seconds to answer. Farhelm then writes the profile into
+> the login shell's folder, Codex reads the other folder, and every conversation after the first follows that folder's
+> own approval and sandbox settings, possibly none, while Farhelm still shows the session as Guarded. The only sign is
+> the warning in the hook log. Before this plan, Guarded's old flags covered every conversation in the session.
+>
+> This needs a wrapper that both redirects Codex's folder and breaks or slows Codex's own subcommands. A wrapper that
+> sets the folder and passes its arguments through answers the probe, and then the profile goes to the right folder. A
+> wrapper that fails the probe without redirecting the folder is also fine: the fallback folder is the right one. How
+> often the bad combination occurs is not known. Farhelm's docs tell users to set Codex's folder in the login shell
+> rather than in a wrapper, so it takes a hand-written wrapper that goes against that advice and also mishandles Codex's
+> subcommands.
+>
+> #### Options
+>
+> - **A. Accept it, like the container case (recommended).** The executor adds this case to the rule that lists where
+>   the profile does not reach and records your confirmation in the spec's design notes. No code change. The cost: in
+>   this rare setup, a session shown as Guarded runs later conversations without Guarded's settings, with only the hook
+>   log saying the probe failed. Recommended because the setup is rare and goes against the documented one, it matches
+>   the container case you accepted, and B and C would also act on sessions that are fine. Taking A now and C later as a
+>   follow-up is possible.
+> - **B. Refuse such launches.** A Guarded Codex launch with a wrapper whose probe gets no answer fails to start, with
+>   an error naming the wrapper. Farhelm cannot tell whether such a wrapper redirects Codex's folder, so this also
+>   refuses launches whose fallback folder is right and that would stay Guarded, which may well be most probe failures.
+>   It needs new code in the supervisor and its tests.
+> - **C. Start the session, but show the problem.** When a Guarded Codex launch's probe gets no answer, Farhelm would
+>   show a visible warning on the session (in the terminal or as a session notice) instead of only in the hook log,
+>   saying later conversations may not be Guarded. The session still runs, so the gap stays; only its visibility
+>   changes. Like B, it cannot tell a redirecting wrapper from a harmless one, so it would also warn on sessions that
+>   are fine. It needs new code to carry the warning from the launch to the session's view, and you would still be
+>   accepting the gap itself.
+>
+> B and C send the plan back for new code before it can land; A needs only the spec and history edits. Restoring the old
+> flags is not an option: Codex refuses its separate approval and sandbox flags together with `--approve-for-me`, and
+> the plan dropped the deprecated `-c` overrides at your request.
 
-The landing monitor blocked this plan at landing. None of its PRs merged, and main holds none of its work. The monitor
-rebased the stack onto the current main (which gained the host provisioning and credentials plan; nothing in it
-interacts with Codex launches), made two wording fixes the review asked for, and pushed the result (#5402, #5406,
-#5411). The next executor should build on the pushed stack and not rebase again. Clippy and the supervisor, protocol,
-desktop, end-to-end launch and helm test suites passed on the rebased stack (recorder runs `18c11ce0`, `16251ed3`,
-`fe334c94`, `71917d18`, `b282fd08`). One question is left, and it is yours: it weakens what Guarded promises, which the
-monitor may not accept on your behalf.
+The maintainer's answer:
 
-#### Background
+Maintainer answer (2026-12-13): "Hard failure. This is obvious to me. I don't know how that other wording crept in.
+Probably just a wall of ridiculous, verbose text that I approved."
 
-For a Guarded Codex session this plan uses two things: Codex's `--approve-for-me` flag, which covers only the
-conversation the launch opens, and Guarded's approval and sandbox settings written into the session's own profile file,
-which covers the conversations after it (`/new`, `/clear`). The profile file goes into Codex's configuration folder. To
-find that folder, Farhelm runs the session's own command once and asks Codex where its folder is (the probe you chose on
-2026-12-13). When the probe gets no answer, Farhelm falls back to the folder the login shell names, and writes a warning
-into the session's hook log.
+Decision: Drop the login-shell fallback when the `codex app-server` home probe fails.
 
-You have confirmed two cases where a Guarded Codex session stays Guarded only for its first conversation: a trusted
-project's own Codex settings overriding the profile, and a wrapper that runs Codex in a container or sandbox with its
-own Codex folder (your answer of 2026-12-13).
-
-#### What the landing found
-
-The landing's spec review found a third case. An agent wrapper (or a `codex` script earlier on `PATH`) that points Codex
-at a different folder on the same machine, and that also does not answer the probe, because it does not pass Codex's
-`app-server` subcommand through or takes more than ten seconds to answer. Farhelm then writes the profile into the login
-shell's folder, Codex reads the other folder, and every conversation after the first follows that folder's own approval
-and sandbox settings, possibly none, while Farhelm still shows the session as Guarded. The only sign is the warning in
-the hook log. Before this plan, Guarded's old flags covered every conversation in the session.
-
-This needs a wrapper that both redirects Codex's folder and breaks or slows Codex's own subcommands. A wrapper that sets
-the folder and passes its arguments through answers the probe, and then the profile goes to the right folder. A wrapper
-that fails the probe without redirecting the folder is also fine: the fallback folder is the right one. How often the
-bad combination occurs is not known. Farhelm's docs tell users to set Codex's folder in the login shell rather than in a
-wrapper, so it takes a hand-written wrapper that goes against that advice and also mishandles Codex's subcommands.
-
-#### Options
-
-- **A. Accept it, like the container case (recommended).** The executor adds this case to the rule that lists where the
-  profile does not reach and records your confirmation in the spec's design notes. No code change. The cost: in this
-  rare setup, a session shown as Guarded runs later conversations without Guarded's settings, with only the hook log
-  saying the probe failed. Recommended because the setup is rare and goes against the documented one, it matches the
-  container case you accepted, and B and C would also act on sessions that are fine. Taking A now and C later as a
-  follow-up is possible.
-- **B. Refuse such launches.** A Guarded Codex launch with a wrapper whose probe gets no answer fails to start, with an
-  error naming the wrapper. Farhelm cannot tell whether such a wrapper redirects Codex's folder, so this also refuses
-  launches whose fallback folder is right and that would stay Guarded, which may well be most probe failures. It needs
-  new code in the supervisor and its tests.
-- **C. Start the session, but show the problem.** When a Guarded Codex launch's probe gets no answer, Farhelm would show
-  a visible warning on the session (in the terminal or as a session notice) instead of only in the hook log, saying
-  later conversations may not be Guarded. The session still runs, so the gap stays; only its visibility changes. Like B,
-  it cannot tell a redirecting wrapper from a harmless one, so it would also warn on sessions that are fine. It needs
-  new code to carry the warning from the launch to the session's view, and you would still be accepting the gap itself.
-
-B and C send the plan back for new code before it can land; A needs only the spec and history edits. Restoring the old
-flags is not an option: Codex refuses its separate approval and sandbox flags together with `--approve-for-me`, and the
-plan dropped the deprecated `-c` overrides at your request.
+- Whenever a Codex launch needs a per-session profile and runs the home probe, a probe failure (error, timeout, invalid
+  response, or no usable `codexHome`) must fail the launch visibly via the launch failure sentinel with a clear error
+  message — never fall back to the login shell's `$CODEX_HOME` / `~/.codex` and silently continue.
+- This supersedes the fallback clause in the earlier 2026-12-13 decision ("If the probe fails, times out, or returns no
+  usable `codexHome` ... fall back to the login shell's `$CODEX_HOME` ... and log a warning").
+- Codex launches that need no per-session profile still skip the probe and write no profile. Pre-existing launch specs
+  on disk without a probe field (`home_probe: None`) keep their existing login-shell resolution for in-flight
+  compatibility.
+- Build on the pushed stack (#5402, #5406, #5411) without rebasing again (per the landing block note). Update the
+  supervisor implementation, specs (removing the fallback wording and recording that probe failure is a visible launch
+  failure, with no Guarded-lapse gap for probe failure), docs, changelog fragment if affected, and unit/E2E tests
+  accordingly.
