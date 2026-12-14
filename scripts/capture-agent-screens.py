@@ -863,6 +863,36 @@ def recover_fixture_publication(target: pathlib.Path) -> None:
     shutil.rmtree(journal)
 
 
+def recover_harness_publications(harness_dir: pathlib.Path) -> None:
+    """Recover an interrupted publication in every version directory of one harness, not only the installed version's.
+
+    The fixture tests read every version directory and refuse to run while any of them holds a journal, and agents are
+    upgraded routinely (the drift runner upgrades the ones it tests, and some update themselves at startup). Recovering
+    only the installed version's directory would leave a journal from before an upgrade where no later capture visits
+    it, so the tests' advice to run capture again could never work.
+
+    Each directory is recovered under its own version lock, the same lock a publication into it holds.
+    """
+    try:
+        if not publication_path_exists(harness_dir, stat.S_IFDIR):
+            return
+        versions = sorted(harness_dir.iterdir())
+    except (OSError, ValueError) as error:
+        raise CapturePublicationError(f"could not check for unfinished fixtures in {harness_dir}: {error}") from error
+    for target in versions:
+        try:
+            # Recovery deliberately does not follow symlinks or stray files: capture never creates them, and the
+            # committed fixture tree has none.
+            if not stat.S_ISDIR(target.lstat().st_mode):
+                continue
+            if not publication_path_exists(target / PUBLICATION_JOURNAL, stat.S_IFDIR):
+                continue
+            with lock_fixture_version(target):
+                recover_fixture_publication(target)
+        except (OSError, ValueError) as error:
+            raise CapturePublicationError(f"could not check for unfinished fixtures in {target}: {error}") from error
+
+
 def publish_fixture_pairs(rec: Recorder, target: pathlib.Path) -> None:
     """Stage both sides of every replacement before allowing a version's first fixture to move."""
     try:
@@ -925,14 +955,10 @@ def capture_harness(
     """
 
     version_argv, drive = HARNESSES[name]
+    # Recovery needs nothing from the agent, so an agent whose version cannot be read still gets its tree repaired.
+    recover_harness_publications(FIXTURES_ROOT / name)
     version = harness_version(version_argv)
     target = FIXTURES_ROOT / name / version
-    try:
-        if publication_path_exists(target, stat.S_IFDIR):
-            with lock_fixture_version(target):
-                recover_fixture_publication(target)
-    except (OSError, ValueError) as error:
-        raise CapturePublicationError(f"could not check for unfinished fixtures in {target}: {error}") from error
     work = work_root / name
     work.mkdir()
     staging = work_root / f"{name}-fixtures"

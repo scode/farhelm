@@ -245,10 +245,6 @@ consequences.
 
 ## Other: correctness, diagnostics, cleanup, or convenience
 
-- [`trailing-screen-fixture-publication-unrecoverable-after-upgrade.md`](trailing-screen-fixture-publication-unrecoverable-after-upgrade.md)
-  — Maintainer tooling: if a screen capture is killed mid-publication and the agent is upgraded before the rerun, the
-  capture tool never repairs the half-written version directory.
-
 - [`trailing-drift-runner-budget-too-short.md`](trailing-drift-runner-budget-too-short.md) — Maintainer tooling: the
   drift runner's fixed 720 s per case can kill a slow conversation-rotation or Codex base case before the test reports
   which step stalled.

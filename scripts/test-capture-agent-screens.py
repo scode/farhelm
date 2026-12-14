@@ -4,11 +4,12 @@
 import errno
 import importlib.util
 import io
+import json
 import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import chdir
+from contextlib import chdir, contextmanager
 from pathlib import Path
 from unittest import mock
 
@@ -410,6 +411,56 @@ capture["publish_fixture_pairs"](rec, target)
             capture.capture_harness("stub", self.root / "farhelm", self.root, capture.Scrubber(), ui_only=False)
         self.assertEqual((staging / self.screen.name).read_text(), "replacement screen")
         self.assertEqual((staging / self.title.name).read_text(), "replacement title\n")
+
+    def test_capture_after_an_upgrade_recovers_the_journal_left_in_the_older_version(self):
+        """An agent upgrade between an interrupted publication and the next capture must not strand the journal.
+
+        The fixture tests refuse every version directory that holds a journal and tell the maintainer to run capture
+        again, and agents are upgraded routinely. Specified: capturing with the installed agent at 2.0.0 rolls back the
+        half-swapped pair left in 1.2.3, under that directory's lock, before it drives the agent, and creates nothing for
+        2.0.0 when nothing is captured."""
+        # Leave 1.2.3 as a process killed mid-swap would: backups and manifest in place, the grid already replaced.
+        old = self.journal / "old"
+        old.mkdir(parents=True)
+        (self.journal / "restore").mkdir()
+        (old / self.screen.name).write_text("previous screen")
+        (old / self.title.name).write_text("previous title\n")
+        (self.journal / "manifest.json").write_text(json.dumps({"idle-fresh": True}))
+        self.screen.write_text("replacement screen")
+        self.assertEqual(self.title.read_text(), "previous title\n", "premise: the swap stopped between the pair")
+        newer = self.target.parent / "2.0.0"
+        drove = []
+
+        def drive(_term, _rec, _work):
+            self.assertEqual(self.screen.read_text(), "previous screen")
+            self.assertEqual(self.title.read_text(), "previous title\n")
+            self.assertFalse(self.journal.exists())
+            drove.append(True)
+
+        locked = []
+        lock = capture.lock_fixture_version
+
+        @contextmanager
+        def recording_lock(target):
+            # The journal must still be there once the lock is held and gone before it is released.
+            with lock(target):
+                self.assertTrue((target / capture.PUBLICATION_JOURNAL).exists(), "recovery waited for the lock")
+                yield
+                self.assertFalse((target / capture.PUBLICATION_JOURNAL).exists(), "recovered while locked")
+            locked.append(target)
+
+        with (
+            mock.patch.dict(capture.HARNESSES, {"stub": ([], drive)}, clear=True),
+            mock.patch.object(capture, "harness_version", return_value="2.0.0"),
+            mock.patch.object(capture, "FIXTURES_ROOT", self.target.parent.parent),
+            mock.patch.object(capture, "lock_fixture_version", recording_lock),
+            mock.patch.object(capture, "Terminal"),
+            mock.patch.object(capture.sys, "stderr", io.StringIO()),
+        ):
+            capture.capture_harness("stub", self.root / "farhelm", self.root, capture.Scrubber(), ui_only=False)
+        self.assertEqual(drove, [True])
+        self.assertEqual(locked, [self.target])
+        self.assertFalse(newer.exists())
 
     def test_cleanup_failure_leaves_a_committed_pair_for_the_next_run(self):
         """Once the manifest is gone, restoring old backups would undo a complete replacement."""

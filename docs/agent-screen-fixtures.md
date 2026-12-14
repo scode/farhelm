@@ -44,8 +44,9 @@ and so does an earlier capture of any scenario a run missed.
 
 Publication keeps the screen and title together. If a write fails before the replacement is complete, the tool restores
 the previous pair and reports where it kept the scrubbed replacement. If the process stops during publication, rerun
-capture for the same installed version. It restores any unfinished publication before taking new screens. The fixture
-tests refuse a version with an unfinished publication or a title without its screen.
+capture for that agent, even after the agent has been upgraded. Before taking new screens it restores an unfinished
+publication in any of that agent's version directories, not only the installed version's. The fixture tests refuse a
+version with an unfinished publication or a title without its screen.
 
 ## What a run touches
 
