@@ -501,6 +501,11 @@ retired: R-976QA
   I0129.3; the code still closes the tab set's current tab (queue item
   trailing-close-tab-shortcut-acts-on-unshown-tab.md); source: resolved on the maintainer's behalf 2026-12-08, at their
   request, as a question needing no product judgment
+- 2026-12-13 (R-5W6NH, R-4YZ96): the maintainer approved spelling out that on Wayland, Enter pressed while a text-field
+  paste is still being fetched may submit the form with the prior text, and that the late paste is then dropped once the
+  field is read-only or closed, as part of the key-ordering tradeoff already accepted to keep the window responsive
+  while a slow clipboard owner answers; source: the maintainer's planning answers of 2026-12-13 for the
+  `settings-dialogs-and-focus` plan (triage outcome `trailing-wayland-submit-overtakes-field-paste.md`).
 
 ## Helm and topology
 

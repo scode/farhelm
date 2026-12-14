@@ -31,8 +31,9 @@ open-url-and-tunnels part.
 - R-SPM3V: Farhelm assumes the system clipboard works: copies may be dropped while it is broken, hung or slow, and a
   paste the user starts on macOS may stall the window (accepted).
 - R-4YZ96: Farhelm stays responsive during clipboard operations other than a paste the user starts on macOS.
-- R-5W6NH: On Wayland, keys typed during a paste fetch may arrive before the pasted text, and a text-field paste is
-  dropped if the field is edited or left first (accepted).
+- R-5W6NH: On Wayland, keys typed during a paste fetch—Enter to submit included—may arrive before the pasted text, and a
+  text-field paste is dropped if the field is edited, submitted into read-only or closed state, or left first
+  (accepted).
 
 **The drag-copy notice**
 
@@ -176,8 +177,9 @@ enforced_by: review
 
 ### R-5W6NH: Wayland paste ordering
 
-A paste into a text field is dropped if the user types in the field, moves its cursor, leaves it or pastes again before
-the text arrives.
+A paste into a text field is dropped if the user types in the field, moves its cursor, leaves it, pastes again, or
+presses Enter to submit the form (submitting the prior text and making the field read-only or closing it) before the
+text arrives. This keeps the window responsive while a slow Wayland clipboard owner answers (R-4YZ96).
 
 enforced_by: review
 

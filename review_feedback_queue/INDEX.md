@@ -330,10 +330,6 @@ consequences.
   if it used the planning-time connection.
 
 
-- [`trailing-wayland-submit-overtakes-field-paste.md`](trailing-wayland-submit-overtakes-field-paste.md) — On Wayland,
-  Enter right after a paste can submit a text field before the pasted text arrives; the SSH sign-in prompt then sends an
-  empty or partial password.
-
 - [`trailing-marked-menu-close-test-no-stays-open-control.md`](trailing-marked-menu-close-test-no-stays-open-control.md)
   — Test gap: the marked right-press menu's close test would pass if the menu closed on every helm update.
 

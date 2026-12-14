@@ -520,8 +520,13 @@ reason = "44 rule summaries come to 6.5 KB, over the 5.0 KB summary cap for a pr
 
 [[allowance]]
 file = "CONTRACT/terminal-links.md"
+kind = "size"
+reason = "43 rules covering web link clicks, hover disclosure, link-text warnings and the clipboard; 25.2 KB, just over the 25 KB part budget once the Wayland paste rule named Enter"
+
+[[allowance]]
+file = "CONTRACT/terminal-links.md"
 kind = "summary"
-reason = "43 rule summaries come to 6.9 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
+reason = "43 rule summaries come to 7.0 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
 +++
 
 # Farhelm product spec
