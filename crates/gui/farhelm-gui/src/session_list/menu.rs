@@ -1473,7 +1473,8 @@ impl RowMenu {
                     || match stops {
                         StopTarget::EndedWithoutTabs => "Finish stopping this session, then suspend the whole environment".into(),
                         StopTarget::Tabs => "Close this session's terminal tabs, then suspend the whole environment".into(),
-                        StopTarget::Program(program) => format!("End this session's {program} and tabs, then suspend the whole environment"),
+                        StopTarget::ProgramWithoutTabs(program) => format!("End this session's {program}, then suspend the whole environment"),
+                        StopTarget::ProgramWithTabs(program) => format!("End this session's {program} and tabs, then suspend the whole environment"),
                     },
                     str::to_owned,
                 ))

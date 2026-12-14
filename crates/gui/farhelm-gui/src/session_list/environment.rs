@@ -398,13 +398,15 @@ pub(crate) struct Asked {
     stops: Option<StopTarget>,
 }
 
-/// Keep row-menu and confirmation wording aligned with the row state that supplies Stop's guards.
+/// Keep row-menu and confirmation wording aligned with the row state that supplies Stop's guards: the same tab list
+/// that sets `refuse_if_tabs_open` decides whether the wording mentions tabs at all.
 pub(super) fn stop_target(row: &SessionRow) -> StopTarget {
     match (
         super::stop::shows_agent_ended(row),
         row.info.tabs.is_empty(),
     ) {
-        (false, _) => StopTarget::Program(super::stop::program_word(row)),
+        (false, true) => StopTarget::ProgramWithoutTabs(super::stop::program_word(row)),
+        (false, false) => StopTarget::ProgramWithTabs(super::stop::program_word(row)),
         (true, false) => StopTarget::Tabs,
         (true, true) => StopTarget::EndedWithoutTabs,
     }

@@ -32,15 +32,21 @@ use crate::local_time::{self, Zone};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ProviderUi(pub(crate) ProviderKind);
 
-/// What Stop and suspend closes before freezing the environment, as shown by the session row.
+/// What Stop and suspend closes before freezing the environment, as shown by the session row. Every wording built from
+/// it names only what the row shows: a terminal tab is mentioned only when the row lists one, as plain Stop's question
+/// does (R-T55JR), while the request's own guard refuses if a tab opens after the click.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum StopTarget {
     /// The main program has ended and there are no open tabs. Stop can still clean up its remaining processes.
     EndedWithoutTabs,
     /// The session's main program has already ended. Open terminal tabs would close.
     Tabs,
-    /// The main program is running. Stop ends it and closes its terminal tabs.
-    Program(&'static str),
+    /// The main program, named by the word, is running and the session has no open terminal tabs. Stop ends the
+    /// program alone.
+    ProgramWithoutTabs(&'static str),
+    /// The main program, named by the word, is running and the session has open terminal tabs. Stop ends the program
+    /// and closes the tabs.
+    ProgramWithTabs(&'static str),
 }
 
 /// The place row of an agent's environment-launch card, as [`ProviderUi::agent_launch_place`] words it.
@@ -883,11 +889,16 @@ impl ProviderUi {
     }
 
     /// The Suspend question's consequence before [`ProviderUi::suspend_help`]. Stop and suspend distinguishes the
-    /// session's closed tabs and program (if still running) from the processes that Resume can continue.
+    /// session's program (if still running) and closed tabs (if the row lists any) from the processes that Resume can
+    /// continue.
     pub(crate) fn suspend_question(self, stops: Option<StopTarget>) -> String {
         let noun = self.noun();
         match stops {
-            Some(StopTarget::Program(program)) => format!(
+            Some(StopTarget::ProgramWithoutTabs(program)) => format!(
+                "Stop this session's {program}, then suspend the whole {noun}? Every other process freezes and \
+                 continues on Resume. The stopped {program} does not continue. "
+            ),
+            Some(StopTarget::ProgramWithTabs(program)) => format!(
                 "Stop this session's {program} and close its terminal tabs, then suspend the whole {noun}? Every other \
                  process freezes and continues on Resume. The stopped {program} and closed tabs do not continue. "
             ),
@@ -918,7 +929,10 @@ impl ProviderUi {
     /// The Suspend question's Cancel help: what Cancel keeps running.
     pub(crate) fn suspend_cancel(self, stops: Option<StopTarget>) -> String {
         match stops {
-            Some(StopTarget::Program(program)) => format!(
+            Some(StopTarget::ProgramWithoutTabs(program)) => {
+                format!("Cancel: keep the {program} and the {} running", self.noun())
+            }
+            Some(StopTarget::ProgramWithTabs(program)) => format!(
                 "Cancel: keep the {program}, its terminal tabs and the {} running",
                 self.noun()
             ),
@@ -936,7 +950,11 @@ impl ProviderUi {
     /// environment, listed or not.
     pub(crate) fn suspend_action(self, stops: Option<StopTarget>) -> String {
         match stops {
-            Some(StopTarget::Program(program)) => format!(
+            Some(StopTarget::ProgramWithoutTabs(program)) => format!(
+                "Stop this session's {program}, then suspend the whole {}",
+                self.noun()
+            ),
+            Some(StopTarget::ProgramWithTabs(program)) => format!(
                 "Stop this session's {program} and close its terminal tabs, then suspend the whole {}",
                 self.noun()
             ),
