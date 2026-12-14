@@ -298,10 +298,6 @@ consequences.
   stale `SyncCredentialFile` test comment, TUI `hook_snapshot` for ACP, `ZDOTDIR` leak and wrong rule citations in
   `direct_agents.rs`, untested fd handoff wrappers, and `FakeDirectAgent` divergence.
 
-- [`trailing-direct-agent-supervisor-tab-restart-lock-bugs.md`](trailing-direct-agent-supervisor-tab-restart-lock-bugs.md)
-  — Direct-agent `open_tab` accepts `Link::Connecting`, two Restart rollback paths read `hosts_stopping` outside the
-  sessions lock, and direct-agent Restart skips stored/reported conversation validation.
-
 - [`trailing-direct-agent-ime-and-escape-focus-bugs.md`](trailing-direct-agent-ime-and-escape-focus-bugs.md) — Stale IME
   marked text after blur/exit locks out session shortcuts, ended direct-agent surfaces mishandle focus/scroll/Mac Copy,
   and idle Escape in an empty prompt editor blocks tooltip and focus-help dismissal. After setup fails, a selection left

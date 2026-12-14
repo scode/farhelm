@@ -103,7 +103,8 @@ create is unwound, and how the next start converges after a crash are in this mo
 
 - R-MT8AT: Every terminal tab is a terminal host of its own, separate from the agent's host.
 - R-HHQBD: Opening a tab requires the agent's host (terminal host or agent host) to still run (its program or its final
-  screen or transcript); an ended host is the restart gap and an unreadable one refuses the open.
+  screen or transcript); an ended host is the restart gap and an unreadable one refuses the open. A direct agent's
+  runtime still connecting is waited for, up to one connection attempt's deadline, then refuses as unreadable.
 - R-KM6WZ: A tab host's child is the tab chain (the forwarder, then `internal tab-shell`, in the tab's own scope when
   there is a user manager); the tab's markers and credential reach only that child.
 - R-S9BQ7: A tab host starts at the size of the agent's terminal, or 80x24 when that cannot be read.
@@ -303,11 +304,16 @@ test:crates/farhelm/tests/e2e/host_processes.rs::a_bare_supervisor_run_creates_a
 The gate asks the agent's host: it must still run, either with its program or showing its final screen. A host that has
 ended is the restart gap (the session needs Restart first, so the open is answered as the restart gap, not as a tab
 open). A host that cannot be read refuses the open. A directly integrated agent's session asks its agent host the same
-question through the agent's runtime: a host that still serves the agent or its final transcript takes tabs.
+question through the agent's runtime: a host that still serves the agent or its final transcript takes tabs. A runtime
+still connecting to its host has not answered yet, so the open waits for its answer, up to one connection attempt's
+deadline, and a runtime still connecting then refuses the open as a host that cannot be read.
 
 enforced_by:
 test:crates/farhelm/tests/e2e/tab_lifecycle_edges.rs::opening_a_tab_on_a_restart_gap_session_is_a_restart_first_conflict,
-test:crates/farhelm/tests/e2e/direct_agents.rs::a_shell_tab_runs_beside_a_direct_agent_and_survives_its_restart, review
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_shell_tab_runs_beside_a_direct_agent_and_survives_its_restart,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::opening_a_tab_on_a_runtime_that_never_connects_refuses_as_unreadable,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::opening_a_tab_waits_for_a_connecting_runtime_and_takes_its_answer,
+review
 
 ### R-KM6WZ: A tab host's child
 

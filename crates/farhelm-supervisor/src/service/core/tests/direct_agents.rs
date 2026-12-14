@@ -1156,6 +1156,190 @@ async fn a_runtime_published_after_the_stop_began_is_closed_for_the_stop() {
     );
 }
 
+// ---- Tabs beside a direct agent ------------------------------------------------------
+
+/// A supervisor whose session `s1` is a directly integrated agent whose only
+/// agent evidence is `handle` (a `reporting` handle the test steers), with
+/// opening a tab bounded to wait `connect_wait` for a connecting runtime.
+async fn tab_open_fixture(
+    connect_wait: Duration,
+    handle: DirectAgentHandle,
+) -> (StateDir, Arc<Supervisor>) {
+    let state = StateDir::new();
+    let sup = Supervisor::new_with_seams(
+        state.path(),
+        dummy_exe(),
+        SupervisorTimeouts {
+            tab_open_connect_wait: connect_wait,
+            ..SupervisorTimeouts::default()
+        },
+        SupervisorSeams::default(),
+    )
+    .await
+    .expect("supervisor");
+    let mut entry = entry_with(None, LastOutcome::Running);
+    entry.direct = Some(handle);
+    sup.sessions
+        .lock()
+        .await
+        .insert("s1".to_string(), Arc::new(entry));
+    (state, sup)
+}
+
+/// A `reporting` runtime status with `link` and no core.
+fn link_only(link: crate::direct_agent::runtime::Link) -> crate::direct_agent::DirectStatus {
+    crate::direct_agent::DirectStatus { link, core: None }
+}
+
+/// Why: a direct agent's runtime connects asynchronously after a create, a
+/// reload or a reconnect, and while it does, nothing says whether its agent
+/// host still runs. Opening a tab used to treat "connecting" as running, so a
+/// tab could start beside a host that had ended (the restart gap) or could
+/// not be read, which the tab gate refuses (R-HHQBD).
+///
+/// Specified: with the wait bounded short, an open on a runtime that stays
+/// connecting is refused as a conflict naming the agent host as unreadable
+/// because its runtime is still connecting, and only once the bound has
+/// passed.
+#[farhelm_testtrace::test]
+async fn opening_a_tab_on_a_runtime_that_never_connects_refuses_as_unreadable() {
+    use crate::direct_agent::runtime::Link;
+    let bound = Duration::from_millis(200);
+    let (_state, sup) = tab_open_fixture(
+        bound,
+        DirectAgentHandle::reporting(link_only(Link::Connecting)),
+    )
+    .await;
+    let started = tokio::time::Instant::now();
+    let error = sup
+        .open_tab("s1")
+        .await
+        .expect_err("a runtime still connecting takes no tab");
+    assert!(
+        started.elapsed() >= bound,
+        "the open waited for the bound first"
+    );
+    assert_eq!(error.kind, ErrorKind::Conflict);
+    assert!(
+        error.message.contains("agent host cannot be read")
+            && error.message.contains("still connecting"),
+        "{}",
+        error.message
+    );
+}
+
+/// Why: the wait exists so that an open right after a session appears is
+/// answered by what the runtime finds, not by the moment it was asked. A
+/// runtime that finds its host gone must give the restart gap's answer, the
+/// one an open on an ended host always gets (R-HHQBD), and the open must not
+/// sit out the whole bound once the runtime has answered.
+///
+/// Specified: with a long bound, an open on a connecting runtime whose link
+/// then turns `Gone` is refused with the restart-first conflict, well before
+/// the bound.
+#[farhelm_testtrace::test(flavor = "current_thread")]
+async fn opening_a_tab_waits_for_a_connecting_runtime_and_takes_its_answer() {
+    use crate::direct_agent::runtime::Link;
+    let handle = DirectAgentHandle::reporting(link_only(Link::Connecting));
+    let (_state, sup) = tab_open_fixture(WAIT, handle.clone()).await;
+    let open = tokio::spawn({
+        let sup = Arc::clone(&sup);
+        async move { sup.open_tab("s1").await }
+    });
+    // On this single-threaded runtime one yield runs the open up to its
+    // wait. An open that did not wait would already have refused the
+    // connecting runtime, so an open still pending is the premise that it is
+    // waiting for the answer.
+    tokio::task::yield_now().await;
+    assert!(
+        !open.is_finished(),
+        "premise: the open is waiting on the connecting runtime"
+    );
+    handle.report(link_only(Link::Gone));
+    let error = tokio::time::timeout(WAIT / 2, open)
+        .await
+        .expect("the open ends once the runtime answers, not at the bound")
+        .expect("the open task")
+        .expect_err("an ended host takes no tab");
+    assert_eq!(error.kind, ErrorKind::Conflict);
+    assert!(
+        error.message.contains("restart the session first"),
+        "{}",
+        error.message
+    );
+}
+
+/// Why: a direct Restart picks the conversation to resume from the stored
+/// capture, then from what the runtime reported, and used to take either as
+/// it was. A stored value this build cannot use (a reserved locator token,
+/// say, written by another build or by hand) or a report the runtime never
+/// had admitted would then be handed to the agent to resume (R-V4QDG,
+/// R-HN4DH). The offer gate in front of it refuses such a stored value now,
+/// but the Restart reads both sources itself, so it checks them itself.
+///
+/// Specified: a direct session whose snapshot still offers Resume (a stale
+/// offer), whose stored capture is a malformed locator and whose runtime
+/// reports a malformed locator too, is refused by the direct Restart as a
+/// conflict saying the agent has not reported its conversation, before
+/// anything is stopped.
+#[farhelm_testtrace::test]
+async fn a_direct_restart_resumes_no_conversation_its_kind_refuses() {
+    use crate::direct_agent::DirectStatus;
+    use crate::direct_agent::driver::DriverPhase;
+    use crate::direct_agent::runtime::{CoreStatus, Link};
+    let state = StateDir::new();
+    let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+        .await
+        .expect("supervisor");
+    let runtime = DirectAgentHandle::reporting(DirectStatus {
+        link: Link::Connected,
+        core: Some(CoreStatus {
+            run_id: None,
+            phase: DriverPhase::Ready,
+            turn: None,
+            waiting: false,
+            exit: None,
+            error: None,
+            last_activity_ms: 0,
+            conversation: Some("pi:{".to_string()),
+            yolo_latched: false,
+            ended_before_opening: false,
+        }),
+    });
+    let mut entry = entry_with(None, LastOutcome::Running);
+    entry.info.launch = direct_row("s1", 1).launch;
+    entry.snapshot.kind = AgentKind::AntigravityAcp;
+    entry.direct = Some(runtime.clone());
+    let entry = Arc::new(entry);
+    let snapshot = SessionSnapshot {
+        kind: AgentKind::AntigravityAcp,
+        launch_kind: LaunchKind::Agent,
+        resume_template: None,
+        captured_conversation: Some("omp:not json".to_string()),
+        generation: 1,
+        restart_offer: RestartOffer::Resume,
+        persistent_hook_setup: Default::default(),
+        resume_argv: None,
+        capture_ownership_version: 0,
+        canonical_cwd: None,
+    };
+
+    let error = sup
+        .restart_direct_session(&entry, &snapshot, true, None, None, None)
+        .await
+        .expect_err("no usable conversation, so no Restart");
+    let error = error
+        .downcast_ref::<RequestError>()
+        .expect("a request error");
+    assert_eq!(error.kind, ErrorKind::Conflict);
+    assert!(
+        error.message.contains("has not reported its conversation"),
+        "{}",
+        error.message
+    );
+    assert!(!runtime.is_closed(), "nothing was stopped");
+}
+
 // ---- Stored sessions -------------------------------------------------------------
 
 /// A direct-agent session as a supervisor finds it at startup, for tests

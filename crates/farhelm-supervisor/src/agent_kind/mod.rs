@@ -2326,12 +2326,17 @@ impl IntegrationSnapshot {
         }
         // A directly integrated agent resumes over its protocol, so its
         // launch carries no resume command (R-CWSC0): the conversation its
-        // protocol reported is the whole offer (R-H4XZZ).
+        // protocol reported is the whole offer (R-H4XZZ). A stored value is
+        // still read back through the kind's own check (R-V4QDG), so a
+        // locator or a reserved token never becomes a Resume offer whose
+        // conversation the Restart would then hand the agent (R-HN4DH).
         match self.kind.stream_kind() {
             farhelm_proto::StreamKind::DirectAgent => {
                 return match captured {
-                    Some(_) => RestartOffer::Resume,
-                    None => RestartOffer::NotCaptured,
+                    Some(value) if accepts_stored_conversation(self.kind, value) => {
+                        RestartOffer::Resume
+                    }
+                    Some(_) | None => RestartOffer::NotCaptured,
                 };
             }
             farhelm_proto::StreamKind::Grid => {}
@@ -4574,6 +4579,43 @@ mod tests {
             assert!(parse_locator(LocatorVendor::Pi, malformed).is_err());
             assert!(parse_locator(LocatorVendor::Omp, malformed).is_err());
         }
+    }
+
+    /// Why: a directly integrated agent's offer is its stored conversation
+    /// alone (R-H4XZZ), so it used to offer Resume for any stored value at
+    /// all, a reserved locator token or an option-shaped string included.
+    /// That broke the rule every other plain-ID path keeps (R-HN4DH) and
+    /// promised a Resume whose conversation the agent would then be handed.
+    ///
+    /// Specified: for the ACP Antigravity kind, a plausible stored id is
+    /// offered as Resume; a malformed reserved locator, a well-formed one
+    /// from another vendor, an option-shaped value and no value at all are
+    /// offered as not captured.
+    #[farhelm_testtrace::test]
+    fn a_direct_agent_offers_resume_only_for_a_conversation_its_kind_accepts() {
+        let snapshot = test_snapshot(AgentKind::AntigravityAcp, None);
+        assert_eq!(
+            snapshot.kind.stream_kind(),
+            farhelm_proto::StreamKind::DirectAgent,
+            "premise: the kind runs as a directly integrated agent"
+        );
+        assert_eq!(
+            snapshot.restart_offer(Some("0199a4d2-9c1a-7bd6-9d18-2c0f2f1c7f31"), 0),
+            RestartOffer::Resume
+        );
+        for refused in [
+            "pi:{",
+            "omp:not json",
+            "omp:{\"version\":2,\"session_id\":\"s\",\"session_file\":null}",
+            "--dangerously-bypass-approvals-and-sandbox",
+        ] {
+            assert_eq!(
+                snapshot.restart_offer(Some(refused), 0),
+                RestartOffer::NotCaptured,
+                "{refused:?}"
+            );
+        }
+        assert_eq!(snapshot.restart_offer(None, 0), RestartOffer::NotCaptured);
     }
 
     /// The fixtures an OMP session header can present, and the one answer
