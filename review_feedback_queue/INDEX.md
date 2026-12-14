@@ -329,10 +329,6 @@ consequences.
   the test meant to prove a confirmed Tailscale Uninstall signs in on the connection it just verified would still pass
   if it used the planning-time connection.
 
-- [`trailing-quick-switcher-hint-strip-screen-reader-fragments.md`](trailing-quick-switcher-hint-strip-screen-reader-fragments.md)
-  — Screen reader users opening the quick switcher (Cmd+K) or template list (Cmd+J) hear the empty-field hints as loose
-  pieces rather than labelled hints.
-
 - [`trailing-rename-dialog-no-escaped-title-view.md`](trailing-rename-dialog-no-escaped-title-view.md) — Since
   fb80d7dd61 the Rename dialog shows a session title only in the raw editable field, so zero-width or direction-changing
   characters an agent or the CLI put in it are no longer visible there.

@@ -2018,6 +2018,65 @@ fn the_quick_launch_row_follows_the_matches_and_names_the_mark(cx: &mut TestAppC
     );
 }
 
+/// The hint strips teach commands the result rows never show (`tl:`, starting a session on no match, the ⚡ chord, the
+/// number keys) and the keys that move through them. Drawn as key chips, words and a glyph, each strip reads as
+/// fragments to a screen reader unless it carries one sentence of its own, which is how instruction text in the
+/// dialog reaches assistive technology alongside the status lines R-R6TZG covers.
+///
+/// Specified: with the switcher open on an empty field, the header hints are a label named "Type tl: to search
+/// templates; Enter on a name with no match opens New with that name" and the footer keys a label named "Up
+/// and Down to move, Enter to open, Escape to close". In the template list, the header hints are named "⌘P to quick
+/// launch; number keys ⌘1 to ⌘0 start their templates" on macOS (Ctrl+Shift+P, Ctrl+Shift+1 and Ctrl+Shift+0
+/// elsewhere) and the footer keys "Up and Down to move, Enter to start, Escape to close".
+#[gpui::test]
+fn each_hint_strip_reads_as_one_sentence(cx: &mut TestAppContext) {
+    let mut main = open_main(cx, template_fleet(None));
+    let strip = |cx: &mut VisualTestContext, id: &str| {
+        let nodes = frame(cx);
+        let strip = node(&nodes, id).unwrap_or_else(|| panic!("{id} is drawn"));
+        (strip.role, strip.label.as_deref().map(str::to_owned))
+    };
+    let label = |text: &str| (Some(gpui::Role::Label), Some(text.to_owned()));
+
+    let read = main.open_switcher();
+    main.answer(read, &[session("a"), session("b"), session("c")], false);
+    assert!(
+        !drawn_rows(&frame(main.cx)).is_empty(),
+        "the premise: the switcher lists sessions"
+    );
+    assert_eq!(
+        strip(main.cx, "quick-switcher-hints"),
+        label(
+            "Type tl: to search templates; Enter on a name with no match opens New with that name"
+        )
+    );
+    assert_eq!(
+        strip(main.cx, "quick-switcher-footer-keys"),
+        label("Up and Down to move, Enter to open, Escape to close")
+    );
+
+    keys(main.cx, "escape");
+    assert!(!any_open(main.cx), "the premise: the switcher closed");
+    keys(main.cx, TEMPLATE_LIST_CHORD);
+    assert!(
+        !drawn_templates(main.cx).0.is_empty(),
+        "the premise: the template list lists templates"
+    );
+    assert_eq!(
+        strip(main.cx, "quick-switcher-hints"),
+        // Spelled out per platform rather than built from the code's own chord names, so a wrong chord is caught.
+        label(if cfg!(target_os = "macos") {
+            "⌘P to quick launch; number keys ⌘1 to ⌘0 start their templates"
+        } else {
+            "Ctrl+Shift+P to quick launch; number keys Ctrl+Shift+1 to Ctrl+Shift+0 start their templates"
+        })
+    );
+    assert_eq!(
+        strip(main.cx, "quick-switcher-footer-keys"),
+        label("Up and Down to move, Enter to start, Escape to close")
+    );
+}
+
 /// R-DMFYA: the row "uses the direct quick-launch path, or opens Templates to mark one", the ⚡ chord's own, which does
 /// nothing while a dialog holds the keyboard, so the switcher closes first. Specified: from a's focused terminal with
 /// nothing marked, Enter on the Quick launch row closes the switcher and opens Templates with its "Mark a template with

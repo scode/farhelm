@@ -1300,6 +1300,19 @@ fn header_hints(mode: Mode, palette: &Palette) -> AnyElement {
             .into_any_element()
     };
     let words = |text| div().child(text).into_any_element();
+    // The chips, words and ⚡ glyph alone read as fragments to a screen reader, and these are the only place the
+    // hidden commands are taught; give the strip one sentence per mode, as the footer's key strip has.
+    let label: SharedString = match mode {
+        Mode::Sessions => {
+            "Type tl: to search templates; Enter on a name with no match opens New with that name".into()
+        }
+        Mode::Templates => format!(
+            "{QUICK_LAUNCH_SHORTCUT_NAME} to quick launch; number keys {} to {} start their templates",
+            templates::number_key_name("1"),
+            templates::number_key_name("0"),
+        )
+        .into(),
+    };
     let [first, second] = match mode {
         Mode::Sessions => [
             chips_and_words([example("tl:"), words("search templates")]),
@@ -1325,6 +1338,8 @@ fn header_hints(mode: Mode, palette: &Palette) -> AnyElement {
     };
     div()
         .id("quick-switcher-hints")
+        .role(Role::Label)
+        .aria_label(label)
         .flex()
         .flex_wrap()
         .gap_x(px(12.))
