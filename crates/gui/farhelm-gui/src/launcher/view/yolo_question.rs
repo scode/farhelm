@@ -394,6 +394,11 @@ impl Owner {
 
     /// Report what a stale answer accomplished. Once the host write succeeded, its effect matters even if the
     /// launcher would now refuse for a more specific reason. Leave any newer question or pending launch alone.
+    ///
+    /// When nothing was written, there are two kinds of reason. A changed installation or a changed launch is
+    /// something the answer found out, and stays as a note until the next edit or launch. The launcher's own refusal
+    /// (Save as template open, a host change, the source session busy) is drawn the way a refused press draws it,
+    /// recomputed every frame, so it goes as soon as its cause does.
     fn stale_permanent_answer(&self, ask: &YoloAsk, setting_saved: bool, cx: &mut App) {
         let Some(launcher) = &self.launcher else {
             return;
@@ -408,20 +413,23 @@ impl Owner {
                              Review the form before launching again.",
                         ),
                 );
+            } else if !ask
+                .target
+                .as_ref()
+                .is_some_and(|target| launcher.matches_yolo_target(target, cx))
+            {
+                launcher.note = Some(super::Note::WakeRefusal(yolo_installation_refusal()));
+            } else if launcher.refusal(cx).is_some() {
+                // The launcher's own refusal (Save as template open, a host change or the source busy) is often
+                // transient. Show it the way a refused press does, recomputed every frame, so it goes as soon as its
+                // cause does; a frozen note would keep telling the user to close a panel they already closed.
+                launcher.pressed = true;
+                launcher.note = None;
             } else {
-                let reason = if !ask
-                    .target
-                    .as_ref()
-                    .is_some_and(|target| launcher.matches_yolo_target(target, cx))
-                {
-                    yolo_installation_refusal()
-                } else if let Some(refusal) = launcher.refusal(cx) {
-                    refusal.append_to(HostSentence::new("launcher-yolo-answer-refused"))
-                } else {
+                launcher.note = Some(super::Note::WakeRefusal(
                     HostSentence::new("launcher-yolo-launch-changed")
-                        .text("The launch changed. Review the current setup and launch again.")
-                };
-                launcher.note = Some(super::Note::WakeRefusal(reason));
+                        .text("The launch changed. Review the current setup and launch again."),
+                ));
             }
             cx.notify();
         });

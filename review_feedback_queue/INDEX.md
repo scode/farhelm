@@ -329,10 +329,6 @@ consequences.
 
 ## Other: correctness, diagnostics, cleanup, or convenience
 
-- [`trailing-stale-yolo-answer-freezes-template-refusal.md`](trailing-stale-yolo-answer-freezes-template-refusal.md) —
-  Answering the YOLO question with "don't ask again" while Save as template is open shows "Finish or cancel saving the
-  template", and that note stays after the panel closes until the next Launch press.
-
 - [`trailing-settings-search-selection-reset-on-registration-push.md`](trailing-settings-search-selection-reset-on-registration-push.md)
   — While a Settings search is open, any custom agent registration change (from another window, the CLI or an agent)
   moves the arrowed-to result back to the first one.

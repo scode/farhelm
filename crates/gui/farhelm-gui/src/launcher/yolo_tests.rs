@@ -491,7 +491,10 @@ fn a_stale_permanent_answer_does_not_write_after_reconnect(cx: &mut gpui::TestAp
     }));
 }
 
-/// Save as template holds Launch. The stale permanent answer must say so without saving the host setting.
+/// Save as template holds Launch. The stale permanent answer must say so without saving the host setting, and the
+/// reason must go with its cause: it once froze as a note, so after the user cancelled Save as template the launcher
+/// still told them to finish or cancel it. Specified: the answer with the panel open shows the template-panel refusal,
+/// writes nothing and launches nothing; cancelling the panel takes the refusal away at once.
 #[gpui::test]
 fn a_permanent_answer_with_save_as_template_open_shows_the_launch_refusal(
     cx: &mut gpui::TestAppContext,
@@ -512,6 +515,20 @@ fn a_permanent_answer_with_save_as_template_open_shows_the_launch_refusal(
     assert_eq!(
         name_of(cx, "launcher-refusal").as_deref(),
         Some("Not launched. Finish or cancel saving the template before launching.")
+    );
+    assert!(helm.commands().iter().all(|sent| {
+        sent.path != "/api/hosts/1/yolo-without-asking" && sent.path != "/api/sessions"
+    }));
+    test_support::click(cx, "save-template-cancel");
+    assert!(
+        !read(cx, |launcher, _, _| launcher.save_panel_open()),
+        "the premise: Cancel closed Save as template"
+    );
+    assert!(any_open(cx), "the premise: the launcher itself stayed open");
+    assert_eq!(
+        name_of(cx, "launcher-refusal"),
+        None,
+        "the refusal went with the panel it named"
     );
     assert!(helm.commands().iter().all(|sent| {
         sent.path != "/api/hosts/1/yolo-without-asking" && sent.path != "/api/sessions"
