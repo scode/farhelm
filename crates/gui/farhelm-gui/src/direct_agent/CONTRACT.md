@@ -47,8 +47,9 @@ part's; how the surface keeps them is in `INTERNALS.md`.
 - R-MVNCQ: The experimental notice and `· exp` come only from the session's launch harness being experimental, never
   from a harness's name.
 - R-P8XKC: Enter sends the prompt (completed attachments alone count), runs a closed-menu built-in (an agent's command
-  Tab completed and not edited since goes to the agent as a click on its row would: detail), runs the open menu's pick
-  (R-51AQN exceptions in detail), or answers a waiting request when empty; Shift+Enter inserts a newline.
+  Tab completed and not edited since goes to the agent as a click on its row would, and a submitted prompt a history
+  walk or reattach put back stays a prompt until edited: detail), runs the open menu's pick (R-51AQN exceptions in
+  detail), or answers a waiting request when empty; Shift+Enter inserts a newline.
 - R-F20D9: Within R-P2FZ3/R-0STE1/R-0HQSX: running, failed, and non-read/search/fetch/think calls stay open (12-line
   body cap), thoughts start folded, answered asks leave one line, queued/`sending…` rows stay distinct from discard
   counts, startup notices hide on ready/lost, and closed surfaces replace the editor with a calm status line (header and
@@ -220,10 +221,14 @@ typed, except that an agent's command Tab completed is not typed text: until its
 changed, a paste into it or one repeating its spelling counts, as R-51AQN says) or another row is picked, Enter sends
 it, with anything typed after it, as a click on its row would, even when the draft would otherwise read as a built-in
 (an agent's `clear ` completes to `/clear  `) and after the view is made again, and R-51AQN governs while a menu is open
-over that command, once the agent withdraws it, or once what is typed after it brings up Farhelm's own choices. Likewise
-a command name a history walk or a reattach put back escaped is read back as R-51AQN says. Only with neither draft text
-nor completed attachments does Enter answer a waiting permission request with the option Up and Down picked (R-N40W8). A
-completed attachment alone is a prompt for Enter, sent or queued as above.
+over that command, once the agent withdraws it, or once what is typed after it brings up Farhelm's own choices. A
+submitted prompt (sent, on its way or queued) that a history walk or a reattach put back is no typed text either: until
+its leading name is edited or what is typed after it brings up Farhelm's own choices, Enter sends it to the agent again
+as a prompt unless a drawn menu's highlighted row is run instead or Enter refuses a hidden menu's arrow pick (R-51AQN),
+even when its text is exactly `/clear` or names another built-in, with a command name it escaped read back as R-51AQN
+says; a draft cleared with Ctrl+C comes back as the text it was, typed unless Farhelm wrote its name (R-51AQN). Only
+with neither draft text nor completed attachments does Enter answer a waiting permission request with the option Up and
+Down picked (R-N40W8). A completed attachment alone is a prompt for Enter, sent or queued as above.
 
 enforced_by: test:tests.rs::enter_sends_and_shift_enter_breaks_the_line,
 test:tests.rs::a_hidden_agent_clear_never_runs_the_builtin,
@@ -241,12 +246,18 @@ test:tests.rs::an_unreadable_paste_over_a_plain_agent_command_keeps_the_pick,
 test:tests.rs::an_agent_command_named_like_a_choice_keeps_what_tab_completed,
 test:tests.rs::a_view_made_again_forgets_a_completion_the_user_replaced,
 test:tests.rs::the_arrows_move_the_menus_highlight_and_enter_or_a_click_runs_it,
+test:tests.rs::the_arrows_never_end_a_recalled_prompt,
+test:tests.rs::enter_on_a_row_arrowed_to_over_a_recalled_prompt_runs_that_row,
 test:tests.rs::an_unknown_slash_command_and_an_agent_command_go_out_as_prompts,
 test:tests.rs::an_empty_editors_single_keys_and_arrows_answer_with_the_drawn_option,
 test:tests.rs::a_clear_with_a_line_break_or_leading_spaces_is_sent_as_typed,
 test:tests.rs::a_choice_typed_exactly_is_highlighted_over_a_longer_active_one,
 test:tests.rs::a_menu_left_empty_by_the_agent_reads_the_draft_as_typed,
-test:tests.rs::enter_queues_an_attachment_only_draft_rather_than_answering
+test:tests.rs::enter_queues_an_attachment_only_draft_rather_than_answering,
+test:tests.rs::a_recalled_agent_clear_stays_a_prompt,
+test:tests.rs::a_typed_clear_cleared_and_recalled_still_runs_farhelms_clear,
+test:tests.rs::an_agent_clear_put_back_after_a_reattach_stays_a_prompt,
+test:tests.rs::typing_over_a_recalled_agent_clear_hands_it_to_farhelms_clear
 
 ### R-XJGTX: The surface follows the terminal text size
 

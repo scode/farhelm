@@ -231,3 +231,15 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   reads back to itself, so a paste never ends its record unless it edits the name, which keeps Farhelm's `/clear` from
   standing in for the agent's `clear `. Source: PR 2 of the `slash-command-selection` plan, executing the triage
   decision on `trailing-slash-pasted-command.md`; the paste rules are executor decisions within that scope.
+- 2026-12-13 (R-P8XKC, R-51AQN): a submitted prompt (sent, on its way or queued) that comes back, through a history walk
+  or put back after a reattach, stays a prompt until its leading name is edited (or, as after Tab, what is typed after
+  it brings up Farhelm's `model` or `effort` choices; unlike Tab's pick, moving the menu's highlight with the arrows
+  does not end it), even when its text is exactly `/clear` or names another built-in: Enter sends it to the agent again,
+  with the raw name while the agent advertises that command and as shown once it does not. A draft cleared with Ctrl+C
+  whose name the user typed still comes back as typed text, so a `/clear` the user typed still runs Farhelm's `/clear`.
+  Before, both routes put the agent's own `/clear` back as plain text with the menu closed, and Enter ran Farhelm's
+  `/clear`, discarding the prompts queued behind it where the user meant to send the agent's prompt again. Source: PR 3
+  of the `slash-command-selection` plan, executing the triage decision on `trailing-slash-retry-clear.md` (keep a
+  recovered message as a message until it is edited; still allow typing Farhelm's `/clear`); ending the intent on an
+  edit of the leading name rather than on any edit, and sending a withdrawn command's prompt as shown, are executor
+  decisions within that scope.

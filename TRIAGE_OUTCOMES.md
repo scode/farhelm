@@ -1,19 +1,5 @@
 # Triage outcomes
 
-## trailing-slash-retry-clear.md
-
-- Outcome: `fix spec+code`.
-- Assessment: A direct agent can advertise its own /clear. Pressing Enter after recovering that prompt on reconnect or
-  recalling it from history can discard unrelated prompts. Confirmed in code. Both paths restore plain text with the
-  menu closed. R-P8XKC then treats it as Farhelm’s command, despite R-A70GF offering a resend. A pending permission
-  request can keep other work queued.
-- Decision: Keep a recovered message as a message until you edit it. Still allow deliberately typing Farhelm’s /clear.
-  The maintainer requires “a gate on actual complexity”.
-- Completion criteria: Amend R-P8XKC and R-51AQN to keep recovered or recalled prompts as prompts until edited. Test
-  both routes and keep explicitly typed /clear working. If execution reveals significant complexity the plan didn’t
-  anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: planned in `plans/queue/slash-command-selection.md`.
-
 ## trailing-slash-inert-clear.md
 
 - Outcome: `fix spec+code`.
