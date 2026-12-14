@@ -89,8 +89,9 @@
 //! room for that much (`CONTRACT.md`, R-PS4ZX). The conversation ID, which
 //! every prompt, setting and cancel repeats, is part of that: it is held to
 //! [`MAX_SENT_CONVERSATION_ID`] bytes when the run opens or resumes a
-//! conversation, and a run restored with a longer one sends nothing that
-//! carries it ([`AcpDriver::conversation_fits`]).
+//! conversation, and a run restored with a longer one (or an empty one, or
+//! one holding control characters, which openings refuse too) sends
+//! nothing that carries it ([`AcpDriver::conversation_fits`]).
 //!
 //! A permission request carries the whole action it asks about
 //! ([`PermissionWait::details`], R-2G0T3): what the request itself says,
@@ -233,8 +234,23 @@ const GAP_CALL_STRIDE: u64 = 1 << 32;
 /// give every later call the same ID.
 pub(crate) const MAX_NEXT_CALL: u64 = u64::MAX / 2;
 
+/// The highest request, turn or permission count a checkpoint may hold
+/// ([`AcpState::next_id`], `next_turn`, `next_permission`). Each grows by
+/// one per message, so no writer comes near it, and a higher one is corrupt
+/// or forged (R-HADPJ); below it, the increments can never overflow.
+const MAX_NEXT_COUNT: u64 = u64::MAX / 2;
+
+/// The most bytes of a launch's initial prompt a restored startup step may
+/// hold: what a create lets in for its text fields together
+/// (`CONTRACT/session-creation.md`, R-34SJ0), which keeps the prompt's
+/// message within [`STEP_BOUND`].
+const MAX_RESTORED_PROMPT_BYTES: usize = 64 * 1024;
+
 /// The most kinds of unhandled update remembered, each shown once.
 const MAX_UNHANDLED_KINDS: usize = 64;
+
+/// The most bytes of one update kind shown as unhandled.
+const MAX_UNHANDLED_KIND_BYTES: usize = 128;
 
 /// The longest failure detail a run keeps ([`Phase::Failed`]), in bytes.
 ///
@@ -595,15 +611,21 @@ enum StartupStep {
         text: String,
     },
     /// Set `setting` to `value` on a fresh conversation a clear opened, as
-    /// the conversation it replaced had it (R-BWGME). Resolved to an option
-    /// and a choice only when the step is due, against the configuration
-    /// as the agent last reported it: an earlier step (the model) can
-    /// change the options a later one (the effort) picks from, or reset
-    /// its value. `unknown` says the agent's answer reported no options, so
-    /// the configuration this driver holds is the old conversation's, and
-    /// the value is sent even where it looks current; it is cleared once
-    /// the agent reports its options in full (`reported_config_options`). Added in checkpoint
-    /// format 2.
+    /// the conversation it replaced had it (R-BWGME), or a launch's effort
+    /// behind the model change it may depend on (R-A6JEC, `opened`). A
+    /// clear's `value` is a choice ID, matched by ID alone
+    /// ([`carried_choice`]); a launch's is its selector (or, when the
+    /// stream cannot carry that, the choice ID it named before the change),
+    /// matched by ID or label ([`launch_choice`]). The phase tells the two
+    /// apart: a clear's is written only while clearing. Resolved to an
+    /// option and a choice only when the step is due, against the
+    /// configuration as the agent last reported it: an earlier step (the
+    /// model) can change the options a later one (the effort) picks from,
+    /// or reset its value. `unknown` says the configuration this driver
+    /// holds predates the change (the old conversation's, or the launch's
+    /// before its model step), so the value is sent even where it looks
+    /// current; it is cleared once the agent reports its options in full
+    /// (`reported_config_options`). Added in checkpoint format 2.
     Carry {
         setting: Carried,
         value: String,
@@ -829,18 +851,35 @@ impl AcpState {
 
 // ---- Incoming message shapes ------------------------------------------------------
 //
-// Only what the driver reads; every struct ignores unknown fields.
+// Only what the driver reads; every struct ignores unknown fields. A field
+// that is not an `Option` reads an explicit `null` as its default
+// ([`null_as_default`]), the same as when the agent leaves it out: serde's
+// `default` covers only a missing field, and a `null` in one field failed
+// the whole message, which [`parse`] then read as entirely default (a
+// `"loadSession": null` lost the agent's other capabilities with it).
+
+/// Deserialize a field an agent may send as `null` as its default.
+fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct InitializeResult {
+    #[serde(deserialize_with = "null_as_default")]
     agent_capabilities: AgentCapabilities,
 }
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct AgentCapabilities {
+    #[serde(deserialize_with = "null_as_default")]
     load_session: bool,
+    #[serde(deserialize_with = "null_as_default")]
     session_capabilities: SessionCapabilities,
 }
 
@@ -862,13 +901,16 @@ struct SessionResult {
 #[serde(rename_all = "camelCase", default)]
 struct ModeState {
     current_mode_id: Option<String>,
+    #[serde(deserialize_with = "null_as_default")]
     available_modes: Vec<AcpMode>,
 }
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct AcpMode {
+    #[serde(deserialize_with = "null_as_default")]
     id: String,
+    #[serde(deserialize_with = "null_as_default")]
     name: String,
     description: Option<String>,
 }
@@ -893,6 +935,7 @@ struct ToolCallFields {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct AcpLocation {
+    #[serde(deserialize_with = "null_as_default")]
     path: String,
     line: Option<u32>,
 }
@@ -901,15 +944,20 @@ struct AcpLocation {
 #[serde(rename_all = "camelCase", default)]
 struct PermissionParams {
     session_id: Option<String>,
+    #[serde(deserialize_with = "null_as_default")]
     tool_call: ToolCallFields,
+    #[serde(deserialize_with = "null_as_default")]
     options: Vec<AcpPermissionOption>,
 }
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct AcpPermissionOption {
+    #[serde(deserialize_with = "null_as_default")]
     option_id: String,
+    #[serde(deserialize_with = "null_as_default")]
     name: String,
+    #[serde(deserialize_with = "null_as_default")]
     kind: String,
 }
 
@@ -986,10 +1034,11 @@ impl AcpDriver {
     /// run (R-P951M). Only the runtime of a supervisor that just started may
     /// clear it, through [`DirectAgentDriver::after_supervisor_restart`].
     ///
-    /// A conversation ID past [`MAX_SENT_CONVERSATION_ID`] is not refused:
-    /// earlier builds opened such conversations, and their sessions stay
-    /// readable, transcript and all. The run then sends nothing that
-    /// carries the ID ([`Self::conversation_fits`]).
+    /// A conversation ID this build would not open (past
+    /// [`MAX_SENT_CONVERSATION_ID`], empty, or holding control characters)
+    /// is not refused: earlier builds opened such conversations, and their
+    /// sessions stay readable, transcript and all. The run then sends
+    /// nothing that carries the ID ([`Self::conversation_fits`]).
     pub(crate) fn restore(adapter: &'static dyn AcpAdapter, saved: Value) -> Result<Self, String> {
         // Formats 1 and 2 always wrote `open_tools`, and format 3 never does
         // (`state_fits_format`).
@@ -1027,6 +1076,78 @@ impl AcpDriver {
                 "a tool call count of {}, over {MAX_NEXT_CALL}",
                 state.next_call
             ));
+        }
+        for (what, count) in [
+            ("request", state.next_id),
+            ("turn", state.next_turn),
+            ("permission request", state.next_permission),
+        ] {
+            if count > MAX_NEXT_COUNT {
+                return Err(format!("a {what} count of {count}, over {MAX_NEXT_COUNT}"));
+            }
+        }
+        // The conversation rides on every later request. One this build
+        // would not open (too long, empty, or holding control characters) is
+        // kept and handled where it would be sent
+        // ([`Self::conversation_fits`]): earlier builds opened conversations
+        // with any ID, and their sessions stay readable (R-AE47K).
+        // What a pending request or a startup step still sends, or waits
+        // to match, is an identifier the agent advertised, which the
+        // driver keeps only when the stream can carry it (`wire_id`), or
+        // the launch's own prompt.
+        let mut sent_ids = Vec::new();
+        for request in &state.requests {
+            match &request.call {
+                Call::SetMode { mode_id, .. } => sent_ids.push(mode_id),
+                Call::SetConfig {
+                    option_id, value, ..
+                } => sent_ids.extend([option_id, value]),
+                Call::Initialize
+                | Call::NewSession
+                | Call::NewConversation
+                | Call::LoadSession { .. }
+                | Call::ResumeSession
+                | Call::Prompt { .. } => {}
+            }
+        }
+        for step in &state.startup {
+            match step {
+                StartupStep::SetMode { mode_id } => sent_ids.push(mode_id),
+                StartupStep::SetConfig { option_id, value } => {
+                    sent_ids.extend([option_id, value]);
+                }
+                StartupStep::Carry { value, .. } => sent_ids.push(value),
+                StartupStep::Prompt { text } => {
+                    if text.len() > MAX_RESTORED_PROMPT_BYTES {
+                        return Err(format!(
+                            "an initial prompt of {} bytes, over {MAX_RESTORED_PROMPT_BYTES}",
+                            text.len()
+                        ));
+                    }
+                }
+            }
+        }
+        if let Some(bad) = sent_ids.into_iter().find(|id| !fits_stream_id(id)) {
+            return Err(format!(
+                "a setting the stream cannot carry: {:?}",
+                clamp_text(bad, 64)
+            ));
+        }
+        // Text kept only to be shown is clamped to what this build writes
+        // rather than refused, like a failed run's detail below.
+        for kind in &mut state.unhandled {
+            if kind.len() > MAX_UNHANDLED_KIND_BYTES {
+                *kind = clamp_text(kind, MAX_UNHANDLED_KIND_BYTES);
+            }
+        }
+        for request in &mut state.requests {
+            if let Call::LoadSession {
+                after_resume: Some(why),
+            } = &mut request.call
+                && why.len() > super::transcript::MAX_KEPT_LABEL
+            {
+                *why = clamp_label(why);
+            }
         }
         // Every tool call ID restored goes out on the stream again (in an
         // update, an ending, a cancel), so each must be one a viewer's
@@ -1272,22 +1393,41 @@ impl AcpDriver {
     }
 
     /// Whether the run's conversation ID is one this driver may send: none
-    /// yet, or one within [`MAX_SENT_CONVERSATION_ID`]. Only a state saved
-    /// by a build that opened conversations without that bound can hold a
-    /// longer one; such a run sends nothing that carries it (no prompt,
-    /// setting or cancel), and says so when asked
-    /// ([`overlong_conversation`]). A `/clear` still works, since its
-    /// `session/new` names no conversation, and the one it opens is held to
-    /// the bound.
+    /// yet, or one [`sendable_conversation`] accepts. Only a state saved by
+    /// a build that opened conversations without those checks can hold
+    /// another; such a run sends nothing that carries it (no prompt,
+    /// setting or cancel), and says why when asked
+    /// ([`Self::unsendable_conversation`]). A `/clear` still works, since
+    /// its `session/new` names no conversation, and the one it opens is
+    /// held to the checks.
     fn conversation_fits(&self) -> bool {
         self.state
             .session_id
-            .as_ref()
-            .is_none_or(|id| id.len() <= MAX_SENT_CONVERSATION_ID)
+            .as_deref()
+            .is_none_or(sendable_conversation)
+    }
+
+    /// Why a run whose saved conversation ID fails
+    /// [`Self::conversation_fits`] takes no more work, as its refusals and
+    /// its warnings about prompts it cannot send say it.
+    fn unsendable_conversation(&self) -> String {
+        match self.state.session_id.as_deref() {
+            Some("") => "this conversation's ID is empty, which Farhelm does not send to the agent"
+                .to_string(),
+            Some(id) if id.chars().any(char::is_control) => {
+                "this conversation's ID holds control characters, which Farhelm does not send \
+                 to the agent"
+                    .to_string()
+            }
+            _ => format!(
+                "this conversation's ID is longer than the {MAX_SENT_CONVERSATION_ID} bytes \
+                 Farhelm sends to the agent"
+            ),
+        }
     }
 
     /// Refuse input that would send the run's conversation ID when that ID
-    /// is too long to send ([`Self::conversation_fits`]).
+    /// cannot be sent ([`Self::conversation_fits`]).
     fn refuse_overlong_conversation(&self) -> Result<(), String> {
         if self.conversation_fits() {
             Ok(())
@@ -1295,7 +1435,7 @@ impl AcpDriver {
             Err(format!(
                 "{}; /clear starts a new conversation once the agent is idle, and Replace \
                  starts the session over",
-                overlong_conversation()
+                self.unsendable_conversation()
             ))
         }
     }
@@ -1450,12 +1590,13 @@ impl AcpDriver {
     /// launch's settings and initial prompt. `now_ms` dates the initial
     /// prompt's turn when nothing needs applying before it.
     ///
-    /// A conversation whose ID is past [`MAX_SENT_CONVERSATION_ID`] fails
-    /// the start instead ([`Self::fail`]), before any setting or prompt
-    /// carries it, whether the agent named it in its answer to
-    /// `session/new`, `session/resume` or `session/load`: every later
-    /// request would echo it, unbounded, and Farhelm could not record it
-    /// for Restart either. Prompts held while the session started are
+    /// A conversation it cannot send back ([`sendable_conversation`]: past
+    /// [`MAX_SENT_CONVERSATION_ID`], empty or holding control characters),
+    /// or none named by a `session/new` answer, fails the start instead
+    /// ([`Self::fail`]), before any setting or prompt carries it, whether
+    /// the agent named it in its answer to `session/new`, `session/resume`
+    /// or `session/load`: every later request would echo it, malformed or
+    /// unbounded, and Farhelm could not record it for Restart either. Prompts held while the session started are
     /// dropped, each named in a warning, and a load's replay gives the
     /// carried transcript back, as for any failed load.
     fn opened(&mut self, result: SessionResult, plan: &LaunchPlan, now_ms: u64, out: &mut Effects) {
@@ -1467,6 +1608,34 @@ impl AcpDriver {
                 .clone()
                 .or_else(|| plan.conversation.clone()),
         };
+        // Every later request echoes the conversation, so one the agent
+        // never named (a `session/new` answer without a `sessionId`), an
+        // empty one, or one holding control characters would make each of
+        // them malformed; the run fails here rather than go Ready on it.
+        let unusable = match &conversation {
+            None => Some("The agent opened a session without naming its conversation"),
+            Some(id) if id.is_empty() => {
+                Some("The agent opened a session with an empty conversation ID")
+            }
+            Some(id) if id.chars().any(char::is_control) => {
+                Some("The agent opened a conversation whose ID holds control characters")
+            }
+            Some(_) => None,
+        };
+        if let Some(why) = unusable {
+            // As below: the carried transcript goes back.
+            if out.rehydrate == Some(Rehydrate::Done) {
+                out.rehydrate = Some(Rehydrate::Failed);
+            }
+            self.fail(
+                format!(
+                    "{why}, so the session did not start and no prompt was sent; Replace starts \
+                     the session over"
+                ),
+                out,
+            );
+            return;
+        }
         if let Some(id) = &conversation
             && id.len() > MAX_SENT_CONVERSATION_ID
         {
@@ -1508,14 +1677,42 @@ impl AcpDriver {
                 Err(()) => return,
             }
         }
+        let mut model_step = false;
         for (wanted, category, what) in [
             (&plan.model, ConfigCategory::Model, "model"),
             (&plan.effort, ConfigCategory::Effort, "effort"),
         ] {
             let Some(wanted) = wanted else { continue };
-            match find_choice(&self.state.meta, category, wanted) {
+            let found = find_choice(&self.state.meta, category, wanted);
+            // A model change can change the efforts offered or reset the
+            // current one (R-A6JEC), so the effort is resolved only once the
+            // model step is answered, by ID or label like any selector
+            // (`launch_choice`), and sent even where it looks current until
+            // that answer reports the options it left (`unknown`).
+            //
+            // The step keeps the selector as typed when the stream can carry
+            // it (a checkpoint holds it), and otherwise the choice ID it
+            // names now. One that is neither is judged now instead, so it
+            // ends in the warning below.
+            if category == ConfigCategory::Effort && model_step {
+                let value = if fits_stream_id(wanted) {
+                    Some(wanted.clone())
+                } else {
+                    found.as_ref().map(|(_, value, _)| value.clone())
+                };
+                if let Some(value) = value {
+                    steps.push_back(StartupStep::Carry {
+                        setting: Carried::Effort,
+                        value,
+                        unknown: true,
+                    });
+                    continue;
+                }
+            }
+            match found {
                 Some((option, value, current)) => {
                     if !current {
+                        model_step |= category == ConfigCategory::Model;
                         steps.push_back(StartupStep::SetConfig {
                             option_id: option,
                             value,
@@ -1643,16 +1840,16 @@ impl AcpDriver {
         if let Phase::Failed { .. } = self.state.phase {
             return;
         }
-        // Only a start saved by a build that opened conversations of any
-        // length gets here with one too long to send (`opened` refuses
-        // them now): every step left would carry it, so the start fails as
-        // a new one would.
+        // Only a start saved by a build that opened conversations with any
+        // ID gets here with one it cannot send (`opened` refuses them
+        // now): every step left would carry it, so the start fails as a new
+        // one would.
         if !self.conversation_fits() {
             self.fail(
                 format!(
                     "The session did not finish starting and no further prompt was sent: {}; \
                      Replace starts the session over",
-                    overlong_conversation()
+                    self.unsendable_conversation()
                 ),
                 out,
             );
@@ -1691,20 +1888,32 @@ impl AcpDriver {
                     setting,
                     value,
                     unknown,
-                } => match carried_choice(&self.state.meta, setting.category(), &value, unknown) {
+                } => match if self.state.phase == Phase::Clearing {
+                    carried_choice(&self.state.meta, setting.category(), &value, unknown)
+                } else {
+                    launch_choice(&self.state.meta, setting.category(), &value, unknown)
+                } {
                     CarriedChoice::Current => continue,
-                    CarriedChoice::Set(option_id) => {
-                        self.send_set_config(option_id, value, true, out);
+                    CarriedChoice::Set(option_id, choice) => {
+                        self.send_set_config(option_id, choice, true, out);
                     }
                     CarriedChoice::NotOffered => {
-                        out.notice(
-                            NoticeKind::Warning,
+                        // A clear carries the old conversation's setting; a
+                        // launch's effort waits behind its model (`opened`).
+                        let text = if self.state.phase == Phase::Clearing {
                             format!(
                                 "the new conversation does not offer {} {}; it keeps the agent's own",
                                 setting.noun(),
                                 clamp_label(&value)
-                            ),
-                        );
+                            )
+                        } else {
+                            format!(
+                                "the agent does not offer {} {}; it keeps its own",
+                                setting.noun(),
+                                clamp_label(&value)
+                            )
+                        };
+                        out.notice(NoticeKind::Warning, text);
                         continue;
                     }
                 },
@@ -2276,14 +2485,14 @@ impl AcpDriver {
     /// it takes prompts only between turns (the rest go as each turn ends),
     /// every one when it takes them mid-turn, each ending the turn before.
     ///
-    /// In a ready run whose conversation ID is too long to send
+    /// In a ready run whose conversation ID cannot be sent
     /// ([`Self::conversation_fits`]) none can ever go, so each is dropped
     /// with a warning naming it instead of waiting in every snapshot for
     /// good: prompts a restore finds held ([`DirectAgentDriver::on_restored`]),
     /// and those held for a `/clear` that ends keeping that conversation.
     fn send_queued(&mut self, now_ms: u64, out: &mut Effects) {
         if self.state.phase == Phase::Ready && !self.conversation_fits() {
-            self.drop_queued(&overlong_conversation(), out);
+            self.drop_queued(&self.unsendable_conversation(), out);
             return;
         }
         while self.takes_prompt_now()
@@ -2395,7 +2604,9 @@ impl AcpDriver {
                 ),
                 out,
             ),
-            (Call::NewSession, Ok(result)) => self.opened(parse(result), plan, now_ms, out),
+            (Call::NewSession, Ok(result)) => {
+                self.opened(session_result(result), plan, now_ms, out);
+            }
             (Call::NewSession, Err(message)) => {
                 self.fail(
                     format!(
@@ -2406,7 +2617,7 @@ impl AcpDriver {
                 );
             }
             (Call::NewConversation, Ok(result)) => {
-                self.new_conversation_opened(parse(result), plan, now_ms, out);
+                self.new_conversation_opened(session_result(result), plan, now_ms, out);
             }
             (Call::NewConversation, Err(message)) => self.keep_conversation(
                 &format!(
@@ -2997,7 +3208,7 @@ impl AcpDriver {
 
     /// Show `kind` as an unhandled update, once per kind per run.
     fn unhandled(&mut self, kind: &str, out: &mut Effects) {
-        let kind = clamp_text(kind, 128);
+        let kind = clamp_text(kind, MAX_UNHANDLED_KIND_BYTES);
         if self.state.unhandled.contains(&kind) || self.state.unhandled.len() >= MAX_UNHANDLED_KINDS
         {
             return;
@@ -3332,7 +3543,10 @@ impl DirectAgentDriver for AcpDriver {
             (Some(other), None) => self.unhandled(&format!("notification {other}"), out),
             (None, Some(id)) => {
                 let Some(id) = id.as_u64() else { return };
-                let result = match (message.get("result"), message.get("error")) {
+                // `"error": null` beside a result is how some JSON-RPC
+                // libraries answer success; only an error object fails.
+                let error = message.get("error").filter(|error| !error.is_null());
+                let result = match (message.get("result"), error) {
                     (_, Some(error)) => Err(error
                         .get("message")
                         .and_then(Value::as_str)
@@ -3665,8 +3879,8 @@ impl DirectAgentDriver for AcpDriver {
         STEP_BOUND
     }
 
-    /// A ready run restored with a conversation ID too long to send (saved
-    /// by a build that opened conversations of any length) can deliver
+    /// A ready run restored with a conversation ID it cannot send (saved
+    /// by a build that opened conversations with any ID) can deliver
     /// none of the prompts it holds, so each is dropped now with a warning
     /// naming it ([`Self::send_queued`]); later input that would send the
     /// ID is refused ([`Self::refuse_overlong_conversation`]). A restore of
@@ -3683,7 +3897,7 @@ impl DirectAgentDriver for AcpDriver {
     /// after it is format 3, which a later restore says nothing about.
     fn on_restored(&mut self, out: &mut Effects) {
         if self.state.phase == Phase::Ready && !self.conversation_fits() {
-            self.drop_queued(&overlong_conversation(), out);
+            self.drop_queued(&self.unsendable_conversation(), out);
         }
         if std::mem::take(&mut self.explain_unkept) {
             for wait in self
@@ -3781,14 +3995,13 @@ impl DirectAgentDriver for AcpDriver {
 
 // ---- Mapping ACP onto the stream ------------------------------------------------------
 
-/// Why a run whose saved conversation ID is past [`MAX_SENT_CONVERSATION_ID`]
-/// takes no more work ([`AcpDriver::conversation_fits`]), as its refusals
-/// and its warnings about prompts it cannot send say it.
-fn overlong_conversation() -> String {
-    format!(
-        "this conversation's ID is longer than the {MAX_SENT_CONVERSATION_ID} bytes Farhelm \
-         sends to the agent"
-    )
+/// Whether `id` is a conversation ID the driver sends back to the agent:
+/// not empty, within [`MAX_SENT_CONVERSATION_ID`], and free of control
+/// characters. An opening is refused one that fails (`opened`), and a run
+/// an earlier build saved with one sends nothing that carries it
+/// ([`AcpDriver::conversation_fits`]).
+fn sendable_conversation(id: &str) -> bool {
+    !id.is_empty() && id.len() <= MAX_SENT_CONVERSATION_ID && !id.chars().any(char::is_control)
 }
 
 /// The most characters of a prompt's text [`held_prompt_label`] quotes.
@@ -3820,6 +4033,22 @@ fn held_prompt_label(prompt: &QueuedPrompt) -> String {
 
 fn parse<T: DeserializeOwned + Default>(value: Value) -> T {
     serde_json::from_value(value).unwrap_or_default()
+}
+
+/// An opening's answer ([`parse`]d), keeping the conversation it names even
+/// when another field cannot be read: an agent's malformed mode list must
+/// not read as an opening that named no conversation, which fails the start
+/// (`opened`) for the wrong reason.
+fn session_result(value: Value) -> SessionResult {
+    let session_id = value
+        .get("sessionId")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let mut result: SessionResult = parse(value);
+    if result.session_id.is_none() {
+        result.session_id = session_id;
+    }
+    result
 }
 
 /// Whether an identifier the agent chose may be kept and echoed back as it
@@ -4387,7 +4616,7 @@ enum CarriedChoice {
     /// An option of its category already has it as its current value.
     Current,
     /// The option with this ID offers it, and is set to it.
-    Set(String),
+    Set(String, String),
     /// No option of its category offers it.
     NotOffered,
 }
@@ -4416,8 +4645,25 @@ fn carried_choice(
     options
         .find(|option| option.choices.iter().any(|choice| choice.id == value))
         .map_or(CarriedChoice::NotOffered, |option| {
-            CarriedChoice::Set(option.id.clone())
+            CarriedChoice::Set(option.id.clone(), value.to_string())
         })
+}
+
+/// Where a launch's deferred `selector` stands (`opened`), matched as any
+/// launch selector is ([`find_choice`]: by ID, then by label), unlike a
+/// carried value. A choice that is current needs nothing sent unless
+/// `unknown` says the configuration held predates the model change.
+fn launch_choice(
+    meta: &SessionMeta,
+    category: ConfigCategory,
+    selector: &str,
+    unknown: bool,
+) -> CarriedChoice {
+    match find_choice(meta, category, selector) {
+        Some((_, _, true)) if !unknown => CarriedChoice::Current,
+        Some((option, choice, _)) => CarriedChoice::Set(option, choice),
+        None => CarriedChoice::NotOffered,
+    }
 }
 
 /// The option and choice that set `category` to `wanted`, a launch's

@@ -6788,3 +6788,365 @@ fn a_request_restored_without_its_action_takes_only_a_refusal() {
         agent.notices()
     );
 }
+
+// ---- Protocol parsing and limits (`trailing-direct-agent-acp-protocol-parsing-and-limits`) ----
+
+/// Why: a model change can change which efforts an agent offers, or reset
+/// the current one (R-A6JEC). A launch resolved its effort against the
+/// options from before the model step, so the effort it asked for went to
+/// an option the model change had replaced, or was skipped as current
+/// though the change had reset it; a clear already waited (R-BWGME).
+///
+/// Specified: a launch asking for model `pro` and effort `high` sends the
+/// model first, then sends the effort to the option the model's answer
+/// reports for it, renamed `reasoning`, and only then is ready; when the
+/// model's answer reports the effort already `high`, nothing more is sent;
+/// when that answer reports no options at all, the effort is sent although
+/// it looked current before the change. An effort that only the model's
+/// answer offers is still found, by its ID or by its label, and one it
+/// does not offer is warned about then.
+#[test]
+fn a_launch_effort_is_chosen_after_its_model() {
+    let launch = || {
+        let mut agent = Agent::new(LaunchPlan {
+            model: Some("pro".to_string()),
+            effort: Some("high".to_string()),
+            ..plan()
+        });
+        agent.begin();
+        agent.answer("initialize", json!({ "agentCapabilities": {} }));
+        agent.answer(
+            "session/new",
+            json!({ "sessionId": "s1", "modes": modes(), "configOptions": config_at("flash", "low") }),
+        );
+        assert_eq!(
+            agent.sent.last().expect("model")["params"],
+            json!({ "sessionId": "s1", "configId": "model", "value": "pro" }),
+            "the model goes first"
+        );
+        agent
+    };
+
+    let mut renamed = launch();
+    let mut reported = config_at("pro", "low");
+    reported[1]["id"] = json!("reasoning");
+    renamed.answer(
+        "session/set_config_option",
+        json!({ "configOptions": reported }),
+    );
+    assert_eq!(
+        renamed.sent.last().expect("effort")["params"],
+        json!({ "sessionId": "s1", "configId": "reasoning", "value": "high" })
+    );
+    assert_eq!(renamed.driver.state.phase, Phase::Configuring);
+    renamed.answer("session/set_config_option", json!({}));
+    assert_eq!(renamed.driver.state.phase, Phase::Ready);
+
+    let mut reset = launch();
+    reset.answer(
+        "session/set_config_option",
+        json!({ "configOptions": config_at("pro", "high") }),
+    );
+    assert_eq!(
+        reset
+            .methods()
+            .iter()
+            .filter(|method| *method == "session/set_config_option")
+            .count(),
+        1,
+        "the model's answer already shows the effort"
+    );
+    assert_eq!(reset.driver.state.phase, Phase::Ready);
+
+    let mut unreported = Agent::new(LaunchPlan {
+        model: Some("pro".to_string()),
+        effort: Some("high".to_string()),
+        ..plan()
+    });
+    unreported.begin();
+    unreported.answer("initialize", json!({ "agentCapabilities": {} }));
+    unreported.answer(
+        "session/new",
+        json!({ "sessionId": "s1", "modes": modes(), "configOptions": config_at("flash", "high") }),
+    );
+    unreported.answer("session/set_config_option", json!({}));
+    assert_eq!(
+        unreported.sent.last().expect("effort")["params"],
+        json!({ "sessionId": "s1", "configId": "thinking", "value": "high" }),
+        "the model's answer says nothing of the effort it may have reset"
+    );
+
+    // The selector names the effort only the new model offers by its
+    // label, as a user may type it.
+    for selector in ["max", "MAX"] {
+        let mut later = Agent::new(LaunchPlan {
+            model: Some("pro".to_string()),
+            effort: Some(selector.to_string()),
+            ..plan()
+        });
+        later.begin();
+        later.answer("initialize", json!({ "agentCapabilities": {} }));
+        later.answer(
+            "session/new",
+            json!({ "sessionId": "s1", "modes": modes(), "configOptions": config_at("flash", "low") }),
+        );
+        assert!(
+            later.notices().is_empty(),
+            "{selector}: nothing is said before the model's answer: {:?}",
+            later.notices()
+        );
+        let mut offered = config_at("pro", "low");
+        offered[1]["options"][0]["options"]
+            .as_array_mut()
+            .expect("levels")
+            .push(json!({ "value": "max", "name": "Max" }));
+        later.answer(
+            "session/set_config_option",
+            json!({ "configOptions": offered }),
+        );
+        assert_eq!(
+            later.sent.last().expect("effort")["params"],
+            json!({ "sessionId": "s1", "configId": "thinking", "value": "max" }),
+            "{selector}"
+        );
+        later.answer("session/set_config_option", json!({}));
+        assert_eq!(later.driver.state.phase, Phase::Ready, "{selector}");
+    }
+
+    let mut missing = Agent::new(LaunchPlan {
+        model: Some("pro".to_string()),
+        effort: Some("ultra".to_string()),
+        ..plan()
+    });
+    missing.begin();
+    missing.answer("initialize", json!({ "agentCapabilities": {} }));
+    missing.answer(
+        "session/new",
+        json!({ "sessionId": "s1", "modes": modes(), "configOptions": config_at("flash", "low") }),
+    );
+    missing.answer(
+        "session/set_config_option",
+        json!({ "configOptions": config_at("pro", "low") }),
+    );
+    assert!(
+        missing
+            .notices()
+            .iter()
+            .any(|(_, text)| text == "the agent does not offer effort ultra; it keeps its own"),
+        "{:?}",
+        missing.notices()
+    );
+    assert_eq!(missing.driver.state.phase, Phase::Ready);
+}
+
+/// Why: the conversation an opening names rides on every later request.
+/// A `session/new` answer without a `sessionId` left the run Ready with no
+/// conversation, so every prompt went out with `"sessionId": null`; an
+/// empty one, or one holding control characters, made each request one the
+/// agent cannot match to its session.
+///
+/// Specified: a launch whose `session/new` answer names no conversation,
+/// an empty one, or one with a control character fails its start with an
+/// error saying so, and sends neither its settings nor its initial prompt.
+/// An answer naming its conversation beside a field that cannot be read
+/// (a mode list holding `null`) opens that conversation.
+#[test]
+fn an_opening_without_a_usable_conversation_fails_the_start() {
+    for (session, why) in [
+        (json!({}), "without naming its conversation"),
+        (json!({ "sessionId": "" }), "with an empty conversation ID"),
+        (json!({ "sessionId": "s\u{1}" }), "holds control characters"),
+    ] {
+        let mut agent = Agent::new(LaunchPlan {
+            model: Some("pro".to_string()),
+            initial_prompt: Some("go".to_string()),
+            ..plan()
+        });
+        agent.begin();
+        agent.answer("initialize", json!({ "agentCapabilities": {} }));
+        let mut session = session;
+        session["configOptions"] = config();
+        agent.answer("session/new", session.clone());
+        let Phase::Failed { detail } = &agent.driver.state.phase else {
+            panic!("{session}: {:?}", agent.driver.state.phase)
+        };
+        assert!(detail.contains(why), "{detail}");
+        assert_eq!(
+            agent.methods(),
+            ["initialize", "session/new"],
+            "{session}: nothing more goes out"
+        );
+    }
+
+    let mut malformed = Agent::new(plan());
+    malformed.begin();
+    malformed.answer("initialize", json!({ "agentCapabilities": {} }));
+    malformed.answer(
+        "session/new",
+        json!({ "sessionId": "s1", "modes": { "availableModes": [null] } }),
+    );
+    assert_eq!(malformed.driver.state.phase, Phase::Ready);
+    assert_eq!(malformed.driver.state.session_id.as_deref(), Some("s1"));
+}
+
+/// Why: an explicit `null` in one field of an agent's message is how some
+/// JSON libraries say "not set". It failed the whole message, which was
+/// then read as entirely default, so one `"loadSession": null` lost the
+/// agent's other capabilities, and an answer carrying `"error": null`
+/// beside its result was taken for a failure.
+///
+/// Specified: an `initialize` answer with `loadSession: null` keeps its
+/// session capabilities, so a resuming launch still sends
+/// `session/resume`; an answer with a result and `"error": null` opens the
+/// session; a permission request whose options are `null` is read as one
+/// with no options, not as a request with no tool call either.
+#[test]
+fn explicit_nulls_read_as_missing_fields() {
+    let mut agent = Agent::new(LaunchPlan {
+        conversation: Some("old".to_string()),
+        ..plan()
+    });
+    agent.begin();
+    agent.answer(
+        "initialize",
+        json!({ "agentCapabilities": { "loadSession": null,
+                                       "sessionCapabilities": { "resume": {} } } }),
+    );
+    let id = agent.expect_request("session/resume");
+    agent.line(json!({ "jsonrpc": "2.0", "id": id, "result": { "modes": null }, "error": null }));
+    assert_eq!(agent.driver.state.phase, Phase::Ready);
+    assert_eq!(agent.driver.state.session_id.as_deref(), Some("old"));
+
+    let parsed: PermissionParams = parse(json!({
+        "sessionId": "old",
+        "toolCall": { "toolCallId": "t1", "title": "Run it" },
+        "options": null,
+    }));
+    assert!(parsed.options.is_empty());
+    assert_eq!(parsed.tool_call.tool_call_id.as_deref(), Some("t1"));
+    let modes: ModeState = parse(json!({ "currentModeId": "default", "availableModes": null }));
+    assert_eq!(modes.current_mode_id.as_deref(), Some("default"));
+}
+
+/// Why: a restored checkpoint is untrusted (R-HADPJ). Counters at the top
+/// of their range overflowed on the next request, turn or permission; a
+/// setting the stream cannot carry went out in a request; and text kept
+/// only to be shown had no bound. A conversation ID this build would not
+/// open is another matter: earlier builds opened them, so refusing one
+/// would strand a running session (R-AE47K).
+///
+/// Specified: a saved state whose request, turn or permission count is
+/// past half the range, whose pending setting request or startup step sets
+/// a value with a control character, or whose initial prompt is over
+/// 64 KiB is refused, each with its own reason; one whose conversation is
+/// too long, empty or holds a control character still restores, sending
+/// nothing that names it; an unhandled kind or a failed resume's reason
+/// past its bound is clamped.
+#[test]
+fn a_restore_refuses_unbounded_counters_and_identifiers() {
+    let mut configuring = Agent::new(LaunchPlan {
+        model: Some("pro".to_string()),
+        effort: Some("high".to_string()),
+        initial_prompt: Some("go".to_string()),
+        ..plan()
+    });
+    configuring.begin();
+    configuring.answer("initialize", json!({ "agentCapabilities": {} }));
+    configuring.answer(
+        "session/new",
+        json!({ "sessionId": "s1", "modes": modes(), "configOptions": config_at("flash", "low") }),
+    );
+    let saved = configuring.driver.save();
+    AcpDriver::restore(&ADAPTER, saved.clone()).expect("premise: the state restores");
+    // The model's request is out, and the effort waits behind it, then the
+    // initial prompt: the edits below rely on that layout.
+    assert_eq!(saved["startup"][0]["t"], "carry", "premise: {saved}");
+    assert_eq!(saved["startup"][1]["t"], "prompt", "premise: {saved}");
+    let model_request = saved["requests"]
+        .as_array()
+        .expect("requests")
+        .iter()
+        .position(|request| request["call"]["t"] == "set_config")
+        .expect("premise: the model's request is pending");
+
+    let edited = |edit: &dyn Fn(&mut Value)| {
+        let mut state = saved.clone();
+        edit(&mut state);
+        AcpDriver::restore(&ADAPTER, state)
+    };
+    for (what, reason, edit) in [
+        (
+            "next_id",
+            "request count of",
+            &(|state: &mut Value| state["next_id"] = json!(u64::MAX)) as &dyn Fn(&mut Value),
+        ),
+        ("next_turn", "turn count of", &|state: &mut Value| {
+            state["next_turn"] = json!(u64::MAX)
+        }),
+        (
+            "next_permission",
+            "permission request count of",
+            &|state: &mut Value| state["next_permission"] = json!(u64::MAX),
+        ),
+        (
+            "control setting step",
+            "a setting the stream cannot carry",
+            &|state: &mut Value| {
+                state["startup"][0]["value"] = json!("high\u{1}");
+            },
+        ),
+        (
+            "control setting request",
+            "a setting the stream cannot carry",
+            &|state: &mut Value| {
+                state["requests"][model_request]["call"]["value"] = json!("pro\u{1}");
+            },
+        ),
+        (
+            "long prompt",
+            "an initial prompt of",
+            &|state: &mut Value| {
+                state["startup"][1]["text"] = json!("x".repeat(64 * 1024 + 1));
+            },
+        ),
+    ] {
+        let Err(error) = edited(edit) else {
+            panic!("{what} is refused")
+        };
+        assert!(error.contains(reason), "{what}: {error}");
+    }
+
+    for (what, id) in [
+        ("too long", "c".repeat(300)),
+        ("empty", String::new()),
+        ("holding a control character", "s\u{7}".to_string()),
+    ] {
+        let kept = edited(&|state: &mut Value| state["session_id"] = json!(id))
+            .unwrap_or_else(|error| panic!("a conversation {what} still restores: {error}"));
+        assert!(!kept.conversation_fits(), "{what}: nothing names it");
+    }
+
+    let clamped = edited(&|state: &mut Value| {
+        state["unhandled"] = json!(["k".repeat(1_000)]);
+        state["requests"]
+            .as_array_mut()
+            .expect("requests")
+            .push(json!({ "id": 900, "call": { "t": "load_session", "after_resume": "r".repeat(5_000) } }));
+    })
+    .expect("text kept only to be shown is clamped");
+    assert!(clamped.state.unhandled[0].len() <= MAX_UNHANDLED_KIND_BYTES);
+    let reason = clamped
+        .state
+        .requests
+        .iter()
+        .find_map(|request| match &request.call {
+            Call::LoadSession { after_resume } => after_resume.clone(),
+            _ => None,
+        })
+        .expect("the load's reason is kept");
+    assert!(
+        reason.len() <= crate::direct_agent::transcript::MAX_KEPT_LABEL,
+        "{}",
+        reason.len()
+    );
+}

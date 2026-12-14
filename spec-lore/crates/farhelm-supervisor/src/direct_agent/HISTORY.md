@@ -225,3 +225,14 @@ cited rule; nothing here is a current rule.
   Exited, and an agent that dies reads as having ended before its session opened. The triage had suggested failing at
   once on the lost message; source: triage of `trailing-startup-write-discarded`, plan direct-agent-runtime-stability,
   PR 08.
+- 2026-12-14 (R-A6JEC, R-HADPJ): a launch that changes the model now picks its effort only once the model's answer
+  reports the configuration, as a clear's carried effort already did, matching its selector by ID or label as at launch;
+  before, it was resolved against the options from before the model change. An opening answer that names no
+  conversation, an empty one or one with a control character now fails the start instead of leaving every later request
+  without a usable conversation. A restore refuses request or turn counts near overflow, setting values the stream
+  cannot carry and oversized initial prompts, but keeps a conversation ID this build would not open (too long, empty or
+  with a control character), since earlier builds opened them and refusing one would strand a running session: such a
+  run sends nothing that names it. The deferred effort is kept in checkpoint format 3's carried-setting step rather than
+  a new format 4, as the maintainer chose on 2026-12-13; a format-3 reader from before this change matches its value by
+  choice ID alone; source: triage of `trailing-direct-agent-acp-protocol-parsing-and-limits`, plan
+  direct-agent-runtime-stability, PR 09.
