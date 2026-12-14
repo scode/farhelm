@@ -176,7 +176,8 @@ R-..." adds only what this module promises on top of that product rule.
   cleared by the editor and never offered by Save as template.
 - R-MDN9D: Every template save checks a non-empty name of at most 128 bytes without surrounding spaces or control
   characters, fields within 64 KiB, and standalone unquoted placeholders. A field selecting or declaring Cursor or old
-  Grok fails the save check (R-WQSFF and R-SN1KA).
+  Grok (R-WQSFF, R-SN1KA), or a command template declaring an undeclarable agent (a shell per R-8TXJ4 or a directly
+  integrated agent per R-YHNGN), fails the save check.
 - R-QWZHF: An agent's template writes use the same store path as the GUI's, with a precondition and refusals of their
   own. Even a shortcut-only edit must pass the save check on the merged template before approval. If it still selects or
   declares Cursor or old Grok, the helm refuses the edit (R-WQSFF, R-SN1KA, R-WVMVV).
@@ -491,14 +492,20 @@ enforced_by: test:crates/farhelm-helm/src/templates.rs::template_saves_drop_lega
 
 ### R-MDN9D: The template save check
 
-Beyond R-1EEKC, the shared save check validates name, field size and placeholder placement. It refuses quoted
-placeholders or placeholders joined to other text. Whether the remaining fields fit the assembled launch is decided on
-application. Placeholder counts and requirements that depend on the assembled launch belong to launch admission.
+Beyond R-1EEKC, the shared save check validates name, field size and placeholder placement (refusing quoted placeholders
+or placeholders joined to other text), refuses any field selecting or declaring a retired agent (Cursor, R-WQSFF; old
+Grok, R-SN1KA), and refuses a command template (explicit Command kind or any command field set) declaring an agent type
+that cannot be declared on a command launch (shells per R-8TXJ4 and directly integrated agents such as Antigravity (ACP)
+per R-YHNGN). Whether the remaining fields fit the assembled launch is decided on application. Placeholder counts and
+requirements that depend on the assembled launch belong to launch admission.
 
 enforced_by: test:crates/farhelm-helm/src/templates.rs::a_template_write_with_a_bad_name_or_field_is_refused,
 test:crates/farhelm-helm/src/templates.rs::template_put_refuses_bad_placeholder_placement_without_writing,
 test:crates/farhelm-helm/src/templates.rs::saved_cursor_templates_stay_readable_until_repaired_or_deleted,
-test:crates/farhelm-helm/src/templates.rs::saved_grok_templates_stay_readable_until_repaired_or_deleted
+test:crates/farhelm-helm/src/templates.rs::saved_grok_templates_stay_readable_until_repaired_or_deleted,
+test:crates/farhelm-proto/src/launcher.rs::the_save_check_refuses_what_a_command_template_cannot_declare,
+test:crates/farhelm-helm/src/templates.rs::template_put_refuses_an_undeclarable_command_agent_without_writing,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_template_writes_refuse_an_undeclarable_command_agent_before_any_card
 
 ### R-QWZHF: Agent template writes
 

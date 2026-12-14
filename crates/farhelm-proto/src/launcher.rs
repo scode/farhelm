@@ -585,6 +585,10 @@ pub fn check_new_template_name(name: &str) -> Result<(), String> {
 
 /// Check a template before saving it. A stored template may still name a retired
 /// agent type so the user can see and correct the field.
+/// A command template (an explicit Command switch or any command field) cannot
+/// declare an agent type that no command launch may declare, a shell or a
+/// directly integrated agent ([`command_agent_refusal`]): application would
+/// refuse it on every use, so saving it would only store a broken template.
 /// Session names and commands cannot contain controls or invisible formatting
 /// characters: the single-line editor cannot show or preserve them. Every save path shares
 /// this check; applying an already stored template does not run it, so legacy
@@ -601,6 +605,17 @@ pub fn check_template_shape(template: &LaunchTemplate) -> Result<(), String> {
         agent
             .require_offered()
             .map_err(|reason| format!("agent type {reason}"))?;
+        // A command template's agent type is the one its command declares, and
+        // application refuses a type no command may declare. Saving that shape
+        // would only store a template that every use refuses (R-MDN9D). Any
+        // command field counts, not only an explicit Command switch, matching
+        // what `sets_command_fields` treats as the command side.
+        if (template.fields.kind == Some(LauncherKind::Command)
+            || template.fields.sets_command_fields())
+            && let Some(reason) = command_agent_refusal(agent)
+        {
+            return Err(format!("agent type: {reason}"));
+        }
     }
     if (template.fields.host.is_some() && template.fields.launch_target().is_some())
         || (template.fields.recipe.is_some() && template.fields.target.is_some())
@@ -814,6 +829,30 @@ pub fn effective_command_yolo(agent: Option<LaunchHarness>, answer: Option<bool>
 /// The save and apply refusals for an explicit No on a custom command.
 pub const CUSTOM_COMMAND_YOLO_REQUIRED: &str = "custom agents always run in YOLO mode";
 
+/// Why `agent` cannot be the agent type a command launch declares, or `None`
+/// when it can. Shells are session types of their own (R-8TXJ4), and a directly
+/// integrated agent such as Antigravity (ACP) runs only as an agent launch
+/// (R-YHNGN); both point the user at the Agent tab.
+///
+/// One wording for every place that judges a command template's agent: the
+/// shared save check ([`check_template_shape`]), application
+/// ([`apply_template`]) and the desktop template editor's field refusal. They
+/// used to disagree, which let a template that application always refuses be
+/// saved. This judges the agent type alone; whether the template is a command
+/// template at all is the caller's question.
+pub fn command_agent_refusal(agent: LaunchHarness) -> Option<String> {
+    if agent.is_shell() {
+        Some("Bash and Zsh are shell session types. Choose one on the Agent tab.".into())
+    } else if !agent.declarable_by_command() {
+        Some(format!(
+            "{} runs only as an agent launch. Choose it on the Agent tab.",
+            agent.display_name()
+        ))
+    } else {
+        None
+    }
+}
+
 /// What a template is applied against besides the launcher itself.
 #[derive(Debug, Clone, Copy)]
 pub struct TemplateContext<'a> {
@@ -948,25 +987,16 @@ pub fn apply_template(
                 next.container = selection.container;
                 next.workspace_trust = selection.workspace_trust;
             }
-            LauncherKind::Command if agent.is_shell() => {
-                return Err(refuse(
-                    "agent type",
-                    "Bash and Zsh are shell session types. Choose one on the Agent tab.".into(),
-                ));
-            }
             // The same refusal `CommandLaunch::validate` makes at create,
             // made here so a template cannot leave the Command tab declaring
-            // an agent type no command launch may declare.
-            LauncherKind::Command if !agent.declarable_by_command() => {
-                return Err(refuse(
-                    "agent type",
-                    format!(
-                        "{} runs only as an agent launch. Choose it on the Agent tab.",
-                        agent.display_name()
-                    ),
-                ));
-            }
+            // an agent type no command launch may declare. The save check
+            // refuses a command template of that shape, but a template with no
+            // switch and no command field, or one saved before that check,
+            // still reaches here when the launcher is on the Command tab.
             LauncherKind::Command => {
+                if let Some(reason) = command_agent_refusal(agent) {
+                    return Err(refuse("agent type", reason));
+                }
                 next.command_agent = Some(agent);
                 if !agent.uses_custom_catalog() {
                     next.command_custom_agent = None;
@@ -3234,6 +3264,84 @@ mod tests {
         let refusal = apply_template(&LauncherState::default(), &declared, &ctx).unwrap_err();
         assert_eq!(refusal.field, "agent type");
         assert!(refusal.reason.contains("Agent tab"), "{}", refusal.reason);
+    }
+
+    /// Why: the save check used to accept a command template declaring a shell or a directly integrated agent, so the
+    /// GUI, `PUT /api/templates` and `farhelm agent template` all stored templates that application refuses on every
+    /// use (R-MDN9D). Specified: with an explicit Command switch, or with no switch but a command field set, declaring
+    /// Bash, Zsh or Antigravity (ACP) fails the save check on the agent type, with the reason application gives; the
+    /// same agent on the Agent switch, or with no switch and no command field, still saves, and so does a command
+    /// template declaring an agent a command may declare.
+    #[test]
+    fn the_save_check_refuses_what_a_command_template_cannot_declare() {
+        let catalog = catalog();
+        let ctx = context(&catalog, &[], false);
+        let command_side = [
+            TemplateFields {
+                kind: Some(LauncherKind::Command),
+                ..TemplateFields::default()
+            },
+            TemplateFields {
+                command: Some("agy {farhelm_args}".into()),
+                ..TemplateFields::default()
+            },
+            TemplateFields {
+                yolo: Some(true),
+                ..TemplateFields::default()
+            },
+            TemplateFields {
+                resume_command: Some(None),
+                ..TemplateFields::default()
+            },
+        ];
+        for agent in [
+            LaunchHarness::Bash,
+            LaunchHarness::Zsh,
+            LaunchHarness::AntigravityAcp,
+        ] {
+            for fields in &command_side {
+                let fields = TemplateFields {
+                    agent: Some(agent),
+                    ..fields.clone()
+                };
+                let saved = template("undeclarable", fields.clone());
+                let reason = command_agent_refusal(agent).unwrap();
+                assert_eq!(
+                    check_template_shape(&saved),
+                    Err(format!("agent type: {reason}")),
+                    "{fields:?}"
+                );
+                // Application on the Command tab refuses the same shape in the same words.
+                let command_tab = LauncherState {
+                    kind: Some(LauncherKind::Command),
+                    ..LauncherState::default()
+                };
+                let refusal = apply_template(&command_tab, &saved, &ctx).unwrap_err();
+                assert_eq!((refusal.field, refusal.reason), ("agent type", reason));
+            }
+            for kind in [Some(LauncherKind::Agent), None] {
+                let fields = TemplateFields {
+                    kind,
+                    agent: Some(agent),
+                    ..TemplateFields::default()
+                };
+                assert_eq!(
+                    check_template_shape(&template("agent-side", fields)),
+                    Ok(())
+                );
+            }
+        }
+        // An agent a command may declare keeps saving on a command template.
+        for agent in [LaunchHarness::Codex, LaunchHarness::Antigravity] {
+            assert_eq!(command_agent_refusal(agent), None);
+            let fields = TemplateFields {
+                kind: Some(LauncherKind::Command),
+                agent: Some(agent),
+                command: Some("agent {farhelm_args}".into()),
+                ..TemplateFields::default()
+            };
+            assert_eq!(check_template_shape(&template("declared", fields)), Ok(()));
+        }
     }
 }
 

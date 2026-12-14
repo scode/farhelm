@@ -300,7 +300,8 @@ impl Rows<'_> {
                 let mut options = LaunchHarness::BUILT_INS
                     .iter()
                     // A command template offers only the types a command may declare (R-GFBK1); a stored one
-                    // that is not shows as the "not offered" entry below, and applying the template refuses it.
+                    // that is not shows as the "not offered" entry below, its row refuses saving, and applying the
+                    // template refuses it.
                     .filter(|agent| fields.kind != Some(LauncherKind::Command) || agent.declarable_by_command())
                     .map(|&agent| ((agent, None), harness_label(agent).to_owned()))
                     .collect::<Vec<_>>();

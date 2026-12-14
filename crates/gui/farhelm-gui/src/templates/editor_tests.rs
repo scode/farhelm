@@ -560,6 +560,51 @@ fn a_generic_custom_command_template_cannot_be_saved_on_the_agent_tab(cx: &mut T
     assert!(saves(&mut helm).is_empty());
 }
 
+/// Why: switching an Antigravity (ACP) Agent template to Command used to show the agent as "not offered" yet save it,
+/// storing a template application always refuses (R-BKGDB, R-MDN9D). Specified: after the switch the agent stays
+/// visible with its refusal, Save is refused with application's reason and nothing is written; choosing an agent a
+/// command may declare clears the refusal and saves.
+#[gpui::test]
+fn a_direct_agent_switched_to_command_refuses_saving_until_replaced(cx: &mut TestAppContext) {
+    let acp = template(
+        "acp",
+        TemplateFields {
+            kind: Some(LauncherKind::Agent),
+            agent: Some(LaunchHarness::AntigravityAcp),
+            ..TemplateFields::default()
+        },
+    );
+    let (mut helm, cx) = open_header(cx, &[acp], None);
+    open_editor(&mut helm, "template-open-acp", cx);
+    assert!(!drawn(cx, "templates-agent-refusal"));
+    click(cx, "templates-switch-Command");
+    assert_eq!(draft(cx).fields.agent, Some(LaunchHarness::AntigravityAcp));
+    assert!(drawn(cx, "templates-agent-refusal"));
+    assert!(painted(cx).contains("Antigravity (ACP) (not offered)"));
+    click(cx, "templates-save");
+    let painted_text = painted(cx);
+    assert!(
+        painted_text.contains(
+            "Agent type: Antigravity (ACP) runs only as an agent launch. Choose it on the Agent tab."
+        ),
+        "{painted_text}"
+    );
+    assert!(saves(&mut helm).is_empty());
+
+    click(cx, "templates-agent");
+    click(cx, "templates-agent-option-Antigravity");
+    assert_eq!(draft(cx).fields.agent, Some(LaunchHarness::Antigravity));
+    assert!(!drawn(cx, "templates-agent-refusal"));
+    click(cx, "templates-save");
+    assert_eq!(
+        saves(&mut helm),
+        vec![(
+            "/api/templates/acp".into(),
+            json!({"kind": "command", "agent": "antigravity"})
+        )]
+    );
+}
+
 /// A retired value must be visible even though the picker no longer offers it. An unrelated edit
 /// cannot save the old choice. Replacing the choice lets that same edit through.
 #[gpui::test]

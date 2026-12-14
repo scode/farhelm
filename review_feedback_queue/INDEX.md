@@ -494,10 +494,6 @@ consequences.
   stale `SyncCredentialFile` test comment, TUI `hook_snapshot` for ACP, `ZDOTDIR` leak and wrong rule citations in
   `direct_agents.rs`, untested fd handoff wrappers, and `FakeDirectAgent` divergence.
 
-- [`trailing-acp-command-template-allows-direct-agent.md`](trailing-acp-command-template-allows-direct-agent.md) —
-  Template validation and the GUI editor allow saving Command templates declaring Antigravity (ACP), producing
-  unappliable templates.
-
 - [`trailing-acp-tooltip-empty-flags-line.md`](trailing-acp-tooltip-empty-flags-line.md) — Guarded Antigravity (ACP)
   launcher and session-row permission tooltips append an empty 'Flags: ' line.
 

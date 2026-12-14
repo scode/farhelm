@@ -65,6 +65,11 @@ nothing here is a current rule.
   normal update path still available; source: I0863.4.
 - 2026-12-12 (R-MDN9D, R-QWZHF): the `grok-build` plan applied Cursor's repair requirement to templates that select or
   declare old Grok. Even an agent's shortcut-only edit saves the whole template.
+- 2026-12-13 (R-MDN9D): the shared save check began refusing a command template (explicit Command kind or any command
+  field set) that declares a shell or a directly integrated agent such as Antigravity (ACP), which application already
+  refused on every use. Stored templates of that shape stay readable and repairable; the maintainer accepted that their
+  editor now offers Delete permanently with no Undo (R-95N90). Source: triage outcome
+  trailing-acp-command-template-allows-direct-agent, planned in the launcher-and-template-fixes plan.
 
 ## Composer and repository history
 

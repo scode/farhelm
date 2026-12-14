@@ -26,7 +26,7 @@
 
 use farhelm_proto::launcher::{
     LaunchCatalogModel, LaunchTemplate, LauncherKind, TEMPLATE_NAME_CAP, TemplateDestination,
-    TemplateFields, compatible_efforts,
+    TemplateFields, command_agent_refusal, compatible_efforts,
 };
 use farhelm_proto::{LaunchEffort, LaunchHarness, LaunchPermission};
 
@@ -242,12 +242,16 @@ impl Field {
         {
             return Some(reason);
         }
-        let shell = fields.agent.is_some_and(LaunchHarness::is_shell);
-        if self == Field::Agent && shell && fields.kind == Some(LauncherKind::Command) {
-            return Some(
-                "Bash and Zsh are shell session types. Choose one on the Agent tab.".to_owned(),
-            );
+        // The Command switch's agent menu leaves out shells and directly integrated agents, but switching an Agent
+        // template to Command keeps its agent, so the row says why it no longer fits, in application's words. A
+        // template with no switch never offers the agent row, so the "does not fit" refusal below covers it.
+        if self == Field::Agent
+            && fields.kind == Some(LauncherKind::Command)
+            && let Some(reason) = fields.agent.and_then(command_agent_refusal)
+        {
+            return Some(reason);
         }
+        let shell = fields.agent.is_some_and(LaunchHarness::is_shell);
         let custom = fields.agent.is_some_and(LaunchHarness::uses_custom_catalog);
         if self == Field::Yolo && fields.declares_custom_agent() && fields.yolo == Some(false) {
             return Some(farhelm_proto::launcher::CUSTOM_COMMAND_YOLO_REQUIRED.into());
