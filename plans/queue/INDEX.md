@@ -11,4 +11,4 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `direct-agent-surface-and-composer.md` — Fix direct-agent inert veil, async paste, IME, and composer notices (after `acp-supervisor-prompt-queue.md`, `prompt-history-drafts.md`)
 - [pending] `direct-agent-test-gaps.md` — Close direct-agent, agent-host, and /clear test and fixture gaps (after `direct-agent-supervisor-lifecycle.md`)
 - [in-flight 0ef1c0] `delete-leftover-agent-runs.md` — Let Delete and Replace stop verified unreachable leftover earlier agent runs automatically
-- [complete] `config-export-import.md` — Export and import Farhelm configuration between laptops
+- [landing 843ed0] `config-export-import.md` — Export and import Farhelm configuration between laptops
