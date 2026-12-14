@@ -53,13 +53,15 @@ The caller gives the reviewer a read-only checkout at the reviewed head (for a d
   base, and the ranges of the round's other plans.
 
 The reviewer (with shards, the lead) runs the commands itself at the start, keeping their standard error and exit
-status, together with `scripts/spec-for --map` and `scripts/spec-for check --warnings --list-open-questions` at head
-(when the checkout is not at head, with `--root` pointing at a checkout of head). A routing error, an unowned path, a
-revision that does not resolve, a routing command (`scripts/spec-for <paths>`, `--diff`, `--part`, `--map`) that fails,
-or a `check` error in a manifest or spec file the routing reads is incomplete coverage: report it, say what the caller
-must supply or fix, and never report the outcome as clean. Any other `check` error is reported for the calling flow's
-gate and does not make the outcome incomplete. With shards, "Fan-out over shards" says which reviewer runs which
-command.
+status, together with `scripts/spec-for --map` and, at head (when the checkout is not at head, with `--root` pointing at
+a checkout of head), `scripts/spec-for check --warnings --diff <base>..<head> --list-open-questions` for a diff (or
+`scripts/spec-for check --warnings <planned paths> --list-open-questions` at planning, omitting paths only when routing
+solely by `--part`). Filtering `--warnings` to the diff's touched paths keeps all repo errors and open questions in view
+without dumping hundreds of unrelated repo-wide warnings into context. A routing error, an unowned path, a revision that
+does not resolve, a routing command (`scripts/spec-for <paths>`, `--diff`, `--part`, `--map`) that fails, or a `check`
+error in a manifest or spec file the routing reads is incomplete coverage: report it, say what the caller must supply or
+fix, and never report the outcome as clean. Any other `check` error is reported for the calling flow's gate and does not
+make the outcome incomplete. With shards, "Fan-out over shards" says which reviewer runs which command.
 
 ## Reading the rules
 
@@ -73,26 +75,29 @@ nested legacy specs whole, the whole `## Summary` section of every listed summar
 part included), and the full rule-title index of every listed index-tier file (with `--shard N`, of that shard's files).
 Read all of it in full before judging anything:
 
-- For every file under "MUST READ IN FULL", read from line 1 through the end of what is listed (the file's last line for
-  nested legacy specs, or the heading that ends `## Summary` for summary-tier files, so the manifest front matter and
-  intro stay in view). Read whole listed ranges directly rather than slicing every file into small sequential chunks:
-  issue parallel file reads where your harness supports them (Claude Code's `Read` handles up to 25,000 tokens per call,
-  so whole files and summaries can be read in parallel batches and paginated only if a call clips or errors), or, with a
-  shell tool that caps output per call (Codex caps a tool response at about 10,000 tokens and drops the middle with
-  `…N tokens truncated…`), batch small files or `## Summary` sections within one call's budget and split only files that
-  exceed it.
+- For every file under "MUST READ IN FULL: SUMMARIES", prefer running the same routing command with `--summaries` added
+  to get every summary-tier file's routing manifest keys (`implements`, `implements_rules`, `depends`, `wire_depends`,
+  `exports`, `participants`, `parts`) and full `## Summary` section inline without dragging bulky `[[owns]]` or
+  `[[allowance]]` tables into context. Alternatively, read those files directly from line 1 through the heading that
+  ends `## Summary` in parallel batches (Claude Code's `Read` handles up to 25,000 tokens per call) or shell batches
+  within a per-call budget (Codex caps at about 10,000 tokens and drops the middle with `…N tokens truncated…`). For
+  "MUST READ IN FULL: NESTED LEGACY SPECS", read each listed legacy spec whole from line 1 through its last line using
+  parallel or budgeted reads, splitting only files that exceed one call's budget.
 - For every file under "MUST SCAN IN FULL: RULE INDEX", run the same routing command with `--index` added to print every
-  index-tier file's rule IDs and titles (or pinned rule summaries) inline, and scan every printed line in full
-  (splitting or reading directly if the tool output exceeds your harness's per-call budget).
+  index-tier file's rule IDs and titles (or pinned rule summaries) inline, and scan every printed line in full.
+- When `--summaries`, `--index`, or a large `git diff` exceeds your harness's inline tool-output limit, redirect it
+  **once** to a scratch file and read that file in bounded slices (with `Read` or shell slices) rather than re-running
+  `scripts/spec-for ... | sed` repeatedly or writing ad-hoc extraction scripts.
 
-After every read or `--index` command, verify both that the tool did not truncate or abbreviate the output (no
-partial-view or tail clip, no `…N tokens truncated…` middle omission, and no short preview pointing at a saved output
-file) and that you received line 1 through the target end; whenever anything was omitted or saved to a file, read the
-missing lines directly until the whole listed range is in view. Searching the files, by rule ID or by concept, never
-stands in for reading them: the searches under "Looking for what routing missed" come on top of the full read. Then
-judge each effect of the change against every rule that governs it, including rules whose wording does not match the
-change's words: for each effect, name the product behavior it changes and find every rule about that behavior, wherever
-it sits in the listed files.
+After every read, `--summaries`, or `--index` command, verify both that the tool did not truncate or abbreviate the
+output (no partial-view or tail clip, no `…N tokens truncated…` middle omission, and no short preview pointing at a
+saved output file) and that you received the full listed range; whenever anything was omitted or saved to a file, read
+the missing lines directly until the whole listed range is in view. Searching the files, by rule ID or by concept, never
+stands in for reading them: the searches under "Looking for what routing missed" come on top of the full read. When
+checking `[[owns]]`, `[[bookkeeping]]`, or `[[allowance]]` honesty on a touched module, inspect that module's manifest
+directly (`--summaries` intentionally omits those tables). Then judge each effect of the change against every rule that
+governs it, including rules whose wording does not match the change's words: for each effect, name the product behavior
+it changes and find every rule about that behavior, wherever it sits in the listed files.
 
 Beyond the must-read set, expand any rule or spec file in the rule index that the change plausibly touches (with
 `python3 -B scripts/spec-for expand [--rev REV] [--full] <R-XXXXX|PATH>...`; note that `expand <PATH>` prints spec text
@@ -105,7 +110,7 @@ version of a file than the one under review).
 
 ## Fan-out over shards
 
-When a routing command's must-read set is over one reviewer's target (about 65,000 tokens), `scripts/spec-for` warns,
+When a routing command's must-read set is over one reviewer's target (about 45,000 tokens), `scripts/spec-for` warns,
 splits it into shards of whole concerns, and prints a SHARDS block after the totals (JSON `shards`). A concern is a
 component and the product parts and shared contracts most of its code serves, so the rules about one piece of the
 product reach one reviewer; every shard also carries the root files. There is no fallback to reading less: the caller

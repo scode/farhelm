@@ -1294,7 +1294,7 @@ class ResolutionTest(unittest.TestCase):
             "MUST READ IN FULL: SUMMARIES (the whole `## Summary` section of each)",
             "MUST SCAN IN FULL: RULE INDEX (rule IDs and titles; `--index` prints inline, `expand` opens matches)",
             "DETAILS: read the detail section of every rule your change plausibly touches", "HISTORY:",
-            "TOTAL MUST-READ SPECS", "(one reviewer's target, 253.9 KB (about 65,000 tokens), applies to "
+            "TOTAL MUST-READ SPECS", "(one reviewer's target, 175.8 KB (about 45,000 tokens), applies to "
             "this total only)", "TOTAL NESTED LEGACY SPECS", "TOTAL PROCESS", "TOTAL ALL-IN",
         ):
             self.assertIn(heading, text)
@@ -1825,7 +1825,7 @@ class ShardingTest(unittest.TestCase):
 
     Past a size threshold the old listing told reviewers to fall back to searching the rest, and in a 2026-12-08
     experiment reviewers under that fallback read only a third to two thirds of the listed text. The maintainer replaced
-    the fallback with sharding: several reviewers of about 65,000 tokens each, each reading the root files and one
+    the fallback with sharding: several reviewers of about 45,000 tokens each, each reading the root files and one
     coherent share in full. These tests pin that the shares cover everything exactly once, never cut a concern, and keep
     related rules together.
     """
@@ -2244,7 +2244,7 @@ class ShardingTest(unittest.TestCase):
         repo.write(sharding_files())
         code, _, err = repo.cli("--map", "--shard-target", str(sf.SHARD_TARGET_TOKENS))
         self.assertEqual(code, 2)
-        self.assertIn("--shard, --shard-target and --index apply to a reading list", err)
+        self.assertIn("--shard, --shard-target, --summaries and --index apply to a reading list", err)
 
     def test_a_diffs_listing_shards_and_gives_one_shards_list(self):
         """The executor and the landing monitor route a diff, not paths, so `--shard` must work on `--diff` too, with
@@ -5032,6 +5032,95 @@ class PinnedRulesAndScopedBlastRadiusTest(unittest.TestCase):
         self.assertIn("crates/pin_a/CONTRACT.md", by_path_rule)
         self.assertEqual(by_path_rule["crates/pin_a/CONTRACT.md"]["tier"], "summary")
         self.assertNotIn("crates/pin_b/CONTRACT.md", by_path_rule)
+
+    def test_summaries_flag_prints_routing_manifest_and_summaries_without_owns_or_allowances(self):
+        """`--summaries` lets reviewers read all SUMMARY-tier specs inline without dragging bulky `[[owns]]` or
+        `[[allowance]]` tables into context or writing ad-hoc extraction scripts.
+
+        Spec: `--summaries` prints routing manifest keys (`summary`, `implements`, `depends`, etc.) plus `## Summary`
+        for every SUMMARY entry (including root files), omits `[[owns]]` blocks and INDEX-tier entries, honors
+        `--shard`, `--diff`, `--since`, and `--json`, and refuses `--index`, `--map`, or `--old` with exit 2.
+        """
+        repo = GitRepo(self)
+        repo.write(base_files())
+        base = repo.commit("base")
+
+        code, out, err = repo.cli("--summaries", "crates/gui/src/main.rs")
+        self.assertEqual(code, 0, err)
+        self.assertIn("## INTERNALS.md", out)
+        self.assertIn("## CONTRACT/global.md", out)
+        self.assertIn("## crates/gui/CONTRACT.md", out)
+        self.assertIn("  implements: alerts", out)
+        self.assertIn("- R-9GV1A: One window per helm.", out)
+        self.assertNotIn("[[owns]]", out, "bulky file-claim tables must stay out of --summaries")
+        self.assertNotIn("stays in crates/gui/src", out)
+        self.assertNotIn("## CONTRACT/alerts.md", out, "INDEX-tier part stays out of --summaries")
+
+        # JSON output carries structured entries plus --since metadata.
+        repo.write({"crates/gui/src/main.rs": "// v1\n"})
+        prev = repo.commit("v1")
+        repo.write({"crates/proto/src/lib.rs": "pub struct Frame(u8);\n"})
+        head = repo.commit("v2")
+        code, out, err = repo.cli("--summaries", "--json", "--diff", f"{base}..{head}", "--since", prev)
+        self.assertEqual(code, 0, err)
+        data = json.loads(out)
+        self.assertEqual(data["since"], prev)
+        self.assertIn("crates/proto/CONTRACT.md", data["newly_routed"])
+        by_path = {e["path"]: e for e in data["entries"]}
+        self.assertIn("crates/proto/CONTRACT.md", by_path)
+        self.assertIn("summary: Wire.", by_path["crates/proto/CONTRACT.md"]["summary_text"])
+
+        # Usage refusals.
+        self.assertEqual(repo.cli("--summaries", "--index", "crates/gui/src/main.rs")[0], 2)
+        self.assertEqual(repo.cli("--map", "--summaries")[0], 2)
+
+    def test_check_warnings_diff_filters_to_changed_paths_and_preserves_open_questions(self):
+        """Lead reviewers must be able to scope `check --warnings` to a diff's changed paths instead of dumping
+        hundreds of unrelated repo-wide warnings into context.
+
+        Spec: `check --warnings --diff <base>..<head> --list-open-questions` prints only warnings naming a path touched
+        by the diff, reports the count of other warnings, keeps all open questions unfiltered, prints 0 warnings on an
+        empty diff (never falling back to all warnings), and exits 2 when `--diff` is used without `--warnings`.
+        """
+        repo = GitRepo(self)
+        files = base_files()
+        # Two check-14 warnings in separate modules plus an open-question.
+        files["crates/helm/src/lib.rs"] = "// cites R-2A1RT from alerts\n"
+        files["crates/gui/src/main.rs"] = "// cites R-1SE55 from sessions\n"
+        files["crates/proto/CONTRACT.md"] = (
+            files["crates/proto/CONTRACT.md"].rstrip() + "\n\nopen-question: Should frames be little endian?\n"
+        )
+        repo.write(files)
+        base = repo.commit("base")
+
+        # Edit only crates/helm/src/lib.rs.
+        repo.write({"crates/helm/src/lib.rs": "// cites R-2A1RT from alerts (updated)\n"})
+        head = repo.commit("edit helm only")
+
+        code, out, err = repo.cli("check", "--warnings", "--diff", f"{base}..{head}", "--list-open-questions")
+        self.assertEqual(code, 0, err)
+        self.assertIn("crates/helm/src/lib.rs", err)
+        self.assertNotIn("crates/gui/src/main.rs", err)
+        self.assertIn("1 other warnings name none of crates/helm/src/lib.rs", err)
+        self.assertIn("open-question: crates/proto/CONTRACT.md: R-5PR0T:", out)
+
+        # JSON mode carries filtered warnings and other_warnings.
+        code, out, err = repo.cli("check", "--json", "--warnings", "--diff", f"{base}..{head}")
+        self.assertEqual(code, 0, err)
+        data = json.loads(out)
+        self.assertEqual(len(data["warnings"]), 1)
+        self.assertEqual(data["other_warnings"], 1)
+
+        # Empty diff shows 0 warnings and counts all warnings in other_warnings (no fallback to dumping all).
+        code, out, err = repo.cli("check", "--json", "--warnings", "--diff", f"{base}..{base}")
+        self.assertEqual(code, 0, err)
+        empty = json.loads(out)
+        self.assertEqual(empty["warnings"], [])
+        self.assertEqual(empty["other_warnings"], 2)
+
+        # Usage errors: --diff without --warnings, or bad revision.
+        self.assertEqual(repo.cli("check", "--diff", f"{base}..{head}")[0], 2)
+        self.assertEqual(repo.cli("check", "--warnings", "--diff", "nonexistent-rev-deadbeef")[0], 2)
 
 
 if __name__ == "__main__":
