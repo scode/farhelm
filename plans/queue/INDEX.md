@@ -7,7 +7,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [blocked] `codex-profile-launches.md` — Move Codex launches off the deprecated `-c` flag
 - [pending] `acp-supervisor-prompt-queue.md` — Move ACP prompt queueing into a single supervisor queue (after `acp-viewer-step-order.md`, `queued-prompt-delivery.md`, `clear-and-restart.md`)
 - [pending] `maintainer-harness-tooling.md` — Fix maintainer drift, brick-test, boat, and screenshot harnesses
-- [in-flight bb67c9] `settings-dialogs-and-focus.md` — Fix Settings closing, dialogs, Wayland paste spec, and focus-return loose ends
+- [complete] `settings-dialogs-and-focus.md` — Fix Settings closing, dialogs, Wayland paste spec, and focus-return loose ends
 - [in-flight 212c1b] `tunnels-and-transcript-links.md` — Fix direct-agent link parity and tunnel error, overlay, hover, and consent handling (after `reply-file-path-links.md`)
 - [in-flight 118d09] `direct-agent-runtime-stability.md` — Fix direct-agent ACP protocol parsing, stream sizing, link loss, and startup failures
 - [in-flight 5b092b] `direct-agent-supervisor-lifecycle.md` — Fix direct-agent Stop, Restart, Delete, reclaim, and pipe-inheritance lifecycle bugs (after `agent-run-cleanup.md`, `acp-failed-session-uninstall.md`)
