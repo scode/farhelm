@@ -226,7 +226,15 @@ open questions are input for the spec-compliance review.
 13. (warning) history words in current rules;
 14. (warning) owned code citing a part's rules when its module neither implements that part nor pins those rules in
     `implements_rules`;
-15. (listed) every `open-question:`, for `--list-open-questions`.
+15. (listed) every `open-question:`, for `--list-open-questions`;
+16. (warning) a rule's summary, title or detail prose names a repository file (backticked, outside code blocks, with
+    check 9's path reading, `looks_like_path`) whose own routing does not list that rule: `resolve` for the file must
+    list the rule's spec file at the full, summary or index tier, and an index-tier listing pinned to specific rules
+    must pin this one. A token names the file it is at the repository root or in the spec's module (both is
+    ambiguous and skipped); a bare name found in neither counts only when exactly one tracked file has it, so `lib.rs`
+    names nothing while the root's `Cargo.toml` is still checked. Spec files, the nested legacy specs, `spec-lore/`,
+    `lore/` and files whose routing already fails are skipped. The warning names both files, so `--warnings` filtered
+    by either shows it.
 
 Subcommands
 -----------
@@ -279,6 +287,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import difflib
+import functools
 import json
 import os
 import posixpath
@@ -1282,6 +1291,11 @@ class Mapping:
     retired: set[str]
     shape_errors: list[str]
     manifest_errors: list[str]
+    # `rule_part_map`'s answer, built on first use. The specs and parts it reads are fixed once `load_mapping` returns,
+    # and check 16 calls `resolve` (which asks for the map) once per path a rule names.
+    _rule_part_cache: dict[str, tuple[str, str]] | None = dataclasses.field(
+        default=None, init=False, repr=False, compare=False
+    )
 
     @property
     def has_root(self) -> bool:
@@ -1297,7 +1311,12 @@ class Mapping:
         return index
 
     def rule_part_map(self) -> dict[str, tuple[str, str]]:
-        """Every rule ID defined in a root product part: `rule_id -> (part_name, spec_path)`."""
+        """Every rule ID defined in a root product part: `rule_id -> (part_name, spec_path)`.
+
+        Memoized: callers share one dict and must not modify it.
+        """
+        if self._rule_part_cache is not None:
+            return self._rule_part_cache
         out: dict[str, tuple[str, str]] = {}
         for name, path in self.parts.items():
             spec = self.specs.get(path)
@@ -1305,6 +1324,7 @@ class Mapping:
                 continue
             for rule_id in spec.rules:
                 out.setdefault(rule_id, (name, path))
+        self._rule_part_cache = out
         return out
 
 
@@ -1978,10 +1998,14 @@ def root_files(mapping: Mapping, listing: Listing) -> None:
     listing.add("CONTRACT/global.md", "global product part", SUMMARY, every_shard=True)
 
 
+@functools.cache
 def glob_regex(pattern: str) -> re.Pattern:
     """Translate a trigger path pattern: `*` and `?` stay within one path segment, `**` crosses segments.
 
     Python's fnmatch lets `*` cross `/`, which would make `crates/*.rs` match every Rust file in every crate.
+
+    Cached because `resolve` translates every trigger's patterns on each call, and check 16 resolves every path a rule
+    names, one call each; a pattern's translation never changes, so the cache cannot change a result.
     """
     out, index = [], 0
     while index < len(pattern):
@@ -4699,17 +4723,26 @@ def run_checks(mapping: Mapping) -> CheckResult:
     # 8. Budgets.
     errors += budget_errors(mapping)
 
-    # 9. Paths named in backticks exist.
-    basenames = {posixpath.basename(p) for p in tree.paths}
+    # 9. Paths named in backticks exist. The lookup tables are shared with check 16, which resolves the same tokens.
+    paths_by_basename: dict[str, list[str]] = {}
+    for p in sorted(tree.paths):
+        paths_by_basename.setdefault(posixpath.basename(p), []).append(p)
+    basenames = paths_by_basename.keys()
     top_level = frozenset(p.split("/")[0] for p in tree.paths)
     roots_by_base: dict[str, frozenset[str]] = {".": top_level}
-    for spec in mapping.specs.values():
-        base = nearest_module(mapping, spec.path) or "."
+
+    def path_roots(base: str) -> frozenset[str]:
+        """The first segments a slash token may start with in a spec of module `base` (see `looks_like_path`)."""
         roots = roots_by_base.get(base)
         if roots is None:
             prefix = base + "/"
             roots = top_level | {p[len(prefix):].split("/")[0] for p in tree.paths if p.startswith(prefix)}
             roots_by_base[base] = roots
+        return roots
+
+    for spec in mapping.specs.values():
+        base = nearest_module(mapping, spec.path) or "."
+        roots = path_roots(base)
         for number, line, in_code in spec.lines:
             if in_code or "`" not in line:
                 continue
@@ -4762,7 +4795,83 @@ def run_checks(mapping: Mapping) -> CheckResult:
         f"{rule.path}: {rule.id}: {question}"
         for rules in rule_index.values() for rule in rules for question in rule.open_questions
     ]
+
+    # 16. Repository files a rule names, whose own routing must list that rule.
+    warnings += unrouted_rule_paths(mapping, path_roots, paths_by_basename)
     return CheckResult(errors, warnings, sorted(open_questions))
+
+
+def named_file(tree: Tree, base: str, path: str, paths_by_basename: dict[str, list[str]]) -> str | None:
+    """The one tracked file a path token in a spec of module `base` names, or None when it names no file or several.
+
+    Check 9 accepts a token that exists relative to the repository root, relative to the spec's module, or (without a
+    slash) as the basename of any file. Check 16 needs the file itself. A token found at the root or under the module
+    names that file, even a bare name other files share (a rule saying "the root `Cargo.toml`" means that one); found
+    in both places it reads two ways and names nothing. Only a bare name found in neither falls back to the basename,
+    and then only when exactly one tracked file carries it (`ring.rs` yes, `lib.rs` in a tree with many no).
+    """
+    candidates = {path} & tree.paths
+    if base != ".":
+        candidates |= {join(base, path)} & tree.paths
+    if not candidates and "/" not in path:
+        candidates = set(paths_by_basename.get(path, ()))
+    return next(iter(candidates)) if len(candidates) == 1 else None
+
+
+def unrouted_rule_paths(
+    mapping: Mapping, path_roots: Callable[[str], frozenset[str]], paths_by_basename: dict[str, list[str]]
+) -> list[str]:
+    """Check 16 (warning): a rule names a repository file whose own routing does not list that rule.
+
+    A rule that names a file is usually a rule about that file, yet whoever changes the file reads only what
+    `spec-for <file>` lists. When that listing misses the rule's spec file (or, for a spec listed at the index tier with
+    pinned rules, misses the rule itself), the rule is invisible to exactly the change it governs: the classic case is
+    a `[[bookkeeping]]` mark that turns a named file's routing off. The answer comes from `resolve` itself, so this
+    check can never disagree with what a reviewer is actually handed.
+
+    Only unambiguous tracked files count (`named_file`). Spec files (they route through their own blast radius), the
+    nested legacy specs, `spec-lore/` and `lore/` (history, not code a rule governs) are left out, and so is a file
+    whose routing already fails (an unclaimed file in a mixed directory is check 2's error). Each warning names the
+    spec file and the named file, so `check --warnings` filtered by either one shows it.
+    """
+    tree = mapping.tree
+    skipped_prefixes = (SPEC_LORE + "/", "lore/")
+    reached: dict[str, dict[str, Entry] | None] = {}
+    seen: set[tuple[str, str, str]] = set()
+    out: list[str] = []
+    for spec in sorted(mapping.specs.values(), key=lambda s: s.path):
+        base = nearest_module(mapping, spec.path) or "."
+        roots = path_roots(base)
+        for rule in spec.rules.values():
+            for token in _BACKTICK_TOKEN.findall(" ".join([rule.summary, rule.title, *rule.prose])):
+                raw = looks_like_path(token, roots)
+                path = named_file(tree, base, raw, paths_by_basename) if raw is not None else None
+                if (
+                    path is None
+                    or path in mapping.specs
+                    or is_structural(path)
+                    or path in NESTED_LEGACY_SPECS
+                    or path.startswith(skipped_prefixes)
+                    or (spec.path, rule.id, path) in seen
+                ):
+                    continue
+                seen.add((spec.path, rule.id, path))
+                if path not in reached:
+                    resolution = resolve(mapping, [path])
+                    reached[path] = None if resolution.errors else {e.path: e for e in resolution.entries}
+                entries = reached[path]
+                if entries is None:
+                    continue
+                listed = entries.get(spec.path)
+                if listed is not None and listed.tier in (FULL, SUMMARY, INDEX) and (
+                    not listed.pinned_rules or rule.id in listed.pinned_rules
+                ):
+                    continue
+                out.append(
+                    f"{spec.path}: {rule.id} names {path}, but routing {path} does not list "
+                    f"{'this rule' if listed is not None and listed.tier == INDEX else spec.path}"
+                )
+    return out
 
 
 @dataclasses.dataclass

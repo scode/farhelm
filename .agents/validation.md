@@ -1134,12 +1134,13 @@ systemd or SSH substrate ran.
   path a spec file names existing, byte budgets and summary caps held or carrying a recorded allowance and no allowance
   that waives nothing, shared contracts at their participants' nearest common module, every bullet of the root
   `AGENTS.md` "Instructions by path" list parsing, and no citation of the old root specs outside the material allowed to
-  keep one. History words in current rules, code citing a part's rules that its module does not declare, and
-  old-citation allowlist entries whose line no longer exists are warnings (`--warnings` prints them) for the
-  spec-compliance review, never failures. Seconds, no network, nothing compiled. It is a gate, not a judgment call: run
-  it before creating or updating a PR that edits a spec file or manifest, adds, moves or deletes a file, or adds or
-  changes a rule-ID citation, and in every landing round after the careful rebase (`plans/.agents/landing.md`, "A
-  landing round", step 4). CI runs it in the dprint job with the self-test below.
+  keep one. History words in current rules, code citing a part's rules that its module does not declare, a repository
+  file a rule names whose own routing does not list that rule, and old-citation allowlist entries whose line no longer
+  exists are warnings (`--warnings` prints them) for the spec-compliance review, never failures. Seconds, no network,
+  nothing compiled. It is a gate, not a judgment call: run it before creating or updating a PR that edits a spec file or
+  manifest, adds, moves or deletes a file, or adds or changes a rule-ID citation, and in every landing round after the
+  careful rebase (`plans/.agents/landing.md`, "A landing round", step 4). CI runs it in the dprint job with the
+  self-test below.
 - `python3 -B scripts/test-spec-for.py` — the self-test of `scripts/spec-for`, the routing tool of the module spec tree
   (each module's contract and internals files, the product parts of the root contract, the shared contracts): the spec
   file grammar, ownership by directory, claims and mixed directories, the resolution order and its two tiers,
