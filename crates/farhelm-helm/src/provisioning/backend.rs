@@ -676,6 +676,172 @@ pub(crate) trait ProvisioningBackend: Send + Sync {
     }
 }
 
+/// Offline provisioning backend used by test-built helms that did not inject
+/// a backend explicitly.
+///
+/// Matches [`crate::tensorlake::shell::OfflineShell`] and the offline
+/// Tensorlake API selected in `Tensorlake::production_with_delivery`: unit
+/// tests that assemble a helm through [`super::ProductionProvisioning::new`]
+/// (such as `rest_harness`) must never spawn real `ssh` against fixture
+/// hostnames like `*.sandbox.tensorlake.ai`, which resolve on the public
+/// internet and can stall credential delivery for the full
+/// [`COMMAND_TIMEOUT`] budget. Tests that intentionally exercise
+/// [`SystemBackend`] construct it directly.
+#[cfg(test)]
+pub(super) struct OfflineBackend;
+
+#[cfg(test)]
+impl OfflineBackend {
+    fn unavailable() -> BackendFailure {
+        BackendFailure::new("this test helm has no provisioning transport", "")
+    }
+}
+
+#[cfg(test)]
+#[async_trait]
+impl ProvisioningBackend for OfflineBackend {
+    async fn prepare_uninstall_access(
+        &self,
+        _state_dir: &Path,
+        _destination: &str,
+    ) -> anyhow::Result<crate::ssh::tailscale::TailscaleSshAccess> {
+        anyhow::bail!("this test helm has no provisioning transport")
+    }
+
+    async fn probe(&self, _target: &ProbeTarget) -> Result<ProbeObservation, BackendFailure> {
+        Err(Self::unavailable())
+    }
+
+    async fn inspect(&self, _target: &ProbeTarget) -> Result<ReachOutcome, BackendFailure> {
+        Err(Self::unavailable())
+    }
+
+    async fn ensure_directories(
+        &self,
+        _target: &ProvisioningTarget,
+        _directories: &[DirectorySpec],
+    ) -> Result<ActionOutcome, BackendFailure> {
+        Err(Self::unavailable())
+    }
+
+    async fn upload_path(
+        &self,
+        _target: &ProvisioningTarget,
+        _payload: &PreparedPayload,
+        _destination: &Path,
+        _temporary: &Path,
+    ) -> Result<ActionOutcome, BackendFailure> {
+        Err(Self::unavailable())
+    }
+
+    async fn install_path(
+        &self,
+        _target: &ProvisioningTarget,
+        _payload: &PreparedPayload,
+        _destination: &Path,
+        _temporary: &Path,
+        _mode: u32,
+    ) -> Result<ActionOutcome, BackendFailure> {
+        Err(Self::unavailable())
+    }
+
+    async fn install_bytes_checked(
+        &self,
+        _target: &ProvisioningTarget,
+        _content: &[u8],
+        _destination: &Path,
+        _temporary: &Path,
+        _mode: u32,
+        _expected: Option<ExpectedSettings<'_>>,
+    ) -> Result<ActionOutcome, BackendFailure> {
+        Err(Self::unavailable())
+    }
+
+    async fn daemon_reload(
+        &self,
+        _target: &ProvisioningTarget,
+    ) -> Result<ActionOutcome, BackendFailure> {
+        Err(Self::unavailable())
+    }
+
+    async fn enable_now(
+        &self,
+        _target: &ProvisioningTarget,
+        _unit: &str,
+        _unit_path: &Path,
+    ) -> Result<ActionOutcome, BackendFailure> {
+        Err(Self::unavailable())
+    }
+
+    async fn enable_linger(
+        &self,
+        _target: &ProvisioningTarget,
+    ) -> Result<ActionOutcome, BackendFailure> {
+        Err(Self::unavailable())
+    }
+
+    async fn restart(
+        &self,
+        _target: &ProvisioningTarget,
+        _unit: &str,
+    ) -> Result<ActionOutcome, BackendFailure> {
+        Err(Self::unavailable())
+    }
+
+    async fn inspect_uninstall(
+        &self,
+        _target: &ProvisioningTarget,
+        _unit: &str,
+        _launchd_domain: Option<&str>,
+        _paths: &[&Path],
+        _removed: &Path,
+    ) -> Result<UninstallInspection, BackendFailure> {
+        Err(Self::unavailable())
+    }
+
+    async fn disable(
+        &self,
+        _target: &ProvisioningTarget,
+        _unit: &str,
+    ) -> Result<ActionOutcome, BackendFailure> {
+        Err(Self::unavailable())
+    }
+
+    async fn remove_unit(
+        &self,
+        _target: &ProvisioningTarget,
+        _destination: &Path,
+    ) -> Result<ActionOutcome, BackendFailure> {
+        Err(Self::unavailable())
+    }
+
+    async fn stop(
+        &self,
+        _target: &ProvisioningTarget,
+        _unit: &str,
+        _farhelm_program: &Path,
+        _state_dir: &Path,
+    ) -> Result<ActionOutcome, BackendFailure> {
+        Err(Self::unavailable())
+    }
+
+    async fn remove_file(
+        &self,
+        _target: &ProvisioningTarget,
+        _path: &Path,
+    ) -> Result<ActionOutcome, BackendFailure> {
+        Err(Self::unavailable())
+    }
+
+    async fn remove_directory(
+        &self,
+        _target: &ProvisioningTarget,
+        _path: &Path,
+    ) -> Result<ActionOutcome, BackendFailure> {
+        Err(Self::unavailable())
+    }
+}
+
 /// Optional linger is the one host action real transport tests must not run
 /// against the developer's account.
 #[derive(Clone)]
