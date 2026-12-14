@@ -55578,3 +55578,35 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: Fixed as decided. Change `pukovxolnklzryrmsmurrpwvnqzwvuny`, bookmark
   `plan/direct-agent-startup-and-replay/04-replay-startup-notices`.
+
+## trailing-checkout-hook-output.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on main (`04a8d5a68`). `CONTRACT/checkouts.md` `R-20EX4` (lines 676-679) states: "their output
+  reaches the session's surface as notices before the agent takes over the pipes. The notices show while the agent
+  starts and stay when a stage or the agent's own setup fails, since they then say what went wrong".
+  `crates/farhelm-supervisor/src/direct_agent/CONTRACT.md` `R-8SQ2T` (lines 275-276) likewise promises stderr lines show
+  as checkout-preparation notices while starting. However, in
+  `crates/farhelm-supervisor/src/direct_agent/runtime.rs:89, 608-615`, `Core::on_stderr_line` caps startup notices at
+  `STARTUP_STDERR_NOTICES = 40` nonblank lines and silently stops emitting `NoticeKind::CheckoutPrep` notices past line
+  40 (with no omission indicator). Lines past 40 still feed `self.stderr_tail`, which is excerpted (at most 500 bytes)
+  into the session list's `Error` status string (`runtime.rs:1290-1297`), but `on_exited` (`runtime.rs:648-684`) never
+  emits the trailing stderr excerpt to the transcript. Thus, when a managed checkout's post-clone hook outputs more than
+  40 lines before failing, the transcript keeps only the first 40 progress lines and omits the failure message itself.
+  Not covered by queued plans, `BUGS.md`, or `review_feedback_queue/FILTER.md`. Not `clearly_settled` because
+  `STARTUP_STDERR_NOTICES = 40` is a deliberate bound in code and there are multiple reasonable solutions (emitting an
+  omission notice + trailing excerpt on startup failure, switching to a bounded rolling tail of notices, documenting the
+  40-line cap in `R-20EX4`/`R-8SQ2T`, or discarding).
+- Decision: Accepted Q2 per-item recommendation (`fix code`: The supervisor already keeps the trailing error lines in
+  memory for the session list's error excerpt; appending an omission note and that tail to the transcript on startup
+  failure is a small change that makes the transcript actually show why the hook failed.) on the 2026-12-12 triage page
+  (submission 1). The maintainer requires an actual-complexity gate.
+- Completion criteria: When a direct-agent run fails or ends before opening after hitting `STARTUP_STDERR_NOTICES` (40
+  lines) in `crates/farhelm-supervisor/src/direct_agent/runtime.rs`, emit an omission notice and the bounded trailing
+  stderr lines (`stderr_tail`) into the transcript so the failure reason appears on the session surface as `R-20EX4`
+  promises (without removing the bounded startup notice cap). Add a regression test for a verbose (>40 line) failing
+  startup/post-clone output. If execution reveals significant complexity the plan didn’t anticipate, use `queue block`
+  on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index
+  entry.
+- Execution: Fixed as decided. Change `vtkzxzommosnotklrnwrluvrvzrvzowz`, bookmark
+  `plan/direct-agent-startup-and-replay/05-checkout-hook-output`.

@@ -161,7 +161,8 @@ use crate::hosts::terminal::{Child, ProcessRoot, pin_child};
 /// The most stderr lines shown as notices while the agent starts (before
 /// it answers the handshake): what a managed checkout or a login shell
 /// prints then is the user's only view of it. Later stderr only feeds the
-/// error excerpt.
+/// error excerpt, and a start that fails past this many lines also shows
+/// its last lines ([`Core::show_capped_startup_output`]).
 const STARTUP_STDERR_NOTICES: u32 = 40;
 
 /// The not-a-reading-agent refusal a viewer or another agent gets while
@@ -389,6 +390,12 @@ pub(crate) struct Core {
     stdout: Lines,
     stderr: Lines,
     stderr_tail: VecDeque<String>,
+    /// The nonblank stderr lines seen while the protocol starts, past the
+    /// [`STARTUP_STDERR_NOTICES`] shown as notices too, so a start that
+    /// fails knows how many it did not show (R-8SQ2T). Checkpointed under
+    /// its old name, from when it counted only the notices shown: a
+    /// checkpoint from such a build holds at most the cap, so a run adopted
+    /// from one mid-start undercounts the lines it did not show.
     stderr_notices: u32,
     intents: VecDeque<Intent>,
     exit: Option<ExitV1>,
@@ -607,6 +614,11 @@ impl Core {
             unsaved_opening: None,
             deferred: false,
         };
+        // The phase viewers were last told is the restored run's own, before
+        // the driver's restore effects apply: told from the placeholder, a
+        // failed run would read as failing again and add its failed start's
+        // notices a second time (`Core::show_capped_startup_output`).
+        core.told_phase = core.direct_agent_phase();
         let mut out = Effects::default();
         core.driver.on_restored(&mut out);
         if !out.is_empty() {
@@ -840,9 +852,13 @@ impl Core {
             self.driver.phase(),
             DriverPhase::NotStarted | DriverPhase::Starting
         );
-        if starting && self.stderr_notices < STARTUP_STDERR_NOTICES {
-            self.stderr_notices += 1;
-            self.notice(NoticeKind::CheckoutPrep, text.clone());
+        // Every startup line is counted, past the cap too: a start that
+        // fails knows how many it did not show (R-8SQ2T).
+        if starting {
+            self.stderr_notices = self.stderr_notices.saturating_add(1);
+            if self.stderr_notices <= STARTUP_STDERR_NOTICES {
+                self.notice(NoticeKind::CheckoutPrep, text.clone());
+            }
         }
         if self.stderr_tail.len() >= MAX_STDERR_TAIL {
             self.stderr_tail.pop_front();
@@ -1418,17 +1434,63 @@ impl Core {
     /// the fresh events are taken: no change is published later than the
     /// events of a step after it, and none is missed by a step that emits
     /// nothing (a closed stdout settled by a later timer, say).
+    ///
+    /// A start that fails after more startup output than its notices
+    /// showed also gets its last lines added to the transcript, as notices
+    /// after the change ([`Core::show_capped_startup_output`]).
     fn note_phase(&mut self) {
         let phase = self.direct_agent_phase();
         if phase != self.told_phase {
+            let failed_start =
+                self.told_phase == DirectAgentPhase::Starting && phase == DirectAgentPhase::Failed;
             self.told_phase = phase;
             self.fresh.push(DirectAgentOutput::PhaseChanged { phase });
+            // After `told_phase` moves: the notices go through `emit`, which
+            // comes back here, and only the phase already told keeps them
+            // from being added twice.
+            if failed_start {
+                self.show_capped_startup_output();
+            }
             // Startup notices matter only while starting or after a failed
             // start (R-20EX4); once past that, the trim drops the oldest
             // events again.
             if !matches!(phase, DirectAgentPhase::Starting | DirectAgentPhase::Failed) {
                 self.transcript.unpin();
             }
+        }
+    }
+
+    /// After a start that failed (or ended before opening) printed more
+    /// startup output than the notices show, say how many lines went
+    /// unshown and show the last ones, which usually say why it failed
+    /// (R-8SQ2T, R-20EX4). The last lines are those the error excerpt keeps
+    /// (`stderr_tail`), past the notices already shown. Both it and the
+    /// count are checkpointed, so a run re-adopted while it starts still
+    /// tells the same when its start then fails; the notices are told
+    /// once, on the move to failed, and a re-adopted failed run already
+    /// holds them in its transcript.
+    fn show_capped_startup_output(&mut self) {
+        let past_cap = self.stderr_notices.saturating_sub(STARTUP_STDERR_NOTICES) as usize;
+        if past_cap == 0 {
+            return;
+        }
+        let shown = past_cap.min(self.stderr_tail.len());
+        let omitted = past_cap - shown;
+        if omitted > 0 {
+            let lines = if omitted == 1 { "line" } else { "lines" };
+            self.notice(
+                NoticeKind::CheckoutPrep,
+                format!("… {omitted} more {lines} of startup output not shown"),
+            );
+        }
+        let last: Vec<String> = self
+            .stderr_tail
+            .iter()
+            .skip(self.stderr_tail.len() - shown)
+            .cloned()
+            .collect();
+        for line in last {
+            self.notice(NoticeKind::CheckoutPrep, line);
         }
     }
 

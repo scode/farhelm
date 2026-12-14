@@ -740,6 +740,17 @@ retired: R-ZP6WB
   creation time stays unconfirmed (R-WW17C), so a device-number change across a reboot or remount refuses those rather
   than guessing; the confirmed decision's other parts stand (R-4DGJ9); source: the maintainer's planning answers of
   2026-12-13 for the `spec-text-accuracy` plan (triage outcome `trailing-spec-text-product-parts.md`).
+- 2026-12-13 (R-20EX4): the maintainer approved, word for word, bounding a directly integrated agent's live startup
+  notices and, when capped output then fails or ends before the agent opens, appending an omission notice and the
+  trailing output lines so the failure reason still shows; the same text records that a bounded prefix of the current
+  run's notices is kept ahead of a long conversation replay. Before it, the notices stopped silently at 40 lines, so a
+  verbose post-clone command that failed showed its progress but not its error; source: the maintainer's planning
+  answers of 2026-12-13 for the `direct-agent-startup-and-replay` plan (triage outcomes
+  `trailing-checkout-hook-output.md`, `trailing-replay-startup-notices.md`).
+- 2026-12-14 (R-20EX4, R-8SQ2T): the summary and detail now say the omission notice comes only when lines are left out.
+  When capped output is only a few lines over the bound, the trailing lines already show everything past it, and the
+  code adds no notice, as R-8SQ2T says; the approved guarantee that the failure reason still shows is unchanged; source:
+  spec-compliance review at the landing of the `direct-agent-startup-and-replay` plan.
 
 ## Sessions list and session view
 
