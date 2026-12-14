@@ -3570,12 +3570,21 @@ async fn write_template_for_agent(
     // Even --no-quick-launch writes the merged template. An agent edit
     // cannot unset a saved declaration, and changing it alone would give
     // the same command another program's integration.
+    //
+    // The last sentence spares a second refusal round: removing only the
+    // declaration saves, because save checks leave assembled-launch
+    // placeholders to launch admission (R-1EEKC) so stacking templates can
+    // stay partial. A command that then runs on its own is refused at launch
+    // while it keeps `{farhelm_args}` or a resume command, since both need a
+    // declared agent type (R-4Y697, R-2XND9).
     if let Some(agent) = template.fields.agent
         && agent.is_retired()
     {
         return Err(crate::sessions::invalid_request(format!(
             "{} is no longer offered. Choose another --agent for an Agent template. \
-             For a command, omit --agent on create or remove the saved agent type in the Templates dialog.",
+             For a command, omit --agent on create or remove the saved agent type in the Templates dialog. \
+             If that command will run on its own without an agent type, also remove {{farhelm_args}} and any \
+             resume command; a template meant only for stacking can keep them.",
             agent.display_name()
         )));
     }
@@ -11861,7 +11870,10 @@ mod tests {
     /// Clearing a pre-upgrade mark through the CLI still saves the template.
     /// Refuse before approval and keep both the mark and the saved choice.
     /// A saved command needs the Templates dialog to remove its declaration.
-    /// Omitting --agent on edit would leave that declaration in place.
+    /// Omitting --agent on edit would leave that declaration in place. The
+    /// refusal also says that a command left to run on its own must drop
+    /// `{farhelm_args}` and its resume command, which the save would accept
+    /// but launch would refuse, so the user is not sent round a second time.
     #[farhelm_testtrace::test]
     async fn clearing_a_cursor_templates_quick_launch_mark_requires_a_valid_agent_edit() {
         check_shortcut_only_edit(farhelm_proto::LaunchHarness::Cursor).await;
@@ -11918,7 +11930,8 @@ mod tests {
         assert_eq!(kind, ErrorKind::InvalidRequest);
         assert!(
             message.contains(harness.display_name())
-                && message.contains("remove the saved agent type in the Templates dialog"),
+                && message.contains("remove the saved agent type in the Templates dialog")
+                && message.contains("also remove {farhelm_args} and any resume command"),
             "{message}"
         );
         assert!(h.state.approvals.list().is_empty());

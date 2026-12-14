@@ -54504,3 +54504,29 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `uoskvzwukkvmtmuvvwptqtmyrlknpnkq`, bookmark
   `plan/retired-cursor-polish/05-cursor-repair-permissions`,
   [#5496](https://github.com/scode/farhelm/pull/5496/changes).
+
+## trailing-cursor-standalone-repair.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on main (04a8d5a6). In crates/farhelm-helm/src/agent_requests.rs:3521-3529, refusing a retired
+  agent in a template write says:
+  `"{agent} is no longer offered. Choose another --agent for an Agent template. For a command, omit --agent on create or remove the saved agent type in the Templates dialog."`
+  Removing only the agent type in the Templates dialog (crates/gui/farhelm-gui/src/templates/fields.rs:168-171) lets the
+  template save because CONTRACT/templates.md R-1EEKC and crates/farhelm-helm/src/launches/CONTRACT.md R-MDN9D defer
+  assembled-launch placeholder checks to launch (so partial stacked templates can still save). However, a formerly
+  standalone Cursor or old Grok command template still carries `{farhelm_args}` (required by
+  CONTRACT/session-creation.md R-4Y697) and possibly a resume command (R-2XND9), both of which
+  crates/farhelm-proto/src/session_launch.rs:220-243 refuses at launch when no agent type is declared (with clear
+  field-specific messages). Applies to retired old Grok command templates too. Not covered by FILTER.md (deterministic
+  CLI refusal).
+- Decision: Accepted Q4 per-item recommendation (`fix code`: Adding one short phrase to the refusal text saves a
+  frustrating two-step repair loop for both Cursor and old Grok command templates at essentially zero cost.) on the
+  2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
+- Completion criteria: In crates/farhelm-helm/src/agent_requests.rs:3524-3528, extend the retired-agent template refusal
+  hint to note that if a command template will run on its own without a declared agent type, you should also remove
+  `{farhelm_args}` and any resume command (preserving partial templates meant for stacking). Update any affected
+  refusal-text tests. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that
+  plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `rmkorunzunlroynomtwzwvrsmrzpykrx`, bookmark
+  `plan/retired-cursor-polish/06-cursor-standalone-repair`,
+  [#5497](https://github.com/scode/farhelm/pull/5497/changes).

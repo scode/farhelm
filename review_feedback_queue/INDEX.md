@@ -708,9 +708,6 @@ consequences.
 - [`trailing-slash-empty-settings.md`](trailing-slash-empty-settings.md) — With no choices available, the menu closes
   and tells you to reopen a list it cannot show.
 
-- [`trailing-cursor-standalone-repair.md`](trailing-cursor-standalone-repair.md) — Following the advice for repairing a
-  saved Cursor command can still leave it unable to launch alone (also check retired Grok (old) during triage).
-
 - [`trailing-close-busy.md`](trailing-close-busy.md) — A tunnel finishing its close can erase the explanation of a later
   failed Cmd-click.
 
