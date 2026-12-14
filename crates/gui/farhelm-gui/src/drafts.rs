@@ -46,11 +46,11 @@
 //! ## Prompt drafts
 //!
 //! A directly integrated agent's prompt editor is not over a pushed value: nothing the helm pushes is ever its text.
-//! What it shares with the drafts above is the lifetime rule. What the user typed, the attachments they added to it
-//! and the agent command Tab completed in it outlive the editor's view for as long as the UI session does
+//! What it shares with the drafts above is the lifetime rule. What the user typed, the attachments they added to it and
+//! the agent command name Farhelm wrote into it (R-F8PMQ) outlive the editor's view for as long as the UI session does
 //! ([`PromptDrafts`]), so a view the session pane makes again (a session reopened, a surface rebuilt) opens on the
-//! draft where the user left it. A reset drops them with the UI session (R-PFA82), because the store remembers which
-//! UI session its drafts belong to and forgets them all when another one asks.
+//! draft where the user left it. A reset drops them with the UI session (R-PFA82), because the store remembers which UI
+//! session its drafts belong to and forgets them all when another one asks.
 
 use std::collections::HashMap;
 
@@ -373,15 +373,14 @@ impl DraftInput {
 // ---- Prompt drafts --------------------------------------------------------------------------------------------------
 
 /// A prompt the user was writing to a directly integrated agent: its text, the attachments already uploaded for it
-/// (each as the name its chip shows and the host path the prompt will carry), and the agent command Tab completed in
-/// it.
+/// (each as the name its chip shows and the host path the prompt will carry), and the agent command name Farhelm wrote
+/// into it ([`crate::direct_agent::Completed`]).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct PromptDraft {
     pub(crate) text: String,
     pub(crate) attachments: Vec<(HostText, String)>,
-    /// The agent command Tab completed into `text`, while `text` still holds its name. The text alone cannot say it:
-    /// an agent's `clear ` completes to `/clear  `, which read as typed is Farhelm's `/clear`, so a view made again
-    /// without this would discard queued prompts where the user picked a prompt for the agent (R-51AQN, R-P8XKC).
+    /// The agent command name Farhelm wrote into `text` (Tab's completion, or a prompt put back), while `text` still
+    /// holds it; the text alone cannot say what was picked (R-F8PMQ, R-51AQN).
     pub(crate) completed: Option<crate::direct_agent::Completed>,
 }
 

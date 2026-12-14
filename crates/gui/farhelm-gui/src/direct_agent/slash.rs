@@ -9,8 +9,8 @@
 //! followed by more text, lists that setting's advertised choices in the same menu, the active one marked. So
 //! Backspace, undo, a paste or a draft restored from an earlier view can never leave the menu showing something the
 //! text does not say. The only state besides the text is whether the menu is open, which row is highlighted, whether
-//! the user closed it, and which agent command Tab last completed while the draft still holds its name ([`Slash`],
-//! [`Completed`]).
+//! the user closed it, and which agent command name Farhelm last wrote into the draft (Tab's completion, or a recalled
+//! or put-back prompt's escaped name) while the draft still holds it ([`Slash`], [`Completed`]).
 //!
 //! ## What a command does
 //!
@@ -39,11 +39,12 @@
 //! sentence, escaped, and names the row by that sentence (R-67S0N). The raw values go back to the agent only: in the
 //! prompt an agent command sends and in a `SetConfigOption`'s IDs. Tab puts a command or choice in the editor in its
 //! escaped spelling ([`farhelm_proto::text::escaped`]), never raw, since the editor draws its text as it is and a
-//! direction override or an invisible character there would hide what the draft says (R-TVR0D). Sending reads that
-//! spelling back: a choice is matched by its escaped ID as well as its raw one, and a prompt that starts with the
-//! escaped name of a command the agent advertised has that name put back raw ([`typed`]). The escaping spells a
-//! literal `<U+` as an escape of its own, so no other text has the same spelling and the reading back is exact. For an
-//! ordinary name the two spellings are the same and nothing changes.
+//! direction override or an invisible character there would hide what the draft says (R-TVR0D). Sending reads a choice
+//! back by its escaped ID as well as its raw one. A command's name goes back raw only through the view's record of a
+//! name Farhelm itself wrote into the draft ([`Completed`]); text the user typed or pasted goes out as written, even
+//! when it looks exactly like an escaped name. The editor cannot tell the two apart by their text: a literal `<U+202E>`
+//! typed by the user is not escaped again when shown, so it reads the same as the escaped spelling of a real U+202E.
+//! For an ordinary name the two spellings are the same and nothing changes.
 
 use farhelm_proto::direct_agent::{ConfigCategory, ConfigChoice, ConfigOption, SessionMeta};
 use farhelm_proto::text::{escaped, is_presentation_unsafe};
@@ -478,10 +479,15 @@ impl Entry {
 /// A built-in runs only from a draft that is one line and starts with its slash, as the menu's own reading
 /// ([`query`]) requires: `/clear` followed by a line break, or with spaces before its slash, is text the user means to
 /// send, and is sent verbatim rather than clearing the conversation. A line break is any of [`breaks_line`]'s, and
-/// only trailing spaces and tabs on that one line are forgiven. A prompt naming an advertised command in the escaped spelling Tab wrote has the name put back raw
-/// ([`agent_prompt`]).
+/// only trailing spaces and tabs on that one line are forgiven.
+///
+/// A prompt goes out exactly as written, even when its first word is the escaped spelling of an advertised command:
+/// typed or pasted text is the user's, and reading such a word back to the raw name would let the agent's choice of
+/// name put characters the user never saw into what they send (R-P8XKC, R-TVR0D). Only a name Farhelm itself put in
+/// the editor is read back, and the view does that through the record it keeps of it ([`Completed`]), before ever
+/// calling this.
 pub(crate) fn typed(text: &str, meta: &SessionMeta) -> Run {
-    let prompt = || Run::Prompt(agent_prompt(text, meta));
+    let prompt = || Run::Prompt(text.to_owned());
     if text.contains(breaks_line) {
         return prompt();
     }
@@ -512,70 +518,72 @@ pub(crate) fn typed(text: &str, meta: &SessionMeta) -> Run {
     }
 }
 
-/// `text` as the prompt to send: unchanged, unless it starts with `/` and the escaped spelling of an advertised command
-/// whose raw name differs from it, followed by whitespace or nothing, which is how Tab completes such a command. That
-/// spelling is put back raw, so the agent gets its own command; the rest of the text is the user's and goes as typed.
-fn agent_prompt(text: &str, meta: &SessionMeta) -> String {
-    let Some(rest) = text.strip_prefix('/') else {
-        return text.to_owned();
-    };
-    let word_end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-    let (word, tail) = rest.split_at(word_end);
-    meta.commands
-        .iter()
-        .find(|command| {
-            let spelled = escaped(&command.name);
-            spelled != command.name && spelled == word
-        })
-        .map_or_else(
-            || text.to_owned(),
-            |command| format!("/{}{tail}", command.name),
-        )
-}
-
-/// `text` as the editor shows it when the view puts a prompt back in the editor (a history walk, a prompt put back
-/// after a reattach): unchanged, unless it starts with `/` and a word holding an invisible or direction-changing
-/// character, followed by whitespace or nothing. That word is written in its escaped spelling, as Tab writes an
-/// advertised command's name, so such a character an agent put in a command's name never sits in the editor unseen
-/// (R-TVR0D, R-67S0N). The rest of the text is the user's and stays as it was.
+/// `prompt` as the editor shows it when the view puts a sent prompt back in the editor (a history walk, a prompt put
+/// back after a reattach), with the record of the name it escaped: the text is unchanged, and the record `None`, unless
+/// it starts with `/` and a word holding an invisible or direction-changing character, followed by whitespace or
+/// nothing. That word is written in its escaped spelling, as Tab writes an advertised command's name, so such a
+/// character an agent put in a command's name never sits in the editor unseen (R-TVR0D, R-67S0N). The rest of the
+/// text is the user's and stays as it was. Both come from one reading of the prompt, because the record holds only
+/// while the editor's text starts with exactly the spelling written here ([`Completed::intact`]).
 ///
 /// The word is escaped whether or not the agent still advertises it. A prompt that once completed an agent command
 /// holds that command's raw name, and the agent may withdraw the command before the user walks back to it; a check
 /// against the advertised commands would then put the raw name in the editor (a landing review found exactly that).
-/// Sending reads an advertised command's spelling back to its raw name ([`agent_prompt`]); a word no command claims
-/// any more goes out in the escaped spelling the editor shows.
+/// The record of the word escaped here lets sending read it back to the raw name while the agent advertises that
+/// command; a word no command claims any more goes out in the escaped spelling the editor shows ([`Completed::run`]).
 ///
 /// Only a word with such a character is touched, never one merely spelled differently by the escaping: the escaping is
 /// not idempotent (a literal `<U+` gains an escape of its own), and some entries are already in the editor's spelling,
 /// such as a draft cleared with Ctrl+C after Tab completed a command, or a withdrawn command's escaped name sent
 /// earlier. Escaping those again would show, and send, a name no command has.
-pub(crate) fn editor_spelling(text: &str) -> String {
-    let Some(rest) = text.strip_prefix('/') else {
-        return text.to_owned();
+pub(crate) fn put_back(prompt: &str) -> (String, Option<Completed>) {
+    let Some(rest) = prompt.strip_prefix('/') else {
+        return (prompt.to_owned(), None);
     };
     let word_end = rest.find(char::is_whitespace).unwrap_or(rest.len());
     let (word, tail) = rest.split_at(word_end);
-    if word.chars().any(is_presentation_unsafe) {
-        format!("/{}{tail}", escaped(word))
-    } else {
-        text.to_owned()
+    if !word.chars().any(is_presentation_unsafe) {
+        return (prompt.to_owned(), None);
     }
+    let spelled = format!("/{}", escaped(word));
+    let shown = format!("{spelled}{tail}");
+    let record = Completed {
+        name: word.to_owned(),
+        spelled,
+        restored: true,
+    };
+    (shown, Some(record))
 }
 
-// ---- An agent command Tab completed --------------------------------------------------------------------------------
+// ---- A command name Farhelm wrote into the draft -------------------------------------------------------------------
 
-/// The agent command plain Tab last wrote into the draft, kept so that Enter sends what the user picked even after the
-/// menu has closed (R-51AQN, R-P8XKC). Most agent commands close the menu as they complete, since the space after the
-/// name makes the draft no menu query, and that drops the highlighted row. Without this record Enter would read the
-/// draft as typed, and the agent's choice of name decides what that means: an advertised `clear ` (spaces are legal
-/// in a name) completes to `/clear  `, which trimming reads as Farhelm's `/clear`, discarding queued prompts where the
-/// user picked a prompt for the agent.
+/// The agent command name Farhelm last wrote into the draft itself, kept because the draft's text alone cannot say
+/// what the user picked. It is the only way a name in the editor's escaped spelling goes back to the agent raw: text
+/// the user typed or pasted is sent exactly as written, even when it spells an advertised command the way Tab would
+/// (R-P8XKC, R-TVR0D). Two things write such a name.
 ///
-/// The record holds while the draft still starts with the name exactly as Tab wrote it, followed by whitespace or
+/// Plain Tab on an agent command ([`Completed::of`]), so that Enter sends what the user picked even after the menu has
+/// closed (R-51AQN). Most agent commands close the menu as they complete, since the space after the name makes the
+/// draft no menu query, and that drops the highlighted row. Without this record Enter would read the draft as typed,
+/// and the agent's choice of name decides what that means: an advertised `clear ` (spaces are legal in a name)
+/// completes to `/clear  `, which trimming reads as Farhelm's `/clear`, discarding queued prompts where the user picked
+/// a prompt for the agent.
+///
+/// A prompt the view puts back in the editor (a history walk, a prompt put back after a reattach) whose leading name
+/// [`put_back`] had to escape: the prompt went out with that raw name, and sending it again sends it the same way
+/// while the agent still advertises the command.
+///
+/// For a name the escaping had to change, a paste over any part of it, or of text that spells it anywhere in the draft,
+/// ends the record even when it puts back the very same characters ([`Completed::pasted_over`]): the name is then the
+/// user's text, and typed or pasted text goes out as written. Typing over it ends it as any edit of the name does,
+/// except a key that replaces a selected character with itself, which leaves the text as it was and reports no change
+/// at all.
+///
+/// The record holds while the draft still starts with the name exactly as it was written, followed by whitespace or
 /// nothing ([`Completed::tail`]). Typing arguments after it keeps it, unless they turn the draft into one of
 /// Farhelm's own choice queries (after an agent's `model`, `/model pro`, or `/model ` with only a space typed); any edit
 /// inside the name ends it for good, since the view drops a record the draft no longer bears out as soon as it sees the
-/// change, so the same text typed again later is the user's own and reads as typed.
+/// change, so the same text typed again later is the user's own and goes out literally.
 ///
 /// While it holds, the record is also the menu's pick: an edit that opens the menu again over the intact name (a
 /// Backspace over the space after it) highlights the command's row ([`Completed::row_id`]), and an arrow that leaves the
@@ -586,8 +594,11 @@ pub(crate) fn editor_spelling(text: &str) -> String {
 pub(crate) struct Completed {
     /// The command's raw name, as the agent advertised it: what a click on its row sends.
     name: String,
-    /// What Tab wrote for the name: `/` and the name's escaped spelling, without any space Tab added after it.
+    /// What Farhelm wrote for the name: `/` and the name's escaped spelling, without any space Tab added after it.
     spelled: String,
+    /// Whether the name came back with a prompt rather than from Tab. Whitespace after a restored name is the prompt's
+    /// own and is sent with it; after a Tab completion it is Tab's space, and goes, as a click on the row sends none.
+    restored: bool,
 }
 
 impl Completed {
@@ -597,6 +608,7 @@ impl Completed {
             Entry::Agent { name, .. } => Some(Completed {
                 name: name.clone(),
                 spelled: format!("/{}", escaped(name)),
+                restored: false,
             }),
             Entry::Builtin(_) | Entry::Choice { .. } => None,
         }
@@ -625,15 +637,46 @@ impl Completed {
         self.tail(draft).is_some()
     }
 
+    /// Whether pasting `pasted` over `selection` (the active selection, a byte range of the draft, empty at the caret)
+    /// may put the user's own text where Farhelm wrote the name, so that the record no longer says who wrote it. The
+    /// text alone cannot say: a paste of the same characters over the name leaves a draft that still starts with it,
+    /// though the name in it is then the user's (R-3K9DF).
+    ///
+    /// True when the selection starts inside the name, and also whenever the pasted text holds the name's spelling,
+    /// wherever it lands. The editor reports only its active selection, while the composer can carry further cursors
+    /// (Alt+click) that a paste writes at too, so a paste before the slash at a second cursor would otherwise go
+    /// unseen. The second test errs toward sending the draft literally, never toward the raw name; a paste after the
+    /// name that does not spell it, such as an argument after Tab, leaves the record as it was.
+    ///
+    /// Always false for a name the escaping leaves as it is (`clear`, `review`): reading it back changes nothing that
+    /// is sent, so a paste cannot smuggle anything in, and the record is then only the user's pick, which typing
+    /// leaves alone too. Ending it there would be worse than useless: paste an argument naming `clear` after the
+    /// agent's `clear ` and delete it again, and the draft would read as Farhelm's own `/clear` (R-P8XKC).
+    ///
+    /// Two multi-cursor cases stay unseen: on Wayland a paste of another application's text at a second cursor,
+    /// whose text is not known in time ([`TextInput::on_paste`]), and a paste at a second cursor of the very
+    /// characters it replaces inside the name, which leaves the name as Farhelm wrote it.
+    ///
+    /// [`TextInput::on_paste`]: crate::components::TextInput::on_paste
+    pub(crate) fn pasted_over(&self, selection: &std::ops::Range<usize>, pasted: &str) -> bool {
+        // `spelled` is `/` and the escaped name; the escaped name without its slash is what a paste can repeat.
+        let name = &self.spelled[1..];
+        if name == self.name {
+            return false;
+        }
+        selection.start < self.spelled.len() || pasted.contains(name)
+    }
+
     /// The id of the command's menu row ([`row_id`]), which the menu highlights while the record holds.
     pub(crate) fn row_id(&self) -> SharedString {
         agent_row_id(&self.name)
     }
 
-    /// What Enter does with `draft` on the strength of this record: the agent's prompt, as a click on the command's
-    /// row sends it when nothing but whitespace follows the name, or with what the user typed after it. `None` once
-    /// the name was edited, or once the agent no longer advertises the command; the caller then reads the draft as
-    /// typed, but must still never let that become Farhelm's `/clear` in place of this pick (R-51AQN).
+    /// What Enter does with `draft` on the strength of this record: the agent's prompt with the raw name, as a click on
+    /// the command's row sends it when nothing but Tab's whitespace follows the name, or with the rest of the draft
+    /// after it. `None` once the name was edited, or once the agent no longer advertises the command; the caller then
+    /// reads the draft as typed, which sends the escaped spelling as shown, but must still never let that become
+    /// Farhelm's `/clear` in place of this pick (R-51AQN).
     pub(crate) fn run(&self, draft: &str, meta: &SessionMeta) -> Option<Run> {
         let tail = self.tail(draft)?;
         if !meta
@@ -643,16 +686,20 @@ impl Completed {
         {
             return None;
         }
-        let tail = if tail.trim().is_empty() { "" } else { tail };
+        let tail = if !self.restored && tail.trim().is_empty() {
+            ""
+        } else {
+            tail
+        };
         Some(Run::Prompt(format!("/{}{tail}", self.name)))
     }
 }
 
 // ---- The open menu's state -----------------------------------------------------------------------------------------
 
-/// The menu's state besides the draft: its layer, its anchor, the highlighted row, the agent command Tab completed and
-/// whether the user closed the menu. Owned by the view; none of it outlives the view except the completed command,
-/// which the kept draft carries (`drafts::PromptDraft`).
+/// The menu's state besides the draft: its layer, its anchor, the highlighted row, the agent command name Farhelm wrote
+/// into the draft ([`Completed`]) and whether the user closed the menu. Owned by the view; none of it outlives the view
+/// except the completed command, which the kept draft carries (`drafts::PromptDraft`).
 #[derive(Default)]
 pub(crate) struct Slash {
     /// The open menu's layer, as last opened. The layer manager closes it on its own (Escape, a press outside, its
@@ -667,10 +714,11 @@ pub(crate) struct Slash {
     /// again ([`Shown::highlighted`]). Every edit drops it, since the rows change with the text, except that a menu an
     /// edit opens over an intact completed agent command highlights that command ([`Completed`]).
     pub(crate) highlighted: Option<SharedString>,
-    /// The agent command Tab last completed, while the draft still bears it out. Unlike the highlight it survives the
-    /// menu closing (by the completion itself, Escape, or anything else) and edits after the name, and is kept with
-    /// the draft when the view is made again (`drafts::PromptDraft`); it goes when the name is edited, another row is
-    /// completed or chosen with the arrows, or the view replaces the draft.
+    /// The agent command name Farhelm last wrote into the draft (Tab's completion, or a recalled or put-back prompt's
+    /// escaped name, [`put_back`]), while the draft still bears it out. Unlike the highlight it survives the menu
+    /// closing (by the completion itself, Escape, or anything else) and edits after the name, and is kept with the
+    /// draft when the view is made again (`drafts::PromptDraft`); it goes when the name is edited or another row is
+    /// completed or chosen with the arrows, and a history walk or put-back replaces it with the new draft's own record.
     pub(crate) completed: Option<Completed>,
     /// The user closed the menu over this draft (Escape, a press outside): it stays closed until their next edit.
     pub(crate) dismissed: bool,

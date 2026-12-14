@@ -216,12 +216,14 @@ is open it runs the highlighted command or choice (R-QHC43) or follows R-51AQN w
 highlighted; with the menu closed, a one-line draft that starts with its slash and is exactly `/clear`, or `/model` or
 `/effort` with or without a value (trailing spaces aside), runs that built-in command, while any other `/something`, and
 a built-in's name with a line break (U+2028 and U+2029 included) or with spaces before its slash, is sent as a prompt as
-typed, except that an agent's command Tab completed is not typed text: until its name is edited or another row is
-picked, Enter sends it, with anything typed after it, as a click on its row would, even when the draft would otherwise
-read as a built-in (an agent's `clear ` completes to `/clear  `) and after the view is made again, and R-51AQN governs
-while a menu is open over it, once the agent withdraws it, or once what is typed after it brings up Farhelm's own
-choices. Only with neither draft text nor completed attachments does Enter answer a waiting permission request with the
-option Up and Down picked (R-N40W8). A completed attachment alone is a prompt for Enter, sent or queued as above.
+typed, except that an agent's command Tab completed is not typed text: until its name is edited (for a name the escaping
+changed, a paste into it or one repeating its spelling counts, as R-51AQN says) or another row is picked, Enter sends
+it, with anything typed after it, as a click on its row would, even when the draft would otherwise read as a built-in
+(an agent's `clear ` completes to `/clear  `) and after the view is made again, and R-51AQN governs while a menu is open
+over that command, once the agent withdraws it, or once what is typed after it brings up Farhelm's own choices. Likewise
+a command name a history walk or a reattach put back escaped is read back as R-51AQN says. Only with neither draft text
+nor completed attachments does Enter answer a waiting permission request with the option Up and Down picked (R-N40W8). A
+completed attachment alone is a prompt for Enter, sent or queued as above.
 
 enforced_by: test:tests.rs::enter_sends_and_shift_enter_breaks_the_line,
 test:tests.rs::a_hidden_agent_clear_never_runs_the_builtin,
@@ -234,6 +236,8 @@ test:tests.rs::a_view_made_again_keeps_what_tab_completed,
 test:tests.rs::a_value_typed_after_an_agent_model_command_belongs_to_farhelms_choices,
 test:tests.rs::a_menu_reopened_over_a_completed_agent_command_keeps_it_picked,
 test:tests.rs::a_hidden_menu_reopened_over_a_completed_agent_clear_refuses_until_dismissed,
+test:tests.rs::a_pasted_argument_never_ends_the_pick_of_a_plainly_named_agent_command,
+test:tests.rs::an_unreadable_paste_over_a_plain_agent_command_keeps_the_pick,
 test:tests.rs::an_agent_command_named_like_a_choice_keeps_what_tab_completed,
 test:tests.rs::a_view_made_again_forgets_a_completion_the_user_replaced,
 test:tests.rs::the_arrows_move_the_menus_highlight_and_enter_or_a_click_runs_it,
