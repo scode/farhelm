@@ -55828,3 +55828,29 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and
   continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: change `unovuyqpounx` on `plan/settings-dialogs-and-focus/03-settings-search-selection-reset`, [#5476](https://github.com/scode/farhelm/pull/5476/changes).
+
+## trailing-close-question-discard-silent-noop.md
+
+- Outcome: `fix code`.
+- Assessment: Partly correct at 04a8d5a6. The silent-Discard behavior is still present in
+  crates/gui/farhelm-gui/src/settings/editing.rs:967-977: the Discard alternative closes Settings only when every live
+  edit is Dirty and permitted by an approval captured when the close question opened; otherwise it returns silently
+  without closing Settings, showing a message, or switching to the changed page. By contrast, Save's advance_loop
+  (editing.rs:693-698) calls reveal_save_failure(next.section()) for unpermitted drafts. However, one of the three
+  example async triggers in the report—the Codex auth.json native file picker—was removed in commit 38a6c2c35 (#5218,
+  noted in settings/credentials/editor.rs:5-6). The other two async triggers still exist on main: a custom agent catalog
+  push removing a dirty custom agent flips removed in custom_agents.rs:216-218, changing Editor::edit_revision
+  (:383-385); and an in-flight ntfy read answering can change stored.token_set, flipping token_will_clear() in
+  NtfyAlerts::edit_revision (ntfy.rs:779-781). Relevant rule: R-7HPJ6 (CONTRACT/settings-and-preferences.md:376-381)
+  requires changed drafts to stay in Settings for a fresh action, but does not specify silence.
+- Decision: Accepted Q3 per-item recommendation (`fix code`: Revealing the changed page on a declined Discard is a tiny
+  change that makes Discard consistent with Save and removes a confusing silent no-op.) on the 2026-12-12 triage page
+  (submission 1). The maintainer requires an actual-complexity gate.
+- Completion criteria: In the Settings close question's Discard handler
+  (crates/gui/farhelm-gui/src/settings/editing.rs), when an edit is no longer permitted by the captured approvals,
+  reveal the first unpermitted draft's section (matching Save's advance_loop behavior) so the user sees which page
+  changed instead of a silent no-op; optionally show a brief notice if appropriate. Add a regression test using one of
+  the still-live async routes (e.g. a custom agent deleted externally while the close question is open). If execution
+  reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and
+  continue the drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: change `pnsoyvqlsksk` on `plan/settings-dialogs-and-focus/04-close-question-discard-silent`, [#5478](https://github.com/scode/farhelm/pull/5478/changes).

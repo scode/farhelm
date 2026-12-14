@@ -317,9 +317,6 @@ consequences.
 
 ## Other: correctness, diagnostics, cleanup, or convenience
 
-- [`trailing-close-question-discard-silent-noop.md`](trailing-close-question-discard-silent-noop.md) — If a draft
-  changes while "Save changes before closing?" is open, Discard neither closes Settings nor explains why.
-
 - [`trailing-close-save-closes-over-inline-delete-question.md`](trailing-close-save-closes-over-inline-delete-question.md)
   — When a close-save finishes after the user opened an inline Delete question for a leftover Tensorlake sandbox or
   Podman container, Settings closes and drops the unanswered question.
