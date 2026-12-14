@@ -48,9 +48,9 @@ async fn check_launch(harness: LaunchHarness, profile: &Harness, trusted: bool) 
         }
         env.with_session(launch, farhelm_helm::CreateExtras::default(), async |id| {
             let mut terminal = Terminal::attach(env.sup, env.client, id, false).await?;
-            if evidence == TrustEvidence::CodexArgument && !trusted {
+            if evidence == TrustEvidence::CodexProfile && !trusted {
                 codex_stayed_untrusted(&mut terminal).await?;
-                check_codex_trust_argument(&terminal, env.work, false)?;
+                check_codex_trust_profile(&terminal, env.work, false)?;
                 return Ok(());
             }
             terminal
@@ -65,8 +65,8 @@ async fn check_launch(harness: LaunchHarness, profile: &Harness, trusted: bool) 
                 .await?;
             check_startup_through_composer(&mut terminal, harness).await?;
             match evidence {
-                TrustEvidence::CodexArgument => {
-                    check_codex_trust_argument(&terminal, env.work, true)?;
+                TrustEvidence::CodexProfile => {
+                    check_codex_trust_profile(&terminal, env.work, true)?;
                 }
                 TrustEvidence::PiExtension => {
                     check_pi_extension(&mut terminal, env.work, trusted).await?;
@@ -94,8 +94,9 @@ async fn check_launch(harness: LaunchHarness, profile: &Harness, trusted: bool) 
 enum TrustEvidence {
     /// Reaching the composer without a question is all the case checks.
     ComposerOnly,
-    /// Codex's process carries the trust argument; an explicit untrusted launch is checked too.
-    CodexArgument,
+    /// The per-session profile Codex's process was launched with carries the trust entry for the workspace; an
+    /// explicit untrusted launch is checked too.
+    CodexProfile,
     /// A project extension in the workspace loads only when the workspace is trusted; an explicit untrusted launch is
     /// checked too.
     PiExtension,
@@ -107,7 +108,7 @@ impl TrustEvidence {
     /// Whether the harness also offers an explicit untrusted launch that the case checks in a second workspace.
     fn has_untrusted_launch(self) -> bool {
         match self {
-            Self::CodexArgument | Self::PiExtension => true,
+            Self::CodexProfile | Self::PiExtension => true,
             Self::ComposerOnly | Self::ClaudeConfig => false,
         }
     }
@@ -118,7 +119,7 @@ impl TrustEvidence {
 fn trust_evidence(harness: LaunchHarness) -> TrustEvidence {
     use LaunchHarness::*;
     match harness {
-        Codex => TrustEvidence::CodexArgument,
+        Codex => TrustEvidence::CodexProfile,
         Pi => TrustEvidence::PiExtension,
         Claude => TrustEvidence::ClaudeConfig,
         Antigravity | Muse | Goose | Omp | GrokBuild | Grok | Cursor | OpenCode | Bash | Zsh
@@ -221,30 +222,59 @@ fn codex_open_restricted(screen: &str) -> bool {
         && screen.contains("untrusted folders stay disabled")
 }
 
-/// Read only the cwd-specific trust argument on the test terminal's pinned child. A vendor's default folder
-/// workflow would not prove that Farhelm expanded the explicit choice for this directory.
-fn check_codex_trust_argument(
+/// Read only the cwd-specific trust entry in the per-session profile that the test terminal's pinned child was
+/// launched with. A vendor's default folder workflow would not prove that Farhelm delivered the explicit choice for
+/// this directory.
+///
+/// Farhelm carries a Codex launch's workspace trust in `farhelm-<session>-<generation>.config.toml` in the Codex home,
+/// named by `--profile` (R-T7RS3); the deprecated `-c projects=…` override is gone from new launches. The shim writes
+/// it into the home Codex reports when asked, and for this unwrapped launch that is the home Codex resolves from its
+/// own environment, so the profile is found the same way: through the child's own `CODEX_HOME`, or `$HOME/.codex`
+/// when that is unset or empty, which is also the only place this Codex would read it from.
+/// It is read while the session is live, because Delete unlinks it.
+fn check_codex_trust_profile(
     terminal: &Terminal<'_>,
     work: &Path,
     trusted: bool,
 ) -> anyhow::Result<()> {
-    let child = terminal
-        .host
-        .status()
-        .child_root()
-        .context("Codex is no longer running")?;
     let work = std::fs::canonicalize(work)?;
     let key = serde_json::to_string(work.to_str().context("Codex workspace is not UTF-8")?)?;
     let level = if trusted { "trusted" } else { "untrusted" };
-    let expected = format!("projects={{{key}={{trust_level=\"{level}\"}}}}");
-    let cmdline = std::fs::read(format!("/proc/{}/cmdline", child.pid))?;
-    let args: Vec<_> = cmdline.split(|byte| *byte == 0).collect();
+    let expected = format!("projects = {{ {key} = {{ trust_level = \"{level}\" }} }}");
+    let args = split_cmdline(&read_child_proc(terminal, "cmdline")?)?;
     ensure!(
-        terminal.host.status().child_root() == Some(child)
-            && args
-                .windows(2)
-                .any(|pair| pair == [b"-c", expected.as_bytes()]),
-        "Codex did not receive the {level} override for this workspace"
+        !args.iter().any(|arg| arg == "-c"),
+        "Codex was launched with the deprecated -c override"
+    );
+    let name = args
+        .windows(2)
+        .find(|pair| pair[0] == "--profile")
+        .map(|pair| pair[1].clone())
+        .context("Codex was launched without its per-session --profile")?;
+    let environ = read_child_proc(terminal, "environ")?;
+    let variable = |name: &str| -> anyhow::Result<Option<String>> {
+        let prefix = format!("{name}=");
+        let value = environ
+            .split(|byte| *byte == 0)
+            .find_map(|entry| entry.strip_prefix(prefix.as_bytes()))
+            .filter(|value| !value.is_empty());
+        value
+            .map(|value| String::from_utf8(value.to_vec()))
+            .transpose()
+            .context("a Codex home variable is not UTF-8")
+    };
+    // A relative CODEX_HOME is relative to the working directory, which Codex shares with the shim that wrote the
+    // profile (R-R2YMX).
+    let home = match variable("CODEX_HOME")? {
+        Some(home) => work.join(home),
+        None => Path::new(&variable("HOME")?.context("Codex has neither CODEX_HOME nor HOME")?)
+            .join(".codex"),
+    };
+    let profile = std::fs::read_to_string(home.join(format!("{name}.config.toml")))
+        .with_context(|| format!("read Codex's per-session profile {name}"))?;
+    ensure!(
+        profile.lines().any(|line| line == expected),
+        "Codex's profile does not carry the {level} entry for this workspace"
     );
     Ok(())
 }

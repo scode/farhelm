@@ -327,16 +327,18 @@ const PROBE_COMPOSER: &[&str] = &["ask codex to do anything"];
 ///
 /// - the check, Farhelm's own Codex launch with no model, effort, permission or trust choice, so that no `-c` override
 ///   or hook-trust bypass is in it. Its `!` command must run inside the session's tree. The launch is not bare: an
-///   omitted permission is filled with Codex's guarded mode (R-MH24P), so every structured Codex launch Farhelm
-///   compiles carries permission flags, which is why the control below copies them rather than starting a bare
-///   `codex`.
-/// - the negative control, a command session running exactly the check's command line with `--no-daemon` taken out.
-///   Its `!` command must run under the private server: outside the session's tree, and below a process of the
-///   server's scope. This proves the fixture (a shared server is there, Codex uses it unless told otherwise, and shell
-///   mode goes through it) and pins the cause: the two command lines differ only by `--no-daemon`, so nothing else in
-///   the check's command line kept it off the server. Their environments are not compared beyond `CODEX_HOME`; both
-///   are sessions of the same supervisor in sibling workspaces, and no other variable is known to steer Codex's
-///   choice of server.
+///   omitted permission is filled with Codex's Guarded mode (R-MH24P), so every structured Codex launch Farhelm
+///   compiles carries `--approve-for-me` and names a per-session `--profile` holding Guarded's three settings and,
+///   with hooks off, nothing else (R-ANTM3, R-T7RS3). That is why the control below copies the command line, and the
+///   profile, rather than starting a bare `codex`.
+/// - the negative control, a command session running exactly the check's command line with `--no-daemon` taken out,
+///   against the same profile: the check's session Deletes its own copy when it ends, so the case writes the same
+///   bytes back under the same name before the control starts. Its `!` command must run under the private server:
+///   outside the session's tree, and below a process of the server's scope. This proves the fixture (a shared server
+///   is there, Codex uses it unless told otherwise, and shell mode goes through it) and pins the cause: the two command
+///   lines differ only by `--no-daemon` and read the same profile, so nothing else in the check's launch kept it off
+///   the server. Their environments are not compared beyond `CODEX_HOME`; both are sessions of the same supervisor in
+///   sibling workspaces, and no other variable is known to steer Codex's choice of server.
 ///
 /// The private home holds a dummy API key, so the probes need no vendor login and spend no turn, and the probes' Codex
 /// processes and the private server never read or write the real `~/.codex`, beyond what R-J8PDG requires: the
@@ -377,15 +379,20 @@ async fn codex_command_tree_probe(kind: LaunchHarness) -> DriftResult {
             }
             with_private_codex_daemon(profile.binary, home.path(), async |daemon| {
                 daemon_answers(profile.binary, home.path()).await?;
-                let checked_argv = env
+                let checked = env
                     .in_work(&positive)
                     .with_session(launch, farhelm_helm::CreateExtras::default(), async |id| {
                         let mut terminal = Terminal::attach(env.sup, env.client, id, false).await?;
                         codex_probe_ready(&mut terminal, &profile).await?;
                         check_child_words(&terminal, "cmdline", &["--no-daemon"])?;
-                        check_child_lacks_words(&terminal, &["-c", "--dangerously-bypass-hook-trust"])?;
+                        check_child_words(&terminal, "cmdline", &["--approve-for-me"])?;
+                        check_child_lacks_words(
+                            &terminal,
+                            &["-c", "--dangerously-bypass-hook-trust", "--enable"],
+                        )?;
                         check_child_words(&terminal, "environ", &[&home_entry])?;
                         let argv = child_argv(&terminal)?;
+                        let guarded = guarded_profile(&argv, home.path())?;
                         let tree = probe_shell_tree(&mut terminal, &positive).await?;
                         if !tree.inside {
                             return Err(anyhow::anyhow!(
@@ -397,9 +404,11 @@ async fn codex_command_tree_probe(kind: LaunchHarness) -> DriftResult {
                             .into());
                         }
                         println!("with --no-daemon, the shell command ran inside the session's process tree");
-                        Ok(argv)
+                        Ok((argv, guarded))
                     })
                     .await?;
+                let (checked_argv, (profile_path, profile_text)) = checked;
+                std::fs::write(&profile_path, profile_text).map_err(anyhow::Error::from)?;
                 let control_argv = without_no_daemon(&checked_argv)?;
                 let control = negative_control_command(&home_entry, &control_argv);
                 env.in_work(&negative)
@@ -442,6 +451,50 @@ async fn codex_command_tree_probe(kind: LaunchHarness) -> DriftResult {
         },
     )
     .await
+}
+
+/// Guarded's settings, the only ones the `base` check's per-session profile may carry (beside its header comment):
+/// the launch has hooks off and no effort, trust or endpoint, and Guarded is the permission Farhelm fills in. Spelled
+/// out here as the supervisor writes them (`agent_kind::codex`'s `GUARDED_LINES`), so a change on either side is seen.
+const GUARDED_PROFILE_LINES: [&str; 3] = [
+    "approval_policy = \"on-request\"",
+    "sandbox_mode = \"workspace-write\"",
+    "approvals_reviewer = \"auto_review\"",
+];
+
+/// The per-session profile the `base` check's Codex was launched with: its path in the private home and its text,
+/// after checking that `argv` names exactly one `--profile` and that the file holds Guarded's settings and nothing
+/// else ([`GUARDED_PROFILE_LINES`]).
+///
+/// Found in the private home because that is where the shim must have put it: the launch environment gives the login
+/// shell, the home probe and Codex the same `CODEX_HOME` (`codex_home_launch_env`), so a profile anywhere else would be
+/// a profile this Codex never reads. The text is returned so the negative control can run against the same file after
+/// the check's own Delete has removed it.
+fn guarded_profile(argv: &[String], home: &Path) -> anyhow::Result<(std::path::PathBuf, String)> {
+    let mut names = argv
+        .windows(2)
+        .filter(|pair| pair[0] == "--profile")
+        .map(|pair| pair[1].as_str());
+    let name = names
+        .next()
+        .context("the Guarded Codex launch named no per-session --profile")?;
+    anyhow::ensure!(
+        names.next().is_none(),
+        "the Codex launch named more than one --profile"
+    );
+    let path = home.join(format!("{name}.config.toml"));
+    let text = std::fs::read_to_string(&path).with_context(|| {
+        format!("read the per-session profile {name} in the private CODEX_HOME")
+    })?;
+    let settings: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect();
+    anyhow::ensure!(
+        settings == GUARDED_PROFILE_LINES,
+        "the per-session profile holds {settings:?}, not exactly Guarded's settings"
+    );
+    Ok((path, text))
 }
 
 /// The checked launch's command line with `--no-daemon` taken out: the negative control's argv. Exactly one

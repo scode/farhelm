@@ -97,6 +97,28 @@ printf '%s\n' 'grok 1.0.106'
         }
     }
 
+    /// Make the fake `codex` take its home probe's request and exit without
+    /// answering, as a wrapper that does not pass `app-server` through, or a
+    /// Codex too old to speak it, would. The probe is still logged
+    /// ([`Self::codex_home_probes`]), and ordinary launches are unchanged.
+    ///
+    /// Exiting at once, rather than hanging, keeps the launch off the
+    /// probe's thirty-second deadline; both are "no answer" to the shim,
+    /// which refuses the launch either way (R-JNRYZ).
+    pub(crate) fn stop_answering_codex_home_probes(&self) {
+        let program = self.bin.path().join("codex");
+        let script = std::fs::read_to_string(&program).expect("read the fake Codex");
+        assert!(
+            script.contains(CODEX_HOME_PROBE_ANSWER),
+            "premise: the fake Codex answers its home probe:\n{script}"
+        );
+        std::fs::write(
+            &program,
+            script.replace(CODEX_HOME_PROBE_ANSWER, ": no answer"),
+        )
+        .expect("rewrite the fake Codex");
+    }
+
     /// Configure the fixture-owned login home to find these fake harnesses.
     ///
     /// The production launcher deliberately uses a login shell, which may
@@ -254,10 +276,11 @@ printf '%s\n' 'grok 1.0.106'
         }
         if let Some(effort) = &selection.effort {
             match selection.harness {
-                LaunchHarness::Codex => argv.extend([
-                    "-c".to_string(),
-                    format!("model_reasoning_effort={}", effort.as_cli_arg()),
-                ]),
+                // Since protocol 106 the helm compiles no effort word into a
+                // Codex command: the supervisor writes the stored selection's
+                // effort into the launch's per-session profile (R-46AQ9), so
+                // the command this fixture stands in for carries none.
+                LaunchHarness::Codex => {}
                 LaunchHarness::Claude | LaunchHarness::Antigravity => {
                     argv.extend(["--effort".to_string(), effort.as_cli_arg().to_string()])
                 }
@@ -344,6 +367,10 @@ const CODEX_HOME_PROBE_ANSWER: &str =
 /// The file in the fixture's executable directory where the fake `codex`
 /// logs one line per home probe.
 const CODEX_HOME_PROBES: &str = "codex.home-probes";
+
+/// The words that open the launch failure the shim reports when Codex could
+/// not be asked for its home (`launch::home_probe_refusal`).
+const PROBE_REFUSAL: &str = "Farhelm could not ask Codex where its configuration folder is";
 
 /// Create the named fixture entry points without changing PATH.
 ///
@@ -485,12 +512,14 @@ exec {} fake-agent --script {} --record-home {} "$@"
 /// start command is `invocation` then `{farhelm_args}`, and the resume
 /// command adds the agent type's resume selector before `{farhelm_args}`,
 /// exactly the shape the helm's compiler composes (its own tests pin that
-/// table) around a program this fixture controls.
+/// table) around a program this fixture controls. A selection's wrapper
+/// prefix goes in front of both, as raw shell words, as the compiler puts it.
 pub(crate) fn fake_agent_launch(
     invocation: &str,
     selection: LaunchSelection,
 ) -> farhelm_proto::SessionLaunch {
-    let argv = shell_words::split(invocation).expect("a fixture invocation splits");
+    let mut argv = selection.wrapper_prefix.clone().unwrap_or_default();
+    argv.extend(shell_words::split(invocation).expect("a fixture invocation splits"));
     let suffix: Option<&[&str]> = match selection.harness {
         LaunchHarness::Claude => Some(&["--resume"]),
         LaunchHarness::Codex | LaunchHarness::Muse => Some(&["resume"]),
@@ -842,29 +871,20 @@ fn assert_forwarded(argv: &str, selection: &LaunchSelection) {
         }
     }
     if let Some(effort) = &selection.effort {
-        let expected = match selection.harness {
-            LaunchHarness::Codex => format!("model_reasoning_effort={}", effort.as_cli_arg()),
-            LaunchHarness::Claude | LaunchHarness::Antigravity => effort.as_cli_arg().to_string(),
-            LaunchHarness::Muse => effort.as_cli_arg().to_string(),
-            LaunchHarness::Goose => return,
-            LaunchHarness::Pi | LaunchHarness::Omp => effort.as_cli_arg().to_string(),
-            LaunchHarness::OpenCode => unreachable!("OpenCode has no supported effort"),
-            LaunchHarness::Cursor => unreachable!("Cursor has no supported effort"),
-            LaunchHarness::Grok
-            | LaunchHarness::GrokBuild
-            | LaunchHarness::Bash
-            | LaunchHarness::Zsh
-            | LaunchHarness::Custom
-            | LaunchHarness::AntigravityAcp => {
-                unreachable!("the fixture has no effort flag for this launch type")
-            }
-        };
+        let value = effort.as_cli_arg();
         let flag = match selection.harness {
-            LaunchHarness::Codex => "-c",
-            LaunchHarness::Claude | LaunchHarness::Antigravity => "--effort",
-            LaunchHarness::Muse => "--reasoning-effort",
+            // Codex's effort is in the per-session profile, which only the
+            // command line's `--profile` reveals here; the profile's contents
+            // are checked by
+            // `a_codex_launch_carries_its_overrides_in_a_per_session_profile`.
+            LaunchHarness::Codex => {
+                assert_codex_effort_is_off_the_command_line(&words);
+                None
+            }
+            LaunchHarness::Claude | LaunchHarness::Antigravity => Some("--effort"),
+            LaunchHarness::Muse => Some("--reasoning-effort"),
             LaunchHarness::Goose => return,
-            LaunchHarness::Pi | LaunchHarness::Omp => "--thinking",
+            LaunchHarness::Pi | LaunchHarness::Omp => Some("--thinking"),
             LaunchHarness::OpenCode => unreachable!("OpenCode has no supported effort"),
             LaunchHarness::Cursor => unreachable!("Cursor has no supported effort"),
             LaunchHarness::Grok
@@ -876,12 +896,12 @@ fn assert_forwarded(argv: &str, selection: &LaunchSelection) {
                 unreachable!("the fixture has no effort flag for this launch type")
             }
         };
-        assert!(
-            words
-                .windows(2)
-                .any(|pair| pair == [flag, expected.as_str()]),
-            "effort must reach the fake executable: {words:?}"
-        );
+        if let Some(flag) = flag {
+            assert!(
+                words.windows(2).any(|pair| pair == [flag, value]),
+                "effort must reach the fake executable: {words:?}"
+            );
+        }
     }
     // OMP's permission rides `--approval-mode` with a VALUE, so the pair —
     // not a bare flag — is the process-boundary witness; `always-ask` must
@@ -935,6 +955,29 @@ fn assert_forwarded(argv: &str, selection: &LaunchSelection) {
             "missing YOLO: {words:?}"
         );
     }
+}
+
+/// Fail unless a Codex command line that selected an effort carries it the
+/// way protocol 106 does: no `model_reasoning_effort` spelling and no `-c`
+/// word anywhere, and a `--profile` naming one of Farhelm's per-session
+/// profiles, which is where the supervisor put the effort (R-46AQ9).
+///
+/// A command line alone cannot show the effort any more; this pins only that
+/// nothing fell back to the deprecated `-c` override and that a profile was
+/// named for Codex to read it from.
+fn assert_codex_effort_is_off_the_command_line(words: &[String]) {
+    assert!(
+        !words
+            .iter()
+            .any(|word| word == "-c" || word.contains("model_reasoning_effort")),
+        "Codex's effort must not ride on its command line: {words:?}"
+    );
+    assert!(
+        words
+            .windows(2)
+            .any(|pair| pair[0] == "--profile" && pair[1].starts_with("farhelm-")),
+        "a Codex launch with an effort must name its per-session profile: {words:?}"
+    );
 }
 
 /// Send the already compiled launch an older helm on this protocol could send.
@@ -1037,12 +1080,15 @@ async fn structured_launches_forward_to_ready_processes_and_survive_a_fresh_gene
         assert_eq!(created.launch.agent_selection(), Some(&selection.clone()));
         let argv = observed_argv(&h, &created.id, 1).await;
         let words = shell_words::split(&argv).expect("default fake argv");
+        // A default Codex launch still names a profile (it carries the
+        // hooks), so `--profile` is no structured flag here; an effort
+        // spelling anywhere on the command line would be one.
         assert!(
             !words.iter().any(|word| {
                 matches!(
                     word.as_str(),
                     "--model" | "--effort" | "--yolo" | "--force" | "--always-approve"
-                ) || word.starts_with("model_reasoning_effort=")
+                ) || word.contains("model_reasoning_effort")
             }),
             "default selections must omit structured flags: {words:?}"
         );
@@ -1165,6 +1211,580 @@ async fn structured_launches_forward_to_ready_processes_and_survive_a_fresh_gene
         .expect("the explicitly created Muse session is listed");
     assert_eq!(muse.id, explicit_muse_id);
     assert_restart_refused(&h, &muse.id).await;
+}
+
+// ---- Codex's per-session profile ----
+//
+// Codex 0.177 deprecated the `-c` overrides Farhelm used to steer a launch, so
+// the supervisor hands the launch shim a profile to write into Codex's home
+// and names it with `--profile` (R-T7RS3, R-46AQ9). Codex reads that profile
+// only from the home it resolves itself and ignores one it cannot find, so
+// before writing, the shim asks Codex where that is: it runs the launch's own
+// program, behind the launch's own wrapper prefix, as `app-server --listen
+// stdio://` and reads `codexHome` from the reply (R-JNRYZ). When Codex cannot
+// be asked, the launch fails and says why, rather than guessing the login
+// shell's `$CODEX_HOME`. The fake `codex` answers the probe the way Codex
+// does (`CODEX_HOME_PROBE_ANSWER`).
+//
+// The unit tests pin how the profile is composed, how its probe is composed
+// and how the shim and the launch records treat it, one piece at a time;
+// these tests follow one session through a real supervisor, terminal host
+// and shim, where the pieces have to meet: the file lands where the
+// session's Codex will look, exists exactly while its launch can read it,
+// and the user's own `config.toml` beside it is never touched.
+
+/// Seams for a Codex profile test: the fixture's private login home and Bash,
+/// with the given hook setting.
+///
+/// The shim writes the profile into the home the fake Codex reports, which
+/// is its `CODEX_HOME`, else the one the login shell names, after its startup
+/// files ran (R-R2YMX, R-JNRYZ). The suite's private `CODEX_HOME` reaches
+/// that shell through the launch environment (`new_supervisor`), but a
+/// developer's own startup files could export another one and send the file
+/// into their real Codex home; the fixture-owned login home keeps those files
+/// out of the run, and its `PATH` finds the fake `codex` by name
+/// ([`FakeHarness::login_shell_seams`]). Scopes are off because nothing here
+/// is about them and these tests restart sessions, as `restart_with_resume`
+/// does.
+fn codex_profile_seams(
+    fixture: &FakeHarness,
+    agent_hooks: farhelm_supervisor::agent_kind::AgentHooks,
+) -> SupervisorSeams {
+    fixture.login_shell_seams(SupervisorSeams {
+        agent_hooks,
+        scopes: Arc::new(farhelm_supervisor::scope::ScopeManager::disabled()),
+        ..SupervisorSeams::default()
+    })
+}
+
+/// The names of Farhelm's per-launch profiles in `codex_home`, sorted; empty
+/// when the home does not exist, which is what a launch with nothing to
+/// override leaves.
+fn farhelm_profiles_in(codex_home: &std::path::Path) -> Vec<String> {
+    let entries = match std::fs::read_dir(codex_home) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Vec::new(),
+        Err(error) => panic!("list {}: {error}", codex_home.display()),
+    };
+    let mut names: Vec<String> = entries
+        .map(|entry| {
+            entry
+                .expect("read a Codex home entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .filter(|name| name.starts_with("farhelm-"))
+        .collect();
+    names.sort();
+    names
+}
+
+/// The profile file `name` in `codex_home`, read whole, failing unless it is
+/// there and private to the user (`0600`).
+fn read_private_profile(codex_home: &std::path::Path, name: &str) -> String {
+    let path = codex_home.join(format!("{name}.config.toml"));
+    let profile = std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("read the profile {}: {error}", path.display()));
+    let mode =
+        std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&path).unwrap().permissions());
+    assert_eq!(
+        mode & 0o777,
+        0o600,
+        "the profile {} is private to the user",
+        path.display()
+    );
+    profile
+}
+
+/// Fail unless `profile` declares both of Farhelm's conversation hooks.
+fn assert_profile_hooks(profile: &str) {
+    for hook in ["hooks.SessionStart = ", "hooks.Stop = "] {
+        assert!(
+            profile.lines().any(|line| line.starts_with(hook)),
+            "the profile lacks its {hook}hook:\n{profile}"
+        );
+    }
+}
+
+/// Fail unless `words` (one generation's observed argv) ends with the hooked
+/// Codex `{farhelm_args}` naming `profile`, preceded by `before` (the resume
+/// selector and conversation, or nothing for a start), and carries no `-c`.
+fn assert_hooked_codex_tail(words: &[String], before: &[&str], profile: &str) {
+    let tail = [
+        "--no-daemon",
+        "--dangerously-bypass-hook-trust",
+        "--enable",
+        "hooks",
+        "--profile",
+        profile,
+    ];
+    let expected: Vec<&str> = before.iter().copied().chain(tail).collect();
+    assert!(
+        words.len() >= expected.len() && words[words.len() - expected.len()..] == expected[..],
+        "the command must end with {expected:?}: {words:?}"
+    );
+    assert!(
+        !words.iter().any(|word| word == "-c"),
+        "a Codex launch must not use the deprecated -c override: {words:?}"
+    );
+}
+
+/// Bind `thread` as the Codex session's captured conversation and Restart
+/// onto it; returns the directory holding the transcript the Restart
+/// verified, which the caller keeps for the rest of the test.
+///
+/// Restart only ever resumes a captured conversation. The binding is
+/// supplied directly, with a transcript whose header names `thread` and the
+/// fixture's workspace; identity admission has its own tests.
+async fn restart_onto_codex_thread(
+    h: &Harness,
+    fixture: &FakeHarness,
+    session: &str,
+    thread: &str,
+) -> farhelm_teststate::TestDir {
+    let transcripts = farhelm_teststate::tempdir().expect("transcript directory");
+    let transcript = transcripts.path().join("codex-thread.jsonl");
+    let root = serde_json::json!({
+        "timestamp": "2026-09-19T12:00:05Z",
+        "type": "session_meta",
+        "payload": {
+            "source": "cli", "id": thread, "session_id": "codex-profile-runtime",
+            "cwd": fixture.work(),
+        }
+    });
+    std::fs::write(&transcript, format!("{root}\n")).expect("write the Codex transcript");
+    let locator = serde_json::json!({
+        "version": 1, "runtime_session_id": "codex-profile-runtime",
+        "session_file": transcript, "thread_id": thread, "resumable": true
+    });
+    h.sup
+        .record_conversation_for_test(session, &format!("codex:{locator}"))
+        .await;
+    h.client
+        .restart_session(session, true)
+        .await
+        .expect("restart the Codex session onto its conversation");
+    transcripts
+}
+
+/// Spec: a structured Codex session's launch carries its selected reasoning
+/// effort, its workspace trust and Farhelm's hooks in
+/// `farhelm-<session>-<generation>.config.toml` in the session's Codex home,
+/// written `0600`, and names it with `--profile` on the agent's command line,
+/// which holds no `-c` word and no effort spelling. Each launch asks Codex
+/// for its home once and gets an answer (a launch whose question went
+/// unanswered would not have started at all).
+/// Restart writes the next generation's profile, names that one, and removes
+/// the superseded file. Delete removes the session's profile. A
+/// `config.toml` the user already had in that home stays byte-for-byte
+/// unchanged throughout.
+///
+/// Why: since protocol 106 the helm compiles none of these settings into a
+/// Codex command, so this file is the only way the agent learns them; a
+/// launch whose file is missing or stale runs with Codex's defaults, and a
+/// lifecycle step that forgets to unlink leaves files accumulating in the
+/// user's Codex home (R-T7RS3, R-1C96D). Leaving `config.toml` alone is the
+/// reason for the profile at all (R-ZED3J, R-AHMF8). The pieces are unit
+/// tested separately; this is the one place they run together.
+#[farhelm_testtrace::test]
+async fn a_codex_launch_carries_its_overrides_in_a_per_session_profile() {
+    const THREAD: &str = "codex-profile-thread";
+    let fixture = fake_harness();
+    let h = harness_with_seams(
+        SupervisorTimeouts::default(),
+        codex_profile_seams(&fixture, farhelm_supervisor::agent_kind::AgentHooks::All),
+    )
+    .await;
+    let codex_home = private_codex_home(h.state.path());
+    std::fs::create_dir_all(&codex_home).expect("create the session's Codex home");
+    let config = codex_home.join("config.toml");
+    let user_config =
+        b"# The user's own settings\nmodel = \"users-model\"\n\n[projects.\"/elsewhere\"]\ntrust_level = \"untrusted\"\n";
+    std::fs::write(&config, user_config).expect("write the user's config.toml");
+    let selection = LaunchSelection {
+        custom_agent: None,
+        permission_flags: None,
+        harness: LaunchHarness::Codex,
+        model: None,
+        effort: Some(LaunchEffort::High.into()),
+        permissions: None,
+        wrapper_prefix: None,
+        container: None,
+        workspace_trust: Some(true),
+    };
+    let created = launch(&h, &fixture, selection).await;
+    let name = |generation: u32| format!("farhelm-{}-{generation}", created.id);
+    // The trust line names the working directory as the target host
+    // resolves it, which for this fixture is its canonical path.
+    let work = std::fs::canonicalize(fixture.work()).expect("canonicalize the workspace");
+    let trust_key = serde_json::to_string(work.to_str().expect("the workspace is UTF-8")).unwrap();
+    let check_profile = |generation: u32| {
+        let profile = read_private_profile(&codex_home, &name(generation));
+        for line in [
+            "model_reasoning_effort = \"high\"".to_string(),
+            format!("projects = {{ {trust_key} = {{ trust_level = \"trusted\" }} }}"),
+        ] {
+            assert!(
+                profile.lines().any(|candidate| candidate == line),
+                "generation {generation}'s profile lacks `{line}`:\n{profile}"
+            );
+        }
+        assert_profile_hooks(&profile);
+    };
+    let assert_config_untouched = |phase: &str| {
+        assert_eq!(
+            std::fs::read(&config).expect("the user's config.toml is still there"),
+            user_config,
+            "the user's config.toml changed {phase}"
+        );
+    };
+
+    // Generation 1 of the fixture's wrapper is the session's launch
+    // generation 0.
+    let argv = observed_argv(&h, &created.id, 1).await;
+    let words = shell_words::split(&argv).unwrap();
+    assert_hooked_codex_tail(&words, &[], &name(0));
+    assert_codex_effort_is_off_the_command_line(&words);
+    assert_eq!(fixture.codex_home_probes(), 1, "one probe per launch");
+    check_profile(0);
+    assert_eq!(
+        farhelm_profiles_in(&codex_home),
+        [format!("{}.config.toml", name(0))]
+    );
+    assert_config_untouched("at create");
+
+    let _transcripts = restart_onto_codex_thread(&h, &fixture, &created.id, THREAD).await;
+    let argv = observed_argv(&h, &created.id, 2).await;
+    let words = shell_words::split(&argv).unwrap();
+    assert_hooked_codex_tail(&words, &["resume", THREAD], &name(1));
+    assert_eq!(fixture.codex_home_probes(), 2, "the Restart asked again");
+    check_profile(1);
+    assert_eq!(
+        farhelm_profiles_in(&codex_home),
+        [format!("{}.config.toml", name(1))],
+        "the Restart removed the superseded generation's profile"
+    );
+    assert_config_untouched("by Restart");
+
+    h.client
+        .delete_session(&created.id)
+        .await
+        .expect("delete the Codex session");
+    assert_eq!(
+        farhelm_profiles_in(&codex_home),
+        Vec::<String>::new(),
+        "Delete removed the session's profile"
+    );
+    assert_config_untouched("by Delete");
+}
+
+/// Spec: a Codex launch with nothing for a profile to carry (hooks off, not
+/// Guarded, and no effort, workspace trust or custom endpoint) gets exactly
+/// `--no-daemon` from `{farhelm_args}`, with no `--profile`, never asks
+/// Codex for its home, writes no file into the session's Codex home and
+/// leaves no profile record in the launch directory.
+///
+/// Why: a profile is written only when it has something to say (R-T7RS3).
+/// Naming one anyway would make every plain Codex launch depend on a
+/// writable `$CODEX_HOME` (R-VPWKV) and leave a file to clean up for nothing,
+/// and the probe would run the user's wrapper a second time for nothing.
+#[farhelm_testtrace::test]
+async fn a_codex_launch_with_nothing_to_override_names_and_writes_no_profile() {
+    let fixture = fake_harness();
+    let h = harness_with_seams(
+        SupervisorTimeouts::default(),
+        codex_profile_seams(&fixture, farhelm_supervisor::agent_kind::AgentHooks::None),
+    )
+    .await;
+    // An explicit YOLO choice, as the helm records one: not Guarded, whose
+    // settings the profile would carry.
+    let selection = LaunchSelection {
+        custom_agent: None,
+        permission_flags: None,
+        harness: LaunchHarness::Codex,
+        model: None,
+        effort: None,
+        permissions: Some(LaunchPermission::Yolo),
+        wrapper_prefix: None,
+        container: None,
+        workspace_trust: None,
+    };
+    let created = launch(&h, &fixture, selection).await;
+    let argv = observed_argv(&h, &created.id, 1).await;
+    let words = shell_words::split(&argv).unwrap();
+    assert_eq!(
+        words.last().map(String::as_str),
+        Some("--no-daemon"),
+        "an empty profile leaves only --no-daemon: {words:?}"
+    );
+    assert!(
+        !words
+            .iter()
+            .any(|word| matches!(word.as_str(), "--profile" | "--enable" | "-c")),
+        "nothing to override names no profile: {words:?}"
+    );
+    assert_eq!(fixture.codex_home_probes(), 0, "no profile, no probe");
+    assert_eq!(
+        farhelm_profiles_in(&private_codex_home(h.state.path())),
+        Vec::<String>::new(),
+        "nothing to override writes no profile"
+    );
+    let records: Vec<String> = std::fs::read_dir(h.state.path().join("launch"))
+        .expect("list the launch directory")
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".codex-profile"))
+        .collect();
+    assert!(records.is_empty(), "no profile record: {records:?}");
+}
+
+/// Spec: a Codex launch behind the wrapper prefix `env CODEX_HOME=<dir>` gets
+/// its profile in `<dir>`, the home that wrapper gives Codex, and none in the
+/// login shell's home: the probe runs the session's own program behind the
+/// same prefix and answers with `<dir>`; the command names that profile,
+/// and Delete removes it from `<dir>`.
+///
+/// Why: before the probe, Farhelm wrote the profile into the login shell's
+/// home, so a wrapper that moved `CODEX_HOME` started Codex without the
+/// hooks, effort, trust or endpoint, with no sign of it; following the
+/// wrapper is why the probe exists (R-T7RS3, R-JNRYZ). The unit tests show
+/// the supervisor composing the probe's `bash -c` line from a wrapped
+/// command (`codex_profiles_carry_a_home_probe_of_the_launchs_own_program`)
+/// and a probe of a given line following a prefix
+/// (`a_home_probe_follows_a_wrapper_that_moves_the_home`) separately; only
+/// here does the composed line run through the real shim, and only here does
+/// the record Delete reads point into the wrapper's home.
+#[farhelm_testtrace::test]
+async fn a_wrapper_prefix_that_moves_codex_home_gets_the_profile_there() {
+    let fixture = fake_harness();
+    let h = harness_with_seams(
+        SupervisorTimeouts::default(),
+        codex_profile_seams(&fixture, farhelm_supervisor::agent_kind::AgentHooks::All),
+    )
+    .await;
+    let wrapped_home = farhelm_teststate::tempdir().expect("the wrapper's Codex home");
+    let wrapped_path = wrapped_home
+        .path()
+        .to_str()
+        .expect("the wrapper's Codex home is UTF-8");
+    let selection = LaunchSelection {
+        custom_agent: None,
+        permission_flags: None,
+        harness: LaunchHarness::Codex,
+        model: None,
+        effort: None,
+        permissions: None,
+        // Raw shell words, as a user types a prefix (R-NQHRB).
+        wrapper_prefix: Some(vec![
+            "env".to_string(),
+            format!("CODEX_HOME={}", shell_words::quote(wrapped_path)),
+        ]),
+        container: None,
+        workspace_trust: None,
+    };
+    let created = launch(&h, &fixture, selection).await;
+    let name = format!("farhelm-{}-0", created.id);
+    let argv = observed_argv(&h, &created.id, 1).await;
+    let words = shell_words::split(&argv).unwrap();
+    assert_hooked_codex_tail(&words, &[], &name);
+    assert_eq!(fixture.codex_home_probes(), 1, "one probe per launch");
+    assert_profile_hooks(&read_private_profile(wrapped_home.path(), &name));
+    assert_eq!(
+        farhelm_profiles_in(&private_codex_home(h.state.path())),
+        Vec::<String>::new(),
+        "nothing goes to the login shell's home"
+    );
+
+    h.client
+        .delete_session(&created.id)
+        .await
+        .expect("delete the Codex session");
+    assert_eq!(
+        farhelm_profiles_in(wrapped_home.path()),
+        Vec::<String>::new(),
+        "Delete removed the profile from the wrapper's home"
+    );
+}
+
+/// Spec: when Codex cannot be asked for its home (here a stand-in that takes
+/// the probe's request and exits without answering), the launch fails
+/// before Codex starts: the session ends in error, the error says which
+/// agent could not be asked, why, and what to check (`app-server`), and
+/// the session's hook log gets nothing. That no profile is written at all
+/// is for the shim's unit test (named below) to show: here the failed
+/// launch's cleanup would remove one that had been, so its absence proves
+/// nothing.
+///
+/// Why: the profile only works in the home Codex really reads, and without
+/// Codex's answer the login shell's home is a guess that is wrong exactly
+/// when a wrapper moved the home; a session started on that guess would
+/// run without its hooks, effort, trust, endpoint and, when Guarded, the
+/// settings that keep later conversations Guarded, with nothing to show for
+/// it. So a probe that gets no answer is a visible launch failure like any
+/// other (R-T7RS3, R-JNRYZ; the maintainer's call of 2026-12-14). The
+/// shim's unit test
+/// (`the_shim_writes_the_profile_where_the_probe_says_or_refuses_the_launch`)
+/// runs the shim on a probe it wrote itself into the spec; here the probe
+/// is the one the supervisor composes from the session's own program, and
+/// the refusal has to reach the session's status the way users see it.
+#[farhelm_testtrace::test]
+async fn a_codex_that_cannot_be_asked_fails_to_start_and_says_why() {
+    let fixture = fake_harness();
+    fixture.stop_answering_codex_home_probes();
+    let h = harness_with_seams(
+        SupervisorTimeouts::default(),
+        codex_profile_seams(&fixture, farhelm_supervisor::agent_kind::AgentHooks::All),
+    )
+    .await;
+    let selection = LaunchSelection {
+        custom_agent: None,
+        permission_flags: None,
+        harness: LaunchHarness::Codex,
+        model: None,
+        effort: None,
+        permissions: None,
+        wrapper_prefix: None,
+        container: None,
+        workspace_trust: None,
+    };
+    let created = launch(&h, &fixture, selection).await;
+    let (status, terminal) = failed_launch(&h, &created.id).await;
+    assert_eq!(fixture.codex_home_probes(), 1, "the shim did ask");
+    let SessionStatus::Error { detail, .. } = status else {
+        panic!("a launch whose probe got no answer must end in error, not {status:?}");
+    };
+    assert!(
+        detail.contains(PROBE_REFUSAL)
+            && detail.contains("it exited without naming a usable folder")
+            && detail.contains("app-server"),
+        "the error names the agent, the reason and what to check: {detail}"
+    );
+    // The fake's generation counter only moves when it runs as the agent,
+    // so its absence shows Codex itself never started.
+    assert!(
+        !terminal.contains("STRUCTURED-LAUNCH-GENERATION:"),
+        "Codex must not start without its profile:\n{terminal}"
+    );
+    assert!(
+        !h.state
+            .path()
+            .join("hook-log")
+            .join(format!("{}.log", created.id))
+            .exists(),
+        "a refused launch writes nothing to the hook log"
+    );
+
+    h.client
+        .delete_session(&created.id)
+        .await
+        .expect("delete the failed Codex session");
+}
+
+/// Spec: a Guarded Codex session compiled by the helm passes
+/// `--approve-for-me` on its command line, on start and on the resume
+/// Restart runs, and its per-session profile carries Guarded's three
+/// settings beside the hooks: `approval_policy = "on-request"`,
+/// `sandbox_mode = "workspace-write"` and
+/// `approvals_reviewer = "auto_review"`.
+///
+/// Why: `--approve-for-me` covers only the conversation the launch opens or
+/// resumes; the profile's settings keep the conversations a user starts
+/// later with `/new` or `/clear` Guarded too (R-ANTM3, R-T7RS3). The helm's
+/// tests pin the flag and the supervisor's tests the profile lines; only a
+/// real create shows that the selection the helm stores is the one the
+/// supervisor reads as Guarded, so both halves land on the same launch.
+#[farhelm_testtrace::test]
+async fn a_guarded_codex_launch_carries_approve_for_me_and_its_settings_in_the_profile() {
+    const THREAD: &str = "codex-guarded-thread";
+    // The compiled command runs `codex` by name, which the fixture's login
+    // `PATH` resolves; Farhelm puts its own directory first, so none may be
+    // there.
+    assert!(
+        !std::path::Path::new(farhelm_bin())
+            .with_file_name("codex")
+            .try_exists()
+            .unwrap(),
+        "premise: no codex beside the farhelm binary"
+    );
+    let fixture = fake_harness();
+    let h = harness_with_seams(
+        SupervisorTimeouts::default(),
+        codex_profile_seams(&fixture, farhelm_supervisor::agent_kind::AgentHooks::All),
+    )
+    .await;
+    let codex_home = private_codex_home(h.state.path());
+    let selection = LaunchSelection {
+        custom_agent: None,
+        permission_flags: None,
+        harness: LaunchHarness::Codex,
+        model: None,
+        effort: None,
+        permissions: Some(LaunchPermission::Guarded),
+        wrapper_prefix: None,
+        container: None,
+        workspace_trust: None,
+    };
+    let compiled = farhelm_helm::compile_agent_launch(selection.clone())
+        .expect("compile a Guarded Codex launch");
+    let created = h
+        .client
+        .create_session_with_extras(
+            &fixture.work().to_string_lossy(),
+            compiled,
+            None,
+            WIDE_COLS,
+            ROWS,
+            CreateExtras::default(),
+        )
+        .await
+        .expect("create the Guarded Codex session");
+    assert_eq!(created.launch.agent_selection(), Some(&selection));
+    let name = |generation: u32| format!("farhelm-{}-{generation}", created.id);
+    let check_profile = |generation: u32| {
+        let profile = read_private_profile(&codex_home, &name(generation));
+        for line in [
+            "approval_policy = \"on-request\"",
+            "sandbox_mode = \"workspace-write\"",
+            "approvals_reviewer = \"auto_review\"",
+        ] {
+            assert!(
+                profile.lines().any(|candidate| candidate == line),
+                "generation {generation}'s profile lacks `{line}`:\n{profile}"
+            );
+        }
+        assert_profile_hooks(&profile);
+    };
+    let tail = |generation: u32| {
+        [
+            "--no-daemon",
+            "--dangerously-bypass-hook-trust",
+            "--enable",
+            "hooks",
+            "--profile",
+        ]
+        .map(str::to_string)
+        .into_iter()
+        .chain([name(generation)])
+    };
+
+    let argv = observed_argv(&h, &created.id, 1).await;
+    let expected: Vec<String> = ["--approve-for-me".to_string()]
+        .into_iter()
+        .chain(tail(0))
+        .collect();
+    assert_eq!(shell_words::split(&argv).unwrap(), expected);
+    check_profile(0);
+
+    let _transcripts = restart_onto_codex_thread(&h, &fixture, &created.id, THREAD).await;
+    let argv = observed_argv(&h, &created.id, 2).await;
+    let expected: Vec<String> = ["--approve-for-me", "resume", THREAD]
+        .map(str::to_string)
+        .into_iter()
+        .chain(tail(1))
+        .collect();
+    assert_eq!(shell_words::split(&argv).unwrap(), expected);
+    assert_eq!(fixture.codex_home_probes(), 2, "one probe per launch");
+    check_profile(1);
 }
 
 /// A crash between reservation and launch must not move hook consent in

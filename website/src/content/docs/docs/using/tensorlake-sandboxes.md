@@ -147,9 +147,13 @@ shell's own credentials. Claude settings already in the recipe's base image, suc
 choose **None** for such an image. On a new host made from a recipe, Claude can go straight to the session once it has
 credentials and uses its default config file. Farhelm preserves any first-run choices already set in the image.
 
-For Codex **API endpoint**, Farhelm supplies the endpoint whenever it starts or resumes a Codex session. Use **Restart**
-to pick up a replacement in a running session. Typing `codex` in a terminal tab uses that shell's usual Codex settings.
-A [custom command](/docs/agents/custom-commands/) that runs Codex gets the endpoint only when it declares Codex as its
+For Codex **API endpoint**, Farhelm supplies the endpoint whenever it starts or resumes a Codex session, through the
+[temporary profile it writes for each launch](/docs/agents/codex/#the-profile-farhelm-writes). The profile names the
+environment variable that holds the token, never the token itself. A trusted project's own `.codex/config.toml` can take
+precedence over it, and a custom command that sets `CODEX_HOME` in its own text makes Codex start without it, with no
+error ([why](/docs/agents/codex/#the-profile-farhelm-writes)). Use **Restart** to pick up a replacement in a running
+session. Typing `codex` in a terminal tab uses that shell's usual Codex settings. A
+[custom command](/docs/agents/custom-commands/) that runs Codex gets the endpoint only when it declares Codex as its
 agent type. On upgrade, Farhelm removes the old provider selection and bearer it had written to Codex's settings on
 hosts where it recorded that delivery. If your base image already sets a token on the `farhelm` provider, Codex can send
 it to the recipe's URL even when the recipe's token picker says **None**. To use the image's own configuration, choose

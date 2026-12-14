@@ -61,14 +61,16 @@ session keeps running. The test never starts a shared OpenCode service as a cont
 
 Codex's base case checks `--no-daemon` on its own, in a second supervisor with Farhelm's hooks off. It starts a real
 shared background server in a private `CODEX_HOME` (holding a dummy API key, so these checks need no login and spend no
-turn, and Codex never touches your real `~/.codex` during them) inside a transient user scope, with Codex's self-updater
-turned off. Farhelm's own Codex launch in that home, with no model, effort, permission or trust choice (so no `-c`
-override or hook-trust bypass, though it still carries the guarded permission mode Farhelm fills in), must run a small
-ancestry-recording script, through Codex's shell mode (`!`, no model turn), inside the session: the session's Codex
-process is among the recorded ancestors, reached through no process that leads its own session. The negative control
-then runs exactly that launch's command line with `--no-daemon` taken out, and the same script must reach the server:
-outside the session's process tree and under a process of the server's scope. Since the two command lines differ only by
-`--no-daemon`, nothing else in the launch can explain the difference. A command handed to the shared server would run
+turn, and Codex never touches your real `~/.codex` during them, unless your shell startup files export `CODEX_HOME`; see
+below) inside a transient user scope, with Codex's self-updater turned off. Farhelm's own Codex launch in that home,
+with no model, effort, permission or trust choice (so no hook-trust bypass, though it still carries the Guarded mode
+Farhelm fills in: `--approve-for-me`, and a per-session profile in the private home holding exactly Guarded's three
+settings, which the case checks), must run a small ancestry-recording script, through Codex's shell mode (`!`, no model
+turn), inside the session: the session's Codex process is among the recorded ancestors, reached through no process that
+leads its own session. The negative control then runs exactly that launch's command line with `--no-daemon` taken out,
+against a copy of the same profile (the first session's Delete removes the original), and the same script must reach the
+server: outside the session's process tree and under a process of the server's scope. Since the two launches differ only
+by `--no-daemon`, nothing else in the launch can explain the difference. A command handed to the shared server would run
 where Stop and Delete cannot reach it. Both sessions answer Codex's own trust dialog for their fresh workspace. Codex's
 hook reports are already known to come from inside the session, because the supervisor refuses one whose ancestry does
 not reach the session's terminal. Without a systemd user manager to contain the private server, the case is reported as
@@ -128,9 +130,9 @@ then checks for `UserPromptSubmit` followed by `Stop` and a resumable capture of
 
 The `workspace_trust` category launches each agent that offers a trust choice in a fresh directory with that choice and
 never answers a trust question: a trusted launch has to reach the composer on its own. Codex and Pi also get an explicit
-untrusted launch in a second directory. The case then checks the effect where the agent shows it: Codex's process
-carries the trust argument, Pi loads a project extension only when trusted, and Farhelm records the trust in Claude's
-configuration, which the case reads from a private copy (see below).
+untrusted launch in a second directory. The case then checks the effect where the agent shows it: the per-session
+profile Codex's process names carries the trust for that directory, Pi loads a project extension only when trusted, and
+Farhelm records the trust in Claude's configuration, which the case reads from a private copy (see below).
 
 The `instructions_delivery` category asks an agent in two fresh sessions which command its startup context gives for
 `$farhelm`. The enabled run must name the command, and the disabled run must answer that it received no command. Both
@@ -281,6 +283,17 @@ and `~/.gemini/config/plugins/farhelm/`), which Farhelm writes when a launch has
 drift case runs that same setup, because it is part of what users get, but never against your real files: they name the
 `farhelm` that wrote them, which in a drift run is the build under test, and every session of that agent on the machine
 runs them, inside your installed Farhelm or not.
+
+Codex's conversation hooks are not such files. They ride in the temporary per-session profile Farhelm writes for each
+launch ([the Codex page](../website/src/content/docs/docs/agents/codex.md#the-profile-farhelm-writes) describes it), so
+the cases that run your logged-in Codex, `workspace_trust` among them, get that profile in your real Codex configuration
+directory while their session runs. Delete removes it; a run cut short can leave a
+`farhelm-<session>-<generation>.config.toml` behind, which is safe to delete. Before writing it, each such launch runs
+the installed `codex` once more as `codex app-server --listen stdio://` to ask where its configuration directory is,
+which spends no turn but lets Codex start its own network requests, as any Codex start does. The cases that use a
+private `CODEX_HOME` pass it through the session's launch environment rather than a wrapper prefix, so both the question
+and Codex itself see the private home; a launch whose question goes unanswered fails to start. A `CODEX_HOME` your shell
+startup files export wins over it and sends those cases to that directory instead.
 
 So each such case builds a private copy of the vendor's directory (`GROK_HOME` for Grok, the whole `HOME` for
 Antigravity). Every entry in it is a symlink to your real one, except the files Farhelm's setup writes and the

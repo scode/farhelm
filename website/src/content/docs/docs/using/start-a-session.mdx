@@ -405,8 +405,10 @@ recognizes one you supplied.
 
 Codex, Muse Code and Pi have their own trust switches, all off by default. Each applies to directories you choose
 and to managed checkouts. Enabling one lets the repository's hooks, settings and
-commands run as if you had approved them. Farhelm passes an argument for the launch and the agent keeps its saved
-configuration. The switches apply to the launcher's **Agent** tab. [Custom commands](/docs/agents/custom-commands/)
+commands run as if you had approved them. For Muse Code and Pi, Farhelm passes an argument for the launch and the agent
+keeps its saved configuration. For Codex, it puts the trust in the
+[temporary profile it writes for the launch](/docs/agents/codex/#the-profile-farhelm-writes) and leaves your own Codex
+configuration unchanged. The switches apply to the launcher's **Agent** tab. [Custom commands](/docs/agents/custom-commands/)
 supply their own arguments.
 
 See [Antigravity workspace trust](/docs/agents/antigravity/#workspace-trust) for that agent's switch.

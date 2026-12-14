@@ -295,7 +295,9 @@ helms before protocol 106 compiled here, a whole-argument `{codex:trusted-cwd}` 
 supervisor older than 106 would drop the choice (R-AM8G7). Saved launches that still carry the marker keep it, and the
 supervisor still fills it (R-B4ZCE), until their trust changes (R-Q3STY).
 
-enforced_by: test:crates/farhelm-helm/src/launches.rs::workspace_trust_compiles_only_for_supported_harnesses, review
+enforced_by: test:crates/farhelm-helm/src/launches.rs::workspace_trust_compiles_only_for_supported_harnesses,
+test:crates/farhelm/tests/e2e/structured_launches.rs::a_codex_launch_carries_its_overrides_in_a_per_session_profile,
+review
 
 ### R-NCWN2: Muse trust
 

@@ -290,7 +290,8 @@ about (the maintainer's call, `spec-lore/HISTORY.md`).
 enforced_by: test:crates/farhelm-helm/src/launches.rs::request_defaults_compile_to_guarded_flags,
 test:crates/farhelm-helm/src/launches.rs::guarded_modes_pin_fresh_and_resume_argv,
 test:crates/farhelm-supervisor/src/agent_kind/mod.rs::codex_guarded_profile_carries_exactly_its_three_settings,
-test:crates/farhelm-supervisor/src/agent_kind/mod.rs::only_a_guarded_codex_selection_carries_guarded_settings
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::only_a_guarded_codex_selection_carries_guarded_settings,
+test:crates/farhelm/tests/e2e/structured_launches.rs::a_guarded_codex_launch_carries_approve_for_me_and_its_settings_in_the_profile
 
 ### R-BFYED: The harnesses that default to YOLO
 
