@@ -79,6 +79,7 @@ use crate::direct_agent::driver::LaunchPlan;
 use crate::direct_agent::runtime::{CarriedRun, ClosingReading, Link, RuntimeConfig, Stopped};
 use crate::direct_agent::{DirectAgentHandle, DirectStatus};
 use crate::hosts::agent_client::AgentConnection;
+use crate::hosts::stop::{HostOutcome, StopLimits};
 use crate::hosts::terminal::{Child, ProcessRoot, pin_child};
 use crate::hosts::{
     AgentChildSpec, ClientDeadlines, ConnectError, DEFAULT_AGENT_JOURNAL_CAP, HostName,
@@ -317,7 +318,9 @@ pub(super) async fn find_recorded_launch_host(
     let (socket, info) =
         match look_up_agent_record(state_dir, path, &record, faults, held, end_starter).await {
             AtAgentRecord::Gone { .. } => return RecordedLaunchHost::Gone,
-            AtAgentRecord::Unresolved(error) => return RecordedLaunchHost::Unresolved(error),
+            AtAgentRecord::Unresolved(error) | AtAgentRecord::NoAnswer { error, .. } => {
+                return RecordedLaunchHost::Unresolved(error);
+            }
             // Only the tag is wanted; the connection goes before anything
             // adopts the host, so the two never overlap.
             AtAgentRecord::Answered {
@@ -340,6 +343,34 @@ pub(super) async fn find_recorded_launch_host(
     }
 }
 
+/// Why [`Supervisor`]'s `session_agent_host` handed back no connection to
+/// end a host over. The two differ in what the caller may still do.
+#[derive(Debug)]
+enum NotReached {
+    /// Something serves the socket but did not answer usefully (busy,
+    /// stopped, wedged, another protocol): a caller that knows the session's
+    /// host process from an earlier adoption may end it with the verified
+    /// signal ([`Supervisor::end_agent_host_adopted`]).
+    NoAnswer {
+        why: String,
+        /// The process the client found serving the socket (peer
+        /// credentials, or the process naming it), when it could tell.
+        peer: Option<HostProcess>,
+    },
+    /// Refused outright: the socket directory failed its check, or the host
+    /// answered with a tag that is not this session's. Nothing may be
+    /// touched (R-9K9QQ, R-EEMBV, R-HADPJ).
+    Refused(String),
+}
+
+impl From<NotReached> for String {
+    fn from(not_reached: NotReached) -> String {
+        match not_reached {
+            NotReached::NoAnswer { why, .. } | NotReached::Refused(why) => why,
+        }
+    }
+}
+
 /// What the socket an agent launch record names holds, as
 /// [`look_up_agent_record`] found it. Unlike [`RecordedLaunchHost`] this
 /// judges no tag: each caller decides what tag it accepts.
@@ -356,10 +387,20 @@ pub(crate) enum AtAgentRecord {
         connection: Box<AgentConnection>,
         info: agent_host::protocol::Info,
     },
-    /// Anything that cannot be settled: a socket a runtime holds, a socket
-    /// directory the check refuses or cannot read (R-9K9QQ), a first stage
-    /// that cannot be confirmed ended, or a host that does not answer
-    /// usefully. Never absence.
+    /// Something serves the socket but did not answer usefully (stopped,
+    /// wedged, busy, another protocol): `peer` is the process the client
+    /// found serving it (peer credentials, or the process naming the
+    /// socket), when it could tell. Never absence. Only an unconditional
+    /// Delete acts on it, with the verified signal (R-JTD92); every other
+    /// reader treats it as unresolved.
+    NoAnswer {
+        socket: PathBuf,
+        peer: Option<HostProcess>,
+        error: anyhow::Error,
+    },
+    /// Anything else that cannot be settled: a socket a runtime holds, a
+    /// socket directory the check refuses or cannot read (R-9K9QQ), or a
+    /// first stage that cannot be confirmed ended. Never absence.
     Unresolved(anyhow::Error),
 }
 
@@ -413,10 +454,16 @@ pub(crate) async fn look_up_agent_record(
     };
     match AgentConnection::connect_with(&socket, ClientDeadlines::default()).await {
         Err(ConnectError::Gone(_)) => AtAgentRecord::Gone { socket },
-        Err(error) => AtAgentRecord::Unresolved(anyhow::Error::new(error).context(format!(
-            "the agent host recorded in {} cannot be read",
-            path.display()
-        ))),
+        Err(error @ (ConnectError::Busy { peer } | ConnectError::Unavailable { peer, .. })) => {
+            AtAgentRecord::NoAnswer {
+                socket,
+                peer,
+                error: anyhow::Error::new(error).context(format!(
+                    "the agent host recorded in {} cannot be read",
+                    path.display()
+                )),
+            }
+        }
         Ok((connection, info)) => AtAgentRecord::Answered {
             socket,
             connection: Box::new(connection),
@@ -1750,7 +1797,7 @@ impl Supervisor {
 
     /// End a host a create started and could not publish, for its rollback:
     /// a terminal host by `end_launch_host`, an agent host by closing its
-    /// runtime and then [`Self::end_agent_host`]. `Ok` means it is
+    /// runtime and then [`Self::end_agent_host_adopted`]. `Ok` means it is
     /// confirmed gone.
     pub(super) async fn end_unpublished_launch(
         &self,
@@ -1764,9 +1811,14 @@ impl Supervisor {
                 .map_err(|why| anyhow::anyhow!(why)),
             LaunchedHost::Direct(direct) => {
                 direct.handle.close();
-                self.end_agent_host(&direct.socket, session_id)
-                    .await
-                    .map_err(|why| anyhow::anyhow!(why))
+                self.end_agent_host_adopted(
+                    &direct.socket,
+                    session_id,
+                    direct.handle.adopted_process(),
+                    false,
+                )
+                .await
+                .map_err(|why| anyhow::anyhow!(why))
             }
         }
     }
@@ -2196,11 +2248,13 @@ impl Supervisor {
     /// An `Err` whose blocking host carries a tag of this session for
     /// another of its launches or a tab has a [`SessionHostUnsettled`] at
     /// its root: Delete ends that host, so a refused Restart may name Delete
-    /// for it. Every other `Err` leaves Delete no better placed: it fences
-    /// the same start, refuses the same tags and ends this launch's own host
-    /// by the same shutdown ([`Self::shut_down_agent_host`], from
-    /// `Supervisor::session_hosts`), so an end of that host that was not
-    /// confirmed is a plain error.
+    /// for it. Every other `Err` leaves a guarded Delete no better placed:
+    /// it fences the same start, refuses the same tags and ends this
+    /// launch's own host by the same shutdown ([`Self::shut_down_agent_host`],
+    /// from `Supervisor::session_hosts`), so an end of that host that was
+    /// not confirmed is a plain error. Only an unconditional Delete goes
+    /// further, ending a host that does not answer usefully with the
+    /// verified signal (R-JTD92).
     async fn check_recorded_agent_host(
         &self,
         session_id: &str,
@@ -2483,11 +2537,14 @@ impl Supervisor {
     /// (the callers close the session's runtime first). The host is asked to
     /// shut down over that connection, which ends its child's process group
     /// with SIGHUP (`crates/agent-host/CONTRACT.md`); the caller's process
-    /// sweep reaches whatever outlives that. A socket nothing serves is
-    /// already ended. A host with another session's tag, an unreadable tag
-    /// or no usable answer is never shut down or signalled: `Err` says why
-    /// it may still run, and the caller keeps what it would otherwise
-    /// remove. Every wait is bounded by the client's deadlines.
+    /// sweep reaches whatever outlives that. It counts as ended only once
+    /// its process (or socket) is gone, and is otherwise ended with the
+    /// verified signal ([`Self::shut_down_agent_host`], R-SCC4F). A socket
+    /// nothing serves is already ended. A host with another session's tag,
+    /// an unreadable tag or no usable answer is never shut down or
+    /// signalled: `Err` says why it may still run, and the caller keeps what
+    /// it would otherwise remove. Every wait is bounded by the client's
+    /// deadlines and the end wait.
     ///
     /// Nothing is contacted while the socket's directory fails its check
     /// (`crate::hosts::check_agent_socket`): that is an `Err` too, never an
@@ -2499,9 +2556,48 @@ impl Supervisor {
         socket: &Path,
         session_id: &str,
     ) -> Result<(), String> {
-        match self.session_agent_host(socket, session_id).await? {
-            Some(connection) => self.shut_down_agent_host(socket, connection).await,
-            None => Ok(()),
+        self.end_agent_host_adopted(socket, session_id, None, false)
+            .await
+    }
+
+    /// [`Self::end_agent_host`] for the host a runtime of the session drove,
+    /// whose process that runtime adopted ([`DirectAgentHandle::
+    /// adopted_process`]): the host Delete ends once the runtime is closed,
+    /// and a Restart's old host. A host that no longer answers usefully
+    /// (stopped, wedged, busy) is ended with the verified signal to
+    /// `adopted`, which re-checks that the process is the very one adopted
+    /// and still names `socket` (R-FYA95, R-BY6RJ), rather than kept for a
+    /// retry that would meet it the same way. The adoption read this
+    /// session's tag on that process's connection, which is what makes it
+    /// the session's host; a host that answers with another tag, or one
+    /// whose tag cannot be read, is still never touched (R-EEMBV, R-HADPJ).
+    ///
+    /// With no `adopted` (the runtime never adopted its host, as after a
+    /// supervisor restart while the host was already stopped) a host that
+    /// does not answer is an `Err`, as for [`Self::end_agent_host`], unless
+    /// `signal_found`: then the verified signal goes to the process the
+    /// connection found serving `socket`, the trust an unconditional Delete
+    /// gives a recorded socket that does not answer (R-JTD92, R-FYA95). Only
+    /// an unconditional Delete passes it; a guarded one has no consent to end
+    /// a host whose agent's state cannot be read.
+    pub(crate) async fn end_agent_host_adopted(
+        &self,
+        socket: &Path,
+        session_id: &str,
+        adopted: Option<HostProcess>,
+        signal_found: bool,
+    ) -> Result<(), String> {
+        match self.session_agent_host(socket, session_id).await {
+            Ok(Some(connection)) => self.shut_down_agent_host(socket, connection).await,
+            Ok(None) => Ok(()),
+            Err(NotReached::NoAnswer { why, peer }) => {
+                let target = adopted.or(peer.filter(|_| signal_found));
+                match target {
+                    Some(process) => self.signal_agent_host(socket, &process, &why).await,
+                    None => Err(why),
+                }
+            }
+            Err(NotReached::Refused(why)) => Err(why),
         }
     }
 
@@ -2515,12 +2611,12 @@ impl Supervisor {
         &self,
         socket: &Path,
         session_id: &str,
-    ) -> Result<Option<AgentConnection>, String> {
+    ) -> Result<Option<AgentConnection>, NotReached> {
         if let Err(refused) = crate::hosts::check_agent_socket(socket) {
-            return Err(format!(
+            return Err(NotReached::Refused(format!(
                 "the agent host at {} was left alone: {refused}",
                 socket.display()
-            ));
+            )));
         }
         let (connection, info) =
             match AgentConnection::connect_with(socket, ClientDeadlines::default()).await {
@@ -2530,14 +2626,26 @@ impl Supervisor {
                     return Ok(None);
                 }
                 Err(error) => {
-                    return Err(format!(
-                        "the agent host at {} did not answer usefully: {error}",
-                        socket.display()
-                    ));
+                    let peer = match &error {
+                        ConnectError::Busy { peer } | ConnectError::Unavailable { peer, .. } => {
+                            *peer
+                        }
+                        ConnectError::Gone(_) => None,
+                    };
+                    return Err(NotReached::NoAnswer {
+                        why: format!(
+                            "the agent host at {} did not answer usefully: {error}",
+                            socket.display()
+                        ),
+                        peer,
+                    });
                 }
             };
         if let Some(why) = agent_host_tag_refusal(&info.tag, session_id) {
-            return Err(format!("the agent host at {} {why}", socket.display()));
+            return Err(NotReached::Refused(format!(
+                "the agent host at {} {why}",
+                socket.display()
+            )));
         }
         Ok(Some(connection))
     }
@@ -2602,38 +2710,76 @@ impl Supervisor {
     /// (R-FYA95, R-BYFGV).
     ///
     /// Shutting down hangs up the child's process group
-    /// (`crates/agent-host/CONTRACT.md`, R-QKWRB). There is no signal fallback: an
-    /// agent host has no adopted process the supervisor could verify, so a
-    /// host that does not confirm is an `Err`, and the caller keeps what it
-    /// would otherwise remove.
+    /// (`crates/agent-host/CONTRACT.md`, R-QKWRB). A `Goodbye` or a closed
+    /// connection is not the end: the host counts as ended once its process
+    /// (the connection's peer) or its socket is seen gone within the end
+    /// wait, and a host that refuses `Shutdown` or lingers is ended with the
+    /// verified signal to that peer (R-SCC4F, R-FYA95). Only a host whose
+    /// end still cannot be confirmed (its process unknown, a signal it
+    /// survives) is an `Err`, and the caller keeps what it would otherwise
+    /// remove.
     pub(crate) async fn shut_down_agent_host(
         &self,
         socket: &Path,
         connection: AgentConnection,
     ) -> Result<(), String> {
-        // A test's stand-in for a host that does not confirm its shutdown
-        // (`agent_host_shutdown_fault`): the host is then not asked at all,
-        // so it stays running, as an unconfirmed one may.
+        // A test's stand-in for a host whose end cannot be confirmed at all
+        // (`agent_host_shutdown_fault`): the host is then neither asked nor
+        // signalled, so it stays running, as one that survives SIGKILL or
+        // whose process cannot be verified may.
         let faulted = self
             .seams
             .faults
             .agent_host_shutdown_fault()
             .and_then(|fault| fault().err());
-        let shut_down = match faulted {
-            Some(error) => Err(error),
-            None => connection
-                .shutdown()
-                .await
-                .map(drop)
-                .map_err(|error| error.to_string()),
-        };
-        match shut_down {
-            Ok(()) => {
+        if let Some(error) = faulted {
+            return Err(format!(
+                "the agent host at {} did not confirm its shutdown: {error}",
+                socket.display()
+            ));
+        }
+        // Read before anything is sent: the process the tag was read from,
+        // which the verified signal re-checks before every signal.
+        let peer = connection.peer();
+        let sent = connection
+            .shutdown()
+            .await
+            .map(drop)
+            .map_err(|error| error.to_string());
+        match crate::hosts::stop::after_agent_shutdown(peer, sent, socket, StopLimits::default())
+            .await
+        {
+            HostOutcome::Stopped(_) => {
                 self.agent_host_found_gone(socket).await;
                 Ok(())
             }
-            Err(error) => Err(format!(
-                "the agent host at {} did not confirm its shutdown: {error}",
+            HostOutcome::Unconfirmed(why) => Err(format!(
+                "the agent host at {} did not confirm its shutdown: {why}",
+                socket.display()
+            )),
+        }
+    }
+
+    /// End the agent host at `socket`, which no longer answers usefully
+    /// (`why`), with the verified signal to `process`, the session's own
+    /// host as a runtime adopted it or as Delete's preflight found it
+    /// serving a recorded socket (R-FYA95, R-JTD92), and account for it once
+    /// confirmed ended. The signal re-checks `process`'s start identity and
+    /// that its command line ends in `--socket` and this path before every
+    /// signal (R-BY6RJ, R-B3W16); `Err` says why the host may still run.
+    pub(crate) async fn signal_agent_host(
+        &self,
+        socket: &Path,
+        process: &HostProcess,
+        why: &str,
+    ) -> Result<(), String> {
+        match crate::hosts::stop::signal(process, socket, why, ClientDeadlines::default()).await {
+            HostOutcome::Stopped(_) => {
+                self.agent_host_found_gone(socket).await;
+                Ok(())
+            }
+            HostOutcome::Unconfirmed(why) => Err(format!(
+                "the agent host at {} could not be confirmed ended: {why}",
                 socket.display()
             )),
         }
@@ -2984,8 +3130,13 @@ impl Supervisor {
         // Delete is named only when the blocking host is another launch's
         // or a tab's of this session (`SessionHostUnsettled`), which Delete
         // ends and the settle does not touch. Every other cause (a fenced
-        // start, a foreign tag, an unreadable host or child) stops Delete
-        // alike, so there the refusal states the cause and "try again" alone.
+        // start, a foreign tag, an unreadable child) stops Delete alike, so
+        // there the refusal states the cause and "try again" alone. A host
+        // that does not answer usefully is the one difference: only an
+        // unconditional Delete ends it (R-JTD92), and a guarded Delete
+        // refuses it; the app's Delete is usually guarded (R-9BG71,
+        // R-399SH), so naming Delete there would mostly send the user to
+        // another refusal.
         // With no runtime, the host refusing may be the row's own launch's
         // rather than an earlier one's, so the refusals then say only "an
         // agent host".
@@ -3329,7 +3480,10 @@ impl Supervisor {
                 // Deleted meanwhile: the new host is this restart's to end.
                 drop(spawning);
                 host.handle.close();
-                if let Err(why) = self.end_agent_host(&host.socket, &id).await {
+                if let Err(why) = self
+                    .end_agent_host_adopted(&host.socket, &id, host.handle.adopted_process(), false)
+                    .await
+                {
                     warn!(session = %id, %why,
                         "the agent host of a restart that raced a delete may still be running");
                 } else {
@@ -3391,7 +3545,10 @@ impl Supervisor {
         // carried (`EarlierLaunches::running`). A failure leaves both to the
         // next Restart or Delete, which find the host by that record.
         if let Some(old) = &old {
-            match self.end_agent_host(old.socket(), &id).await {
+            match self
+                .end_agent_host_adopted(old.socket(), &id, old.adopted_process(), false)
+                .await
+            {
                 Ok(()) => {
                     if let Some(running) = earlier.running {
                         LaunchArtifacts::for_launch(&self.state_dir, &id, running)

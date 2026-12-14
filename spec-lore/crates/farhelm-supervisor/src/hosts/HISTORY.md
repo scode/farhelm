@@ -59,3 +59,8 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   With no runtime it now settles the current launch's host too (R-BQ832), so the detail names the launches it settles,
   every one but the runtime's; source: triage of `trailing-direct-agent-restart-skips-current-gen-settle`, plan
   agent-run-cleanup, PR 05.
+- 2026-12-14 (R-NNGTQ): the reason an unreadable agent host refused every Delete, that it had no adopted process for the
+  verified signal, no longer holds: an unconditional Delete now ends a recorded agent host that does not answer usefully
+  under R-JTD92, as it ends an unreadable terminal host. A foreign or unreadable agent-host tag still refuses every
+  Delete before teardown; source: triage of `trailing-direct-agent-delete-cannot-signal-stopped-host`, plan
+  direct-agent-supervisor-lifecycle, PR 01, spec review.

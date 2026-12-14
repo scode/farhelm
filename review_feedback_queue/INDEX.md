@@ -167,10 +167,6 @@ consequences.
 
 ## High priority: material UX degradation
 
-- [`trailing-direct-agent-delete-cannot-signal-stopped-host.md`](trailing-direct-agent-delete-cannot-signal-stopped-host.md)
-  — Unconditional Delete has no verified-signal fallback for a stopped or unresponsive agent host, leaving the
-  direct-agent session permanently undeletable and contradicting sweep/CONTRACT.md.
-
 - [`trailing-direct-agent-stop-dead-drops-exit-code.md`](trailing-direct-agent-stop-dead-drops-exit-code.md) — Stop's
   dead-or-absent branch ignores direct-agent runtimes, discarding the observed exit code, sentinel address, and
   launch/wrapper-failure classification when stopping an already-exited direct agent.

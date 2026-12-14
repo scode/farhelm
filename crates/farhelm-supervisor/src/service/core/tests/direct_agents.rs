@@ -5983,14 +5983,307 @@ async fn kill_until_gone(host: libc::pid_t, child: libc::pid_t) {
     .await;
 }
 
+/// An agent host process held stopped with SIGSTOP for as long as this
+/// lives: it keeps its socket bound but answers nothing, as a wedged or
+/// debugger-stopped host does. Dropping it sends SIGCONT, so a test that
+/// fails before Delete ends the host leaves an ordinary running host for
+/// its state directory's cleanup, never a stopped one.
+#[cfg(target_os = "linux")]
+struct HeldStopped(crate::hosts::HostProcess);
+
+#[cfg(target_os = "linux")]
+impl HeldStopped {
+    /// Stop `pid` and wait until the kernel reports it stopped (state `T`
+    /// in `/proc/<pid>/stat`), since SIGSTOP lands asynchronously and the
+    /// tests' premise is a host that answers nothing.
+    async fn stop(host: u32) -> Self {
+        let held = Self::stop_now(host);
+        held.until_stopped().await;
+        held
+    }
+
+    /// Send SIGSTOP to `host` without waiting for it to land: for a
+    /// fixture hook that cannot await. The caller awaits
+    /// [`Self::until_stopped`] before relying on the host being stopped.
+    fn stop_now(host: u32) -> Self {
+        let process =
+            crate::hosts::HostProcess::current(host).expect("premise: the host to stop runs");
+        let pid = libc::pid_t::try_from(host).unwrap();
+        // SAFETY: `kill` takes no pointers; `pid` is an agent host this test
+        // started and read back from that host or its runtime.
+        assert_eq!(
+            unsafe { libc::kill(pid, libc::SIGSTOP) },
+            0,
+            "stop the host"
+        );
+        Self(process)
+    }
+
+    /// Wait until the kernel reports the held process stopped.
+    async fn until_stopped(&self) {
+        let stat = format!("/proc/{}/stat", self.0.pid);
+        super::host_terminals::poll_until("the host to show as stopped", || {
+            std::fs::read_to_string(&stat).is_ok_and(|stat| {
+                // The state follows the parenthesised command name.
+                stat.rsplit_once(") ")
+                    .is_some_and(|(_, rest)| rest.starts_with('T'))
+            })
+        })
+        .await;
+    }
+
+    /// The pid of the one agent host process serving a socket under
+    /// `state`: the process whose command line holds `--socket` and a path
+    /// inside that state directory. A fixture hook knows the state
+    /// directory but not the socket, and a test's state directory is its
+    /// own, so exactly one such process is the test's host.
+    fn host_in(state: &Path) -> u32 {
+        let state = state.to_string_lossy().into_owned();
+        let found: Vec<u32> = std::fs::read_dir("/proc")
+            .expect("the process table")
+            .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse::<u32>().ok())
+            .filter(|pid| {
+                std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|line| {
+                    let args: Vec<String> = line
+                        .split(|byte| *byte == 0)
+                        .map(|arg| String::from_utf8_lossy(arg).into_owned())
+                        .collect();
+                    args.windows(2)
+                        .any(|pair| pair[0] == "--socket" && pair[1].starts_with(&state))
+                })
+            })
+            .collect();
+        assert_eq!(
+            found.len(),
+            1,
+            "premise: one agent host under {state}: {found:?}"
+        );
+        found[0]
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for HeldStopped {
+    fn drop(&mut self) {
+        // Only the very process stopped: a host Delete ended was reparented
+        // by its first stage and reaped elsewhere, so its pid may already
+        // name an unrelated process, which the start identity tells apart.
+        if self.0.is_running() == Ok(true) {
+            // SAFETY: as in `stop`; the pid is still that host.
+            unsafe {
+                libc::kill(libc::pid_t::try_from(self.0.pid).unwrap(), libc::SIGCONT);
+            }
+        }
+    }
+}
+
+/// Why: Delete used to end an agent host only over the protocol, so an
+/// earlier run's host that was stopped or wedged (bound to its socket but
+/// answering nothing) kept the session undeletable even unconditionally,
+/// while a terminal host in that state gets the verified signal (R-JTD92,
+/// R-FYA95). A guarded Delete still cannot tell whether that earlier run is
+/// alive, so it must keep refusing; only the unconditional one ends it.
+///
+/// Specified: a reloaded direct session whose agent has exited, with its
+/// current run's record and an earlier run's (launch 0), whose host is
+/// tagged for this session and then held stopped with SIGSTOP. A Delete
+/// guarded on the agent having ended, and one guarded on no open tabs, are
+/// each refused with a message naming the earlier host's socket as one
+/// that cannot be read; the row, both records and the runtime stay. An
+/// unconditional Delete then deletes the session: the stopped host's
+/// process is gone, the current host ended and both records removed.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_stopped_earlier_agent_host_is_guarded_and_then_signalled() {
+    use crate::direct_agent::runtime::tests::agent_host_ended;
+    use crate::hosts::HostProcess;
+    use farhelm_proto::DeleteGuard;
+
+    let state = StateDir::new();
+    let stored = stored_direct_session_running(&state, "exit 0", launch(None), None).await;
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    until(&runtime, "the current run's agent to end", |status| {
+        status.agent_running() == Some(false)
+    })
+    .await;
+    let (current, earlier, earlier_host) = plant_earlier_live_run(&state, &stored).await;
+    // A test connection to a host no runtime holds, for its pid.
+    let (connection, info) = crate::hosts::agent_client::AgentConnection::connect_with(
+        &earlier_host,
+        crate::hosts::client::ClientDeadlines::default(),
+    )
+    .await
+    .expect("the earlier host answers");
+    drop(connection);
+    let host = info.host_pid;
+    let _stopped = HeldStopped::stop(host).await;
+
+    for guard in [DeleteGuard::AgentEnded, DeleteGuard::NoTabs] {
+        let refused = delete_reply(&stored.sup, &stored.id, guard).await;
+        let ControlMsg::Error { message, .. } = &refused else {
+            panic!("a guarded Delete is refused ({guard:?}): {refused:?}");
+        };
+        assert!(
+            message.contains(&earlier_host.display().to_string())
+                && message.contains("cannot be read"),
+            "the refusal names the unreadable earlier host ({guard:?}): {message}"
+        );
+        assert_untouched(&stored, &runtime, &[&current, &earlier]).await;
+    }
+
+    let deleted = delete_reply(&stored.sup, &stored.id, DeleteGuard::Unconditional).await;
+    assert!(
+        matches!(deleted, ControlMsg::SessionDeleted { .. }),
+        "{deleted:?}"
+    );
+    assert!(
+        stored
+            .sup
+            .store
+            .session(&stored.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        HostProcess::current(host).is_none(),
+        "the stopped earlier host was ended by its signal"
+    );
+    assert!(
+        agent_host_ended(&stored.socket).await,
+        "the current host ended"
+    );
+    assert!(!current.exists() && !earlier.exists(), "both records went");
+}
+
+/// Why: the host a direct session's runtime drives is ended by Delete over
+/// a new connection once the runtime has closed. When that host was stopped
+/// or wedged, the connection got no answer and Delete failed for good,
+/// since nothing else could end it; the runtime now keeps the process it
+/// adopted, as a terminal agent's runtime does, and Delete ends that
+/// process with the verified signal instead (R-FYA95).
+///
+/// Specified: a reloaded direct session whose runtime is connected to its
+/// host and idle, with its run's launch record, and whose host is then held
+/// stopped with SIGSTOP. An unconditional Delete deletes the session, the
+/// adopted host process is gone and the record is removed.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn an_unconditional_delete_signals_its_runtimes_stopped_agent_host() {
+    use crate::direct_agent::runtime::Link;
+    use crate::hosts::HostProcess;
+    use farhelm_proto::DeleteGuard;
+
+    let state = StateDir::new();
+    let stored = stored_direct_session(&state, launch(None), Some("s1")).await;
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    until(&runtime, "the session to open", |status| {
+        status.link == Link::Connected && status.session_status() == SessionStatus::Idle
+    })
+    .await;
+    let current = write_agent_launch_record(&state, &stored.id, 1, &stored.socket);
+    let adopted = runtime
+        .adopted_process()
+        .expect("premise: the runtime adopted its host");
+    let _stopped = HeldStopped::stop(adopted.pid).await;
+
+    let deleted = delete_reply(&stored.sup, &stored.id, DeleteGuard::Unconditional).await;
+    assert!(
+        matches!(deleted, ControlMsg::SessionDeleted { .. }),
+        "{deleted:?}"
+    );
+    assert!(
+        stored
+            .sup
+            .store
+            .session(&stored.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        HostProcess::current(adopted.pid).is_none(),
+        "the stopped host was ended by its signal"
+    );
+    assert!(!current.exists(), "the record went");
+}
+
+/// Why: a runtime holds the process of its host only once it has adopted
+/// that host. After a supervisor restart while the host was already stopped,
+/// the new runtime never adopts it, so ending it by the adopted process is
+/// impossible, and every unconditional Delete used to fail on it for good.
+/// The approved rule ends it, on an unconditional Delete only, with the
+/// verified signal to the process found serving its socket, as for any
+/// recorded socket that does not answer (R-FYA95, R-JTD92).
+///
+/// Specified: a direct session whose host is stopped with SIGSTOP before a
+/// supervisor reloads it; the reloaded runtime has adopted no process. An
+/// unconditional Delete deletes the session, the stopped host's process is
+/// gone and its record removed.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn an_unconditional_delete_signals_a_stopped_host_its_runtime_never_adopted() {
+    use crate::hosts::HostProcess;
+    use farhelm_proto::DeleteGuard;
+
+    let state = StateDir::new();
+    let stopped = std::sync::Mutex::new(None);
+    let stored = stored_direct_session_prepared(
+        &state,
+        SH_AGENT,
+        launch(None),
+        Some("s1"),
+        FaultHooks::default(),
+        || {
+            let host = HeldStopped::host_in(state.path());
+            *stopped.lock().unwrap() = Some(HeldStopped::stop_now(host));
+        },
+    )
+    .await;
+    let stopped = stopped
+        .into_inner()
+        .unwrap()
+        .expect("the host was stopped before the reload");
+    stopped.until_stopped().await;
+    let host = stopped.0;
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    assert!(
+        runtime.adopted_process().is_none(),
+        "premise: the reloaded runtime never adopted the stopped host"
+    );
+    let record = write_agent_launch_record(&state, &stored.id, 1, &stored.socket);
+
+    let deleted = delete_reply(&stored.sup, &stored.id, DeleteGuard::Unconditional).await;
+    assert!(
+        matches!(deleted, ControlMsg::SessionDeleted { .. }),
+        "{deleted:?}"
+    );
+    assert!(
+        stored
+            .sup
+            .store
+            .session(&stored.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        HostProcess::current(host.pid).is_none_or(|now| now != host),
+        "the stopped host was ended by its signal"
+    );
+    assert!(!record.exists(), "the record went");
+}
+
 /// Why: a direct agent's launch records used to be read only after the
 /// sweep, so a Delete that had to refuse one (a record this build cannot
 /// read, or a socket now serving another session's agent host) had
 /// already cancelled uploads, swept the session's processes and closed its
 /// runtime and tabs. Every agent record is checked before teardown now,
 /// and either case refuses with the session whole, even unconditionally:
-/// an agent host has no adopted process to signal, so nothing could end
-/// one Delete cannot read (R-M9NRD, R-EEMBV, R-JTD92, R-FYA95).
+/// neither the record nor the foreign tag ties any process to this session,
+/// so there is nothing Delete may end (R-M9NRD, R-EEMBV, R-JTD92, R-FYA95).
+/// A host of this session that only stops answering is another matter
+/// (`a_stopped_earlier_agent_host_is_guarded_and_then_signalled`).
 ///
 /// Specified: a reloaded direct session with its current run's record and
 /// an earlier launch's record that is either corrupt (the agent header

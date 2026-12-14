@@ -43,7 +43,7 @@ reclaim do with agent hosts.
   shell tabs (refusal and unwind matrix in detail).
 - R-BYFGV: Stop sweeps the pinned child tree and keeps the host for the final transcript; Delete preflights all recorded
   runs without displacing the active runtime, sweeps every verified child tree, and ends the runtime and verified hosts
-  over kept connections (detail).
+  over kept connections, else by verified signal (an unanswering recorded host only on unconditional Delete; detail).
 - R-K32D7: Ticker and Restart commit protocol-reported conversations under the capture claim (generation-fenced, once
   per value except store retries, never from a restored core still catching up (detail) or an uncheckpointed clear, hook
   reports refused); uncontinuable runs capture nothing new and withdraw Restart of that launch (detail).
@@ -220,13 +220,14 @@ R-BPTZ2). For a conversation the capture would record (a clear that finished aft
 whose new conversation no checkpoint the host accepted holds yet, R-K32D7) the refusal says to try again shortly; for
 one it refuses, which can never be resumed, it says so and names the captured conversation as the one to name. One that
 has stopped retrying its host is refused with or without consent, sweeping nothing and leaving the host untouched
-(R-HADPJ), and the refusal names only what the user can do about the cause. Delete ends a recorded host only when its
-tag reads as this session's, so a refusal names Delete exactly then: for a checkpoint a newer Farhelm wrote, updating
-Farhelm on that machine or deleting the session; for a tag of a newer version, updating Farhelm only; for another
-session's tag or one this build does not trust (not Farhelm's, malformed, version 0), the cause and that Farhelm leaves
-that host running, with no way out; for any other cause, deleting the session. Where the host belongs to this session
-but cannot identify the failed run, qualify the Delete advice. An Error row requires that identity (R-9BG71). Stop
-refuses it the same way.
+(R-HADPJ), and the refusal names only what the user can do about the cause. Delete ends a recorded host when its tag
+reads as this session's or, on unconditional Delete, when the recorded host does not answer usefully
+(`crates/farhelm-supervisor/src/service/sweep/CONTRACT.md`, R-FYA95, R-JTD92), and still refuses foreign or unreadable
+tags, so a refusal names Delete exactly then: for a checkpoint a newer Farhelm wrote, updating Farhelm on that machine
+or deleting the session; for a tag of a newer version, updating Farhelm only; for another session's tag or one this
+build does not trust (not Farhelm's, malformed, version 0), the cause and that Farhelm leaves that host running, with no
+way out; for any other cause, deleting the session. Where the host belongs to this session but cannot identify the
+failed run, qualify the Delete advice. An Error row requires that identity (R-9BG71). Stop refuses it the same way.
 
 A run whose conversation clear still holds prompts for the conversation it is setting up (`CONTRACT.md`, R-BWGME) is
 refused too, by Restart and Restart with alike and with or without consent to stop the agent, before any viewer is
@@ -339,15 +340,20 @@ child still runs refuses before signalling anything.
 Delete checks every recorded run before teardown without displacing the active runtime. Preflight uses the active
 runtime for the host it holds. Keep each other verified agent-host connection for shutdown so Delete cannot act on a
 replacement at the same socket. A run still alive in another recorded host is a live agent for Delete's guard, and a
-record, or a host no runtime holds, that Delete cannot verify (unreadable, refused socket directory, a tag that is not
-the session's) refuses before anything is torn down; the runtime's own host is judged by the runtime's status
+record, or a host no runtime holds, that Delete cannot verify (an unreadable record, a refused socket directory, a tag
+that is not the session's or cannot be read, a host that does not answer usefully whose process is not known) refuses
+before anything is torn down; one that does not answer usefully but whose process is known refuses a guarded Delete and
+is ended by any other with the verified signal (R-JTD92); the runtime's own host is judged by the runtime's status
 (`crates/farhelm-supervisor/src/service/sweep/CONTRACT.md`, R-FYA95). After the sweep Delete closes the runtime, then
 ends its host over a new connection and every other verified host over its checked connection; a verified host whose
-shutdown there is not confirmed counts as ended only once a fresh look finds it gone. Ending a host asks it to shut
-down, which hangs up the agent's process group; a host whose tag names another session or cannot be read is never shut
-down. Delete reaches every launch record of the session whatever its generation, so a failed Restart's host and scope go
-with it (R-SQ6T4). A Delete that fails after closing the runtime starts a fresh one, deciding by the handle's own closed
-mark, not the status it publishes later.
+shutdown there is not confirmed counts as ended only once a fresh look finds it gone. Ending a host asks a verified host
+to shut down (which hangs up the agent's process group) and waits for its process or socket to end
+(`crates/farhelm-supervisor/src/hosts/CONTRACT.md`, R-SCC4F), falling back to the verified signal to the adopted process
+(or, on unconditional Delete of an unresponsive recorded socket, its known process per R-JTD92, R-FYA95) when `Shutdown`
+fails or the host lingers; a host whose tag names another session or cannot be read is never shut down or signalled, and
+the session is kept for a retry. Delete reaches every launch record of the session whatever its generation, so a failed
+Restart's host and scope go with it (R-SQ6T4). A Delete that fails after closing the runtime starts a fresh one,
+deciding by the handle's own closed mark, not the status it publishes later.
 
 enforced_by: test:crates/farhelm/tests/e2e/direct_agents.rs::stop_leaves_the_final_transcript_viewable,
 test:crates/farhelm/tests/e2e/direct_agents.rs::delete_ends_the_agent_host_and_reaps_every_descendant,

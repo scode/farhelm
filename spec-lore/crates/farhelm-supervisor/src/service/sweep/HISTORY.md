@@ -53,3 +53,13 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-12 (R-E9QT5): the rule named only the child a runtime pinned at adoption. Recorded agent hosts no runtime
   holds are now pinned too, over the connection Delete verified them on, and the rule names both; source: review of PR
   04 of plan agent-run-cleanup (triage of `trailing-direct-agent-missing-child-sweep-root`).
+- 2026-12-14 (R-FYA95, R-JTD92, R-1P2ZG, R-75GZX): an agent host had no adopted process for the verified signal, so a
+  stopped or wedged one kept its session undeletable even unconditionally, and Delete counted an agent host ended on its
+  `Goodbye`. The runtime now keeps the host process it adopted; an agent host counts as ended only once its process or
+  socket is gone (R-SCC4F), and one that refuses `Shutdown` or lingers gets the verified signal to that process. A
+  recorded agent host that does not answer usefully but whose process is known is refused by a guarded Delete and
+  signalled by an unconditional one, as a terminal host is; the runtime's own host, when the runtime never adopted it,
+  is signalled once the runtime has closed by an unconditional Delete only, and any other Delete that gets that far
+  keeps the session for a retry; one answering with another session's tag or a tag this build cannot read is still never
+  touched; source: triage of `trailing-direct-agent-delete-cannot-signal-stopped-host`, plan
+  direct-agent-supervisor-lifecycle, PR 01, and its spec review.

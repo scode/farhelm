@@ -197,6 +197,11 @@ reason = "sixteen rules for a runtime other modules consume, whose details state
 file = "INTERNALS.md"
 kind = "size"
 reason = "The viewer replacement rule and its tests cover both a queue discard and a fresh transcript. Keeping them with the rules for checkpointing the same state and recovering it on adoption takes the file just over 20 KB."
+
+[[allowance]]
+file = "INTERNALS.md"
+kind = "summary"
+reason = "11 rule summaries come to 3.1 KB, over the 3.0 KB summary cap for a module INTERNALS: Delete's and the startup reclaim's summaries name the host-ending and retry limits a reader acting on the summary alone must not miss"
 +++
 
 # Directly integrated agents in the supervisor

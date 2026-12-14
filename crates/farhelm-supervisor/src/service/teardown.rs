@@ -152,6 +152,11 @@ pub(crate) struct PreparedTeardown<'a> {
     host_roots: HostSweepRoots,
     units: ScopeUnits,
     container_runtime: Option<crate::container::ContainerRuntime>,
+    /// Whether this teardown came without checked hosts, as only an
+    /// unconditional Delete (or a test's direct teardown) does: the one
+    /// consent that lets the agent-host phase signal a runtime's host it
+    /// never adopted once that host stops answering (R-JTD92, R-FYA95).
+    unguarded: bool,
 }
 
 /// Why a Delete left its checkout unarchived, as the notice will tell it.
@@ -370,6 +375,10 @@ impl Supervisor {
         // before the agent or a tab went silent. Check each runtime on the
         // snapshot we take its root from (R-NNGTQ).
         let guarded = found.as_ref().is_some_and(|checked| checked.recheck);
+        // Only an unconditional Delete (and a test's direct teardown)
+        // arrives without checked hosts: the one consent that covers ending a
+        // host whose agent's state cannot be read (R-JTD92).
+        let unguarded = found.is_none();
         let root_identity = match entry.terminal.as_ref() {
             // A host terminal's root is its child as the runtime pinned it at
             // adoption, so the sweep reaches the agent's whole tree even
@@ -553,6 +562,7 @@ impl Supervisor {
             host_roots,
             units,
             container_runtime,
+            unguarded,
         })
     }
 
@@ -572,6 +582,7 @@ impl Supervisor {
             host_roots,
             units,
             container_runtime,
+            unguarded,
         } = prepared;
 
         // All refusal-prone, read-only preflights have passed: the sweep's
@@ -653,7 +664,7 @@ impl Supervisor {
             direct.close();
         }
         agent_hosts
-            .end(self, self.timeouts.delete_host_end)
+            .end(self, self.timeouts.delete_host_end, unguarded)
             .await
             .map_err(TeardownError::HostShutdown)?;
 
