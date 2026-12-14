@@ -380,8 +380,12 @@ PR).
 
 During execution and at landing, check that any edit to a category 1 or 2 rule (or any category 3 rule the maintainer
 decided) matches the approval covering it; edits already listed on the plan's `## Spec compliance` `### Must change`
-list are covered by the plan. An unlisted edit discovered during execution or landing is judged by the same three-part
-bar above: if it does not meet that bar, apply it as `fix in this work` rather than blocking or deferring it to review.
+list are covered by the plan. An approval ("approved verbatim" on a planning page included) protects the product
+guarantee the maintainer agreed to, not a literal summary phrasing that slightly overstates its own approved detail:
+tightening a summary line to match already-approved detail and code when any remaining edge case is negligible is a
+local Tier 0 fix (`fix in this work`), never a block or an open question for the maintainer. An unlisted edit discovered
+during execution or landing is judged by the same three-part bar above: if it does not meet that bar, apply it as
+`fix in this work` rather than blocking or deferring it to review.
 
 - At planning, a change that meets the bar above is a question on the planning questions page
   (`plans/.agents/planning.md`, "Asking the up-front questions on a local page"), quoting the rule and the proposed
@@ -440,9 +444,10 @@ review via `--since <prev>`), and Tier 2 (a full fresh blind all-shard rerun). E
 as a fresh-context, blind sub-agent; never resume a prior reviewer to check its own follow-up.
 
 1. **Authority first.** Check every proposed fix against "Rules that need the maintainer", regardless of author, size or
-   file. An entry on the plan's `### Must change` list covers only the authorized change; preserve exact wording where
-   required. An uncovered maintainer-gated edit goes to the planning questions page or blocks — never close or defer it,
-   and a review cannot grant approval.
+   file. An entry on the plan's `### Must change` list covers only the authorized change; preserve its product guarantee
+   (tightening a summary line to match its own already-approved detail and code is not a change of guarantee and closes
+   locally under item 3). An uncovered maintainer-gated edit goes to the planning questions page or blocks — never close
+   or defer it, and a review cannot grant approval.
 2. **Incomplete is no pass.** Supply the missing input, fix the routing or checker error, and rerun the missing work. On
    identical inputs where peer shards completed cleanly, replace only the failed shard (including all lead duties if it
    was the lead). If the repair changes routing, coverage or the candidate's premises, recompute the listing and apply
