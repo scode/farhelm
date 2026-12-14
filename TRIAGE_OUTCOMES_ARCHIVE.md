@@ -58079,3 +58079,31 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `pwmynsxlnyzozsywtwvkzxmyzouynnsv`, bookmark
   `plan/direct-agent-test-gaps/07-clear-gap-test`,
   [Draft PR #5598](https://github.com/scode/farhelm/pull/5598/changes).
+
+## trailing-screen-fixture-publication-unrecoverable-after-upgrade.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on main (04a8d5a6). In scripts/capture-agent-screens.py:927-935, capture_harness computes
+  `version = harness_version(version_argv)` and `target = FIXTURES_ROOT / name / version`, and only calls
+  recover_fixture_publication(target); publish_fixture_pairs (lines 866-874) likewise only recovers `target`. Nothing
+  else invokes recover_fixture_publication, and parse_args (lines 989-1004) provides no recovery flag or version
+  override. Meanwhile, load_version_fixtures in crates/farhelm-supervisor/src/agent_kind/screen_fixtures.rs:121-140
+  scans every version directory under the harness and panics if `.capture-publish` exists, printing "fixture publication
+  is unfinished in <dir>. Run the capture tool again to recover it". docs/agent-screen-fixtures.md:45-48 says "rerun
+  capture for the same installed version", which is prose rather than a spec acceptance. docs/harness-drift-tests.md:5
+  and scripts/harness_upgrades.py confirm upgrades of claude and codex are routine. scripts/INTERNALS.md (R-Z9TZJ) has
+  no rule accepting this gap. No runtime checks were executed.
+- Decision: Accepted Q6 per-item recommendation (`fix code`: Scanning every existing version directory for a leftover
+  journal before capturing is a small, clean improvement in the capture script that makes the fixture test's recovery
+  advice true even after routine agent upgrades.) on the 2026-12-12 triage page (submission 1). The maintainer requires
+  an actual-complexity gate.
+- Completion criteria: Update scripts/capture-agent-screens.py so capture_harness (and/or a dedicated --recover mode)
+  scans all existing version directories under FIXTURES_ROOT/<harness> for an unfinished `.capture-publish` journal and
+  runs recover_fixture_publication under each directory's version lock before capturing. Add a unit test verifying
+  recovery of version A's journal when the installed harness reports version B, and update docs/agent-screen-fixtures.md
+  (and the panic message in crates/farhelm-supervisor/src/agent_kind/screen_fixtures.rs if appropriate). If execution
+  reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and
+  continue the drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `msusklks`, bookmark
+  `plan/maintainer-harness-tooling/01-screen-fixture-publication-unrecover`,
+  [#5590](https://github.com/scode/farhelm/pull/5590/changes).
