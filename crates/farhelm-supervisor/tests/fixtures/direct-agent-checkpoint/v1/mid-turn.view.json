@@ -70,62 +70,6 @@
         "text": "Preparing checkout"
       },
       {
-        "config_options": [
-          {
-            "category": "model",
-            "choices": [
-              {
-                "id": "flash",
-                "name": "Flash"
-              }
-            ],
-            "current": "flash",
-            "id": "model",
-            "name": "Model"
-          }
-        ],
-        "current_mode": "default",
-        "modes": [
-          {
-            "id": "default",
-            "name": "Default"
-          },
-          {
-            "id": "auto",
-            "name": "Auto"
-          }
-        ],
-        "t": "session_meta_updated"
-      },
-      {
-        "config_options": [
-          {
-            "category": "model",
-            "choices": [
-              {
-                "id": "flash",
-                "name": "Flash"
-              }
-            ],
-            "current": "flash",
-            "id": "model",
-            "name": "Model"
-          }
-        ],
-        "current_mode": "auto",
-        "modes": [
-          {
-            "id": "default",
-            "name": "Default"
-          },
-          {
-            "id": "auto",
-            "name": "Auto"
-          }
-        ],
-        "t": "session_meta_updated"
-      },
-      {
         "attachments": [
           "/tmp/uploads/screenshot.png"
         ],
@@ -163,19 +107,6 @@
         ],
         "t": "tool_call_started",
         "title": "Edit lib.rs"
-      },
-      {
-        "entries": [
-          {
-            "content": "Edit lib.rs",
-            "status": "in_progress"
-          },
-          {
-            "content": "Run tests",
-            "status": "pending"
-          }
-        ],
-        "t": "plan_updated"
       },
       {
         "options": [

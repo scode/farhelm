@@ -483,7 +483,9 @@ fn header(format: u16) -> Vec<u8> {
 /// the restored state is added to the view's `status` string by hand; and
 /// where a later rule changes how adopted state is shown, as R-2G0T3 lists a
 /// pending request adopted without its action with its refusing options
-/// alone and a warning saying why, the view is edited by hand to match); the
+/// alone and a warning saying why, or as the transcript stopped keeping the
+/// session's meta and plan updates (R-PS4ZX), the view is edited by hand to
+/// match); the
 /// directory holds exactly
 /// those fixtures' files. Returns each golden blob by name.
 fn check_adopted(format: u16, names: &[&'static str]) -> Vec<(&'static str, Vec<u8>)> {
@@ -1580,9 +1582,11 @@ fn large_tool_events_and_their_request_survive_a_checkpoint_as_shown() {
 /// checkpoint a running host hands over at an upgrade can hold readable
 /// tool events past the event bound. Restoring must keep them, fitted as
 /// this build fits its own, rather than skip them (R-AE47K, R-HADPJ). The
-/// session's meta and plan, which fitting does not cut, can be past the
-/// bound too: live they are kept and shown whole, so a restore must keep
-/// them whole as well rather than lose a readable event (R-PS4ZX).
+/// session's meta and plan, which earlier builds kept in the transcript
+/// uncut, can be past the bound too; they come back fitted like a live
+/// update, and the transcript a core rebuilds from them then leaves them
+/// out (`transcript::Transcript::push`), so none is lost from a snapshot,
+/// which carries the driver's own meta and plan.
 ///
 /// Specified: a format 2 checkpoint whose transcript holds, between two
 /// text deltas, a start with 48 paths of about 2.9 KiB, an update with 25
@@ -1590,8 +1594,8 @@ fn large_tool_events_and_their_request_survive_a_checkpoint_as_shown() {
 /// with 200 control characters in each name and a plan of 100 entries
 /// with 300 control characters in each restores with the start and the
 /// update fitted within the bound (the start keeping its first path and
-/// saying how many it left out), the meta and the plan as saved, and both
-/// deltas.
+/// saying how many it left out), the meta and the plan fitted within it
+/// too, and both deltas.
 #[test]
 fn an_older_checkpoints_large_tool_events_are_kept_fitted() {
     let mut body = with_older_driver(body_of(&encode(mid_turn_core().checkpoint_body())));
@@ -1634,7 +1638,7 @@ fn an_older_checkpoints_large_tool_events_are_kept_fitted() {
     for event in transcript {
         event.validate().expect("valid");
     }
-    for event in &transcript[..3] {
+    for event in &transcript[..5] {
         assert!(encoded_len(event) <= MAX_EVENT_BYTES, "{event:.200?}");
     }
     let DirectAgentOutput::ToolCallStarted {
@@ -1659,10 +1663,16 @@ fn an_older_checkpoints_large_tool_events_are_kept_fitted() {
         "the update is kept: {:.200?}",
         transcript[2]
     );
-    for (kept, saved) in [(&transcript[3], meta), (&transcript[4], plan)] {
-        let saved: DirectAgentOutput = serde_json::from_value(saved).expect("premise: readable");
-        assert_eq!(*kept, saved, "kept whole past the bound");
-    }
+    assert!(
+        matches!(&transcript[3], DirectAgentOutput::SessionMetaUpdated(_)),
+        "the meta is kept, fitted: {:.200?}",
+        transcript[3]
+    );
+    assert!(
+        matches!(&transcript[4], DirectAgentOutput::PlanUpdated { entries } if !entries.is_empty()),
+        "the plan is kept, cut: {:.200?}",
+        transcript[4]
+    );
     assert_eq!(
         transcript[5],
         DirectAgentOutput::AssistantTextDelta {

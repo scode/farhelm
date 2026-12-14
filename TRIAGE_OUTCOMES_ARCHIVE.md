@@ -56351,3 +56351,57 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `vmywuxtxumvtuquuppqwwvulxlnlyvkp`, bookmark
   `plan/direct-agent-runtime-stability/06-direct-agent-gone-host`,
   [#5547](https://github.com/scode/farhelm/pull/5547/changes).
+
+## trailing-direct-agent-unbounded-live-events-detach-viewers.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on current main (04a8d5a6) across all parts of the finding (2 original records `g13/f6`,
+  `g14/l4` plus 3 `/clear` follow-up records `queue/q23`, `clear/l32`, `clear/l33`): 1.
+  `crates/farhelm-supervisor/src/direct_agent/transcript.rs:159-218` (`fit_event`) checks
+  `encoded_len(&event) <= MAX_EVENT_BYTES` (128 KiB) and shrinks/splits only `AssistantTextDelta`, `ThoughtDelta`,
+  `UserPrompt` (text only), `Notice`, and tool-call body text (`shrink_body`, lines 221-239). It falls through to
+  `other => vec![other]` for `SessionMetaUpdated`, `PlanUpdated`, and `PermissionRequested`, and `shrink_body` never
+  trims `locations` or `ToolBody::Diff.path`. 2. `crates/farhelm-supervisor/src/direct_agent/acp.rs:2774-2833`
+  (`config_options`, `collect_choices`) permits up to `MAX_KEPT_LIST` (64) options × 64 choices (4,096 choices) with
+  `id` <= 256 B and `name` <= `MAX_KEPT_LABEL` (1,024 B), plus 64 modes and 64 commands, with no total byte budget on
+  `SessionMeta`. A single valid ACP message under `MAX_PARTIAL` (4 MiB) can produce a `SessionMetaUpdated` > 1 MiB.
+  Likewise 64 `ToolLocation` paths + 64 `ToolBody::Diff` paths up to `DIRECT_AGENT_MAX_PATH_BYTES` (4 KiB, with
+  `wire_path` only rejecting `\0`, so control chars can expand up to 6× in JSON) can exceed both 128 KiB and 1 MiB. 3.
+  Live broadcast through `DirectSender::send` (`crates/farhelm-supervisor/src/service/direct_stream.rs:174-179`) calls
+  `DirectAgentOutput::encode()` (`crates/farhelm-proto/src/direct_agent.rs:498-503`), which fails with
+  `DirectAgentError::TooLarge` (> `DIRECT_AGENT_MAX_OUTPUT_MESSAGE` = 1 MiB) and terminates every viewer attachment with
+  `ForwarderEnd::StreamFailed`, including after `/clear` when carried settings confirm (`clear/l33`). 4.
+  `transcript::snapshot()` (`transcript.rs:404-450`) progressively trims `state.meta` and `state.plan`, then iterates
+  `transcript.events().rev()` and `break`s on the first event exceeding the remaining budget (`used + len > limit`), so
+  an oversized `SessionMetaUpdated` or `ToolCall*` event hides all earlier transcript history, including `/clear`
+  discard counts (`R-QHC43`, `queue/q23`) and the `R-650Q4` warning that discarded prompts may still run (`clear/l32`).
+  5. `checkpoint::encode` (`crates/farhelm-supervisor/src/direct_agent/checkpoint.rs:264-291`) never sheds `body.driver`
+  (which holds `AcpState.meta`), and `checkpoint::restore_events` (`checkpoint.rs:462-491`) silently drops any event
+  whose `encoded_len(&part) > MAX_EVENT_BYTES` after `fit_event`. Partial plan overlap:
+  `plans/queue/permission-request-integrity.md` PR 08 (`trailing-checkpoint-permission-details.md`) enforces encoded
+  event limits on tool-call history events when checkpointing/restoring permission details, but does NOT address
+  `SessionMetaUpdated`, `PlanUpdated`, live viewer disconnection on large metadata, or `/clear` discard counts and
+  lost-discard warnings hidden behind oversized metadata. Unverified: whether any currently shipped ACP agent actually
+  advertises > 1 MiB of options/choices in practice; however, Farhelm explicitly treats agent metadata size as untrusted
+  and already trims `state.meta` in `snapshot()`.
+- Decision: Accepted Q1 per-item recommendation (`fix code`: The snapshot path already invests in trimming huge agent
+  settings lists, so leaving live events and transcript entries untrimmed breaks the same boundary in an inconsistent
+  way and also lets large settings lists erase required conversation-clear notices. Bounding live events and snapshots
+  together is a straightforward, contained supervisor fix.) on the 2026-12-12 triage page (submission 1). The maintainer
+  requires an actual-complexity gate.
+- Completion criteria: Ensure every event emitted into a direct-agent transcript and broadcast live fits
+  `MAX_EVENT_BYTES` (and `DIRECT_AGENT_MAX_OUTPUT_MESSAGE` for `PermissionRequested`, consistent with `R-2G0T3` and
+  `checkpoint::restore_events`): - Bound `SessionMetaUpdated` and `PlanUpdated` (using a bounded wire/display projection
+  or byte cap that preserves carried-setting selection and avoids bloating unsheddable driver checkpoint state beyond
+  `R-PS4ZX`). - Bound `ToolCall*` `locations` and `ToolBody::Diff` paths in `fit_event` (coordinating with
+  `plans/queue/permission-request-integrity.md` PR 08 if landed first so pending permission details remain lossless). -
+  Prevent oversized or redundant `SessionMetaUpdated` events in the transcript from crowding out `/clear` discard counts
+  (`R-QHC43`) and lost-discard warnings (`R-650Q4`) in fresh snapshots. - Add regression tests in
+  `crates/farhelm-supervisor/src/direct_agent/` covering large `configOptions` metadata live broadcast, post-`/clear`
+  carried-setting confirmation, post-`/clear` snapshot retention of discard counts and warnings, large tool-call path
+  lists, and `fit_event` outputs encoding cleanly under `DirectAgentOutput::encode()`. If execution reveals significant
+  complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
+  line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `txrnsqrkvsnowtzywyqyrtqqxvplkvzp`, bookmark
+  `plan/direct-agent-runtime-stability/07-direct-agent-unbounded-live`,
+  [#5549](https://github.com/scode/farhelm/pull/5549/changes).

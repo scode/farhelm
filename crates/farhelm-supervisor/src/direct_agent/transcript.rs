@@ -41,8 +41,8 @@ use std::collections::VecDeque;
 use farhelm_proto::direct_agent::{
     DIRECT_AGENT_MAX_ID_BYTES, DIRECT_AGENT_MAX_LABEL_BYTES, DIRECT_AGENT_MAX_OUTPUT_MESSAGE,
     DIRECT_AGENT_MAX_PATH_BYTES, DIRECT_AGENT_MAX_SNAPSHOT_EVENTS, DirectAgentOutput,
-    DirectAgentPhase, DirectAgentSnapshot, NoticeKind, PermissionRequest, RESTART_SEPARATOR,
-    ToolBody, ToolLocation,
+    DirectAgentPhase, DirectAgentSnapshot, NoticeKind, PermissionRequest, PlanEntry,
+    RESTART_SEPARATOR, SessionMeta, ToolBody, ToolLocation,
 };
 use sha2::Digest as _;
 
@@ -251,8 +251,11 @@ pub(crate) fn fit_body(body: Vec<ToolBody>) -> Vec<ToolBody> {
 /// permission request is different: what this returns is only the
 /// transcript's record of it, while the pending request, details and all,
 /// is sent and checkpointed whole outside this function (R-2G0T3). The
-/// session's meta and plan are bounded only by their own lists here: one
-/// past the bound is shown as is, and kept so on restore ([`cut_to_fit`]).
+/// session's meta and plan give way the way a snapshot's do ([`fit_meta`],
+/// [`fit_plan`]): the driver keeps them whole, and only what viewers are
+/// sent live is cut, since a live event past the stream's bound would end
+/// every viewer's attachment. Neither is kept in the transcript at all
+/// ([`Transcript::push`]).
 pub(crate) fn fit_event(event: DirectAgentOutput) -> Vec<DirectAgentOutput> {
     if encoded_len(&event) <= MAX_EVENT_BYTES {
         return vec![event];
@@ -322,9 +325,86 @@ pub(crate) fn fit_event(event: DirectAgentOutput) -> Vec<DirectAgentOutput> {
                 ..request
             })]
         }
+        DirectAgentOutput::SessionMetaUpdated(mut meta) => {
+            fit_meta(&mut meta, |meta| {
+                encoded_len(&DirectAgentOutput::SessionMetaUpdated(meta.clone())) <= MAX_EVENT_BYTES
+            });
+            vec![DirectAgentOutput::SessionMetaUpdated(meta)]
+        }
+        DirectAgentOutput::PlanUpdated { mut entries } => {
+            fit_plan(&mut entries, |entries| {
+                encoded_len(&DirectAgentOutput::PlanUpdated {
+                    entries: entries.to_vec(),
+                }) <= MAX_EVENT_BYTES
+            });
+            vec![DirectAgentOutput::PlanUpdated { entries }]
+        }
         // Everything else is bounded by its parts' own bounds, which the
         // drivers apply when they build it.
         other => vec![other],
+    }
+}
+
+// ---- Giving way to a byte bound ---------------------------------------------
+//
+// An agent can advertise enormous lists (thousands of configuration choices,
+// long plans). The driver keeps them whole, since a conversation clear and
+// a launch's settings resolve against the whole list (R-A6JEC), but what is
+// sent to viewers must fit the stream: a snapshot within its share of one
+// message ([`snapshot`]), a live update within the event bound
+// ([`fit_event`]). Both cut in the same order, least useful to a viewer
+// first, though to different sizes: a live update never keeps something a
+// snapshot would have shed before what the update dropped.
+
+/// Drop the agent's commands: a viewer can still type one.
+fn shed_commands(meta: &mut SessionMeta) {
+    meta.commands.clear();
+}
+
+/// Keep only each configuration option's current choice, which the session
+/// shows; the others are only what a picker would offer.
+fn shed_other_choices(meta: &mut SessionMeta) {
+    for option in &mut meta.config_options {
+        let current = option.current.clone();
+        option.choices.retain(|choice| choice.id == current);
+    }
+}
+
+/// Keep only the current mode, which decides how the session is marked
+/// (Guarded, YOLO; R-3CZP5).
+fn shed_other_modes(meta: &mut SessionMeta) {
+    let current = meta.current_mode.clone();
+    meta.modes.retain(|mode| Some(&mode.id) == current.as_ref());
+}
+
+/// Cut `meta` until `fits` holds: commands first, then configuration
+/// choices other than the current ones, modes other than the current one,
+/// and last the configuration options' tail, halving it. The current mode
+/// is never cut, so the result fits any bound the current mode fits.
+fn fit_meta(meta: &mut SessionMeta, fits: impl Fn(&SessionMeta) -> bool) {
+    if fits(meta) {
+        return;
+    }
+    shed_commands(meta);
+    if fits(meta) {
+        return;
+    }
+    shed_other_choices(meta);
+    if fits(meta) {
+        return;
+    }
+    shed_other_modes(meta);
+    while !fits(meta) && !meta.config_options.is_empty() {
+        let keep = meta.config_options.len() / 2;
+        meta.config_options.truncate(keep);
+    }
+}
+
+/// Cut the plan's tail, halving it, until `fits` holds; an empty plan
+/// always fits.
+fn fit_plan(plan: &mut Vec<PlanEntry>, fits: impl Fn(&[PlanEntry]) -> bool) {
+    while !fits(plan) && !plan.is_empty() {
+        plan.truncate(plan.len() / 2);
     }
 }
 
@@ -335,10 +415,10 @@ pub(crate) fn fit_event(event: DirectAgentOutput) -> Vec<DirectAgentOutput> {
 /// A restore holds only these kinds to the bound (`super::checkpoint`'s
 /// `restore_events`): one still past it after fitting is a mistake in
 /// fitting and becomes the unreadable notice rather than a silent gap
-/// (R-HADPJ). The other kinds, the session's meta and plan among them,
-/// are bounded only by the lists and labels their drivers keep, so one
-/// past the bound is kept and shown whole live, and a restore must keep
-/// it the same way rather than lose a readable event (R-PS4ZX).
+/// (R-HADPJ). The other kinds are bounded by the few fields their drivers
+/// keep, so none comes near the bound. The session's meta and plan are cut
+/// too, though a restore drops them anyway: an earlier build kept them in
+/// the transcript, and this one keeps neither there ([`Transcript::push`]).
 pub(crate) fn cut_to_fit(event: &DirectAgentOutput) -> bool {
     match event {
         DirectAgentOutput::AssistantTextDelta { .. }
@@ -348,10 +428,10 @@ pub(crate) fn cut_to_fit(event: &DirectAgentOutput) -> bool {
         | DirectAgentOutput::ToolCallStarted { .. }
         | DirectAgentOutput::ToolCallUpdated { .. }
         | DirectAgentOutput::ToolCallFinished { .. }
-        | DirectAgentOutput::PermissionRequested(_) => true,
-        DirectAgentOutput::SessionMetaUpdated(_)
-        | DirectAgentOutput::PlanUpdated { .. }
-        | DirectAgentOutput::PermissionResolved { .. }
+        | DirectAgentOutput::PermissionRequested(_)
+        | DirectAgentOutput::SessionMetaUpdated(_)
+        | DirectAgentOutput::PlanUpdated { .. } => true,
+        DirectAgentOutput::PermissionResolved { .. }
         | DirectAgentOutput::TurnStarted { .. }
         | DirectAgentOutput::TurnFinished { .. }
         | DirectAgentOutput::OutputGap { .. }
@@ -643,10 +723,22 @@ impl Transcript {
     /// and a snapshot's transcript may hold neither (R-6A50T). The runtime
     /// never pushes either; this also drops one a restored checkpoint holds,
     /// which would otherwise make every later snapshot one a viewer refuses.
+    ///
+    /// Nor are the session's meta and plan updates kept. Every snapshot
+    /// carries the current meta and plan beside the transcript, and a viewer
+    /// takes those over whatever its replay of the transcript left, so a
+    /// kept update only took room: a large one could push out of a
+    /// snapshot the history before it, a conversation clear's discard
+    /// counts and its warning that discarded prompts may still run among
+    /// it (`CONTRACT.md`, R-BWGME, R-650Q4). Viewers get them live
+    /// (`super::runtime`'s `emit`).
     pub(crate) fn push(&mut self, event: DirectAgentOutput) {
         if matches!(
             event,
-            DirectAgentOutput::Snapshot(_) | DirectAgentOutput::PhaseChanged { .. }
+            DirectAgentOutput::Snapshot(_)
+                | DirectAgentOutput::PhaseChanged { .. }
+                | DirectAgentOutput::SessionMetaUpdated(_)
+                | DirectAgentOutput::PlanUpdated { .. }
         ) {
             return;
         }
@@ -871,24 +963,19 @@ pub(crate) fn snapshot(
     state.transcript.clear();
     let base_len =
         |state: &DirectAgentSnapshot| encoded_len(&DirectAgentOutput::Snapshot(state.clone()));
+    // The plan gives way between the meta's choices and its modes, so the
+    // steps are taken one by one here rather than through `fit_meta`.
     if base_len(&state) > limit / 2 {
-        state.meta.commands.clear();
+        shed_commands(&mut state.meta);
     }
     if base_len(&state) > limit / 2 {
-        for option in &mut state.meta.config_options {
-            let current = option.current.clone();
-            option.choices.retain(|choice| choice.id == current);
-        }
+        shed_other_choices(&mut state.meta);
     }
     while base_len(&state) > limit / 2 && !state.plan.is_empty() {
         state.plan.truncate(state.plan.len() / 2);
     }
     if base_len(&state) > limit / 2 {
-        let current = state.meta.current_mode.clone();
-        state
-            .meta
-            .modes
-            .retain(|mode| Some(&mode.id) == current.as_ref());
+        shed_other_modes(&mut state.meta);
     }
     while base_len(&state) > limit / 2 && !state.meta.config_options.is_empty() {
         let keep = state.meta.config_options.len() / 2;
@@ -962,7 +1049,151 @@ pub(crate) fn snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use farhelm_proto::direct_agent::SessionMeta;
+    use farhelm_proto::direct_agent::{
+        CommandInfo, ConfigCategory, ConfigChoice, ConfigOption, DirectAgentPhase, ModeInfo,
+        NoticeKind, PlanStatus, SessionMeta,
+    };
+
+    /// Session metadata far past the event bound: 64 configuration options
+    /// of 64 choices with long names, 64 modes and 64 commands, the most
+    /// the ACP driver keeps of each list. Each option's current choice is
+    /// its last, and the current mode is the last mode, so a cut that keeps
+    /// only a list's head would lose them.
+    fn enormous_meta() -> SessionMeta {
+        let label = |what: &str, index: usize| format!("{what} {index} {}", "\u{1}".repeat(300));
+        SessionMeta {
+            modes: (0..64)
+                .map(|index| ModeInfo {
+                    id: format!("mode-{index}"),
+                    name: label("mode", index),
+                    description: Some(label("described", index)),
+                })
+                .collect(),
+            current_mode: Some("mode-63".to_string()),
+            config_options: (0..64)
+                .map(|option| ConfigOption {
+                    id: format!("option-{option}"),
+                    name: label("option", option),
+                    category: ConfigCategory::Other,
+                    current: format!("choice-{option}-63"),
+                    choices: (0..64)
+                        .map(|choice| ConfigChoice {
+                            id: format!("choice-{option}-{choice}"),
+                            name: label("choice", choice),
+                        })
+                        .collect(),
+                })
+                .collect(),
+            commands: (0..64)
+                .map(|index| CommandInfo {
+                    name: format!("command-{index}"),
+                    description: Some(label("does", index)),
+                })
+                .collect(),
+            mid_turn_prompts: true,
+        }
+    }
+
+    /// Why: every live event is encoded for each viewer's stream, which
+    /// refuses a message past its bound and ends that viewer's attachment
+    /// (R-7KWMV). An agent advertising enormous lists made the session's
+    /// meta and plan updates such messages, so every viewer was cut off
+    /// each time the agent reported them; the snapshot already cut the
+    /// same lists to fit (R-PS4ZX).
+    ///
+    /// Specified: an advertised meta of 64 options of 64 long choices, 64
+    /// modes and 64 commands, and a plan of 64 long entries (the most a
+    /// driver keeps) of control characters, each fit to
+    /// one event within the event bound that the stream encodes; the meta
+    /// keeps the current mode, its other flags, and for every option it
+    /// keeps, the current choice; the plan keeps its head.
+    #[test]
+    fn a_huge_meta_or_plan_update_is_cut_to_the_event_bound() {
+        let meta = enormous_meta();
+        let event = DirectAgentOutput::SessionMetaUpdated(meta.clone());
+        assert!(
+            encoded_len(&event) > DIRECT_AGENT_MAX_OUTPUT_MESSAGE,
+            "premise: past the stream's bound"
+        );
+        let fitted = fit_event(event);
+        assert_eq!(fitted.len(), 1);
+        assert!(encoded_len(&fitted[0]) <= MAX_EVENT_BYTES);
+        fitted[0].encode().expect("the stream sends it");
+        let DirectAgentOutput::SessionMetaUpdated(kept) = &fitted[0] else {
+            panic!("still a meta update: {:.200?}", fitted[0])
+        };
+        assert_eq!(kept.current_mode, meta.current_mode);
+        assert_eq!(kept.modes.len(), 1, "only the current mode is left");
+        assert_eq!(kept.modes[0].id, "mode-63");
+        assert!(kept.mid_turn_prompts);
+        assert!(!kept.config_options.is_empty(), "some options fit");
+        for option in &kept.config_options {
+            assert_eq!(option.choices.len(), 1, "{}", option.id);
+            assert_eq!(option.choices[0].id, option.current);
+        }
+
+        let entries: Vec<PlanEntry> = (0..64)
+            .map(|index| PlanEntry {
+                content: format!("step {index} {}", "\u{1}".repeat(1000)),
+                status: PlanStatus::Pending,
+            })
+            .collect();
+        let event = DirectAgentOutput::PlanUpdated {
+            entries: entries.clone(),
+        };
+        assert!(
+            encoded_len(&event) > MAX_EVENT_BYTES,
+            "premise: past the bound"
+        );
+        let fitted = fit_event(event);
+        assert_eq!(fitted.len(), 1);
+        assert!(encoded_len(&fitted[0]) <= MAX_EVENT_BYTES);
+        fitted[0].encode().expect("the stream sends it");
+        let DirectAgentOutput::PlanUpdated { entries: kept } = &fitted[0] else {
+            panic!("still a plan update: {:.200?}", fitted[0])
+        };
+        assert!(!kept.is_empty());
+        assert_eq!(kept[..], entries[..kept.len()], "the plan keeps its head");
+    }
+
+    /// Why: a snapshot carries the session's current meta and plan beside
+    /// the transcript, and a viewer takes those over what the transcript
+    /// replays, so updates kept in the transcript only took room. Enough of
+    /// them pushed what came before out of every snapshot, a conversation
+    /// clear's discard counts and its warnings among it (R-BWGME, R-650Q4).
+    ///
+    /// Specified: a transcript given a notice and then many large meta and
+    /// plan updates keeps only the notice, and a snapshot of it shows the
+    /// notice and says nothing earlier was left out.
+    #[test]
+    fn the_transcript_keeps_no_meta_or_plan_updates() {
+        let mut transcript = Transcript::default();
+        let notice = DirectAgentOutput::Notice {
+            kind: NoticeKind::Warning,
+            text: "Discarded 1 queued prompt at the agent.".to_string(),
+        };
+        transcript.push(notice.clone());
+        for _ in 0..16 {
+            for event in fit_event(DirectAgentOutput::SessionMetaUpdated(enormous_meta())) {
+                transcript.push(event);
+            }
+            transcript.push(DirectAgentOutput::PlanUpdated {
+                entries: vec![PlanEntry {
+                    content: "step".to_string(),
+                    status: PlanStatus::Pending,
+                }],
+            });
+        }
+        assert_eq!(
+            transcript.events().cloned().collect::<Vec<_>>(),
+            std::slice::from_ref(&notice)
+        );
+        let DirectAgentOutput::Snapshot(state) = snapshot(snapshot_state(), &transcript) else {
+            panic!("a snapshot")
+        };
+        assert_eq!(state.transcript, [notice]);
+        assert!(!state.earlier_omitted);
+    }
 
     fn snapshot_state() -> DirectAgentSnapshot {
         DirectAgentSnapshot {

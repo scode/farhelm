@@ -212,3 +212,9 @@ cited rule; nothing here is a current rule.
   way out. A Restart then carries no transcript, as R-KTME5 in host_launch already said; before, the kept core let a
   Restart carry it; source: triage of `trailing-direct-agent-gone-host-leaves-viewers-stuck`, plan
   direct-agent-runtime-stability, PR 06.
+- 2026-12-14 (R-PS4ZX): the session's meta and plan updates are no longer kept in the transcript, and the live update
+  viewers get gives way in a snapshot's order. Before, both were bounded only by their lists and kept and shown whole:
+  an agent advertising enormous settings made each update a message past the stream's bound, which ended every viewer's
+  attachment, and enough kept updates pushed a conversation clear's discard counts and warnings out of every snapshot.
+  The driver still keeps both whole, since settings resolve against the whole lists; source: triage of
+  `trailing-direct-agent-unbounded-live-events-detach-viewers`, plan direct-agent-runtime-stability, PR 07.

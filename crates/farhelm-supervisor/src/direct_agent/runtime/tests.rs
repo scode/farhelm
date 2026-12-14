@@ -2527,6 +2527,237 @@ fn a_fresh_transcript_keeps_only_the_openings_discard_counts() {
     }
 }
 
+/// One `session/update` line from the agent in conversation `s2`
+/// advertising configuration options far past the event bound: 64 options
+/// of 64 choices with long names, each option's current choice its last.
+fn enormous_config_update() -> Vec<u8> {
+    let options: Vec<serde_json::Value> = (0..64)
+        .map(|option| {
+            serde_json::json!({
+                "id": format!("option-{option}"),
+                "name": format!("option {option}"),
+                "category": "other",
+                "currentValue": format!("choice-{option}-63"),
+                "options": (0..64)
+                    .map(|choice| serde_json::json!({
+                        "value": format!("choice-{option}-{choice}"),
+                        "name": format!("choice {choice} {}", "x".repeat(300)),
+                    }))
+                    .collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    let mut line = serde_json::to_vec(&serde_json::json!({
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": { "sessionId": "s2", "update": {
+            "sessionUpdate": "config_option_update",
+            "configOptions": options,
+        } },
+    }))
+    .expect("encodes");
+    line.push(b'\n');
+    line
+}
+
+/// Why: an agent that advertises enormous configuration lists made every
+/// meta update a message past the viewer stream's bound, which ended every
+/// viewer's attachment each time (R-7KWMV), and kept in the transcript,
+/// enough of them pushed a conversation clear's discard counts out of every
+/// snapshot (R-BWGME). A clear makes the agent advertise its settings
+/// again, so the two met right after one.
+///
+/// Specified: after a `/clear` that discarded a queued prompt opens the new
+/// conversation, forty updates advertising 64 options of 64 long choices
+/// each reach viewers as events the stream encodes, and a snapshot taken
+/// after them still shows the discard count and nothing older left out.
+#[test]
+fn huge_advertised_settings_after_a_clear_reach_viewers_and_keep_its_discard_count() {
+    let mut core = idle_with_history();
+    core.on_input(DirectAgentInput::NewConversation, 5)
+        .expect("open");
+    core.on_input(
+        DirectAgentInput::SendPrompt {
+            text: "old prompt".into(),
+            attachments: Vec::new(),
+        },
+        6,
+    )
+    .expect("queued");
+    core.on_input(DirectAgentInput::NewConversation, 7)
+        .expect("discard only");
+    stdout(&mut core, first_clear_answer(true), 8);
+    core.recorded_through(core.input_mark());
+    assert_eq!(core.status().conversation.as_deref(), Some("s2"), "premise");
+    let _ = core.take_fresh();
+    let discarded = ["Discarded 1 queued prompt at the agent (0 attachments)."];
+    let DirectAgentOutput::Snapshot(before) = core.snapshot() else {
+        panic!("a snapshot")
+    };
+    assert_eq!(
+        warnings(&before.transcript),
+        discarded,
+        "premise: the clear's discard count is shown before the updates"
+    );
+    let update = enormous_config_update();
+    assert!(
+        update.len() > farhelm_proto::direct_agent::DIRECT_AGENT_MAX_OUTPUT_MESSAGE,
+        "premise: one update's settings alone are past the stream's bound"
+    );
+    for at in 0..40 {
+        stdout(&mut core, &update, 9 + at);
+    }
+    let fresh = core.take_fresh();
+    let metas = fresh
+        .iter()
+        .filter(|event| matches!(event, DirectAgentOutput::SessionMetaUpdated(_)))
+        .count();
+    assert_eq!(
+        metas, 40,
+        "premise: each update reached viewers: {fresh:.300?}"
+    );
+    for event in &fresh {
+        event.encode().expect("the stream sends every live event");
+    }
+    let DirectAgentOutput::Snapshot(snapshot) = core.snapshot() else {
+        panic!("a snapshot")
+    };
+    assert_eq!(warnings(&snapshot.transcript), discarded);
+    assert!(!snapshot.earlier_omitted);
+}
+
+/// Configuration options far past the event bound: 64 options of 64
+/// choices with long names, the first the model's with `model` current,
+/// the rest of no category the driver acts on.
+fn enormous_model_options(model: &str) -> serde_json::Value {
+    (0..64)
+        .map(|option| {
+            serde_json::json!({
+                "id": format!("option-{option}"),
+                "name": format!("option {option}"),
+                "category": if option == 0 { "model" } else { "other" },
+                "currentValue": if option == 0 {
+                    model.to_string()
+                } else {
+                    format!("choice-{option}-63")
+                },
+                "options": (0..64)
+                    .map(|choice| serde_json::json!({
+                        "value": format!("choice-{option}-{choice}"),
+                        "name": format!("choice {choice} {}", "x".repeat(300)),
+                    }))
+                    .collect::<Vec<_>>(),
+            })
+        })
+        .collect()
+}
+
+/// One JSON-RPC line from the agent, newline-terminated.
+fn agent_line(message: serde_json::Value) -> Vec<u8> {
+    let mut line = serde_json::to_vec(&message).expect("encodes");
+    line.push(b'\n');
+    line
+}
+
+/// Why: a `/clear` carries the old conversation's model into the new one
+/// by its choice ID, resolved against the whole list the agent advertised
+/// (R-BWGME), while what viewers are sent of that list is cut to the
+/// event bound (R-PS4ZX). Cutting the driver's own copy would lose a
+/// carried choice the cut left out; leaving the live events uncut ended
+/// every viewer's attachment as the new conversation was set up.
+///
+/// Specified: with enormous settings in both conversations, the model
+/// chosen in the old one, the last of its 64 choices, is set in the new
+/// one, whose answer named the first as current; every event viewers get
+/// through the opening and the confirmation encodes, the last settings
+/// they get show the carried model as current, and the snapshot keeps
+/// the clear's discard count.
+#[test]
+fn a_clear_carries_a_model_the_live_cut_leaves_out() {
+    let mut core = idle_with_history();
+    stdout(
+        &mut core,
+        &agent_line(serde_json::json!({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": { "sessionId": "s1", "update": {
+                "sessionUpdate": "config_option_update",
+                "configOptions": enormous_model_options("choice-0-63"),
+            } },
+        })),
+        5,
+    );
+    core.on_input(DirectAgentInput::NewConversation, 6)
+        .expect("open");
+    core.on_input(
+        DirectAgentInput::SendPrompt {
+            text: "old prompt".into(),
+            attachments: Vec::new(),
+        },
+        7,
+    )
+    .expect("queued");
+    core.on_input(DirectAgentInput::NewConversation, 8)
+        .expect("discard only");
+    let _ = core.take_fresh();
+    let opening = agent_line(serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 3,
+        "result": {
+            "sessionId": "s2",
+            "configOptions": enormous_model_options("choice-0-0"),
+        },
+    }));
+    assert!(
+        opening.len() > farhelm_proto::direct_agent::DIRECT_AGENT_MAX_OUTPUT_MESSAGE,
+        "premise: the settings alone are past the stream's bound"
+    );
+    stdout(&mut core, &opening, 9);
+    core.recorded_through(core.input_mark());
+    assert_eq!(core.status().conversation.as_deref(), Some("s2"), "premise");
+    let carry = core.intents.back().expect("the carried model goes out");
+    assert_eq!(carry.kind, OutboundKind::ClearSetup);
+    let request: serde_json::Value =
+        serde_json::from_slice(&carry.bytes).expect("a JSON-RPC request");
+    assert_eq!(request["method"], "session/set_config_option");
+    assert_eq!(request["params"]["value"], "choice-0-63");
+    let id = request["id"].clone();
+    stdout(
+        &mut core,
+        &agent_line(serde_json::json!({ "jsonrpc": "2.0", "id": id, "result": {} })),
+        10,
+    );
+
+    let fresh = core.take_fresh();
+    for event in &fresh {
+        event.encode().expect("the stream sends every live event");
+    }
+    let shown = fresh
+        .iter()
+        .rev()
+        .find_map(|event| match event {
+            DirectAgentOutput::SessionMetaUpdated(meta) => Some(meta),
+            _ => None,
+        })
+        .expect("the settings reach viewers");
+    assert_eq!(
+        shown
+            .config_options
+            .iter()
+            .find(|option| option.id == "option-0")
+            .map(|option| option.current.as_str()),
+        Some("choice-0-63"),
+        "the carried model shows as current"
+    );
+    let DirectAgentOutput::Snapshot(snapshot) = core.snapshot() else {
+        panic!("a snapshot")
+    };
+    assert_eq!(
+        warnings(&snapshot.transcript),
+        ["Discarded 1 queued prompt at the agent (0 attachments)."]
+    );
+}
+
 /// A checkpoint accepted after the discard may have been taken before
 /// it. Only acceptance of a body that includes the removal ends the risk
 /// of sending that prompt after re-adoption, even with no new intent.
