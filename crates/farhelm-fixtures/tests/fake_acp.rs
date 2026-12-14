@@ -335,6 +335,37 @@ fn a_second_session_new_is_a_fresh_conversation() {
     assert_eq!(new["result"]["configOptions"][0]["currentValue"], "flash");
 }
 
+/// Why: a process started by Restart resumes or loads the conversation it
+/// was launched with and opens none, so a `/clear` there must still name a
+/// fresh conversation. Answering the resumed id instead is a clear the
+/// client refuses (direct-agent R-BWGME), which would make every Restart
+/// then `/clear` test fail for a reason no real agent shares.
+///
+/// Specified: after `session/resume` or `session/load` of `--session-id`,
+/// `session/new` answers `<session-id>-2`; after one of `<session-id>-2`
+/// (a Restart following a `/clear`), it answers `<session-id>-3`, never the
+/// `--session-id` an earlier process opened and the user cleared away.
+#[test]
+fn session_new_never_answers_a_resumed_or_loaded_id() {
+    for method in ["session/resume", "session/load"] {
+        for (resumed, fresh) in [
+            ("fake-session-1", "fake-session-1-2"),
+            ("fake-session-1-2", "fake-session-1-3"),
+        ] {
+            let mut agent = FakeAcp::start(&[]);
+            agent.send(json!({ "jsonrpc": "2.0", "id": 0, "method": "initialize",
+                               "params": { "protocolVersion": 1 } }));
+            agent.until_answer(0);
+            agent.send(json!({ "jsonrpc": "2.0", "id": 1, "method": method,
+                               "params": { "sessionId": resumed } }));
+            agent.until_answer(1);
+            agent.send(json!({ "jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {} }));
+            let new = agent.until_answer(2).pop().expect("the answer");
+            assert_eq!(new["result"]["sessionId"], fresh, "{method} of {resumed}");
+        }
+    }
+}
+
 /// Why: crash tests need the agent to die on cue with a chosen status.
 ///
 /// Specified: `crash <code>` exits with that code.

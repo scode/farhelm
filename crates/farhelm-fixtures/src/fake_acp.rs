@@ -63,7 +63,15 @@
 //! new id, `<session-id>-2` (then `-3`, ...), and the new conversation
 //! starts in the default mode, model and thought level, as a real agent's
 //! fresh session does, so a test sees whether the client set them again.
+//!
+//! `session/new` never answers an id this process already opened, loaded
+//! or resumed: it skips to the next number instead. A process started by
+//! Restart resumes `<session-id>` without opening anything, so a plain
+//! count would make its first `/clear` answer the conversation it already
+//! has, which the client rightly refuses as no clear at all (direct-agent
+//! R-BWGME), where a real agent's `session/new` names a new conversation.
 
+use std::collections::HashSet;
 use std::io::{BufRead as _, Write as _};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -141,9 +149,14 @@ struct Agent {
     mode: String,
     model: String,
     thought: String,
-    /// How many `session/new` requests were answered: the first names the
+    /// How many `session/new` ids were considered: the first names the
     /// conversation `--session-id`, each later one (a `/clear`) a fresh one.
+    /// An id skipped because it is in [`Self::known_sessions`] still counts.
     sessions_opened: u32,
+    /// Every conversation id this process opened, loaded or resumed, which
+    /// `session/new` must not answer again (module docs). A resume or load
+    /// also marks `--session-id` itself, which an earlier process opened.
+    known_sessions: HashSet<String>,
     next_request: u64,
     /// The client's stdin ended.
     ended: bool,
@@ -215,6 +228,7 @@ pub fn run(options: Options) -> anyhow::Result<()> {
         model: "flash".to_string(),
         thought: "low".to_string(),
         sessions_opened: 0,
+        known_sessions: HashSet::new(),
         next_request: 0,
         ended: false,
         turns: 0,
@@ -325,11 +339,17 @@ impl Agent {
                 )
             }
             "session/new" => {
-                self.sessions_opened += 1;
-                self.session = Some(match self.sessions_opened {
-                    1 => self.options.session_id.clone(),
-                    n => format!("{}-{n}", self.options.session_id),
-                });
+                let fresh = loop {
+                    self.sessions_opened += 1;
+                    let candidate = match self.sessions_opened {
+                        1 => self.options.session_id.clone(),
+                        n => format!("{}-{n}", self.options.session_id),
+                    };
+                    if self.known_sessions.insert(candidate.clone()) {
+                        break candidate;
+                    }
+                };
+                self.session = Some(fresh);
                 // A fresh conversation keeps none of the last one's
                 // settings (module docs).
                 self.mode = "default".to_string();
@@ -346,6 +366,23 @@ impl Agent {
                     .get("sessionId")
                     .and_then(Value::as_str)
                     .map(str::to_string);
+                if let Some(session) = &self.session {
+                    self.known_sessions.insert(session.clone());
+                    // A process that resumes or loads continues one an
+                    // earlier process started, which opened `--session-id`
+                    // and every `<session-id>-N` up to the one resumed. This
+                    // process cannot see the ids in between, so it numbers
+                    // its clears past the resumed one rather than handing
+                    // back a conversation the user already cleared away.
+                    self.known_sessions.insert(self.options.session_id.clone());
+                    let opened = session
+                        .strip_prefix(&self.options.session_id)
+                        .and_then(|rest| rest.strip_prefix('-'))
+                        .and_then(|n| n.parse::<u32>().ok());
+                    if let Some(n) = opened {
+                        self.sessions_opened = self.sessions_opened.max(n);
+                    }
+                }
                 if method == "session/load" {
                     self.update(json!({ "sessionUpdate": "user_message_chunk",
                                         "content": { "type": "text", "text": "earlier prompt" } }))?;
