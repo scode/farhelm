@@ -1192,6 +1192,20 @@ impl DirectAgentView {
             .and_then(|rows| rows.highlighted)
     }
 
+    /// The rows the open menu's latest shown frame for `draft` had wholly in view, for tests: what lets Enter run the
+    /// default highlight ([`slash::Slash::in_view`]); `None` when no frame for that draft has gone up.
+    #[cfg(test)]
+    pub(crate) fn presented_in_view(&self, draft: &str) -> Option<Vec<SharedString>> {
+        self.slash.presented_in_view(draft)
+    }
+
+    /// The rows the open menu's latest drawn frame for `draft` had wholly in view, for tests: the frame a key sees
+    /// ([`slash::Slash::in_view`]); `None` when no frame for that draft has been drawn.
+    #[cfg(test)]
+    pub(crate) fn drawn_in_view(&self, draft: &str) -> Option<Vec<SharedString>> {
+        self.slash.drawn_in_view(draft)
+    }
+
     /// The prompt editor's focus handle, for tests; `None` before the first draw.
     #[cfg(test)]
     pub(crate) fn composer_focus(&self, cx: &App) -> Option<FocusHandle> {
@@ -1850,9 +1864,25 @@ impl DirectAgentView {
         // A visible selection wins. Otherwise a completed agent command, then the typed text, subject to the stale
         // pick exceptions below.
         // An unrecognized `/command` is a prompt (R-QHC43).
-        let selected = self
-            .slash_shown_open(window, cx)
+        let shown_open = self.slash_shown_open(window, cx);
+        let selected = shown_open
+            .as_ref()
             .and_then(|shown| shown.selected().cloned());
+        // A highlight the user did not choose (the default for the draft: no arrow pick, no completion or recalled name
+        // holding it) runs only while its row is wholly in view, in the frame shown and in the one drawn for this key:
+        // the wheel scrolls the list without moving it, and an unseen target is ignored (R-G9KB0, R-51AQN). Enter then
+        // brings the row into view instead, so the next Enter acts on a row the user can see. A row the user chose
+        // runs scrolled out of view too (R-51AQN; the arrows' case is R-P2EH0).
+        if self.slash.highlighted.is_none()
+            && let Some(entry) = &selected
+            && !self.slash.in_view(&text, &slash::row_id(entry))
+        {
+            if let Some(index) = shown_open.and_then(|shown| shown.highlighted) {
+                self.slash.bring_into_view(index);
+            }
+            cx.notify();
+            return;
+        }
         // An agent command whose name Farhelm wrote (Tab's completion or a put-back prompt) is still the user's pick
         // once the menu has closed over it, as most such completions close it: Enter sends it as a click on its row
         // would, never as whatever the draft reads as when typed (R-51AQN, R-P8XKC). `follow_slash` already drops a

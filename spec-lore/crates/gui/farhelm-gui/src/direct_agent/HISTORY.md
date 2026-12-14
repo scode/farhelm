@@ -271,3 +271,15 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   close that loses such a pick (the editor going, and with it a view made again) leaves an ordinary lost pick
   (2026-12-14 above), which Enter refuses only in the cases it refuses a hidden pick: the agent's `/clear`, or Farhelm's
   `/clear` standing in for it.
+- 2026-12-14 (R-51AQN, R-P8XKC): Enter runs the slash-command menu's automatic highlight (the default, which no arrow,
+  Tab onto an agent command or a choice, or comeback of a submitted prompt chose) only while its row is wholly in view
+  in the list's viewport, both in the frame last shown for the draft, which must also have drawn it highlighted, and in
+  the one drawn for the key; otherwise it scrolls that row into view and leaves the draft, chips and queue alone. An
+  arrow choice still runs out of view. Before, scrolling a long menu with the wheel left Farhelm's `/clear` highlighted
+  off screen under a bare `/`, and Enter ran it, discarding the queued prompts. Source: PR 6 of the
+  `slash-command-selection` plan, executing the triage decision on `trailing-slash-scrolled-clear.md` (require a visible
+  default; keep Enter working for a choice highlighted with the arrow keys). Requiring the row wholly in view (R-P2EH0
+  counts a row partly out of view as out of view), checking both the shown and the drawn frame, requiring the shown
+  frame to have drawn the default highlighted (R-2TZ5M), counting Tab's pick of an agent command or a choice and a
+  recalled prompt's own row as explicit (their name is in the editor), and scrolling the default into view on the
+  refused Enter are executor decisions within that scope.
