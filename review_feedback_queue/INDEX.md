@@ -194,9 +194,6 @@ consequences.
   — The direct-agent prompt editor reads the clipboard synchronously on paste, breaking file and screenshot attachments
   on Wayland and pasting text labels instead of images on macOS.
 
-- [`trailing-clear-unwritten-gap.md`](trailing-clear-unwritten-gap.md) — Recovery can abandon a clear the host has yet
-  to write and send held prompts into the old conversation.
-
 - [`trailing-clear-oversize-reply.md`](trailing-clear-oversize-reply.md) — An oversized reply to a clear can leave an
   apparently idle session unable to send prompts.
 

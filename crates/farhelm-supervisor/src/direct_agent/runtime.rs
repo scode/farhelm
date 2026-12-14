@@ -30,7 +30,9 @@
 //! against `input_accepted` and `input_written` ([`Core::reconcile`]):
 //! written ones are dropped, never-accepted ones are sent again (the host
 //! never saw them, so this is no duplicate), accepted ones still being
-//! written are watched until they are, and one lost to a broken stdin is
+//! written are watched until they are (one not begun yet still counts as
+//! unsent to output lost before `Info`'s end, `Intent::unwritten_through`,
+//! so a clear waiting on it is not given up), and one lost to a broken stdin is
 //! shown to the user as a notice, and handed to the driver to settle what
 //! waited for its answer (a clear, R-BWGME). Input changes that never
 //! made it into an accepted checkpoint can be lost, including a discard
@@ -299,6 +301,27 @@ struct Intent {
     /// Accepted by the host before this connection (a predecessor's, found
     /// still unwritten at adoption): its fate comes from `Info`.
     inherited: bool,
+    /// For an inherited intent, the output position (`Info::end`) up to
+    /// which the `Info` it was reconciled against proved none of its bytes
+    /// had reached the agent's stdin (`input_written <= start`). Input and
+    /// output positions in one `Info` are taken at the same moment
+    /// (`crates/agent-host/CONTRACT.md`, R-BEYC2), so every output byte
+    /// before this position was written before the agent could have read
+    /// the message, and no answer to it can be among them: output lost
+    /// ending at or before it ([`Core::lost_output`]) counts the message as
+    /// unsent.
+    ///
+    /// The proof is about positions, not about which connection sent the
+    /// message, so it holds for a message this core sent on an earlier
+    /// connection too: a deferred stream read again keeps the core and
+    /// reconciles it on the new connection (module docs, "Deferring the
+    /// agent's output"). Each reconcile replaces the proof with its own
+    /// `Info`'s, which may only shorten what an earlier one proved.
+    ///
+    /// Transient, never checkpointed: a core rebuilt later reconciles
+    /// against its own `Info`. Lost output past it proves nothing (the host
+    /// may have written the message since), and is treated as before.
+    unwritten_through: Option<u64>,
     /// In a checkpoint the host accepted, so a runtime that replaces this
     /// core still has it. Intents restored from a checkpoint are; a new one
     /// is once the first checkpoint holding it is accepted
@@ -313,6 +336,18 @@ struct Intent {
 impl Intent {
     fn end(&self) -> Option<u64> {
         self.start.map(|start| start + self.bytes.len() as u64)
+    }
+
+    /// Whether the agent cannot have seen this message before output
+    /// position `through`: this connection has not handed it over, or it
+    /// is an inherited one proved unwritten that far
+    /// ([`Self::unwritten_through`]).
+    fn unsent_through(&self, through: u64) -> bool {
+        !self.sent
+            && (!self.inherited
+                || self
+                    .unwritten_through
+                    .is_some_and(|unwritten| through <= unwritten))
     }
 }
 
@@ -625,6 +660,7 @@ impl Core {
                 kind: intent.kind,
                 sent: false,
                 inherited: false,
+                unwritten_through: None,
                 recorded: true,
                 seq,
             })
@@ -977,10 +1013,16 @@ impl Core {
             skipping: true,
         };
         self.emit(DirectAgentOutput::OutputGap { omitted: None });
+        // Unsent from the agent's side: this connection has not handed it
+        // over, or it is an inherited message the adopting `Info` proved
+        // unwritten through all of the lost output (`Intent::unwritten_through`).
+        // Either way no answer to it can have been lost, so a clear waiting
+        // on it keeps waiting rather than giving up while the host is still
+        // committed to writing it (R-650Q4, R-BWGME).
         let unsent: Vec<OutboundKind> = self
             .intents
             .iter()
-            .filter(|intent| !intent.sent && !intent.inherited)
+            .filter(|intent| intent.unsent_through(to))
             .map(|intent| intent.kind)
             .collect();
         let mut out = Effects::default();
@@ -1604,6 +1646,7 @@ impl Core {
                 kind: message.kind,
                 sent: false,
                 inherited: false,
+                unwritten_through: None,
                 recorded: false,
                 seq: self.next_input_seq,
             });
@@ -1763,6 +1806,7 @@ impl Core {
         for mut intent in std::mem::take(&mut self.intents) {
             intent.sent = false;
             intent.inherited = false;
+            intent.unwritten_through = None;
             let (Some(start), Some(end)) = (intent.start, intent.end()) else {
                 kept.push_back(intent);
                 continue;
@@ -1783,6 +1827,11 @@ impl Core {
                 lost.push(intent.kind);
             } else {
                 intent.inherited = true;
+                // Not one byte of it written yet: output up to `info.end`
+                // was all produced before the agent could read it.
+                if written <= start {
+                    intent.unwritten_through = Some(info.end);
+                }
                 kept.push_back(intent);
             }
         }
