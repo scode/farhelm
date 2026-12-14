@@ -271,3 +271,9 @@ cited rule; nothing here is a current rule.
   mode an agent lists twice is kept once, at the opening and when an earlier build's saved state is restored, so a
   snapshot's current mode is one entry; source: triage of `trailing-direct-agent-core-edge-cases`, plan
   direct-agent-runtime-stability, PR 10.
+- 2026-12-14 (R-ACCKR, R-650Q4): a Restart drops the prompts the old run still held, a run whose core went with its host
+  included, and names each in a warning that opens the new run, after the Restart separator, or alone when the old run
+  left no transcript; a run that continues its conversation by `session/load` gives every warning it gave before the
+  replay again right after it, ahead of the events of the step that ends the load, since the replay takes the carried
+  transcript's place; a recovery's lost-input warnings are among them; source: PR 02 of the
+  `acp-supervisor-prompt-queue` plan.

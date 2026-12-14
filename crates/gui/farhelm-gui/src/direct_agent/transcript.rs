@@ -453,7 +453,7 @@ impl Transcript {
                 self.phase = Some(phase);
                 // A run that failed or lost its session takes no more prompts, and what the supervisor held is dropped
                 // (R-D4659) while the process lives on: as on an exit, none of it can reach the agent, so none of it
-                // stays drawn as `queued at the agent`.
+                // stays drawn as queued.
                 if matches!(
                     phase,
                     DirectAgentPhase::Failed | DirectAgentPhase::SessionLost

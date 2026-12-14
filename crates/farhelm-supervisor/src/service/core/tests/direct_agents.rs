@@ -1742,7 +1742,8 @@ async fn a_restart_never_carries_one_conversation_into_another() {
 /// of a run in another conversation than `c-1` is
 /// refused: for one the capture would record, with "try again shortly";
 /// for one it refuses, saying it cannot be resumed and naming `c-1`. A
-/// named Restart, or a run in `c-1`, carries the run's transcript.
+/// named Restart, or a run in `c-1`, carries the run's transcript, ending
+/// with the Restart separator.
 #[farhelm_testtrace::test]
 fn a_restarts_carried_transcript_matches_what_it_resumes() {
     use crate::direct_agent::runtime::CarriedRun;
@@ -1752,9 +1753,11 @@ fn a_restarts_carried_transcript_matches_what_it_resumes() {
         kind: NoticeKind::Info,
         text: "the run".to_string(),
     }];
+    let separated = [transcript.clone(), vec![separator()]].concat();
     let run = |conversation: Option<&str>| CarriedRun {
         transcript: transcript.clone(),
         conversation: conversation.map(str::to_string),
+        queued: Vec::new(),
     };
     let recordable = |id: &str| id.len() <= 8;
     let carry = |run: Option<CarriedRun>, named: bool| restart_carry(run, named, "c-1", recordable);
@@ -1779,12 +1782,20 @@ fn a_restarts_carried_transcript_matches_what_it_resumes() {
 
     assert_eq!(
         carry(Some(run(Some("s2"))), true).expect("named"),
-        transcript
+        separated
     );
     assert_eq!(
         carry(Some(run(Some("c-1"))), false).expect("the same"),
-        transcript
+        separated
     );
+}
+
+/// The Restart separator a carried transcript ends its earlier run with (R-TK73X).
+fn separator() -> DirectAgentOutput {
+    DirectAgentOutput::Notice {
+        kind: NoticeKind::Info,
+        text: crate::service::core::direct_agents::RESTART_SEPARATOR.to_string(),
+    }
 }
 
 /// Why: a Restart ends the process that ran the earlier run, so a tool
@@ -1798,7 +1809,7 @@ fn a_restarts_carried_transcript_matches_what_it_resumes() {
 /// open calls (one reported started twice), a metadata update, a plan
 /// update and an exit keeps every other event in order, drops the metadata
 /// and plan updates, and ends with one cancelled finish per open call, in
-/// the order the calls started.
+/// the order the calls started, and then the Restart separator.
 #[farhelm_testtrace::test]
 fn a_restart_closes_the_earlier_runs_open_tool_calls_and_drops_its_state_updates() {
     use crate::direct_agent::runtime::CarriedRun;
@@ -1835,6 +1846,7 @@ fn a_restart_closes_the_earlier_runs_open_tool_calls_and_drops_its_state_updates
             exited.clone(),
         ],
         conversation: Some("c-1".to_string()),
+        queued: Vec::new(),
     };
 
     let carried = restart_carry(Some(run), false, "c-1", |_| true).expect("carried");
@@ -1849,7 +1861,86 @@ fn a_restart_closes_the_earlier_runs_open_tool_calls_and_drops_its_state_updates
             exited,
             finished("open-1", ToolOutcome::Cancelled),
             finished("open-2", ToolOutcome::Cancelled),
+            separator(),
         ]
+    );
+}
+
+/// Why: a Restart starts the new run with an empty queue, and it stops the
+/// old agent only after closing its runtime, so no driver drops the prompts
+/// that run still held with its own warning. Before this, they vanished
+/// without a word once the desktop app stopped holding its own queue: the
+/// user was never told which prompts to send again, where every other drop
+/// of a prompt the run can never send names it (R-ACCKR, R-BQ832).
+///
+/// Specified: a run holding two prompts (one with two attachments) carries
+/// its transcript, tidied, the Restart separator, and then one warning per
+/// held prompt, oldest first, each naming the prompt as a driver's drop
+/// does and saying the agent was restarted: the new run's first events, so
+/// that a `session/load` can issue them again after its replay. A run
+/// holding none carries no warning; one holding a prompt and no transcript
+/// carries its warning alone, with no separator dividing nothing from it.
+#[farhelm_testtrace::test]
+fn a_restart_names_each_prompt_its_run_still_held() {
+    use crate::direct_agent::runtime::CarriedRun;
+    use crate::service::core::direct_agents::restart_carry;
+    use farhelm_proto::direct_agent::QueuedPrompt;
+
+    let before = DirectAgentOutput::Notice {
+        kind: NoticeKind::Info,
+        text: "the run".to_string(),
+    };
+    let held = |id: u64, text: &str, attachments: &[&str]| QueuedPrompt {
+        id,
+        text: text.to_string(),
+        attachments: attachments.iter().map(|path| path.to_string()).collect(),
+    };
+    let run = |queued: Vec<QueuedPrompt>| CarriedRun {
+        transcript: vec![before.clone()],
+        conversation: Some("c-1".to_string()),
+        queued,
+    };
+    let warning = |text: &str| DirectAgentOutput::Notice {
+        kind: NoticeKind::Warning,
+        text: text.to_string(),
+    };
+
+    let carried = restart_carry(
+        Some(run(vec![
+            held(4, "first", &[]),
+            held(5, "second", &["/a", "/b"]),
+        ])),
+        false,
+        "c-1",
+        |_| true,
+    )
+    .expect("carried");
+    assert_eq!(
+        carried,
+        vec![
+            before.clone(),
+            separator(),
+            warning("A queued prompt was not delivered (\"first\"): the agent was restarted"),
+            warning(
+                "A queued prompt was not delivered (\"second\", 2 attachments): the agent was \
+                 restarted"
+            ),
+        ]
+    );
+    assert_eq!(
+        restart_carry(Some(run(Vec::new())), false, "c-1", |_| true).expect("carried"),
+        vec![before, separator()]
+    );
+    let empty = CarriedRun {
+        transcript: Vec::new(),
+        conversation: Some("c-1".to_string()),
+        queued: vec![held(6, "alone", &[])],
+    };
+    assert_eq!(
+        restart_carry(Some(empty), false, "c-1", |_| true).expect("carried"),
+        vec![warning(
+            "A queued prompt was not delivered (\"alone\"): the agent was restarted"
+        )]
     );
 }
 

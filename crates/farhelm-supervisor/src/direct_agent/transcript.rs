@@ -912,6 +912,31 @@ pub(crate) fn current_run_checkout_notices(transcript: &Transcript) -> Vec<Direc
     notices
 }
 
+/// The warnings of the run `transcript` ends with: those after its last
+/// Restart separator, or all of them when it has none, oldest first. What a
+/// `session/load` replay replaced, a Restart's warnings about the prompts
+/// the old run held among it, which the runtime issues again once the
+/// replay is done.
+pub(crate) fn current_run_warnings(transcript: &Transcript) -> Vec<DirectAgentOutput> {
+    let mut warnings: Vec<DirectAgentOutput> = transcript
+        .events()
+        .rev()
+        .take_while(|event| !is_restart_separator(event))
+        .filter(|event| {
+            matches!(
+                event,
+                DirectAgentOutput::Notice {
+                    kind: NoticeKind::Warning,
+                    ..
+                }
+            )
+        })
+        .cloned()
+        .collect();
+    warnings.reverse();
+    warnings
+}
+
 /// When `next` continues `last` (deltas of the same kind): `last`'s text to
 /// append to, `next`'s text, and the encoded length of an empty delta of
 /// that kind.

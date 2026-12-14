@@ -1,5 +1,5 @@
 +++
-summary = "A directly integrated agent's surface: the transcript view a session's terminal set shows in place of its main terminal, its own direct-agent stream, the prompt editor and local queue, the ask bar, and the escaping of everything the agent wrote."
+summary = "A directly integrated agent's surface: the transcript view a session's terminal set shows in place of its main terminal, its own direct-agent stream, the prompt editor and what it shows of the host's prompt queue, the ask bar, and the escaping of everything the agent wrote."
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-grid-model","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/launcher","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/terminal","crates/gui/farhelm-input-mapping"]
 wire_depends = ["crates/farhelm-helm/src/sessions","crates/farhelm-supervisor/src/direct_agent"]
 implements = ["direct-agents","security","session-view","attachments","keyboard-focus","desktop-chrome-and-ui","file-links","terminal-links","open-url-and-tunnels","helm-connection","notifications-alerts","session-status-row","terminal-core","templates-quick-launch","harness-antigravity","checkouts","sessions-restart"]
@@ -18,12 +18,12 @@ reason = "Nine rules cover the set, stream, escaping, queue, transcript defaults
 [[allowance]]
 file = "INTERNALS.md"
 kind = "size"
-reason = "13 rules across queue, transcript, focus, slash menu, keys, attachments, drafts, copy and links. The slash menu's lifecycle, the two link paths, the mid-turn send gate and when an interrupt can go out before a turn's start each need their own reasoning. With the enforcing tests they take the file to about 38 KB. Splitting the file would separate the send and interrupt rules from the queue and transcript state they read."
+reason = "12 rules across queue, transcript, focus, slash menu, keys, attachments, drafts, copy and links. The slash menu's lifecycle, the two link paths, taking a queued prompt back and when an interrupt can go out before a turn's start each need their own reasoning. With the enforcing tests they take the file to about 38 KB. Splitting the file would separate the send, retraction and interrupt rules from the transcript state they read."
 
 [[allowance]]
 file = "INTERNALS.md"
 kind = "summary"
-reason = "R-NFHM0's summary names the held-back display and the raised refusal as well as cross-style recognition and the undisturbed press; with the other 12 rule summaries it comes to about 3.1 KB, just over the 3.0 KB cap; left for summary maintenance"
+reason = "R-NFHM0's summary names the held-back display and the raised refusal as well as cross-style recognition and the undisturbed press; with the other 11 rule summaries it comes to about 3.5 KB, over the 3.0 KB cap; left for summary maintenance"
 +++
 
 # Direct-agent surface: contract
@@ -34,12 +34,12 @@ part's; how the surface keeps them is in `INTERNALS.md`.
 
 ## Summary
 
-- R-CZFGC: The surface opens one direct-agent stream through the terminal set, which drives it like an attached terminal
-  and keeps the whole set parked out of view while submitted work or dropped/uncertain-prompt notes remain (retirement
-  conditions in detail).
-- R-A70GF: Beyond R-PXT0D, no prompt is resent: reattach settles an in-flight prompt against the next snapshot, putting
-  it back or naming it beside a draft (or marking it uncertain after `/clear`); replacement runs and closed sessions
-  drop waiting prompts with a note that setting changes leave intact (gaps in detail).
+- R-CZFGC: The surface opens one direct-agent stream through the terminal set, driven like an attached terminal, parking
+  the set while submitted work or a note naming prompts only it holds remains (a closed run's note until the user
+  returns).
+- R-A70GF: Beyond R-PXT0D, nothing is resent: an in-flight prompt settles on the supervisor's answer, returns refused
+  once a later one settles, or on reattach by the snapshot, put back (a cut-off retraction only if it never went) or
+  named beside a draft (uncertain after `/clear`); new runs and closed sessions drop it with a note.
 - R-48NJ4: An undecodable binary frame or a catch-up shape breach (each attachment starts with its one snapshot) is a
   protocol fault the surface restarts on the terminal's fault ladder, ending on a red "Agent stream error" band.
 - R-67S0N: Beyond R-TVR0D, all agent/host text renders through the host-text element and slash completions enter the
@@ -52,9 +52,9 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   in detail, among them a hidden pick and an unseen default; a pick lost with the editor, or by a view made again, never
   authorizes `/clear`), or answers a waiting request when empty; Shift+Enter inserts a newline.
 - R-F20D9: Within R-P2FZ3/R-0STE1/R-0HQSX: running, failed, and non-read/search/fetch/think calls stay open (12-line
-  body cap), thoughts start folded, answered asks leave one line, queued/`sending…` rows stay distinct from discard
-  counts, startup notices hide on ready/lost, and closed surfaces replace the editor with a calm status line (header and
-  ready-cue rules in detail).
+  body cap), thoughts start folded, answered asks leave one line, queued/`sending…` rows show host-queued and in-flight
+  prompts, startup notices hide on ready/lost, and closed surfaces replace the editor with a calm status line (header
+  and ready-cue rules in detail).
 - R-XJGTX: Desktop side of R-Q52B9: transcript and editor follow shared terminal text size and its shortcut never
   reaches the editor.
 - R-99F5K: Beyond R-Z6HX9/R-EAST9: on macOS, remote loopback links require visible tunnel hover at press (a click
@@ -73,30 +73,36 @@ dimmed and sends nothing while inert, skips a reconnect wait on Reconnect now, r
 so hidden shell tabs fit, and shares the session's tunnels with the tabs.
 
 The surface uses one stream, opened at once; nothing else opens a stream for it. Changing selection keeps its owner
-available to deliver and settle submitted work for that session and run even after the pane unmounts it: the session
-pane parks the set, attached and not inert, while the surface holds prompts still queued, on their way or waiting to be
-put back, and drops it once they settle and no note names a prompt it dropped or could not vouch for (R-A70GF)
-(`session_pane.rs`, "Except while a directly integrated agent holds submitted work"). Reopening reuses that owner, on
-the same attachment. A UI-session reset or displacement still retires it, as does the store showing the session gone,
-retired or in its recovery card (nothing attaches behind that card, R-S4T8H). A surface held out of view takes no keys
-and marks nothing read; a queued prompt it sends counts as the user's own, as it would in view (R-KAMR0). The pane holds
-the whole set, so whatever else the user started in it carries on out of view as it would on screen: its shell tabs stay
-attached, and a download, a Cmd-click save that then opens the file, or a contents copy that then writes the clipboard
-finishes rather than being cut off by the switch.
+available to settle submitted work for that session and run even after the pane unmounts it: the session pane parks the
+set, attached and not inert, while the surface holds a prompt on its way, a retraction not yet answered, a prompt
+waiting to be put back, or a note naming a prompt whose only copy it holds: one it dropped, could not vouch for, or
+handed back to its own prompt history rather than the editor (R-A70GF, R-ATSYP). It drops the set once they settle and
+no such note is left. A note on a run that can take prompts stays until the user's next send, and parks the set on every
+switch until then. One on a run that takes none (ended, failed to set up, or lost its protocol session) cannot be
+cleared, since that run refuses every send: it keeps a set already parked until the user comes back, and does not park
+it on a later switch (`session_pane.rs`, "Except while a directly integrated agent holds submitted work"). Reopening
+reuses that owner, on the same attachment. A UI-session reset or displacement still retires it, as does the store
+showing the session gone, retired or in its recovery card (nothing attaches behind that card, R-S4T8H). A surface held
+out of view takes no keys and marks nothing read. The pane holds the whole set, so whatever else the user started in it
+carries on out of view as it would on screen: its shell tabs stay attached, and a download, a Cmd-click save that then
+opens the file, or a contents copy that then writes the clipboard finishes rather than being cut off by the switch.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_direct_agents_main_surface_is_its_transcript_and_its_tabs_stay_terminals,
 test:tests.rs::a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends,
 test:tests.rs::a_cmd_press_pending_when_the_view_goes_inert_opens_nothing,
-test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_prompt_queued_while_starting_goes_once_ready_while_another_session_is_open,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_prompt_on_its_way_settles_while_another_session_is_open,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::returning_before_the_agent_is_ready_reuses_the_surface_and_its_stream,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_switch_with_nothing_submitted_lets_the_stream_go,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::switching_back_during_a_send_settles_it_without_resending,
-test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_parked_surface_delivers_after_a_reconnect_to_the_same_run,
-test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_reset_retires_a_parked_surface_and_its_queue,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_parked_surface_settles_after_a_reconnect_to_the_same_run,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_pending_retraction_keeps_the_parked_surface_until_it_settles,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_reset_retires_a_parked_surface,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_parked_surface_waits_behind_the_unavailable_card_and_returns_when_the_host_answers,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_parked_surface_goes_when_its_session_does,
-test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_note_naming_a_dropped_prompt_keeps_the_parked_surface_until_the_user_returns,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_note_naming_a_dropped_prompt_parks_the_surface_until_the_next_send,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_note_on_an_agent_that_ended_parks_the_surface_only_until_the_user_returns,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_note_naming_a_prompt_taken_back_beside_a_draft_keeps_the_surface,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::an_uncertain_send_before_clear_keeps_the_parked_surface,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_parked_surface_goes_when_its_session_shows_the_recovery_card,
 review
@@ -104,55 +110,71 @@ review
 ### R-A70GF: A prompt is never resent
 
 Beyond R-PXT0D (input is never resent): a prompt is sent once, stamped for the attachment that was live, and shows as
-`sending…` until the supervisor relays it back as a `UserPrompt`. When that attachment ends first, the prompt's fate is
-unknown, and only the next attachment's snapshot can settle it: if the snapshot's last prompt is that text, it was
-delivered; if the snapshot lists it among the prompts the supervisor holds for the agent's next turn, it was delivered
-and shows as queued at the agent until a live queue update leaves it out (it went to the agent, a clear discarded it
-(R-BWGME), or it was taken back), or until the agent ends, fails or loses its session, which drops what the supervisor
-held; otherwise the surface puts it back in an empty editor with a note, or names it in the note when the editor holds a
-draft, and the user decides whether to send it again. A later refusal and the recovery note remain independently
-readable beside the editor even with the transcript scrolled away. An outstanding send predating a dispatched `/clear`
-could itself have been discarded. When neither sent nor held in the snapshot, name it in the uncertainty note even for
-an empty editor and leave the draft alone.
+`sending…` until the supervisor answers: its `UserPrompt` (it went to the agent) or a live queue update listing it (the
+supervisor holds it, and it shows as queued until a later update leaves it out: it went to the agent, a clear discarded
+it (R-BWGME), or it was taken back). Several prompts can be on their way at once, and none holds up another. A held
+prompt the supervisor sends on is announced by the update that drops it, and its `UserPrompt` is taken for that prompt,
+not for a newer one on its way with the same text. When the attachment ends first, a prompt's fate is unknown, and only
+the next attachment's snapshot can settle it: it was delivered if one of the snapshot's newest prompts is that text,
+held if the snapshot's queue lists it; the rest are unsent, and the surface puts the oldest of them back in an empty
+editor with its attachments and a note, or names it in the note when the editor holds text, attachments or an upload
+under way, and keeps the others in the prompt history with a count in the note, so the user decides whether to send each
+again. The prompt history keeps text alone, so the note says how many attached files did not come back. A retraction the
+reattach cut off is settled more strictly, since its prompt may have gone to the agent since: it goes back to the editor
+only when the snapshot holds no such prompt and shows the whole transcript of this conversation with no prompt of its
+text, and is otherwise named, or, when the run is closed, named as dropped. A `/clear` from another viewer during the
+reconnect starts a conversation whose transcript cannot show a prompt sent before it, so such a retraction then comes
+back into the editor under the unconfirmed note though it went: an accepted gap. A prompt still on its way when a later
+one sent on the same attachment settles was refused, since the supervisor handles one attachment's input in order
+(`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-HCKBW): it is handed back the same way, with a note saying
+the host did not take it. A later refusal and the recovery note remain independently readable beside the editor even
+with the transcript scrolled away. An outstanding send predating a dispatched `/clear` could itself have been discarded.
+When neither sent nor held in the snapshot, name it in the uncertainty note even for an empty editor and leave the draft
+alone.
 
-Waiting prompts and their attachments belong to one run, the run the first snapshot the surface applies names.
-Reattaching to that run keeps them eligible. A replacement drops the previous run's waiting prompts with a warning, even
-if history lacks a Restart separator: a snapshot naming another run, or unable to name its run, is a replacement, since
-only a positive match shows the prompts would reach the run they were typed for. A prompt cut off by that reattach that
-the replacement's snapshot shows neither sent nor held goes with them and is named first, rather than handed back with a
-note that would not say a different run would take it; so does one an earlier reattach settled as unsent that is not
-back in the editor yet. One predating a dispatched `/clear` keeps its uncertainty note. A prompt still waiting when the
+Prompts on their way belong to one run, the run the first snapshot the surface applies names. A replacement drops them
+with a warning, even if history lacks a Restart separator: a snapshot naming another run, or unable to name its run, is
+a replacement, since only a positive match shows a prompt would reach the run it was typed for. A prompt cut off by that
+reattach that the replacement's snapshot shows neither sent nor held is dropped and named first, rather than handed back
+with a note that would not say a different run would take it; so is one an earlier reattach settled as unsent that is
+not back in the editor yet. One predating a dispatched `/clear` keeps its uncertainty note. A prompt on its way when the
 agent ends, fails to set up or loses its protocol session is likewise dropped, and the note names the first one that
 never went; a prompt cut off by a reattach is first settled against the snapshot, so one the snapshot shows delivered is
-never named, and one it does not is dropped, not handed back.
+never named, and one it does not is dropped, not handed back. What the supervisor held is its to drop, each with a
+warning of its own (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-ACCKR), and Restart names those the old
+run held in the new run's transcript, again after a `session/load` replay.
 
 A setting change such as `/model` or `/effort` sends no prompt and settles none, so it leaves every note this rule
 describes in place, whether it goes through or is refused: a prompt put back or named beside a draft, one named as
-uncertain at `/clear`, and the first of a dropped queue.
+uncertain at `/clear`, and the first of the prompts dropped.
 
-Accepted gap: a prompt the supervisor refuses comes back only as a warning that does not name it, so it shows `sending…`
-and the local queue behind it waits until the next reattach's snapshot settles it; it is never resent (R-PXT0D).
+Accepted gap: a prompt the supervisor refuses comes back only as a warning that does not name it. With no later prompt
+sent on the same attachment, it shows `sending…` until the next reattach's snapshot settles it, and Escape, whose newest
+prompt is then still on its way, does nothing meanwhile; Ctrl+C still cancels. It holds up no later prompt and is never
+resent (R-PXT0D). Another viewer's prompt with the same text and attachments as a later one of ours can settle that one
+first, and an earlier one of ours still on its way is then handed back as refused.
 
 Accepted gap: a lost prompt whose text equals the last prompt the agent did get reads as delivered.
 
-Accepted gap: a prompt on its way that the supervisor holds rather than sends at once (a permission request came first,
-a cancelled turn is still ending, or R-89Q4W's batch-split gap sent it early) is listed by the supervisor's live queue
-update, so it shows both as `sending…` and as queued at the agent until its `UserPrompt` comes; it is still sent once.
-
-Accepted gap: a prompt the supervisor is holding until an unfinished `/clear` finishes is dropped without a warning when
-Restart replaces the agent.
+Accepted gap: the supervisor's answers name no prompt the app sent, so they are matched by content. Of two prompts on
+their way with the same text and attachments, the first answer settles the older; when the answers differ (one sent to
+the agent, one held), the two rows can show the wrong way round until both settle, and neither is ever resent.
 
 enforced_by: test:tests.rs::a_prompt_cut_off_by_a_reconnect_returns_to_the_editor_and_is_not_resent,
-test:tests.rs::a_replacement_run_drops_the_waiting_queue_with_a_note_even_without_a_separator,
+test:tests.rs::a_replacement_run_drops_prompts_on_their_way_with_a_note_even_without_a_separator,
 test:tests.rs::a_replacement_run_drops_a_cut_off_prompt_rather_than_putting_it_back,
 test:tests.rs::a_replacement_run_drops_a_prompt_still_waiting_to_be_put_back,
-test:tests.rs::a_closed_replacement_names_the_queue_as_left_by_the_restart,
+test:tests.rs::a_refused_prompt_comes_back_once_a_later_one_settles,
+test:tests.rs::a_refused_prompt_alone_holds_escape_back_but_not_ctrl_c,
+test:tests.rs::a_cut_off_retraction_that_may_have_gone_is_named_not_put_back,
+test:tests.rs::a_cut_off_retraction_and_prompt_come_back_under_one_note,
+test:tests.rs::a_closed_replacement_names_the_prompt_the_restart_left_unsent,
 test:tests.rs::an_unknown_run_is_never_taken_for_the_queues_run,
-test:tests.rs::a_reattach_to_the_same_run_keeps_and_sends_the_queue,
-test:tests.rs::clear_keeps_the_send_gate_until_the_snapshot_settles_it,
+test:tests.rs::a_reattach_to_the_same_run_settles_prompts_the_host_holds,
+test:tests.rs::a_send_before_clear_that_a_reconnect_finds_held_is_settled,
 test:tests.rs::clear_leaves_a_missing_send_out_of_an_empty_editor,
 test:tests.rs::a_prompt_delivered_while_away_is_not_put_back,
-test:tests.rs::a_prompt_the_supervisor_holds_shows_as_queued_at_the_agent,
+test:tests.rs::a_prompt_the_supervisor_holds_shows_as_queued,
 test:tests.rs::held_prompts_leave_the_pane_when_the_session_is_lost,
 test:transcript.rs::held_prompts_leave_when_the_run_fails_or_loses_its_session,
 test:tests.rs::a_refused_setting_leaves_the_note_about_a_prompt_that_may_not_have_gone,
@@ -163,7 +185,12 @@ test:tests.rs::a_delivered_prompt_is_not_named_unsent_when_the_catch_up_ends_lat
 test:tests.rs::a_failed_setup_replaces_the_editor_and_drops_the_waiting_prompts,
 test:tests.rs::a_lost_connection_drops_a_prompt_on_its_way_instead_of_handing_it_back,
 test:tests.rs::a_connection_lost_before_the_next_draw_drops_the_prompt_waiting_to_be_put_back,
-test:tests.rs::a_ready_reattach_sends_the_queue_once_its_replay_ends,
+test:tests.rs::a_ready_reattach_settles_prompts_on_their_way_once_its_replay_ends,
+test:tests.rs::a_queue_update_listing_a_prompt_settles_its_sending_row,
+test:tests.rs::an_older_held_prompts_dispatch_does_not_settle_a_newer_send_with_its_text,
+test:tests.rs::several_prompts_cut_off_by_a_reconnect_settle_against_the_snapshot,
+test:tests.rs::a_replayed_prompt_does_not_settle_a_held_prompt_with_its_text,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_names_each_prompt_its_run_still_held,
 test:crates/farhelm-helm-client/src/terminal/tests/direct_agent.rs::a_prompt_reaches_only_the_attachment_it_was_stamped_for
 
 ### R-48NJ4: The catch-up's shape is enforced
@@ -181,16 +208,16 @@ test:tests.rs::undecodable_first_messages_end_in_the_red_band, review
 
 ### R-67S0N: Agent text goes through host text
 
-Beyond R-TVR0D and R-07RYQ: transcript rows, the ask bar's title and option labels, mode names, the queued, `sending…`
-and queued-at-the-agent rows, the unsent-prompt notes, the slash-command menu's rows (the agent's command names and
-descriptions, its configuration choices' names and IDs) and their accessible names, the status line's mode, model and
-effort, and a command's refusal that quotes a typed value are drawn as host sentences, and Tab puts a command or choice
-in the editor in its escaped spelling, never raw, so the agent's text is escaped and direction-isolated and the app's
-own words around it stay plain. A prompt the editor gets back (a history walk, a put-back after a reattach) shows a
-leading `/word` holding an invisible or direction-changing character in that spelling too, whether or not the agent
-still advertises the command (R-3K9DF's editor exception). Agent text is split at its line breaks, and its tabs
-expanded, before it becomes a row, so a reply's paragraphs stay paragraphs and only characters that are not layout show
-as escapes.
+Beyond R-TVR0D and R-07RYQ: transcript rows, the ask bar's title and option labels, mode names, the queued and
+`sending…` rows, the unsent-prompt notes, the slash-command menu's rows (the agent's command names and descriptions, its
+configuration choices' names and IDs) and their accessible names, the status line's mode, model and effort, and a
+command's refusal that quotes a typed value are drawn as host sentences, and Tab puts a command or choice in the editor
+in its escaped spelling, never raw, so the agent's text is escaped and direction-isolated and the app's own words around
+it stay plain. A prompt the editor gets back (a history walk, a put-back after a reattach, a retraction) shows a leading
+`/word` holding an invisible or direction-changing character in that spelling too, whether or not the agent still
+advertises the command (R-3K9DF's editor exception). Agent text is split at its line breaks, and its tabs expanded,
+before it becomes a row, so a reply's paragraphs stay paragraphs and only characters that are not layout show as
+escapes.
 
 enforced_by: test:tests.rs::prompts_prose_and_diffs_are_drawn_escaped,
 test:tests.rs::the_ask_bar_shows_escaped_choices_and_answers_with_the_option_it_showed,
@@ -211,30 +238,29 @@ enforced_by: test:tests.rs::an_agent_that_exited_leaves_its_transcript_and_a_cal
 ### R-P8XKC: Enter sends, Shift+Enter breaks the line
 
 The prompt editor is a text field, not a terminal: R-869QJ's ESC CR applies to the session's shell tabs, and here
-Shift+Enter inserts a line break while Enter sends the editor's text as one prompt (or queues it, while the agent
-starts, while a turn runs and the agent takes no prompt mid-turn, while the agent takes one mid-turn and a permission
-request is pending, or while an earlier prompt is still on its way). The hint under the editor says Enter sends, which
-holds either way. Enter has three other meanings, each where the user cannot mean a prompt: while the slash-command menu
-is open it runs the highlighted command or choice (R-QHC43) or follows R-51AQN when the pick is hidden, the default
-highlight is unseen (out of view, or not the row the frame last shown highlighted) or nothing is highlighted; with the
-menu closed by the editor going, and after the view is made again, R-51AQN governs the pick it lost, whose loss never
-lets the draft run Farhelm's `/clear` in its place; otherwise, with the menu closed, a one-line draft that starts with
-its slash and is exactly `/clear`, or `/model` or `/effort` with or without a value (trailing spaces aside), runs that
-built-in command, while any other `/something`, and a built-in's name with a line break (U+2028 and U+2029 included) or
-with spaces before its slash, is sent as a prompt as typed, except that an agent's command Tab completed is not typed
-text: until its name is edited (for a name the escaping changed, a paste into it or one repeating its spelling counts,
-as R-51AQN says) or another row is picked, Enter sends it, with anything typed after it, as a click on its row would,
-even when the draft would otherwise read as a built-in (an agent's `clear ` completes to `/clear  `) and after the view
-is made again, and R-51AQN governs while a menu is open over that command, once the agent withdraws it, or once what is
-typed after it brings up Farhelm's own choices. A submitted prompt (sent, on its way or queued) that a history walk or a
-reattach put back is no typed text either: until its leading name is edited or what is typed after it brings up
-Farhelm's own choices, Enter sends it to the agent again as a prompt unless a drawn menu's highlighted row is run
-instead or Enter refuses the menu's pick as R-51AQN says (a hidden menu's arrow pick, a withdrawn pick Farhelm's
-`/clear` would stand in for, or an arrow's pick the agent withdrew before a shown frame drew it highlighted), even when
-its text is exactly `/clear` or names another built-in, with a command name it escaped read back as R-51AQN says; a
-draft cleared with Ctrl+C comes back as the text it was, typed unless Farhelm wrote its name (R-51AQN). Only with
-neither draft text nor completed attachments does Enter answer a waiting permission request with the option Up and Down
-picked (R-N40W8). A completed attachment alone is a prompt for Enter, sent or queued as above.
+Shift+Enter inserts a line break while Enter sends the editor's text as one prompt (the host gives it to the agent at
+once or queues it, R-ATSYP; while the app is not connected Enter refuses it and keeps the draft). The hint under the
+editor says Enter sends, which holds either way. Enter has three other meanings, each where the user cannot mean a
+prompt: while the slash-command menu is open it runs the highlighted command or choice (R-QHC43) or follows R-51AQN when
+the pick is hidden, the default highlight is unseen (out of view, or not the row the frame last shown highlighted) or
+nothing is highlighted; with the menu closed by the editor going, and after the view is made again, R-51AQN governs the
+pick it lost, whose loss never lets the draft run Farhelm's `/clear` in its place; otherwise, with the menu closed, a
+one-line draft that starts with its slash and is exactly `/clear`, or `/model` or `/effort` with or without a value
+(trailing spaces aside), runs that built-in command, while any other `/something`, and a built-in's name with a line
+break (U+2028 and U+2029 included) or with spaces before its slash, is sent as a prompt as typed, except that an agent's
+command Tab completed is not typed text: until its name is edited (for a name the escaping changed, a paste into it or
+one repeating its spelling counts, as R-51AQN says) or another row is picked, Enter sends it, with anything typed after
+it, as a click on its row would, even when the draft would otherwise read as a built-in (an agent's `clear ` completes
+to `/clear  `) and after the view is made again, and R-51AQN governs while a menu is open over that command, once the
+agent withdraws it, or once what is typed after it brings up Farhelm's own choices. A submitted prompt (sent, on its way
+or queued) that a history walk, a reattach or Escape's retraction put back is no typed text either: until its leading
+name is edited or what is typed after it brings up Farhelm's own choices, Enter sends it to the agent again as a prompt
+unless a drawn menu's highlighted row is run instead or Enter refuses the menu's pick as R-51AQN says (a hidden menu's
+arrow pick, a withdrawn pick Farhelm's `/clear` would stand in for, or an arrow's pick the agent withdrew before a shown
+frame drew it highlighted), even when its text is exactly `/clear` or names another built-in, with a command name it
+escaped read back as R-51AQN says; a draft cleared with Ctrl+C comes back as the text it was, typed unless Farhelm wrote
+its name (R-51AQN). Only with neither draft text nor completed attachments does Enter answer a waiting permission
+request with the option Up and Down picked (R-N40W8). A completed attachment alone is a prompt for Enter, sent as above.
 
 enforced_by: test:tests.rs::enter_sends_and_shift_enter_breaks_the_line,
 test:tests.rs::a_hidden_agent_clear_never_runs_the_builtin,
@@ -265,7 +291,8 @@ test:tests.rs::an_empty_editors_single_keys_and_arrows_answer_with_the_drawn_opt
 test:tests.rs::a_clear_with_a_line_break_or_leading_spaces_is_sent_as_typed,
 test:tests.rs::a_choice_typed_exactly_is_highlighted_over_a_longer_active_one,
 test:tests.rs::a_menu_left_empty_by_the_agent_reads_the_draft_as_typed,
-test:tests.rs::enter_queues_an_attachment_only_draft_rather_than_answering,
+test:tests.rs::enter_sends_an_attachment_only_draft_rather_than_answering,
+test:tests.rs::a_retracted_command_prompt_comes_back_escaped_and_stays_a_prompt,
 test:tests.rs::a_recalled_agent_clear_stays_a_prompt,
 test:tests.rs::a_typed_clear_cleared_and_recalled_still_runs_farhelms_clear,
 test:tests.rs::an_agent_clear_put_back_after_a_reattach_stays_a_prompt,
@@ -310,20 +337,17 @@ test:tests.rs::off_a_mac_a_remote_snapshot_still_offers_no_tunnel
 
 ### R-F20D9: What the transcript shows by default
 
-These are the surface's own choices within the product part's collapsible rows (R-P2FZ3), ask bar (R-N40W8) and local
-prompt queue (R-ATSYP). A running call, or one that failed, is what the user may need to act on, so its drawer is open;
-a finished read, search, fetch or think call folds to its header and stats, since its content is the agent's working
+These are the surface's own choices within the product part's collapsible rows (R-P2FZ3), ask bar (R-N40W8) and prompt
+queue (R-ATSYP). A running call, or one that failed, is what the user may need to act on, so its drawer is open; a
+finished read, search, fetch or think call folds to its header and stats, since its content is the agent's working
 material; any other finished call (an edit, a command) stays open. An agent's thought starts folded, from its first
 chunk, to a dim first-line preview with its line count, until the user opens it. An open drawer shows at most 12 lines
 of its body, then a dim count of the rest. A tool call's header shows its title's first line; the rest of a title over
 several lines (a command, say) leads the drawer's body and counts toward those 12 lines. A fold the user changes keeps
 that state (R-W4Y0S). Once the user answers a permission request, the ask bar goes and the transcript keeps one line
-recording the answer. A prompt typed while it cannot go yet shows as queued, apart from the prompts already sent, until
-it goes or is discarded, and one on its way shows `sending…` until its echo or a new snapshot settles it (R-A70GF).
-Report discard counts separately from warnings about uploads and uncertain sends. A local discard proves no host action.
-
-A prompt cannot go while the agent starts, while an earlier prompt is on its way, nor while a turn runs, except to a
-ready agent that takes a prompt mid-turn, which gets it at once unless a permission request waits.
+recording the answer. A prompt the host holds shows as queued, apart from the prompts already sent, until it goes, is
+discarded or taken back, and one on its way shows `sending…` until its echo, the queue update that lists it, or a new
+snapshot settles it (R-A70GF); the status line counts the queued ones.
 
 Startup (R-0STE1): the header reads `connecting…` while an attachment catches up, then `ended` once the agent exits, and
 otherwise follows the phase: `◐ starting…` (even while a launch prompt's turn already runs), `✕ setup failed`, or
@@ -347,18 +371,18 @@ test:transcript.rs::a_new_runs_answer_never_names_an_earlier_runs_request_under_
 test:transcript.rs::an_open_drawer_is_capped_and_says_what_it_hides,
 test:transcript.rs::a_multi_line_title_heads_its_drawer_and_leads_its_body,
 test:tests.rs::a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends,
-test:tests.rs::clear_discards_waiting_prompts_before_the_turn_can_finish,
-test:tests.rs::clear_counts_and_an_uncertain_send_stay_visible_beside_an_upload_failure,
-test:tests.rs::clear_keeps_the_send_gate_until_the_snapshot_settles_it,
+test:tests.rs::clear_leaves_the_count_to_the_host,
+test:tests.rs::an_uncertain_send_stays_visible_beside_an_upload_failure,
+test:tests.rs::a_prompt_the_supervisor_holds_shows_as_queued,
 test:tests.rs::a_prompt_during_a_turn_goes_at_once_to_an_agent_that_takes_one,
 test:tests.rs::the_header_and_gutter_show_the_agent_starting_then_ready,
 test:tests.rs::the_ready_cue_shows_before_the_first_turn_and_clears_when_it_begins,
-test:tests.rs::prompts_typed_while_the_agent_starts_wait_and_go_in_order_once_it_is_ready,
+test:tests.rs::prompts_typed_while_the_agent_starts_go_to_the_host_at_once,
 test:tests.rs::a_restart_starts_again_without_the_earlier_runs_startup_notices,
 test:tests.rs::the_ready_cue_shows_after_a_loads_replay,
 test:tests.rs::a_finished_turn_whose_start_was_cut_away_ends_the_ready_cue,
 test:tests.rs::a_trim_past_the_runs_turns_does_not_bring_the_ready_cue_back,
-test:tests.rs::a_replayed_prompt_while_starting_does_not_hold_the_queue,
+test:tests.rs::a_launch_turn_before_ready_is_a_turn_of_this_run,
 test:tests.rs::a_failed_setup_replaces_the_editor_and_drops_the_waiting_prompts,
 test:tests.rs::an_agent_that_exited_leaves_its_transcript_and_a_calm_ended_line,
 test:tests.rs::a_lost_connection_drops_a_prompt_on_its_way_instead_of_handing_it_back,

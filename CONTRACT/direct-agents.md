@@ -34,10 +34,13 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
 - R-N40W8: A pending permission request pins above the editor showing the exact untruncated action and options; keys and
   clicks act only on the shown request and option on the current connection after a 400 ms guard, requiring fresh
   keypresses (`Alt+1/2/3` with a draft; guard reset and empty-editor rules in detail).
-- R-ATSYP: Prompts typed while starting or working queue locally per run (unless the harness takes prompts mid-turn),
-  survive reconnects to the same run, and drop with a warning on a replacement run; empty-editor `Esc` retracts the last
-  shown queued prompt or else cancels the turn, one action per fresh press (`Ctrl+C`, `/clear`, and edge cases in
-  detail).
+- R-ATSYP: Prompts typed in a connected session go straight to the host's single prompt queue and are sent in order once
+  the agent is ready or the turn ends (surviving session switches, app restarts, disconnects, and supervisor restarts),
+  except that an agent that takes a prompt mid-turn (its harness part says which) gets each one typed while ready and
+  working at once, in order, ending its open turn there (exception in detail); `Esc` in an empty editor retracts the
+  newest queued prompt back into the editor (ignoring a stale press if it already started) or cancels the running turn
+  when nothing is queued, one action per fresh press (`Ctrl+C` and edge cases in detail). The built-in `/clear` discards
+  waiting prompts atomically on the host as described in R-QHC43.
 - R-Z6HX9: Replies render as styled monospace markdown with clickable web links and file paths (never touching a visible
   escape, R-TVR0D), subject to hover disclosure (R-99F5K) and Mac Cmd-click tunneling (R-EAST9), whatever the terminals'
   web link choice; copying copies what the surface shows.
@@ -45,9 +48,11 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
 - R-Q52B9: A directly integrated agent's transcript and prompt editor draw at the terminal text size and step with it,
   and its surface counts as an open terminal for the text size shortcut.
 - R-QHC43: Typing `/` at the start of a single-line prompt opens a non-focusing menu above the editor and ask bar with
-  built-ins (`/clear`, `/model`, `/effort`) and agent commands; `/clear` discards waiting prompts on both sides with
-  counts and opens a fresh conversation only when idle and ready (navigation, `/model`/`/effort`, and recovery in
-  detail).
+  built-ins (`/clear`, `/model`, `/effort`) and agent commands (navigation, `/model`/`/effort` in detail). Farhelm's
+  `/clear` discards all waiting prompts atomically on the host without confirmation, which its menu row warns about,
+  reporting one count of discarded prompts and attachment references once persisted, even if a fresh conversation is
+  refused or fails (and refuses without discarding while starting or disconnected). It starts a fresh conversation only
+  when idle and ready (limits and recovery in detail).
 
 **Durability and the transcript**
 
@@ -136,7 +141,7 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_restart_starts_again_wi
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_ready_cue_shows_after_a_loads_replay,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_finished_turn_whose_start_was_cut_away_ends_the_ready_cue,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_trim_past_the_runs_turns_does_not_bring_the_ready_cue_back,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_launch_turn_before_ready_holds_the_queue_until_it_ends,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_launch_turn_before_ready_is_a_turn_of_this_run,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_failed_setup_replaces_the_editor_and_drops_the_waiting_prompts,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::the_phase_follows_the_stream_and_a_restart_starts_a_fresh_run,
 review
@@ -168,7 +173,7 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_about_a_
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_pending_request_keeps_the_action_it_was_asked_with,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_small_edit_to_a_large_file_is_asked_about_and_a_large_one_is_not,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_retitling_its_call_still_shows_the_calls_own_title,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::enter_queues_an_attachment_only_draft_rather_than_answering,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::enter_sends_an_attachment_only_draft_rather_than_answering,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_attachment_makes_the_plain_answer_keys_type_and_alt_digits_answer,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_held_key_never_answers_across_a_click_and_a_fresh_press_does,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_input_method_commit_types_rather_than_answering,
@@ -180,39 +185,70 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_waiting_request_keeps_i
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_request_resolved_and_asked_again_in_one_delivery_is_a_new_request,
 review
 
-### R-ATSYP: The local prompt queue
+### R-ATSYP: The prompt queue
 
-While the agent starts, every prompt waits in the desktop app, whatever its harness part says about mid-turn prompts,
-and the waiting prompts go in order once it is ready, or, to an agent that takes prompts only between turns, once the
-turn a launch prompt started there ends. Prompts and attachments waiting in the app belong to one run. They survive an
-ordinary reconnect to that run. If another run replaces it, Farhelm warns and never sends them to the replacement. With
-the editor empty, Escape retracts the last displayed waiting prompt only if it is still last. A stale retraction does
-nothing. When no local queue is shown or pending, Escape cancels the running turn, and can interrupt a turn even before
-it appears. Holding `Esc` or Ctrl+C in the editor acts once: each prompt taken back, draft cleared or turn cancelled
-needs a press of its own, while copying and typing keep their repeats. Which agents take a prompt mid-turn, and when
-such a prompt still waits, is their harness part's to say (Antigravity (ACP): R-7SXR6). A prompt sent at once has left
-the editor's queue, so `Esc` cannot take it back. Each built-in `/clear` discards only prompts still waiting when each
-side handles it (R-QHC43). It never recalls one already taken for delivery. Later prompts follow whichever conversation
-it leaves. If a send predating the command appears neither sent nor held on reattach, the app names it as uncertain
-without putting it back in the editor.
+A directly integrated session has one prompt queue, and it is on the session's host
+(`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-ACCKR); the desktop app keeps none. Enter sends a prompt to
+the host at once, whatever the agent is doing, and the host gives it to the agent or holds it. The queue keeps the order
+prompts came in and holds at most 16 prompts and 128 KiB; a prompt past either bound is refused, and the app, which
+checks the same bounds first, keeps the draft and its attachments and says why. While the app is not connected to the
+host, Enter refuses the prompt the same way. A prompt on its way to the host shows as `sending…` and one the host holds
+as queued. Since the queue lives on the host, it outlives the desktop app, disconnects and supervisor restarts, and
+every viewer of the session sees the same one. Restart starts the new run with an empty queue and names each prompt the
+old run still held in a warning (one a reboot ended goes unnamed, R-8D35C). A prompt still on its way from the app when
+another run replaces the old one never goes to the new run; the app drops it with a note (R-A70GF). Which agents take a
+prompt mid-turn, and when such a prompt still waits, is their harness part's to say (Antigravity (ACP): R-7SXR6); a
+prompt waits while the agent starts and while a question is waiting, whatever its harness part says.
+
+With the editor empty (no text, no attachments and no upload under way), Escape retracts the newest queued prompt shown,
+if it is still the newest shown when pressed and still queued when the host gets the request; its text and attachments
+come back in the editor, and a `/command` comes back as the prompt it was, not as a command to run or a menu to open. It
+comes back into the editor only while the editor is still empty (no text, no attachments, no upload under way):
+otherwise what the user started is neither overwritten nor joined, and the prompt is named beside it and kept in the
+prompt history (Up) as text, with a note saying how many attached files to add again. A press whose prompt already went
+to the agent does nothing and never cancels the turn, and so does a press while the newest prompt shown is still on its
+way to the host's queue (sent while the agent could not take it at once). A prompt the host refuses comes back the same
+way once a later prompt of the user's reaches the host; with none after it, it shows as `sending…` until the app
+reconnects, and Escape does nothing meanwhile, while Ctrl+C still cancels. When no prompt is shown queued or on its way
+to the queue, Escape with no text in the editor cancels the running turn, attachments or not, and can interrupt a turn
+even before it appears. Holding `Esc` or Ctrl+C in the editor acts once: each prompt taken back, draft cleared or turn
+cancelled needs a press of its own, while copying and typing keep their repeats.
+
+The built-in `/clear` discards on the host alone (R-QHC43). It never recalls a prompt already taken for delivery, and
+later prompts follow whichever conversation it leaves. If a send predating the command appears neither sent nor held on
+reattach, the app names it as uncertain without putting it back in the editor.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_prompt_during_a_turn_goes_at_once_to_an_agent_that_takes_one,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::escape_drops_the_last_queued_prompt_before_it_cancels_the_turn,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::enter_sends_at_once_while_starting_working_or_waiting_on_a_question,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::prompts_typed_while_the_agent_starts_go_to_the_host_at_once,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::enter_while_disconnected_is_refused_and_keeps_the_draft_and_chips,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_full_host_queue_refuses_the_prompt_and_keeps_the_draft,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::prompts_queue_behind_the_running_turn,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::the_prompt_queue_has_a_byte_budget,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::a_held_prompt_is_measured_as_the_checkpoint_encodes_it,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_prompt_held_behind_a_turn_is_in_the_snapshot_until_it_is_sent,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_restart_carries_the_prompts_still_held,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_names_each_prompt_its_run_still_held,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::escape_retracts_the_newest_queued_prompt_before_it_cancels_the_turn,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::escape_aimed_at_a_queued_prompt_that_went_meanwhile_does_not_interrupt,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::escape_takes_back_only_the_newest_prompt_on_screen,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::clear_discards_waiting_prompts_before_the_turn_can_finish,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::clear_keeps_the_send_gate_until_the_snapshot_settles_it,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::escape_over_a_prompt_still_on_its_way_does_nothing,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::escape_with_chips_or_an_upload_and_nothing_queued_still_cancels,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_retracted_prompt_returns_with_its_attachments,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_retracted_command_prompt_comes_back_escaped_and_stays_a_prompt,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_retraction_meets_a_draft_typed_meanwhile,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_retraction_with_files_meeting_a_draft_says_to_attach_them_again,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::files_added_meanwhile_keep_a_retraction_out_of_the_editor,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_refused_prompt_comes_back_once_a_later_one_settles,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_refused_prompt_alone_holds_escape_back_but_not_ctrl_c,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::clear_leaves_the_count_to_the_host,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::clear_leaves_a_missing_send_out_of_an_empty_editor,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_discards_only_prompts_waiting_at_each_request,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::ctrl_c_clears_a_draft_and_then_cancels_the_turn,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::prompts_typed_while_the_agent_starts_wait_and_go_in_order_once_it_is_ready,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_launch_turn_before_ready_holds_the_queue_until_it_ends,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_replacement_run_drops_the_waiting_queue_with_a_note_even_without_a_separator,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_reattach_to_the_same_run_keeps_and_sends_the_queue,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_snapshot_names_its_run_through_reattaches_and_a_new_one_after_restart,
-test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_prompt_queued_while_starting_goes_once_ready_while_another_session_is_open,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_prompt_on_its_way_settles_while_another_session_is_open,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_held_escape_takes_back_one_prompt_per_press,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_held_ctrl_c_clears_the_draft_and_interrupts_only_on_fresh_presses,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::held_keys_still_copy_a_selection_and_close_the_menu, review
@@ -266,13 +302,13 @@ review
 
 ### R-QHC43: The slash-command menu
 
-If the app cannot send Farhelm's `/clear`, the draft and queues stay as they were. When the app sends it, it discards
-the prompts still queued there. When the host processes it on a ready agent, it discards the prompts still waiting
-there. The menu warns about discarded prompts. Each side reports how many prompts and attachment references it
-discarded. Counts survive an immediate conversation switch within the same run of the supervisor. Uploaded files stay on
-the host and chips still in the editor stay there. A prompt already taken for delivery cannot be recalled. If a
-reconnect leaves a prompt sent before the command unaccounted for, the app names it as uncertain and leaves it out of
-the editor.
+While the agent starts or the app is not connected, the app refuses Farhelm's `/clear` and nothing is discarded; the
+draft and the host's queue stay as they were. On a ready agent the host discards every prompt waiting in its queue at
+once, saves that, and only then reports one count of the prompts and attachment references it discarded. The menu row
+warns about the discard. The count survives an immediate conversation switch within the same run of the supervisor.
+Uploaded files stay on the host and chips still in the editor stay there. A prompt already taken for delivery cannot be
+recalled. A prompt still on its way from the app when `/clear` is sent may reach the host before or after the discard;
+if a reconnect leaves it unaccounted for, the app names it as uncertain and leaves it out of the editor.
 
 A turn, a pending question, an unanswered setting change or a clear already in progress prevents starting another
 conversation. The discard still stands. The command neither cancels work nor answers a question. Otherwise it asks the
@@ -281,8 +317,8 @@ transcript and update the conversation Restart resumes when the agent supports c
 discard in effect. Later prompts follow the conversation the command leaves, subject to the ordinary delivery and
 failure rules and any later `/clear`.
 
-The two discards can happen separately. A disconnect or refusal before the host processes the command can leave its
-queue in place. Recovery from a checkpoint taken before the host saved the discard can bring those prompts back. Farhelm
+A disconnect or refusal before the host processes the command leaves its queue in place. Recovery from a checkpoint
+taken before the host saved the discard can bring those prompts back, but no viewer was shown that discard. Farhelm
 never retries the command on a guess.
 
 `/model` and `/effort` change the session's advertised configuration options, and an unrecognized `/command` submitted
@@ -297,9 +333,9 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::typing_a_slash_lists_the_
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_arrows_move_the_menus_highlight_and_enter_or_a_click_runs_it,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::clear_asks_for_a_new_conversation_and_keeps_the_attachments,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_clear_menu_warns_about_discard_before_the_cut,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::clear_counts_and_an_uncertain_send_stay_visible_beside_an_upload_failure,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::clear_discards_waiting_prompts_before_the_turn_can_finish,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_refused_clear_keeps_the_queue_and_the_upload_warning,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_uncertain_send_stays_visible_beside_an_upload_failure,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::clear_leaves_the_count_to_the_host,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_refused_clear_keeps_the_draft_and_the_upload_warning,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_hidden_agent_clear_never_runs_the_builtin,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_withdrawn_agent_clear_never_runs_the_builtin,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_busy_clear_discards_without_ending_the_turn,
@@ -332,8 +368,9 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::an_output_gap_while_no_superviso
 
 ### R-0HQSX: The transcript after exit
 
-How the status line words each of the three cases is the desktop app's (R-F20D9), and what happens to prompts still
-waiting is R-A70GF's.
+How the status line words each of the three cases is the desktop app's (R-F20D9), what happens to prompts still waiting
+is the supervisor's (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-ACCKR), and what happens to one still
+on its way from the app is R-A70GF's.
 
 enforced_by: test:crates/farhelm/tests/e2e/direct_agents.rs::stop_leaves_the_final_transcript_viewable,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::output_after_the_exit_is_passed_over,

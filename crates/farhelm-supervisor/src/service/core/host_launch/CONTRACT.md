@@ -484,7 +484,9 @@ Why: R-8Y3CF promises the scrollback only while the terminal still exists, and k
 need a second encode path for a rare case.
 
 A directly integrated agent's Restart carries a transcript only from a runtime that has adopted its host: with the host
-gone or never adopted, the new agent host starts with an empty transcript and no separator.
+gone or never adopted, the new agent host starts with no carried transcript and no separator, only a warning for each
+prompt a runtime here still held when the host went (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-ACCKR).
+Prompts held only by a host this supervisor never adopted (after a reboot, say) go with that host, unnamed.
 
 enforced_by: review
 

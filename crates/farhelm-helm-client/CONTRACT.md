@@ -37,8 +37,8 @@ side of the UI channel is the helm's.
 
 **Terminal streams and transfers stay apart**
 
-- R-GTBE3: Terminal streams stay one stream per terminal (or direct agent's surface), with their own reconnect handling,
-  separate from the UI channel.
+- R-GTBE3: Each terminal or agent surface has its own stream, reconnecting apart from the UI channel and writing input
+  in order, only to the attachment it is for.
 - R-EKDXV: File uploads and downloads use plain HTTP; a failed transfer is its own visible outcome and the user retries
   it.
 - R-NBRS5: Neither terminal streams nor file transfers use the UI channel's command path, so a large upload never delays
@@ -104,12 +104,17 @@ test:crates/farhelm-helm/src/ui_channel_tests.rs::a_silent_gui_is_closed_after_a
 Beyond R-HTCR3 (terminal streams travel on their own connections and a dropped one alone does not reset the window):
 each terminal has its own stream with its own reconnect handling, independent of the UI channel. A directly integrated
 agent's surface has one too, on the same attach route (R-HJEGZ): one state machine carries both, parameterized only by
-the codec that decodes, encodes and names the stream in the attach (`terminal.rs`, "Two codecs, one state machine").
+the codec that decodes, encodes and names the stream in the attach (`terminal.rs`, "Two codecs, one state machine"). A
+stream's input messages are written in the order they are given, each only on the attachment it was given for: input
+given for an attachment that has since ended is dropped, never written on the next, so the desktop app's prompts and
+retractions reach only the attachment whose state the user acted on
+(`crates/gui/farhelm-gui/src/direct_agent/CONTRACT.md`, R-A70GF).
 
 Why: the supervisor and host behind each terminal can fail independently of the helm.
 
 enforced_by: test:crates/farhelm-helm-client/src/terminal/tests.rs::an_unanswered_ping_reconnects_the_stream,
 test:crates/farhelm-helm-client/src/terminal/tests/direct_agent.rs::a_direct_agent_attach_names_its_stream_and_relays_the_catch_up_in_order,
+test:crates/farhelm-helm-client/src/terminal/tests/direct_agent.rs::a_prompt_reaches_only_the_attachment_it_was_stamped_for,
 review
 
 ### R-EKDXV: Transfers are plain HTTP

@@ -171,10 +171,10 @@ never becomes a saved value.
 One exception puts an escaped spelling in a text field the user edits: a directly integrated agent's command or choice
 completed into its prompt editor, or a command name in a prompt put back there, goes in escaped, so the agent's
 invisible or direction-changing characters never sit there unseen. A command name is sent raw only when Farhelm wrote it
-into the editor (a completion, or a prompt a history walk or a reattach put back), its name is still intact and the
-agent still advertises it; otherwise it is sent as shown. Typing or pasting the same spelling anew is never such a
-selection. A choice is matched by its escaped ID as well as its raw one, since setting it sends no text (R-51AQN,
-R-67S0N).
+into the editor (a completion, or a prompt a history walk, a reattach, a retraction or a refusal put back), its name is
+still intact and the agent still advertises it; otherwise it is sent as shown. Typing or pasting the same spelling anew
+is never such a selection. A choice is matched by its escaped ID as well as its raw one, since setting it sends no text
+(R-51AQN, R-67S0N).
 
 A plain stretch is a piece of the presentation that a finder picks out (a web address or a file path) and that the
 escaping left exactly as the host wrote it, clear of every escape and touching none. It exists so a directly integrated

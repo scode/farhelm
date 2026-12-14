@@ -68,7 +68,7 @@ use anyhow::Context as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use farhelm_proto::direct_agent::DirectAgentOutput;
+use farhelm_proto::direct_agent::{DirectAgentOutput, NoticeKind};
 use farhelm_proto::{AgentKind, FailedRun, StreamKind};
 use tracing::{info, warn};
 
@@ -77,7 +77,7 @@ use super::{
     FarhelmArgsMode, LaunchesClosed, PreparedLaunch, SessionEntry, ShellSource, Supervisor,
 };
 use crate::agent_kind::IntegrationSnapshot;
-use crate::direct_agent::driver::LaunchPlan;
+use crate::direct_agent::driver::{LaunchPlan, held_prompt_label};
 use crate::direct_agent::runtime::{CarriedRun, ClosingReading, Link, RuntimeConfig, Stopped};
 use crate::direct_agent::{DirectAgentHandle, DirectStatus};
 use crate::hosts::agent_client::AgentConnection;
@@ -793,6 +793,22 @@ pub(super) fn direct_restart_may_stop(
 ///   recorded one as the explicit choice; any other is one the capture has
 ///   not caught up with yet (a clear that just finished), and a retry
 ///   settles it.
+///
+/// The carried transcript ends with the Restart separator between the
+/// previous run's events and the new run's (R-TK73X), unless the run left
+/// no transcript: a separator with nothing above it would divide nothing.
+///
+/// Prompts the run still held for its agent end with it: the new run starts
+/// with an empty queue, and the old agent is stopped after its runtime
+/// closed, so no driver drops them with its own warning. One warning per
+/// prompt follows the separator, or makes up the whole carried transcript
+/// when there is none, naming it as a driver's drop does
+/// ([`held_prompt_label`]), so the user knows which to send again
+/// (R-BQ832). They are the new run's first events, not the old run's last,
+/// because a `session/load` replay takes the carried transcript's place
+/// (`CONTRACT.md`, R-ACCKR): the runtime issues the new run's warnings
+/// again once the replay is done, and the old run's history it leaves to
+/// the replay (`Core::apply`, "Rehydrate::Done").
 pub(super) fn restart_carry(
     run: Option<CarriedRun>,
     named: bool,
@@ -824,7 +840,21 @@ pub(super) fn restart_carry(
             )
         });
     }
-    Ok(tidy_carried(run.transcript))
+    let mut carried = tidy_carried(run.transcript);
+    if !carried.is_empty() {
+        carried.push(DirectAgentOutput::Notice {
+            kind: NoticeKind::Info,
+            text: RESTART_SEPARATOR.to_string(),
+        });
+    }
+    carried.extend(run.queued.iter().map(|prompt| DirectAgentOutput::Notice {
+        kind: NoticeKind::Warning,
+        text: format!(
+            "A queued prompt was not delivered ({}): the agent was restarted",
+            held_prompt_label(&prompt.text, prompt.attachments.len())
+        ),
+    }));
+    Ok(carried)
 }
 
 /// The run's transcript as the new run should show it above the Restart
@@ -909,14 +939,14 @@ pub(super) fn restart_may_close(reading: &ClosingReading, stop_if_running: bool)
 /// R-BWGME).
 ///
 /// The session reads Idle through the clear, so no stop consent guards
-/// those prompts, and the Restart carries only the transcript: they would
-/// be lost unannounced, after the viewer was shown them waiting at the
-/// agent. Consent does not change that, so a Restart with
+/// those prompts, and the Restart would only name them as not delivered:
+/// going on would give up prompts no consent covered, after the viewer
+/// was shown them waiting at the agent. Consent does not change that, so a Restart with
 /// `stop_if_running` refuses too. Only a running agent's hold counts. An
 /// agent that ended has already dropped what its clear held, each with a
 /// warning (R-D4659), so its hold reads false anyway; the case this exception
 /// actually decides is a host that is gone (`Link::Gone`), whose held
-/// prompts nothing can deliver and nobody was warned about. They are lost
+/// prompts nothing can deliver; the Restart names them (R-ACCKR). They go
 /// with the run (R-BWGME: "or the run fails"), and refusing would block
 /// every Restart of the session for good.
 fn clear_holds_restart(holds: bool, running: bool) -> bool {
@@ -3257,13 +3287,14 @@ impl Supervisor {
         };
         Self::tell_restart_viewer(&id, viewer).await;
         // What the new host carries: the run's transcript as the close left
-        // it (empty when the old host is gone or never adopted), when it is
+        // it (empty when the old host is gone or never adopted, leaving only
+        // a warning for each prompt the old run still held), when it is
         // still the conversation decided on; otherwise the decision-time
         // one. Read after the close, so it holds
         // what the run said up to the close: a closed runtime's task stops at
         // its next turn, so what the agent writes between the close and the
         // stop is not carried.
-        let mut carried = match &old {
+        let carried = match &old {
             Some(old) => restart_carry(
                 Some(old.carried_run()),
                 named_given,
@@ -3299,16 +3330,6 @@ impl Supervisor {
             }
             None => None,
         };
-        // The separator between the previous run's transcript and the new
-        // one's (R-TK73X). A `session/load` replaces the whole carried
-        // transcript with the agent's own replay, separator included.
-        if !carried.is_empty() {
-            carried.push(DirectAgentOutput::Notice {
-                kind: farhelm_proto::direct_agent::NoticeKind::Info,
-                text: RESTART_SEPARATOR.to_string(),
-            });
-        }
-
         // Until a generation is claimed, a failure leaves the previous run as
         // it was, so its host is read again (`reopen_previous_runtime`).
         //

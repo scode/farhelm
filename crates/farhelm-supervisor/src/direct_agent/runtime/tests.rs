@@ -1137,6 +1137,7 @@ fn a_transcript_replay_ends_the_viewers_attached_before_it() {
         host: None,
         child: None,
         continues_none: false,
+        dropped_queue: Vec::new(),
     };
     sync_viewers(&mut state);
     let mut before = state.viewers.subscribe();
@@ -1545,6 +1546,128 @@ fn a_load_keeps_the_runs_own_checkout_notices_ahead_of_its_replay() {
         "{:?}",
         failed.transcript_events()
     );
+}
+
+/// Why: R-ACCKR, R-BQ832. A Restart names each prompt the old run still
+/// held in a warning, the only word the user gets that those prompts were
+/// dropped. A run that continues its conversation by `session/load`
+/// replaces the carried transcript with the agent's replay, so without
+/// care the warning went with it, and the prompts vanished unnamed (review
+/// of the `acp-supervisor-prompt-queue` plan's PR 2).
+///
+/// The warning must also come before the first prompt the new run sends:
+/// a prompt typed while the restarted agent starts is held, and the step
+/// that ends the load sends it, so a warning issued after that step's
+/// events would land inside the new run's first turn (second review of the
+/// same PR).
+///
+/// Specified: a Restart's core carrying an earlier prompt, the Restart
+/// separator and a warning naming a dropped prompt, whose load replays a
+/// reply, takes a prompt typed meanwhile and holds it, and then completes,
+/// is ready with a transcript that holds the replay, then that warning,
+/// once, then the typed prompt's `UserPrompt`; the earlier prompt is not in
+/// it.
+#[test]
+fn a_load_issues_the_restarts_warnings_again_after_its_replay() {
+    let earlier = DirectAgentOutput::UserPrompt {
+        text: "earlier prompt".to_string(),
+        attachments: Vec::new(),
+    };
+    let warning = DirectAgentOutput::Notice {
+        kind: NoticeKind::Warning,
+        text: "A queued prompt was not delivered (\"later\"): the agent was restarted".to_string(),
+    };
+    let carried = vec![
+        earlier.clone(),
+        DirectAgentOutput::Notice {
+            kind: NoticeKind::Info,
+            text: RESTART_SEPARATOR.to_string(),
+        },
+        warning.clone(),
+    ];
+    let (driver, protocol) = new_driver(
+        AgentKind::AntigravityAcp,
+        crate::direct_agent::TEST_RUN_TAG,
+        QueuedPromptIds::starting_at_one(),
+    )
+    .expect("direct");
+    let mut core = Core::fresh(
+        LaunchPlan {
+            initial_prompt: None,
+            model: None,
+            effort: None,
+            guarded: false,
+            conversation: Some("c-1".to_string()),
+            restart: true,
+            ..fixture_plan()
+        },
+        protocol,
+        driver,
+        carried.clone(),
+    );
+    core.begin(1);
+    stdout(
+        &mut core,
+        b"{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"agentCapabilities\":{\"loadSession\":true}}}\n",
+        2,
+    );
+    assert!(
+        !core.transcript_events().contains(&warning),
+        "the premise: the load set the carried transcript aside, warning included"
+    );
+    stdout(
+        &mut core,
+        b"{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"c-1\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"earlier reply\"}}}}\n",
+        3,
+    );
+    core.on_input(
+        DirectAgentInput::SendPrompt {
+            text: "typed meanwhile".to_string(),
+            attachments: Vec::new(),
+        },
+        3,
+    )
+    .expect("held while the agent starts");
+    assert_eq!(
+        core.driver
+            .queued_prompts()
+            .iter()
+            .map(|prompt| prompt.text.as_str())
+            .collect::<Vec<_>>(),
+        ["typed meanwhile"],
+        "the premise: the prompt waits for the load"
+    );
+    stdout(
+        &mut core,
+        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n",
+        4,
+    );
+    assert_eq!(core.status().phase, DriverPhase::Ready);
+    let events = core.transcript_events();
+    let reply = DirectAgentOutput::AssistantTextDelta {
+        text: "earlier reply".to_string(),
+    };
+    let typed = DirectAgentOutput::UserPrompt {
+        text: "typed meanwhile".to_string(),
+        attachments: Vec::new(),
+    };
+    let find = |wanted: &DirectAgentOutput| {
+        events
+            .iter()
+            .position(|event| event == wanted)
+            .unwrap_or_else(|| panic!("{wanted:?} is in the transcript: {events:?}"))
+    };
+    let (replayed, warned, sent) = (find(&reply), find(&warning), find(&typed));
+    assert!(
+        replayed < warned && warned < sent,
+        "the replay, then the warning, then the new run's first prompt: {events:?}"
+    );
+    assert_eq!(
+        events.iter().filter(|event| **event == warning).count(),
+        1,
+        "{events:?}"
+    );
+    assert!(!events.contains(&earlier), "{events:?}");
 }
 
 /// Why: R-20EX4, R-PS4ZX, R-ZE9PQ. A `session/load` replay can be far
@@ -2506,6 +2629,7 @@ fn shared_with_history() -> SharedState {
         host: None,
         child: None,
         continues_none: false,
+        dropped_queue: Vec::new(),
     };
     sync_viewers(&mut state);
     state
@@ -2559,12 +2683,20 @@ fn queue_behind_question(core: &mut Core) {
     assert!(core.status().turn.is_some());
 }
 
-/// A `/clear` that only discards a held prompt must lose just that row and
-/// explain why, keeping the question, its option IDs, the turn and the
-/// conversation intact. Viewers see none of it until a checkpoint holding
-/// the discard is accepted (R-650Q4); then, until the desktop app follows
-/// the queue from its live update alone, they attach again for a
-/// replacement snapshot (R-ZE9PQ).
+/// Why: R-BWGME, R-650Q4, R-ZE9PQ. A `/clear` that only discards a held
+/// prompt must lose just that row and explain why, keeping the question,
+/// its option IDs, the turn and the conversation intact. The desktop app
+/// follows the queue from live updates alone, so ending viewers' streams
+/// for a discard would only cost every viewer a reattach (and the
+/// reattach's chance to see a stale snapshot) for nothing.
+///
+/// Specified: the discard asks for a checkpoint at once and shows viewers
+/// nothing until one holding it is accepted; then a still-attached viewer
+/// gets one batch holding the empty queue update and the single discard
+/// notice (one prompt, two attachments, naming the pending question), and
+/// its stream stays open; a new snapshot equals the one before but for the
+/// queue and that notice; a second `/clear` with nothing left is an
+/// ordinary refusal.
 #[test]
 fn a_discard_refreshes_the_queue_and_keeps_the_question() {
     let mut state = shared_with_history();
@@ -2592,17 +2724,35 @@ fn a_discard_refreshes_the_queue_and_keeps_the_question() {
     let core = state.core.as_mut().expect("core");
     core.recorded_through(core.input_mark());
     sync_viewers(&mut state);
-    assert!(viewer_ended(&mut viewer));
-    let mut replacement = state.viewers.subscribe();
+    let batch: Vec<_> = viewer
+        .try_recv()
+        .expect("the discard was published")
+        .iter()
+        .cloned()
+        .collect();
+    let [update, notice] = &batch[..] else {
+        panic!("expected the queue update and the notice, got {batch:?}");
+    };
+    assert_eq!(
+        *update,
+        DirectAgentOutput::QueueUpdated {
+            prompts: Vec::new(),
+            retracted: None,
+        }
+    );
+    let notices = warnings(std::slice::from_ref(notice));
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].contains("Discarded 1 waiting prompt (2 attachments)."));
+    assert!(notices[0].contains("permission answer"));
+    assert!(
+        !viewer_ended(&mut viewer),
+        "a discard keeps viewers attached"
+    );
     let core = state.core.as_mut().expect("core");
     let DirectAgentOutput::Snapshot(mut after) = core.snapshot() else {
         panic!("expected a snapshot");
     };
-    let notice = after.transcript.pop().expect("discard notice");
-    let notices = warnings(&[notice]);
-    assert_eq!(notices.len(), 1);
-    assert!(notices[0].contains("Discarded 1 waiting prompt (2 attachments)."));
-    assert!(notices[0].contains("permission answer"));
+    assert_eq!(after.transcript.pop().as_ref(), Some(notice));
     before.queued_prompts.clear();
     assert_eq!(after, before);
 
@@ -2610,7 +2760,73 @@ fn a_discard_refreshes_the_queue_and_keeps_the_question() {
         .expect_err("nothing left to discard");
     assert!(!core.take_urgent());
     sync_viewers(&mut state);
-    assert!(!viewer_ended(&mut replacement), "ordinary refusal");
+    assert!(!viewer_ended(&mut viewer), "ordinary refusal");
+}
+
+/// Why: a Restart reads what it carries after closing the runtime, and
+/// names every prompt the run still held as not delivered, since nothing
+/// else will (`service::core::direct_agents::restart_carry`). That needs
+/// the carry to list them, and closing must not have emptied the queue
+/// first.
+///
+/// The same holds when the agent's host dies or is refused for good: the
+/// runtime drops its core then, and a carry read from the core alone lost
+/// the queue with it, so prompts typed behind a running turn went unnamed
+/// (spec-compliance review of the `acp-supervisor-prompt-queue` plan's
+/// PR 2).
+///
+/// Specified: a core holding a prompt with two attachments behind a
+/// question carries that prompt, text and attachments, and so does a
+/// closed handle around it. A handle whose link is gone, and one whose
+/// host was refused for good, still carry it once the core is dropped,
+/// with no transcript and no conversation.
+#[test]
+fn a_restart_carries_the_prompts_still_held() {
+    let mut core = idle_with_history();
+    queue_behind_question(&mut core);
+    let held = |run: CarriedRun| {
+        run.queued
+            .into_iter()
+            .map(|prompt| (prompt.text, prompt.attachments))
+            .collect::<Vec<_>>()
+    };
+    let expected = vec![(
+        "held".to_string(),
+        vec!["/one".to_string(), "/two".to_string()],
+    )];
+    assert_eq!(held(core.carried_run()), expected);
+    let handle = DirectAgentHandle::reporting(DirectStatus {
+        link: Link::Closed,
+        core: None,
+    });
+    handle.shared.state.lock().expect("state").core = Some(core);
+    assert_eq!(held(handle.carried_run()), expected);
+
+    for link in [
+        Link::Gone,
+        Link::Unavailable {
+            reason: "its checkpoint was refused".to_string(),
+            stopped: Some(Stopped::Unusable),
+            run_id: None,
+        },
+    ] {
+        let mut core = idle_with_history();
+        queue_behind_question(&mut core);
+        let handle = DirectAgentHandle::reporting(DirectStatus {
+            link: link.clone(),
+            core: None,
+        });
+        handle.shared.state.lock().expect("state").core = Some(core);
+        drop_core_and_viewers(&handle.shared);
+        assert!(
+            handle.shared.state.lock().expect("state").core.is_none(),
+            "the premise: {link:?} dropped the core"
+        );
+        let carried = handle.carried_run();
+        assert!(carried.transcript.is_empty(), "{link:?}");
+        assert_eq!(carried.conversation, None, "{link:?}");
+        assert_eq!(held(carried), expected, "{link:?}");
+    }
 }
 
 /// The id the core's catch-up snapshot gives its oldest held prompt.
@@ -2941,7 +3157,9 @@ fn first_clear_answer(opens: bool) -> &'static [u8] {
 /// `session/new` answer arrives. Carry their totals into the new transcript
 /// without the old text. A failed opening leaves the notices where they
 /// are and has no further reason to replace viewers (R-BWGME). Each
-/// discard replaces viewers only once a checkpoint holds it (R-650Q4).
+/// discard reaches viewers only once a checkpoint holds it (R-650Q4), as a
+/// live queue update on their attachment: only the opening replaces them
+/// (R-ZE9PQ).
 #[test]
 fn a_fresh_transcript_keeps_only_the_openings_discard_counts() {
     for opens in [true, false] {
@@ -2981,12 +3199,26 @@ fn a_fresh_transcript_keeps_only_the_openings_discard_counts() {
             // The discard reaches viewers only once a checkpoint holds it
             // (R-650Q4), so the host accepts one first.
             sync_viewers(&mut state);
-            assert!(!viewer_ended(&mut viewer));
+            assert!(
+                matches!(
+                    viewer.try_recv(),
+                    Err(broadcast::error::TryRecvError::Empty)
+                ),
+                "nothing is shown before a checkpoint holds the discard"
+            );
             let core = state.core.as_mut().expect("core");
             core.recorded_through(core.input_mark());
             sync_viewers(&mut state);
-            assert!(viewer_ended(&mut viewer));
-            viewer = state.viewers.subscribe();
+            let published = viewer.try_recv().expect("the discard was published");
+            assert!(published.contains(&DirectAgentOutput::QueueUpdated {
+                prompts: Vec::new(),
+                retracted: None,
+            }));
+            assert_eq!(warnings(&published).len(), 1, "one discard notice");
+            assert!(
+                !viewer_ended(&mut viewer),
+                "a discard keeps viewers attached"
+            );
         }
         let core = state.core.as_mut().expect("core");
         let notices = warnings(&transcript_of(&core.snapshot()));

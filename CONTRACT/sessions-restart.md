@@ -45,7 +45,7 @@ part.
 - R-TK73X: Restart's new terminal starts with the old one's scrollback above a blank screen in default modes, trimmed
   oldest-first to the new terminal's limits (accepted gap in detail); a directly integrated agent's Restart keeps the
   old transcript above a separator (tool calls it left unfinished shown cancelled), or replaces it with the agent's own
-  replay of the conversation.
+  replay of the conversation followed by the new run's own warnings.
 - R-KZ016: If the new terminal does not start, a failed start Farhelm confirms has ended keeps the previous terminal for
   another Restart; an unconfirmed one leaves the session with no terminal.
 - R-8Y3CF: Restart starts with an empty terminal when the old scrollback cannot be read or copied, or when the old
@@ -262,7 +262,10 @@ A directly integrated agent has no terminal to replace. When its protocol can re
 run's transcript stays and a subtle separator line marks where the new run begins; a tool call the previous run left
 unfinished shows as cancelled above it, since the process that ran it is gone. When it can only load the conversation,
 the agent replays the conversation itself, and that replay replaces the carried transcript, separator included, so
-nothing shows twice.
+nothing shows twice. The new run's own warnings from before the replay, such as those naming the prompts the previous
+run still had waiting, or input lost while Farhelm recovered the run, show again after the replay, ahead of anything the
+new run then sends. A previous run that left no transcript but had prompts waiting carries only those warnings, with no
+separator above them.
 
 enforced_by:
 test:crates/farhelm/tests/e2e/host_relaunches.rs::a_restart_starts_a_new_host_that_keeps_the_history_on_a_blank_screen,
@@ -270,7 +273,9 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::restart_resumes_with_session_res
 test:crates/farhelm/tests/e2e/direct_agents.rs::restart_falls_back_to_session_load_when_resume_is_not_advertised,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_restart_seed_holds_the_history_and_gives_the_emulator_back,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_closes_the_earlier_runs_open_tool_calls_and_drops_its_state_updates,
-test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_restart_closes_the_earlier_runs_open_tool_calls
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_restart_closes_the_earlier_runs_open_tool_calls,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_load_issues_the_restarts_warnings_again_after_its_replay,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_names_each_prompt_its_run_still_held
 
 ### R-KZ016: A failed new terminal
 

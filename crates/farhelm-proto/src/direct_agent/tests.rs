@@ -1095,3 +1095,22 @@ fn a_small_edit_to_a_large_file_reduces_to_the_changed_lines() {
         (Vec::new(), vec!["inserted".to_owned()])
     );
 }
+
+/// Why: the desktop app refuses a prompt the supervisor's queue would refuse before it clears the editor, so the two
+/// must measure a held prompt the same way; the supervisor measures its checkpoint's queue entry, which always writes
+/// its attachments. A measure that skipped an empty list, or counted text bytes rather than escaped ones, would let the
+/// app clear a draft the supervisor then refuses.
+///
+/// Spec: a prompt's measure is the length of `{"text":…,"attachments":[…]}` as JSON, with an empty attachment list
+/// written and the text's escapes counted.
+#[test]
+fn a_held_prompt_is_measured_as_the_checkpoint_encodes_it() {
+    assert_eq!(
+        queued_prompt_bytes("a", &[]),
+        r#"{"text":"a","attachments":[]}"#.len()
+    );
+    assert_eq!(
+        queued_prompt_bytes("\u{1}", &["/p".to_owned()]),
+        r#"{"text":"\u0001","attachments":["/p"]}"#.len()
+    );
+}

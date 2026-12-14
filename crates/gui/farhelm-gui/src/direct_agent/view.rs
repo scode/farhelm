@@ -36,71 +36,91 @@
 //!
 //! ## Prompts and the queue
 //!
-//! A prompt the user submits joins a local queue (`◌ queued`, R-ATSYP) and is sent once the agent can take it: the
-//! stream is live, the agent is ready (so prompts typed while it starts wait here, where Escape can still take them
-//! back, and go in order once it is ready), no turn runs, the supervisor holds no prompt of its own for the agent, and
-//! no earlier prompt is still on its way. The one in flight shows as `sending…` until the supervisor's `UserPrompt`
-//! with the same text comes back. The supervisor sends `TurnStarted` right after a `UserPrompt`, but the two can reach
-//! the view in different deliveries, so after a `UserPrompt` the queue stays shut until a turn starts or ends or the
-//! agent exits: otherwise the next queued prompt would go out in the gap and arrive during the turn. Only a
-//! `UserPrompt` that comes while the agent is ready does that. One that comes while it starts is either a load's
-//! replay, with no turn to follow, or a prompt sent as the agent became ready (the launch's, say), whose `TurnStarted`
-//! comes before the move to ready is told (R-6A50T): the queue is still shut then, and that turn holds it from there.
+//! The view holds no prompt queue of its own. The supervisor keeps the session's one queue (R-ATSYP, R-ACCKR): the
+//! view draws what it holds (`◌ … queued`) from the snapshot's list, replaced whole by each live queue update
+//! ([`Transcript::held`]), and decides nothing about when a prompt goes. Enter on a live, usable, open surface sends
+//! the prompt at once, whatever the agent is doing; the supervisor sends it to the agent or queues it. A surface that
+//! is not connected refuses the prompt and keeps the draft and its chips ([`NOT_CONNECTED_TEXT`]): nothing is held here
+//! to go later, since nothing here could be trusted to survive until then.
 //!
-//! An agent whose session metadata says it takes a prompt mid-turn (`SessionMeta::mid_turn_prompts`) is the exception:
-//! there the running turn does not hold the queue shut, so a prompt goes at once (`sending…`) rather than waiting
-//! `queued` for the turn's end, and the supervisor ends the open turn where the new one starts (R-S4ME6). One prompt in
-//! flight at a time still keeps the order, so a second typed before the first comes back waits as `queued` for that,
-//! and a pending permission request shuts the queue, with or without a turn running. A prompt that went at once is no
-//! longer the view's, so Escape cannot take it back.
+//! What the view does keep is each prompt it sent and has not yet seen settled ([`InFlight`]), drawn as `sending…`. It
+//! never holds a later prompt back. The supervisor's answer settles it: a `UserPrompt` with its text and attachments
+//! while the agent is ready (it went to the agent), or a queue update listing a new prompt with them (it is held now).
+//! The wire does not tie a prompt to the id it is given, so both match by content. A held prompt the supervisor sends
+//! on is announced by a queue update that drops it just before its `UserPrompt` (R-6A50T), and that echo is taken for
+//! the held prompt, not for a newer prompt of ours with the same text ([`DirectAgentView::expected_dispatch`]).
+//!
+//! The supervisor sends `TurnStarted` right after a `UserPrompt`, but the two can reach the view in different
+//! deliveries, so a `UserPrompt` while the agent is ready marks a turn about to start (`turn_pending`) until a turn
+//! starts or ends or the agent exits. That feeds the header, the ready cue and an early interrupt (R-F20D9, R-DBDAA),
+//! and the guess at send time of whether the supervisor will send a prompt at once or queue it ([`InFlight::queued`]),
+//! which only Escape and the full-queue check below read. One that comes while the agent starts is either a load's
+//! replay, with no turn to follow, or a prompt sent as the agent became ready (the launch's, say), whose `TurnStarted`
+//! comes before the move to ready is told.
+//!
+//! The view refuses a prompt the supervisor's queue would refuse (more than [`DIRECT_AGENT_MAX_QUEUED_PROMPTS`]
+//! waiting, or [`DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES`] of them) before it clears the editor, by the same measure, so
+//! the draft is kept. It can only judge by the guess above, so the supervisor's refusal stays the authority.
 //!
 //! Nothing is ever resent (R-PXT0D). A reattach's catch-up is a snapshot and then live events, with no replayed tail,
-//! so a prompt in flight across a reattach is settled once the new attachment is live, from the snapshot alone: it was
-//! delivered if it is the rebuilt transcript's last prompt; the supervisor holds it if the snapshot's queued prompts do
-//! (every prompt the supervisor holds is drawn as `queued at the agent`); and otherwise its fate is unknown, so the
-//! view puts its text back in an empty editor (or names it, if the editor holds a new draft) and leaves the choice to
-//! the user. A send outstanding at `/clear` is an exception. The supervisor could have discarded it. Name it as
-//! uncertain even when the editor is empty (R-A70GF).
+//! so prompts in flight across a reattach are settled once the new attachment is live, from the snapshot alone: each is
+//! delivered if one of the rebuilt transcript's newest prompts has its text, held if the snapshot's queue does, and
+//! otherwise of unknown fate. The oldest of those goes back into an empty editor, attachments included, and the rest
+//! go to the prompt history with a count in the note, and the user decides. A send outstanding at `/clear` is an
+//! exception. The supervisor could have discarded it. Name it as uncertain even when the editor is empty (R-A70GF). A
+//! retraction whose answer the reattach cut off is settled more strictly, since its prompt may have gone to the agent
+//! since and been followed by others: it goes back to the editor only when the whole transcript shows no prompt of its
+//! text, and is named otherwise ([`DirectAgentView::settle_stale`]).
 //!
-//! Each end discards its own queue when it handles Farhelm's `/clear` (R-QHC43). The local queue goes at dispatch.
-//! Only an echo or a new snapshot settles a prompt already on its way, and only the supervisor knows which held
-//! prompts it discarded. Neither the request nor a notice about it opens the gate for a later prompt.
+//! A prompt handed back (taken back, refused, or cut off as above) goes into the editor only when the editor is empty:
+//! no text, no chips, no upload under way. Otherwise its text goes to the prompt history and a note names it. The
+//! history keeps text alone, so its attachments do not come back, and the note says how many to attach again
+//! ([`DirectAgentView::put_back`]).
 //!
-//! Once the agent takes no more prompts (it exited, or its run failed or lost its session) nothing can reach
-//! it, so the local queue and the prompt in flight are dropped, and a note names the first of them; a prompt cut off by
-//! a reattach is settled against the snapshot first, and is dropped rather than put back in an editor that is no longer
-//! drawn.
+//! Farhelm's `/clear` discards the supervisor's queue (R-QHC43), which reports one count and empties every viewer's
+//! list with a live update; the view discards nothing and counts nothing of its own.
 //!
-//! The local queue belongs to one run of the agent (R-ATSYP, R-A70GF): the run the first snapshot this view applies
-//! names. Every later snapshot names its run too, and one that names another run (a Restart's replacement, whatever
-//! its transcript still shows) or cannot name one ends that queue the same way, as the attachment goes live: the queue
-//! and a cut-off prompt neither delivered nor held are dropped, and a note names the first of them, so nothing typed
-//! for the old run reaches the new one. A reattach to the same run keeps them and sends them as before. The editor's
-//! draft and its chips are not waiting prompts and stay.
+//! Once the agent takes no more prompts (it exited, or its run failed or lost its session) nothing can reach it, so
+//! the prompts in flight are dropped, and a note names the first of them; one cut off by a reattach is settled against
+//! the snapshot first, and is dropped rather than put back in an editor that is no longer drawn. What the supervisor
+//! held, it drops with a warning of its own.
 //!
-//! NOTE: a prompt the supervisor refuses (the agent's host is not connected, say) comes back only as a warning notice
-//! to this viewer, which does not say which input it refused, so the prompt stays `sending…`, and the queue behind it
-//! waits, until the next reattach settles it as above. The view cannot take it back by itself: a warning it cannot tie
-//! to the prompt may be about something else while the supervisor did take the prompt, and putting it back for the
-//! user to send again would then send it twice (R-PXT0D). Telling a refusal apart needs the refusal to name its input,
-//! a change to the stream's wire format.
+//! Prompts in flight belong to one run of the agent (R-A70GF): the run the first snapshot this view applies names.
+//! Every later snapshot names its run too, and one that names another run (a Restart's replacement, whatever its
+//! transcript still shows) or cannot name one ends them as the attachment goes live: a cut-off prompt neither
+//! delivered nor held is dropped and named, so nothing typed for the old run reaches the new one. The supervisor names
+//! each prompt the old run still held in the new run's transcript. The editor's draft and its chips are not waiting
+//! prompts and stay.
 //!
-//! Enter submits and Shift+Enter breaks the line (the shared text input's composer). In an empty editor, Escape drops
-//! the newest locally queued prompt the frame on screen showed, and only while it is still the newest; a press whose
-//! prompt has since gone (sent at once to an agent that takes prompts mid-turn, say) or that the screen has not caught
-//! up with does nothing, rather than interrupting in its place. Ctrl+C with nothing selected clears a draft first (kept
-//! in the prompt history, so a slip loses nothing) and leaves the queue alone. Neither key takes back a prompt the
-//! supervisor holds. Otherwise in the empty editor (for Escape: with no local queue shown or waiting) both interrupt
-//! the turn, even before the view hears it start. A live prompt during startup can be history, so an interrupt then
-//! waits for the very next event to confirm the turn unless the view already shows one (`DirectAgentView::cancel_turn`,
-//! R-DBDAA).
+//! A prompt the supervisor refuses (its output is backed up, or its queue filled up meanwhile, say) comes back only as
+//! a warning notice to this viewer, which does not say which input it refused. Order says it instead: the supervisor
+//! handles one attachment's input in the order sent, and the events it causes reach viewers in that order
+//! (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-HCKBW), so once a later prompt of ours settles, an
+//! earlier one still unsettled was refused, and it is handed back as above ([`DirectAgentView::settle_in_flight`]). A
+//! refused prompt with nothing of ours sent after it stays `sending…` until the next reattach settles it, holding no
+//! later prompt up but holding Escape back (Ctrl+C still interrupts). The view cannot take it back on the warning
+//! alone: a warning it cannot tie to the prompt may be about something else while the supervisor did take the prompt,
+//! and putting it back for the user to send again would then send it twice (R-PXT0D). Telling a refusal apart at once
+//! needs the refusal to name its input, a change to the stream's wire format.
 //!
-//! Up on the editor's first line steps back through the prompt history (the transcript's prompts, the cleared drafts,
-//! then what is still on its way) and Down on its last line forward again, back to the draft the user left; typing ends
-//! the walk where it stands. A prompt that went out comes back as a prompt, which Enter sends again until its leading
-//! name is edited, even when it reads as a built-in; a cleared draft comes back as the text it was (`slash::put_back`,
-//! R-51AQN). The draft and its attachments outlive the view for the UI session's lifetime (`drafts::PromptDraft`),
-//! never across a reset.
+//! Enter submits and Shift+Enter breaks the line (the shared text input's composer). In an empty editor with no chips
+//! and no upload under way, Escape takes back the newest prompt the supervisor holds that the frame on screen showed,
+//! and only while it is still the newest: it asks the supervisor to retract it by id, and the supervisor's confirmation
+//! hands it back as above ([`DirectAgentView::escape`]). A press whose prompt has since gone, or that the screen has
+//! not caught up with, does nothing rather than interrupting in its place, and so does one while the newest prompt
+//! shown is still on its way, which has no id yet. Ctrl+C with nothing selected clears a draft first (kept in the
+//! prompt history, so a slip loses nothing) and never takes back a prompt. Otherwise in the empty editor (for Escape:
+//! with nothing queued shown) both interrupt the turn, even before the view hears it start. A live prompt during
+//! startup can be history, so an interrupt then waits for the very next event to confirm the turn unless the view
+//! already shows one, and is dropped when prompts the user queued take that turn over at once
+//! (`DirectAgentView::cancel_turn`, R-DBDAA).
+//!
+//! Up on the editor's first line steps back through the prompt history (the transcript's prompts, the cleared drafts
+//! and the prompts handed back that found the editor taken, then what the supervisor holds and what is still on its
+//! way) and Down on its last line forward again, back to the draft the user left; typing ends the walk where it stands.
+//! A prompt that went out comes back as a prompt, which Enter sends again until its leading name is edited, even when
+//! it reads as a built-in; a cleared draft comes back as the text it was (`slash::put_back`, R-51AQN). The draft and
+//! its attachments outlive the view for the UI session's lifetime (`drafts::PromptDraft`), never across a reset.
 //!
 //! A draft that starts with `/` on one line opens the slash-command menu ([`slash`] has the commands and the rows), and
 //! while it is open the menu takes some of these keys first: Up and Down move its highlight instead of walking the
@@ -189,14 +209,14 @@
 //!
 //! Top to bottom: the stream's red band when it has one, the pinned turn header (where the agent stands, or `turn n ·
 //! working m:ss`, then `· plan n/m`), the scrolling transcript (the experimental notice first, then the model's rows,
-//! the `Agent ready` cue, the prompts the supervisor holds, the `sending…` slot and the local queue), the ask bar while
-//! a permission request waits (R-N40W8), the prompt editor, or once the agent takes no more prompts a calm line in its
-//! place, and the status line (the agent's mode, model and effort, the queue's length) with `· exp` at its right for an
-//! experimental integration (R-X7A0R). An unsent prompt, a refused submission or command, and a refused attachment
-//! each get a warning between the ask bar and editor (or the closed line), in that order, clear of the transcript's
-//! upload strip, and `/clear`'s notes follow them there. None takes another's place, so a refusal never hides the only
-//! note naming a prompt that may not have gone (R-A70GF). The ask bar, warnings, notes and editor share the slash
-//! menu's anchor, so the menu opens above all of them and closes when the editor goes.
+//! the `Agent ready` cue, the prompts the supervisor holds, then the prompts on their way), the ask bar while a
+//! permission request waits (R-N40W8), the prompt editor, or once the agent takes no more prompts a calm line in its
+//! place, and the status line (the agent's mode, model and effort, how many prompts the supervisor holds) with `· exp`
+//! at its right for an experimental integration (R-X7A0R). An unsent prompt, a refused submission or command, and a
+//! refused attachment each get a warning between the ask bar and editor (or the closed line), in that order, clear of
+//! the transcript's upload strip, and `/clear`'s notes follow them there. None takes another's place, so a refusal
+//! never hides the only note naming a prompt that may not have gone (R-A70GF). The ask bar, warnings, notes and editor
+//! share the slash menu's anchor, so the menu opens above all of them and closes when the editor goes.
 //!
 //! ## Following the newest rows
 //!
@@ -260,8 +280,9 @@ use farhelm_helm_client::terminal::{
 use farhelm_input_mapping::Platform;
 use farhelm_proto::FailedRun;
 use farhelm_proto::direct_agent::{
-    ConfigCategory, DIRECT_AGENT_MAX_ATTACHMENTS, DirectAgentInput, DirectAgentOutput,
-    DirectAgentPhase, PermissionOption, PermissionOptionKind, PermissionRequest,
+    ConfigCategory, DIRECT_AGENT_MAX_ATTACHMENTS, DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES,
+    DIRECT_AGENT_MAX_QUEUED_PROMPTS, DirectAgentInput, DirectAgentOutput, DirectAgentPhase,
+    PermissionOption, PermissionOptionKind, PermissionRequest, QueuedPrompt, queued_prompt_bytes,
 };
 use farhelm_proto::host_appearance::HostColor;
 use farhelm_proto::launch::LaunchHarness;
@@ -342,18 +363,124 @@ pub(crate) const READY_TEXT: &str = "Agent ready";
 /// A prompt the editor refuses, because the stream's codec would refuse it.
 pub(crate) const TOO_LONG_TEXT: &str = "This prompt is too long to send. Shorten it and try again.";
 
-/// A command refused because the surface cannot reach the agent right now (reconnecting): it is not queued as a prompt
-/// is, since a setting or a new conversation asked for minutes ago may no longer be what the user wants.
+/// A prompt or a command refused because the surface cannot reach the agent right now (reconnecting). Neither waits
+/// here to go later: the supervisor holds the session's only queue (R-ATSYP), and a setting or a new conversation
+/// asked for minutes ago may no longer be what the user wants. The draft and its chips stay, so sending again once the
+/// agent is back is one key.
 pub(crate) const NOT_CONNECTED_TEXT: &str =
-    "The agent is not connected right now, so the command was not sent. Try again once it is back.";
+    "The agent is not connected right now, so this was not sent. Try again once it is back.";
+
+/// A prompt refused because the supervisor already holds [`DIRECT_AGENT_MAX_QUEUED_PROMPTS`] for the agent, so it
+/// would refuse this one too ([`DirectAgentView::queue_would_refuse`]). Said here, before the editor clears, so the
+/// draft is kept.
+pub(crate) const QUEUE_FULL_TEXT: &str =
+    "Too many prompts are waiting for the agent. Send this once some of them have gone.";
+
+/// A prompt refused because the prompts the supervisor holds and this one would take more than
+/// [`DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES`], so it would refuse it too. One escape-heavy prompt can do that alone, and
+/// a prompt the agent takes at once never waits, hence the advice.
+pub(crate) const QUEUE_TOO_LARGE_TEXT: &str =
+    "The prompts waiting for the agent are too large. Send this once the turn ends.";
 
 /// The note left when a reattach's replay does not hold the prompt that was on its way (see the module docs).
 pub(crate) const UNSENT_TEXT: &str =
     "The connection dropped before this prompt was confirmed; it is back in the editor.";
 
-/// The same, when the editor already held a new draft. Keep the prefix short enough to show the start of
-/// the quoted prompt in two lines even at the minimum pane width.
+/// The note left when the supervisor refused a prompt (the warning in the transcript says why) and the view put it
+/// back in the editor: a later prompt of ours settling first is how the view knows ([`HandedBack::Refused`]).
+pub(crate) const REFUSED_TEXT: &str =
+    "The agent's host did not take this prompt; it is back in the editor.";
+
+/// The note left when a taken-back prompt went back in the editor and others handed back in the same delivery went
+/// to the prompt history, which only the count that follows names. A lone taken-back prompt needs no note: the user
+/// asked for it.
+pub(crate) const RETRACTED_TEXT: &str = "Taken back from the queue; it is back in the editor.";
+
+/// Said after a put-back or named prompt's note when more prompts than it were handed back at once (`more`): the one
+/// named or put back (handed back because of `lead`) is the oldest, and the rest went to the prompt history, so the
+/// count says Up has them. When they came back for another reason than `lead`, the words say which, so a refused
+/// prompt is never read as one the user took back; for mixed reasons they say only that they came back.
+///
+/// The prompt history keeps text alone, so with `files` the words also say how many attachments those others carried,
+/// for the user to attach again; a named prompt's note says that in its own words instead ([`named_text`]).
+pub(crate) fn more_unsent_text(lead: HandedBack, more: More, files: bool) -> String {
+    let lost = match (more.count, more.files) {
+        (_, 0) => String::new(),
+        _ if !files => String::new(),
+        (1, files) => format!(" without its {}", files_text(files)),
+        (_, files) => format!(" without their {}", files_text(files)),
+    };
+    let count = more.count;
+    match more.why {
+        Some(why) if why == lead => match count {
+            1 => format!(" 1 more is in the prompt history (Up){lost}."),
+            count => format!(" {count} more are in the prompt history (Up){lost}."),
+        },
+        Some(why) => {
+            let why = match why {
+                HandedBack::Retracted => "taken back from the queue",
+                HandedBack::Refused => "not taken by the agent's host",
+                HandedBack::CutOff => "unconfirmed when the connection dropped",
+            };
+            match count {
+                1 => format!(" 1 more, {why}, is in the prompt history (Up){lost}."),
+                count => format!(" {count} more, {why}, are in the prompt history (Up){lost}."),
+            }
+        }
+        None => format!(" {count} more came back to the prompt history (Up){lost}."),
+    }
+}
+
+/// "1 file" or "N files".
+fn files_text(files: usize) -> String {
+    if files == 1 {
+        "1 file".to_owned()
+    } else {
+        format!("{files} files")
+    }
+}
+
+/// The note naming a prompt the user took back from the queue while the editor already held a draft (text, chips or
+/// an upload under way), which a restore must never overwrite or join (R-RBT5F): its text went to the prompt history
+/// instead.
+pub(crate) const RETRACTED_NAMED_TEXT: &str = "Taken back from the queue (Up recalls it): ";
+
+/// The note naming a prompt the supervisor refused while the editor already held a new draft: its text went to the
+/// prompt history instead.
+pub(crate) const REFUSED_NAMED_TEXT: &str = "Not taken by the agent's host (Up recalls it): ";
+
+/// The note naming a prompt of unknown fate when the editor already held a new draft, or one that may have gone to
+/// the agent already and so is never put back in the editor. Keep the prefix short enough to show the start of the
+/// quoted prompt in two lines even at the minimum pane width.
 pub(crate) const UNSENT_NAMED_TEXT: &str = "Connection dropped before confirmation: ";
+
+/// The words before a prompt handed back to the prompt history rather than the editor ([`Unsent::Named`]), by why it
+/// came back. The prompt history keeps text alone, so a prompt sent with only some of its attachments would silently
+/// lose the rest: none of them comes back, and when there were any (`files`, the named prompt's and those of the
+/// `more` others handed back with it), the words say how many the user has to attach again.
+pub(crate) fn named_text(why: HandedBack, more: usize, files: usize) -> String {
+    let lead = match why {
+        HandedBack::Retracted => RETRACTED_NAMED_TEXT,
+        HandedBack::Refused => REFUSED_NAMED_TEXT,
+        HandedBack::CutOff => UNSENT_NAMED_TEXT,
+    };
+    if files == 0 {
+        return lead.to_owned();
+    }
+    let whose = if more == 0 { "its " } else { "" };
+    let files = files_text(files);
+    match why {
+        HandedBack::Retracted => {
+            format!("Taken back from the queue (Up recalls it; attach {whose}{files} again): ")
+        }
+        HandedBack::Refused => {
+            format!("Not taken by the agent's host (Up recalls it; attach {whose}{files} again): ")
+        }
+        HandedBack::CutOff => {
+            format!("Connection dropped before confirmation (attach {whose}{files} again): ")
+        }
+    }
+}
 
 /// Falling back to the draft could run Farhelm's `/clear` in place of another pick, or send a partial
 /// filter and its chips as a prompt in place of the agent's `/clear` or of a command an arrow picked that
@@ -403,8 +530,9 @@ fn draft_stands_in_for(picked: &SharedString, typed: &Run) -> bool {
         || (*typed == Run::NewConversation && *picked != slash::row_id(&Entry::Builtin(clear)))
 }
 
-/// What a prompt the supervisor holds for the agent says after its text: it is the agent's queue, not this view's.
-pub(crate) const HELD_SUFFIX: &str = "  queued at the agent";
+/// What a prompt the supervisor holds for the agent says after its text. The supervisor's is the session's only
+/// queue (R-ATSYP), so it needs no word saying whose queue it is.
+pub(crate) const HELD_SUFFIX: &str = "  queued";
 
 /// A drawer head's hover help (R-4J7VJ: every clickable control says what it does).
 pub(crate) const DRAWER_HELP: &str = "Click to show or hide this entry's details";
@@ -422,12 +550,10 @@ pub(crate) const ASK_BAR_ID: &str = "direct-agent-ask";
 pub(crate) const ASK_TITLE_ID: &str = "direct-agent-ask-title";
 pub(crate) const ASK_OPTION_ID: &str = "direct-agent-ask-option";
 pub(crate) const COMPOSER_ID: &str = "direct-agent-composer";
-pub(crate) const QUEUED_ID: &str = "direct-agent-queued";
 pub(crate) const SENDING_ID: &str = "direct-agent-sending";
 pub(crate) const HELD_ID: &str = "direct-agent-held";
 pub(crate) const TRANSCRIPT_STOP_ID: &str = "direct-agent-transcript-stop";
 pub(crate) const NOTE_ID: &str = "direct-agent-note";
-pub(crate) const DISCARD_ID: &str = "direct-agent-discard";
 pub(crate) const CLEAR_REFUSAL_ID: &str = "direct-agent-clear-refusal";
 pub(crate) const UNCERTAIN_ID: &str = "direct-agent-clear-uncertain";
 pub(crate) const NOTE_ROW_ID: &str = "direct-agent-note-row";
@@ -487,26 +613,129 @@ pub struct DirectAgentTarget {
 pub type OpenDirectAgent =
     Box<dyn FnMut(DirectAgentAttach) -> (DirectAgentHandle, DirectAgentEvents)>;
 
-/// The prompt handed to the stream and not yet seen come back as a `UserPrompt`.
-struct Sending {
+/// A prompt handed to the stream that the supervisor's answer has not settled yet (see "Prompts and the queue" in the
+/// module docs), drawn as `sending…`. It never holds a later prompt back; it is kept so that a disconnect, a refusal or
+/// a pre-echo interrupt never loses text the user just submitted (R-A70GF, R-DBDAA).
+struct InFlight {
     text: String,
+    /// The host paths it was sent with: what a matching echo or queue entry must carry too, and what goes back into
+    /// the editor as chips if a reattach cannot account for it.
+    attachments: Vec<String>,
     /// Sent under an attachment that has since ended, so only the next snapshot can say whether it arrived.
     stale: bool,
     /// A dispatched clear could have discarded this send at the supervisor. The next send, even of the same text,
     /// has no such history.
     before_clear: bool,
+    /// The view's guess, when it sent the prompt, that the supervisor would queue it rather than send it to the agent
+    /// at once ([`DirectAgentView::takes_prompt_now`]). Only Escape (a prompt bound for the queue is the newest waiting
+    /// one, with no id yet), an interrupt (one bound for the agent is a turn about to start) and the full-queue check
+    /// read it; nothing waits on it.
+    queued: bool,
 }
 
-/// What happened to the first prompt the agent never confirmed (R-A70GF).
+/// A retraction this view asked for and the supervisor has not answered yet: the prompt as the queue listed it, so its
+/// text and attachments can go back into the editor once the supervisor confirms (R-ATSYP, R-HCKBW).
+struct Retracting {
+    id: u64,
+    text: String,
+    attachments: Vec<String>,
+    /// Asked under an attachment that has since ended. Its id means nothing to the next one, whose snapshot settles it
+    /// by content ([`DirectAgentView::settle_stale`]).
+    stale: bool,
+}
+
+/// A prompt to hand back to the editor at the next draw, which has the window the editor needs.
+struct Restore {
+    text: String,
+    attachments: Vec<String>,
+    /// Why it came back, which the note says.
+    why: HandedBack,
+    /// The prompts handed back with it, which went to the prompt history; the note counts them.
+    more: More,
+}
+
+/// The prompts handed back beside another one, which went to the prompt history rather than the editor, as the note
+/// counts them ([`more_unsent_text`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct More {
+    /// How many there are.
+    pub(crate) count: usize,
+    /// Why they came back, when they all came back for the same reason; `None` for mixed reasons (or none at all).
+    pub(crate) why: Option<HandedBack>,
+    /// How many attachments they carried. The prompt history keeps text alone, so none of them comes back, and the
+    /// note says how many to attach again.
+    pub(crate) files: usize,
+}
+
+impl More {
+    /// Count one more prompt, handed back for `why` with `files` attachments.
+    fn add(&mut self, why: HandedBack, files: usize) {
+        self.join(More {
+            count: 1,
+            why: Some(why),
+            files,
+        });
+    }
+
+    /// Count `other`'s prompts too, keeping a shared reason only while every prompt counted has it.
+    fn join(&mut self, other: More) {
+        if other.count == 0 {
+            return;
+        }
+        self.why = if self.count == 0 || self.why == other.why {
+            other.why
+        } else {
+            None
+        };
+        self.count += other.count;
+        self.files += other.files;
+    }
+}
+
+/// Why a prompt the user submitted came back to them rather than staying with the supervisor (see "Prompts and the
+/// queue" in the module docs). Where the prompt goes is decided the same way for all three; this picks the note's
+/// words, and whether one is needed at all.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HandedBack {
+    /// The supervisor confirmed taking it back from the queue at the user's Escape (R-ATSYP).
+    Retracted,
+    /// The supervisor refused it: a later prompt of ours settled while it had not (R-A70GF).
+    Refused,
+    /// A reattach cut off the supervisor's answer, to the prompt or to a retraction of it, and the new snapshot does
+    /// not account for it (R-A70GF).
+    CutOff,
+}
+
+/// What the frame on screen showed as the newest prompt waiting, which an empty editor's Escape acts on
+/// ([`DirectAgentView::escape`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EscTarget {
+    /// The newest prompt the supervisor holds, by its id.
+    Held(u64),
+    /// A prompt on its way that the view expects the supervisor to queue: newer than every held one, and without an id
+    /// to retract it by yet.
+    Sending,
+}
+
+/// What happened to the first prompt the agent never confirmed, or one handed back that could not go into the editor
+/// (R-A70GF, R-ATSYP).
 enum Unsent {
-    /// A prompt of unknown fate, put back in the editor.
-    Restored,
-    /// A prompt of unknown fate, named because the editor already held a new draft.
-    Named(String),
-    /// The first prompt that the agent's exit, or its failed or lost session, left unsent; the rest of the local queue
-    /// went with it.
+    /// A handed-back prompt put back in the editor, attachments included; `more` others went to the prompt history
+    /// without their attachments. Never left for a lone taken-back prompt, which the user asked for.
+    Restored { why: HandedBack, more: More },
+    /// A handed-back prompt named because the editor already held a draft, or because it may have reached the agent
+    /// already: it and `more` others went to the prompt history, text only, and `files` counts the attachments none of
+    /// them got back, its own and theirs.
+    Named {
+        why: HandedBack,
+        text: String,
+        more: More,
+        files: usize,
+    },
+    /// The first prompt that the agent's exit, or its failed or lost session, left unsent; the rest of those on their
+    /// way went with it.
     Dropped(Closed, String),
-    /// The first prompt typed for a run that another run replaced; the rest of the local queue went with it.
+    /// The first prompt typed for a run that another run replaced; the rest of those on their way went with it.
     Replaced(String),
 }
 
@@ -562,16 +791,6 @@ struct Drawn {
     lead: usize,
     /// How many model rows were drawn, the marker included.
     rows: usize,
-}
-
-/// A prompt waiting in the local queue, with the host paths of the attachments it carries.
-struct Queued {
-    /// This view's own number for the prompt, unique for the view's lifetime. Two queued prompts can carry the same
-    /// text, so Escape needs it to tell the prompt the user was shown as newest from one queued after it
-    /// ([`DirectAgentView::escape`]).
-    id: u64,
-    text: String,
-    attachments: Vec<String>,
 }
 
 /// Reopening the editor invalidates a refusal about the agent's state. It says nothing about a refused batch.
@@ -684,30 +903,39 @@ pub struct DirectAgentView {
     attachment: Option<Attachment>,
     /// The current attachment's snapshot has not arrived yet.
     awaiting_snapshot: bool,
-    /// The run the current attachment's snapshot named, until the attachment goes live and binds the queue to it
-    /// ([`DirectAgentView::bind_run`]). `None` for the first snapshot applied, which establishes `run` instead.
+    /// The run the current attachment's snapshot named, until the attachment goes live and binds the prompts on their
+    /// way to it ([`DirectAgentView::bind_run`]). `None` for the first snapshot applied, which establishes `run`
+    /// instead.
     attached_run: Option<FailedRun>,
-    /// The run the local queue and a prompt on its way belong to: the first applied snapshot's, then each later one's
-    /// once it went live. `None` until a snapshot has been applied.
+    /// The run the prompts on their way belong to: the first applied snapshot's, then each later one's once it went
+    /// live. `None` until a snapshot has been applied.
     run: Option<FailedRun>,
     /// The current attachment's replay is over (its marker, or the idle bound).
     caught_up: bool,
     /// The current attachment is live: caught up, with its snapshot applied.
     live: bool,
     transcript: Transcript,
-    /// Prompts waiting to be sent, oldest first.
-    queued: VecDeque<Queued>,
-    /// The id the next queued prompt gets ([`Queued::id`]).
-    next_queued_id: u64,
-    /// The newest local prompt each render drew as `queued` (`None` with none drawn), which an empty editor's Escape
-    /// acts on once that frame is on screen, not merely drawn (R-TS3VJ, [`DirectAgentView::escape`]). The same newest
-    /// prompt drawn again keeps its snapshot, so streaming output never makes Escape wait for a frame; a change of the
-    /// newest prompt, or the queue emptying, starts a new one.
-    escape_frame: ActionFrame<Option<u64>>,
-    /// Drafts the user cleared with Ctrl+C, oldest first, for the prompt history, each with the record of a command name
-    /// Farhelm wrote into it ([`slash::Completed`]: Tab's, or a recalled or put-back prompt's), if that name was still
-    /// intact: the cleared text is in the editor's escaped spelling, so without the record a recalled draft could only
-    /// go out as shown, never as the command the user picked.
+    /// The prompts this view sent that the supervisor's answer has not settled yet, oldest first (see "Prompts and the
+    /// queue" in the module docs).
+    in_flight: VecDeque<InFlight>,
+    /// The held prompt a queue update just took off the list without naming it retracted: the supervisor is sending it
+    /// to the agent, and its `UserPrompt` comes next (R-6A50T), so that echo is the held prompt's and settles no prompt
+    /// of ours with the same text and attachments. Any event but that echo or the turn's end it may come after ends the
+    /// expectation, since a removal not followed by its echo (a discard, a drop) was no dispatch.
+    expected_dispatch: Option<(String, Vec<String>)>,
+    /// The retraction this view asked for and the supervisor has not answered yet. At most one: a press while it waits
+    /// does nothing, since the newest prompt is the one it is taking back.
+    retracting: Option<Retracting>,
+    /// The newest waiting prompt each render drew (`None` with none drawn), which an empty editor's Escape acts on once
+    /// that frame is on screen, not merely drawn (R-TS3VJ, [`DirectAgentView::escape`]). The same newest prompt drawn
+    /// again keeps its snapshot, so streaming output never makes Escape wait for a frame; a change of the newest
+    /// prompt, or the queue emptying, starts a new one.
+    escape_frame: ActionFrame<Option<EscTarget>>,
+    /// Drafts the user cleared with Ctrl+C, and prompts handed back that found the editor holding a draft, oldest
+    /// first, for the prompt history, each with the record of a command name Farhelm wrote into it
+    /// ([`slash::Completed`]: Tab's, or a recalled or put-back prompt's), if that name was still intact: the text is in
+    /// the editor's escaped spelling, so without the record a recalled entry could only go out as shown, never as the
+    /// command or prompt it was.
     cleared: Vec<(String, Option<slash::Completed>)>,
     /// The prompt history walk under way, if any.
     history: Option<Browse>,
@@ -733,23 +961,21 @@ pub struct DirectAgentView {
     /// The transcript's web addresses and file paths, and the hover, press, display and refusal they drive
     /// ([`links`]).
     pub(super) links: TranscriptLinks,
-    sending: Option<Sending>,
     /// A ready agent's `UserPrompt` came and the view is waiting for its turn's start. The next `TurnStarted`,
-    /// `TurnFinished`, `Exited` or snapshot clears this flag. The user can already interrupt the turn. Only agents
-    /// that take prompts mid-turn can get another prompt in this gap ([`DirectAgentView::agent_takes_prompt`]).
+    /// `TurnFinished`, `Exited` or snapshot clears this flag. The user can already interrupt the turn, and a prompt
+    /// sent meanwhile to an agent that takes none mid-turn is one the supervisor will queue
+    /// ([`DirectAgentView::takes_prompt_now`]).
     turn_pending: bool,
     /// One interrupt pressed after a live startup prompt, good only for the next output on this usable attachment
     /// (R-DBDAA). Repeated presses in that gap still ask for one cancel. A new submission or losing the ability
     /// to send ends the wait even if no output comes.
     cancel_on_start: bool,
-    /// A prompt of unknown fate to put back in the editor at the next draw, which has the window it needs.
-    restore: Option<String>,
+    /// A prompt to put back in the editor at the next draw, which has the window it needs: one of unknown fate after a
+    /// reattach, or one the supervisor confirmed taken back from the queue.
+    restore: Option<Restore>,
     /// The prompt warning stays visible even when an attachment is refused (R-1S9PD).
     unsent: Option<Unsent>,
-    /// What the last dispatched clear did here. The next prompt or setting the user submits retires the note.
-    /// A stream refresh can replace the entire transcript but says nothing about the local discard.
-    discard: Option<HostSentence>,
-    /// A locally refused clear must leave an existing upload warning and any earlier discard visible.
+    /// A locally refused clear must leave an existing upload warning visible.
     clear_refusal: Option<&'static str>,
     /// A send missing on reattach after a clear. Keep it beside the editor, clear of the upload strip.
     uncertain_before_clear: Option<HostSentence>,
@@ -884,8 +1110,9 @@ impl DirectAgentView {
             caught_up: false,
             live: false,
             transcript: Transcript::default(),
-            queued: VecDeque::new(),
-            next_queued_id: 0,
+            in_flight: VecDeque::new(),
+            expected_dispatch: None,
+            retracting: None,
             escape_frame: ActionFrame::default(),
             cleared: Vec::new(),
             history: None,
@@ -898,12 +1125,10 @@ impl DirectAgentView {
             paste: None,
             selection: None,
             links,
-            sending: None,
             turn_pending: false,
             cancel_on_start: false,
             restore: None,
             unsent: None,
-            discard: None,
             clear_refusal: None,
             uncertain_before_clear: None,
             cache: None,
@@ -977,7 +1202,7 @@ impl DirectAgentView {
     }
 
     /// The set chose a shell tab. Withdraw the row probes until the next draw so even a press dispatched to
-    /// the old frame cannot start another gesture. The agent and its prompt queue stay live in the background.
+    /// the old frame cannot start another gesture. The agent and the prompts on their way stay live in the background.
     pub(crate) fn tab_hidden(&mut self, cx: &mut Context<Self>) {
         self.cancel_gesture(cx);
         self.links.drawn(Vec::new(), cx);
@@ -986,7 +1211,7 @@ impl DirectAgentView {
     /// Draw the surface dimmed and inert, or stop, as an attached terminal does (`AttachedTerminal::set_inert`, the
     /// unavailable card's veil, R-WHJ9X): it keeps its stream and transcript and goes on drawing what arrives, under
     /// the scrim, but sends nothing, holds no focus and draws no editor, so focus it held goes home through the focus
-    /// coordinator. Queued prompts wait; they go out once it is usable again and the agent can take one.
+    /// coordinator. Prompts the supervisor holds go on without it.
     pub fn set_inert(&mut self, inert: bool, cx: &mut Context<Self>) {
         if self.inert == inert {
             return;
@@ -1000,12 +1225,9 @@ impl DirectAgentView {
             // frame drawn, so a release can land before the scrim is, and would open a page or a tunnel.
             self.links.dropped();
             self.links.lower_refusal();
-        } else {
-            self.flush();
-            if self.is_live() {
-                self.attachments
-                    .update(cx, |attachments, cx| attachments.live(cx));
-            }
+        } else if self.is_live() {
+            self.attachments
+                .update(cx, |attachments, cx| attachments.live(cx));
         }
         cx.notify();
     }
@@ -1015,28 +1237,50 @@ impl DirectAgentView {
         self.live && self.fault.is_none() && !self.retired
     }
 
-    /// Whether the user handed this surface prompts it has not settled yet: one waits in the local queue, one went out
-    /// and its echo has not come back, or one a reattach cut off waits to be put back in the editor.
+    /// Whether the user handed this surface work it has not settled yet: a prompt went out and the supervisor's answer
+    /// has not come back, a retraction waits for its confirmation, or a prompt (cut off by a reattach, or taken back)
+    /// waits to be put back in the editor.
     ///
     /// The session pane asks when the user selects another session. While this holds, it keeps the surface, its set
-    /// and their attachment instead of dropping them with the pane, so prompts submitted while the agent started still
-    /// go in order once it is ready, or settle, while the user looks elsewhere (R-CZFGC, R-89Q4W). A draft does not
-    /// count: it outlives the surface on its own (R-F8PMQ).
+    /// and their attachment instead of dropping them with the pane, so that answer still settles the prompt, and a
+    /// confirmed retraction still reaches the editor, while the user looks elsewhere (R-CZFGC). Prompts the supervisor
+    /// holds do not count: they are the supervisor's, whether or not a surface is open (R-ATSYP). A draft does not
+    /// count either: it outlives the surface on its own (R-F8PMQ).
     pub(crate) fn holds_submitted_work(&self) -> bool {
-        !self.queued.is_empty() || self.sending.is_some() || self.restore.is_some()
+        !self.in_flight.is_empty() || self.retracting.is_some() || self.restore.is_some()
     }
 
-    /// Whether a note beside the editor names a prompt the surface could not see through: one it dropped instead of
-    /// sending, because a replacement run took over or the agent ended, failed to set up or lost its protocol session,
-    /// or one a reattach cut off before a `/clear` whose delivery it cannot vouch for (R-A70GF).
+    /// Whether a note beside the editor names a prompt whose only copy is this surface: one it dropped instead of
+    /// sending, because a replacement run took over or the agent ended, failed to set up or lost its protocol session;
+    /// one a reattach cut off before a `/clear` whose delivery it cannot vouch for (R-A70GF); or one handed back to the
+    /// prompt history rather than the editor, taken back, refused or cut off, with any others handed back beside one
+    /// put back (R-ATSYP). The prompt history is the surface's own, not the kept draft (R-F8PMQ).
     ///
-    /// The session pane keeps a surface it holds out of view while this is true, so such a prompt is named to the user
-    /// when they come back rather than vanishing with the surface. A put-back prompt's note is not counted: the surface
-    /// puts a prompt back only when it draws its editor, so it never does while held out of view, and the prompt
-    /// waiting to be put back already counts as submitted work.
+    /// The session pane keeps a parked surface while this is true, so such a prompt is still named, and still in the
+    /// prompt history, when the user comes back rather than vanishing with the surface (R-CZFGC). Whether it also
+    /// parks one on a switch is [`Self::parks_on_switch`]'s call. A prompt put back in the editor alone is not
+    /// counted: the kept draft holds it.
     pub(crate) fn names_unsent_work(&self) -> bool {
-        matches!(self.unsent, Some(Unsent::Replaced(_) | Unsent::Dropped(..)))
-            || self.uncertain_before_clear.is_some()
+        let named = match &self.unsent {
+            Some(Unsent::Replaced(_) | Unsent::Dropped(..) | Unsent::Named { .. }) => true,
+            Some(Unsent::Restored { more, .. }) => more.count > 0,
+            None => false,
+        };
+        named || self.uncertain_before_clear.is_some()
+    }
+
+    /// Whether the session pane parks this surface when the user selects another session (R-CZFGC): it holds
+    /// submitted work ([`Self::holds_submitted_work`]), or a note names a prompt whose only copy it holds
+    /// ([`Self::names_unsent_work`]) and the run can still take prompts.
+    ///
+    /// The note's lifetime is what decides it. On a run that takes prompts the note stays until the user's next send,
+    /// so a set parked for it is released once the user sends and switches away again. A run that cannot take prompts
+    /// (ended, failed to set up, lost its protocol session) refuses every send, so its note never goes; parking for it
+    /// on every switch would hold the set, its streams and its lease for as long as the session lists. Such a note
+    /// keeps a set the pane parked already, until the user comes back and reads it, and then goes with the surface on
+    /// the next switch: shown once, as notes were before the prompt history held them.
+    pub(crate) fn parks_on_switch(&self) -> bool {
+        self.holds_submitted_work() || (self.names_unsent_work() && self.closed().is_none())
     }
 
     /// What the red band says now, if anything: the shared band's words ([`chrome::status_line`]).
@@ -1113,17 +1357,34 @@ impl DirectAgentView {
         self.slash.lost_pick(&text).cloned()
     }
 
-    /// The prompts waiting to be sent, for tests.
+    /// The prompts on their way, oldest first, for tests.
     #[cfg(test)]
-    pub(crate) fn queued(&self) -> Vec<String> {
-        self.queued
+    pub(crate) fn in_flight(&self) -> Vec<String> {
+        self.in_flight
             .iter()
-            .map(|queued| queued.text.clone())
+            .map(|in_flight| in_flight.text.clone())
             .collect()
     }
 
+    /// For each prompt on its way, oldest first, whether the view guessed the supervisor would queue it rather than
+    /// send it to the agent at once ([`InFlight::queued`]), for tests: the premise of the tests whose outcome hangs on
+    /// that guess (Escape over a prompt on its way, an interrupt right after a send).
+    #[cfg(test)]
+    pub(crate) fn bound_for_queue(&self) -> Vec<bool> {
+        self.in_flight
+            .iter()
+            .map(|in_flight| in_flight.queued)
+            .collect()
+    }
+
+    /// The id of the prompt this view asked the supervisor to take back, while it waits for the answer, for tests.
+    #[cfg(test)]
+    pub(crate) fn retracting(&self) -> Option<u64> {
+        self.retracting.as_ref().map(|retracting| retracting.id)
+    }
+
     /// What an empty editor's Escape would act on now, for tests: `None` while the latest drawn target is not on
-    /// screen, otherwise whether the frame on screen showed a local prompt waiting. Lets a stale-press test assert its
+    /// screen, otherwise whether the frame on screen showed a prompt waiting. Lets a stale-press test assert its
     /// premise that the frame showing the queue was presented, rather than passing through the not-presented case.
     #[cfg(test)]
     pub(crate) fn escape_shows_a_queued_prompt(&self) -> Option<bool> {
@@ -1146,10 +1407,12 @@ impl DirectAgentView {
         self.chips.iter().map(|chip| chip.path.clone()).collect()
     }
 
-    /// The prompt on its way, for tests.
+    /// The oldest prompt on its way, for tests.
     #[cfg(test)]
     pub(crate) fn sending(&self) -> Option<&str> {
-        self.sending.as_ref().map(|sending| sending.text.as_str())
+        self.in_flight
+            .front()
+            .map(|in_flight| in_flight.text.as_str())
     }
 
     /// The prompt editor's text, for tests; `None` before the first draw.
@@ -1346,7 +1609,6 @@ impl DirectAgentView {
         }
         self.drop_unsendable();
         self.settle_sending();
-        self.flush();
         cx.notify();
         self.handle.is_some()
     }
@@ -1371,24 +1633,50 @@ impl DirectAgentView {
         }
         // A startup prompt can be history (R-6A50T). Consume the press on the next output, even if it is a warning
         // or another prompt with identical text. A later turn could be unrelated.
+        //
+        // The press is aimed at the startup turn, and the interrupt reaches the supervisor only after the step that
+        // started it. An agent that takes prompts mid-turn usually gets every prompt the supervisor holds in that same
+        // step, each superseding the turn before, and a prompt of ours still on its way reaches the supervisor before
+        // the interrupt does (input on one attachment stays in order) and usually supersedes it too. Either way the
+        // turn the interrupt would find open is then a prompt the user queued, so the press is dropped instead
+        // (R-DBDAA); the turn it was aimed at is over by then anyway. "Usually": a prompt on its way that the
+        // supervisor refuses supersedes nothing, and the held prompts wait behind a permission request the startup
+        // turn raised. The press is dropped in those cases too, so it errs toward stopping nothing.
+        let superseded = self.transcript.meta().mid_turn_prompts
+            && (!self.transcript.held().is_empty()
+                || self.in_flight.iter().any(|in_flight| !in_flight.stale));
         let cancel = std::mem::take(&mut self.cancel_on_start)
-            && matches!(output, DirectAgentOutput::TurnStarted { .. });
+            && matches!(output, DirectAgentOutput::TurnStarted { .. })
+            && !superseded;
+        // A dispatched held prompt's echo comes right after the queue update that took it off the list, at most with
+        // the superseded turn's end between them (R-6A50T); anything else means the removal was no dispatch.
+        let dispatched = match &output {
+            DirectAgentOutput::UserPrompt { text, attachments } => self
+                .expected_dispatch
+                .take()
+                .is_some_and(|(held, held_attachments)| {
+                    held == *text && held_attachments == *attachments
+                }),
+            DirectAgentOutput::TurnFinished { .. } => false,
+            _ => {
+                self.expected_dispatch = None;
+                false
+            }
+        };
         match &output {
             // A ready agent's turn is about to start even when this view didn't send the prompt. That matters for
-            // an interrupt even when the agent takes prompts mid-turn and the queue can go ahead.
-            DirectAgentOutput::UserPrompt { text, .. } => {
-                if self
-                    .sending
-                    .as_ref()
-                    .is_some_and(|sending| &sending.text == text)
-                {
-                    self.sending = None;
-                }
-                // Only a ready agent's prompt shuts the queue. One that comes while the agent starts is either the
-                // history a loaded conversation replays, whose turn never comes, so the queue must not wait on it, or
-                // a prompt sent as the agent became ready (the launch's, say), whose `TurnStarted` comes before the
-                // move to ready opens the queue (R-6A50T).
+            // an interrupt even when the agent takes prompts mid-turn.
+            DirectAgentOutput::UserPrompt { text, attachments } => {
+                // Only while ready: one that comes while the agent starts is a load's replay or a prompt the
+                // supervisor held and released as the agent became ready, and a prompt this view sent while it started
+                // was queued, which its queue update settles.
                 if self.ready() {
+                    if !dispatched {
+                        self.settle_in_flight(text, attachments);
+                    }
+                    // Only a ready agent's prompt starts a turn. One that comes while the agent starts is either the
+                    // history a loaded conversation replays, whose turn never comes, or a prompt sent as the agent
+                    // became ready (the launch's, say), whose `TurnStarted` comes before the move to ready (R-6A50T).
                     self.turn_pending = true;
                 }
             }
@@ -1398,6 +1686,14 @@ impl DirectAgentView {
             | DirectAgentOutput::Snapshot(_) => self.turn_pending = false,
             _ => {}
         }
+        // The list a queue update replaces, and the prompt it names retracted, for settling what this view sent or
+        // asked to take back once the new list is applied.
+        let queue_update = match &output {
+            DirectAgentOutput::QueueUpdated { retracted, .. } => {
+                Some((self.transcript.held().to_vec(), *retracted))
+            }
+            _ => None,
+        };
         // A rebuild counts its rows afresh, and a reattach's snapshot can bring back rows a trim dropped, which the
         // trimmed count already holds; so the rows counted as new before it are carried across it, here rather than at
         // the next draw, which may be many deliveries away (see "Following the newest rows").
@@ -1419,8 +1715,11 @@ impl DirectAgentView {
         }
         self.transcript.apply(output);
         self.release_rendered_ask();
+        if let Some((before, retracted)) = queue_update {
+            self.queue_updated(&before, retracted);
+        }
         if cancel {
-            // The turn is known now. Interrupt it before the flush at the end of this batch can send another prompt.
+            // The turn is known now: interrupt it at once, as the press asked.
             self.cancel_turn();
         }
         if matches!(self.attachment_refusal, Some(AttachmentRefusal::Closed))
@@ -1467,30 +1766,263 @@ impl DirectAgentView {
         }
     }
 
-    /// Only the new attachment's snapshot can settle a send cut off by reattachment (R-A70GF). A prompt it
-    /// shows delivered or held needs no recovery. A missing one could have been discarded by a subsequent clear,
-    /// in which case even an empty editor must stay empty. Otherwise the editor offers the prompt back unless
-    /// the run closed, in which case [`DirectAgentView::drop_unsendable`] accounts for it.
-    fn settle_stale(&mut self) {
-        let Some(sending) = self.sending.take_if(|sending| sending.stale) else {
+    /// Settle the oldest prompt on its way that has `text` and `attachments`: the supervisor's answer, an echo or a
+    /// queue entry with the same content, says it arrived. Content is all the stream gives to go by (see "Prompts and
+    /// the queue" in the module docs). A prompt cut off by a reattach is the next snapshot's to settle, not a live
+    /// event's.
+    ///
+    /// Prompts of ours sent before the one this settles, under the same attachment and still unsettled, were refused,
+    /// and go back to the user ([`HandedBack::Refused`]): the oldest to the editor, the rest to the prompt history. A
+    /// refusal reaches this viewer only as a warning with no prompt identity (R-A70GF), so this is the only way to
+    /// tell. It rests on order: an accepted prompt's echo or queue update comes before anything a later input on the
+    /// same attachment causes (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-HCKBW; the helm client and
+    /// the helm keep send order, R-GTBE3 and R-4DZA6). The refusal's own warning is not ordered that way, and names no
+    /// prompt, so it settles nothing here. Left unsettled, a refused prompt would show as sending until the next
+    /// reattach, and hold Escape back all that time ([`Self::waiting_target`]). What content matching cannot tell apart
+    /// (see "Prompts and the queue") still can fool this: another viewer's prompt with the same content as a later one
+    /// of ours hands back an earlier one of ours that is still on its way.
+    fn settle_in_flight(&mut self, text: &str, attachments: &[String]) {
+        let Some(index) = self.in_flight.iter().position(|in_flight| {
+            !in_flight.stale && in_flight.text == text && in_flight.attachments == attachments
+        }) else {
             return;
         };
-        if self.reached_the_supervisor(&sending.text) {
-            return;
+        self.in_flight.remove(index);
+        let mut refused = Vec::new();
+        let mut kept = VecDeque::new();
+        for (at, in_flight) in std::mem::take(&mut self.in_flight).into_iter().enumerate() {
+            if at < index && !in_flight.stale {
+                refused.push(in_flight);
+            } else {
+                kept.push_back(in_flight);
+            }
         }
-        if sending.before_clear {
+        self.in_flight = kept;
+        self.hand_back_all(
+            refused
+                .into_iter()
+                .map(|in_flight| (in_flight.text, in_flight.attachments)),
+            HandedBack::Refused,
+        );
+    }
+
+    /// Hand `prompts` back to the user, oldest first, all for the same reason: the oldest to the editor
+    /// ([`Self::hand_back`]), the rest to the prompt history with their count in its note. Nothing if `prompts` is
+    /// empty.
+    fn hand_back_all(
+        &mut self,
+        prompts: impl IntoIterator<Item = (String, Vec<String>)>,
+        why: HandedBack,
+    ) {
+        let mut prompts = prompts.into_iter();
+        let Some((text, attachments)) = prompts.next() else {
+            return;
+        };
+        let mut more = More::default();
+        for (text, attachments) in prompts {
+            self.cleared.push(slash::put_back(&text));
+            more.add(why, attachments.len());
+        }
+        self.hand_back(Restore {
+            text,
+            attachments,
+            why,
+            more,
+        });
+    }
+
+    /// A live queue update replaced the held list `before` (already applied): settle what this view sent or asked to
+    /// take back against it (R-A70GF, R-DBDAA).
+    ///
+    /// - A prompt the list gained settles a prompt of ours with its content as held.
+    /// - Our retraction is confirmed when the update names its id as `retracted`, and its prompt goes back to the
+    ///   editor. Another viewer's retraction of the same prompt confirms it too, as the update cannot say who asked,
+    ///   so both editors get it back. An update that drops the id without naming it (it went to the agent, a `/clear`
+    ///   discarded it, the run dropped it) ends the wait with nothing restored.
+    /// - The oldest prompt leaving alone, not retracted, is the supervisor sending it on: its echo comes next, and must
+    ///   not settle a newer prompt of ours with the same content ([`Self::expected_dispatch`]).
+    fn queue_updated(&mut self, before: &[QueuedPrompt], retracted: Option<u64>) {
+        let held = self.transcript.held();
+        let gained: Vec<(String, Vec<String>)> = held
+            .iter()
+            .filter(|prompt| before.iter().all(|old| old.id != prompt.id))
+            .map(|prompt| (prompt.text.clone(), prompt.attachments.clone()))
+            .collect();
+        let removed: Vec<&QueuedPrompt> = before
+            .iter()
+            .filter(|old| held.iter().all(|prompt| prompt.id != old.id))
+            .collect();
+        self.expected_dispatch = match (retracted, removed.as_slice()) {
+            (None, [only]) if before.first().map(|first| first.id) == Some(only.id) => {
+                Some((only.text.clone(), only.attachments.clone()))
+            }
+            _ => None,
+        };
+        let still_held = self
+            .retracting
+            .as_ref()
+            .filter(|retracting| !retracting.stale)
+            .map(|retracting| {
+                (
+                    retracting.id,
+                    held.iter().any(|prompt| prompt.id == retracting.id),
+                )
+            });
+        match still_held {
+            Some((id, _)) if retracted == Some(id) => {
+                if let Some(Retracting {
+                    text, attachments, ..
+                }) = self.retracting.take()
+                {
+                    self.hand_back_all([(text, attachments)], HandedBack::Retracted);
+                }
+            }
+            Some((_, false)) => self.retracting = None,
+            Some((_, true)) | None => {}
+        }
+        for (text, attachments) in gained {
+            self.settle_in_flight(&text, &attachments);
+        }
+    }
+
+    /// Put `restore` back in the editor at the next draw. Should one already wait there (a confirmed retraction and a
+    /// refused prompt in the same delivery, say), the later one, and any it brought, goes to the prompt history and
+    /// joins the waiting one's count, rather than taking its place: the note has room for one prompt's words, and the
+    /// waiting one's still hold. The count keeps the later ones' reason ([`More`]), so the note never reads a refused
+    /// prompt as one the user took back.
+    fn hand_back(&mut self, restore: Restore) {
+        let Some(waiting) = self.restore.as_mut() else {
+            self.restore = Some(restore);
+            return;
+        };
+        self.cleared.push(slash::put_back(&restore.text));
+        waiting.more.add(restore.why, restore.attachments.len());
+        waiting.more.join(restore.more);
+    }
+
+    /// Only the new attachment's snapshot can settle prompts cut off by reattachment, and a retraction whose answer
+    /// it cut off (R-A70GF). A prompt it shows delivered or held needs no recovery. A missing one could have been
+    /// discarded by a subsequent clear, in which case even an empty editor must stay empty. Otherwise the oldest goes
+    /// back to the editor and the rest to the prompt history, unless the run closed, in which case
+    /// [`DirectAgentView::drop_unsendable`] accounts for them.
+    ///
+    /// The snapshot settles several cut-off prompts as a multiset: each takes one match among the held prompts and the
+    /// transcript's newest prompts, as many as were cut off, so two sends of the same text need two matches.
+    ///
+    /// A retraction is settled by content too, since ids are not kept across the supervisor's rebuilds (R-ACCKR), and
+    /// conservatively, since its prompt was already the supervisor's to send. Still held, it never went: the user can
+    /// press again. Otherwise it was taken back and its confirmation lost, or it went to the agent, perhaps followed by
+    /// other prompts by now. Only a snapshot that shows the whole transcript of this conversation with no prompt of
+    /// that text rules the second out, and only then does it go back to the editor, ahead of the cut-off prompts as the
+    /// oldest. A `/clear` from another viewer during the gap starts a new conversation, whose transcript cannot show a
+    /// prompt sent before it: a retraction whose prompt went out before that clear reads as never sent and comes back
+    /// under the unconfirmed note, an accepted gap (R-A70GF). Any other
+    /// is named and goes to the prompt history: put back, Enter would run it twice. A closed run names it too, through
+    /// `drop_unsendable` when it surely never went.
+    fn settle_stale(&mut self) {
+        // The cut-off retraction's prompt, split by whether it may have reached the agent.
+        let mut never_sent = None;
+        let mut maybe_sent = None;
+        if let Some(retracting) = self.retracting.take_if(|retracting| retracting.stale) {
+            let held = self.transcript.held().iter().any(|prompt| {
+                prompt.text == retracting.text && prompt.attachments == retracting.attachments
+            });
+            if !held {
+                let shown = self.transcript.earlier_omitted()
+                    || self
+                        .transcript
+                        .prompts()
+                        .any(|prompt| prompt == retracting.text);
+                let prompt = (retracting.text, retracting.attachments);
+                if shown {
+                    maybe_sent = Some(prompt);
+                } else {
+                    never_sent = Some(prompt);
+                }
+            }
+        }
+        let unknown = self.settle_cut_off();
+        if self.closed().is_some() {
+            // Dropped and named by `drop_unsendable`, as the closed run takes no prompt: the retraction's prompt, as
+            // the oldest, ahead of those cut off.
+            if let Some(prompt) = never_sent {
+                self.hand_back_all([prompt], HandedBack::CutOff);
+            }
+            self.in_flight.extend(unknown);
+        } else {
+            self.hand_back_all(
+                never_sent.into_iter().chain(
+                    unknown
+                        .into_iter()
+                        .map(|in_flight| (in_flight.text, in_flight.attachments)),
+                ),
+                HandedBack::CutOff,
+            );
+        }
+        if let Some((text, attachments)) = maybe_sent {
+            self.cleared.push(slash::put_back(&text));
+            match self.restore.as_mut() {
+                // The note a waiting prompt will leave counts this one too.
+                Some(waiting) => waiting.more.add(HandedBack::CutOff, attachments.len()),
+                None => {
+                    self.unsent = Some(Unsent::Named {
+                        why: HandedBack::CutOff,
+                        text,
+                        more: More::default(),
+                        files: attachments.len(),
+                    });
+                }
+            }
+        }
+    }
+
+    /// Settle the prompts a reattach cut off against the new snapshot ([`Self::settle_stale`]) and return those it
+    /// does not account for, oldest first, leaving the prompts sent since on their way. One cut off before a
+    /// dispatched `/clear` is not returned: it gets the uncertain note instead.
+    fn settle_cut_off(&mut self) -> Vec<InFlight> {
+        let cut_off = self
+            .in_flight
+            .iter()
+            .filter(|in_flight| in_flight.stale)
+            .count();
+        if cut_off == 0 {
+            return Vec::new();
+        }
+        let prompts: Vec<&str> = self.transcript.prompts().collect();
+        let mut seen: Vec<String> = self
+            .transcript
+            .held()
+            .iter()
+            .map(|prompt| prompt.text.clone())
+            .chain(
+                prompts[prompts.len().saturating_sub(cut_off)..]
+                    .iter()
+                    .map(|text| (*text).to_owned()),
+            )
+            .collect();
+        let mut unknown = Vec::new();
+        let mut kept = VecDeque::new();
+        for in_flight in std::mem::take(&mut self.in_flight) {
+            if !in_flight.stale {
+                kept.push_back(in_flight);
+            } else if let Some(index) = seen.iter().position(|text| *text == in_flight.text) {
+                seen.remove(index);
+            } else {
+                unknown.push(in_flight);
+            }
+        }
+        self.in_flight = kept;
+        let (before_clear, unknown): (Vec<InFlight>, Vec<InFlight>) = unknown
+            .into_iter()
+            .partition(|in_flight| in_flight.before_clear);
+        if let Some(first) = before_clear.first() {
             self.uncertain_before_clear = Some(
                 HostSentence::new(UNCERTAIN_ID)
                     .text("Delivery uncertain for the prompt before /clear — ")
-                    .host(&HostText::from_host(first_line(&sending.text))),
+                    .host(&HostText::from_host(first_line(&first.text))),
             );
-            return;
         }
-        if self.closed().is_some() {
-            self.sending = Some(sending);
-            return;
-        }
-        self.restore = Some(sending.text);
+        unknown
     }
 
     /// Whether the live snapshot shows a cut-off prompt with this text delivered (the rebuilt transcript's last prompt)
@@ -1500,22 +2032,19 @@ impl DirectAgentView {
             || self.transcript.held().iter().any(|held| held.text == text)
     }
 
-    /// The live attachment's snapshot named its run: bind the queue to it, and if it is not the run the queue was
-    /// typed for, end that queue (R-A70GF, see "Prompts and the queue").
+    /// The live attachment's snapshot named its run: bind the prompts on their way to it, and if it is not the run
+    /// they were typed for, end them (R-A70GF, see "Prompts and the queue").
     ///
-    /// The first snapshot applied only establishes the run ([`DirectAgentView::output`]): whatever waits by then was
-    /// typed for it. After that, a different run, or `Unknown` on either side, is a replacement, since only a positive
-    /// match ([`FailedRun::check`]) shows the prompts would reach the run they were typed for; the transcript is no
-    /// evidence either way. What the old run left goes with the queue, oldest first, and the note names the first: a
-    /// prompt an earlier reattach settled as unknown and the next draw has not put back yet, then a cut-off prompt the
-    /// new snapshot shows neither delivered nor held. Handed back to the editor, either would get a note inviting the
-    /// user to send it again without saying a different run would take it. One cut off before a dispatched `/clear`
-    /// keeps its own uncertain note instead ([`DirectAgentView::settle_stale`]). Runs before `settle_stale`, which then
-    /// finds nothing of the old run to settle.
-    ///
-    /// Nothing checks the run again when a prompt goes out: [`DirectAgentView::flush`] sends only on a live attachment,
-    /// which went live through here, and input on an attachment reaches only the run its snapshot named (R-6A50T).
-    /// Anything that lets a queue outlive its attachment's run has to keep that true.
+    /// The first snapshot applied only establishes the run ([`DirectAgentView::output`]): whatever is on its way by
+    /// then was typed for it. After that, a different run, or `Unknown` on either side, is a replacement, since only a
+    /// positive match ([`FailedRun::check`]) shows the prompts would reach the run they were typed for; the transcript
+    /// is no evidence either way. What the old run left goes, oldest first, and the note names the first: a prompt
+    /// waiting to be put back that the next draw has not put back yet, then a cut-off prompt the new snapshot shows
+    /// neither delivered nor held. Handed back to the editor, either would get a note inviting the user to send it
+    /// again without saying a different run would take it. One cut off before a dispatched `/clear` keeps its own
+    /// uncertain note instead ([`DirectAgentView::settle_stale`]). A retraction still waiting named a prompt by the
+    /// old run's id and goes too: what that run held, the supervisor names in the new run's transcript. Runs before
+    /// `settle_stale`, which then finds nothing of the old run to settle but what the snapshot accounts for.
     fn bind_run(&mut self) {
         let Some(run) = self.attached_run.take() else {
             return;
@@ -1527,25 +2056,30 @@ impl DirectAgentView {
         if same {
             return;
         }
-        let restore = self.restore.take();
-        let sending = self
-            .sending
-            .take_if(|sending| sending.stale && !sending.before_clear)
-            .filter(|sending| !self.reached_the_supervisor(&sending.text))
-            .map(|sending| sending.text);
-        let first = restore
-            .or(sending)
-            .or_else(|| self.queued.front().map(|queued| queued.text.clone()));
-        self.queued.clear();
-        if let Some(text) = first {
+        self.retracting = None;
+        let restore = self.restore.take().map(|restore| restore.text);
+        let mut dropped = None;
+        let mut kept = VecDeque::new();
+        for in_flight in std::mem::take(&mut self.in_flight) {
+            if in_flight.stale
+                && !in_flight.before_clear
+                && !self.reached_the_supervisor(&in_flight.text)
+            {
+                dropped.get_or_insert(in_flight.text);
+            } else {
+                kept.push_back(in_flight);
+            }
+        }
+        self.in_flight = kept;
+        if let Some(text) = restore.or(dropped) {
             self.unsent = Some(Unsent::Replaced(text));
         }
     }
 
     /// The agent takes no more prompts (it exited, or its run failed or lost its session: [`DirectAgentView::closed`]),
-    /// so nothing can reach it: drop the local queue, the prompt on its way and one waiting to be put back in the
-    /// editor, and name the first of them in the note, so nothing typed vanishes unremarked (see "Prompts and the
-    /// queue").
+    /// so nothing can reach it: drop the prompts on their way and one waiting to be put back in the editor, and name
+    /// the first of them in the note, so nothing typed vanishes unremarked (see "Prompts and the queue"). A retraction
+    /// still waiting goes too: the supervisor drops what it held, with a warning naming each prompt.
     ///
     /// Only once the attachment is live: until then a prompt sent under an earlier attachment is not settled yet, and
     /// a catch-up whose snapshot and end come in different deliveries would otherwise name a prompt the snapshot shows
@@ -1554,14 +2088,17 @@ impl DirectAgentView {
         let Some(closed) = self.closed().filter(|_| self.live) else {
             return;
         };
-        // A prompt settled as unknown but not yet put back (the next draw does that) is the oldest of them: the agent
-        // closing before that draw leaves no editor to put it in.
-        let restore = self.restore.take();
-        let sending = self.sending.take().map(|sending| sending.text);
-        let first = restore
-            .or(sending)
-            .or_else(|| self.queued.front().map(|queued| queued.text.clone()));
-        self.queued.clear();
+        self.retracting = None;
+        self.expected_dispatch = None;
+        // A prompt waiting to be put back (the next draw does that) is the oldest of them: the agent closing before
+        // that draw leaves no editor to put it in.
+        let restore = self.restore.take().map(|restore| restore.text);
+        let first = restore.or_else(|| {
+            self.in_flight
+                .front()
+                .map(|in_flight| in_flight.text.clone())
+        });
+        self.in_flight.clear();
         if let Some(text) = first {
             self.unsent = Some(Unsent::Dropped(closed, text));
         }
@@ -1624,10 +2161,15 @@ impl DirectAgentView {
         if let StreamState::Attached(attachment) = state {
             self.attachment = Some(attachment);
             self.awaiting_snapshot = true;
-            // A prompt on its way belongs to the attachment that ended; only the new snapshot can settle it.
-            if let Some(sending) = &mut self.sending {
-                sending.stale = true;
+            // A prompt on its way, and a retraction, belong to the attachment that ended; only the new snapshot can
+            // settle them, and the new one's held prompts may carry new ids (R-ACCKR).
+            for in_flight in &mut self.in_flight {
+                in_flight.stale = true;
             }
+            if let Some(retracting) = &mut self.retracting {
+                retracting.stale = true;
+            }
+            self.expected_dispatch = None;
             // So does an answer this view gave: the snapshot's pending requests say what is still open.
             self.answering = None;
         }
@@ -1731,24 +2273,6 @@ impl DirectAgentView {
 
     // ---- Prompts ---------------------------------------------------------------------------------------------------
 
-    /// Whether a prompt may go out now: live, usable, the agent ready and still running, nothing else on its way,
-    /// nothing held by the supervisor ahead of it, and the agent able to take it
-    /// ([`DirectAgentView::agent_takes_prompt`]).
-    ///
-    /// Readiness comes first: while the agent starts, every prompt waits in the local queue, whatever the metadata says
-    /// about prompts mid-turn, and the queue goes in order once a `Ready` phase arrives (the delivery's flush), so the
-    /// user can still take one back with Escape (R-ATSYP, R-89Q4W).
-    fn can_send(&self) -> bool {
-        self.is_live()
-            && !self.inert
-            && self.attachment.is_some()
-            && self.ready()
-            && self.sending.is_none()
-            && self.transcript.held().is_empty()
-            && !self.transcript.exited()
-            && self.agent_takes_prompt()
-    }
-
     /// Whether the agent's protocol session is ready for prompts, by the phase the stream last gave.
     fn ready(&self) -> bool {
         self.transcript.phase() == Some(DirectAgentPhase::Ready)
@@ -1768,48 +2292,58 @@ impl DirectAgentView {
         }
     }
 
-    /// Whether the agent can take a prompt now, by what the session's metadata says it does with one mid-turn
-    /// (R-ATSYP, R-89Q4W).
+    /// The view's guess at whether the supervisor sends a prompt sent now to the agent at once, rather than queueing it
+    /// (R-ATSYP, R-S4ME6). Nothing waits on the answer: it only says whether a prompt on its way is the newest one
+    /// waiting, for Escape, or a turn about to start, for an interrupt, and whether the full-queue check applies
+    /// ([`InFlight::queued`]).
     ///
-    /// An agent that takes a prompt mid-turn gets it whenever no permission request waits, turn or no turn: the
-    /// supervisor ends the open turn where the new one starts (R-S4ME6), so neither the running turn nor
-    /// `turn_pending` closes the gate. A waiting request does, even with no turn running: the user answers it first,
-    /// and with a turn open the supervisor would hold the prompt anyway. Any other agent takes a prompt only between
-    /// turns, with no turn running and none about to start.
-    fn agent_takes_prompt(&self) -> bool {
-        if self.transcript.meta().mid_turn_prompts {
-            self.transcript.ask().is_none()
-        } else {
-            !self.turn_pending && self.transcript.turn().is_none()
+    /// The supervisor queues a prompt while the agent starts, while it holds others (they go first), and while a
+    /// permission request waits. An agent that takes a prompt mid-turn gets it otherwise, turn or no turn: the
+    /// supervisor ends the open turn where the new one starts, so neither the running turn nor `turn_pending` counts.
+    /// Any other agent takes one only between turns, with no turn running and none about to start. A prompt of ours on
+    /// its way is counted as the supervisor will see it: one bound for the queue means this one queues behind it, and,
+    /// for an agent that takes none mid-turn, one bound for the agent means a turn about to start.
+    ///
+    /// The guess can be wrong when the agent's state changed on the way (a permission request came first, say): the
+    /// supervisor's own decision stands, and the prompt settles by its answer all the same.
+    fn takes_prompt_now(&self) -> bool {
+        if !self.ready()
+            || !self.transcript.held().is_empty()
+            || self.in_flight.iter().any(|in_flight| in_flight.queued)
+            || self.transcript.ask().is_some()
+        {
+            return false;
         }
+        self.transcript.meta().mid_turn_prompts
+            || (!self.turn_pending && self.transcript.turn().is_none() && self.in_flight.is_empty())
     }
 
-    /// Send the oldest queued prompt if one may go out now.
-    fn flush(&mut self) {
-        if !self.can_send() {
-            return;
+    /// Why the supervisor's queue would refuse a prompt of `text` and `attachments` bound for it, if it would: it holds
+    /// [`DIRECT_AGENT_MAX_QUEUED_PROMPTS`] already, or this one would take what it holds past
+    /// [`DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES`], measured as the supervisor measures it ([`queued_prompt_bytes`]).
+    /// Prompts of ours on their way to the queue count as held, as they will be by the time this one arrives.
+    ///
+    /// Asked only for a prompt the view expects the supervisor to queue ([`Self::takes_prompt_now`]): one the agent
+    /// takes at once never meets the bound. Refusing here keeps the draft, where the supervisor's refusal comes back
+    /// as a warning that cannot name the prompt, leaving it `sending…` until a reattach settles it (R-A70GF).
+    fn queue_would_refuse(&self, text: &str, attachments: &[String]) -> Option<&'static str> {
+        let held = self.transcript.held();
+        let waiting = || self.in_flight.iter().filter(|in_flight| in_flight.queued);
+        if held.len() + waiting().count() >= DIRECT_AGENT_MAX_QUEUED_PROMPTS {
+            return Some(QUEUE_FULL_TEXT);
         }
-        let (Some(handle), Some(attachment)) = (&self.handle, self.attachment) else {
-            return;
-        };
-        let Some(Queued {
-            text, attachments, ..
-        }) = self.queued.pop_front()
-        else {
-            return;
-        };
-        handle.input(
-            attachment,
-            vec![DirectAgentInput::SendPrompt {
-                text: text.clone(),
-                attachments,
-            }],
-        );
-        self.sending = Some(Sending {
-            text,
-            stale: false,
-            before_clear: false,
-        });
+        let bytes = held
+            .iter()
+            .map(|prompt| queued_prompt_bytes(&prompt.text, &prompt.attachments))
+            .chain(
+                waiting()
+                    .map(|in_flight| queued_prompt_bytes(&in_flight.text, &in_flight.attachments)),
+            )
+            .fold(
+                queued_prompt_bytes(text, attachments),
+                usize::saturating_add,
+            );
+        (bytes > DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES).then_some(QUEUE_TOO_LARGE_TEXT)
     }
 
     /// Let go of the ask bar's drawing once the request it holds is no longer the one waiting first: the supervisor
@@ -1848,7 +2382,7 @@ impl DirectAgentView {
     /// ([`slash::Slash::lost`]) counts as a hidden one until the user edits the draft. A recalled or put-back prompt
     /// goes out as that prompt whatever its own row's state. With no draft
     /// ([`Self::has_draft`]: neither text nor chips) Enter answers a waiting request with the option Up and Down
-    /// picked. Chips alone are a prompt, sent or queued like any other (R-P8XKC).
+    /// picked. Chips alone are a prompt, sent like any other (R-P8XKC).
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(composer) = &self.composer else {
             return;
@@ -1950,9 +2484,12 @@ impl DirectAgentView {
         }
     }
 
-    /// Queue `text` with the completed chips and send it if the agent can take it. Unfinished uploads still count
-    /// towards the next draft in `offer`. Enter with only whitespace and no chips does nothing. A prompt the stream
-    /// would refuse, or one for an agent that ended, stays in the editor with the reason.
+    /// Send `text` with the completed chips to the supervisor at once, which sends it to the agent or queues it
+    /// (R-ATSYP), and keep it as on its way until the supervisor's answer settles it ([`InFlight`]). Unfinished uploads
+    /// still count towards the next draft in `offer`. Enter with only whitespace and no chips does nothing. A prompt
+    /// that cannot go now stays in the editor, chips included, with the reason: one for an agent that ended, one while
+    /// the surface is not connected (nothing here holds it to go later), one the stream or the supervisor's queue would
+    /// refuse.
     fn send_prompt(
         &mut self,
         text: String,
@@ -1969,6 +2506,13 @@ impl DirectAgentView {
             cx.notify();
             return;
         }
+        let (Some(_), Some(attachment), true) =
+            (&self.handle, self.attachment, self.is_live() && !self.inert)
+        else {
+            self.refusal = Some(refusal_sentence(NOT_CONNECTED_TEXT));
+            cx.notify();
+            return;
+        };
         // A kept draft from before the check in `offer` may already have too many chips. Refuse it intact before
         // encoding, or the codec's failure would tell the user the prompt was too long. A refusal on that draft
         // already says to remove files. Keep its count of the files that never uploaded too.
@@ -1989,6 +2533,26 @@ impl DirectAgentView {
             cx.notify();
             return;
         }
+        let queued = !self.takes_prompt_now();
+        if let Some(reason) = queued
+            .then(|| self.queue_would_refuse(&text, &attachments))
+            .flatten()
+        {
+            self.refusal = Some(refusal_sentence(reason));
+            cx.notify();
+            return;
+        }
+        // The handle was checked above; it is borrowed again only here, since holding that borrow would have kept the
+        // refusal paths in between from writing `self`. Nothing in between drops it.
+        if let Some(handle) = &self.handle {
+            handle.input(
+                attachment,
+                vec![DirectAgentInput::SendPrompt {
+                    text: text.clone(),
+                    attachments: attachments.clone(),
+                }],
+            );
+        }
         state.set_text("", window, cx);
         self.chips.clear();
         self.history = None;
@@ -1999,61 +2563,102 @@ impl DirectAgentView {
         self.attachment_refusal = None;
         self.unsent = None;
         self.clear_refusal = None;
-        self.discard = None;
         self.uncertain_before_clear = None;
         self.cancel_on_start = false;
-        let id = self.next_queued_id;
-        self.next_queued_id += 1;
-        self.queued.push_back(Queued {
-            id,
+        self.in_flight.push_back(InFlight {
             text,
             attachments,
+            stale: false,
+            before_clear: false,
+            queued,
         });
-        self.flush();
         // Sending is the user looking at the newest rows: follow them again.
         self.jump = true;
         cx.notify();
     }
 
-    /// In an empty editor Escape acts on what the user was shown (R-ATSYP, R-DBDAA, R-TS3VJ): it drops the newest
-    /// locally queued prompt the frame on screen showed, and only while that prompt is still the newest; with no local
-    /// prompt shown or waiting it asks [`Self::cancel_turn`] to interrupt, even before the turn shows up. A prompt the
-    /// supervisor holds stays held.
+    /// In an empty editor Escape acts on what the user was shown (R-ATSYP, R-DBDAA, R-TS3VJ): it takes back the newest
+    /// prompt the supervisor holds that the frame on screen showed, and only while that prompt is still the newest
+    /// ([`Self::retract`]); with nothing queued shown or waiting it asks [`Self::cancel_turn`] to interrupt, even
+    /// before the turn shows up. Chips in the editor, or an upload under way that will become one, are a draft the
+    /// retraction would land beside, so they hold the retraction back, but not the interrupt: [`Self::put_back`] would
+    /// send the prompt to the prompt history beside them, files lost, rather than into the editor.
     ///
-    /// Anything else is a stale press and does nothing, never an interrupt in its place. The case this guards: an
-    /// agent that takes prompts mid-turn gets the next queued prompt the moment the previous one's echo frees the
-    /// queue, which can be before any frame shows it gone, so a press meant to take that prompt back would otherwise
-    /// find the queue empty and cancel the turn, ending the commands the agent left running (R-7SXR6). The same holds
-    /// for a prompt queued after the frame on screen (it was never shown) and for a frame drawn but not yet presented:
-    /// the press is ignored, and a refused press is not replayed when the frame shows.
+    /// Anything else is a stale press and does nothing, never an interrupt in its place. The case this guards: the
+    /// supervisor sends the newest held prompt on the moment the turn ahead of it ends, which can be before any frame
+    /// shows it gone, so a press meant to take that prompt back would otherwise find the queue empty and cancel the
+    /// turn it just started. The same holds for a prompt queued after the frame on screen (it was never shown), for a
+    /// frame drawn but not yet presented, and for a newest prompt still on its way to the queue, which has no id to
+    /// retract by yet: the press is ignored, and a refused press is not replayed when the frame shows. A retraction
+    /// already waiting for its answer also leaves the press with nothing to do.
     ///
     /// GPUI draws a dirty window before it dispatches a key, so in practice a stale press lands in the "not on screen"
     /// arm. The comparisons against the live queue in the other arms guard a queue change that skipped a redraw.
-    ///
-    /// A prompt submitted while another is sending, then sent by that one's echo, all before the next frame, leaves
-    /// the drawn target as it was (no queue), so a press in that window still interrupts: the frame on screen showed no
-    /// local queue, which is R-DBDAA's interrupt case. Telling it apart would mean tracking prompts that waited unseen,
-    /// for a race that needs Enter, the echo and Escape inside one frame.
     fn escape(&mut self, cx: &mut Context<Self>) {
         let drawn = self.escape_frame.current();
         match drawn.as_ref().and_then(ShownAction::shown) {
             // The newest prompt on screen: still the newest, so it is what the press takes back.
-            Some(Some(shown)) => {
-                if self.queued.back().is_some_and(|newest| newest.id == *shown) {
-                    self.queued.pop_back();
+            Some(Some(EscTarget::Held(shown))) => {
+                let newest = self.transcript.held().last().map(|newest| newest.id);
+                if newest == Some(*shown)
+                    && self.chips.is_empty()
+                    && self.attachments.read(cx).outstanding() == 0
+                    && self.retracting.is_none()
+                    && !self.in_flight.iter().any(|in_flight| in_flight.queued)
+                {
+                    self.retract(*shown);
                 }
             }
-            // No local queue on screen, and none waiting unseen: the press is an interrupt.
-            Some(None) if self.queued.is_empty() => self.cancel_turn(),
-            // Nothing drawn yet, the latest frame is not on screen, or a prompt was queued since it was: what the user
-            // saw is unknown or gone.
+            // No queue on screen, and none waiting unseen: the press is an interrupt.
+            Some(None) if self.waiting_target().is_none() => self.cancel_turn(),
+            // Nothing drawn yet, the latest frame is not on screen, the newest prompt shown is still on its way, or a
+            // prompt was queued since: what the user saw is unknown, gone or not the supervisor's to take back yet.
             _ => {}
         }
         cx.notify();
     }
 
+    /// What Escape would take back now: the newest waiting prompt as the local rows draw it, held or on its way to the
+    /// queue (see [`EscTarget`]). A prompt on its way to the queue is newer than every held one, since the supervisor
+    /// queues it behind them.
+    ///
+    /// A refused prompt counts as on its way until a later prompt of ours settles, which hands it back
+    /// ([`Self::settle_in_flight`]), or the next reattach settles it. With nothing sent after it, Escape therefore does
+    /// nothing until then, an accepted gap (R-A70GF); Ctrl+C, which never retracts, still interrupts.
+    fn waiting_target(&self) -> Option<EscTarget> {
+        if self.in_flight.iter().any(|in_flight| in_flight.queued) {
+            return Some(EscTarget::Sending);
+        }
+        self.transcript
+            .held()
+            .last()
+            .map(|newest| EscTarget::Held(newest.id))
+    }
+
+    /// Ask the supervisor to take back held prompt `id`, keeping its text and attachments to put back in the editor
+    /// once the supervisor confirms (R-ATSYP, R-HCKBW). One the supervisor has already sent on is a silent no-op there,
+    /// and its queue update ends the wait here ([`Self::queue_updated`]); nothing is ever cancelled in its place.
+    fn retract(&mut self, id: u64) {
+        if !self.is_live() || self.inert || self.closed().is_some() {
+            return;
+        }
+        let (Some(handle), Some(attachment)) = (&self.handle, self.attachment) else {
+            return;
+        };
+        let Some(prompt) = self.transcript.held().iter().find(|prompt| prompt.id == id) else {
+            return;
+        };
+        handle.input(attachment, vec![DirectAgentInput::RetractQueued { id }]);
+        self.retracting = Some(Retracting {
+            id,
+            text: prompt.text.clone(),
+            attachments: prompt.attachments.clone(),
+            stale: false,
+        });
+    }
+
     /// With nothing selected Ctrl+C clears the draft. In an empty editor it asks [`Self::cancel_turn`] to interrupt
-    /// even before the turn shows up, leaving the local queue alone (R-DBDAA).
+    /// even before the turn shows up, leaving the queue alone (R-DBDAA).
     fn interrupt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let draft = self
             .composer
@@ -2096,7 +2701,13 @@ impl DirectAgentView {
         let (Some(handle), Some(attachment)) = (&self.handle, self.attachment) else {
             return;
         };
-        if self.transcript.turn().is_some() || self.sending.is_some() || self.turn_pending {
+        // A prompt of ours on its way to an agent that takes it at once is a turn about to start; one bound for the
+        // queue starts none.
+        let sent_to_the_agent = self
+            .in_flight
+            .iter()
+            .any(|in_flight| !in_flight.queued && !in_flight.stale);
+        if self.transcript.turn().is_some() || sent_to_the_agent || self.turn_pending {
             handle.input(attachment, vec![DirectAgentInput::CancelTurn]);
         } else if self.transcript.settling_startup_prompt() {
             self.cancel_on_start = true;
@@ -2414,15 +3025,16 @@ impl DirectAgentView {
         slash::step(from, vertical, rows.ids.len()).map(|index| rows.ids[index].clone())
     }
 
-    /// The prompt history, oldest first: the transcript's prompts, the drafts the user cleared, then the prompt on its
-    /// way and the queued ones, with a repeat right after itself shown once. Each entry is as the editor shows it, with
-    /// the record of a command name Farhelm wrote into it ([`slash::Completed`]), so that sending it again sends what it
-    /// meant: a cleared draft brings the record it had when cleared, a prompt that went out one that keeps it a prompt
-    /// ([`slash::put_back`]), and a cleared draft without a record stays typed text, recorded only where its leading
-    /// name had to be escaped ([`slash::put_back_draft`]). A repeat is one that matches in both: a raw name and the
-    /// user's literal notation for it look the same in the editor, and a sent `/clear` and a typed one too, and only
-    /// the record says which of the two to send or run. So the same text can show twice in a row when the two differ
-    /// that way, or only in their record's origin (a cleared draft Tab completed after the same prompt sent).
+    /// The prompt history, oldest first: the transcript's prompts, the drafts the user cleared and the prompts handed
+    /// back that found the editor taken, then the prompts the supervisor holds and those on their way, with a repeat
+    /// right after itself shown once. Each entry is as the editor shows it, with the record of a command name Farhelm
+    /// wrote into it ([`slash::Completed`]), so that sending it again sends what it meant: a cleared draft brings the
+    /// record it had when cleared, a prompt that went out one that keeps it a prompt ([`slash::put_back`]), and a
+    /// cleared draft without a record stays typed text, recorded only where its leading name had to be escaped
+    /// ([`slash::put_back_draft`]). A repeat is one that matches in both: a raw name and the user's literal notation
+    /// for it look the same in the editor, and a sent `/clear` and a typed one too, and only the record says which of
+    /// the two to send or run. So the same text can show twice in a row when the two differ that way, or only in their
+    /// record's origin (a cleared draft Tab completed after the same prompt sent).
     fn history_entries(&self) -> Vec<(String, Option<slash::Completed>)> {
         let mut entries: Vec<(String, Option<slash::Completed>)> =
             self.transcript.prompts().map(slash::put_back).collect();
@@ -2438,14 +3050,15 @@ impl DirectAgentView {
                 }),
         );
         entries.extend(
-            self.sending
+            self.transcript
+                .held()
                 .iter()
-                .map(|sending| slash::put_back(&sending.text)),
+                .map(|held| slash::put_back(&held.text)),
         );
         entries.extend(
-            self.queued
+            self.in_flight
                 .iter()
-                .map(|queued| slash::put_back(&queued.text)),
+                .map(|in_flight| slash::put_back(&in_flight.text)),
         );
         // Text alone would merge a prompt sent with an agent's raw name into the user's literal notation for it right
         // after it (or before it), and recalling one would then send the other's text: the hidden character for text
@@ -2728,7 +3341,7 @@ impl DirectAgentView {
 
     /// Run a command that is not a prompt (see [`slash`]'s "What a command does"). A command reaches the agent only
     /// while the surface is live and connected (not ended, failed or lost, not inert) and the agent is ready; a running
-    /// turn still permits a discard at both ends, even though the conversation stays open (R-BWGME). It is never
+    /// turn still permits the supervisor's discard, even though the conversation stays open (R-BWGME). It is never
     /// queued as a prompt is. One that ran clears the draft but keeps the attachment chips, which belong to the next
     /// prompt; one refused keeps the draft and says why.
     ///
@@ -2784,7 +3397,7 @@ impl DirectAgentView {
         else {
             return refuse(self, NOT_CONNECTED_TEXT, cx);
         };
-        // A built-in needs the agent's protocol session ready, as a prompt does (`can_send`), but is never queued.
+        // A built-in needs the agent's protocol session ready, and is never queued as a prompt is.
         if !self.ready() {
             return refuse(self, NOT_READY_TEXT, cx);
         }
@@ -2793,21 +3406,11 @@ impl DirectAgentView {
             return;
         };
         if clear {
-            // A TurnFinished can flush the queue in the very next stream update. Discard here, after every
-            // local refusal and before giving the event loop another turn. Leave the send gate shut (R-89Q4W).
-            let prompts = self.queued.len();
-            let files: usize = self
-                .queued
-                .drain(..)
-                .map(|prompt| prompt.attachments.len())
-                .sum();
-            self.discard = Some(HostSentence::new(DISCARD_ID).text(format!(
-                "Discarded {prompts} prompt{} and {files} attachment{} here. /clear discards waiting prompts at the agent on receipt.",
-                if prompts == 1 { "" } else { "s" },
-                if files == 1 { "" } else { "s" },
-            )));
-            if let Some(sending) = &mut self.sending {
-                sending.before_clear = true;
+            // The supervisor discards what it holds and reports the one count (R-QHC43); nothing waits here to
+            // discard. A prompt still on its way may land on either side of that discard, which only the supervisor
+            // knows, so one a reattach then cannot account for is named as uncertain (R-A70GF).
+            for in_flight in &mut self.in_flight {
+                in_flight.before_clear = true;
             }
             // Retire refusals that belong to the old draft. The chips stay, and so does a warning about files that
             // didn't fit, which lives apart from these (R-1S9PD).
@@ -2816,9 +3419,8 @@ impl DirectAgentView {
             self.jump = true;
         } else {
             // A setting change sends no prompt and settles none, so the notes naming a prompt that may not have gone
-            // stay (R-A70GF): either can be the only trace of it. Only the clear's count and the last refusal, which
-            // this command answers, go.
-            self.discard = None;
+            // stay (R-A70GF): either can be the only trace of it. Only the last refusal, which this command answers,
+            // goes.
             self.refusal = None;
         }
         self.clear_refusal = None;
@@ -2828,6 +3430,61 @@ impl DirectAgentView {
         self.keep_draft(cx);
         self.follow_slash(false, window, cx);
         cx.notify();
+    }
+
+    /// Hand `restore` back to the editor (see "Prompts and the queue" in the module docs): a prompt the supervisor
+    /// confirmed taken back from the queue, one it refused, or one a reattach cut off unconfirmed (R-A70GF, R-ATSYP).
+    ///
+    /// It goes into the editor, attachments as chips, only when the editor is empty: no text, no chips and no upload
+    /// under way. Text landing beside files added meanwhile would go out with them on the next Enter, as one prompt the
+    /// user never wrote, and anything the user started is theirs (R-RBT5F). Otherwise the editor is left as the user
+    /// has it, the prompt's text goes to the prompt history, and a note names it. The prompt history keeps text alone,
+    /// so none of its attachments comes back: a prompt sent with only some would silently lose the rest. The note says
+    /// how many there were, and the user attaches them again. A prompt handed back with it ([`Restore::more`]) is
+    /// counted the same way.
+    ///
+    /// The text goes in in the editor's spelling: a prompt that ran an agent's command holds its raw name (R-TVR0D).
+    /// The record says so, so that Enter sends it again as the prompt it was, raw name included, and never as one of
+    /// Farhelm's own commands its text may read as (R-51AQN). `set_text` raises no change, so the slash menu stays
+    /// closed, and the draft is kept as any change the view makes is (R-F8PMQ).
+    fn put_back(
+        &mut self,
+        restore: Restore,
+        state: &TextInputState,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Restore {
+            text,
+            attachments,
+            why,
+            more,
+        } = restore;
+        let empty = state.text(cx).is_empty()
+            && self.chips.is_empty()
+            && self.attachments.read(cx).outstanding() == 0;
+        // In an empty editor only a prompt over the limit on its own would not fit, which nothing sent should be; it
+        // goes to the prompt history like any other prompt that cannot come back whole.
+        if empty && attachments.len() <= DIRECT_AGENT_MAX_ATTACHMENTS {
+            let (shown, completed) = slash::put_back(&text);
+            self.slash.completed = completed;
+            state.set_text(shown, window, cx);
+            for path in attachments {
+                self.add_chip(HostText::from_host(chip_name(&path)), path);
+            }
+            self.keep_draft(cx);
+            if why != HandedBack::Retracted || more.count > 0 {
+                self.unsent = Some(Unsent::Restored { why, more });
+            }
+            return;
+        }
+        self.cleared.push(slash::put_back(&text));
+        self.unsent = Some(Unsent::Named {
+            why,
+            text,
+            more,
+            files: attachments.len() + more.files,
+        });
     }
 
     /// Plain Tab in the editor while the menu is open: put the highlighted row's completion in the editor (R-Y35VV's
@@ -3640,8 +4297,7 @@ impl DirectAgentView {
             && !self.transcript.exited()
             && self.transcript.fresh_run()
             && !self.turn_pending
-            && self.sending.is_none()
-            && self.queued.is_empty()
+            && self.in_flight.is_empty()
             && self.transcript.held().is_empty()
     }
 
@@ -3893,20 +4549,8 @@ impl DirectAgentView {
             return None;
         }
         let state = self.composer.as_ref()?.state.clone();
-        if let Some(text) = self.restore.take() {
-            if state.text(cx).is_empty() {
-                // In the editor's spelling: a prompt that ran an agent's command holds its raw name (R-TVR0D). The
-                // record says so, so that Enter sends it again as the prompt it was, raw name included, and never as
-                // one of Farhelm's own commands its text may read as (R-51AQN).
-                let (shown, completed) = slash::put_back(&text);
-                self.slash.completed = completed;
-                state.set_text(shown, window, cx);
-                // `set_text` reports no change, and the put-back prompt is the draft now: keep it as one.
-                self.keep_draft(cx);
-                self.unsent = Some(Unsent::Restored);
-            } else {
-                self.unsent = Some(Unsent::Named(text));
-            }
+        if let Some(restore) = self.restore.take() {
+            self.put_back(restore, &state, window, cx);
         }
         let composer = self.composer.as_ref()?;
         let gutter_tone = self.gutter_tone();
@@ -4102,8 +4746,9 @@ impl DirectAgentView {
                 said = true;
             }
         }
-        if !self.queued.is_empty() {
-            let queued = format!("{} queued", self.queued.len());
+        let held = self.transcript.held().len();
+        if held > 0 {
+            let queued = format!("{held} queued");
             sentence = sentence.text(if said {
                 format!(" · {queued}")
             } else {
@@ -4166,9 +4811,10 @@ impl DirectAgentView {
         Some(HostText::from_host(name))
     }
 
-    /// A queue refresh can replace every transcript row and the upload strip can cover the last few. Keep the
-    /// clear's counts, refusal and uncertain send beside the editor, each with its own accessible name. The
-    /// prompt can be arbitrarily long, so cut its preview at the edge as the status line does (R-67S0N).
+    /// A reattach can replace every transcript row and the upload strip can cover the last few. Keep the clear's
+    /// refusal and uncertain send beside the editor, each with its own accessible name. The prompt can be arbitrarily
+    /// long, so cut its preview at the edge as the status line does (R-67S0N). The discard's count is the supervisor's
+    /// notice, in the transcript (R-QHC43).
     fn clear_notes(&self) -> impl Iterator<Item = gpui::Div> + use<> {
         let line = || {
             div()
@@ -4177,7 +4823,6 @@ impl DirectAgentView {
                 .text_color(tone_color(Tone::Warning))
         };
         [
-            self.discard.clone().map(|note| line().child(note)),
             self.clear_refusal
                 .map(|reason| line().child(HostSentence::new(CLEAR_REFUSAL_ID).text(reason))),
             self.uncertain_before_clear
@@ -4188,7 +4833,7 @@ impl DirectAgentView {
         .flatten()
     }
 
-    /// The rows after the transcript's own: the ready cue, held prompts, the prompt on its way and the local queue.
+    /// The rows after the transcript's own: the ready cue, the prompts the supervisor holds, then those on their way.
     /// The warnings (an unsent prompt, a refused submission or command, attachment refusals and the clear's notes)
     /// stay by the editor instead, where scrolling the transcript cannot take them away ([`Self::prompt_warnings`]).
     fn local_rows(&self) -> Vec<AnyElement> {
@@ -4220,29 +4865,15 @@ impl DirectAgentView {
                 .into_any_element(),
             );
         }
-        if let Some(sending) = &self.sending {
+        for (index, in_flight) in self.in_flight.iter().enumerate() {
             rows.push(
                 self.line(
                     Mark::Prompt.glyph(),
                     false,
                     dim,
-                    HostSentence::new(SENDING_ID)
-                        .host(&HostText::from_host(first_line(&sending.text)))
+                    HostSentence::new(ElementId::named_usize(SENDING_ID, index))
+                        .host(&HostText::from_host(first_line(&in_flight.text)))
                         .text("  sending…"),
-                    None,
-                )
-                .into_any_element(),
-            );
-        }
-        for (index, Queued { text, .. }) in self.queued.iter().enumerate() {
-            rows.push(
-                self.line(
-                    "◌",
-                    false,
-                    dim,
-                    HostSentence::new(ElementId::named_usize(QUEUED_ID, index))
-                        .host(&HostText::from_host(first_line(text)))
-                        .text("  queued"),
                     None,
                 )
                 .into_any_element(),
@@ -4278,10 +4909,33 @@ impl DirectAgentView {
         if let Some(unsent) = &self.unsent {
             let sentence = HostSentence::new(NOTE_ID);
             let sentence = match unsent {
-                Unsent::Restored => sentence.text(UNSENT_TEXT),
-                Unsent::Named(text) => sentence
-                    .text(UNSENT_NAMED_TEXT)
-                    .host(&HostText::from_host(first_line(text))),
+                Unsent::Restored { why, more } => {
+                    let sentence = sentence.text(match why {
+                        HandedBack::Retracted => RETRACTED_TEXT,
+                        HandedBack::Refused => REFUSED_TEXT,
+                        HandedBack::CutOff => UNSENT_TEXT,
+                    });
+                    if more.count == 0 {
+                        sentence
+                    } else {
+                        sentence.text(more_unsent_text(*why, *more, true))
+                    }
+                }
+                Unsent::Named {
+                    why,
+                    text,
+                    more,
+                    files,
+                } => {
+                    let sentence = sentence
+                        .text(named_text(*why, more.count, *files))
+                        .host(&HostText::from_host(first_line(text)));
+                    if more.count == 0 {
+                        sentence
+                    } else {
+                        sentence.text(more_unsent_text(*why, *more, false))
+                    }
+                }
                 Unsent::Dropped(closed, text) => sentence
                     .text(closed.unsent())
                     .host(&HostText::from_host(first_line(text))),
@@ -4291,7 +4945,7 @@ impl DirectAgentView {
             };
             rows.push(
                 warning(NOTE_ROW_ID, sentence)
-                    .when(!matches!(unsent, Unsent::Restored), |row| {
+                    .when(!matches!(unsent, Unsent::Restored { .. }), |row| {
                         row.line_clamp(2).text_ellipsis()
                     })
                     .into_any_element(),
@@ -4476,6 +5130,17 @@ fn first_line(text: &str) -> String {
     layout_lines(text).into_iter().next().unwrap_or_default()
 }
 
+/// The name a chip shows for an attachment handed back to the editor: its host path's last part. A prompt's
+/// attachments are host paths alone (`SendPrompt.attachments`), and an upload names its host file after the file the
+/// user offered (or a name made for a pasted image or text), so this is the name the chip had when the prompt was sent.
+/// A path with no last part shows whole.
+fn chip_name(path: &str) -> String {
+    std::path::Path::new(path).file_name().map_or_else(
+        || path.to_owned(),
+        |name| name.to_string_lossy().into_owned(),
+    )
+}
+
 impl Render for DirectAgentView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         render_count::record("direct-agent", cx);
@@ -4577,8 +5242,8 @@ impl Render for DirectAgentView {
                     .children(tunnel_notice)
             });
         let local = self.local_rows();
-        // Record the newest `queued` row these local rows draw, for Escape to act on once the frame is on screen.
-        let newest = self.queued.back().map(|newest| newest.id);
+        // Record the newest waiting prompt these local rows draw, for Escape to act on once the frame is on screen.
+        let newest = self.waiting_target();
         self.escape_frame.capture(newest, (), window);
         let scroller = div()
             .id(TRANSCRIPT_ID)

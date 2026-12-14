@@ -1671,14 +1671,16 @@ async fn restart_resumes_with_session_resume_keeping_the_carried_transcript() {
 /// name the same run as the first; after a Restart the snapshot names a
 /// different one, though its transcript still carries the earlier run's.
 ///
-/// Why: the desktop app keeps prompts typed while the agent starts or
-/// works in a local queue and sends them only to the run they were typed
-/// for. The run in the snapshot is the only thing that tells it an
-/// ordinary reconnect (keep the queue, send it) from a replacement (warn,
-/// send nothing). The transcript cannot: a carried transcript, a load
-/// replay or a trim can each hide the Restart separator. An identity that
-/// changed on a supervisor restart would drop queues for no reason, and one
-/// that stayed the same across Restart would send them into the new run.
+/// Why: the desktop app binds each prompt it sent and has not yet seen
+/// settled to the run it was typed for. The run in the snapshot is the
+/// only thing that tells it an ordinary reconnect (settle the prompts
+/// against the snapshot, offering an unsent one back to the user) from a
+/// replacement (drop them with a warning, offer nothing to send into the
+/// new run). The transcript cannot: a carried transcript, a load replay or
+/// a trim can each hide the Restart separator. An identity that changed on
+/// a supervisor restart would drop prompts for no reason, and one that
+/// stayed the same across Restart would invite resending them into the new
+/// run.
 #[farhelm_testtrace::test]
 async fn a_snapshot_names_its_run_through_reattaches_and_a_new_one_after_restart() {
     let h = direct_harness().await;
