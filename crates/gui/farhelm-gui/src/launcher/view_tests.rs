@@ -3202,6 +3202,108 @@ fn a_family_word_waits_for_the_release_catalog(cx: &mut TestAppContext) {
     assert_eq!(draft(cx).agent.model.as_deref(), Some("gpt-6.2-sol"));
 }
 
+/// A row moved to with the arrows stays highlighted as the catalog's late reply inserts models ahead of it, and Enter
+/// acts on it. Why this matters: the highlight was an index into the rows, so when the reply inserted models before
+/// Show all, the same index named the first new model; the list then drew that model as selected, and Enter applied it
+/// (closing the list, and switching the agent from the full list) instead of toggling Show all (R-95K17: Enter acts on
+/// the arrow-highlighted row; R-0S9JG, R-ZQ9X6, R-98DHP).
+///
+/// Specified, with Codex chosen and the catalog not yet answered: opening the model field lists Harness default and
+/// Show all, and Up highlights Show all. When the catalog answers with a Codex model, Show all is still the selected
+/// row and the new model is not; Enter then switches the list to every agent's models, choosing no model and leaving
+/// the list open.
+#[gpui::test]
+fn show_all_keeps_its_highlight_when_the_catalog_answers(cx: &mut TestAppContext) {
+    let (mut helm, cx) = launcher_on(cx, LaunchDraft::new(Some(1), "~".into(), None));
+    test_support::click(cx, "launcher-harness-Codex");
+    click_in_body(cx, "launcher-model");
+    assert!(has_node(cx, "launcher-model-list"));
+    assert!(
+        !has_node(cx, "launcher-model-option-Codex-gpt-6.2-sol"),
+        "the premise: the catalog has not answered"
+    );
+    keys(cx, "up");
+    assert_eq!(selected_state(cx, "launcher-model-show-all"), Some(true));
+    answer_catalog(
+        &mut helm,
+        cx,
+        Some(serde_json::json!([
+            {"id":"gpt-6.2-sol", "family":"sol", "harness":"codex", "efforts":["high"]}
+        ])),
+    );
+    assert_eq!(
+        selected_state(cx, "launcher-model-option-Codex-gpt-6.2-sol"),
+        Some(false),
+        "the premise: the reply inserted a model ahead of Show all"
+    );
+    assert_eq!(selected_state(cx, "launcher-model-show-all"), Some(true));
+    keys(cx, "enter");
+    assert_eq!(draft(cx).agent.model, None);
+    assert!(has_node(cx, "launcher-model-list"));
+    assert_eq!(
+        name_of(cx, "launcher-model-show-all").as_deref(),
+        Some("Show chosen harness's models")
+    );
+}
+
+/// Enter on a highlighted model that has since left the list applies nothing and says the choice is gone. Why this
+/// matters: once the row is gone the list draws nothing highlighted, and applying the typed text or whichever row took
+/// its place would act on something the user never chose; a silent Enter would leave them guessing why nothing happened
+/// (R-0S9JG, R-QH32R, R-WHFSN).
+///
+/// Specified, with Codex chosen and its catalog answered: the user arrows onto a Codex model, then the agent changes to
+/// Claude while the list stays open, so the model's row leaves it. Enter chooses no model, keeps Claude and the list
+/// open, and shows "That choice is no longer available; choose a current result" under the field. The agent change is
+/// made on the launcher directly: it stands for any change under the open list (a template shortcut, say), and what is
+/// tested is the Enter that follows.
+#[gpui::test]
+fn enter_on_a_highlighted_model_that_left_the_list_says_so(cx: &mut TestAppContext) {
+    let (mut helm, cx) = launcher_on(cx, LaunchDraft::new(Some(1), "~".into(), None));
+    test_support::click(cx, "launcher-harness-Codex");
+    click_in_body(cx, "launcher-model");
+    answer_catalog(
+        &mut helm,
+        cx,
+        Some(serde_json::json!([
+            {"id":"gpt-6.2-sol", "family":"sol", "harness":"codex", "efforts":["high"]}
+        ])),
+    );
+    let row = "launcher-model-option-Codex-gpt-6.2-sol";
+    for _ in 0..4 {
+        if selected_state(cx, row) == Some(true) {
+            break;
+        }
+        keys(cx, "down");
+    }
+    assert_eq!(
+        selected_state(cx, row),
+        Some(true),
+        "the premise: the arrows reached the Codex model"
+    );
+
+    cx.update(|_, cx| {
+        let launcher = layers::last_opened::<Launcher>(cx).expect("a launcher is open");
+        launcher.update(cx, |launcher, cx| {
+            launcher.draft.agent.harness = Some(LaunchHarness::Claude);
+            cx.notify();
+        });
+    });
+    settle(cx);
+    assert!(
+        has_node(cx, "launcher-model-list") && !has_node(cx, row),
+        "the premise: the list is open and the highlighted model has left it"
+    );
+    keys(cx, "enter");
+    let after = draft(cx);
+    assert_eq!(after.agent.model, None, "no model was chosen");
+    assert_eq!(after.agent.harness, Some(LaunchHarness::Claude));
+    assert!(has_node(cx, "launcher-model-list"), "the list stays open");
+    assert_eq!(
+        name_of(cx, "launcher-model-error").as_deref(),
+        Some("That choice is no longer available; choose a current result")
+    );
+}
+
 /// Prompt and named-start controls follow the selected agent's capabilities, including the capture warning needed to
 /// explain why Restart cannot find some named starts later. Command mode exposes neither control (named-conversations
 /// specs' capability and reporting cases).

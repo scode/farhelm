@@ -54720,3 +54720,35 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   the session card's agent line. Change `rrupqpozrxkxtrplkzuvtuslsnuyzyoo`, bookmark
   `plan/experimental-agent-labels/04-experimental-recents-direction`,
   [#5503](https://github.com/scode/farhelm/pull/5503/changes).
+
+## trailing-experimental-show-all-index.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed in source on main 04a8d5a6; no runtime check performed.
+  crates/gui/farhelm-gui/src/launcher/view/model_field.rs stores the keyboard highlight as a raw numeric index in
+  FieldList.highlighted (Option<usize>, field_list.rs:81), rather than a ModelOption identity. In New with an agent
+  chosen while the async catalog read (launcher/view.rs:506-530) is still pending, model_rows(cx)
+  (model_field.rs:89-100, model.rs:104-129) yields [HarnessDefault, ShowAll] (indices 0 and 1). Pressing Up sets
+  highlighted = Some(1) (ShowAll). When read_catalog installs launcher.catalog = Some(catalog) (view.rs:511) and calls
+  cx.notify() (whose comment on line 514 mistakenly assumes "Any explicit keyboard target still follows its row"),
+  model_field.list.highlighted is never remapped. Now model_rows(cx) inserts catalog models before ShowAll, so index 1
+  becomes the first catalog model. Both draw_model_rows (model_field.rs:357-360,384-386,417-427) and model_enter
+  (model_field.rs:180-189, model.rs:181-187) resolve index 1 against the new list, painting the model as selected and
+  applying it (closing the list, and potentially switching agents when show_all is already true) instead of toggling
+  ShowAll. Not covered by R-WRWWN/R-5NHH8 (the shifted highlight persists after redraw) or FILTER.md (does not require a
+  sub-second user race once shifted). Not clearly_settled because R-95K17 covers highlight-vs-typed precedence and
+  R-DTNEW covers the command pane's setups/templates, not the model field specifically.
+- Decision: Accepted Q3 per-item recommendation (`fix code`: Tracking the highlighted option by identity is a small,
+  self-contained fix in one file and matches both how the launcher's search pane already behaves and what the catalog
+  loader's own comment assumed.) on the 2026-12-12 triage page (submission 1). The maintainer requires an
+  actual-complexity gate.
+- Completion criteria: Track the Model field's explicit keyboard highlight by option identity (ModelOption) rather than
+  a raw numeric index in crates/gui/farhelm-gui/src/launcher/view/model_field.rs so arriving catalog rows keep the
+  highlight on ShowAll (or the chosen model) across updates and redraws; add a regression test covering Up onto ShowAll
+  before the catalog reply arrives followed by catalog arrival and Enter. If execution reveals significant complexity
+  the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count
+  gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided (fix code): the model field keeps its arrow highlight as the row's model option, and an
+  Enter whose highlighted row has left the list drops the highlight and says the choice is gone. Change
+  `tprullnlwunsltwqmzxsppwukzlvuxzm`, bookmark `plan/experimental-agent-labels/05-experimental-show-all-index`,
+  [#5504](https://github.com/scode/farhelm/pull/5504/changes).

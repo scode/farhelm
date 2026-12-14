@@ -1,7 +1,8 @@
 +++
 summary = "Launcher model field ordering, filtering, and shared model-filter rules used by the template editor."
-depends = ["crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/components"]
+depends = ["crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/launcher/search"]
 implements = ["launch-agent-options","agent-cli-launch","desktop-chrome-and-ui","direct-agents","harness-grok","harness-opencode","launcher-composer","templates"]
+implements_rules = ["R-ZQ9X6","R-RBT5F","R-R6TZG","R-G9KB0","R-P2EH0","R-QH32R"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/launcher/model.rs"

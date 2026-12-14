@@ -651,9 +651,6 @@ consequences.
 - [`trailing-template-switch-custom-flags.md`](trailing-template-switch-custom-flags.md) — A saved template can carry
   one agent’s Custom permission flags into another agent’s command.
 
-- [`trailing-experimental-show-all-index.md`](trailing-experimental-show-all-index.md) — When the model list arrives,
-  pressing Enter on Show all can select a model and close the list.
-
 - [`trailing-ready-unread-count.md`](trailing-ready-unread-count.md) — A shorter snapshot on reconnect can reduce the
   unread line count even though you have not read those lines. After Restart it can miss subsequent messages too.
 

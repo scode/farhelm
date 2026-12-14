@@ -32,7 +32,7 @@ use gpui::{
 };
 
 use super::changed::Changed;
-use super::field_list::{Drawn, FieldList};
+use super::field_list::{Drawn, FieldList, step};
 use super::{
     Launcher,
     choices::{MODEL_ROW_CONTROL_HEIGHT, status_line},
@@ -58,11 +58,18 @@ const MODEL_LIST: &str = "launcher-model-list";
 /// the user left it while the launcher is open.
 #[derive(Default)]
 pub(super) struct ModelField {
-    /// The list under the field, with the row the user moved to with the arrows.
+    /// The list under the field. Its own index highlight goes unused here: see `highlighted`.
     list: FieldList,
+    /// The row the user moved to with the arrows, by what it stands for rather than where it sits. The rows change
+    /// under a still highlight (the catalog read answering inserts models ahead of Show all), and an index would then
+    /// name whatever row moved into its place, so Enter would apply a model the user never moved to (R-0S9JG,
+    /// R-ZQ9X6). Cleared whenever the list closes, the field is focused again, the user types, or Show all switches the
+    /// rows.
+    highlighted: Option<ModelOption>,
     /// Whether the list shows every agent type's models.
     show_all: bool,
-    /// Why the last Enter changed nothing ([`NEEDS_HARNESS`], [`owned_elsewhere_message`]); cleared by the next
+    /// Why the last Enter changed nothing ([`NEEDS_HARNESS`], [`owned_elsewhere_message`], or the search field's
+    /// stale-choice message when the highlighted row has left the list, R-0S9JG); cleared by the next
     /// completed choice, by typing, by Escape, and by focusing the field again, and kept when focus leaves it (by Tab,
     /// or a press outside), so the user can follow it to the agent it names.
     error: Option<String>,
@@ -99,22 +106,31 @@ impl Launcher {
         rows
     }
 
-    /// Typing a family word supplies a highlight until the user moves it. Resolve it against the current rows so a
-    /// catalog read that settles while the field is open cannot leave an index pointing to another model.
+    /// Where the row the user moved to sits in `rows` now, if it is still among them.
+    fn explicit_model_index(&self, rows: &[ModelOption]) -> Option<usize> {
+        let highlighted = self.model_field.highlighted.as_ref()?;
+        rows.iter().position(|row| row == highlighted)
+    }
+
+    /// The highlighted row's index in `rows`: the row the user moved to, or else the one a typed family word supplies
+    /// until the user moves. Both are resolved against the current rows, so a catalog read that settles while the
+    /// field is open moves the highlight with its row rather than leaving it on the row that took its place.
+    ///
+    /// A row the user moved to that has left the list leaves nothing highlighted rather than the family word's row, so
+    /// the list never draws as selected a row that Enter would not act on ([`Launcher::model_enter`]).
     fn model_highlight(&self, rows: &[ModelOption], cx: &App) -> Option<usize> {
-        self.model_field.list.highlighted.or_else(|| {
-            let target = family_target(
-                self.catalog.as_deref().unwrap_or_default(),
-                self.draft.agent.harness,
-                &self.model_input.text(cx),
-            );
-            match target {
-                Some(ModelEnterTarget::Option(option)) => {
-                    rows.iter().position(|row| *row == option)
-                }
-                _ => None,
-            }
-        })
+        if self.model_field.highlighted.is_some() {
+            return self.explicit_model_index(rows);
+        }
+        let target = family_target(
+            self.catalog.as_deref().unwrap_or_default(),
+            self.draft.agent.harness,
+            &self.model_input.text(cx),
+        );
+        match target {
+            Some(ModelEnterTarget::Option(option)) => rows.iter().position(|row| *row == option),
+            _ => None,
+        }
     }
 
     /// Whether the field holds a model not yet applied: typed into its open list, or said under it as not applicable.
@@ -126,7 +142,7 @@ impl Launcher {
     /// The field took focus: empty it for typing and open the list.
     pub(super) fn model_focused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.model_field.error = None;
-        self.model_field.list.highlighted = None;
+        self.model_field.highlighted = None;
         self.model_input.set_text("", window, cx);
         self.open_model_list(window, cx);
         cx.notify();
@@ -141,7 +157,7 @@ impl Launcher {
     /// The user typed in the field.
     pub(super) fn model_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.model_field.error = None;
-        self.model_field.list.highlighted = None;
+        self.model_field.highlighted = None;
         if !self.model_list_open(window, cx) {
             self.open_model_list(window, cx);
         }
@@ -157,8 +173,8 @@ impl Launcher {
     ) {
         if self.model_list_open(window, cx) {
             let rows = self.model_rows(cx);
-            self.model_field.list.highlighted = self.model_highlight(&rows, cx);
-            if self.model_field.list.arrow(arrow, rows.len()) {
+            if let Some(next) = step(self.model_highlight(&rows, cx), arrow, rows.len()) {
+                self.model_field.highlighted = rows.get(next).cloned();
                 cx.notify();
             }
         }
@@ -172,14 +188,26 @@ impl Launcher {
             // A family shortcut still needs the release catalog. Keep the text and wait for a subsequent Enter
             // so a pending answer can neither store the shortcut as an ID nor pick a model by itself.
             if self.catalog.is_none()
-                && self.model_field.list.highlighted.is_none()
+                && self.model_field.highlighted.is_none()
                 && is_catalog_family_word(&typed)
             {
                 return;
             }
+            let rows = self.model_rows(cx);
+            let explicit = self.explicit_model_index(&rows);
+            // The row the user moved to has left the list (the agent changed under the open list, say). Applying the
+            // typed text instead would act on something the user did not choose, so this Enter drops the stale
+            // highlight and says why it changed nothing, in the search field's words for a vanished choice (R-0S9JG,
+            // R-QH32R, R-WHFSN).
+            if self.model_field.highlighted.is_some() && explicit.is_none() {
+                self.model_field.highlighted = None;
+                self.model_field.error = Some(super::search::STALE_ROW.to_owned());
+                cx.notify();
+                return;
+            }
             let target = model_enter_target(
-                &self.model_rows(cx),
-                self.model_field.list.highlighted,
+                &rows,
+                explicit,
                 &typed,
                 self.catalog.as_deref().unwrap_or_default(),
                 self.draft.agent.harness,
@@ -214,7 +242,7 @@ impl Launcher {
         match option {
             ModelOption::ShowAll => {
                 self.model_field.show_all = !self.model_field.show_all;
-                self.model_field.list.highlighted = None;
+                self.model_field.highlighted = None;
             }
             ModelOption::HarnessDefault => {
                 self.draft.choose_default_model();
@@ -253,6 +281,7 @@ impl Launcher {
     /// Close the list if it is open, drop the highlight, and show the chosen model in the field.
     fn close_model_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.model_field.list.close(window, cx);
+        self.model_field.highlighted = None;
         let shown = model_display(&self.draft);
         self.model_input.set_text(shown, window, cx);
     }

@@ -77,7 +77,8 @@ pub(in crate::launcher) struct FieldList {
     /// The drawn bounds to open below, refreshed every frame. A field can anchor to its whole control row.
     anchor: Option<Anchor>,
     /// The highlighted row, as an index into the list's current rows. Closing the list drops it; when else it changes
-    /// is each list's own rule.
+    /// is each list's own rule. The model field leaves it unused and keeps its highlight by the row's model option
+    /// instead, since its rows change under a still highlight when the catalog answers.
     pub(in crate::launcher) highlighted: Option<usize>,
 }
 
