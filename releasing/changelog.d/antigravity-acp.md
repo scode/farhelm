@@ -370,3 +370,7 @@ list on its own): in a narrow launcher window, a search result for an experiment
 used to cut off its end to make room for the Experimental badge, so two long names that differ only at the end could
 look identical, and a long model id could lose its "(Antigravity (ACP), past launch)" note. Such a result now keeps
 its whole name on screen and the badge moves below it when the line is full.
+
+The plan `launcher-and-template-fixes` drops a stray line (context for curation, probably too small to list): Guarded
+help for Antigravity (ACP), in the launcher and on a session's permission shield, ended its explanation with an empty
+"Flags:" line, because Farhelm sets its Guarded mode over the protocol rather than with flags. That line is gone.

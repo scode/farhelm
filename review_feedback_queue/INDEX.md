@@ -494,9 +494,6 @@ consequences.
   stale `SyncCredentialFile` test comment, TUI `hook_snapshot` for ACP, `ZDOTDIR` leak and wrong rule citations in
   `direct_agents.rs`, untested fd handoff wrappers, and `FakeDirectAgent` divergence.
 
-- [`trailing-acp-tooltip-empty-flags-line.md`](trailing-acp-tooltip-empty-flags-line.md) — Guarded Antigravity (ACP)
-  launcher and session-row permission tooltips append an empty 'Flags: ' line.
-
 - [`trailing-direct-agent-acp-protocol-parsing-and-limits.md`](trailing-direct-agent-acp-protocol-parsing-and-limits.md)
   — ACP driver resolves effort before model config updates, mishandles JSON `null` fields in wire parsing, leaves an
   empty or missing opening `sessionId`, and omits overflow checks on restored counters.
