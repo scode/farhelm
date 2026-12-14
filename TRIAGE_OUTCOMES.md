@@ -3474,31 +3474,6 @@
   plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/maintainer-harness-tooling.md`.
 
-## trailing-cursor-recovery-rule.md
-
-- Outcome: `fix spec`.
-- Assessment: Confirmed on main (04a8d5a6). Even after commit 65877eaec (#5306) edited
-  CONTRACT/durability-and-upgrades.md:304-305 (R-2DFP2) to add old Grok, R-2DFP2 still reads: "The card offers Restart
-  when the session can resume its conversation (R-3XDE5), and Replace... For a legacy session that cannot restart
-  (R-C6P0Z) or a session that selected or declared Cursor (R-HPYP7) or old Grok, the card offers Replace with in place
-  of Replace. An old Grok session can still offer Restart if resumable." This limits legacy Replace-with substitution to
-  "a legacy session that cannot restart", contradicting CONTRACT/sessions-lifecycle.md:115-116 R-2RVX3 ("Replace is
-  offered wherever Clone is offered, except that a legacy session (R-EY4Z6) or one that selected or declared Cursor
-  (R-HPYP7) or old Grok offers only Replace with") and R-EY4Z6. Implementation in
-  crates/gui/farhelm-gui/src/session_pane/card.rs:266-268,453-485 and
-  crates/gui/farhelm-gui/src/session_list/replace.rs:273-279, and test
-  crates/gui/farhelm-gui/src/session_pane/card_tests.rs:1207-1221
-  (a_resumable_legacy_session_offers_restart_but_only_edited_replacement) all correctly offer Restart + Replace with
-  (and never plain Replace) for resumable legacy sessions. Pure spec inconsistency.
-- Decision: Accepted Q4 per-item recommendation (`fix spec`: A one-sentence fix removes a direct contradiction between
-  two product rules that remained even after the recent Grok Build 2.x update touched the same paragraph.) on the
-  2026-12-12 triage page (submission 1).
-- Completion criteria: Update CONTRACT/durability-and-upgrades.md R-2DFP2 (detail, and summary if needed) so that every
-  legacy session—whether or not it can also offer Restart—substitutes Replace with for plain Replace on the interrupted
-  card, matching R-2RVX3, R-EY4Z6, and card_tests.rs, while retaining R-C6P0Z's narrower guarantee for non-resumable
-  legacy sessions. Run `python3 -B scripts/spec-for check`. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/retired-cursor-polish.md`.
-
 ## trailing-cursor-test-real-program.md
 
 - Outcome: `fix code`.
