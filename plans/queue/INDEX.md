@@ -3,7 +3,7 @@
 One line per plan that has not landed, in queue order, oldest first. `plans/AGENTS.md` describes the states; only `scripts/plans-queue.py` changes them, and planning PRs add new `[pending]` (or, when the maintainer asks, `[held]`) lines, at the end unless the maintainer places them elsewhere. A landed plan moves to `plans/REPORTS.md` until the maintainer has reviewed its report. This file is excluded from dprint so a line is never rewrapped.
 
 - [pending] `prompt-history-drafts.md` — Restore commands, drafts and uploads correctly (after `slash-command-selection.md`)
-- [pending] `codex-profile-launches.md` — Move Codex launches off the deprecated `-c` flag
+- [in-flight a0d394] `codex-profile-launches.md` — Move Codex launches off the deprecated `-c` flag
 - [pending] `acp-supervisor-prompt-queue.md` — Move ACP prompt queueing into a single supervisor queue (after `acp-viewer-step-order.md`, `queued-prompt-delivery.md`, `clear-and-restart.md`)
 - [pending] `maintainer-harness-tooling.md` — Fix maintainer drift, brick-test, boat, and screenshot harnesses
 - [landing decf74] `direct-agent-supervisor-lifecycle.md` — Fix direct-agent Stop, Restart, Delete, reclaim, and pipe-inheritance lifecycle bugs (after `agent-run-cleanup.md`, `acp-failed-session-uninstall.md`)
