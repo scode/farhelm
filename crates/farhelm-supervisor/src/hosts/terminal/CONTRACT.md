@@ -85,7 +85,7 @@ socket directories, client tags, discovery and `stop-terminal-hosts` live in the
 - R-JDZK3: Status reads a host as: running child = live, processed exit record = exit with its code, ended host = gone,
   unreadable host = unattributed.
 - R-NNGTQ: An unreadable host records nothing durable and leaves an unsettled session unknown, refusing Stop, Restart,
-  prompts, and guarded Delete; unverified/foreign agent-host tags refuse every Delete before teardown (no-tabs Delete
+  prompts, and guarded Delete; foreign or unreadable agent-host tags refuse every Delete before teardown (no-tabs Delete
   exception in detail).
 - R-ZF624: The ticker samples a host's screen and title only after the runtime has caught up with the host's journal;
   the shared notifier wakes the reap pass so exits are recorded promptly.
@@ -296,11 +296,11 @@ While a session's host cannot be read (unattributed), nothing durable is recorde
 unsettled session is listed as unknown. Stop, Restart, prompt delivery and guarded Delete refuse, including when the
 host becomes unreadable between checking liveness and taking the kill root.
 
-An unconditional Delete may end an unreadable terminal host under R-JTD92. A direct agent host with a foreign or
-unreadable tag stays untouched. Every Delete refuses before teardown when it is a recorded host no runtime holds, or the
-session's runtime found its tag foreign or cannot read it (a newer Farhelm's); the runtime's host is otherwise judged by
-the runtime's status, and a foreign tag found only at Delete's last connection to it keeps the session for a retry
-(R-FYA95).
+An unconditional Delete may end an unreadable terminal host, or a recorded agent host that does not answer usefully,
+under R-JTD92. A direct agent host with a foreign or unreadable tag stays untouched. Every Delete refuses before
+teardown when it is a recorded host no runtime holds, or the session's runtime found its tag foreign or cannot read it
+(a newer Farhelm's); the runtime's host is otherwise judged by the runtime's status, and a foreign tag found only at
+Delete's last connection to it keeps the session for a retry (R-FYA95).
 
 A Delete requiring only that no tabs be open has permission to stop the agent. It can end an unreadable main terminal if
 the supervisor still holds its runtime and the host process identity pinned at adoption. The supervisor must check the

@@ -1090,6 +1090,7 @@ fn a_transcript_replay_ends_the_viewers_attached_before_it() {
         viewers,
         closed: false,
         checkpoint_stored: false,
+        host: None,
         child: None,
         continues_none: false,
     };
@@ -2429,6 +2430,7 @@ fn shared_with_history() -> SharedState {
         viewers,
         closed: false,
         checkpoint_stored: false,
+        host: None,
         child: None,
         continues_none: false,
     };

@@ -565,11 +565,40 @@ async fn after_shutdown(
     socket: &Path,
     limits: StopLimits,
 ) -> HostOutcome {
-    let why = match shutdown {
+    let sent = shutdown.map(drop).map_err(|error| error.to_string());
+    after_sent_shutdown(peer, sent, socket, limits).await
+}
+
+/// [`after_shutdown`] for an agent host, whose `Shutdown` goes over the
+/// agent client's own connection (`hosts::agent_client`) rather than a
+/// terminal host's or a lifecycle one: `sent` is whether that `Shutdown`
+/// was taken (`Err` says why not). The confirmation rule is the same: a
+/// `Goodbye` or a closed connection is not an end, the host's process (or
+/// its socket file) going is, and otherwise the verified signal ends `peer`
+/// (R-SCC4F, R-FYA95). The supervisor ends agent hosts this way for Delete
+/// and Restart; the caller removes any socket file a stopped host left.
+pub(crate) async fn after_agent_shutdown(
+    peer: Option<HostProcess>,
+    sent: Result<(), String>,
+    socket: &Path,
+    limits: StopLimits,
+) -> HostOutcome {
+    after_sent_shutdown(peer, sent, socket, limits).await
+}
+
+/// The rule both [`after_shutdown`] and [`after_agent_shutdown`] apply once
+/// `Shutdown` was sent (`Ok`) or could not be (`Err`, why).
+async fn after_sent_shutdown(
+    peer: Option<HostProcess>,
+    sent: Result<(), String>,
+    socket: &Path,
+    limits: StopLimits,
+) -> HostOutcome {
+    let why = match sent {
         // A `Goodbye`, or a connection that ended once `Shutdown` was
         // written whole: neither is a confirmation (see `ShutdownOutcome`);
         // the process (or the socket file) going is.
-        Ok(_) => {
+        Ok(()) => {
             if ended(peer, socket, limits.end_wait).await {
                 return HostOutcome::Stopped(Stopped::ShutDown);
             }

@@ -124,6 +124,11 @@ cited rule; nothing here is a current rule.
   transcript check and was stopped even with consent; the last check now refuses it, as R-BQ832 always required; source:
   triage of `trailing-direct-agent-restart-drops-consent-recheck` and `trailing-restart-link-recheck`, plan
   agent-run-cleanup, PR 06.
+- 2026-12-14 (R-BYFGV, R-BQ832): Delete ended an agent host by asking it to shut down and took its `Goodbye` as the end.
+  It now waits for the host's process or socket to go and otherwise ends it with the verified signal to the process the
+  runtime adopted, or, on an unconditional Delete, to the known process at a recorded socket that does not answer
+  usefully; a host with a foreign or unreadable tag is still never shut down or signalled; source: triage of
+  `trailing-direct-agent-delete-cannot-signal-stopped-host`, plan direct-agent-supervisor-lifecycle, PR 01.
 
 ## Tool call identity
 

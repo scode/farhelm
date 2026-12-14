@@ -1533,18 +1533,22 @@ mod tests {
     /// Why: the startup retry settles a deleted session's failed direct
     /// Restart host with a plain shutdown, never a pinning end. Its sweep
     /// takes no roots, so a pin adds nothing there, and a pin that refused
-    /// (a host whose running child cannot be read) would leave that
-    /// replacement running, and the obligation retried, at every start
+    /// (a host whose running child cannot be read) would never even ask
+    /// that replacement to end, leaving it running at every start
     /// (R-SQ6T4).
     ///
     /// Specified: with no session row, an ended first stage, and an agent
     /// host answering with the failed generation's tag that says its child
-    /// runs but names one that cannot be pinned, a start whose sweep
-    /// succeeds shuts that host down, retires the obligation and removes
-    /// the record.
+    /// runs but names one that cannot be pinned, a start asks that host to
+    /// shut down. The stand-in is served by this test's own process, which
+    /// never ends and whose command line names no socket, so its end is not
+    /// confirmed and the verified signal refuses it (R-SCC4F, R-FYA95): the
+    /// obligation and the record stay. A real host's end retiring both is
+    /// the previous test's.
     #[cfg(target_os = "linux")]
     #[farhelm_testtrace::test(flavor = "multi_thread")]
-    async fn a_deleted_restarts_replacement_with_an_unreadable_child_is_still_ended_at_startup() {
+    async fn a_deleted_restarts_replacement_with_an_unreadable_child_is_shut_down_without_a_pin_at_startup()
+     {
         use super::super::direct_agents::AgentLaunchRecord;
         use crate::direct_agent::runtime::tests::UnpinnableAgentHost;
         use crate::hosts::tag::{HostRole, HostTag};
@@ -1587,10 +1591,13 @@ mod tests {
                 .load(std::sync::atomic::Ordering::SeqCst),
             "the replacement was shut down without its child pinned"
         );
-        assert!(sup.store.pending_scope_cleanups().await.unwrap().is_empty());
         assert!(
-            !artifacts.host().exists(),
-            "a confirmed sweep retires the record"
+            !sup.store.pending_scope_cleanups().await.unwrap().is_empty(),
+            "an end not confirmed keeps the obligation"
+        );
+        assert!(
+            artifacts.host().exists(),
+            "an end not confirmed keeps the record"
         );
         replacement.task.abort();
     }

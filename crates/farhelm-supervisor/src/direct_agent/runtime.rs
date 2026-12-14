@@ -160,6 +160,7 @@ use super::driver::{DirectAgentDriver, DriverPhase, Effects, LaunchPlan, Outboun
 use super::transcript::{
     Transcript, clamp_text, current_run_checkout_notices, fit_event, snapshot,
 };
+use crate::hosts::HostProcess;
 use crate::hosts::agent_client::{AgentConnection, AgentEvent, CheckpointReply};
 use crate::hosts::client::{ClientDeadlines, ClientError, ConnectError};
 use crate::hosts::tag::{HostRole, HostTag, TAG_VERSION, UnreadableTag};
@@ -2280,6 +2281,16 @@ struct SharedState {
     /// so this stays what that core knew, and the session list keeps not offering
     /// Restart (R-3XDE5) rather than offer one only to refuse it.
     continues_none: bool,
+    /// The agent host's own process as this runtime adopted it: the peer of
+    /// the connection whose `Info` carried this session's tag (`serve`),
+    /// pinned to its start identity. `None` before the first adoption, or
+    /// when the connection could not name its peer. Kept, like `child`,
+    /// through a lost connection and the runtime's close: it is what Delete
+    /// and a Restart fall back to signalling when the host they end no
+    /// longer answers (R-FYA95, R-AZJV7). The verified signal re-checks the
+    /// pid's start identity and its `--socket` path before every signal, so
+    /// a process that took the pid since is never signalled (R-BY6RJ).
+    host: Option<HostProcess>,
 }
 
 /// Everything a runtime needs to find and drive its host.
@@ -2396,6 +2407,7 @@ impl DirectAgentHandle {
                 checkpoint_stored: false,
                 child: config.pinned_child,
                 continues_none: false,
+                host: None,
             }),
             status,
             unwritten: watch::channel(0).0,
@@ -2425,6 +2437,7 @@ impl DirectAgentHandle {
                 checkpoint_stored: false,
                 child: None,
                 continues_none: false,
+                host: None,
             }),
             status: watch::channel(status).0,
             unwritten: watch::channel(0).0,
@@ -2507,6 +2520,18 @@ impl DirectAgentHandle {
             Some(root) => root.recheck(),
             None => Ok(None),
         }
+    }
+
+    /// The agent host's process as this runtime adopted it, not rechecked
+    /// (`SharedState::host`): what `Supervisor::end_agent_host_adopted`
+    /// signals, through the verified signal, when the host it ends no
+    /// longer answers. `None` before the first adoption.
+    pub(crate) fn adopted_process(&self) -> Option<HostProcess> {
+        self.shared
+            .state
+            .lock()
+            .expect("direct agent state lock")
+            .host
     }
 
     /// The child this runtime last pinned (or carried over from the runtime
@@ -3249,7 +3274,14 @@ async fn serve(
     // Restart decides and again in the check it closes the runtime under
     // (`restart_may_close`, through `close_if`). A change to those checks
     // must keep this.
-    shared.state.lock().expect("direct agent state lock").child = child;
+    {
+        let mut state = shared.state.lock().expect("direct agent state lock");
+        state.child = child;
+        // The tag above names this session, so the process serving this
+        // connection is the session's host: what a teardown that can no
+        // longer reach it over the protocol may signal (R-FYA95).
+        state.host = connection.peer();
+    }
     if let Err(error) = connection.start_read(info.checkpoint_offset).await {
         return Ended::Lost(error.to_string());
     }

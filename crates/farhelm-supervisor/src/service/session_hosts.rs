@@ -134,16 +134,32 @@
 //!   over the same connection after the sweep, so a host bound at the
 //!   socket since is never the one ended (one found gone after an
 //!   unconfirmed shutdown counts as ended);
+//! - **something that does not answer usefully** (stopped, wedged, busy,
+//!   a broken first `Info`) but whose process is known (the connection's
+//!   peer credentials, or the process naming the socket): a guarded
+//!   Delete cannot tell whether an earlier run still runs there and
+//!   refuses (`SessionHosts::untold`, and for a matched failed run
+//!   `SessionHosts::earlier_direct_run_alive`); only an unconditional one
+//!   ends that process with the verified signal after the sweep, without
+//!   connecting again (R-JTD92).
+//!   It has no sweep root: its program is reached by the marker sweep, the
+//!   scope kill and the hangup its host's end sends;
 //! - **anything else** refuses, whatever the guard: a record that cannot
 //!   be read, a socket directory refused or unreadable (never taken for a
 //!   gone host, R-9K9QQ), a first stage that may still run, a socket
 //!   another session's runtime drives, a host that does not answer
-//!   usefully, one whose tag is another session's or cannot be read, and
-//!   one that stops answering, or says its child runs while the child
-//!   cannot be read, before that child is pinned.
-//!   An agent host has no adopted process for the verified signal, so
-//!   unlike a terminal host there is nothing an unconditional Delete could
-//!   do with it (R-JTD92, R-FYA95).
+//!   usefully and whose process is not known, one whose tag is another
+//!   session's or cannot be read (never signalled: only that tag would tie
+//!   the process to this session, R-EEMBV, R-HADPJ), and one that stops
+//!   answering, or says its child runs while the child cannot be read,
+//!   before that child is pinned.
+//!
+//! The host the session's runtime drives is ended once the runtime has
+//! closed, over a new connection that checks its tag again; if it no longer
+//! answers usefully, with the verified signal to the process the runtime
+//! adopted, never whatever serves the socket now (R-FYA95). Every agent
+//! host's end, by `Shutdown` or by signal, counts only once its process or
+//! its socket is seen gone (R-SCC4F).
 //!
 //! The agent hosts are ended in their own phase ([`SessionAgentHosts`],
 //! split off by [`SessionHosts::take_agent_hosts`]), after the terminal
@@ -244,16 +260,33 @@ impl RecordedHost {
 /// the session names, as Delete's preflight found it (module docs, "A
 /// directly integrated agent's agent hosts"). Nothing that refuses is
 /// here: an unreadable record, a first stage that could not be fenced, a
-/// refused socket directory, a host that does not answer usefully and one
-/// whose tag is not the session's all fail the preflight instead.
+/// refused socket directory, a host that does not answer usefully whose
+/// process is not known, and one whose tag is not the session's all fail
+/// the preflight instead.
 #[derive(Debug)]
 enum RecordedAgentHost {
     /// The host the session's own runtime drives. Never contacted before
     /// teardown, since a connection would take the host over from the
     /// runtime (R-K6QFQ): the runtime's status is the preflight's evidence
     /// for it, and it is ended over a new connection once the runtime has
-    /// closed.
-    Held { socket: PathBuf },
+    /// closed. `adopted` is the host process the runtime adopted after
+    /// checking its tag (`None` if it never did), which the verified
+    /// signal ends if that connection finds the host no longer answering.
+    Held {
+        socket: PathBuf,
+        adopted: Option<HostProcess>,
+    },
+    /// Something serves the socket but did not answer usefully, and its
+    /// process, `peer`, is known; `why` says what the connection met.
+    /// Whether an earlier run of the agent still runs there cannot be told,
+    /// so every guarded Delete refuses ([`SessionHosts::untold`],
+    /// [`SessionHosts::earlier_direct_run_alive`]); only an unconditional one
+    /// ends `peer` with the verified signal after the sweep (R-JTD92).
+    Unreadable {
+        socket: PathBuf,
+        peer: HostProcess,
+        why: String,
+    },
     /// Nothing serves the socket; a file a killed host left may remain.
     Gone { socket: PathBuf },
     /// A host whose tag names this session, with the connection its tag
@@ -435,6 +468,7 @@ impl Supervisor {
         // every other runtime's is off limits (R-K6QFQ). The session map is
         // only read when there is an agent record to settle.
         let runtime_socket = direct.and_then(|direct| agent_host_name(direct.socket()));
+        let adopted = direct.and_then(DirectAgentHandle::adopted_process);
         let held = if agent_records.is_empty() {
             std::collections::HashSet::new()
         } else {
@@ -452,7 +486,7 @@ impl Supervisor {
                 let held = &held;
                 let runtime = runtime_socket.as_ref();
                 Box::pin(async move {
-                    self.settle_agent_record(session_id, path, record, runtime, held)
+                    self.settle_agent_record(session_id, path, record, runtime, adopted, held)
                         .await
                 }) as AgentSettling<'_>
             })
@@ -516,24 +550,29 @@ impl Supervisor {
     /// this session, of whatever launch generation: Delete ends every run
     /// of the session (R-PEZB3, R-BYFGV).
     ///
-    /// `Err` is a refusal that touched nothing beyond the fence: the
-    /// directory refused or unreadable, a first stage that could not be
-    /// confirmed ended, a host that does not answer usefully, or one whose
-    /// tag is another session's or cannot be read (R-EEMBV, R-NNGTQ). An
-    /// agent host has no adopted process for a verified signal, so even
-    /// an unconditional Delete cannot end one it cannot read (R-JTD92).
+    /// A host that does not answer usefully but whose process is known is
+    /// [`RecordedAgentHost::Unreadable`], for the guard to refuse or the
+    /// teardown to signal (R-JTD92). `Err` is a refusal that touched
+    /// nothing beyond the fence: the directory refused or unreadable, a
+    /// first stage that could not be confirmed ended, a host that does not
+    /// answer usefully whose process is not known, or one whose tag is
+    /// another session's or cannot be read (R-EEMBV, R-NNGTQ).
+    ///
+    /// `adopted` is the process the runtime adopted for its host, carried
+    /// into [`RecordedAgentHost::Held`].
     async fn settle_agent_record(
         &self,
         session_id: &str,
         path: &std::path::Path,
         record: &AgentLaunchRecord,
         runtime: Option<&HostName>,
+        adopted: Option<HostProcess>,
         held: &std::collections::HashSet<HostName>,
     ) -> anyhow::Result<RecordedAgentHost> {
         if runtime == Some(&record.socket) {
             let socket =
                 fence_agent_record_start(&self.state_dir, path, record, &self.seams.faults).await?;
-            return Ok(RecordedAgentHost::Held { socket });
+            return Ok(RecordedAgentHost::Held { socket, adopted });
         }
         match look_up_agent_record(
             &self.state_dir,
@@ -587,7 +626,19 @@ impl Supervisor {
                     socket.display()
                 )),
             },
-            AtAgentRecord::Unresolved(error) => Err(error.context(
+            AtAgentRecord::NoAnswer {
+                socket,
+                peer: Some(peer),
+                error,
+            } => Ok(RecordedAgentHost::Unreadable {
+                socket,
+                peer,
+                why: format!("{error:#}"),
+            }),
+            AtAgentRecord::NoAnswer {
+                peer: None, error, ..
+            }
+            | AtAgentRecord::Unresolved(error) => Err(error.context(
                 "a run of this session's agent could not be checked, so it may still be running",
             )),
         }
@@ -907,7 +958,10 @@ impl SessionHosts {
     /// Why Delete's guard cannot let anything through, if it cannot: a
     /// recorded host of the session that does not answer usefully, or a tab
     /// runtime that can no longer read its host, so that whether its program
-    /// runs cannot be told.
+    /// runs cannot be told. A recorded agent host of the direct agent that
+    /// does not answer usefully counts too ([`RecordedAgentHost::Unreadable`]):
+    /// every guarded Delete refuses it, and only an unconditional one ends
+    /// it (R-JTD92).
     ///
     /// A tab whose close confirmed its host ended ([`HostTab::host_ended`])
     /// is not asked about: its runtime was aborted before it read the host
@@ -926,6 +980,7 @@ impl SessionHosts {
                 )),
                 RecordedHost::Gone { .. } | RecordedHost::Ours { .. } => None,
             })
+            .or_else(|| self.unreadable_agent_host())
             .or_else(|| {
                 self.tabs.iter().filter(|tab| !tab.host_ended).find_map(|tab| match tab.host.liveness() {
                     Liveness::Unavailable { reason, .. } => Some(format!(
@@ -984,6 +1039,14 @@ impl SessionHosts {
     /// no earlier run. Otherwise naming Restart would send the user to a
     /// refusal, one of which names Delete back; the refusal then says what
     /// does lift it, that earlier run's agent exiting, and nothing else.
+    ///
+    /// A recorded agent host that does not answer usefully
+    /// ([`RecordedAgentHost::Unreadable`]) refuses too, since an earlier
+    /// run may be alive there; no Restart reaches it (its settlement
+    /// refuses such a host), so the refusal names no way out beyond the
+    /// host answering again. This covers the matched failed-run Delete,
+    /// which does not consult [`Self::untold`]; only an unconditional Delete
+    /// ends such a host.
     pub(crate) fn earlier_direct_run_alive(&self, restart_helps: bool) -> Option<String> {
         let way_out = if restart_helps {
             "Restart the session, which ends that earlier run before it starts the agent again, \
@@ -999,6 +1062,28 @@ impl SessionHosts {
                     socket.display()
                 ))
             }
+            RecordedAgentHost::Unreadable { socket, why, .. } => Some(format!(
+                "the agent host at {}, which ran this session's agent before, cannot be read \
+                 ({why}), so whether that earlier run is still running cannot be told; nothing \
+                 was deleted",
+                socket.display()
+            )),
+            RecordedAgentHost::Ours { .. }
+            | RecordedAgentHost::Held { .. }
+            | RecordedAgentHost::Gone { .. } => None,
+        })
+    }
+
+    /// [`Self::untold`]'s reason for a recorded agent host that does not
+    /// answer usefully, worded as a reason the caller words its refusal
+    /// around (unlike [`Self::earlier_direct_run_alive`]'s whole refusal).
+    fn unreadable_agent_host(&self) -> Option<String> {
+        self.agent_hosts.iter().find_map(|host| match host {
+            RecordedAgentHost::Unreadable { socket, why, .. } => Some(format!(
+                "this session's agent host at {} cannot be read ({why}), so Farhelm cannot tell \
+                 whether a run of the session's agent is still running there",
+                socket.display()
+            )),
             RecordedAgentHost::Ours { .. }
             | RecordedAgentHost::Held { .. }
             | RecordedAgentHost::Gone { .. } => None,
@@ -1184,19 +1269,33 @@ impl SessionAgentHosts {
     /// End every agent host here at once, within `budget` counted from this
     /// call (R-GPRZM), once the caller has closed the session's runtime:
     /// the runtime's own host over a new connection
-    /// ([`Supervisor::end_agent_host`], which checks the tag again), every
+    /// ([`Supervisor::end_agent_host_adopted`], which checks the tag again
+    /// and signals the adopted process if the host no longer answers), every
     /// other verified host over the connection the preflight checked it on
-    /// ([`Supervisor::shut_down_agent_host`]), and a gone host's leftover
-    /// socket file removed once judged gone again. A verified host whose
-    /// shutdown is not confirmed still counts as ended when a fresh look
-    /// then finds it gone ([`Supervisor::agent_host_confirmed_gone`]); one
-    /// that answers that look is never shut down over it.
+    /// ([`Supervisor::shut_down_agent_host`]), a host that did not answer
+    /// with the verified signal to its known process
+    /// ([`Supervisor::signal_agent_host`], R-JTD92), and a gone host's
+    /// leftover socket file removed once judged gone again. A verified host
+    /// whose shutdown is not confirmed still counts as ended when a fresh
+    /// look then finds it gone ([`Supervisor::agent_host_confirmed_gone`]);
+    /// one that answers that look is never shut down over it.
     ///
-    /// No agent host is ever signalled: it has no adopted process the
-    /// supervisor could verify (R-FYA95). `Err` lists every host not
-    /// confirmed ended, by then or at all; the caller keeps the session and
-    /// its launch records for a retry.
-    pub(crate) async fn end(self, sup: &Supervisor, budget: Duration) -> Result<(), String> {
+    /// Every signal goes to a process identified before teardown and
+    /// rechecked against its start identity and `--socket` command line,
+    /// never to whatever serves the socket now (R-FYA95). `Err` lists every
+    /// host not confirmed ended, by then or at all; the caller keeps the
+    /// session and its launch records for a retry.
+    ///
+    /// `unguarded` is whether the Delete is unconditional. Only then is the
+    /// runtime's own host, when the runtime never adopted it and it no
+    /// longer answers, ended with the verified signal to the process found
+    /// serving its socket ([`Supervisor::end_agent_host_adopted`]).
+    pub(crate) async fn end(
+        self,
+        sup: &Supervisor,
+        budget: Duration,
+        unguarded: bool,
+    ) -> Result<(), String> {
         let deadline = tokio::time::Instant::now() + budget;
         let session_id = self.session_id.as_str();
         type Ending<'a> = Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>>;
@@ -1204,10 +1303,17 @@ impl SessionAgentHosts {
         let mut endings: Vec<Ending<'_>> = Vec::new();
         for host in self.hosts {
             match host {
-                RecordedAgentHost::Held { socket } => {
+                RecordedAgentHost::Held { socket, adopted } => {
                     sockets.push(socket.clone());
                     endings.push(Box::pin(async move {
-                        sup.end_agent_host(&socket, session_id).await
+                        sup.end_agent_host_adopted(&socket, session_id, adopted, unguarded)
+                            .await
+                    }));
+                }
+                RecordedAgentHost::Unreadable { socket, peer, why } => {
+                    sockets.push(socket.clone());
+                    endings.push(Box::pin(async move {
+                        sup.signal_agent_host(&socket, &peer, &why).await
                     }));
                 }
                 RecordedAgentHost::Gone { socket } => {
