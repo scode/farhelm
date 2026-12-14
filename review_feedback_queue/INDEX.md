@@ -363,10 +363,6 @@ consequences.
 - [`trailing-welcome-dialog-advertises-inert-cmd-n.md`](trailing-welcome-dialog-advertises-inert-cmd-n.md) — Help >
   Welcome shows a ⌘N key hint beside Start a session, but ⌘N is inert while the dialog is open.
 
-- [`trailing-stop-and-suspend-promises-closing-absent-tabs.md`](trailing-stop-and-suspend-promises-closing-absent-tabs.md)
-  — For a running sandbox or container session with no terminal tabs, the row menu's Stop and suspend item, its hover
-  help and its confirmation still say it will close terminal tabs.
-
 - [`trailing-wayland-submit-overtakes-field-paste.md`](trailing-wayland-submit-overtakes-field-paste.md) — On Wayland,
   Enter right after a paste can submit a text field before the pasted text arrives; the SSH sign-in prompt then sends an
   empty or partial password.

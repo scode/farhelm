@@ -748,6 +748,93 @@ fn stop_and_suspend_from_the_menu_describes_only_the_remaining_tabs(cx: &mut Tes
     );
 }
 
+/// R-T55JR: a destructive question names what it will stop and omits terminal tabs the session does not have. A
+/// running session in its own environment with no open tabs used to be told, in every Stop and suspend wording, that
+/// its tabs would close, although plain Stop's question words that case "Stop the shell?" (the trailing review's "Stop
+/// and suspend promises closing absent tabs"). Specified: for a running shell with no tabs, the row menu's description and hover
+/// help, the question, its answer help and its Cancel help name the shell and never a tab, and the confirmed request
+/// still guards against a tab opening meanwhile (`refuse_if_tabs_open: true`). With one open tab the same row's words
+/// still name the tabs, so the split follows the listed tabs rather than dropping tab wording everywhere.
+#[gpui::test]
+fn stop_and_suspend_of_a_running_session_without_tabs_mentions_no_tabs(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Sandbox, connected());
+    let (mut fake, cx) = open(cx, &[(bash_session("a"), 0)], false, &host);
+    pending(&mut fake);
+    test_support::click(cx, "session-menu-a");
+    let action = "session-menu-stop-and-suspend";
+    assert!(
+        texts(cx)
+            .iter()
+            .any(|text| text == "End this session's shell, then suspend the whole environment"),
+        "the menu description names the shell and no tabs"
+    );
+    let help = "Stop this session's shell, then suspend the whole sandbox";
+    assert_eq!(hover_help(cx, action).as_deref(), Some(help));
+    test_support::click(cx, action);
+    let (read, _) = one(&mut fake, Method::Get, "/api/sessions?host=2");
+    fake.reply(read, 200, Some(listing(&[bash_session("a")], false)));
+    test_support::settle(cx);
+    assert_eq!(
+        label_of(cx, "prompt").as_deref(),
+        Some("Stop and suspend sandbox?")
+    );
+    assert!(
+        texts(cx).iter().any(|text| text.starts_with(
+            "Stop this session's shell, then suspend the whole sandbox? Every other process freezes and continues \
+             on Resume. The stopped shell does not continue."
+        )),
+        "the question names no tabs"
+    );
+    assert!(
+        !texts(cx).iter().any(|text| text.contains("terminal tab")),
+        "no shown text mentions a terminal tab: {:?}",
+        texts(cx)
+    );
+    assert_eq!(hover_help(cx, "prompt-confirm").as_deref(), Some(help));
+    assert_eq!(
+        hover_help(cx, "prompt-cancel").as_deref(),
+        Some("Cancel: keep the shell and the sandbox running")
+    );
+    test_support::click(cx, "prompt-confirm");
+    let (_, body) = one(&mut fake, Method::Post, "/api/sessions/a/stop-and-suspend");
+    assert_eq!(
+        body,
+        json!({"refuse_if_tabs_open": true, "refuse_if_agent_running": false}),
+        "the request still refuses if a tab opened after the click"
+    );
+}
+
+/// The counterpart of `stop_and_suspend_of_a_running_session_without_tabs_mentions_no_tabs`: a running session with an
+/// open tab still hears that its tabs close, in the menu and in the question, so dropping tab wording stays limited to
+/// rows that list none.
+#[gpui::test]
+fn stop_and_suspend_of_a_running_session_with_a_tab_names_its_tabs(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Sandbox, connected());
+    let (mut fake, cx) = open(cx, &[(bash_session("a"), 1)], false, &host);
+    pending(&mut fake);
+    test_support::click(cx, "session-menu-a");
+    let action = "session-menu-stop-and-suspend";
+    assert!(texts(cx).iter().any(
+        |text| text == "End this session's shell and tabs, then suspend the whole environment"
+    ));
+    let help =
+        "Stop this session's shell and close its terminal tabs, then suspend the whole sandbox";
+    assert_eq!(hover_help(cx, action).as_deref(), Some(help));
+    test_support::click(cx, action);
+    let (read, _) = one(&mut fake, Method::Get, "/api/sessions?host=2");
+    fake.reply(read, 200, Some(listing(&[bash_session("a")], false)));
+    test_support::settle(cx);
+    assert!(texts(cx).iter().any(|text| text.starts_with(
+        "Stop this session's shell and close its terminal tabs, then suspend the whole sandbox? Every other process \
+         freezes and continues on Resume. The stopped shell and closed tabs do not continue."
+    )));
+    assert_eq!(
+        hover_help(cx, "prompt-cancel").as_deref(),
+        Some("Cancel: keep the shell, its terminal tabs and the sandbox running")
+    );
+    assert!(pending(&mut fake).is_empty(), "nothing before an answer");
+}
+
 /// Stop and suspend uses the shown ended agent and tab count if a listing arrives before its click. The activity
 /// read can ask a broader question, but a quiet environment sends exactly the guarded Stop and suspend.
 #[gpui::test]
@@ -790,8 +877,9 @@ fn stop_and_suspend_keeps_its_verb_and_guards_across_a_push(cx: &mut TestAppCont
 /// skipped", and R-HXPNJ keeps "the host-wide activity confirmation" for it; its request carries the Stop guards its
 /// click saw, even when the listing refreshes during the read (the old e2e "Stop and suspend sends the guards its click
 /// saw"). Specified: with confirmations skipped and a running shell listed with no tabs, Stop and suspend reads the
-/// host's activity and asks "Stop and suspend sandbox?" The question names the shell and says the other processes
-/// freeze. A push meanwhile giving it a tab and an ended shell changes nothing. The answer sends exactly `POST
+/// host's activity and asks "Stop and suspend sandbox?" The question names the shell, mentions no terminal tabs
+/// (R-T55JR: the row the click saw had none), and says the other processes freeze. A push meanwhile giving it a tab
+/// and an ended shell changes nothing. The answer sends exactly `POST
 /// /api/sessions/a/stop-and-suspend` with `{refuse_if_tabs_open: true, refuse_if_agent_running: false}` and no separate
 /// Suspend; the helm's 409 shows on a's row as "Stop: <its words>", and the same line below the open session's header.
 #[gpui::test]
@@ -817,9 +905,9 @@ fn stop_and_suspend_asks_after_its_read_and_sends_the_clicked_guards(cx: &mut Te
         Some("Stop and suspend sandbox?")
     );
     assert!(texts(cx).iter().any(|text| text.starts_with(
-        "Stop this session's shell and close its terminal tabs, then suspend the whole sandbox? Every other process \
-         freezes and continues on Resume. The stopped shell and closed tabs do not continue."
-    )), "the question names the shell and the processes that can resume");
+        "Stop this session's shell, then suspend the whole sandbox? Every other process freezes and continues on \
+         Resume. The stopped shell does not continue."
+    )), "the question names the shell and the processes that can resume, and no tabs the click did not see");
     assert!(pending(&mut fake).is_empty(), "nothing before the answer");
     test_support::click(cx, "prompt-confirm");
     let (id, body) = one(&mut fake, Method::Post, "/api/sessions/a/stop-and-suspend");

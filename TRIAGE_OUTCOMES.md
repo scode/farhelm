@@ -1681,31 +1681,6 @@
   line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/settings-dialogs-and-focus.md`.
 
-## trailing-stop-and-suspend-promises-closing-absent-tabs.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed on main (04a8d5a6). In crates/gui/farhelm-gui/src/session_list/environment.rs:402-411,
-  stop_target maps (shows_agent_ended = false, _) to StopTarget::Program(program) regardless of
-  row.info.tabs.is_empty(). All four text sites then unconditionally mention closing terminal tabs:
-  ProviderUi::suspend_question (crates/gui/farhelm-gui/src/environment_ui.rs:887-890), suspend_cancel (:918-921),
-  suspend_action (:936-939), and the row menu item description (crates/gui/farhelm-gui/src/session_list/menu.rs:1476).
-  Meanwhile stop::guard (crates/gui/farhelm-gui/src/session_list/stop.rs:66-71) accurately sets refuse_if_tabs_open:
-  row.info.tabs.is_empty(), so the supervisor refuses if a tab opens meanwhile; only the UI wording overstates. Plain
-  Stop already distinguishes the no-tabs case in stop::consequence (stop.rs:124). Relevant rules:
-  CONTRACT/destructive-consent.md R-T55JR and R-9BG71, CONTRACT/environments-sandbox-sessions.md R-JNWNQ,
-  CONTRACT/environments-containers.md R-BNK7N and R-D683N.
-- Decision: Accepted Q3 per-item recommendation (`fix code`: The fix is tiny and brings Stop and suspend into alignment
-  with plain Stop and the already-fixed ended-session cases, so the prompt accurately matches what the user sees and
-  authorizes.) on the 2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
-- Completion criteria: Split StopTarget::Program (or carry a has_tabs flag) in
-  crates/gui/farhelm-gui/src/environment_ui.rs and session_list/environment.rs so a running sandbox or container session
-  with no open terminal tabs omits tab wording in the row menu description, hover help, Stop and suspend confirmation
-  text, and Cancel help (matching stop::consequence). Update the StopTarget::Program doc comment and add GUI test
-  coverage for a running environment session with no tabs. If execution reveals significant complexity the plan didn’t
-  anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the
-  feedback file and its index entry.
-- Execution: planned in `plans/queue/terminal-tabs-menus-and-streams.md`.
-
 ## trailing-wayland-submit-overtakes-field-paste.md
 
 - Outcome: `fix spec`.

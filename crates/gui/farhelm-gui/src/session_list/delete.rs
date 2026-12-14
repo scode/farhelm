@@ -615,7 +615,7 @@ mod tests {
         );
         assert_eq!(
             super::super::environment::stop_target(&direct),
-            crate::environment_ui::StopTarget::Program("agent")
+            crate::environment_ui::StopTarget::ProgramWithoutTabs("agent")
         );
 
         assert!(super::super::stop::guard(&terminal).refuse_if_agent_running);
