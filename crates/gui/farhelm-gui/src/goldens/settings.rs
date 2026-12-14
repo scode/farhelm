@@ -1236,7 +1236,9 @@ pub(super) fn advance_settings_scene(
         Some(true) => {}
     }
     if let Some(save) = window.driver_nodes().iter().find(|node| {
-        node.element_id.as_deref() == Some("custom-agent-save")
+        node.element_id
+            .as_deref()
+            .is_some_and(|id| id.starts_with("custom-agent-save-"))
             && !node.flags.click
             && node.focus.is_some_and(|focus| focus.is_focused(window))
     }) && crate::focus::last_input_was_keyboard(window, cx)

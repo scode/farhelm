@@ -351,7 +351,7 @@ fn creating_and_deleting_a_custom_agent_follows_the_catalog(cx: &mut TestAppCont
             "{id} isolates the command on its own: {lines:?}"
         );
     }
-    click(cx, "custom-agent-save");
+    click(cx, "custom-agent-save-add-custom-agent");
     let (create, body) = one_command(&mut helm, Method::Post, "/api/custom-agents");
     assert_eq!(
         body,
@@ -400,21 +400,21 @@ fn creating_and_deleting_a_custom_agent_follows_the_catalog(cx: &mut TestAppCont
                 .expect("hold the saved registration's key");
         })
     });
-    click(cx, "custom-agent-save");
+    click(cx, "custom-agent-save-custom-example-code");
     assert_eq!(
         label(cx, "custom-agent-error").as_deref(),
         Some("Not saved: another operation was in progress. Try again.")
     );
-    click(cx, "custom-agent-delete");
+    click(cx, "custom-agent-delete-custom-example-code");
     click(cx, "prompt-confirm");
     assert_eq!(
         label(cx, "custom-agent-error").as_deref(),
         Some("Not deleted: another operation was in progress. Try again.")
     );
     assert!(!drawn(cx, "prompt"), "the answered question is gone");
-    assert!(drawn(cx, "custom-agent-save") && sent(&mut helm).is_empty());
+    assert!(drawn(cx, "custom-agent-save-custom-example-code") && sent(&mut helm).is_empty());
     cx.update(|_, cx| operations.update(cx, |store, cx| store.release(&key, cx)));
-    reach(cx, "custom-agent-save");
+    reach(cx, "custom-agent-save-custom-example-code");
     keys(cx, "space");
     let (update, edited) = one_command(&mut helm, Method::Put, "/api/custom-agents/example-code");
     assert_eq!(edited["command"], "~/bin/example-v2");
@@ -437,7 +437,10 @@ fn creating_and_deleting_a_custom_agent_follows_the_catalog(cx: &mut TestAppCont
             let saved = catalog.get::<CustomAgent>("example-code").unwrap();
             assert_eq!(saved.command, command, "the catalog applied this push");
         });
-        assert_eq!(focused_id(cx).as_deref(), Some("custom-agent-save"));
+        assert_eq!(
+            focused_id(cx).as_deref(),
+            Some("custom-agent-save-custom-example-code")
+        );
         assert!(painted(cx).contains("~/bin/example-v2"));
         keys(cx, "space");
         assert!(sent(&mut helm).is_empty(), "Save is still busy");
@@ -469,10 +472,10 @@ fn creating_and_deleting_a_custom_agent_follows_the_catalog(cx: &mut TestAppCont
         Some("This registration was deleted. Register it again to keep these edits.")
     );
     assert_eq!(
-        label(cx, "custom-agent-save").as_deref(),
+        label(cx, "custom-agent-save-custom-example-code").as_deref(),
         Some("Register again")
     );
-    click(cx, "custom-agent-save");
+    click(cx, "custom-agent-save-custom-example-code");
     let (register, recovered) = one_command(&mut helm, Method::Post, "/api/custom-agents");
     assert_eq!(recovered, edited, "the refused PUT did not lose the edit");
     helm.push(CollectionChanges {
@@ -489,7 +492,7 @@ fn creating_and_deleting_a_custom_agent_follows_the_catalog(cx: &mut TestAppCont
     assert_eq!(heading(cx).as_deref(), Some(DISPLAY_NAME));
     helm.push(status(&["example-code"], unavailable()));
     settle(cx);
-    assert!(drawn(cx, catalog_error) && drawn(cx, "custom-agent-delete"));
+    assert!(drawn(cx, catalog_error) && drawn(cx, "custom-agent-delete-custom-example-code"));
     assert_eq!(heading(cx).as_deref(), Some(DISPLAY_NAME));
     helm.push(status(&["example-code"], Availability::Available));
     settle(cx);
@@ -531,7 +534,7 @@ fn creating_and_deleting_a_custom_agent_follows_the_catalog(cx: &mut TestAppCont
         Section::CustomAgent("example-code".into()),
         cx
     )));
-    reach(cx, "custom-agent-delete");
+    reach(cx, "custom-agent-delete-custom-example-code");
     keys(cx, "space");
     assert!(sent(&mut helm).is_empty(), "Delete asks first");
     assert_eq!(
@@ -564,7 +567,7 @@ fn creating_and_deleting_a_custom_agent_follows_the_catalog(cx: &mut TestAppCont
     );
     assert_eq!(
         focused_id(cx).as_deref(),
-        Some("custom-agent-delete"),
+        Some("custom-agent-delete-custom-example-code"),
         "focus returns to Delete"
     );
     assert!(
@@ -639,7 +642,7 @@ fn creating_and_deleting_a_custom_agent_follows_the_catalog(cx: &mut TestAppCont
         "the reopened registration"
     );
     fill(cx, "custom-agent-command", "~/bin/example-v4");
-    click(cx, "custom-agent-delete");
+    click(cx, "custom-agent-delete-custom-example-code");
     click(cx, "prompt-confirm");
     let (delete, _) = one_command(&mut helm, Method::Delete, "/api/custom-agents/example-code");
     // A close while the Delete is out waits for it (R-NR1D5), even when the push that removes the editor
@@ -851,6 +854,7 @@ fn a_registration_whose_id_became_a_built_in_word_saves_edits_but_is_not_registe
         cx,
         "antigravity-acp",
         "settings-section-custom-antigravity-acp",
+        "custom-agent-save-custom-antigravity-acp",
     );
 }
 
@@ -858,11 +862,22 @@ fn a_registration_whose_id_became_a_built_in_word_saves_edits_but_is_not_registe
 /// agent even though a new registration under the same ID would collide with the built-in agent.
 #[gpui::test]
 fn grok_build_registration_remains_editable_but_cannot_be_recreated(cx: &mut TestAppContext) {
-    check_reserved_registration(cx, "grok-build", "settings-section-custom-grok-build");
+    check_reserved_registration(
+        cx,
+        "grok-build",
+        "settings-section-custom-grok-build",
+        "custom-agent-save-custom-grok-build",
+    );
 }
 
 /// Have the helm delete the registration while an edit is out, so we exercise both uses of the same Save button.
-fn check_reserved_registration(cx: &mut TestAppContext, id: &str, nav: &'static str) {
+/// `nav` is the registration's navigation button and `save` its footer Save, whose id names the page (R-2JC9M).
+fn check_reserved_registration(
+    cx: &mut TestAppContext,
+    id: &str,
+    nav: &'static str,
+    save: &'static str,
+) {
     let collection = Collection::CustomAgents;
     let (mut helm, cx, _gear) = open_rail_with(
         cx,
@@ -893,7 +908,7 @@ fn check_reserved_registration(cx: &mut TestAppContext, id: &str, nav: &'static 
     click_nav(cx, nav);
     assert_eq!(heading(cx).as_deref(), Some("My wrapper"), "the premise");
     fill(cx, "custom-agent-command", "~/bin/wrapper-v2");
-    click(cx, "custom-agent-save");
+    click(cx, save);
     let (update, edited) = one_command(&mut helm, Method::Put, &format!("/api/custom-agents/{id}"));
     assert_eq!(edited["command"], "~/bin/wrapper-v2");
 
@@ -914,11 +929,11 @@ fn check_reserved_registration(cx: &mut TestAppContext, id: &str, nav: &'static 
     click_section(cx, Section::AddCustomAgent);
     click_nav(cx, nav);
     assert_eq!(
-        label(cx, "custom-agent-save").as_deref(),
+        label(cx, save).as_deref(),
         Some("Register again"),
         "the premise: the next Save is a create"
     );
-    click(cx, "custom-agent-save");
+    click(cx, save);
     assert_eq!(
         label(cx, "custom-agent-error").as_deref(),
         Some("this ID is reserved by Farhelm")
@@ -926,11 +941,28 @@ fn check_reserved_registration(cx: &mut TestAppContext, id: &str, nav: &'static 
     assert_eq!(sent(&mut helm), []);
 }
 
+/// Move a held pointer one pixel and present the frame, returning where it now rests.
+///
+/// The held-press tests switch pages with the keyboard, and GPUI counts no hitbox as hovered while the last input was
+/// a key, until the pointer moves or presses again. A release straight after the switch therefore finishes no click
+/// on any button, whatever its id, and the tests would pass without the page-named ids they exist to guard. A person
+/// holding the button rarely keeps the pointer perfectly still, so the nudge is the realistic case as well as the one
+/// that lets a shared id complete the click on the next page's button.
+fn nudge_held_pointer(
+    cx: &mut VisualTestContext,
+    at: gpui::Point<gpui::Pixels>,
+) -> gpui::Point<gpui::Pixels> {
+    let nudged = at + gpui::point(px(1.), px(0.));
+    cx.simulate_mouse_move(nudged, gpui::MouseButton::Left, gpui::Modifiers::none());
+    test_support::show_next_frame(cx);
+    nudged
+}
+
 /// R-G9KB0 and R-2JC9M: a control acts only on what it showed. The footer's Save sits in the same place on
 /// every page, so a pointer press started on one page's Save and released after the page changed would otherwise land
 /// on the next page's Save and send drafts the person never chose to save. Specified: with drafts on Checkouts and
-/// Notifications, a press held on Checkouts' Save while the keyboard shows Notifications, then released on the same
-/// spot over Notifications' Save, sends nothing; an ordinary click on that Save then sends the Notifications draft.
+/// Notifications, a press held on Checkouts' Save while the keyboard shows Notifications, then nudged a pixel and
+/// released over Notifications' Save, sends nothing; an ordinary click on that Save then sends the Notifications draft.
 #[gpui::test]
 fn a_press_held_across_a_page_change_saves_nothing(cx: &mut TestAppContext) {
     let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
@@ -960,6 +992,7 @@ fn a_press_held_across_a_page_change_saves_nothing(cx: &mut TestAppContext) {
         at,
         "the premise: the next page's Save is under the held pointer"
     );
+    let at = nudge_held_pointer(cx, at);
     cx.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
     settle(cx);
     assert_eq!(sent(&mut helm), [], "the held press saved nothing");
@@ -968,6 +1001,179 @@ fn a_press_held_across_a_page_change_saves_nothing(cx: &mut TestAppContext) {
     let saved = sent(&mut helm);
     assert_eq!(saved.len(), 1, "{saved:?}");
     assert_eq!(saved[0].path, "/api/ntfy-alerts");
+}
+
+/// R-G9KB0 and R-2JC9M, for the custom agent editor's own footer, which every custom agent page draws in the same
+/// pinned spot instead of the page footer. Before its buttons' ids named the page, a press held on one agent's Save,
+/// Discard or Delete while the keyboard switched to another agent's page finished on that page's button, saving,
+/// throwing away or offering to delete a registration the person never chose. Specified: with drafts on two registered
+/// agents, Alpha and Beta, a press held on Alpha's Save, Discard or Delete and released over Beta's same button after a
+/// keyboard switch sends nothing, leaves Beta's draft in place and opens no Delete question; an ordinary click on
+/// Beta's Save then sends Beta's draft.
+#[gpui::test]
+fn a_press_held_across_custom_agent_pages_saves_and_discards_nothing(cx: &mut TestAppContext) {
+    const ALPHA_NAV: &str = "settings-section-custom-alpha-code";
+    const BETA_NAV: &str = "settings-section-custom-beta-code";
+    let collection = Collection::CustomAgents;
+    let agent = |id: &str, name: &str| KeyedEntry {
+        key: id.into(),
+        value: json!({
+            "id": id,
+            "display_name": name,
+            "command": format!("~/bin/{id}"),
+            "supports_resumption": false,
+            "supports_reporting": false,
+        }),
+    };
+    let (mut helm, cx, _gear) = open_rail_with(
+        cx,
+        &Preferences::default(),
+        vec![CollectionState {
+            collection,
+            meta: meta(&[]),
+            entries: vec![],
+        }],
+    );
+    open_settings(cx);
+    helm.push(CollectionChanges {
+        collection,
+        meta: meta(&["alpha-code", "beta-code"]),
+        upsert: vec![
+            agent("alpha-code", "Alpha Code"),
+            agent("beta-code", "Beta Code"),
+        ],
+        remove: vec![],
+    });
+    settle(cx);
+    click_nav(cx, BETA_NAV);
+    fill(cx, "custom-agent-command", "~/bin/beta-v2");
+    click_nav(cx, ALPHA_NAV);
+    fill(cx, "custom-agent-command", "~/bin/alpha-v2");
+    let changed = |cx: &mut VisualTestContext, id: &str| {
+        cx.update(|_, cx| super::draft_changed_for_opened(Section::CustomAgent(id.into()), cx))
+    };
+    let beta_changed = |cx: &mut VisualTestContext| changed(cx, "beta-code");
+    // Alpha's draft is what makes the pressed Save and Discard enabled; Beta's is what a misrouted press would hit.
+    assert!(
+        changed(cx, "alpha-code"),
+        "the premise: Alpha holds a draft"
+    );
+    assert!(beta_changed(cx), "the premise: Beta holds a draft");
+
+    for (alpha, beta, what) in [
+        (
+            "custom-agent-save-custom-alpha-code",
+            "custom-agent-save-custom-beta-code",
+            "Save",
+        ),
+        (
+            "custom-agent-discard-custom-alpha-code",
+            "custom-agent-discard-custom-beta-code",
+            "Discard",
+        ),
+        (
+            "custom-agent-delete-custom-alpha-code",
+            "custom-agent-delete-custom-beta-code",
+            "Delete",
+        ),
+    ] {
+        click_nav(cx, ALPHA_NAV);
+        assert_eq!(heading(cx).as_deref(), Some("Alpha Code"), "the premise");
+        let at = test_support::center(cx, alpha);
+        cx.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+        reach(cx, BETA_NAV);
+        keys(cx, "space");
+        assert_eq!(heading(cx).as_deref(), Some("Beta Code"));
+        // Presented, as a real held press spans frames, so only the page-named id stands between the press and
+        // Beta's button.
+        test_support::show_next_frame(cx);
+        assert_eq!(
+            test_support::center(cx, beta),
+            at,
+            "the premise: Beta's {what} is under the held pointer"
+        );
+        let at = nudge_held_pointer(cx, at);
+        cx.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+        settle(cx);
+        assert_eq!(sent(&mut helm), [], "the held {what} sent nothing");
+        assert!(beta_changed(cx), "the held {what} left Beta's draft");
+        assert!(!drawn(cx, "prompt"), "the held {what} asked nothing");
+    }
+
+    click(cx, "custom-agent-save-custom-beta-code");
+    let (_, body) = one_command(&mut helm, Method::Put, "/api/custom-agents/beta-code");
+    assert_eq!(body["command"], "~/bin/beta-v2");
+}
+
+/// R-2JC9M, for the custom agent editor's own footer: a press acts only on a footer the window has presented. The
+/// snapshot lives on the dialog rather than in the editor, so a page the person left and came back to must not reuse
+/// the one presented before they left; otherwise a press dispatched before the return is drawn would save a draft the
+/// person cannot see yet. Specified: with a draft on Alpha and its footer shown, the Sessions page is shown and
+/// presented; Alpha is then shown and drawn but not presented, and a click on the spot of its Save sends nothing; once
+/// presented, a click there sends Alpha's draft.
+#[gpui::test]
+fn a_custom_agent_footer_drawn_but_not_yet_shown_takes_no_press(cx: &mut TestAppContext) {
+    const ALPHA_SAVE: &str = "custom-agent-save-custom-alpha-code";
+    let collection = Collection::CustomAgents;
+    let (mut helm, cx, _gear) = open_rail_with(
+        cx,
+        &Preferences::default(),
+        vec![CollectionState {
+            collection,
+            meta: meta(&[]),
+            entries: vec![],
+        }],
+    );
+    open_settings(cx);
+    helm.push(CollectionChanges {
+        collection,
+        meta: meta(&["alpha-code"]),
+        upsert: vec![KeyedEntry {
+            key: "alpha-code".into(),
+            value: json!({
+                "id": "alpha-code",
+                "display_name": "Alpha Code",
+                "command": "~/bin/alpha-code",
+                "supports_resumption": false,
+                "supports_reporting": false,
+            }),
+        }],
+        remove: vec![],
+    });
+    settle(cx);
+    click_nav(cx, "settings-section-custom-alpha-code");
+    fill(cx, "custom-agent-command", "~/bin/alpha-v2");
+    test_support::show_next_frame(cx);
+    let at = test_support::center(cx, ALPHA_SAVE);
+    // Leave for a page with no custom agent footer, so only the dialog's clearing of the snapshot keeps the
+    // return from reusing the presented one: Alpha's draft and footer state are the same on both visits.
+    click_section(cx, Section::Sessions);
+    test_support::show_next_frame(cx);
+    assert!(
+        !drawn(cx, ALPHA_SAVE),
+        "the premise: Alpha's footer is gone"
+    );
+
+    cx.update(|window, cx| {
+        let dialog = layers::last_opened::<super::SettingsDialog>(cx).expect("Settings is open");
+        dialog.update(cx, |dialog, cx| {
+            dialog.show(Section::CustomAgent("alpha-code".into()), window, cx)
+        });
+        window.draw(cx).clear(cx);
+        test_support::click_before_redraw(at, window, cx);
+    });
+    settle(cx);
+    assert_eq!(sent(&mut helm), [], "the unpresented Save took no press");
+    test_support::show_next_frame(cx);
+    assert_eq!(
+        test_support::center(cx, ALPHA_SAVE),
+        at,
+        "the premise: the click spot is Alpha's Save"
+    );
+
+    click(cx, ALPHA_SAVE);
+    let (_, body) = one_command(&mut helm, Method::Put, "/api/custom-agents/alpha-code");
+    assert_eq!(body["command"], "~/bin/alpha-v2");
 }
 
 /// R-7GS15: "The gear always opens the Sessions section and focuses its first switch". A Settings that opened on
