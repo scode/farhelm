@@ -10,8 +10,9 @@ Rules for changing the launcher's model field and dropdown.
   rows suffixed with their harness, and accepts a custom ID only after an explicit harness choice.
 - R-95K17: Enter applies an arrow-highlighted model row over the typed text, so a half-typed filter never becomes a
   custom ID.
-- R-JE7NV: Model rows are not tab stops: Arrow and Enter reach them through the input's active descendant, and Tab
-  leaves the field.
+- R-JE7NV: Model rows are not tab stops: they render as non-focusing `OptionRow`s in a floating popover (R-1A6DV,
+  R-EC8PY) exposing accessible names and selected state while focus stays in the input, Arrow and Enter act on them, and
+  Tab leaves the field (cross-layer active-descendant accepted gap in detail).
 - R-KT8B8: Composer search lists older catalog matches under their own heading, still offers past-launch matches, and
   keeps headings out of the keyboard's option indices.
 - R-0S9JG: The model list's arrow highlight stays on the row the user moved to, by what the row stands for, while the
@@ -42,8 +43,17 @@ test:crates/gui/farhelm-gui/src/launcher/model_tests.rs::model_enter_target_dist
 
 ### R-JE7NV: Model rows are not tab stops
 
+Model rows are drawn as non-focusing `OptionRow` elements inside a separate floating popover (R-1A6DV, R-EC8PY). Each
+row exposes `Role::ListBoxOption`, its accessible name (including `" · Experimental"` when badged), and `aria_selected`,
+while keyboard focus stays on the model input so Arrow and Enter act on the highlighted row and Tab leaves the field.
+
 Why: blur closes the list, so a tabbable row would unmount under the keyboard and drop focus out of the surrounding
 dialog.
+
+Accepted gap: the model input does not wire an `active_descendant` accessibility relationship to the highlighted row.
+Vendored GPUI's `A11yNodeBuilder` (`vendor/gpui-pre/src/window/a11y.rs`) honors `active_descendant` only when an
+ancestor of the target node is focused, so a focused input cannot designate an active descendant inside a separate
+floating popover layer without patching vendored GPUI or changing how popover layers attach to the accessibility tree.
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::leaving_the_model_field_closes_its_list, review
 

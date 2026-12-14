@@ -22,3 +22,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   answer waits for it, settling the open question between the hook-setup reading of I0131.2 and the YOLO reading I0131.1
   suggested; source: resolved on the maintainer's behalf 2026-12-08, at their request, as a question needing no product
   judgment
+- 2026-12-12 (R-JE7NV): the rule said Arrow and Enter reach the model rows "through the input's active descendant",
+  wording carried over from the old web launcher's combobox (I0513.3); the GPUI model list never wired that
+  relationship, since vendored GPUI honors an active descendant only under a focused ancestor and the rows live in a
+  separate popover layer. The maintainer chose to describe the non-focusing rows as built and record the missing
+  relationship as an accepted gap rather than patch vendored GPUI; source: the triage outcome
+  `trailing-experimental-model-accessibility.md` (2026-12-12), executed by the `experimental-agent-labels` plan

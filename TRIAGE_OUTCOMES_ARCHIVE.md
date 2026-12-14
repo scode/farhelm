@@ -54752,3 +54752,35 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   Enter whose highlighted row has left the list drops the highlight and says the choice is gone. Change
   `tprullnlwunsltwqmzxsppwukzlvuxzm`, bookmark `plan/experimental-agent-labels/05-experimental-show-all-index`,
   [#5504](https://github.com/scode/farhelm/pull/5504/changes).
+
+## trailing-experimental-model-accessibility.md
+
+- Outcome: `fix spec`.
+- Assessment: Confirmed in source on main 04a8d5a6; no screen-reader runtime check performed.
+  crates/gui/farhelm-gui/src/launcher/INTERNALS.md:89-90 R-JE7NV states "Model rows are not tab stops: Arrow and Enter
+  reach them through the input's active descendant, and Tab leaves the field" (migrated from the legacy WebKit combobox,
+  spec-lore/ledger/old-index.jsonl:1230). In current GPUI code, zero call sites in crates/gui/farhelm-gui/src/ call
+  aria_active_descendant. OptionRow (components/option_row.rs:183-185) sets Role::ListBoxOption, aria_label (including "
+  · Experimental"), and aria_selected(selected), inside a separate non-focusing floating popover
+  (launcher/view/field_list.rs:128-149). Vendored GPUI's A11yNodeBuilder
+  (vendor/gpui-pre/src/window/a11y.rs:381-385,564-576) only honors active_descendant when an ancestor of the node is
+  focused, so adding the call inside the separate popover layer alone would not wire the relationship without patching
+  vendored GPUI or changing how popover layers attach to the accessibility tree. Arrow/Enter navigation, Tab leaving the
+  field, and each row's accessible name all work. Not clearly_settled because fixing it in code requires a non-trivial
+  cross-layer GPUI/accessibility design (or vendored GPUI patch) affecting all OptionRow popovers, while R-JE7NV's
+  active-descendant phrasing reflects legacy DOM mechanics.
+- Decision: Accepted Q3 per-item recommendation (`fix spec`: Supporting active-descendant across a separate overlay
+  layer requires patching the vendored UI toolkit and touches every floating dropdown in the app, whereas the rule's
+  wording is a leftover from the old web-based launcher; documenting the limitation aligns the rule with reality without
+  taking on a vendored toolkit patch right now.) on the 2026-12-12 triage page (submission 1).
+- Completion criteria: If fix spec: revise R-JE7NV in crates/gui/farhelm-gui/src/launcher/INTERNALS.md to remove the
+  legacy active-descendant claim and align with R-1A6DV / R-EC8PY (non-focusing floating OptionRow list exposing
+  aria_selected and accessible names while focus stays in the input), explicitly documenting the GPUI cross-layer
+  active-descendant limitation as an accepted gap (citing vendor/gpui-pre's focused-ancestor constraint), and run
+  python3 -B scripts/spec-for check. If fix code: patch vendored GPUI (with its patch file per vendor/README.md) and the
+  layer/OptionRow plumbing so a focused field can designate an active descendant in its floating popover, and verify the
+  resulting accessibility tree on arrow navigation. Remove the feedback file and its index entry.
+- Execution: Fixed as decided (fix spec). R-JE7NV had moved to `crates/gui/farhelm-gui/src/launcher/model/INTERNALS.md`
+  since planning; edited there. Change `tyvuozspwpklvxykplkqtnvroyxmrwwq`, bookmark
+  `plan/experimental-agent-labels/06-experimental-model-accessibility`,
+  [#5516](https://github.com/scode/farhelm/pull/5516/changes).
