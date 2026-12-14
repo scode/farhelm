@@ -38,8 +38,9 @@ copy holds, and how a row's links are found and followed.
 - R-51AQN: Beyond R-QHC43, the never-focus slash popover opens only on user edits of a one-line `/` draft, holds
   highlight by row identity, which the arrows move over the rows last shown for the draft (else those drawn now), and
   closes on Escape until next edit; built-ins never queue and `/clear` keeps chips (withdrawn, hidden, lost or unseen
-  default pick refusals in detail). A recalled or put-back submitted prompt stays a prompt until its leading name is
-  edited or what is typed after it brings up Farhelm's `model` or `effort` choices.
+  default pick refusals and a click cancelled before its release in detail). A recalled or put-back submitted prompt
+  stays a prompt until its leading name is edited or what is typed after it brings up Farhelm's `model` or `effort`
+  choices.
 
 **Keys, attachments, drafts and copy**
 
@@ -332,19 +333,21 @@ test:tests.rs::tab_completes_the_open_menus_row_and_shift_tab_still_reaches_the_
 
 ### R-51AQN: The slash-command menu's lifecycle
 
-Beyond R-QHC43: the menu is a never-focus popover (R-RWZ0K) of option rows, so the editor keeps focus and every key, and
-a click on a row leaves focus in the editor (R-1A6DV). It opens above one element holding the ask bar and the editor,
-capped to the room above it (R-JARBF), so it never covers a waiting request's details or options (R-N40W8), not even in
-the frame where a request's arrival raises the ask bar. Where not one row fits it is not drawn. Enter, Tab and the
-arrows then treat it as closed, except that Enter refuses a hidden agent `/clear` pick and never runs Farhelm's `/clear`
-in place of another hidden pick (a recalled or put-back prompt's own name aside, which Enter sends as that prompt).
-Escape closes it as it would a drawn menu. It closes when the editor goes (an inert, failed, lost or ended surface, or
-one kept attached out of view while another session is shown, R-CZFGC). Automatic closure is no dismissal by the user.
-If a pick was lost (the row the menu showed highlighted, the user's arrow pick or the default), require a fresh choice
-before acting on a conflicting command, the cases the refusal below covers for a hidden pick, and leave the draft, chips
-and queue alone; a lost pick that is the command an intact completed agent command or recalled prompt sends is no
-conflict, and Enter sends it. An edit is that fresh choice. The lost pick is kept with the draft when the view is made
-again (R-F8PMQ), as a completed agent command is.
+Beyond R-QHC43: the menu is a never-focus popover (R-RWZ0K) of option rows, so the editor keeps focus and every key. A
+click on a row leaves focus in the editor (R-1A6DV) and runs that row only if the same menu stays open, with the same
+row under the pointer and the draft unchanged, from press through release: closing the menu or editing the draft in
+between, Undo included, cancels the press. It opens above one element holding the ask bar and the editor, capped to the
+room above it (R-JARBF), so it never covers a waiting request's details or options (R-N40W8), not even in the frame
+where a request's arrival raises the ask bar. Where not one row fits it is not drawn. Enter, Tab and the arrows then
+treat it as closed, except that Enter refuses a hidden agent `/clear` pick and never runs Farhelm's `/clear` in place of
+another hidden pick (a recalled or put-back prompt's own name aside, which Enter sends as that prompt). Escape closes it
+as it would a drawn menu. It closes when the editor goes (an inert, failed, lost or ended surface, or one kept attached
+out of view while another session is shown, R-CZFGC). Automatic closure is no dismissal by the user. If a pick was lost
+(the row the menu showed highlighted, the user's arrow pick or the default), require a fresh choice before acting on a
+conflicting command, the cases the refusal below covers for a hidden pick, and leave the draft, chips and queue alone; a
+lost pick that is the command an intact completed agent command or recalled prompt sends is no conflict, and Enter sends
+it. An edit is that fresh choice. The lost pick is kept with the draft when the view is made again (R-F8PMQ), as a
+completed agent command is.
 
 It opens only on the user's own edit that leaves a one-line draft starting with `/`, with that edit's mark (R-35JH4). A
 restored draft (R-F8PMQ), a prompt put back after a reattach and a history walk are not edits and never open it; the
@@ -480,6 +483,12 @@ test:tests.rs::an_edit_scrolls_the_new_default_into_view,
 test:tests.rs::a_menu_opened_fresh_scrolls_its_default_into_view,
 test:tests.rs::a_default_partly_scrolled_out_of_view_is_not_run,
 test:tests.rs::a_default_moved_since_it_was_shown_is_not_run,
+test:tests.rs::undo_between_press_and_release_cancels_the_click,
+test:tests.rs::escape_between_press_and_release_cancels_the_click,
+test:tests.rs::an_ordinary_press_and_release_on_a_row_runs_it,
+test:tests.rs::a_row_that_replaced_the_pressed_one_is_not_run,
+test:tests.rs::an_edit_and_a_redraw_between_press_and_release_cancel_the_click,
+test:tests.rs::an_edit_undone_before_the_release_still_cancels_the_click,
 test:tests.rs::a_lost_completed_command_advertised_again_retires_the_refusal,
 test:tests.rs::a_built_in_command_waits_for_a_ready_agent_with_a_note,
 test:tests.rs::a_value_command_waits_for_a_ready_agent_rather_than_being_refused,

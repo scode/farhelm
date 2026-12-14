@@ -822,6 +822,13 @@ pub(crate) struct Slash {
     /// Like the completed command it is kept with the draft (`drafts::PromptDraft::pick`), so a view made again (a
     /// session switch, the pane dropped while the host is lost) opens on it too.
     pub(crate) lost: Option<LostPick>,
+    /// The draft a press on the open menu was made over, until its release: a click runs its row only while this press
+    /// is on record, the menu is still open and the draft is still this text (R-51AQN). GPUI hands a release to the
+    /// listeners of the frame last drawn and keeps a press pending across frames that draw the same row, so neither the
+    /// row nor its frame can tell that the user edited the draft or closed the menu while holding the button. Every
+    /// user edit, open and close drops it; the text comparison covers the view's own changes to the draft, which report
+    /// no edit.
+    pub(crate) pressed: Option<String>,
 }
 
 /// A pick the menu lost to a close the user did not make ([`Slash::lost`]): the row it highlighted, by its row id
@@ -878,6 +885,7 @@ impl Slash {
             return;
         };
         let view = cx.weak_entity();
+        self.pressed = None;
         self.presented = Frames::default();
         self.drawn = Frames::default();
         self.scroll = ScrollHandle::new();
@@ -922,6 +930,7 @@ impl Slash {
         self.opened_on = None;
         self.highlighted = None;
         self.unseen_pick = None;
+        self.pressed = None;
     }
 
     /// Notice a menu the layer manager closed on its own, and say why. Called as the view draws, so the first frame
@@ -1060,6 +1069,26 @@ impl Slash {
             .map(|frame| frame.in_view.clone())
     }
 
+    /// Record a press on the open menu's frame drawn for `drawn_in`, made while the draft is `draft`. A press that
+    /// reaches a frame drawn for another draft (an edit landed after it was drawn, and GPUI hands pointer input to the
+    /// frame last drawn) or a menu since closed records nothing, so its release runs nothing.
+    pub(crate) fn press(&mut self, drawn_in: &DrawnIn, draft: &str, window: &Window, cx: &App) {
+        self.pressed =
+            (self.is_open(window, cx) && drawn_in.draft == draft).then(|| draft.to_owned());
+    }
+
+    /// Whether the release of a click on a row may run it, with the draft now `draft`: the press that began the click
+    /// is on record ([`Slash::pressed`]), so no edit, close or reopening came between, the menu is still open, and the
+    /// draft is the text the press was made over. The press is used up either way, so one press runs at most one row.
+    ///
+    /// Which row runs is GPUI's to pair: it fires a click only on the element the press hit, matched by element id, and
+    /// a row's id names the command or choice it stands for ([`row_id`]), so a row the agent put where the pressed one
+    /// was never runs.
+    pub(crate) fn release(&mut self, draft: &str, window: &Window, cx: &App) -> bool {
+        let pressed = self.pressed.take();
+        self.is_open(window, cx) && pressed.as_deref() == Some(draft)
+    }
+
     /// Scroll the open menu's list so the row at `index` is in view at its next draw.
     pub(crate) fn bring_into_view(&self, index: usize) {
         self.scroll.scroll_to_item(index);
@@ -1174,6 +1203,12 @@ struct MenuFrames {
     presented: Frames,
     drawn: Frames,
     scroll: ScrollHandle,
+}
+
+/// The draft a menu frame was drawn for, which a press on that frame carries, so that a press reaching a frame drawn
+/// before an edit records nothing ([`Slash::press`]).
+pub(crate) struct DrawnIn {
+    draft: String,
 }
 
 /// What the open menu draws, read from the view's draft and the agent's advertised state at this draw: the draft, its
@@ -1365,6 +1400,16 @@ impl Render for SlashMenu {
                 .child(div().px(px(7.)).text_color(dim).child(EMPTY_TEXT))
                 .into_any_element();
         }
+        // A press anywhere on the list records the menu and draft it was made in, for the release of a click on a row
+        // to check ([`Slash::press`], [`Slash::release`]). On the list rather than each row, since the option rows
+        // take a click handler only; a press between rows records one too, but no row's click follows it.
+        let drawn_in = DrawnIn {
+            draft: shown.draft.clone(),
+        };
+        let pressing = self.view.clone();
+        let list = list.on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+            let _ = pressing.update(cx, |view, cx| view.press_slash_menu(&drawn_in, window, cx));
+        });
         let rows: Vec<AnyElement> = shown
             .entries
             .into_iter()
@@ -1393,8 +1438,8 @@ fn agent_row_id(name: &str) -> SharedString {
 }
 
 /// One row: the command or choice as a host sentence (the agent's parts escaped, R-67S0N) cut at the menu's computed
-/// width, named by that sentence, with hover help in the app's own words. A click runs it, and the floating popover
-/// leaves focus in the editor (R-RWZ0K).
+/// width, named by that sentence, with hover help in the app's own words. A click runs it if the menu and draft it was
+/// pressed in still stand ([`Slash::release`]), and the floating popover leaves focus in the editor (R-RWZ0K).
 fn row(entry: Entry, selected: bool, view: &WeakEntity<DirectAgentView>) -> OptionRow {
     let id = row_id(&entry);
     let words = HostSentence::new(SharedString::from(format!("{id}-words")));
@@ -1458,6 +1503,6 @@ fn row(entry: Entry, selected: bool, view: &WeakEntity<DirectAgentView>) -> Opti
         )
         .on_click(move |_, window, cx| {
             let entry = entry.clone();
-            let _ = view.update(cx, |view, cx| view.run_slash_entry(&entry, window, cx));
+            let _ = view.update(cx, |view, cx| view.click_slash_entry(&entry, window, cx));
         })
 }

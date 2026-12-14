@@ -283,3 +283,15 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   frame to have drawn the default highlighted (R-2TZ5M), counting Tab's pick of an agent command or a choice and a
   recalled prompt's own row as explicit (their name is in the editor), and scrolling the default into view on the
   refused Enter are executor decisions within that scope.
+- 2026-12-14 (R-51AQN): a click on a slash-command menu row runs it only if the same menu stays open over an unchanged
+  draft, with the pressed row still under the pointer, from press through release; closing the menu or editing the draft
+  in between, Undo included, cancels the press. Before, a press on Farhelm's `/clear`, an Undo bringing back the draft
+  the `/` had replaced, and a release a slight move kept on the row before the next frame ran `/clear`, discarding the
+  queued prompts and clearing the draft Undo had just restored, because the window hands a release to the listeners of
+  the frame last drawn. Source: PR 7 of the `slash-command-selection` plan, executing the triage decision on
+  `trailing-slash-release-undo.md` (cancel the click if the menu closed or the draft changed before release). Recording
+  each press on the menu with the draft it was made over and dropping it on any edit, open or close (so an edit undone
+  before the release still cancels), recording nothing for a press that reaches a frame drawn for another draft (an edit
+  the window had not yet drawn), and leaving the pressed row's identity to the window's own pairing of a press with the
+  element it hit (row ids name the command or choice a row stands for, R-SAMRN), are executor decisions within that
+  scope.

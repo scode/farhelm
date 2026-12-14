@@ -42,20 +42,6 @@
   `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
 - Execution: planned in `plans/queue/prompt-history-drafts.md`.
 
-## trailing-slash-release-undo.md
-
-- Outcome: `fix spec+code`.
-- Assessment: Press a slash command, undo the edit that replaced your draft, then move slightly and release before
-  redraw. The command can run and erase the recovered text. Confirmed for that event order in Wayland source. The
-  previous row’s click still targets the editor after the menu closes. Sending clears both saved text and Undo.
-  Frequency unknown. R-5NHH8 permits early input, while R-2J825 addresses selection races.
-- Decision: Cancel the click if the menu closed or the draft changed before release. The maintainer requires “a gate on
-  actual complexity”.
-- Completion criteria: Require the same open menu and unchanged draft through release in R-51AQN. Test Undo during a
-  press and an ordinary click. If execution reveals significant complexity the plan didn’t anticipate, use `queue block`
-  on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: planned in `plans/queue/slash-command-selection.md`.
-
 ## trailing-startup-history-upload.md
 
 - Outcome: `fix code`.
