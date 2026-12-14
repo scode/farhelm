@@ -222,6 +222,22 @@ fn a_press_before_the_open_refuses_the_batch_until_a_reset(cx: &mut TestAppConte
     );
 }
 
+// ---- Start's shortcut chip ----------------------------------------------------------------------------------------
+
+/// R-Y8HCE: global chords stay inactive while Welcome is open, so New's ⌘N does nothing there; a chip naming it on the
+/// dialog's Start a session would teach a key that fails, while in the empty pane the same chip names a key that works.
+/// The chip exists only on macOS, so the choice is checked with the shortcut name passed in, on every platform.
+/// Specified: with New's shortcut named "⌘N", the pane's Start carries "⌘N" and the dialog's carries no chip; with no
+/// shortcut on the platform, neither carries one.
+#[test]
+fn only_the_panes_start_names_news_shortcut() {
+    use super::content::start_shortcut;
+    assert_eq!(start_shortcut(false, Some("⌘N")), Some("⌘N"));
+    assert_eq!(start_shortcut(true, Some("⌘N")), None);
+    assert_eq!(start_shortcut(false, None), None);
+    assert_eq!(start_shortcut(true, None), None);
+}
+
 // ---- Staged starts ------------------------------------------------------------------------------------------------
 
 /// A staged brick launch leaves an already-pending announcement for the bell. Looking at the first snapshot must

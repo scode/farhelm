@@ -18,7 +18,7 @@ use super::{BUTTON_ID, Item, items};
 use crate::desktop::updates::{self, UpdaterHost};
 use crate::launcher::launch_tests::{HostChange, start_host_change};
 use crate::layers;
-use crate::session_list::tests::{listing, open_main, preferences, session};
+use crate::session_list::tests::{listing, open_main, preferences, session, texts_within};
 use crate::test_support::{self, any_open, focused_id, frame};
 use crate::update_readout::{Activity, Readout};
 
@@ -492,7 +492,10 @@ fn announcements_appear_after_a_showing_and_open_the_history(cx: &mut TestAppCon
 
 /// Help opens Welcome on request (R-Y8HCE). Both close routes return focus to where it was before Help opened
 /// (R-DK175): under the Mac click rule, where clicking the menu button leaves focus elsewhere, that is not Help.
-/// Opening and closing Welcome sends the helm nothing.
+/// Opening and closing Welcome sends the helm nothing. The opened dialog's Start a session also draws its words alone:
+/// a ⌘N chip there would name a chord that is inactive while Welcome is open (R-Y8HCE). Linux draws no chip anywhere,
+/// so that check is real only on macOS; `welcome::tests::only_the_panes_start_names_news_shortcut` covers the choice
+/// on every platform.
 #[gpui::test]
 fn welcome_closes_to_where_focus_was_without_writing(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, snapshot());
@@ -511,6 +514,12 @@ fn welcome_closes_to_where_focus_was_without_writing(cx: &mut TestAppContext) {
     assert!(node(&frame(cx), MENU).is_none(), "the menu closed");
     assert!(node(&frame(cx), "welcome").is_some(), "the dialog opened");
     assert_eq!(focused_id(cx).as_deref(), Some("welcome-dialog-start"));
+    // Global chords are inactive here (R-Y8HCE), so Start draws its words alone, with no ⌘N chip.
+    let start: Vec<String> = texts_within(&frame(cx), "welcome-dialog-start")
+        .into_iter()
+        .map(|text| text.text.to_string())
+        .collect();
+    assert_eq!(start, ["Start a session"]);
     test_support::keys(cx, "escape");
     assert!(!any_open(cx), "Escape closed the dialog");
     assert_eq!(focused_id(cx), before);
