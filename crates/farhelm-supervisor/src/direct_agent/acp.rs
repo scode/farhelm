@@ -1133,6 +1133,16 @@ impl AcpDriver {
                 clamp_text(bad, 64)
             ));
         }
+        // A build that kept every mode an agent listed can have saved one
+        // twice; it is kept once, as an opening keeps it (`opening_modes`).
+        let mut seen = Vec::new();
+        state.meta.modes.retain(|mode| {
+            let new = !seen.contains(&mode.id);
+            if new {
+                seen.push(mode.id.clone());
+            }
+            new
+        });
         // Text kept only to be shown is clamped to what this build writes
         // rather than refused, like a failed run's detail below.
         for kind in &mut state.unhandled {
@@ -1972,10 +1982,21 @@ impl AcpDriver {
     fn opening_modes(&mut self, modes: Option<ModeState>) {
         self.state.meta.current_mode = None;
         let Some(modes) = modes else { return };
+        // One entry per mode: a mode listed twice would be offered twice,
+        // and an agent repeating one could fill the kept list with copies
+        // of its current mode, which no cut sheds.
+        let mut seen = Vec::new();
         self.state.meta.modes = modes
             .available_modes
             .into_iter()
             .filter(|mode| wire_id(&mode.id) == mode.id)
+            .filter(|mode| {
+                let new = !seen.contains(&mode.id);
+                if new {
+                    seen.push(mode.id.clone());
+                }
+                new
+            })
             .take(MAX_KEPT_LIST)
             .map(|mode| ModeInfo {
                 id: mode.id,

@@ -4136,6 +4136,209 @@ fn a_failed_start_reads_failed() {
     assert_eq!(phase_of(&died.snapshot()), DirectAgentPhase::Failed);
 }
 
+/// Why: a failed start's error is the user's way out: a Restart's names
+/// the conversation it could not continue and what to do instead
+/// (R-A6JEC). An agent left running after such a failure can close its
+/// stdout without exiting, and the closed-stream error (R-8SQ2T) used to
+/// replace that message five seconds later with one that names neither.
+///
+/// Specified: a Restart's core that failed because its agent can continue
+/// no conversation, whose stdout then closes while the agent runs on,
+/// keeps the same listed Error (still not ended) and the `Failed` phase
+/// once the closed stream's grace has passed, with no grace left to wait
+/// out.
+#[test]
+fn a_failed_starts_error_outlives_its_closed_output() {
+    let (driver, protocol) =
+        new_driver(AgentKind::AntigravityAcp, crate::direct_agent::TEST_RUN_TAG).expect("direct");
+    let mut core = Core::fresh(
+        LaunchPlan {
+            initial_prompt: None,
+            model: None,
+            effort: None,
+            guarded: false,
+            conversation: Some("c-1".to_string()),
+            restart: true,
+            ..fixture_plan()
+        },
+        protocol,
+        driver,
+        Vec::new(),
+    );
+    core.begin(1);
+    stdout(
+        &mut core,
+        b"{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"agentCapabilities\":{}}}\n",
+        2,
+    );
+    let failed = listed(&core);
+    match &failed {
+        SessionStatus::Error {
+            detail,
+            agent_ended: false,
+            ..
+        } => assert!(
+            detail.starts_with("Restart could not continue conversation c-1:"),
+            "the premise: the error names the conversation: {detail}"
+        ),
+        other => panic!("the premise: the Restart failed, got {other:?}"),
+    }
+
+    core.on_stream_closed(Stream::Stdout, 3);
+    assert!(core.stdout_closed, "the premise: the closing was taken");
+    core.settle_closed_output(3 + CLOSED_OUTPUT_GRACE_MS);
+    assert!(core.exit.is_none(), "the premise: the agent still runs");
+    assert_eq!(listed(&core), failed);
+    assert_eq!(phase_of(&core.snapshot()), DirectAgentPhase::Failed);
+    assert_eq!(core.closed_output_grace_left(3), None);
+}
+
+/// Why: a descendant the agent started can keep its stdout and go on
+/// writing after the agent exits (agent host R-W8GJX). That output is no
+/// conversation anyone can answer, but read as the agent's it kept the
+/// session looking active, could act on requests from it, and could push
+/// the exit out of the bounded transcript, so a viewer attaching later
+/// rebuilt a live, ready session that refused every prompt (R-0HQSX).
+///
+/// Specified: after a ready session's agent exits, none of what follows
+/// produces an event, a reply or activity: stdout lines (a message and a
+/// request the driver would otherwise answer), a gap and more lines after
+/// it, a stderr line (which still reaches the error excerpt), or the
+/// closing of stdout behind a line left unfinished before the exit,
+/// which is dropped. The
+/// output offset still moves past all of it, the listing stays Exited and
+/// the snapshot an attach is served ends with the exit. A core restored
+/// from the checkpoint taken at the exit, fed the same output again as a
+/// re-adoption would, ends the same way.
+#[test]
+fn output_after_the_exit_is_passed_over() {
+    /// Feed the post-exit output of one case to `core`, checking each
+    /// step's own premise, and return the output offset it ends at.
+    fn after_the_exit(core: &mut Core, unfinished: bool, case: &str) -> u64 {
+        let lines = [
+            agent_says("after").as_slice(),
+            b"\n",
+            &unserved_request("late"),
+        ]
+        .concat();
+        let start = core.offset();
+        stdout(core, &lines, 10);
+        let mut end = start + lines.len() as u64;
+        assert_eq!(core.offset(), end, "{case}");
+        if !unfinished {
+            // Before the gap, whose cut skips both streams to a newline.
+            core.on_output(end, Stream::Stderr, b"a descendant complains\n", 10);
+            end = core.offset();
+            // The newline ends the line the gap cut into, so the request
+            // after it is a whole line a driver would read.
+            core.on_gap(end, end + 100, 11);
+            let after_gap = [b"\n".as_slice(), &unserved_request("after-gap")].concat();
+            stdout(core, &after_gap, 12);
+            end += 100 + after_gap.len() as u64;
+            assert_eq!(core.offset(), end, "{case}: the offset moves past it all");
+        }
+        core.on_stream_closed(Stream::Stdout, 13);
+        assert!(core.stdout_closed, "{case}: the premise: stdout closed");
+        assert!(
+            !core.stdout.has_last_line(),
+            "{case}: no unfinished line is kept"
+        );
+        core.settle_closed_output(13 + CLOSED_OUTPUT_GRACE_MS);
+        end
+    }
+
+    for unfinished in [false, true] {
+        let case = if unfinished {
+            "an unfinished line closed after the exit"
+        } else {
+            "lines, a gap and stderr after the exit"
+        };
+        let mut core = ready_core();
+        all_written(&mut core);
+        stdout(
+            &mut core,
+            &[agent_says("before").as_slice(), b"\n"].concat(),
+            3,
+        );
+        if unfinished {
+            // Left without its newline before the exit, its pipe closing
+            // only after it, as when a descendant holds the pipe.
+            stdout(&mut core, &agent_says("unfinished"), 4);
+        }
+        core.on_exited(ChildExit::Code(0), 5);
+        core.take_fresh();
+        assert_eq!(
+            core.stdout.has_last_line(),
+            unfinished,
+            "{case}: the premise: what is left to assemble"
+        );
+        let activity = core.last_activity_ms;
+        assert_eq!(
+            activity, 3,
+            "{case}: the premise: the agent's own line counted"
+        );
+        let exited = listed(&core);
+        assert!(
+            matches!(exited, SessionStatus::Exited { .. }),
+            "{case}: the premise: {exited:?}"
+        );
+        let at_exit = checkpoint::encode(core.checkpoint_body());
+        let exit_offset = core.offset();
+
+        let end = after_the_exit(&mut core, unfinished, case);
+        assert_eq!(core.take_fresh(), [], "{case}: no event");
+        assert_eq!(answered(&core), Vec::<String>::new(), "{case}: no reply");
+        assert!(core.intents.is_empty(), "{case}: nothing to send");
+        assert_eq!(core.last_activity_ms, activity, "{case}: no activity");
+        assert_eq!(core.offset(), end, "{case}");
+        assert_eq!(listed(&core), exited, "{case}");
+        if !unfinished {
+            assert_eq!(
+                core.stderr_tail.back().map(String::as_str),
+                Some("a descendant complains"),
+                "{case}: stderr still reaches the excerpt"
+            );
+        }
+        assert!(
+            matches!(
+                transcript_of(&core.snapshot()).last(),
+                Some(DirectAgentOutput::Exited { .. })
+            ),
+            "{case}: an attach still ends with the exit"
+        );
+
+        let restored = checkpoint::decode(&at_exit).expect("decodes");
+        let (driver, protocol) = crate::direct_agent::restore_driver(
+            AgentKind::AntigravityAcp,
+            &restored.protocol,
+            restored.driver.clone(),
+        )
+        .expect("a driver");
+        let mut restored = Core::restore(restored, exit_offset, driver, protocol);
+        assert!(
+            restored.exit.is_some(),
+            "{case}: the premise: the exit is kept"
+        );
+        after_the_exit(&mut restored, unfinished, case);
+        assert_eq!(
+            restored.take_fresh(),
+            [],
+            "{case}: no event after a restore"
+        );
+        assert_eq!(
+            restored.last_activity_ms, activity,
+            "{case}: no activity after a restore"
+        );
+        assert!(
+            matches!(
+                transcript_of(&restored.snapshot()).last(),
+                Some(DirectAgentOutput::Exited { .. })
+            ),
+            "{case}: a restored core's attach still ends with the exit"
+        );
+    }
+}
+
 /// Why: a conversation clear (`/clear`, R-BWGME) is a reset of a running
 /// agent, not a second startup: a viewer must not flash it back to
 /// starting. But a Guarded clear that cannot guard its new conversation

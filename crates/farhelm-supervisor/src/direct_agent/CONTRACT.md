@@ -217,9 +217,10 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   after exit; Unknown until adopted and while connecting, reconnecting or refused for good (a gone host reads Exited),
   unless an exit or failure is already recorded; Stop while starting, `agent_ended`, and R-BDDCN precedence in detail).
 - R-KS6WW: `terminal_missing` is set once nothing serves the agent's host or no runtime runs for it.
-- R-8SQ2T: Stdout closing with no exit within five seconds is an Error quoting stderr; stderr closing is not; while
-  starting, up to 40 nonblank stderr lines show as checkout-preparation notices, and failing or ending before opening
-  past that cap appends the bounded trailing stderr lines, after an omission notice when lines remain unshown.
+- R-8SQ2T: Stdout closing with no exit within five seconds is an Error quoting stderr, unless the run already failed;
+  stderr closing is not; while starting, up to 40 nonblank stderr lines show as checkout-preparation notices, and
+  failing or ending before opening past that cap appends the bounded trailing stderr lines, after an omission notice
+  when lines remain unshown.
 
 **Checkpoints**
 
@@ -264,7 +265,7 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 - R-ZE9PQ: Attach serves one snapshot, `ReplayComplete`, then live events, only while connected to the host (refused
   before takeover otherwise, with the link's reason, or as not found with the way out once the host is gone); detach
   viewers on re-adoption, a host refused for good or gone, Restart, transcript replacement, or nonempty `/clear`
-  discard; phase changes are live-only (ordering in detail).
+  discard; phase changes are live-only, and stdout and gaps after the agent's exit are passed over (ordering in detail).
 - R-HCKBW: Hold the attachments lock from ownership check through delivery; runtime refusals warn without closing
   (bounded backlog, R-1RGP7), non-direct input closes the attachment, and cancel acts at most once per open turn; once a
   cancel is sent on the open turn its pending and later permission requests are answered cancelled, and a turn that
@@ -336,20 +337,24 @@ review
 The Error quotes an excerpt of stderr: its last few nonblank lines, at most 500 bytes, as for a terminal agent that
 never started (R-XSS0B). A process closes its stdout as it ends, before its host has reaped it, so the stream closing is
 an error only when no exit follows within five seconds; an exit within them (a Stop's signal, say) is an ordinary exit.
-While the protocol is starting, the first 40 nonblank stderr lines also show as checkout-preparation notices, so a login
-shell's or managed checkout's output is visible as it happens. If startup output exceeds that cap and the run fails or
-ends before opening, its last stderr lines (those the excerpt keeps, at most five) are appended to the transcript, after
-an omission notice counting the lines still unshown when there are any, so the failure reason appears on the surface
-(R-20EX4). Accepted gap: a run re-adopted while starting from a checkpoint an earlier build wrote, which counted only
-the notices shown, undercounts the startup lines it did not show, so if that start then fails its omission notice can be
-missing or too low and fewer trailing lines can follow; those that follow are still its last ones.
+A run that already failed (a start that failed, a Restart that could not continue its conversation) keeps its own Error
+when its stdout then closes, since that error names the way out. Stdout after the exit is passed over (R-ZE9PQ), so its
+closing then is no error either. While the protocol is starting, the first 40 nonblank stderr lines also show as
+checkout-preparation notices, so a login shell's or managed checkout's output is visible as it happens. If startup
+output exceeds that cap and the run fails or ends before opening, its last stderr lines (those the excerpt keeps, at
+most five) are appended to the transcript, after an omission notice counting the lines still unshown when there are any,
+so the failure reason appears on the surface (R-20EX4). Accepted gap: a run re-adopted while starting from a checkpoint
+an earlier build wrote, which counted only the notices shown, undercounts the startup lines it did not show, so if that
+start then fails its omission notice can be missing or too low and fewer trailing lines can follow; those that follow
+are still its last ones.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_closed_protocol_stream_is_an_error_with_an_excerpt,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::status_follows_the_session_state,
 test:crates/farhelm/tests/e2e/direct_agents.rs::stop_leaves_the_final_transcript_viewable,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::stderr_is_shown_while_starting_and_excerpted_on_failure,
-test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_failed_start_past_the_notice_cap_shows_its_last_lines
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_failed_start_past_the_notice_cap_shows_its_last_lines,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_failed_starts_error_outlives_its_closed_output
 
 ### R-AE47K: Checkpoints are read for good
 
@@ -904,19 +909,26 @@ excerpt rather than its own reply, and a Restart that fails so does not name its
 clear in progress stays ready, since the agent is not starting again. A clear that fails the run (R-3CZP5) reads failed:
 it fails only once the agent named the new conversation, whose transcript is the only one its viewers then hold, and
 that conversation never took a prompt. The agent's exit is an event of its own and changes the phase only of a run whose
-session never opened, which then failed. Each change reaches the viewers attached at the time as a live phase change,
-ahead of the events of the step that made it, except the move to ready, which comes after them: that step can send a
-prompt (the launch's initial prompt, or one held while the agent started), and a viewer gets the prompt and its turn's
-start before it reads ready, while every later step's events come after the change. A step that detaches the viewers
-(see above) leaves the change to the snapshot they attach again with. It never enters the transcript, so no checkpoint,
-Restart or later snapshot holds one; the phase is derived from what a checkpoint already holds, so a runtime that
-re-adopts the host serves the same phase.
+session never opened, which then failed. Nothing on stdout comes after it: stdout after the exit, which only a
+descendant that kept the pipe or the end of what the agent wrote as it exited can be (agent host R-W8GJX), is passed
+over, neither shown, nor answered, nor counted as the agent's activity, so later stdout never pushes the exit out of a
+snapshot. A gap after the exit shows no output-gap notice, an exception to R-VVYHG: a gap that covers output from before
+the exit comes before the exit in the journal, so it is still shown. Stderr after the exit still feeds a failed run's
+excerpt (R-8SQ2T). Each change reaches the viewers attached at the time as a live phase change, ahead of the events of
+the step that made it, except the move to ready, which comes after them: that step can send a prompt (the launch's
+initial prompt, or one held while the agent started), and a viewer gets the prompt and its turn's start before it reads
+ready, while every later step's events come after the change. A step that detaches the viewers (see above) leaves the
+change to the snapshot they attach again with. It never enters the transcript, so no checkpoint, Restart or later
+snapshot holds one; the phase is derived from what a checkpoint already holds, so a runtime that re-adopts the host
+serves the same phase.
 
 The snapshot (R-6A50T) must fit the stream's bound (R-7KWMV) with room for recent transcript. While the phase is
 starting or failed, the snapshot reserves a bounded prefix within that bound for the current run's checkout-preparation
 notices ahead of the newest-suffix transcript. When the state would take more than half the output bound, the commands,
 configuration choices other than the current ones, the plan's tail, modes other than the current one and the
-configuration options' tail give way, in that order; pending requests and held prompts never do.
+configuration options' tail give way, in that order; pending requests and held prompts never do. A mode the agent lists
+more than once is kept once, at the opening and when a run saved by an earlier build is restored, so the current mode is
+a single entry.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_viewer_attaches_a_direct_agent_and_drives_it,
@@ -927,6 +939,8 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_attach_is_s
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_host_that_goes_away_ends_its_viewers_and_drops_the_run,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_discard_refreshes_the_queue_and_keeps_the_question,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_transcript_replay_ends_the_viewers_attached_before_it,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::output_after_the_exit_is_passed_over,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_mode_listed_twice_is_kept_once,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_viewer_attached_before_a_load_replay_attaches_again,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_starts_an_empty_transcript_and_stays_idle,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_clear_opens_a_fresh_conversation_on_the_running_agent,

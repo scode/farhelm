@@ -806,6 +806,13 @@ impl Core {
         let data = &data[(start - offset) as usize..];
         self.dirty = true;
         match stream {
+            // After the exit, stdout is what a descendant that kept the pipe
+            // writes (agent host R-W8GJX), or at most the agent's own last
+            // output past what the host drains before journaling the exit.
+            // Neither is a conversation anyone can still answer, so it is
+            // passed over: no activity, no driver step, and `Exited` stays
+            // the run's last stdout event (R-ZE9PQ).
+            Stream::Stdout if self.exit.is_some() => self.offset = end,
             Stream::Stdout => self.on_stdout(start, data, now_ms),
             Stream::Stderr => {
                 self.offset = end;
@@ -911,6 +918,21 @@ impl Core {
         if self.deferred || to <= self.offset {
             return;
         }
+        // Output lost after the exit is a descendant's (`on_output`): the
+        // agent is gone, so there is nothing to tell viewers or the driver.
+        if self.exit.is_some() {
+            self.offset = to;
+            self.dirty = true;
+            self.stdout = Lines {
+                partial: Vec::new(),
+                skipping: true,
+            };
+            self.stderr = Lines {
+                partial: Vec::new(),
+                skipping: true,
+            };
+            return;
+        }
         if !self.step_room() {
             self.defer_at(self.offset);
             return;
@@ -997,6 +1019,25 @@ impl Core {
                 if self.stdout_closed {
                     return;
                 }
+                if self.exit.is_some() {
+                    // An unfinished last line is passed over like all stdout
+                    // after the exit (`on_output`). This build's agent host
+                    // reads both pipes when it reaps the agent, so when the
+                    // agent alone held the pipe its closing is normally
+                    // journaled before the exit and its last line went the
+                    // ordinary way below; a closing after the exit means a
+                    // descendant held the pipe or the host's bounded exit
+                    // drain (agent host R-W8GJX) ran out first. The
+                    // assembly is emptied, as `finish` would, so no
+                    // checkpoint keeps the stale piece.
+                    self.stdout_closed = true;
+                    self.dirty = true;
+                    self.stdout = Lines {
+                        partial: Vec::new(),
+                        skipping: false,
+                    };
+                    return;
+                }
                 let opened = !matches!(
                     self.driver.phase(),
                     DriverPhase::NotStarted | DriverPhase::Starting
@@ -1045,9 +1086,9 @@ impl Core {
     /// Make a closed stdout an error once [`CLOSED_OUTPUT_GRACE_MS`] has
     /// passed with no exit (R-8SQ2T): a live agent that closed its protocol
     /// stream can never be spoken to again. Nothing happens once the exit
-    /// arrived, or while the grace runs.
+    /// arrived or the run failed otherwise, or while the grace runs.
     pub(crate) fn settle_closed_output(&mut self, now_ms: u64) {
-        if !self.stdout_closed || self.exit.is_some() || self.error.is_some() {
+        if !self.closed_output_pending() {
             return;
         }
         let closed_at = *self.output_closed_at.get_or_insert(now_ms);
@@ -1067,7 +1108,8 @@ impl Core {
         let left = |since: u64| {
             Duration::from_millis((since + CLOSED_OUTPUT_GRACE_MS).saturating_sub(now_ms))
         };
-        let output = (self.stdout_closed && self.exit.is_none() && self.error.is_none())
+        let output = self
+            .closed_output_pending()
             .then(|| left(self.output_closed_at.unwrap_or(now_ms)));
         let input = self
             .input_lost_pending()
@@ -1076,6 +1118,18 @@ impl Core {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         }
+    }
+
+    /// Whether a closed stdout still waits on its grace: no exit, and no
+    /// failure recorded by the runtime or the driver. A run whose start
+    /// already failed (a Restart that could not continue its conversation,
+    /// a Guarded start refused) keeps that failure, which names the way
+    /// out, rather than have it replaced by the closed stream (R-N0Z5E).
+    fn closed_output_pending(&self) -> bool {
+        self.stdout_closed
+            && self.exit.is_none()
+            && self.error.is_none()
+            && !matches!(self.driver.phase(), DriverPhase::Failed(_))
     }
 
     /// Whether a write the host discarded during startup still waits on
