@@ -331,6 +331,12 @@ fn cancel_starts_nothing_and_keeps_the_launcher(cx: &mut gpui::TestAppContext) {
 /// must not launch a draft the user never confirmed. Specified: during the write, Launch sends nothing and Close and
 /// Cancel leave the launcher open; after an edit of the name, the write's success sends no create and acknowledges
 /// the saved choice without erasing a later template refusal.
+///
+/// The edit retires the question but not its write, and the hold must outlive the question (R-JGR7C): before the
+/// launcher counted its writes, Escape or Close after an edit closed it, and a write that then succeeded had no
+/// launcher left to say that the host now starts YOLO sessions without asking (R-Y0FQK). Specified: after the edit,
+/// with no question shown, Escape and Close still leave the launcher open and Launch still sends nothing, while a
+/// template press does apply, since a retired question's write can no longer launch.
 #[gpui::test]
 fn the_launcher_holds_still_while_stop_asking_is_out(cx: &mut gpui::TestAppContext) {
     let (mut helm, cx, create) = launched_with(cx, yolo_command_draft());
@@ -381,6 +387,34 @@ fn the_launcher_holds_still_while_stop_asking_is_out(cx: &mut gpui::TestAppConte
         name_of(cx, "launcher-note").as_deref(),
         Some(template_refusal)
     );
+    assert_eq!(
+        name_of(cx, "prompt-confirm"),
+        None,
+        "the premise: the edit retired the question while its write is still out"
+    );
+    // Nothing but the write may hold the launcher here: Escape is the launcher's own (focus in Name), and no Save as
+    // template panel is open to take it first. The Close click below goes through no such inner layer at all.
+    assert!(
+        read(cx, |launcher, window, cx| launcher
+            .name
+            .focus_handle(cx)
+            .is_focused(window)),
+        "the premise: focus is still in the Name field"
+    );
+    assert!(
+        cx.debug_bounds("save-template-panel").is_none(),
+        "the premise: no Save as template panel takes Escape"
+    );
+    keys(cx, "escape");
+    assert!(any_open(cx), "Escape after the edit left the launcher open");
+    test_support::click(cx, "launcher-close");
+    assert!(any_open(cx), "Close after the edit left the launcher open");
+    test_support::click(cx, "launcher-launch");
+    cx.run_until_parked();
+    assert!(
+        helm.commands().is_empty(),
+        "Launch after the edit sent nothing while the write is out"
+    );
 
     helm.reply(write.id, 200, Some(json!({})));
     settle(cx);
@@ -402,6 +436,11 @@ fn the_launcher_holds_still_while_stop_asking_is_out(cx: &mut gpui::TestAppConte
                 )
         }),
         "the host write took effect although the launch did not start"
+    );
+    test_support::click(cx, "launcher-close");
+    assert!(
+        !any_open(cx),
+        "once the write's reply arrived, the hold ended and Close closed the launcher"
     );
 }
 

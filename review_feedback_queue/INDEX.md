@@ -329,10 +329,6 @@ consequences.
 
 ## Other: correctness, diagnostics, cleanup, or convenience
 
-- [`trailing-permanent-yolo-saved-setting-unreported-after-close.md`](trailing-permanent-yolo-saved-setting-unreported-after-close.md)
-  — If the user edits a field while "Start, and don't ask again on this host" is still writing the host setting, the
-  launcher can close and the saved host-wide YOLO setting is never reported.
-
 - [`trailing-stale-yolo-answer-freezes-template-refusal.md`](trailing-stale-yolo-answer-freezes-template-refusal.md) —
   Answering the YOLO question with "don't ask again" while Save as template is open shows "Finish or cancel saving the
   template", and that note stays after the panel closes until the next Launch press.

@@ -682,6 +682,10 @@ pub(crate) struct Launcher {
     /// The YOLO question for a launch the helm refused because its host asks first, from the refusal until it is
     /// answered or the draft changes (`yolo_question`).
     yolo: Option<yolo_question::YoloState>,
+    /// The permanent answers' host writes still waiting for their reply. Kept apart from `yolo`, which an edit clears,
+    /// so the launcher holds still until every write it started has said whether the host's setting changed
+    /// (`yolo_question`, "The hold outlives the question").
+    yolo_writes_in_flight: usize,
     /// A permanent YOLO choice saved on the host after its launch changed. It remains visible alongside newer
     /// questions or refusals until the next edit or submit.
     yolo_setting_saved: Option<HostSentence>,
@@ -1004,6 +1008,7 @@ impl Launcher {
             cancel_focus: cx.focus_handle().tab_stop(true),
             layer: None,
             yolo: None,
+            yolo_writes_in_flight: 0,
             yolo_setting_saved: None,
             hook_question: None,
             hook_setup_saved: None,
@@ -1100,8 +1105,9 @@ impl Launcher {
     /// but what it says. Focus stays where it is, so a press never moves the user out of the field they are in; when
     /// the edits remove the control that held focus, focus goes to the search box rather than to the focus
     /// coordinator's closest remaining control (R-ESBSE, R-VYHXV; the coordinator decides that in the frame that draws
-    /// the edits, `focus::recover_in_layer_to`). Nothing happens while the YOLO question's host write is out or Save as
-    /// template is open. The panel saves the draft it captured when opened.
+    /// the edits, `focus::recover_in_layer_to`). Nothing happens while the open YOLO question's host write is out or
+    /// Save as template is open. The panel saves the draft it captured when opened. A write whose question an edit
+    /// already retired does not hold a batch back (`yolo_question`, "The hold outlives the question").
     ///
     /// While the catalog read is out the batch waits for it, behind any batch already waiting, since the template rules
     /// need the catalog (the old app held shortcut batches while its catalog loaded, too).
@@ -1111,7 +1117,7 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.yolo_in_flight(cx) || self.save_panel.is_some() {
+        if self.yolo_question_in_flight(cx) || self.save_panel.is_some() {
             return;
         }
         // Taken as the user acts, before any wait: a key or click while the batch waits for the catalog is the user
@@ -1734,9 +1740,10 @@ impl Launcher {
 
     /// Cancel and Close: close the launcher, discarding its draft.
     ///
-    /// Refused while the YOLO question's host write is out, as Escape is (the dialog's dismissal hook): closing then
-    /// would let the write change the host's setting with nothing left to say whether it did. Refused too while Save as
-    /// template's save is out, as the old launcher's Cancel was, so its refusal can still be said in the panel.
+    /// Refused while a permanent YOLO answer's host write is out, as Escape is (the dialog's dismissal hook), even after
+    /// an edit retired its question: closing then would let the write change the host's setting with nothing left to
+    /// say whether it did. Refused too while Save as template's save is out, as the old launcher's Cancel was, so its
+    /// refusal can still be said in the panel.
     fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.yolo_in_flight(cx) || self.hook_write_in_flight(cx) || self.template_saving(cx) {
             return;

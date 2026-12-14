@@ -54918,3 +54918,37 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `vrqlqkosmuzxvupzqlswtsksnwuxtwuz`, bookmark
   `plan/launcher-and-template-fixes/03-withdrawn-start-row-enter`,
   [#5475](https://github.com/scode/farhelm/pull/5475/changes).
+
+## trailing-permanent-yolo-saved-setting-unreported-after-close.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on main (04a8d5a6). In crates/gui/farhelm-gui/src/launcher/view.rs:1043-1059, changed() clears
+  self.yolo = None and self.yolo_setting_saved = None on any draft edit. yolo_in_flight
+  (crates/gui/farhelm-gui/src/launcher/view/yolo_question.rs:285-288) checks only
+  self.yolo_inline(cx).is_some_and(|inline| inline.in_flight(cx)), so it returns false once changed() cleared self.yolo
+  even while the host-setting write started by stop_asking_then_launch (yolo_question.rs:531-619) is still in flight.
+  Consequently on_dismiss (view.rs:236-241) no longer returns Dismissal::Stay, so Escape or Close closes and drops the
+  launcher entity. When the host-setting write completes with Outcome::Done/Accepted (yolo_question.rs:576-594), current
+  is false and stale_permanent_answer(&answered, true, cx) (yolo_question.rs:356-387) calls launcher.update(...) on the
+  dropped WeakEntity, silently doing nothing. Spec context: CONTRACT/launch-agent-options.md R-Y0FQK promises that once
+  the host has saved the setting, the launcher says that the host now starts YOLO sessions without asking;
+  crates/gui/farhelm-gui/src/prompt/CONTRACT.md R-JGR7C says an inline question's owner keeps itself open while the
+  attempt is unsettled so it cannot close under the running action. Not clearly_settled because there are two distinct
+  valid designs (keep the launcher open until its host-setting write settles even after an edit, or allow closing and
+  surface a window-level notice if the write succeeds).
+- Decision: Accepted Q3 per-item recommendation (`fix code`: Tracking the in-flight write separately from the retired
+  question is a tiny fix that stays consistent with how the launcher already holds still during setting writes and
+  guarantees the user always sees that the host setting changed.) on the 2026-12-12 triage page (submission 1). The
+  maintainer requires an actual-complexity gate.
+- Completion criteria: Track an in-flight permanent YOLO host-setting write on Launcher independently of self.yolo
+  (e.g., an in-flight counter/flag cleared in the operations callback in
+  crates/gui/farhelm-gui/src/launcher/view/yolo_question.rs) so yolo_in_flight stays true until the write settles even
+  after an edit clears self.yolo, keeping on_dismiss returning Dismissal::Stay per R-JGR7C so R-Y0FQK's saved-setting
+  notice is always shown. Add a regression test extending the_launcher_holds_still_while_stop_asking_is_out in
+  crates/gui/farhelm-gui/src/launcher/yolo_tests.rs to edit a field during the write, press Escape/Close (verifying the
+  launcher stays open), then settle the write and assert the saved-setting notice appears. If execution reveals
+  significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
+  drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `wzylxlwxwzusrzyorrplzokylvwrlxom`, bookmark
+  `plan/launcher-and-template-fixes/04-permanent-yolo-saved-setting`,
+  [#5479](https://github.com/scode/farhelm/pull/5479/changes).

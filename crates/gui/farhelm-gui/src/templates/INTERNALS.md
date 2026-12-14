@@ -84,7 +84,9 @@ in the root parts `templates` and `templates-quick-launch`.
 - R-QWG1W: A taken `tl:` row in the composer search is one batch, keeping the launch kind unless the template sets one.
 - R-VYHXV: Applying a batch by shortcut leaves focus where it is; when the batch's edits remove the focused control,
   focus goes to the launcher's search unless the user moved on (R-8E0C9).
-- R-MC5FK: While the launcher's YOLO question's host write is out, a template press changes nothing.
+- R-MC5FK: While the launcher's open YOLO question's host write is out, a template press changes nothing; once an edit
+  retires the question, presses apply again, since a retired question's write launches nothing (the launcher itself
+  stays held until the write settles, R-JGR7C, R-Y0FQK).
 - R-B589R: While Save as template is open, shortcuts and template picks change nothing, waiting presses are dropped and
   the prefix arms nothing; during a launch a press is taken without effect (details in detail).
 
@@ -422,7 +424,11 @@ test:dispatch_tests.rs::a_shortcut_removing_the_focused_control_moves_focus_to_t
 
 ### R-MC5FK: No template press during the YOLO host write
 
-enforced_by: review
+The hold on template presses follows the open question, not the write: an edit that retires the question also retires
+the only launch the write could send, so a template applied afterwards cannot race it.
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/yolo_tests.rs::the_launcher_holds_still_while_stop_asking_is_out,
+review
 
 ### R-B589R: Shortcuts are inert while Save as template is open
 
