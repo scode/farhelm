@@ -588,9 +588,6 @@ consequences.
 - [`trailing-slash-empty-accessibility.md`](trailing-slash-empty-accessibility.md) — Screen readers miss the message
   that no command matches.
 
-- [`trailing-ready-scroll-position.md`](trailing-ready-scroll-position.md) — The transcript can jump as startup finishes
-  while you read earlier messages.
-
 - [`trailing-slash-empty-settings.md`](trailing-slash-empty-settings.md) — With no choices available, the menu closes
   and tells you to reopen a list it cannot show.
 
