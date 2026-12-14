@@ -14954,6 +14954,100 @@ mod tests {
         }
     }
 
+    /// Why: `farhelm agent template create --command ... --agent antigravity-acp` used to pass every check, put an
+    /// approval card in front of the user and store a template that application refuses on every use (R-MDN9D,
+    /// R-YHNGN). Specified: with approval required and the desktop app attached, a create declaring
+    /// Antigravity (ACP) or Bash beside a command, and an edit adding Antigravity (ACP) to a stored command template,
+    /// are refused as invalid requests in application's words, with no card shown and the store unchanged.
+    #[farhelm_testtrace::test]
+    async fn agent_template_writes_refuse_an_undeclarable_command_agent_before_any_card() {
+        use farhelm_proto::LaunchHarness;
+        use farhelm_proto::launcher::{LaunchTemplate, LauncherKind, TemplateFields};
+        let (h, local, _remote) = two_host_fleet().await;
+        h.store
+            .set_commands_without_asking(local, false)
+            .await
+            .unwrap();
+        let _gui = h.state.manager.ui_seat().hold();
+        let handler = HelmAgentRequests::for_state(&h.state);
+        let origin = origin_of(&h, local);
+        let stored = LaunchTemplate {
+            name: "tool".into(),
+            fields: TemplateFields {
+                kind: Some(LauncherKind::Command),
+                agent: Some(LaunchHarness::Codex),
+                command: Some("tool {farhelm_args}".into()),
+                ..Default::default()
+            },
+        };
+        h.store.put_launch_template(stored.clone()).await.unwrap();
+        let command = |agent| TemplateFields {
+            agent: Some(agent),
+            command: Some("tool {farhelm_args}".into()),
+            yolo: Some(true),
+            ..Default::default()
+        };
+        let writes = [
+            (
+                AgentVerb::TemplateCreate {
+                    shortcuts: Default::default(),
+                    name: "acp".into(),
+                    fields: command(LaunchHarness::AntigravityAcp),
+                    host: None,
+                },
+                "Antigravity (ACP) runs only as an agent launch. Choose it on the Agent tab.",
+            ),
+            (
+                AgentVerb::TemplateCreate {
+                    shortcuts: Default::default(),
+                    name: "shell".into(),
+                    fields: command(LaunchHarness::Bash),
+                    host: None,
+                },
+                "Bash and Zsh are shell session types. Choose one on the Agent tab.",
+            ),
+            (
+                AgentVerb::TemplateEdit {
+                    shortcuts: Default::default(),
+                    name: "tool".into(),
+                    host: None,
+                    fields: TemplateFields {
+                        agent: Some(LaunchHarness::AntigravityAcp),
+                        ..Default::default()
+                    },
+                },
+                "Antigravity (ACP) runs only as an agent launch. Choose it on the Agent tab.",
+            ),
+        ];
+        for (verb, reason) in writes {
+            // A regression shows a card, which nobody here answers: bound the wait so it fails with the card shown
+            // instead of hanging until the runner's timeout.
+            let outcome = tokio::time::timeout(
+                std::time::Duration::from_secs(20),
+                handler.handle(origin, "local-live", verb),
+            )
+            .await
+            .unwrap_or_else(|_| {
+                panic!(
+                    "the write waited for approval: {:?}",
+                    h.state.approvals.list()
+                )
+            });
+            match outcome {
+                AgentOutcome::Err {
+                    kind: ErrorKind::InvalidRequest,
+                    message,
+                } => assert!(message.contains(reason), "{message}"),
+                other => panic!("expected an agent type refusal, got {other:?}"),
+            }
+            assert!(h.state.approvals.list().is_empty());
+            assert_eq!(
+                h.store.launch_templates().await.unwrap().as_slice(),
+                std::slice::from_ref(&stored)
+            );
+        }
+    }
+
     /// Both agent write verbs accept the old wire grammar without reviving
     /// trust. Editing a historical command template must also pass kind
     /// validation and compare against its unnormalized stored definition.

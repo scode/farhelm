@@ -55048,3 +55048,41 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `ruorsnkrozmvnnkxqktttxuzmskyrlss`, bookmark
   `plan/launcher-and-template-fixes/07-template-editor-controls-edit`,
   [#5506](https://github.com/scode/farhelm/pull/5506/changes).
+
+## trailing-acp-command-template-allows-direct-agent.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on main (04a8d5a6) across all three layers cited: 1. GUI Templates editor:
+  crates/gui/farhelm-gui/src/templates/editor/rows.rs:303 filters Command template built-in agents via
+  declarable_by_command() (excluding AntigravityAcp per R-GFBK1), but
+  crates/gui/farhelm-gui/src/templates/fields.rs:245-250 (Field::refusal) checks only LaunchHarness::is_shell on Command
+  templates, not !agent.declarable_by_command(). Switching an Antigravity (ACP) Agent template to Command renders
+  "Antigravity (ACP) (not offered)" yet allows saving, contradicting CONTRACT/templates.md R-BKGDB ("Incompatible
+  template fields stay visible and prevent saving until corrected or removed") and
+  crates/gui/farhelm-gui/src/templates/INTERNALS.md R-72V1B / R-GFBK1. 2. Shared save validator:
+  crates/farhelm-proto/src/launcher.rs:598-715 (check_template_shape) — called by PUT /api/templates/{name}
+  (crates/farhelm-helm/src/templates.rs:104) and write_template_for_agent
+  (crates/farhelm-helm/src/agent_requests.rs:3530) — never rejects kind == Some(LauncherKind::Command) or
+  sets_command_fields() paired with !agent.declarable_by_command() (AntigravityAcp, Bash, Zsh). 3. Agent CLI / helm
+  template writes: TemplateFields::sets_agent_only_fields (launcher.rs:499-507) excludes self.agent unconditionally, so
+  mixes_launch_kinds (agent_requests.rs:3954-3959) admits Command templates declaring AntigravityAcp (or shells), shows
+  an approval card, and persists a template that apply_template (launcher.rs:959) always refuses under R-YHNGN /
+  R-8TXJ4. Note on spec tension: crates/farhelm-helm/src/launches/CONTRACT.md R-MDN9D currently describes the shared
+  save check as validating name, field size, and placeholder placement while leaving field compatibility to application,
+  and crates/gui/farhelm-gui/src/templates/CONTRACT.md R-95N90 makes stored templates that fail check_template_shape
+  "Delete permanently" with no Undo. Because tightening check_template_shape affects both rules and also covers
+  pre-existing Command+shell templates, this requires a maintainer decision rather than clearly-settled automation.
+- Decision: Accepted Q2 per-item recommendation (`fix code`: Refusing impossible Command-plus-direct-agent (and shell)
+  combinations in both the desktop editor and the shared helm save check closes an obvious gap where an agent can
+  trigger an approval card and save a permanently broken template, with very little code.) on the 2026-12-12 triage page
+  (submission 1). The maintainer requires an actual-complexity gate.
+- Completion criteria: Update Field::refusal in crates/gui/farhelm-gui/src/templates/fields.rs to refuse any
+  !agent.declarable_by_command() agent on a Command template (keeping the shell-specific wording for shells and matching
+  apply_template's wording for direct agents). In crates/farhelm-proto/src/launcher.rs, reject (kind ==
+  Some(LauncherKind::Command) || sets_command_fields()) paired with agent.is_some_and(|a| !a.declarable_by_command()) in
+  check_template_shape (and reconcile sets_agent_only_fields / mixes_launch_kinds if desired), updating R-MDN9D if the
+  maintainer chooses fix spec+code. Add unit/editor/helm tests covering GUI tab switch, PUT /api/templates, and agent
+  template create/edit. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on
+  that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided in [#5522](https://github.com/scode/farhelm/pull/5522/changes). Change
+  `yqxonywyupnpsxonptsvmnstkzywlnxy`, bookmark `plan/launcher-and-template-fixes/08-acp-command-template-allows`.

@@ -215,6 +215,34 @@ fn incompatible_fields_refuse_saving_but_any_model_text_fits() {
     );
 }
 
+/// Why: the editor used to refuse only a shell on a Command template, so a template switched from Agent to Command
+/// with Antigravity (ACP) saved and then failed on every application (R-BKGDB, R-MDN9D). Specified: on the Command
+/// switch, Bash, Zsh and Antigravity (ACP) refuse saving on the agent type row with the shared reason application
+/// gives; on the Agent switch they fit, and an agent a command may declare fits the Command switch.
+#[test]
+fn a_command_template_refuses_an_agent_no_command_may_declare() {
+    let command = |agent| {
+        draft(TemplateFields {
+            kind: Some(LauncherKind::Command),
+            agent: Some(agent),
+            ..TemplateFields::default()
+        })
+    };
+    for agent in [
+        LaunchHarness::Bash,
+        LaunchHarness::Zsh,
+        LaunchHarness::AntigravityAcp,
+    ] {
+        let reason = farhelm_proto::launcher::command_agent_refusal(agent).unwrap();
+        assert_eq!(
+            command(agent).refusal(None),
+            Some(format!("Agent type: {reason}"))
+        );
+        assert_eq!(draft(agent_fields(Some(agent))).refusal(None), None);
+    }
+    assert_eq!(command(LaunchHarness::Antigravity).refusal(None), None);
+}
+
 /// An explicit permission the agent offers stays saveable even when it is that agent's default, and with no agent type
 /// every permission is offered, since another template may supply the agent.
 #[test]

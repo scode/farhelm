@@ -4,8 +4,9 @@
 //!
 //! Templates belong to the helm, one catalog for every host it manages. The
 //! helm checks a template's shape when storing it, including refusing a
-//! retired agent type. Older definitions are listed as stored so the user
-//! can fix or delete them. Whether the other fields apply is decided
+//! retired agent type and a command template declaring an agent type no
+//! command may declare (R-MDN9D). Older definitions are listed as stored
+//! so the user can fix or delete them. Whether the other fields apply is decided
 //! when it is applied, against the launcher as it is then
 //! (`farhelm_proto::launcher::apply_template`). Writes come from these routes
 //! and from an agent's `farhelm agent template` verbs, which share
@@ -388,6 +389,58 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Why: a command template declaring a shell or a directly integrated agent can never be applied, and the helm
+    /// used to store one anyway, so every later use failed (R-MDN9D). Upgraded helms still hold such rows, which must
+    /// stay readable so the editor can repair or delete them (R-7J8AC). Specified: `GET /api/templates` returns a
+    /// stored Command template declaring Antigravity (ACP) as stored; a `PUT` saving that shape, or one whose command
+    /// field alone makes it a command template with a shell, is refused with application's reason and writes nothing;
+    /// a `PUT` that changes the agent to one a command may declare repairs it.
+    #[farhelm_testtrace::test]
+    async fn template_put_refuses_an_undeclarable_command_agent_without_writing() {
+        use axum::http::StatusCode;
+        use serde_json::json;
+
+        let harness = rest_harness::idle_helm().await;
+        let path = "/api/templates/acp";
+        let legacy: farhelm_proto::launcher::LaunchTemplate = serde_json::from_value(json!({
+            "name": "acp",
+            "fields": {"kind": "command", "agent": "antigravity-acp", "command": "agy {farhelm_args}", "yolo": true},
+        }))
+        .unwrap();
+        harness
+            .store
+            .put_launch_template(legacy.clone())
+            .await
+            .unwrap();
+        let (status, body) = request(&harness, "GET", "/api/templates", None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["templates"], json!([legacy]));
+
+        for (fields, reason) in [
+            (
+                json!({"kind": "command", "agent": "antigravity-acp", "command": "agy {farhelm_args}", "yolo": true}),
+                "Antigravity (ACP) runs only as an agent launch. Choose it on the Agent tab.",
+            ),
+            (
+                json!({"agent": "bash", "command": "bash"}),
+                "Bash and Zsh are shell session types. Choose one on the Agent tab.",
+            ),
+        ] {
+            let (status, body) = request(&harness, "PUT", path, Some(fields)).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+            assert!(body.to_string().contains(reason), "{body}");
+            assert_eq!(
+                harness.store.launch_templates().await.unwrap().as_slice(),
+                std::slice::from_ref(&legacy)
+            );
+        }
+
+        let repaired = json!({"kind": "command", "agent": "antigravity", "command": "agy {farhelm_args}", "yolo": true});
+        let (status, body) = request(&harness, "PUT", path, Some(repaired.clone())).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["fields"], repaired);
     }
 
     /// The save rule applies to new writes. A row saved before it must still

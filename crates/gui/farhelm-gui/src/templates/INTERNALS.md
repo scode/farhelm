@@ -554,7 +554,9 @@ visible and refuse save until corrected or removed. Fields need not form a compl
 template can supply what they omit.
 
 enforced_by: test:fields_tests.rs::incompatible_fields_refuse_saving_but_any_model_text_fits,
-test:fields_tests.rs::explicit_permissions_stay_saveable_and_partial_templates_offer_all
+test:fields_tests.rs::explicit_permissions_stay_saveable_and_partial_templates_offer_all,
+test:fields_tests.rs::a_command_template_refuses_an_agent_no_command_may_declare,
+test:editor_tests.rs::a_direct_agent_switched_to_command_refuses_saving_until_replaced
 
 ### R-GFBK1: A Command template offers only declarable types
 
