@@ -212,8 +212,8 @@ open questions are input for the spec-compliance review.
 3. dependency visibility (`depends` only; `wire_depends` is exempt);
 4. spec file grammar, and rule IDs unique across all spec files;
 5. `enforced_by` targets exist, and a `test:` or `lint:` file holds its name;
-6. rule citations anywhere in the repository (frozen material, the ledger and this tool's own files aside) resolve
-   to a rule or a retired ID;
+6. rule citations anywhere in the repository (frozen material, the ledger, unlanded plan reports and this tool's own
+   files aside) resolve to a rule or a retired ID;
 7. every product part other than `global` has an implementer;
 8. size budgets and summary caps, each waived only by its own kind of `[[allowance]]` (`size` or `summary`), and no
    allowance that waives nothing (see "Budgets and summary caps");
@@ -363,6 +363,7 @@ RETIRED_LINE = re.compile(r"^\s*(?:- )?retired: (R-[0-9A-HJKMNP-TV-Z]{5})\b", re
 # also records the pre-minted IDs the migration merged away and so never defined), and this tool and its self-test,
 # whose examples and fixtures are full of made-up IDs. The self-test builds its fixture trees in code; spec-shaped
 # fixture files on disk would need more than an exemption here, because `load_mapping` would load them as modules.
+# Reports of unlanded plans (`unlanded_plan_reports`) are added at check time so the exemption ends when a plan lands.
 RULE_CITATION_EXEMPT = (FROZEN_DIR + "/", LEDGER_DIR + "/", *TOOL_FILES)
 
 # Nested legacy specs: separate documents outside the grammar, exempt from every grammar check. "module" means
@@ -4260,6 +4261,19 @@ def plan_files(tree: Tree) -> tuple[set[str], set[str]]:
     return plans - queued, queued
 
 
+def unlanded_plan_reports(tree: Tree) -> set[str]:
+    """Reports under plans/reports/ whose plan is still listed in plans/queue/INDEX.md.
+
+    Executors commit `plans/reports/<slug>.report.md` directly to main on delivery, before the plan's PRs land, and
+    the report remains on main if landing blocks and returns the plan to pending. That report legitimately cites rule
+    IDs newly minted by the plan's unlanded PRs, so check 6 skips it while `<slug>.md` is listed in `INDEX.md`. Once
+    the plan lands and leaves `INDEX.md`, its new rules exist on main and the report is checked like any other file.
+    """
+    index = tree.read("plans/queue/INDEX.md") or ""
+    listed = set(re.findall(r"^- \[[^\]]+\] `([^`/\n]+)\.md`", index, re.M))
+    return {f"plans/reports/{slug}.report.md" for slug in listed} & tree.paths
+
+
 def queued_feedback_files(tree: Tree) -> set[str]:
     """The review feedback files `review_feedback_queue/INDEX.md` lists, exempt from check 12 while they are queued.
 
@@ -4628,6 +4642,7 @@ def run_checks(mapping: Mapping) -> CheckResult:
     # 6 and 14 (rule citations) plus 12 (old-spec citations) share one disk-reading pass over the tree, keeping check
     # 12's errors and warnings buffered until check 12's slot below so output order stays unchanged.
     rule_exact, rule_prefixes = _split_exempt(RULE_CITATION_EXEMPT)
+    rule_exact = rule_exact | unlanded_plan_reports(tree)
     run_old = after_cutover(tree)
     citation_errors: list[str] = []
     citation_warnings: list[str] = []
