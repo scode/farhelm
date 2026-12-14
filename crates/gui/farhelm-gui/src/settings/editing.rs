@@ -889,7 +889,9 @@ impl SettingsDialog {
     /// Every approved draft was sent. A close Save closes Settings, unless a credential it saved missed hosts (shown on
     /// the Credentials overview instead), a draft that changed meanwhile still needs its own action (R-7HPJ6: "New or
     /// changed drafts stay in Settings for a fresh action"), or work started meanwhile (a switch's save, a Test) is
-    /// still out, whose outcome a close would drop unseen; Settings then stays open, as for a newer draft.
+    /// still out, whose outcome a close would drop unseen; Settings then stays open, as for a newer draft. A leftover
+    /// list's Delete question or Delete out keeps it open too (R-56SP9), on the page already shown: switching to the
+    /// list's page would move focus and clear a search after the person may have moved on (R-V4P1S).
     fn finish_loop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(save_loop) = self.save_loop.take() else {
             return;
@@ -897,11 +899,30 @@ impl SettingsDialog {
         if save_loop.close.is_some() {
             if save_loop.has_delivery_warnings {
                 self.show_delivery_reports(window, cx);
-            } else if self.edits(cx).is_empty() && !self.close_busy(cx) {
+            } else if self.edits(cx).is_empty()
+                && !self.close_busy(cx)
+                && !self.leftover_delete_active(cx)
+            {
                 self.finish_close(window, cx);
             }
         }
         self.close_settled(None, window, cx);
+    }
+
+    /// Whether a leftover list (Tensorlake's sandboxes, Containers' containers) has an inline Delete question open or a
+    /// Delete out. Those questions are inline, not layers (R-4F46F), so [`Self::finish_close`]'s check for a newer
+    /// dialog cannot see them; a closing Save checks this instead (R-56SP9). Only the closing Save does: it finishes on
+    /// its own after the person may have moved on, while a waiting close gives up once they move on, and the close
+    /// question's Discard is their own answer, given while the modal question kept the lists out of reach.
+    /// [`Self::close_busy`] leaves it out, so an ordinary close does not wait for leftover cleanup (R-NR1D5).
+    fn leftover_delete_active(&self, cx: &App) -> bool {
+        self.tensorlake_section
+            .as_ref()
+            .is_some_and(|section| section.read(cx).leftover_delete_active(cx))
+            || self
+                .containers
+                .as_ref()
+                .is_some_and(|section| section.read(cx).delete_active(cx))
     }
 
     /// Both forms write the same key. Refuse the close Save before any writes if the two drafts disagree.

@@ -15,11 +15,12 @@ use super::Section;
 use super::recipe_tests::pressable;
 use super::tensorlake_tests::{account, press, show_tensorlake};
 use super::tests::{
-    available, drawn, fill, into_view, label_of, open_rail, open_rail_with_hosts, painted,
-    push_hosts, section_button, sent,
+    available, drawn, fill, finish_a_closing_checkout_save, heading, into_view, label_of,
+    open_rail, open_rail_with_hosts, painted, push_hosts, section_button, sent,
+    start_a_closing_checkout_save,
 };
 use crate::local_time;
-use crate::test_support::{bounds, click, focused_id, settle};
+use crate::test_support::{any_open, bounds, click, focused_id, settle};
 
 // ---- Helpers -------------------------------------------------------------------------------------------------------
 
@@ -600,6 +601,58 @@ fn delete_asks_sends_the_sandbox_and_reads_the_list_again(cx: &mut TestAppContex
     helm.reply(read.id, 200, Some(leftover_list(&[], &[])));
     settle(cx);
     assert!(status(cx).is_some_and(|status| status.starts_with("None found")));
+}
+
+// ---- A closing Save ------------------------------------------------------------------------------------------------
+
+/// R-56SP9: a closing Save that finishes while a leftover's Delete question is open leaves Settings open. The question
+/// is inline, not a layer (R-4F46F), so the check for a newer dialog that keeps Settings open did not see it, and
+/// Settings closed over the question, dismissing it unanswered.
+///
+/// Specified: with a leftover listed, a post-clone command typed on Checkouts, and Close and Save, the sandbox's Delete
+/// is pressed on Tensorlake while the Save is out (the premise: its question is open). The Save's done answer leaves
+/// Settings open on Tensorlake with the question still open and nothing sent but the Save's read-back. Cancel then
+/// closes the question and leaves Settings open, and the next Close closes it.
+#[gpui::test]
+fn a_closing_save_keeps_settings_open_under_a_sandbox_delete_question(cx: &mut TestAppContext) {
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    let read = show_with_key(&mut helm, cx);
+    helm.reply(
+        read.id,
+        200,
+        Some(leftover_list(
+            &[sandbox("sb-1", "farhelm-host-k7q2-left-abcd")],
+            &[],
+        )),
+    );
+    settle(cx);
+    let save = start_a_closing_checkout_save(&mut helm, cx);
+
+    click(cx, section_button(Section::Tensorlake));
+    assert_eq!(
+        sent(&mut helm),
+        [],
+        "showing Tensorlake again reads nothing"
+    );
+    click_in_view(cx, "tensorlake-sandbox-0-delete");
+    assert!(
+        drawn(cx, "prompt-confirm"),
+        "the premise: the Delete question is open while the Save is out"
+    );
+
+    finish_a_closing_checkout_save(&mut helm, cx, save);
+    assert!(any_open(cx), "Settings stays open");
+    assert_eq!(heading(cx).as_deref(), Some("Tensorlake"));
+    assert!(
+        drawn(cx, "prompt-confirm"),
+        "the question is still waiting for its answer"
+    );
+    click_in_view(cx, "prompt-cancel");
+    assert!(!drawn(cx, "prompt-confirm"), "Cancel closed the question");
+    assert!(any_open(cx), "and Settings waits to be closed again");
+    assert_eq!(sent(&mut helm), [], "nothing was deleted");
+    click(cx, "settings-close");
+    assert!(!any_open(cx), "with nothing left, the next Close closes");
 }
 
 // ---- A replaced key ------------------------------------------------------------------------------------------------

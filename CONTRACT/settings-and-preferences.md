@@ -85,8 +85,9 @@ error rule and its full list of best-effort exceptions are in the global part.
   closing, or two different unsaved Tensorlake keys keep Settings open (details).
 - R-7HPJ6: Settings close answers and page Saves apply only to the drafts present when they started; new or changed
   drafts stay in Settings for a fresh action.
-- R-56SP9: If a dialog or menu opened from Settings still awaits input when the saves finish, both stay open (a form's
-  own footer Delete confirmation is not one: R-T2QB1).
+- R-56SP9: If a dialog or menu opened from Settings, or an inline Delete confirmation or pending Delete in the
+  Tensorlake or Containers leftover lists, is active when closing saves finish, Settings stays open (a form's own footer
+  Delete confirmation is not one: R-T2QB1).
 - R-T2QB1: A form's own unanswered Delete confirmation in its pinned footer never holds Settings open (R-56SP9): a close
   that saves that form takes it away.
 - R-V4FJX: Treat the helm as a low-latency, reliable remote for Settings: add no asynchronous flows or dialog-outliving
@@ -382,11 +383,18 @@ test:crates/gui/farhelm-gui/src/settings/tests.rs::close_save_leaves_unlisted_fo
 
 ### R-56SP9: A newer dialog keeps Settings open
 
-The user closes Settings again after finishing with the newer action.
+An open inline Delete confirmation or pending leftover Delete in the Tensorlake or Containers leftover lists keeps
+Settings open when a closing save finishes so the confirmation is not dismissed unanswered and any in-dialog failure
+stays visible; ordinary Escape or Close still does not wait for leftover cleanup (R-NR1D5). The user closes Settings
+again after finishing with the newer action.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::a_completed_close_save_keeps_the_newer_tunnel_question,
-test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::a_close_save_does_not_close_over_work_started_while_it_ran
+test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::a_close_save_does_not_close_over_work_started_while_it_ran,
+test:crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.rs::a_closing_save_keeps_settings_open_under_a_sandbox_delete_question,
+test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_closing_save_keeps_settings_open_while_a_leftover_delete_is_out,
+test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_closing_save_keeps_settings_open_under_a_question_left_on_another_page,
+test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::an_ordinary_close_and_a_discard_do_not_wait_for_a_leftover_delete
 
 ### R-T2QB1: A form's own Delete confirmation does not hold Settings open
 

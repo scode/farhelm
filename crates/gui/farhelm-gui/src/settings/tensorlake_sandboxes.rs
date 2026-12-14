@@ -410,6 +410,18 @@ impl Sandboxes {
         cx.notify();
     }
 
+    /// Whether a Delete here still needs the person: its question is open (drawn or kept while another page is shown)
+    /// or a confirmed Delete is out. A closing Save that finishes meanwhile leaves Settings open (R-56SP9), so the
+    /// question is not dismissed unanswered and a Delete still out is not closed over. An ordinary close does not wait
+    /// for this (R-NR1D5).
+    pub(super) fn delete_active(&self, cx: &App) -> bool {
+        self.deleting
+            || self
+                .question
+                .as_ref()
+                .is_some_and(|question| question.is_open(cx))
+    }
+
     /// The sandbox the question asks about while it is open.
     fn asking_about(&self, cx: &App) -> Option<&String> {
         self.question

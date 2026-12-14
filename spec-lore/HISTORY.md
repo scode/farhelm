@@ -1005,6 +1005,12 @@ retired: R-M5WZD
   app remembered; source: P0269.3, P0269.4
 - 2026-11-13 (R-XJ4F9): decided that the sound switches are helm preferences shared by every client rather than
   per-device ones; source: P0305.3, P0268.46
+- 2026-12-13 (R-56SP9, R-T2QB1, R-NR1D5): the maintainer approved extending R-56SP9 so that an open inline Delete
+  confirmation or a pending Delete in Settings' Tensorlake or Containers leftover lists also keeps Settings open when a
+  closing save finishes, so the confirmation is not dismissed unanswered and a failed Delete's reason stays visible; a
+  form's own footer Delete confirmation stays excluded (R-T2QB1), and an ordinary Escape or Close still does not wait
+  for leftover cleanup (R-NR1D5); source: the maintainer's planning answers of 2026-12-13 for the
+  `settings-dialogs-and-focus` plan (triage outcome `trailing-close-save-closes-over-inline-delete-question.md`).
 
 ## Desktop app chrome
 

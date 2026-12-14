@@ -55854,3 +55854,32 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and
   continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: change `pnsoyvqlsksk` on `plan/settings-dialogs-and-focus/04-close-question-discard-silent`, [#5478](https://github.com/scode/farhelm/pull/5478/changes).
+
+## trailing-close-save-closes-over-inline-delete-question.md
+
+- Outcome: `fix spec+code`.
+- Assessment: Partly correct at 04a8d5a6. The primary defect is confirmed: finish_close
+  (crates/gui/farhelm-gui/src/settings/editing.rs:866-872) checks only !layers::has_interactive_child(layer, window,
+  cx), and layers::has_interactive_child (crates/gui/farhelm-gui/src/layers.rs:1825-1833) inspects only LayerStack
+  children. The leftover Tensorlake sandbox Delete question (settings/tensorlake_sandboxes.rs:345) and leftover Podman
+  container Delete question (settings/containers.rs:312) both use prompt::ask_inline, which is explicitly not a layer
+  (R-4F46F, prompt/CONTRACT.md:270-279), and neither checks save_loop while Settings remains interactive during a
+  pending close-Save. Thus when the close-Save completes, finish_close dismisses an open inline leftover Delete question
+  unanswered (and if Delete was already confirmed and is in flight, closing Settings drops its in-dialog error line;
+  reopening reloads leftovers). Two secondary items in the report do not hold on main: (1) the Codex login editor's
+  native file chooser was removed in 38a6c2c35 (#5218), and (2) the recipe editor's inline Delete confirmation
+  (settings/recipes/editor/leaving.rs:245) is explicitly excluded from holding Settings open by R-T2QB1
+  (CONTRACT/settings-and-preferences.md:391-399). R-56SP9 (:383-389) currently names only "a dialog or menu opened from
+  Settings", so extending it to inline leftover questions requires a spec+code update.
+- Decision: Accepted Q3 per-item recommendation (`fix spec+code`: The existing rule was added specifically so a newer
+  confirmation is not swept away by an older closing save, and checking the two leftover lists' inline confirmations is
+  a small extension that keeps the behavior consistent.) on the 2026-12-12 triage page (submission 1). The maintainer
+  requires an actual-complexity gate.
+- Completion criteria: Update R-56SP9 in CONTRACT/settings-and-preferences.md to state that an open inline Delete
+  confirmation (or pending leftover delete) in the Tensorlake or Containers leftover lists also keeps Settings open when
+  a closing save finishes, while preserving R-T2QB1's exclusion for a form's own footer Delete confirmation. Update
+  SettingsDialog::finish_close (crates/gui/farhelm-gui/src/settings/editing.rs) to check those inline questions/deletes
+  and add a regression test. If execution reveals significant complexity the plan didn’t anticipate, use `queue block`
+  on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index
+  entry.
+- Execution: change `ulyozmwwxltn` on `plan/settings-dialogs-and-focus/05-close-save-closes-over`, [#5483](https://github.com/scode/farhelm/pull/5483/changes).

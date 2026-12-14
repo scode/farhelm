@@ -145,6 +145,12 @@ impl Tensorlake {
         self.key.clone()
     }
 
+    /// Whether the leftover sandbox list has a Delete question open or a Delete out
+    /// ([`Sandboxes::delete_active`]).
+    pub(super) fn leftover_delete_active(&self, cx: &App) -> bool {
+        self.sandboxes.read(cx).delete_active(cx)
+    }
+
     /// The stored create-without-asking choice, as the helm last said; `None` until the account read answers.
     fn stored(&self, cx: &App) -> Option<bool> {
         self.account
