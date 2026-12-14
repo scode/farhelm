@@ -39,7 +39,8 @@ launch in the templates and templates-quick-launch parts; focus rules shared by 
 - R-169ME: Refusals, destructive warnings and the YOLO question stay next to the actions in a bounded scroll region so
   long content cannot displace them (the save-as-template panel, its Escape order and hover help in detail).
 - R-QXVGM: In the launcher, input refusals, request errors, and experimental-agent badges and callouts use yellow
-  warning colors; loading messages and typing hints use ordinary text; permission danger stays red.
+  warning colors (except Experimental badges on accent-filled selected chips or highlighted rows, which use inverse
+  contrast styling); loading messages and typing hints use ordinary text; permission danger stays red.
 
 **The host picker**
 
@@ -212,6 +213,9 @@ enforced_by: review
 
 ### R-QXVGM: Message colors
 
+An Experimental badge drawn on an accent-filled selected chip or highlighted row switches from amber to inverse contrast
+styling so the label stays readable over the selection fill (R-X7A0R).
+
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::empty_results_say_why_and_warn_only_on_a_miss,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::an_experimental_agent_is_badged_and_warned_right_under_the_agent_choices,
 review
@@ -245,6 +249,8 @@ enforced_by: test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::session_o
 
 The column scrolls separately beside the form. The row that filled the form remains marked, and the form names its
 source, across hand edits. Reset clears the mark, another fill sets it, and permission Undo restores the previous mark.
+The marked row is drawn on the same accent selection fill as a highlighted one, so an Experimental badge on it takes the
+inverse contrast styling too (R-QXVGM, R-X7A0R).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::the_empty_field_can_apply_a_template_and_reset_its_source,

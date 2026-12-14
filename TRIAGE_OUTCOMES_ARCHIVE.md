@@ -54623,3 +54623,29 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `wtvnslwvzllkrvwwktslmwykouusnvyp`, bookmark
   `plan/experimental-agent-labels/01-experimental-label-rule`,
   [#5484](https://github.com/scode/farhelm/pull/5484/changes).
+
+## trailing-experimental-selected-color.md
+
+- Outcome: `fix spec`.
+- Assessment: Confirmed on main 04a8d5a6. crates/gui/farhelm-gui/src/components/warn_badge.rs:17-26 switches to
+  (palette.on_fill, theme::SELECTED_TEMPLATE_TAG_BORDER, theme::SELECTED_TEMPLATE_TAG_GROUND) — white text with
+  translucent white border and wash (theme.rs:64-66) — whenever on_fill is true, bypassing palette.warn and
+  palette.warn_badge_bg. Callers pass selected/highlighted as on_fill in components/radio_group.rs:1098-1103 (agent
+  chips), launcher/view/search.rs:1117-1128,1224-1241 (narrow search results), launcher/view/search/start.rs:719,780
+  (wide search and start-column templates), and launcher/view/model_field.rs:423-428 (model dropdown rows). Meanwhile
+  CONTRACT/launcher-composer.md R-QXVGM requires "experimental-agent badges and callouts use yellow warning colors" and
+  CONTRACT/direct-agents.md R-X7A0R requires "an amber Experimental badge", neither stating an exception for selected
+  surfaces. However, warn_badge.rs:14-16 documents this as an intentional contrast choice ("amber cannot be read" on the
+  accent selection fill). Source-verified only; no visual rendering checked.
+- Decision: Accepted Q3 per-item recommendation (`fix spec`: The white-on-accent styling was chosen deliberately for
+  readability on the selection fill, matches other selected tags in the launcher, and sits right above the amber warning
+  callout once selected; recording the exception in the spec resolves the discrepancy cleanly without visual churn.) on
+  the 2026-12-12 triage page (submission 1).
+- Completion criteria: Either (if fix spec) add an explicit selected-surface contrast exception to R-X7A0R in
+  CONTRACT/direct-agents.md and R-QXVGM in CONTRACT/launcher-composer.md stating that Experimental badges on
+  accent-filled selected chips or highlighted rows use inverse contrast styling instead of amber, and run python3 -B
+  scripts/spec-for check; or (if fix code) give warn_badge an opaque amber/warning fill with contrasting ink on selected
+  surfaces in both light and dark themes and refresh affected GUI goldens. Remove the feedback file and its index entry.
+- Execution: Fixed as decided (fix spec). Change `ulrsvznnuqtuunpxmpnuswzmtxnwyxur`, bookmark
+  `plan/experimental-agent-labels/02-experimental-selected-color`,
+  [#5485](https://github.com/scode/farhelm/pull/5485/changes).
