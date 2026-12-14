@@ -58162,3 +58162,27 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `mnslkvkp`, bookmark
   `plan/maintainer-harness-tooling/08-drift-codex-server-outlives`,
   [#5593](https://github.com/scode/farhelm/pull/5593/changes).
+
+## trailing-brick-override-launch-after-quit-fatal.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on main (04a8d5a6). In releasing/mac-vm-test/guest_ui.py:203-204, structured Quit on an override
+  update records 'override_quit' in self.operations.completed, and guest_ui.py notes Quit is asynchronous (the provider
+  only acknowledges the key press). In releasing/mac-vm-test/guest_operations.py:751-755, perform() checks
+  stopped['desktop_running'] and raises ObservationNotReady only when check in ('p2-announcements', 'reopen'); for
+  update-discovery/update-relaunch (launch_override), it raises RuntimeError('quit the app normally through native UI
+  before managed launch'). dispatch() (lines 487-498) treats non-ObservationNotReady exceptions as fatal via
+  self.fail(...), closing the gate for the attempt. How often a model tester ignores the instruction to poll versions
+  before calling launch_override is unverified from source. No module spec rule in releasing/CONTRACT.md or
+  releasing/INTERNALS.md governs brick-test harness internals.
+- Decision: Accepted Q6 per-item recommendation (`fix code`: It is a tiny consistency fix that prevents an unnecessary
+  failed brick-test attempt if a tester calls launch right after quit.) on the 2026-12-12 triage page (submission 1).
+  The maintainer requires an actual-complexity gate.
+- Completion criteria: In releasing/mac-vm-test/guest_operations.py perform(), when launch_override sees desktop_running
+  and 'override_quit' is in self.completed, raise ObservationNotReady instead of RuntimeError (mirroring
+  reopen/p2-announcements), and add a unit test in releasing/mac-vm-test/. If execution reveals significant complexity
+  the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count
+  gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `vvnwsszl`, bookmark
+  `plan/maintainer-harness-tooling/04-brick-override-launch-after`,
+  [#5594](https://github.com/scode/farhelm/pull/5594/changes).

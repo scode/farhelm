@@ -1,6 +1,6 @@
 +++
 summary = "The release pipeline and procedure: targets, workflow generation, artifact validation before signing, version sentinel, changelog."
-depends = ["crates/farhelm","crates/farhelm-helm","packaging"]
+depends = ["crates/farhelm","crates/farhelm-desktop","crates/farhelm-desktop/src/updater","crates/farhelm-helm","packaging"]
 implements = ["app-updates","install-local","durability-and-upgrades"]
 
 [[owns]]

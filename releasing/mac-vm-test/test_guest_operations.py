@@ -1075,6 +1075,55 @@ bonus upgrades still need original-process continuity from before the relaunch.
             operations.dispatch('continuity_remote_after')
         runner.assert_not_called()
 
+    def test_override_launch_waits_for_the_app_to_exit_after_its_structured_quit(self):
+        """A launch issued while the asynchronous override Quit is still landing must not end the attempt.
+
+The structured Quit only acknowledges the key press, so an app still exiting
+right after it is expected, as for reopen. Specified: with the override Quit
+recorded, launch_override defers as not ready and launches nothing while the
+app runs, and the retry once the app has exited launches the previous release
+with the update override; without that Quit, a running app still closes the
+gate as before.
+"""
+        self.value.update(check_id='update-discovery', pass_id='upgrade-v0.29.0')
+        self.value['context']['update_path'] = 'override'
+        for quit_first in (True, False):
+            with self.subTest(quit_first=quit_first):
+                pids = [101]
+                launches = []
+
+                def launch(argv, **kwargs):
+                    """Model the managed launch: it may only run once the old app has gone."""
+                    self.assertEqual(pids, [])
+                    launches.append(argv)
+                    pids.append(202)
+                    return subprocess.CompletedProcess(argv, 0, b'', b'')
+
+                operations = self.operations(runner=mock.Mock(side_effect=launch))
+                operations.version = mock.Mock(side_effect=lambda: {
+                    'installed': '0.29.0', 'bundle': '0.29.0', 'desktop_running': bool(pids),
+                    'desktop_pids': pids.copy(), 'running_versions': ['0.29.0'],
+                    'cli': {'stdout': 'farhelm 0.29.0\n'}})
+                if quit_first:
+                    operations.completed.add('override_quit')
+                    deferred = operations.dispatch('launch_override')
+                    self.assertEqual(deferred['status'], 'not-ready')
+                    self.assertIn('exit after the native Quit', deferred['detail'])
+                    self.assertIsNone(operations.failure)
+                    self.assertEqual(launches, [])
+                    self.assertNotIn('launch_override', operations.completed)
+                    pids.clear()
+                    operations.dispatch('launch_override')
+                    self.assertEqual(len(launches), 1)
+                    self.assertIn('FARHELM_DESKTOP_UPDATE_LATEST=v0.30.0', launches[0])
+                    self.assertIn('launch_override', operations.completed)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, 'quit the app normally'):
+                        operations.dispatch('launch_override')
+                    self.assertIsNotNone(operations.failure)
+                    self.assertEqual(launches, [])
+                    self.assertNotIn('launch_override', operations.completed)
+
     def test_reopen_requires_a_quit_and_new_app_between_exported_samples(self):
         """Only one attempt's before, quit, launch and after observations can pass guest finalization."""
         self.value.update(check_id='reopen', pass_id='upgrade-v0.29.0')
