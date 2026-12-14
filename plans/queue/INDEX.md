@@ -6,7 +6,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `codex-profile-launches.md` — Move Codex launches off the deprecated `-c` flag
 - [pending] `acp-supervisor-prompt-queue.md` — Move ACP prompt queueing into a single supervisor queue (after `acp-viewer-step-order.md`, `queued-prompt-delivery.md`, `clear-and-restart.md`)
 - [pending] `maintainer-harness-tooling.md` — Fix maintainer drift, brick-test, boat, and screenshot harnesses
-- [complete] `direct-agent-supervisor-lifecycle.md` — Fix direct-agent Stop, Restart, Delete, reclaim, and pipe-inheritance lifecycle bugs (after `agent-run-cleanup.md`, `acp-failed-session-uninstall.md`)
+- [landing decf74] `direct-agent-supervisor-lifecycle.md` — Fix direct-agent Stop, Restart, Delete, reclaim, and pipe-inheritance lifecycle bugs (after `agent-run-cleanup.md`, `acp-failed-session-uninstall.md`)
 - [pending] `direct-agent-clear-recovery.md` — Fix direct-agent /clear recovery, checkpoints, and setting carry-over (after `acp-supervisor-prompt-queue.md`, `direct-agent-runtime-stability.md`, `slash-command-selection.md`)
 - [pending] `direct-agent-slash-menu-origin.md` — Add ACP slash-menu origin labels, built-in precedence, and slash-menu polish (after `slash-command-selection.md`, `acp-supervisor-prompt-queue.md`)
 - [pending] `direct-agent-surface-and-composer.md` — Fix direct-agent inert veil, async paste, IME, and composer notices (after `acp-supervisor-prompt-queue.md`, `prompt-history-drafts.md`)
