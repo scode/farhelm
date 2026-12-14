@@ -256,3 +256,67 @@ Skipped:
   Because two of those fixes changed which rules apply, a third fresh reviewer checked them against the newly covered
   rules. All complied. Its one remaining item was to record the template-press decision in the plan's record, which I
   did. A last wording fix to that rule's rule citations was closed locally (no new rules routed, spec check clean).
+
+### Landing
+
+#### What else landed, and how it met this plan
+
+Since this stack was based, main gained the experimental-agent-labels plan (experimental badges, long experimental names
+kept whole in narrow launcher results, each saved value isolated in recent-setup summaries, and launcher search results
+keyed by their choice instead of their slot), a batch of retired-agent fixes (a retired agent's Custom words shown
+read-only, a template prompt refused while a retired agent is selected, Replace with in bulk start), and two spec tool
+changes that warn about undeclared module use and rule citations. terminal-tabs-menus-and-streams landed right after
+this plan in the same round.
+
+- The keyed search results broke two of this plan's tests, which looked rows up by their old slot-numbered names: the
+  narrow-launcher wrapper test and the same-name custom agent test. The landing changed both to find rows the way main's
+  own tests now do. No product code was affected.
+- The launcher search view and the agent-options rule for what an agent switch keeps (R-P2C21) were changed by both
+  sides. The landing merged them by hand: main's scoping for retired agents and launcher drafts, plus this plan's rule
+  that the Templates editor keeps Custom words for review. Both reviewers checked the merged text against the code.
+- terminal-tabs-menus-and-streams does not touch the launcher; no interaction.
+
+#### Reviews at landing
+
+The cross-plan review and the spec-compliance review (two shards) ran on the rebased stack. Besides the two broken tests
+above, they found two things to fix, both made as landing fixes:
+
+- The rule for answering "Don't ask again" across a wake said only a suspended host is woken, but the launcher also
+  starts a stopped container host that way. The rule now says "a suspended host or a stopped container", in its detail
+  and in the related launcher rule's summary. This was one of the report's suggested follow-ups, so that follow-up is
+  done.
+- The recent-setup and search views had been tied to the whole security part, when they honor only its rule about
+  drawing host-supplied text safely. The landing ties each to that rule alone (with the rules it already had), so
+  unrelated security changes no longer route to them. The report's account of the PR 01 review ("covered by the security
+  rules") now means that one rule.
+
+The manifest change routed new rules, so a fresh delta review ran on the fixed stack and found only the wording fix
+above, which was then closed locally. So: reviewed, then verified via delta review, then corrected locally.
+
+#### Checks
+
+The round's two plans were checked together, stacked in queue order (launcher-and-template-fixes below
+terminal-tabs-menus-and-streams) on the rebased main.
+
+Checks run now, on the combined stack before the landing fixes:
+
+- `python3 -B scripts/spec-for check`: 0 errors; `cargo fmt --check`; `dprint check`;
+  `python3 releasing/check-changelog.py format`; `python -B scripts/check-test-sleeps.py` (0 unexplained);
+  `python3 scripts/check-agents-md.py`: all pass.
+- GPUI goldens for the launcher, template editor, session, terminal, tab and stop screens: pass.
+- On the arm64 Linux test worker: `cargo clippy` (workspace, and all targets) clean apart from one warning already on
+  main; `cargo build`; library tests through `python3 scripts/record-test-run.py` for the supervisor (4e5556d0, 1972
+  passed), helm (7f68c863, 2144 passed), helm client (07fbee83, 95 passed) and protocol (ef3454d7, 365 passed); the
+  end-to-end host-tab, terminal-tab, tab-lifecycle and supervisor-stop modules (07ba48e1, 49 passed, no runtime skips).
+- GUI library tests (590b79a8) failed exactly two launcher tests, broken by a change main gained meanwhile (launcher
+  search results keyed by their choice instead of their slot). Both were fixed as landing fixes.
+
+Checks run again after the landing fixes: GUI `cargo clippy --all-targets` clean, and GUI library tests (3791f063, 4092
+passed, including the two fixed tests and the new copy test). After that only spec text changed (wording fixes, one of
+them reverted), checked with `spec-for check` (0 errors) and `dprint check` on the touched files.
+
+Reused: the other crates' library tests, the end-to-end modules and the goldens from the first run, because the landing
+fixes changed only GUI code, its tests and spec text, and nothing they draw.
+
+Skipped: the full test battery, desktop and browser suites, because neither plan touches the web client, installer or
+desktop packaging, and the run above covers the crates both plans change.
