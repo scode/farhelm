@@ -950,6 +950,12 @@ retired: R-M5WZD
   refuses them without escaping them; source: the maintainer's planning answers of 2026-12-13 for the
   `docs-and-comment-cleanup` plan, and the landing monitor's answer on the maintainer's behalf to that plan's second
   block the same day (triage outcome `trailing-citation-rewrite-misattributions.md`).
+- 2026-12-13 (R-P2C21): the maintainer approved, word for word, saying that Clone and Replace with of a retired agent
+  (such as Cursor or old Grok) show its saved Custom words read-only in the saved-launch summary and keep the launch
+  refused until the user switches to an offered agent or to Command; switching to an offered agent clears them. Until
+  then the rule promised those words were editable in Clone and Replace with without exception, while the launcher
+  deliberately shows a retired agent's saved launch read-only; source: the maintainer's planning answers of 2026-12-13
+  for the `retired-cursor-polish` plan (triage outcome `trailing-cursor-custom-edit-rule.md`).
 
 ## Settings and shared preferences
 

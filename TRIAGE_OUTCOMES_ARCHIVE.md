@@ -54422,3 +54422,25 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `rylmzwpsuyqrsorrpuqxzxnrwozzqkkn`, bookmark
   `plan/retired-cursor-polish/02-cursor-recovery-rule`,
   [#5493](https://github.com/scode/farhelm/pull/5493/changes).
+
+## trailing-cursor-custom-edit-rule.md
+
+- Outcome: `fix spec`.
+- Assessment: Confirmed on main (04a8d5a6). CONTRACT/launch-agent-options.md:57-58,296-303 R-P2C21 states
+  unconditionally that "Clone, Replace with and Restart with allow editing them" (Custom permission words), while
+  CONTRACT/harness-cursor.md:20-23 R-HPYP7 says "Clone and Replace with keep the saved launch editable and require
+  changing or clearing the Cursor choice." In crates/gui/farhelm-gui/src/launcher/view.rs:2098-2118, when the selected
+  harness is retired (Cursor or Grok (old)), the launcher intentionally renders a read-only saved-launch summary
+  (including Custom words) and returns early before line 2181 would render the editable Custom flags field; switching to
+  an offered agent clears the Custom words as required (crates/gui/farhelm-gui/src/launcher/draft.rs:874-883). Code
+  behavior is deliberate and sensible; only R-P2C21 lacks a retired-agent qualification.
+- Decision: Accepted Q4 per-item recommendation (`fix spec`: A single-sentence spec clarification matches the
+  intentional launcher design for both Cursor and old Grok and stops future reviews from flagging the read-only summary
+  as a spec violation.) on the 2026-12-12 triage page (submission 1).
+- Completion criteria: In CONTRACT/launch-agent-options.md R-P2C21 (summary and detail), qualify the Clone/Replace with
+  editing promise for retired agents: their saved Custom words are shown read-only in the saved-launch summary and
+  cleared when switching to an offered agent, keeping the launch refusal and cross-agent clearing unchanged. Run
+  `python3 -B scripts/spec-for check`. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `unwkvrrnpzrlmvrzwrwkrxmwptsmszyk`, bookmark
+  `plan/retired-cursor-polish/03-cursor-custom-edit-rule`,
+  [#5494](https://github.com/scode/farhelm/pull/5494/changes).
