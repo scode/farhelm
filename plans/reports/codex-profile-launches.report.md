@@ -213,3 +213,99 @@ Recorded only, for your information:
   release. That is already in "Things you should know", and the reviewers suggested an optional test for it.
 - If a user's shell startup files export `CODEX_HOME`, the drift tests' private Codex folder is overridden. The drift
   docs say so, and the drift sessions are deleted at the end, which removes their profiles.
+
+### Landing
+
+#### What else landed, and how it met this plan
+
+Since this stack was last rebased, main gained two plans besides bookkeeping:
+
+- config-export-import: Settings can export the helm's configuration to a file and import one.
+- direct-agent-supervisor-lifecycle: how the supervisor deletes, stops, restarts and reclaims directly integrated agents
+  (the Antigravity ACP agent), including at startup.
+
+This plan was the only one in the round.
+
+The rebase conflicted in two places, both resolved by keeping both sides:
+
+- The docs site's map from pages to product areas: main and this plan each added an area to the Tensorlake sandboxes
+  page.
+- The list of the desktop app's screenshot references: main and this plan had each re-rendered the Codex settings page,
+  main for its new "Export & import" entry in the Settings sidebar and this plan for its new trust wording. The landing
+  rendered the page again on the combined code, checked that it shows both changes, and published those two pictures.
+
+Everything else applied unchanged; a line-by-line comparison of each file's changes before and after the rebase found no
+other difference. This plan moves the supervisor's protocol version from 105 to 106; main was still at 105, so no
+renumbering was needed. Neither side changed a database schema.
+
+The cross-plan review, the monitor's and an independent one, found no interaction:
+
+- An imported configuration changes only later launches, like any other Settings change: each Codex session's profile is
+  written when it launches. An imported template whose Custom permission flags carry `-p` or `--profile` imports, and is
+  refused when it is used, with the same message as a template saved before this plan.
+- Directly integrated agents never carry a Codex profile. Main's new startup reclaim of their hosts reads only host
+  records, so the profile records this plan adds cannot disturb it.
+
+#### Reviews at landing
+
+The spec-compliance review ran on the rebased stack in five shards. Four came back clean. The fifth asked for one fix in
+this work. Your earlier decisions cover every rule this plan changes.
+
+The fix: the module that holds the supervisor's per-agent knowledge now declared that it implements the whole Tensorlake
+hosts product area, while its code affects only one of that area's rules: how a Codex launch authenticates to a recipe's
+custom endpoint. Declaring the whole area would pull this module into the review of every unrelated Tensorlake change.
+The landing narrowed the declaration to that one rule.
+
+Three reviewers noted that the specs did not record your acceptance of the race between the home probe and the launch: a
+wrapper or `codex` script that changes its behavior or `CODEX_HOME` between the probe and the actual launch. While an
+executor held this plan, you told the landing monitor that this race is an accepted risk, not a reason to block or send
+the plan back, and that a note citing your acceptance could be handled at landing. As you allowed, the landing added one
+sentence on it to the Codex profile rule's detail and a design-history entry citing your instruction.
+
+Both fixes went through a delta review, which came back clean.
+
+So: reviewed, then verified via delta review.
+
+The reviews recorded points that need nothing now:
+
+- Your pending queue holds two items this plan affects. The review-feedback item about the Codex reviewer drift control
+  is moot: this plan rewrote that drift check. The planned harness-tooling work (`maintainer-harness-tooling`, its PR
+  12) means to relaunch that check with Custom `-a on-request -s workspace-write`, which would give no Guarded profile
+  and fail the new check that Guarded's settings are in the profile. Both should be revisited before that plan runs.
+- A custom command declared as Codex is checked by asking plain `codex` for its folder. That is the executor's reading
+  of your decision that a failed folder lookup fails the launch, as the report says; the report recommends keeping it.
+- The release note's caveats do not mention that a custom command launch which passes its own `--profile` besides
+  Farhelm's now fails. The Codex docs page and the rules say so; the release curation may want to add it.
+- Optional wording: the Codex profile rule's summary speaks of homes "the probe cannot see", where it means homes the
+  profile cannot reach (the probe does see a container's home); a few rules could cite each other more precisely; the
+  module that runs the probe could hold the probe's composition rules so a later change there routes to them.
+
+Nothing in the executor's report was made untrue by the landing.
+
+#### Checks
+
+Checks run now, on the plan's rebased stack before the landing's fixes:
+
+- On the arm64 Linux test worker: `cargo clippy --workspace --all-targets`, clean apart from one warning already on
+  main; `cargo build -p farhelm --bins`; the library and binary unit tests of every crate the plan changes, through
+  `python3 scripts/record-test-run.py` (`cargo nextest run --lib --bins` with `-p` for `farhelm-gui`, `farhelm-helm`,
+  `farhelm-helm-client`, `farhelm-proto`, `farhelm-supervisor` and `farhelm`, 69c27550: 9134 passed, 19 ignored by
+  design); the twenty end-to-end modules the plan edits, among them `structured_launches`, `codex_identity`,
+  `host_creates`, `direct_agents`, `host_restarts` and `restart_with_resume` (b612b354: 307 passed; one test,
+  `the_protocol_survives_a_login_zsh`, skipped itself at runtime because the worker has no zsh, and the plan does not
+  touch it).
+- Locally: `python3 -B scripts/spec-for check` (0 errors); `cargo fmt --check`; `dprint check` on the changed files;
+  `python3 releasing/check-changelog.py format`; `python -B scripts/check-test-sleeps.py` (0 unexplained);
+  `python3 scripts/check-agents-md.py`; `python3 -B scripts/test-gui-agent.py`, since the plan changes the launch
+  programs the desktop harness reads; and a full update of the desktop app's screenshot goldens
+  (`python3 scripts/check-gui-goldens.py --update` through the recorder, c123d196). Only the Codex settings page
+  changed, in light and dark; both pictures were looked at and published.
+
+Checks run now, after the fixes: `python3 -B scripts/spec-for check` (0 errors), `dprint check` on the edited spec
+files, and a comparison of the Codex settings pictures against the republished references (ff65849c: they match).
+
+Reused: nothing from before this round. The fixes after the runs above changed only spec text, a module's routing
+manifest and two screenshot reference ids, none of which any compiled test reads.
+
+Skipped: the full test battery, because the runs above cover every crate and end-to-end area the plan changes; the
+opt-in real-agent drift tests, which spend vendor turns (clippy compiles them).
