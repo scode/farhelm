@@ -14,6 +14,10 @@ Rules for changing the launcher's model field and dropdown.
   leaves the field.
 - R-KT8B8: Composer search lists older catalog matches under their own heading, still offers past-launch matches, and
   keeps headings out of the keyboard's option indices.
+- R-0S9JG: The model list's arrow highlight stays on the row the user moved to, by what the row stands for, while the
+  rows change under it (the catalog answering, say); a row that has left the list leaves nothing highlighted, never the
+  row that took its place, and an Enter before the user moves or types again applies nothing and says the choice is gone
+  (R-QH32R, R-WHFSN).
 
 ## Rules
 
@@ -50,3 +54,14 @@ Headings use the existing suggestion-list label.
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::older_model_search_groups_known_rows_and_keeps_past_launches,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::the_model_list_heading_keeps_older_rows_keyboard_selectable
+
+### R-0S9JG: The model highlight follows its row
+
+The model field's counterpart of R-DTNEW, and an application of R-ZQ9X6 to a list whose rows never take focus. Enter
+while the row the user moved to has left the list is refused as stale (R-QH32R): it drops the highlight, applies neither
+another row nor the typed text, and shows R-WHFSN's fixed message under the field, so a second Enter is needed to apply
+what was typed.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::show_all_keeps_its_highlight_when_the_catalog_answers,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::enter_on_a_highlighted_model_that_left_the_list_says_so

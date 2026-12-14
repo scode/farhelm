@@ -99,7 +99,7 @@ const COMMAND_NOTICE_HEIGHT: f32 = 88.;
 /// The results' element id (`.launch-composer-search-results`), which tests find them by.
 const SEARCH_RESULTS: &str = "launcher-search-results";
 /// A row was offered when the user chose it, but that choice no longer exists.
-const STALE_ROW: &str = "That choice is no longer available; choose a current result";
+pub(super) const STALE_ROW: &str = "That choice is no longer available; choose a current result";
 
 /// The right side still needs room for the address and several agent controls to share rows.
 const MIN_WIDE_FORM_WIDTH: f32 = 650.;

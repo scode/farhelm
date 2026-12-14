@@ -511,7 +511,8 @@ fn read_catalog(launcher: WeakEntity<Launcher>, cx: &mut App) -> bool {
                     Ok(catalog) => launcher.catalog = Some(catalog),
                     Err(error) => launcher.catalog_error = Some(error),
                 }
-                // The new model rows affect preselection. Any explicit keyboard target still follows its row.
+                // The new model rows affect preselection. An explicit keyboard target in the model list follows its
+                // row, since the model field keeps it by what the row stands for, not by position.
                 cx.notify();
                 std::mem::take(&mut launcher.waiting_batches)
             })
