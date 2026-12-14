@@ -58186,3 +58186,27 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `vvnwsszl`, bookmark
   `plan/maintainer-harness-tooling/04-brick-override-launch-after`,
   [#5594](https://github.com/scode/farhelm/pull/5594/changes).
+
+## trailing-brick-managed-envelope-feedback-guard.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on main (04a8d5a6). In releasing/mac-vm-test/guest_workflow.py:399-412, instructions() appends
+  "Do not select Send feedback now or begin P2 early." to app-start and update-relaunch with the comment "The Send
+  feedback guard stays on every startup checkpoint: the inline Welcome still offers Send feedback, and the live send
+  belongs to P2 alone." That function builds only the plain envelope. managed_instructions() (lines 424-461) returns
+  contracts['app-start'] (lines 458-461) and update_instructions()
+  (releasing/mac-vm-test/checkpoint_contract.py:390-438) for update-relaunch, neither of which contains the Send
+  feedback guard. test_guest_workflow.py:138-152 (test_every_plain_startup_keeps_the_tester_off_send_feedback)
+  explicitly notes the managed envelope lacks the guard on candidate starts. Whether a model tester would actually click
+  Send feedback unprompted during candidate startup is unverified. No spec rule governs brick-test instructions.
+- Decision: Accepted Q6 per-item recommendation (`fix code`: Adding one sentence to the managed startup instructions and
+  updating the test is trivial and removes the risk of an accidental live feedback submission during early checkpoints.)
+  on the 2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
+- Completion criteria: Append the Send feedback guard to the managed app-start and update-relaunch instructions in
+  releasing/mac-vm-test/guest_workflow.py and releasing/mac-vm-test/checkpoint_contract.py, ensure comments accurately
+  match scope, and extend test_guest_workflow.py to pin the managed envelope too. If execution reveals significant
+  complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
+  line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `qznlwuvs`, bookmark
+  `plan/maintainer-harness-tooling/05-brick-managed-envelope-feedback`,
+  [#5595](https://github.com/scode/farhelm/pull/5595/changes).
