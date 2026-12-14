@@ -25,3 +25,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   judgment
 - 2026-12-08 (R-B7QRR): the maintainer accepted that another local account can take the installation lock on
   `~/Applications`, as the root module's R-1FC7C records, with no code change; source: maintainer decision 2026-12-08
+
+## The orderly stop's hold wait
+
+- 2026-12-14 (R-PZH2F): any closed direct-agent runtime had settled the wait, including one the stop itself closed at
+  publication while its window was still starting, so the stop stopped waiting for exactly the launches it had just left
+  running. Only a runtime closed because its launch failed or its session was deleted settles it now; source: triage of
+  `trailing-direct-agent-host-connection-and-shutdown-bugs`, plan direct-agent-supervisor-lifecycle, PR 07.

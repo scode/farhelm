@@ -49,16 +49,18 @@
 //! # Orderly stop
 //!
 //! A stopping supervisor closes every runtime ([`Supervisor::close_direct_agents`])
-//! while it gathers the terminal hosts' checkpoints (the two run side by
-//! side, `stop_in_order`): closing ends the runtime's connection and leaves
-//! the host running for the next supervisor.
+//! last, once it has waited for new windows to hold their version, beside
+//! its final close of the terminal hosts (`stop_in_order`, R-4TAK1):
+//! closing ends the runtime's connection and leaves the host running for the
+//! next supervisor.
 //! Nothing needs checkpointing first. Every message the runtime sends is in
 //! an accepted checkpoint before its bytes go out (R-650Q4), and the host
 //! keeps the output after the stored checkpoint, so the next runtime rebuilds
 //! the same state by replaying it; a final checkpoint would only shorten that
 //! replay. A runtime a create or Restart publishes after the stop has begun
 //! is closed at publication instead ([`Supervisor::publishable_direct`]), as
-//! `publishable` does for a terminal host's.
+//! `publishable` does for a terminal host's, and marked as closed for the
+//! stop, so the hold wait still waits for its window (R-PZH2F).
 
 use std::ffi::OsString;
 
@@ -1586,7 +1588,13 @@ impl Supervisor {
         let handle = self.start_direct_runtime(id, generation, snapshot.kind, &spawned.socket);
         // In the versioned layout the window starts with the hold step, as a
         // terminal agent's does, and an orderly stop waits for it the same way.
-        self.track_pending_direct_hold(id, generation, artifacts.spec(), handle.subscribe_status());
+        self.track_pending_direct_hold(
+            id,
+            generation,
+            artifacts.spec(),
+            handle.subscribe_status(),
+            handle.stop_closed_flag(),
+        );
         Ok(SpawnedDirect {
             host: DirectHost {
                 handle,
@@ -1786,7 +1794,7 @@ impl Supervisor {
     pub(crate) fn publishable_direct(&self, host: Option<DirectHost>) -> Option<DirectHost> {
         match host {
             Some(host) if self.hosts_stopping() => {
-                host.handle.close();
+                host.handle.close_for_stop();
                 info!(socket = %host.socket.display(),
                     "the supervisor is stopping; leaving a new agent host to the next one");
                 None

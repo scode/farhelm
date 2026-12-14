@@ -304,9 +304,7 @@ impl AgentConnection {
                 Ok((connection, info))
             }
             Err(error) => Err(ConnectError::Unavailable {
-                reason: super::client::Unavailable::Malformed(format!(
-                    "its first Info failed: {error}"
-                )),
+                reason: first_info_unavailable(error),
                 peer,
             }),
         }
@@ -729,6 +727,37 @@ enum Handled {
     Reply,
 }
 
+/// Why a host that welcomed this connection is still unavailable, when its
+/// first `Info` failed: the reason that matches how it failed.
+///
+/// A host that stopped answering is `Timeout`, one that hung up is
+/// `Closed`, a socket error is `Io`, and a host that sent `Error` refused
+/// the connection. Calling every one of them malformed, as this once did,
+/// put a wrong cause in every message about an unavailable agent host and
+/// would mislead any caller that treats a malformed answer as a host it may
+/// never use. The match is exhaustive so that a new client error has to be
+/// placed here on purpose; the ones a fresh connection cannot raise for an
+/// `Info` (refusals made before anything is sent, a full event queue) can
+/// only mean a broken exchange, so they count as malformed.
+fn first_info_unavailable(error: ClientError) -> super::client::Unavailable {
+    use super::client::Unavailable;
+    match error {
+        ClientError::Timeout => Unavailable::Timeout,
+        ClientError::Closed => Unavailable::Closed,
+        ClientError::Io(why) => Unavailable::Io(why),
+        ClientError::Host { code, message } => Unavailable::Refused { code, message },
+        ClientError::Malformed(why) => {
+            Unavailable::Malformed(format!("its first Info failed: {why}"))
+        }
+        error @ (ClientError::ReadAlreadyStarted
+        | ClientError::EventQueueFull
+        | ClientError::InvalidRequest(_)
+        | ClientError::InputWindowFull { .. }) => {
+            Unavailable::Malformed(format!("its first Info failed: {error}"))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     //! The client's own bookkeeping: the input recipe on its own, and the
@@ -961,5 +990,60 @@ mod tests {
         );
         drop(connection);
         host.await.ok();
+    }
+
+    /// Why: a direct agent's runtime and the supervisor's settles report
+    /// why an agent host is unavailable, and every failed first `Info` used
+    /// to read "malformed", whatever happened: a host that merely stopped
+    /// answering, or hung up, was described as one that broke the protocol,
+    /// and a caller that treats a malformed answer as a host it may never use
+    /// would refuse a host that is only slow.
+    ///
+    /// Specified: a timeout, a close, a socket error and a host `Error`
+    /// become `Timeout`, `Closed`, `Io` (same text) and `Refused` (same code
+    /// and message); a malformed answer and the errors a fresh connection's
+    /// `Info` cannot raise become `Malformed`, naming the first `Info`.
+    #[test]
+    fn a_failed_first_info_keeps_its_cause() {
+        use super::super::client::Unavailable;
+        use terminal_host::protocol::ErrorCode;
+
+        assert_eq!(
+            first_info_unavailable(ClientError::Timeout),
+            Unavailable::Timeout
+        );
+        assert_eq!(
+            first_info_unavailable(ClientError::Closed),
+            Unavailable::Closed
+        );
+        assert_eq!(
+            first_info_unavailable(ClientError::Io("reset".into())),
+            Unavailable::Io("reset".into())
+        );
+        assert_eq!(
+            first_info_unavailable(ClientError::Host {
+                code: ErrorCode::NotAllowed,
+                message: "no".into(),
+            }),
+            Unavailable::Refused {
+                code: ErrorCode::NotAllowed,
+                message: "no".into(),
+            }
+        );
+        for error in [
+            ClientError::Malformed("bad frame".into()),
+            ClientError::ReadAlreadyStarted,
+            ClientError::EventQueueFull,
+            ClientError::InvalidRequest("empty input"),
+            ClientError::InputWindowFull { needed: 2, room: 1 },
+        ] {
+            match first_info_unavailable(error.clone()) {
+                Unavailable::Malformed(why) => assert!(
+                    why.starts_with("its first Info failed: "),
+                    "{error:?} -> {why}"
+                ),
+                other => panic!("{error:?} became {other:?}, not Malformed"),
+            }
+        }
     }
 }

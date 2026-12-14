@@ -290,7 +290,8 @@ pub enum Unavailable {
     /// `Welcome` named a version this supervisor does not speak.
     #[error("it speaks protocol version {0}")]
     UnsupportedVersion(u32),
-    /// The host answered `Hello` with `Error`.
+    /// The host answered `Hello`, or an agent host its first `Info`, with
+    /// `Error`.
     #[error("it refused the connection ({code:?}): {message}")]
     Refused { code: ErrorCode, message: String },
     /// The answer broke the protocol.
@@ -301,7 +302,8 @@ pub enum Unavailable {
     #[error("it did not answer in time")]
     Timeout,
     /// The connection kept closing before `Welcome` (a host that is ending,
-    /// or one that refuses this user).
+    /// or one that refuses this user), or an agent host closed it before
+    /// answering its first `Info`.
     #[error("it closed the connection before answering")]
     Closed,
     /// The socket takes no connection (its file is missing, or it refuses

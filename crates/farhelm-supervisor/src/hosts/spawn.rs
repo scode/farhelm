@@ -58,9 +58,7 @@ use std::os::unix::process::ExitStatusExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
-use terminal_host::protocol::{
-    ClientMessage, PROTOCOL_VERSION, Size, Spawn, encode_client, encode_spawn,
-};
+use terminal_host::protocol::{Size, Spawn, encode_spawn};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 use super::dir::{HostsDirError, SocketDir, ensure_socket_dir};
@@ -745,11 +743,11 @@ async fn end_unreported_host(socket: &Path, within: Duration) -> bool {
                 tokio::time::timeout_at(deadline, tokio::net::UnixStream::connect(socket)).await
         {
             asked = true;
-            let mut request = encode_client(&ClientMessage::Hello {
-                version: PROTOCOL_VERSION,
-                take_over: true,
-            });
-            request.extend(encode_client(&ClientMessage::Shutdown));
+            // The fixed lifecycle frames, not this build's terminal protocol:
+            // the host behind the socket may be an agent host, or a host of
+            // another version, and only version 1's `Hello` and `Shutdown`
+            // are answered alike by all of them (R-6Z86Z, R-B2T5W).
+            let request = super::lifecycle::hello_then_shutdown();
             // A failed write is a connection already closed; what the socket
             // does next decides either way. The reply is read only to see the
             // connection end.
@@ -805,7 +803,7 @@ mod tests {
     use crate::hosts::tag::HostRole;
     use std::io::{Read as _, Write as _};
     use std::os::unix::net::UnixListener;
-    use terminal_host::protocol::{MAX_FRAME, decode_client, split_frame};
+    use terminal_host::protocol::{ClientMessage, MAX_FRAME, decode_client, split_frame};
 
     /// A stand-in first stage at `dir/name` running `body` under `/bin/sh`.
     /// Commands in it use absolute paths: the spawn gives it no `PATH`.
@@ -1278,7 +1276,9 @@ mod tests {
     /// a stand-in first stage that never exits and a stand-in host bound at
     /// its socket, the spawn (2 s start deadline) sends `Hello` with
     /// take-over and `Shutdown`, and once the stand-in removes its socket
-    /// the result is `Abandoned`.
+    /// the result is `Abandoned`. The version is the lifecycle exchange's
+    /// fixed 1, whatever the terminal protocol's version is; while that is
+    /// 1 too, the lifecycle codec's own test is what tells the two apart.
     #[farhelm_testtrace::test]
     async fn an_unfinished_start_ends_a_host_that_answers() {
         let state = tempfile::tempdir().unwrap();

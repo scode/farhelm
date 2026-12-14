@@ -930,49 +930,6 @@
   and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/direct-agent-test-gaps.md`.
 
-## trailing-direct-agent-host-connection-and-shutdown-bugs.md
-
-- Outcome: `fix spec+code`.
-- Assessment: All 3 of 3 sub-items confirmed on main (04a8d5a6): 1. (g15/f1)
-  crates/farhelm-supervisor/src/hosts/agent_client.rs:301-312: AgentConnection::connect_with maps every Err(error) from
-  its initial connection.info(...) to ConnectError::Unavailable { reason: Unavailable::Malformed(format!("its first Info
-  failed: {error}")), peer }, even for ClientError::Timeout, Closed, Io, or Host. Current callers
-  (direct_agent/runtime.rs:1936-1943, service/core/direct_agents.rs) retry all non-Gone errors and format the error
-  string, so impact today is a misleading "malformed" diagnostic on timeout/close/I/O plus a latent bug if callers later
-  treat Unavailable::Malformed as non-passing (as hosts/terminal.rs does). 2. (g15/f4) Two coupled issues: (a)
-  crates/farhelm-supervisor/src/service/core.rs:8281-8289 (hold_settled) treats PendingPane::Direct as settled when
-  status.link == Link::Closed. During stop_in_order (core.rs:17173-17199), checkpoint_hosts_for_exit sets stopping =
-  true BEFORE wait_for_pending_holds runs; any late direct-agent create/Restart reaching publishable_direct
-  (direct_agents.rs:1001-1010) while stopping == true has host.handle.close() called immediately even though its host is
-  still alive and starting, causing hold_settled to stop waiting for `.held` prematurely. Note that
-  installation/CONTRACT.md R-PZH2F simultaneously states "including ones still being created when the stop begins" and
-  "or whose runtime was closed, needs no wait" (reflecting the failed-start/Delete case, not shutdown-closed runtimes),
-  while R-BBM85 accepts that an unheld launch fails visibly on prune. (b) direct_agent/INTERNALS.md R-4TAK1 (and
-  direct_agents.rs:44-46) states "An orderly supervisor stop closes every runtime while the terminal hosts' checkpoints
-  are gathered", contradicting stop_in_order (core.rs:17190-17199), which actually runs close_direct_agents AFTER
-  wait_for_pending_holds alongside close_host_terminals under HOST_CLOSE_WAIT (1 s) rather than alongside
-  checkpoint_hosts_for_exit (10 s). 3. (g15/f9) crates/farhelm-supervisor/src/hosts/spawn.rs:619 and 733-769:
-  end_unreported_host (shared by both Flavor::Terminal and Flavor::Agent) encodes take-over Hello + Shutdown with
-  terminal_host::protocol::encode_client and terminal_host::protocol::PROTOCOL_VERSION instead of the fixed version-1
-  lifecycle codec (hosts/lifecycle.rs, R-6Z86Z, R-B2T5W). Works today only because both hosts are at protocol version 1,
-  with no guard against a future terminal-host protocol bump. None of the 3 sub-items is fixed on main, in BUGS.md,
-  covered by FILTER.md, or covered by any unlanded plan in plans/queue/.
-- Decision: Accepted Q2 per-item recommendation (`fix spec+code`: All three fixes are small and straightforward, clean
-  up a real spec-versus-code contradiction in orderly shutdown, and prevent a silent compatibility break when the
-  terminal-host protocol version eventually bumps.) on the 2026-12-12 triage page (submission 1). The maintainer
-  requires an actual-complexity gate.
-- Completion criteria: 1. Map ClientError variants in hosts/agent_client.rs::AgentConnection::connect_with to matching
-  Unavailable variants (Timeout, Closed, Io, Refused, Malformed) with unit test coverage. 2. In
-  service/core.rs::hold_settled, do not treat a shutdown-induced runtime close (publishable_direct when stopping) as
-  settled before the `.held` mark appears or the agent ends; update direct_agent/INTERNALS.md R-4TAK1,
-  installation/CONTRACT.md R-PZH2F, and direct_agents.rs:44-46 to match stop_in_order's actual phase order (closing
-  direct runtimes after wait_for_pending_holds) and distinguish shutdown-closed runtimes from failed-start/Delete
-  closes. 3. In hosts/spawn.rs::end_unreported_host, encode Hello + Shutdown using the fixed version-1 lifecycle codec
-  (hosts/lifecycle.rs) instead of terminal_host::protocol::PROTOCOL_VERSION. If execution reveals significant complexity
-  the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count
-  gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/direct-agent-supervisor-lifecycle.md`.
-
 ## trailing-direct-agent-supervisor-status-and-exit-bugs.md
 
 - Outcome: `fix code`.

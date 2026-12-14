@@ -89,6 +89,18 @@ pub(super) fn hello() -> Vec<u8> {
 /// The `Shutdown` frame.
 const SHUTDOWN_FRAME: [u8; 5] = [0, 0, 0, 1, SHUTDOWN];
 
+/// `Hello` then `Shutdown`, written in one go, for a caller that ends a host
+/// over a bare socket without reading the `Welcome` first (a spawn's cleanup
+/// of a host that never reported, `super::spawn`). The same fixed version-1
+/// frames as [`LifecycleConnection`] sends, so such a caller keeps reaching
+/// every host version once the hosts' own protocol versions move on (module
+/// docs).
+pub(super) fn hello_then_shutdown() -> Vec<u8> {
+    let mut request = hello();
+    request.extend_from_slice(&SHUTDOWN_FRAME);
+    request
+}
+
 /// Decode one host frame of the lifecycle exchange. Strict, as the hosts'
 /// own decoders are: trailing bytes, an unknown error code or a message that
 /// is not UTF-8 are malformed, and so is any kind but `Welcome`, `Busy`,
@@ -276,7 +288,8 @@ mod tests {
     /// compares its codec with the terminal host's), so matching the
     /// terminal host's encoder matches both. Spec: `hello()` equals the
     /// terminal host's `Hello` for version 1 with take-over, the `Shutdown`
-    /// frame equals its `Shutdown`; its `Welcome` (versions 1 and a large
+    /// frame equals its `Shutdown`, and `hello_then_shutdown()` is those two
+    /// in that order; its `Welcome` (versions 1 and a large
     /// one), `Busy`, `Goodbye` and `Error` (every code, an empty and a
     /// longest message) decode to the same values here, each split under
     /// the ceiling the lifecycle client's connect reads its answer with, so
@@ -296,6 +309,12 @@ mod tests {
             SHUTDOWN_FRAME.to_vec(),
             encode_client(&ClientMessage::Shutdown)
         );
+        let mut both = encode_client(&ClientMessage::Hello {
+            version: 1,
+            take_over: true,
+        });
+        both.extend(encode_client(&ClientMessage::Shutdown));
+        assert_eq!(hello_then_shutdown(), both);
         let ceiling = super::super::client::Greeting::Lifecycle.max_answer();
         assert_eq!(ceiling, MAX_ANSWER);
         let decode = |bytes: &[u8]| {

@@ -1027,13 +1027,13 @@ async fn the_hold_wait_waits_for_a_direct_agent_s_mark_or_its_end() {
         core: None,
     });
 
-    sup.track_pending_direct_hold("s", 0, &spec, receiver.clone());
+    sup.track_pending_direct_hold("s", 0, &spec, receiver.clone(), Arc::default());
     assert!(
         !sup.wait_for_pending_holds(short).await,
         "no mark yet: the wait runs out"
     );
     std::fs::write(&held, "4242\n").expect("the hold step's mark");
-    sup.track_pending_direct_hold("s", 0, &spec, receiver.clone());
+    sup.track_pending_direct_hold("s", 0, &spec, receiver.clone(), Arc::default());
     assert!(
         sup.wait_for_pending_holds(WAIT).await,
         "the mark settles it"
@@ -1044,10 +1044,115 @@ async fn the_hold_wait_waits_for_a_direct_agent_s_mark_or_its_end() {
         link: Link::Gone,
         core: None,
     });
-    sup.track_pending_direct_hold("s", 0, &spec, receiver);
+    sup.track_pending_direct_hold("s", 0, &spec, receiver, Arc::default());
     assert!(
         sup.wait_for_pending_holds(WAIT).await,
         "a gone host needs no wait"
+    );
+}
+
+/// Why: during an orderly stop, a create or Restart that publishes its
+/// runtime after the stop began has that runtime closed at once, leaving its
+/// agent host and window running for the next supervisor
+/// (`publishable_direct`). The hold wait used to take any closed runtime as
+/// settled, so such a window stopped being waited for before it could hold
+/// its version, and an install that removed that version next made the
+/// session fail to start (R-PZH2F). A runtime closed because its launch
+/// failed or its session was deleted still needs no wait.
+///
+/// Specified: a tracked direct launch whose runtime reads `Closed` with no
+/// mark keeps the wait running until its bound when the stop closed it, and
+/// settles it at once when anything else did; a mark settles the
+/// stop-closed one too.
+#[farhelm_testtrace::test]
+async fn the_hold_wait_still_waits_for_a_runtime_the_stop_closed() {
+    use crate::direct_agent::DirectStatus;
+    use crate::direct_agent::runtime::Link;
+    let state = StateDir::new();
+    let program = state
+        .path()
+        .join("Farhelm.app/Contents/Versions/9.9.9/farhelm");
+    let sup = Supervisor::new_with_exe(state.path(), program)
+        .await
+        .expect("supervisor");
+    let spec = crate::launch::spec_path_for_launch(state.path(), "s", 0);
+    let held = crate::session_hold::held_mark_path(&spec);
+    std::fs::create_dir_all(spec.parent().unwrap()).expect("launch dir");
+    let (_status, closed) = tokio::sync::watch::channel(DirectStatus {
+        link: Link::Closed,
+        core: None,
+    });
+
+    sup.track_pending_direct_hold("s", 0, &spec, closed.clone(), Arc::default());
+    assert!(
+        sup.wait_for_pending_holds(WAIT).await,
+        "a runtime its launch or Delete closed needs no wait"
+    );
+
+    let by_stop = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    sup.track_pending_direct_hold("s", 0, &spec, closed.clone(), Arc::clone(&by_stop));
+    let short = Duration::from_millis(300);
+    assert!(
+        !sup.wait_for_pending_holds(short).await,
+        "a runtime the stop closed is still waited for"
+    );
+    std::fs::write(&held, "4242\n").expect("the hold step's mark");
+    sup.track_pending_direct_hold("s", 0, &spec, closed, by_stop);
+    assert!(
+        sup.wait_for_pending_holds(WAIT).await,
+        "its mark settles it"
+    );
+}
+
+/// Why: the hold wait tells a runtime the stop closed from one its launch or
+/// Delete closed only by the flag `close_for_stop` sets, so a publication
+/// during the stop that closed its runtime with a plain `close` would bring
+/// back the bug the test above pins: the stop would stop waiting for the
+/// window it just left running (R-PZH2F).
+///
+/// Specified: a plain `close` leaves a runtime's stop flag unset; once the
+/// supervisor is stopping, `publishable_direct` publishes nothing, closes the
+/// runtime, and sets the flag the hold wait reads.
+#[farhelm_testtrace::test]
+async fn a_runtime_published_after_the_stop_began_is_closed_for_the_stop() {
+    use crate::direct_agent::DirectStatus;
+    use crate::direct_agent::runtime::Link;
+    let reporting = || {
+        DirectAgentHandle::reporting(DirectStatus {
+            link: Link::Connected,
+            core: None,
+        })
+    };
+    let plain = reporting();
+    let plain_flag = plain.stop_closed_flag();
+    plain.close();
+    assert!(
+        !plain_flag.load(std::sync::atomic::Ordering::SeqCst),
+        "a plain close is not the stop's"
+    );
+
+    let state = StateDir::new();
+    let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+        .await
+        .expect("supervisor");
+    sup.stopping
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let handle = reporting();
+    let flag = handle.stop_closed_flag();
+    let name = crate::hosts::HostName::parse("abcdefgh").expect("a socket name");
+    let host = crate::service::core::direct_agents::DirectHost {
+        handle: handle.clone(),
+        socket: name.socket_in(&crate::hosts::agents_dir(state.path())),
+        name,
+    };
+    assert!(
+        sup.publishable_direct(Some(host)).is_none(),
+        "nothing is published once the stop began"
+    );
+    assert!(handle.is_closed(), "the runtime is closed at publication");
+    assert!(
+        flag.load(std::sync::atomic::Ordering::SeqCst),
+        "and marked as closed for the stop, which the hold wait reads"
     );
 }
 
