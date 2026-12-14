@@ -55254,3 +55254,51 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `mvllxzlsqutuxvuyvmxqxswwwltsorwm`, bookmark
   `plan/terminal-tabs-menus-and-streams/04-shift-f10-marked-row`,
   [#5502](https://github.com/scode/farhelm/pull/5502/changes).
+
+## trailing-marked-menu-metadata-steals-terminal-focus.md
+
+- Outcome: `fix code`.
+- Assessment: Partly correct on main (04a8d5a6): one sub-issue is already fixed, and the main bug is confirmed. (1)
+  Already fixed: the original report's claim that picking New group… from a right-press marked menu and cancelling sends
+  focus to the marked bar's ⋯ button was fixed in commit b2d5ea38b9682c614d82a6b726de0c9c25ebac9b (PR #5143):
+  crates/gui/farhelm-gui/src/session_list/marking.rs:1072-1076 now uses ReturnTo::Opener when
+  self.marking.menu_lifecycle is true (and commit 182bf603e / PR #5208 further made ReturnTo::Control return to the
+  control only if it held focus before opening). (2) Confirmed live bug (covering both the original right-press marked
+  menu and the 0707b891 addition for the marked bar's ⋯ menu on macOS): SessionList::apply_metadata
+  (marking.rs:1049-1140) calls self.close_marked_menu(window, cx) at line 1057 (which synchronously restores focus to
+  where it was before the menu opened per R-DK175, via focus.rs:1864-1868), takes a fresh Mark at line 1058, clears
+  marks, and unconditionally calls focus::focus_control(&self.order_focus, &mark, window, cx) at lines 1097 (Move to
+  existing group) and 1139 (Pin, Mark read/unread, Mute/Unmute). Its docstring (marking.rs:1045-1046) explains this
+  fallback is only "since the toggle the menu returns focus to goes with the bar", which is true only when focus
+  actually returned to self.marking.menu_focus (keyboard or Linux click on the bar's ⋯), not after a right-press marked
+  menu or a macOS click on the bar's ⋯. CONTRACT/keyboard-focus.md R-DK175 states: "Closing something the user opened
+  returns focus to where it was before it opened, on every platform, including those where clicking the button that
+  opened it did not move focus to the button. On macOS, closing a session row's menu opened with a click while typing in
+  a terminal returns focus to that terminal. Where focus was before it opened and the button that opened it are the same
+  control, focus returns there." No open-question exists on R-DK175. Keeping the order_focus fallback only when
+  self.marking.menu_focus.is_focused(window) after close_marked_menu directly enforces R-DK175 without overturning the
+  existing fallback for a vanishing bar toggle. Basis: Clearly settled under triage.md for the remaining live bug (the
+  New group… cancel sub-issue was already fixed in commit b2d5ea38b / PR #5143). (a) CONTRACT/keyboard-focus.md R-DK175
+  states with no open-question: "Closing something the user opened returns focus to where it was before it opened, on
+  every platform, including those where clicking the button that opened it did not move focus to the button. On macOS,
+  closing a session row's menu opened with a click while typing in a terminal returns focus to that terminal. Where
+  focus was before it opened and the button that opened it are the same control, focus returns there." (b) Current code
+  in crates/gui/farhelm-gui/src/session_list/marking.rs:1057, 1097, 1139 contradicts R-DK175 by unconditionally moving
+  focus to self.order_focus after close_marked_menu already restored focus to the terminal or row. (c) Moving focus to
+  self.order_focus only when close_marked_menu returned focus to self.marking.menu_focus follows directly with no design
+  choice, no spec change, and preserves the existing fallback when the bar toggle actually vanishes.
+- Decision: Recorded without asking under the clearly settled rule (`review_feedback_queue/.agents/triage.md`,
+  "Preparing each item"). The maintainer subsequently replaced the 100-line size gate with the actual-complexity gate.
+- Completion criteria: In crates/gui/farhelm-gui/src/session_list/marking.rs (SessionList::apply_metadata), move focus
+  to self.order_focus after clear_marks only when closing the marked menu actually left focus on self.marking.menu_focus
+  (the bar toggle that disappears with the bar); otherwise leave focus where close_marked_menu restored it per
+  CONTRACT/keyboard-focus.md R-DK175. Update apply_metadata's docstring to match. Add regression tests for (a)
+  right-clicking a marked row from a focused terminal and choosing a metadata action, and (b) clicking the marked bar's
+  ⋯ under the macOS click rule and choosing a metadata action (including Move to an existing group). Size gate: ~100
+  lines of diff (code, tests, and docs, excluding TRIAGE_OUTCOMES.md, queue removal, and changelog fragment); block and
+  return to the maintainer if exceeded. If execution reveals significant complexity the plan didn’t anticipate, use
+  `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and
+  its index entry.
+- Execution: Fixed as decided. Change `vrwtsstmtwmuvmsynsqtzkxkvvurxwty`, bookmark
+  `plan/terminal-tabs-menus-and-streams/05-marked-menu-metadata-steals`,
+  [#5505](https://github.com/scode/farhelm/pull/5505/changes).

@@ -40,7 +40,8 @@
 //!   put away) still happens. A menu, a dialog, an inline question or the terminal that holds focus takes Escape before
 //!   it reaches the list, and keeps the marks.
 //! - **Focus.** When Clear, Escape or a listing change removes the bar, the focus coordinator recovers focus if its
-//!   control disappeared. A metadata action from the marked menu hands focus to the order's title.
+//!   control disappeared. A metadata action from the marked menu hands focus to the order's title only when closing
+//!   the menu returned it to the bar's ⋯; otherwise focus stays where it was before the menu opened.
 //!
 //! An interaction counter ([`Marks::revision`]) moves with every marking choice, so a bulk Stop or Delete accepted
 //! earlier can tell whether the user has made a newer one since, and clears its own targets only if not.
@@ -895,8 +896,9 @@ impl SessionList {
             .filter(|menu| layers::is_open(*menu, window, cx))
     }
 
-    /// Close the marked menu if it is open, which returns focus where that menu sends it: the bar's ⋯ toggle for the
-    /// toggle's menu, where focus was before a right press's. The Hosts attention list closes it when it moves the bar
+    /// Close the marked menu if it is open, which returns focus where it was as the menu opened (R-DK175): the bar's ⋯
+    /// toggle when that held focus (a keyboard opening, or a click under Linux's rule), and otherwise what did, as
+    /// after a right press or a macOS click. The Hosts attention list closes it when it moves the bar
     /// it opened from ([`super::attention`]), and a right press or a chosen lifecycle item closes it before what comes
     /// next. Reopened, it opens where its opener is drawn then.
     pub(super) fn close_marked_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1043,10 +1045,16 @@ impl SessionList {
 
     /// A marked menu action was chosen, whose targets the menu drew as `drawn`: close the menu, send each admitted
     /// target's own request ([`admitted`]: still shown and still marked, with the values drawn), give a row whose
-    /// commands are refused now its not-started line instead, clear the marks, and hand focus to the order's title,
-    /// since the toggle the menu returns focus to goes with the bar. Replies are not waited for: a refusal shows on its
-    /// row as the row menu's would. The duration choice supplies one
-    /// absolute mute deadline for the whole batch.
+    /// commands are refused now its not-started line instead, and clear the marks. Replies are not waited for: a
+    /// refusal shows on its row as the row menu's would. The duration choice supplies one absolute mute deadline for
+    /// the whole batch.
+    ///
+    /// Focus stays where closing the menu returned it, where it was before the menu opened (R-DK175): usually the
+    /// terminal for a right press's menu or a macOS click on the bar's ⋯, which moved no focus. Only when that is the
+    /// bar's ⋯ itself (a keyboard opening, or a click under Linux's rule, which focused it) does focus move on, to the
+    /// order's title, since the toggle goes with the bar once the marks are cleared. Another bar control that focus
+    /// returned to (Clear, say, after tabbing to it and then right-pressing a marked row) goes with the bar too and is
+    /// left to the focus coordinator's recovery, which sends focus home, as it does when Clear removes the bar.
     fn apply_metadata(
         &mut self,
         drawn: &[Target],
@@ -1056,6 +1064,9 @@ impl SessionList {
     ) {
         use super::groups::{self, Destination};
         self.close_marked_menu(window, cx);
+        // Read right after the close, which restores focus synchronously: whether focus landed on the toggle that
+        // is about to vanish with the bar.
+        let on_toggle = self.marking.menu_focus.is_focused(window);
         let mark = Mark::take(cx);
         let shown = self.marking.shown();
         let mut targets = admitted(drawn, &shown, &self.current.current(cx).marks);
@@ -1095,7 +1106,9 @@ impl SessionList {
                 return;
             }
             self.clear_marks(cx);
-            focus::focus_control(&self.order_focus, &mark, window, cx);
+            if on_toggle {
+                focus::focus_control(&self.order_focus, &mark, window, cx);
+            }
             return;
         }
         // A child menu can stay open while the helm changes individual
@@ -1137,7 +1150,9 @@ impl SessionList {
             }
         }
         self.clear_marks(cx);
-        focus::focus_control(&self.order_focus, &mark, window, cx);
+        if on_toggle {
+            focus::focus_control(&self.order_focus, &mark, window, cx);
+        }
     }
 }
 

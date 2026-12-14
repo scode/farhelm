@@ -749,6 +749,137 @@ fn new_group_returns_focus_where_its_menu_does_on_macos(cx: &mut TestAppContext)
     new_group_returns_focus_where_its_menu_does(cx, false);
 }
 
+/// How a test opens the marked menu while the open session's terminal holds focus.
+#[derive(Clone, Copy, Debug)]
+enum MarkedOpening {
+    /// A right press on a marked row, which moves no focus.
+    RightPress,
+    /// A click on the marked bar's ⋯ under the macOS click rule, which focuses nothing.
+    BarClickOnMacos,
+}
+
+/// A metadata action chosen from the marked menu leaves focus where closing the menu returned it, the terminal it
+/// was in before the menu opened (R-DK175: "Closing something the user opened returns focus to where it was before
+/// it opened, on every platform, including those where clicking the button that opened it did not move focus to the
+/// button"). The action clears the marks, so the bar's ⋯ goes, and focus used to be moved on to the order's title
+/// regardless, which took the keyboard away from the terminal the user was typing in; that move is only for focus the
+/// menu returned to the vanishing ⋯ (`marking_tests`' Pin test, under Linux's click rule, pins it). Specified, under
+/// the macOS click rule and for each opening (a right press on b, a click on the bar's ⋯): with c open and its
+/// terminal focused, c's group "Project" listed, and a and b marked, choosing Pin sends requests, clears the marks and
+/// leaves the terminal focused; marked again, Move to group then "Project" does the same.
+fn a_marked_menus_metadata_action_leaves_the_terminal_focused(
+    cx: &mut TestAppContext,
+    opening: MarkedOpening,
+) {
+    let state = grouped_snapshot(
+        &[session("c").grouped(10), session("a"), session("b")],
+        vec![group(10, "Project", 1, false)],
+    );
+    let (mut fake, _list, cx) = open_list(cx, state);
+    cx.update(|_, cx| focus::set_click_focuses_controls(false, cx));
+    requests(&mut fake);
+    test_support::settle(cx);
+    assert!(
+        test_support::terminal_focused(cx),
+        "{opening:?}: premise: c's terminal holds focus"
+    );
+    for (item, submenu_item) in [
+        ("session-marked-menu-pin", None),
+        (
+            "session-marked-menu-group",
+            Some("session-marked-menu-group-10"),
+        ),
+    ] {
+        mark(cx, &["session-row-a", "session-row-b"]);
+        requests(&mut fake);
+        assert_eq!(
+            count(cx).as_deref(),
+            Some("2 marked"),
+            "{opening:?} {item}: premise: two marks"
+        );
+        assert!(
+            test_support::terminal_focused(cx),
+            "{opening:?} {item}: premise: marking left the terminal focused"
+        );
+        match opening {
+            MarkedOpening::RightPress => {
+                let at = on_row(cx, "b");
+                right_press(cx, at);
+            }
+            MarkedOpening::BarClickOnMacos => test_support::click(cx, MENU_TOGGLE_ID),
+        }
+        // The open menu holds focus itself; where focus was before it opened is what closing it restores.
+        assert!(
+            drawn(cx, MENU_ID),
+            "{opening:?} {item}: premise: the marked menu opened"
+        );
+        test_support::click(cx, item);
+        if let Some(submenu_item) = submenu_item {
+            test_support::click(cx, submenu_item);
+        }
+        test_support::settle(cx);
+        assert_eq!(
+            count(cx),
+            None,
+            "{opening:?} {item}: the action cleared the marks"
+        );
+        assert!(
+            !requests(&mut fake).is_empty(),
+            "{opening:?} {item}: the action's requests went out"
+        );
+        assert!(
+            test_support::terminal_focused(cx),
+            "{opening:?} {item}: focus stayed on the terminal, not {:?}",
+            focused_id(cx)
+        );
+    }
+}
+
+/// [`a_marked_menus_metadata_action_leaves_the_terminal_focused`] for a right press's marked menu.
+#[gpui::test]
+fn a_right_press_menus_metadata_action_leaves_the_terminal_focused(cx: &mut TestAppContext) {
+    a_marked_menus_metadata_action_leaves_the_terminal_focused(cx, MarkedOpening::RightPress);
+}
+
+/// [`a_marked_menus_metadata_action_leaves_the_terminal_focused`] for the bar's own menu, opened by a click under the
+/// macOS click rule.
+#[gpui::test]
+fn a_bar_menus_metadata_action_leaves_the_terminal_focused_on_macos(cx: &mut TestAppContext) {
+    a_marked_menus_metadata_action_leaves_the_terminal_focused(cx, MarkedOpening::BarClickOnMacos);
+}
+
+/// The other half of [`a_marked_menus_metadata_action_leaves_the_terminal_focused`]: when closing the menu returns
+/// focus to the bar's ⋯ itself, the action must still move it on, or clearing the marks takes the ⋯ away with the bar
+/// and focus falls to recovery instead of staying in the list the user was working in. Moving to an existing group
+/// leaves `apply_metadata` early, so it needs its own pin beside the Pin path `marking_tests` covers. Specified, under
+/// Linux's click rule (a click on the ⋯ focuses it): with a and b marked and c's group "Project" listed, a click on the
+/// bar's ⋯ then Move to group and "Project" sends the moves, clears the marks and leaves focus on the order's title.
+#[gpui::test]
+fn a_bar_menus_group_move_moves_focus_from_the_vanishing_toggle_to_the_title(
+    cx: &mut TestAppContext,
+) {
+    let state = grouped_snapshot(
+        &[session("c").grouped(10), session("a"), session("b")],
+        vec![group(10, "Project", 1, false)],
+    );
+    let (mut fake, _list, cx) = open_list(cx, state);
+    cx.update(|_, cx| focus::set_click_focuses_controls(true, cx));
+    mark(cx, &["session-row-a", "session-row-b"]);
+    requests(&mut fake);
+    assert_eq!(count(cx).as_deref(), Some("2 marked"), "premise: two marks");
+    test_support::click(cx, MENU_TOGGLE_ID);
+    assert!(drawn(cx, MENU_ID), "premise: the marked menu opened");
+    test_support::click(cx, "session-marked-menu-group");
+    test_support::click(cx, "session-marked-menu-group-10");
+    test_support::settle(cx);
+    assert_eq!(count(cx), None, "the move cleared the marks");
+    assert!(
+        !requests(&mut fake).is_empty(),
+        "the move's requests went out"
+    );
+    assert_eq!(focused_id(cx).as_deref(), Some("session-order"));
+}
+
 /// R-0SXN6: "Shift+F10 on a focused row or group header, or a control inside it, opens its menu beside the row".
 /// Specified: with focus on the group's ⋯ button (its menu opened and closed with Escape), Shift+F10 opens the group's
 /// menu ("Group actions") with its left edge 10 pixels past that button.
