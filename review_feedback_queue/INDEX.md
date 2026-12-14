@@ -245,10 +245,6 @@ consequences.
 
 ## Other: correctness, diagnostics, cleanup, or convenience
 
-- [`trailing-rotation-driver-echo-matches-menu-row.md`](trailing-rotation-driver-echo-matches-menu-row.md) — Test
-  tooling: the rotation drift driver accepts the slash-menu row as the typed command's echo, so Enter can fire on a
-  partial or different command.
-
 - [`trailing-drift-and-screen-test-gaps.md`](trailing-drift-and-screen-test-gaps.md) — Test tooling:
   `subagent_rejection` omits liveness/refusal checks while polling, `omp-child.py` stops `SIGKILL` escalation once the
   direct child exits, and `screen_status::Session::idle_after` omits documented trust assertions.

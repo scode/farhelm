@@ -58364,3 +58364,31 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   pinning the probe's compiled launch words and a docs sentence. Change `qunoquuz`, bookmark
   `plan/maintainer-harness-tooling/12-codex-reviewer-drift-control`,
   [#5603](https://github.com/scode/farhelm/pull/5603/changes).
+
+## trailing-rotation-driver-echo-matches-menu-row.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on main (04a8d5a6) in source; live partial-render timing and Muse menu highlight order remain
+  unverified. In crates/farhelm/tests/e2e/real_agent_capture/drift/conversation_rotation.rs:393-403, typing_step sets
+  echoed = screen.matches(rotation.command).count() > baseline.command and returns Typing::Matched when echoed &&
+  baseline.menu_open(screen, rotation). Real vendor slash menus render the command name on the same line as its
+  description (as shown in the fixture at line 1626), so a single menu row increments both counts even if the composer
+  holds only a prefix. Muse (lines 256-266) assigns identical menu descriptions ("clear terminal and start a fresh
+  session") to /clear and /new. Unit test pre_prompt_checks_agree_with_the_declared_capture_timing (lines 1408-1445)
+  asserts !rotation.menu.contains(rotation.command) while claiming "The menu line never contains the command, so the
+  echo and the menu remain independent evidence", and an_open_menu_without_a_counted_echo_is_not_retyped (lines
+  1650-1655) omits the command name from its menu row fixture. No module spec rule governs this drift-test matching
+  heuristic (crates/farhelm/INTERNALS.md R-J8PDG/R-TX2BM/R-7241Y cover only private vendor config mirrors).
+- Decision: Accepted Q6 per-item recommendation (`fix code`: Tightening the echo check to the composer line and making
+  the unit fixtures realistic is small and prevents false passes (especially on Muse, where /clear and /new share a
+  description) and flaky mid-burst failures.) on the 2026-12-12 triage page (submission 1). The maintainer requires an
+  actual-complexity gate.
+- Completion criteria: Update typing_step in crates/farhelm/tests/e2e/real_agent_capture/drift/conversation_rotation.rs
+  to check for the command echo on the composer line (independent of menu rows), and update the unit-test fixtures
+  (including an_open_menu_without_a_counted_echo_is_not_retyped and
+  pre_prompt_checks_agree_with_the_declared_capture_timing) to render realistic menu rows that include the command name.
+  If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the
+  cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `rnurolts`, bookmark
+  `plan/maintainer-harness-tooling/03-rotation-driver-echo-matches`,
+  [#5604](https://github.com/scode/farhelm/pull/5604/changes).
