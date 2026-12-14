@@ -306,14 +306,20 @@ def reset(bridge: Bridge):
     """Dismiss layers before each shot so one shot's dialogs cannot become the next shot's starting state.
 
     The Hosts panel is not a layer: it takes the session list's place until its rail button is pressed again, so a shot
-    that showed it would otherwise leave it up for every shot after it. Focus goes back to the open session's terminal
-    last: a dialog closed with Escape hands focus back to the button that opened it, and a focused button shows its
-    tooltip, so the Trash dialog's shot left the Trash button's tooltip in the next shot's picture.
+    that showed it would otherwise leave it up for every shot after it. Session marks are not a layer either: a shot
+    that marks sessions clears them in its own cleanup, which a failure in its steps skips, and the marked bar would
+    then sit in every later shot's sidebar. Its Clear control is looked for in the same snapshot as the Hosts panel,
+    which hides the session list, so this assumes no shot both marks sessions and opens the panel (none does). Focus
+    goes back to the open session's terminal last: a dialog closed with Escape hands focus back to the button that
+    opened it, and a focused button shows its tooltip, so the Trash dialog's shot left the Trash button's tooltip in
+    the next shot's picture.
     """
     for attempt in range(7):
         entries = json.loads(bridge._call("snapshot", "-a", "--json", "--no-source"))["entries"]
         names = [entry.get("key", {}).get("path", "").split("/")[-1] for entry in entries]
         if not any(name.startswith("layer-") for name in names):
+            if "session-marked-clear" in names:
+                bridge.click("id:session-marked-clear")
             if "hosts-panel" in names:
                 bridge.click("id:hosts-panel-toggle")
             if "session-terminal-tab-agent" in names:
