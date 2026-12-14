@@ -286,9 +286,6 @@ consequences.
   — Maintainer tooling: if a screen capture is killed mid-publication and the agent is upgraded before the rerun, the
   capture tool never repairs the half-written version directory.
 
-- [`trailing-tailscale-approved-path-untested.md`](trailing-tailscale-approved-path-untested.md) — Test gap: no helm
-  test covers an agent's approved Tailscale host add being reported back to the agent as Tailscale.
-
 - [`trailing-claude-refused-start-command-restart-untested.md`](trailing-claude-refused-start-command-restart-untested.md)
   — Test gap: nothing pins that a Claude Restart still resumes when the stored start command fails this build's checks.
 
