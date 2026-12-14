@@ -77,7 +77,9 @@
 //! - **What it leaves out.** A retired containerized session, silently and keeping its mark, as Stop leaves it.
 //!   A session that needs a launch edit keeps its mark too but gets a line pointing to Replace with. An environment
 //!   can exclude a row both when the bar draws and when the press arrives. Show the deletion reason or, for a
-//!   suspended, stopped or changing environment, [`ENVIRONMENT_FROZEN`]. Keep the drawn reason if it reconnected.
+//!   suspended, stopped or changing environment, [`ENVIRONMENT_FROZEN`], or, for a row that also needs a launch edit,
+//!   that environment state with the row's Replace with advice ([`frozen_needs_edit`]), since resuming would not let
+//!   the batch start it. Keep the drawn reason if it reconnected.
 //!   Other omissions include a row already starting (a second press), silently, and, at its turn, one whose
 //!   commands are refused ([`not_started`]), one that changed since the press ([`CHANGED_WHILE_WAITING`]), or any row
 //!   while a host change is in flight ([`super::menu::refuse_for_host_change`]). While a host change is in flight the
@@ -545,11 +547,27 @@ const MIXED_REFUSALS: &str = "None of the marked sessions can start from here. U
     created before launch kinds or agent types Farhelm no longer offers. Replace may also end something running, \
     or a session's environment may be suspended, stopped, changing or being deleted";
 
+/// The environment-state half of [`ENVIRONMENT_FROZEN`], kept as a macro so the line for a row that also needs Replace
+/// with ([`frozen_needs_edit`]) states the same state in the same words.
+macro_rules! frozen_state {
+    () => {
+        "not started, its environment is suspended, stopped or changing"
+    };
+}
+
 /// Why a bulk Restart/Replace left a row out whose environment is suspended, stopped or changing, where the supervisor's
 /// lifecycle verbs are withheld ([`super::environment::Environment::frozen`]). The app's own words, as for
 /// [`REPLACE_WOULD_END`]; an environment being deleted gives its own reason instead.
 pub(super) const ENVIRONMENT_FROZEN: &str =
-    "not started, its environment is suspended, stopped or changing. Resume it, then try again.";
+    concat!(frozen_state!(), ". Resume it, then try again.");
+
+/// The line for a row left out both because its environment is frozen and because it needs Replace with
+/// ([`CannotStart::NeedsEdit`]): a Cursor, old Grok or legacy session. Resuming the environment would not let a bulk
+/// Restart/Replace start it, so the line keeps the environment state R-QJK5S asks for and gives the row's own
+/// remedy (`why`) in place of the resume advice.
+fn frozen_needs_edit(why: &str) -> String {
+    format!("{}. {why}.", frozen_state!())
+}
 
 /// Why Restart/Replace leaves this environment out. Deletion counts as frozen too, but telling the user to
 /// resume an environment being deleted would be wrong.
@@ -1222,6 +1240,10 @@ impl SessionList {
                 .and_then(start_refusal)
                 .or(target.environment_refusal);
             match (refusal, target.how) {
+                // Deletion keeps its own reason ahead of this (start_refusal returns it instead of the frozen one).
+                (Some(ENVIRONMENT_FROZEN), Err(CannotStart::NeedsEdit(why))) => {
+                    leave_line(key, work, label, &frozen_needs_edit(why), cx)
+                }
                 (Some(reason), _) => leave_line(key, work, label, reason, cx),
                 (None, Err(CannotStart::WouldEnd)) => {
                     leave_line(key, work, label, REPLACE_WOULD_END, cx)
