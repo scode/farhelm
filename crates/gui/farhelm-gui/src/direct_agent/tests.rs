@@ -6809,6 +6809,141 @@ fn an_open_display_takes_the_new_hint_when_the_tunnels_are_read_again(cx: &mut T
     h.assert_early_press_refused(on, Modifiers::none());
 }
 
+impl Harness<'_> {
+    /// On a Mac, a reply printing [`LOOPBACK_URL`] twice on one row, the pointer resting on the first copy with its
+    /// display open and presented; the points on the two copies, in order.
+    fn resting_on_the_first_of_two_copies(
+        &mut self,
+    ) -> (gpui::Point<gpui::Pixels>, gpui::Point<gpui::Pixels>) {
+        self.on_a_mac();
+        let copies = self.reply_printing(&[LOOPBACK_URL, LOOPBACK_URL]);
+        let (first, second) = (copies[0], copies[1]);
+        assert!(
+            first.y == second.y && second.x > first.x,
+            "the premise: two copies side by side on one row: {first:?}, {second:?}"
+        );
+        self.rest_on(first);
+        self.answer_tunnel_read(true);
+        test_support::show_next_frame(self.cx);
+        assert_eq!(
+            self.hint().as_deref(),
+            Some(LOOPBACK_HINT),
+            "the premise: the first copy's display offers the tunnel"
+        );
+        assert_eq!(
+            self.hovered_link(),
+            Some(0),
+            "the premise: the first copy is hovered"
+        );
+        (first, second)
+    }
+
+    /// Which link of row 0 is hovered, by its number in the row; `None` when none is. It reads the underline, which
+    /// equals the hover only for a web link (underlined whenever hovered); a path is underlined only once its check
+    /// finds a ready file, so this is for the web-link tests.
+    fn hovered_link(&mut self) -> Option<usize> {
+        self.read(|view, cx| view.links.underlined(0, cx))
+    }
+}
+
+/// Why: a reply often prints one address more than once, and a web link's target is only its printed text, so two
+/// copies are the same target. A display keyed by target alone survived a move straight from one copy to the other
+/// (one mouse move, no frame on no link between them): it stayed anchored by the first copy, beside a link the pointer
+/// had left, while R-NFHM0 has a hover be the row and the link's number in it and the display open by the pointer.
+///
+/// Spec: on a Mac, with the first of two identical remote loopback addresses on one row hovered and its display open,
+/// one move onto the second copy hovers the second copy, asks the helm nothing, and redraws the display with the same
+/// hint moved right by exactly the distance the pointer moved; once that display is presented, a plain click on the
+/// second copy opens the address here.
+#[gpui::test]
+fn moving_straight_to_another_copy_of_an_address_moves_its_display(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let (first, second) = h.resting_on_the_first_of_two_copies();
+    let by_first = test_support::bounds(h.cx, WEB_DISCLOSURE);
+
+    h.rest_on(second);
+    assert_eq!(h.hovered_link(), Some(1), "the second copy is hovered");
+    assert_eq!(h.helm.commands(), [], "the tunnels are not read again");
+    test_support::show_next_frame(h.cx);
+    assert_eq!(
+        h.hint().as_deref(),
+        Some(LOOPBACK_HINT),
+        "its display shows"
+    );
+    let by_second = test_support::bounds(h.cx, WEB_DISCLOSURE);
+    // Within a pixel: layout positions carry float rounding, while a display left by the first copy would be off by
+    // the whole distance between the copies.
+    let shift = f32::from(by_second.left() - by_first.left());
+    assert!(
+        (shift - f32::from(second.x - first.x)).abs() < 1. && by_second.top() == by_first.top(),
+        "the display moved with the pointer, to the second copy: {by_first:?} then {by_second:?}"
+    );
+
+    h.click_at(second);
+    assert_eq!(h.refusal(), None, "the click is not refused");
+    assert_eq!(h.cx.opened_url().as_deref(), Some(LOOPBACK_URL));
+}
+
+/// Why: Escape puts a display away until the pointer moves on, as in a terminal, and moving to another copy of the
+/// same address is moving on. A dismissal keyed by target alone carried over to the second copy: it showed no
+/// display, so a click on it was refused as "not visible" though the user had never been shown anything to dismiss
+/// there.
+///
+/// Spec: on a Mac, with the first of two identical remote loopback addresses on one row hovered and its display put
+/// away with Escape, a move within the first copy keeps the display closed; one move onto the second copy shows the
+/// second copy's display with its tunnel hint, and once that display is presented a plain click on the second copy is
+/// not refused and opens the address here. One move back onto the first copy then shows the first copy's display
+/// again: a dismissal lasts only while the pointer stays on its copy, as a terminal's lasts only while the pointer
+/// stays on its cell, so no surface keeps a record of dismissed copies.
+#[gpui::test]
+fn moving_straight_to_another_copy_of_an_address_shows_its_own_display_after_the_first_was_dismissed(
+    cx: &mut TestAppContext,
+) {
+    let mut h = harness(cx);
+    let (first, second) = h.resting_on_the_first_of_two_copies();
+    h.cx.update(|window, cx| {
+        assert!(
+            crate::layers::dismiss_top(window, cx),
+            "the premise: Escape put a layer away"
+        );
+    });
+    settle(h.cx);
+    test_support::redraw(h.cx);
+    assert_eq!(h.hint(), None, "the premise: the display is put away");
+
+    let within = first + gpui::point(px(8.), px(0.));
+    h.rest_on(within);
+    assert_eq!(
+        h.hovered_link(),
+        Some(0),
+        "the premise: the pointer is still on the first copy"
+    );
+    test_support::show_next_frame(h.cx);
+    assert_eq!(h.hint(), None, "on the same copy it stays put away");
+
+    h.rest_on(second);
+    assert_eq!(h.hovered_link(), Some(1), "the second copy is hovered");
+    test_support::show_next_frame(h.cx);
+    assert_eq!(
+        h.hint().as_deref(),
+        Some(LOOPBACK_HINT),
+        "the second copy shows its own display"
+    );
+
+    h.click_at(second);
+    assert_eq!(h.refusal(), None, "the click is not refused");
+    assert_eq!(h.cx.opened_url().as_deref(), Some(LOOPBACK_URL));
+
+    h.rest_on(first);
+    assert_eq!(h.hovered_link(), Some(0), "the first copy is hovered again");
+    test_support::show_next_frame(h.cx);
+    assert_eq!(
+        h.hint().as_deref(),
+        Some(LOOPBACK_HINT),
+        "back on the first copy, its display shows again"
+    );
+}
+
 /// The pinned host list as the helm pushes it, with host 2, session `s1`'s host, named `host` (its alias, so the
 /// registry's display name). With it listed, the registry says `s1` is remote, so the view reads its tunnels as it
 /// opens, and the hint names the host by the registry.

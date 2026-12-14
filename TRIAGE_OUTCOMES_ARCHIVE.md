@@ -56798,3 +56798,35 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `wkrmtolwkpktlvzxoqkkqsxqonqnmmkq`, bookmark
   `plan/tunnels-and-transcript-links/07-tunnel-stale-alias`,
   [#5570](https://github.com/scode/farhelm/pull/5570/changes).
+
+## trailing-repeated-hover.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on main (04a8d5a6) by source inspection. In
+  `crates/gui/farhelm-gui/src/direct_agent/links.rs:134-148`, `Hover` identifies a link by `(row, link, target)`,
+  whereas `Disclosure` (`links.rs:169-182`) stores only `link: LinkTarget` and `hint: Option<HostSentence>`, omitting
+  `row` and `link` ordinal. Unlike `LinkTarget::File(LinkRange::Span { row, range, path })`, `LinkTarget::Web(String)`
+  carries only the URL string. Consequently, in `place_disclosure` (`links.rs:346-375`), `current` evaluates
+  `wanted.as_ref().map(|(link, _, hint)| (link, hint.as_ref())) == Some((&shown.link, shown.hint.as_ref()))`. When the
+  pointer moves directly between two occurrences of the same remote loopback URL without an intervening empty-hover
+  frame: (1) the disclosure keeps the first copy's anchor position (`shown.at`); and (2) if the first copy's disclosure
+  was dismissed without a press (e.g., Escape reaching `focus.rs` while focus is outside the empty prompt editor,
+  setting `shown.dismissed = true`), the second copy inherits `dismissed == true`, shows no preview, and clicking it is
+  refused as `Hidden::NotVisible` (`links.rs:645-655,757-763`). By contrast, `terminal/attached.rs:2938-2958` keys
+  `TerminalLink` by cell ranges and `dismissed_at` by grid cell. Relates to `direct_agent/INTERNALS.md` R-NFHM0 (line
+  445: "A hover is the row, the link's number in the row and what it does") and `direct_agent/CONTRACT.md` R-99F5K. Not
+  covered by `plans/queue/link-and-tunnel-consent.md`, `BUGS.md`, or `review_feedback_queue/FILTER.md` (DR34 noted
+  moving between adjacent links needs no race).
+- Decision: Accepted Q3 per-item recommendation (`fix code`: File links and terminal tabs already key disclosures to the
+  exact link occurrence; adding the row and link index to web disclosures is a tiny, clean fix that eliminates an
+  awkward stale-dismissal refusal.) on the 2026-12-12 triage page (submission 1). The maintainer requires an
+  actual-complexity gate.
+- Completion criteria: Key `Disclosure` in `crates/gui/farhelm-gui/src/direct_agent/links.rs` by the hovered occurrence
+  `(row, link)` in addition to `target` and `hint` (matching `Hover::same_link` and `FileLinks`), so moving directly
+  between two identical remote loopback links repositions the disclosure at the new copy and clears any prior Escape
+  dismissal. Add regression tests for moving directly between adjacent identical remote loopback links both with and
+  without prior dismissal. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on
+  that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `kpqqnsqtqlrkptsyvzpwtznyzqtnupmk`, bookmark
+  `plan/tunnels-and-transcript-links/08-repeated-hover`,
+  [#5573](https://github.com/scode/farhelm/pull/5573/changes).
