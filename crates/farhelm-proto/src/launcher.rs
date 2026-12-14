@@ -140,9 +140,10 @@ fn effort_words(efforts: &[LaunchEffort]) -> String {
 }
 
 /// Move an agent launch's choices to another agent type without keeping
-/// values the new type cannot use (R-8RFZD: "Replacing a harness clears
-/// incompatible choices and a permission equal to the previous harness's
-/// default").
+/// values the new type cannot use (R-8RFZD: "Switching agents in a launcher
+/// draft clears incompatible choices and a permission equal to the previous
+/// agent's default"). The Templates editor and `agent template edit` do not
+/// come through here: they keep saved fields as the rule describes.
 ///
 /// A model is owned either by the release catalog or, for a custom id, by the
 /// agent type on which it was entered; the caller passes that ownership so a

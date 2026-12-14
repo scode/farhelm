@@ -4438,36 +4438,6 @@
   item appended after `mark_drawn` and add a regression test). Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/direct-agent-startup-and-replay.md`.
 
-## trailing-cursor-repair-permissions.md
-
-- Outcome: `fix spec`.
-- Assessment: Confirmed on main (04a8d5a6). In crates/gui/farhelm-gui/src/templates/editor/rows.rs:439-445, switching a
-  template's agent in the Templates editor updates only fields.agent and fields.custom_agent, leaving an explicit
-  fields.permissions = Some(Some(LaunchPermission::Yolo)) intact because Codex/Claude offer YOLO
-  (templates/fields.rs:301-310,389-402). Likewise, in crates/farhelm-helm/src/agent_requests.rs:3992-4010,
-  `merge_template_fields` keeps existing.permissions when `--permissions` is omitted (required by
-  CONTRACT/agent-cli-launch.md R-FVC4K and R-WVMVV, and shown on the approval card). Applying that repaired template
-  later sets explicit YOLO (templates/apply.rs:618-629), which after a successful user launch becomes the helm-wide
-  remembered permission under CONTRACT/launch-agent-options.md R-RMC2Y. The ambiguity is in
-  CONTRACT/launch-agent-options.md:81,381-385 R-8RFZD ("Replacing a harness clears incompatible choices and a permission
-  equal to the previous harness's default"), which does not explicitly limit itself to launcher drafts even though
-  crates/farhelm-proto/src/launch/CONTRACT.md:278-285 R-05AM3 scopes that boundary to the launcher and
-  CONTRACT/templates.md R-BKGDB / templates/INTERNALS.md R-1V9GY treat editor fields as explicit wire fields shown to
-  the user before Save. Explicit YOLO stays visible in the editor and approval card, requires Save/approval, and still
-  hits the host's YOLO confirmation gate (R-NDFEJ).
-- Decision: Accepted Q4 per-item recommendation (`fix spec`: The Templates editor deliberately treats every row as an
-  explicit stored setting that stays visible until you remove or change it (never silently mutating other rows on agent
-  switch), and agent template edits must preserve omitted fields by design. Clarifying the rule as launcher-only matches
-  how both surfaces actually work.) on the 2026-12-12 triage page (submission 1).
-- Completion criteria: If fixing spec: in CONTRACT/launch-agent-options.md R-8RFZD (summary and detail), clarify that
-  clearing a permission equal to the previous harness's default applies to switching agents in a launcher draft
-  (matching R-05AM3), whereas the Templates editor keeps explicit saved fields visible until the user changes or removes
-  them and `agent template edit` preserves unspecified fields (R-FVC4K, R-WVMVV). Run
-  `python3 -B scripts/spec-for check`. If fixing code instead: in crates/gui/farhelm-gui/src/templates/editor/rows.rs,
-  clear or reset an explicit permission equal to the previous harness's default when switching agents in the Templates
-  editor, and add a regression test. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/retired-cursor-polish.md`.
-
 ## trailing-slash-empty-settings.md
 
 - Outcome: `fix code`.
