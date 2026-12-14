@@ -1138,8 +1138,9 @@ impl SettingsDialog {
         cx.notify();
     }
 
-    /// Unavailable switches are untracked. Let their ordinary read unlock them before asking the focus coordinator
-    /// to wait for the frame that draws the available switch. A later key or click ends the handover.
+    /// Unavailable switches, and the ntfy form's quiet-hours selects while it is locked, are untracked. Let their
+    /// ordinary read unlock them before asking the focus coordinator to wait for the frame that draws the available
+    /// control. A later key or click ends the handover.
     fn finish_handover(&mut self, cx: &mut Context<Self>) {
         let Some(handover) = &self.focus_on else {
             return;
@@ -1156,7 +1157,7 @@ impl SettingsDialog {
     }
 
     /// Resolve a handle from the section's current state. Read-only fields are still drawn as focusable. Disabled
-    /// switches and controls that this build or a section's current editor hides have no position.
+    /// switches and selects, and controls that this build or a section's current editor hides, have no position.
     fn search_target(&self, target: Target, cx: &App) -> Option<FocusHandle> {
         match target {
             Target::Top => None,
@@ -1196,6 +1197,7 @@ impl SettingsDialog {
                 Some(field.input(self.ntfy.as_ref()?.read(cx)).focus_handle(cx))
             }
             Target::NtfySwitch(switch) => self.ntfy.as_ref()?.read(cx).search_focus(switch),
+            Target::NtfyQuietHour(hour) => self.ntfy.as_ref()?.read(cx).quiet_hour_focus(hour),
             Target::TensorlakeKey(Place::Tensorlake) => {
                 let section = self.tensorlake_section.as_ref()?.read(cx);
                 Some(section.key().read(cx).search_focus(cx))
@@ -1229,8 +1231,8 @@ impl SettingsDialog {
         }
     }
 
-    /// Clear the query before showing the result's section. While an unavailable switch loads or an entry has no
-    /// target, reveal the top of the selected section by moving to the field alongside it.
+    /// Clear the query before showing the result's section. While an unavailable switch or select loads or an entry
+    /// has no target, reveal the top of the selected section by moving to the field alongside it.
     fn open_search_target(
         &mut self,
         section: Section,
@@ -1252,6 +1254,7 @@ impl SettingsDialog {
                     | Target::HookSetup(_)
                     | Target::SpareCheckout
                     | Target::NtfySwitch(_)
+                    | Target::NtfyQuietHour(_)
                     | Target::TensorlakeAsk
             ) {
                 self.focus_on = Some(Handover {

@@ -46,9 +46,15 @@ pub(super) enum Target {
     SpareCheckout,
     NtfyField(ntfy::Field),
     NtfySwitch(ntfy::Switch),
+    NtfyQuietHour(ntfy::QuietHour),
     TensorlakeKey(tensorlake_key::Place),
     TensorlakeAsk,
 }
+
+/// The synonyms shared by the controls under the Quiet hours switch: its hour selects, which focus their own control,
+/// and its priority segments, which land at the top of the section. Their targets differ, so they need two match arms.
+const QUIET_HOURS_PARTS_SYNONYMS: &str =
+    "push phone schedule night silent mute do not disturb quiet hours";
 
 /// An entry's stable element id refers to the setting or its group, never to the position in the results.
 #[derive(PartialEq, Eq)]
@@ -180,15 +186,11 @@ impl Entry {
             (Section::Notifications, Target::NtfySwitch(ntfy::Switch::QuietHours)) => {
                 "push phone schedule night silent mute do not disturb"
             }
-            (Section::Notifications, Target::Top)
-                if [
-                    ntfy::QUIET_START_ID,
-                    ntfy::QUIET_END_ID,
-                    ntfy::QUIET_PRIORITY_ID,
-                ]
-                .contains(&self.id) =>
-            {
-                "push phone schedule night silent mute do not disturb quiet hours"
+            // The hour selects and the priority segments below the switch are found by the switch's words and its
+            // name, since that is all someone looking for them knows to type.
+            (Section::Notifications, Target::NtfyQuietHour(_)) => QUIET_HOURS_PARTS_SYNONYMS,
+            (Section::Notifications, Target::Top) if self.id == ntfy::QUIET_PRIORITY_ID => {
+                QUIET_HOURS_PARTS_SYNONYMS
             }
             (Section::Notifications, _) => "push phone",
             (Section::App, _) => "update upgrade version",
@@ -508,9 +510,17 @@ fn catalog(platform: Platform) -> Vec<Entry> {
                     &[help, ntfy::QUIET_NOTE, ntfy::INTRO],
                     Target::NtfySwitch(ntfy::Switch::QuietHours),
                 ));
-                for (id, label) in [
-                    (ntfy::QUIET_START_ID, ntfy::QUIET_START_LABEL),
-                    (ntfy::QUIET_END_ID, ntfy::QUIET_END_LABEL),
+                for (id, label, hour) in [
+                    (
+                        ntfy::QUIET_START_ID,
+                        ntfy::QUIET_START_LABEL,
+                        ntfy::QuietHour::Start,
+                    ),
+                    (
+                        ntfy::QUIET_END_ID,
+                        ntfy::QUIET_END_LABEL,
+                        ntfy::QuietHour::End,
+                    ),
                 ] {
                     entries.push(Entry::new(
                         section.clone(),
@@ -519,7 +529,7 @@ fn catalog(platform: Platform) -> Vec<Entry> {
                         [ntfy::QUIET_HOURS_HELP.to_owned()]
                             .into_iter()
                             .chain((0..24u8).map(ntfy::hour_label)),
-                        Target::Top,
+                        Target::NtfyQuietHour(hour),
                     ));
                 }
                 entries.push(Entry::new(

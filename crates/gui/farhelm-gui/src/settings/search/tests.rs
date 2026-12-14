@@ -545,6 +545,108 @@ fn ntfy_search_hands_focus_over_only_if_the_user_has_not_moved_on(cx: &mut TestA
     }
 }
 
+/// A quiet-hours Start or End result focuses that hour's select and scrolls it into view (R-2KR14). Both selects sit
+/// at the bottom of the ntfy card, so a result that landed at the top of Notifications, as these did, left the control
+/// off screen with focus back in search. Specified, in a window short enough that the selects start below the fold:
+/// both "night" and "23:00" list both hours' results, and picking Start or End focuses and reveals that select. Picked
+/// in an opening that has already loaded the ntfy form, focus moves at once. Picked while the form still waits for its
+/// read (the selects are drawn disabled), focus stays in search and moves to the select once the read answers, as a
+/// switch's handover does.
+#[gpui::test]
+fn a_quiet_hours_result_focuses_and_reveals_its_hour_select(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    cx.simulate_resize(size(px(1000.), px(560.)));
+    settle(cx);
+    let node = |cx: &mut VisualTestContext, id: &str| {
+        frame(cx)
+            .into_iter()
+            .find(|node| node.element_id.as_deref() == Some(id))
+            .unwrap_or_else(|| panic!("{id} is laid out"))
+    };
+    let answer_read = |helm: &mut FakeHelm, cx: &mut VisualTestContext| {
+        let reads = sent(helm);
+        assert_eq!(reads.len(), 1);
+        assert_eq!(
+            (reads[0].method, reads[0].path.as_str()),
+            (Method::Get, "/api/ntfy-alerts")
+        );
+        helm.reply(
+            reads[0].id,
+            200,
+            Some(json!(farhelm_proto::ntfy::Settings::default())),
+        );
+        settle(cx);
+    };
+
+    // The premise: on a freshly shown Notifications page, neither select is fully on screen.
+    open_settings(cx);
+    click_section(cx, Section::Notifications);
+    answer_read(&mut helm, cx);
+    for id in [super::ntfy::QUIET_START_ID, super::ntfy::QUIET_END_ID] {
+        let select = node(cx, id);
+        assert_ne!(
+            select.bounds, select.visible_bounds,
+            "{id} starts below the fold"
+        );
+    }
+    // The form has loaded in this opening, so a pick focuses the select at once, with no read to wait for.
+    focus_search(cx);
+    type_query(cx, "23:00");
+    click(cx, "settings-result-notifications-ntfy-quiet-end");
+    assert!(
+        sent(&mut helm).is_empty(),
+        "the loaded form is not read again"
+    );
+    assert_eq!(focused_id(cx).as_deref(), Some(super::ntfy::QUIET_END_ID));
+    let select = node(cx, super::ntfy::QUIET_END_ID);
+    assert_eq!(
+        select.bounds, select.visible_bounds,
+        "the loaded form's End select is revealed"
+    );
+    click(cx, "settings-footer-close");
+    assert!(!any_open(cx));
+
+    for (query, id, result) in [
+        (
+            "night",
+            super::ntfy::QUIET_START_ID,
+            "settings-result-notifications-ntfy-quiet-start",
+        ),
+        (
+            "23:00",
+            super::ntfy::QUIET_END_ID,
+            "settings-result-notifications-ntfy-quiet-end",
+        ),
+    ] {
+        open_settings(cx);
+        focus_search(cx);
+        type_query(cx, query);
+        assert!(
+            result_ids(cx).iter().any(|listed| listed == result),
+            "{query:?} lists {result}"
+        );
+        click(cx, result);
+        assert_eq!(heading(cx).as_deref(), Some("Notifications"));
+        assert!(
+            search_focused(cx),
+            "while the form waits for its read, focus stays on search"
+        );
+        answer_read(&mut helm, cx);
+        assert_eq!(
+            focused_id(cx).as_deref(),
+            Some(id),
+            "{query:?} focused {id}"
+        );
+        let select = node(cx, id);
+        assert_eq!(
+            select.bounds, select.visible_bounds,
+            "{query:?} revealed {id}"
+        );
+        click(cx, "settings-footer-close");
+        assert!(!any_open(cx));
+    }
+}
+
 /// Every catalog entry names a control or group in its section. Use a Mac fixture with an updater that offers upgrade
 /// highlights and both kinds of file warning so the conditional entries have something drawn. A saved Tensorlake key
 /// draws the sandbox list.
