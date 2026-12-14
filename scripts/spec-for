@@ -167,7 +167,7 @@ Sharding
 --------
 
 One spec-compliance reviewer reads the whole must-read set and keeps it in context. The shard target is that reader's
-budget: SHARD_TARGET_TOKENS (65,000 tokens, the maintainer's default) at BYTES_PER_TOKEN, or `--shard-target
+budget: SHARD_TARGET_TOKENS (45,000 tokens, the maintainer's default) at BYTES_PER_TOKEN, or `--shard-target
 TOKENS`. A must-read total within it is one shard. Above it, the set is split into shards, one reviewer each, by
 concern and never by cutting at the byte limit:
 
@@ -238,6 +238,8 @@ Subcommands
     spec-for --part <name>           what to read before planning work on a product part
     spec-for ... --shard N           with paths, --diff or --part: only shard N's reading list
     spec-for ... --shard-target T    one reviewer's budget for that listing, in tokens (default SHARD_TARGET_TOKENS)
+    spec-for ... --summaries         with paths, --diff or --part: print `## Summary` and routing manifest keys for
+                                     SUMMARY entries (omitting bulky `[[owns]]`/`[[allowance]]` tables)
     spec-for ... --index             with paths, --diff or --part: print the compact rule-title index for INDEX entries
     spec-for expand [--rev REV] [--full] <R-XXXXX|PATH>...
                                      print summary+detail for rule IDs or `## Summary` (`--full` for whole body) for specs
@@ -253,11 +255,11 @@ Subcommands
                                      a live rule with no old source says so (exit 0)
     spec-for new-id [--count N]      mint unused rule IDs
     spec-for check                   structural checks (exit 1 on errors)
-    spec-for check --warnings [PATH...]
-                                     also print the warnings; with paths, only those naming one of them (or a file
-                                     under it), plus a count of the rest; a path that is the repository root
-                                     (`.` there) filters nothing. With `--json`, paths filter the JSON `warnings`
-                                     the same way and `other_warnings` counts the rest.
+    spec-for check --warnings [--diff BASE[..HEAD]] [PATH...]
+                                     also print the warnings; with `--diff` or paths, only those naming a changed/given
+                                     path (or a file under it), plus a count of the rest; a path that is the repository
+                                     root (`.` there) filters nothing. With `--json`, filters JSON `warnings` the same
+                                     way and `other_warnings` counts the rest.
 
 Options of `check` and `new-id` follow the subcommand. Input paths are relative to the current directory when it is
 inside the checkout (as with git), otherwise to the root. A deleted old root spec (`SPEC_impl.md`, or `SPEC.md` when
@@ -297,12 +299,13 @@ KB = 1024
 # One reviewer's reading budget for the spec must-read set (root files plus summaries), in tokens: the maintainer's
 # default for how much spec one spec-compliance reviewer holds in context. A must-read set above it is split into
 # shards, one reviewer each (see "Sharding" in the module docstring); `--shard-target` overrides it for one run.
-# Sized below the 100,000-token original default because a reviewer's peak context runs ~3-3.5x its spec must-read
-# total once the review instructions, plan, diff, detail sections, code reads and tool turns accumulate: at 100,000
-# tokens, full shards hit Claude Code's ~355k-365k compaction cliff mid-review and had to re-read the must-read set.
-# 65,000 tokens (~253.9 KB) keeps full shards well below that cliff (even when an unsharded listing also carries
-# `crates/terminal-host/SPEC.md`) while keeping product parts in one shard and avoiding over-target atomic concerns.
-SHARD_TARGET_TOKENS = 65_000
+# Sized below the 100,000-token original default (and the intermediate 65,000-token default) because a reviewer's peak
+# context runs ~3-3.5x its spec must-read total once the review instructions, plan, diff, detail sections, code reads
+# and tool turns accumulate: even at 65,000 tokens (~253.9 KB), shards near the cap hit Claude Code's ~355k-365k
+# compaction cliff mid-review and had to re-read the must-read set. 45,000 tokens (~175.8 KB) keeps every single module
+# and product part in one shard (zero over-target atomic concerns) while balancing multi-concern stacks well below the
+# compaction cliff.
+SHARD_TARGET_TOKENS = 45_000
 # Bytes per token of spec text, to turn the token budget into the byte sizes everything else here measures. Measured on
 # the spec tree on 2026-12-08: a 626 KB listing came to about 160,000 tokens. Approximate by design: shards are whole
 # concerns, so their sizes miss the target by far more than this conversion's error.
@@ -795,6 +798,43 @@ _SUMMARY_BULLET_ID = re.compile(r"^- (R-[^\s:]*):\s?(.*)$")
 _SUMMARY_BULLET_ANY = re.compile(r"^- (\S*)()")
 _GROUP_LABEL = re.compile(r"\*\*[^*]+\*\*")
 _RULE_HEADING = re.compile(r"^### (R-[^\s:]*): (.+)$")
+
+
+ROUTING_MANIFEST_KEYS = (
+    "summary", "kind", "scope", "implements", "implements_rules",
+    "depends", "wire_depends", "exports", "participants", "parts",
+)
+
+
+def render_spec_summary(spec: SpecFile) -> str:
+    """Compact summary view for one spec file: header, routing-relevant manifest keys only, and `## Summary`.
+
+    Omits bulky `[[owns]]`, `[[allowance]]`, `[[bookkeeping]]`, `[[trigger]]`, and `[[docs]]` tables that `spec-for`
+    does not count toward shard budgets (live transcripts showed ~49 KB of uncounted TOML claims in one shard).
+    Reviewers checking file claims inspect touched manifests directly. For `CONTRACT/index.md` (which has no
+    `## Summary`), renders its intro body.
+    """
+    out = [f"## {spec.path}"]
+    front = spec.front_matter or {}
+    manifest_lines = []
+    for key in ROUTING_MANIFEST_KEYS:
+        val = front.get(key)
+        if val:
+            if isinstance(val, list):
+                manifest_lines.append(f"  {key}: {', '.join(str(v) for v in val)}")
+            else:
+                manifest_lines.append(f"  {key}: {val}")
+    if manifest_lines:
+        out.append("manifest:")
+        out.extend(manifest_lines)
+    if spec.kind == "index" or spec.summary_span is None:
+        body = "\n".join(line for _, line, _ in spec.lines).strip()
+    else:
+        start, end = spec.summary_span
+        body = "\n".join(line for _, line, _ in spec.lines[start:end]).strip()
+    if body:
+        out.append(body)
+    return "\n".join(out) + "\n"
 
 
 def render_spec_index(spec: SpecFile, pinned_rules: Iterable[str] | None = None) -> str:
@@ -1739,6 +1779,7 @@ class Entry:
     # The part of a summary- or index-tier file left for the DETAILS section: everything beyond what is read up front.
     # Zero for a CONTRACT/index.md, which holds a manifest and an intro but no rules to read on demand.
     detail_bytes: int = 0
+    summary_text: str = ""
     index_bytes: int = 0
     index_text: str = ""
     # Non-empty only for an INDEX-tier entry scoped to specific root-part rules (`implements_rules`). Empty means the
@@ -1857,6 +1898,7 @@ class Listing:
                 existing.pinned_rules = ()
                 if spec is not None:
                     existing.summary_bytes = spec.summary_bytes if tier == SUMMARY else existing.bytes
+                    existing.summary_text = render_spec_summary(spec) if tier == SUMMARY else ""
                     existing.detail_bytes = (
                         max(0, existing.bytes - existing.summary_bytes)
                         if tier == SUMMARY and spec.kind != "index"
@@ -1894,6 +1936,7 @@ class Listing:
         # Spec files are measured without their front matter (see SpecFile); other files whole.
         size = spec.bytes if spec else self.mapping.tree.size(path)
         summary = spec.summary_bytes if spec and tier in (SUMMARY, INDEX) else size
+        sum_text = render_spec_summary(spec) if spec and tier == SUMMARY else ""
         if spec and tier == INDEX:
             idx_text = render_spec_index(spec, pinned or None)
             idx_bytes = len(idx_text.encode())
@@ -1907,8 +1950,8 @@ class Listing:
         else:
             details = 0
         self.entries[path] = Entry(
-            path, reason, tier, size, summary, via=via, detail_bytes=details, index_bytes=idx_bytes,
-            index_text=idx_text, pinned_rules=pinned, every_shard=every_shard,
+            path, reason, tier, size, summary, via=via, detail_bytes=details, summary_text=sum_text,
+            index_bytes=idx_bytes, index_text=idx_text, pinned_rules=pinned, every_shard=every_shard,
             nonbinding=set() if binds_legacy else {reason},
         )
 
@@ -2337,6 +2380,7 @@ def resolve(
                     listed.pinned_rules = ()
                     listed.index_text = ""
                     if spec is not None:
+                        listed.summary_text = render_spec_summary(spec)
                         listed.detail_bytes = max(0, listed.bytes - listed.summary_bytes) if spec.kind != "index" else 0
     bind_legacy_specs(mapping, listing)
     warnings = list(dict.fromkeys(warnings + missing_targets(mapping, owners)))
@@ -2489,10 +2533,16 @@ def merge_base(head: Resolution, base: Resolution, head_mapping: Mapping | None 
             also = kept.also + [r for r in extra if r not in kept.also] if extra else kept.also
             if _SPEC_TIER_RANK.get(entry.tier, 0) > _SPEC_TIER_RANK.get(kept.tier, 0):
                 # Base listed this file at a stronger spec tier (e.g. SUMMARY where head has INDEX): promote.
+                head_spec = head_mapping.specs.get(entry.path) if head_mapping is not None else None
                 new_details = max(0, kept.bytes - kept.summary_bytes) if entry.tier == SUMMARY else 0
+                sum_text = (
+                    (render_spec_summary(head_spec) if head_spec is not None else entry.summary_text)
+                    if entry.tier == SUMMARY
+                    else ""
+                )
                 entries[position[entry.path]] = dataclasses.replace(
-                    kept, tier=entry.tier, detail_bytes=new_details, index_text="", pinned_rules=(),
-                    every_shard=kept.every_shard or entry.every_shard, also=also,
+                    kept, tier=entry.tier, detail_bytes=new_details, summary_text=sum_text, index_text="",
+                    pinned_rules=(), every_shard=kept.every_shard or entry.every_shard, also=also,
                 )
             elif kept.tier == INDEX and entry.tier == INDEX and kept.pinned_rules:
                 head_spec = head_mapping.specs.get(entry.path) if head_mapping is not None else None
@@ -3481,6 +3531,63 @@ def render_shards(resolution: Resolution, out) -> None:
 def label(entry: Entry) -> str:
     """An entry's reason, marked when only the base mapping of a diff produced it."""
     return entry.reason + (" (base mapping)" if entry.mapping == "base" else "")
+
+
+def diff_changed_paths(root: Path, spec_arg: str) -> list[str]:
+    """Changed paths (both names of renames, deleted paths, and untracked files when `<head>` is omitted) of a diff."""
+    if "..." in spec_arg:
+        raise ToolError("--diff takes <base> or <base>..<head>; the three-dot form is not supported", 2)
+    base, _, head_raw = spec_arg.partition("..")
+    if not base:
+        raise ToolError("--diff needs a base revision", 2)
+    head = head_raw or None
+    rev_args = [base] if head is None else [base, head]
+    try:
+        tokens = run_git(root, "diff", "--name-status", "-z", "-M", *rev_args).decode().split("\0")
+    except ToolError as err:
+        raise ToolError(f"cannot diff {spec_arg!r}: {err}", 2) from err
+    paths: list[str] = []
+    index = 0
+    while index < len(tokens) and tokens[index]:
+        status = tokens[index]
+        count = 2 if status[:1] in ("R", "C") else 1
+        paths += tokens[index + 1:index + 1 + count]
+        index += 1 + count
+    untracked: list[str] = []
+    if head is None:
+        out = run_git(root, "ls-files", "--others", "--exclude-standard", "-z")
+        untracked = [p for p in out.decode().split("\0") if p]
+    return list(dict.fromkeys(paths + untracked))
+
+
+def render_summaries_listing(resolution: Resolution, out) -> None:
+    """Print compact routing manifest keys + full `## Summary` for every `SUMMARY`-tier entry in `resolution`."""
+    summaries = [e for e in resolution.entries if e.tier == SUMMARY]
+    if not summaries:
+        print("spec-for: no summary-tier entries in this listing", file=out)
+        return
+    total = sum(len(e.summary_text.encode()) for e in summaries)
+    shard_note = f" (shard {resolution.shard} of {len(resolution.shards)})" if resolution.shard is not None else ""
+    print(
+        f"# Summaries{shard_note}: {len(summaries)} file{'s' if len(summaries) != 1 else ''}, {kb(total)}",
+        file=out,
+    )
+    print(file=out)
+    newly_routed = set(resolution.newly_routed)
+    since_tag = f" (newly routed since {short_rev(resolution.since)})" if resolution.since is not None else ""
+    for entry in summaries:
+        text = entry.summary_text or f"## {entry.path}\n"
+        if text.startswith("## "):
+            first, sep, rest = text.partition("\n")
+            suffix = ""
+            if entry.mapping == "base":
+                suffix += " (base mapping)"
+            if entry.path in newly_routed:
+                suffix += since_tag
+            print(f"{first}{suffix}{sep}{rest}", end="", file=out)
+        else:
+            out.write(text)
+        print(file=out)
 
 
 def render_index_listing(resolution: Resolution, out) -> None:
@@ -4862,6 +4969,11 @@ def build_parsers() -> tuple[
         "above it is split into shards",
     )
     parser.add_argument(
+        "--summaries", action="store_true",
+        help="with paths, --diff or --part: print `## Summary` and routing manifest keys for all summary-tier files "
+        "inline (omitting bulky `[[owns]]`/`[[allowance]]` tables)",
+    )
+    parser.add_argument(
         "--index", action="store_true",
         help="with paths, --diff or --part: print the compact rule-title index for all index-tier files inline",
     )
@@ -4871,6 +4983,10 @@ def build_parsers() -> tuple[
         help="print warnings, not just their count; with paths (relative as for resolution), only the warnings that "
         "name one of them or a file under it, and how many others there are (with --json: the filtered `warnings` "
         "and `other_warnings`); a path that is the repository root filters nothing",
+    )
+    check.add_argument(
+        "--diff", metavar="BASE[..HEAD]",
+        help="with --warnings: filter warnings to paths touched by this diff (working tree when HEAD is omitted)",
     )
     check.add_argument("--list-open-questions", action="store_true", help="print every rule with an open-question")
     new_id = argparse.ArgumentParser(prog="spec-for new-id", parents=[common], description="mint unused rule IDs")
@@ -4973,16 +5089,23 @@ def dispatch(
                 print(f"spec-for: error: {error}", file=sys.stderr)
         return 1 if errors else 0
     if command == "check":
+        if args.diff is not None and args.warnings is None:
+            raise ToolError("--diff on check applies only with --warnings", 2)
         result = run_checks(load_mapping(worktree(root)))
         # Paths are normalized (and validated) in both output modes. One that is the repository root covers every
         # file, so it means no filter rather than a token no warning contains.
         paths = [input_path(root, p, cwd) for p in args.warnings or []]
+        filter_active = bool(paths)
+        if args.diff is not None:
+            filter_active = True
+            paths = list(dict.fromkeys(paths + diff_changed_paths(root, args.diff)))
         if "." in paths:
             paths = []
-        shown = [w for w in result.warnings if not paths or any(names_path(w, p) for p in paths)]
+            filter_active = False
+        shown = [w for w in result.warnings if not filter_active or any(names_path(w, p) for p in paths)]
         if args.json:
             data = dataclasses.asdict(result)
-            if paths:
+            if filter_active:
                 data["warnings"] = shown
                 data["other_warnings"] = len(result.warnings) - len(shown)
             json.dump(data, out, indent=2)
@@ -4993,10 +5116,10 @@ def dispatch(
             if args.warnings is not None:
                 for warning in shown:
                     print(f"spec-for: warning: {warning}", file=sys.stderr)
-                if paths:
+                if filter_active:
+                    scope = ", ".join(paths) if paths else f"diff {args.diff} (no changed paths)"
                     print(
-                        f"spec-for: {len(result.warnings) - len(shown)} other warnings name none of "
-                        f"{', '.join(paths)}",
+                        f"spec-for: {len(result.warnings) - len(shown)} other warnings name none of {scope}",
                         file=sys.stderr,
                     )
             if args.list_open_questions:
@@ -5011,9 +5134,13 @@ def dispatch(
         print("spec-for: error: give paths, or exactly one of --diff, --part, --map, --old", file=sys.stderr)
         return 2
     if (args.map or args.old is not None) and (
-        args.shard is not None or args.shard_target is not None or args.index
+        args.shard is not None or args.shard_target is not None or args.index or args.summaries
     ):
-        raise ToolError("--shard, --shard-target and --index apply to a reading list: paths, --diff or --part", 2)
+        raise ToolError(
+            "--shard, --shard-target, --summaries and --index apply to a reading list: paths, --diff or --part", 2
+        )
+    if args.index and args.summaries:
+        raise ToolError("--index and --summaries are mutually exclusive", 2)
     if args.since is not None and args.diff is None:
         raise ToolError("--since applies only to --diff", 2)
     target = SHARD_TARGET_TOKENS if args.shard_target is None else args.shard_target
@@ -5069,7 +5196,31 @@ def dispatch(
                     )
     if args.shard is not None:
         resolution = select_shard(resolution, args.shard)
-    if args.index:
+    if args.summaries:
+        if args.json:
+            summarized = [
+                {
+                    "path": e.path, "reason": e.reason, "mapping": e.mapping, "every_shard": e.every_shard,
+                    "summary_bytes": e.summary_bytes, "summary_text": e.summary_text,
+                }
+                for e in resolution.entries if e.tier == SUMMARY
+            ]
+            payload = {
+                "shard": resolution.shard, "entries": summarized, "notes": resolution.notes,
+                "warnings": resolution.warnings, "errors": resolution.errors,
+            }
+            if resolution.since is not None:
+                payload["since"] = resolution.since
+                payload["newly_routed"] = resolution.newly_routed
+            json.dump(payload, out, indent=2)
+            print(file=out)
+        else:
+            render_summaries_listing(resolution, out)
+            for warning in resolution.warnings:
+                print(f"spec-for: warning: {warning}", file=sys.stderr)
+            for error in resolution.errors:
+                print(f"spec-for: error: {error}", file=sys.stderr)
+    elif args.index:
         if args.json:
             indexed = [
                 {
