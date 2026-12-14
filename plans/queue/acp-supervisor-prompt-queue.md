@@ -204,8 +204,11 @@ retraction/clear, helm attention, and `Transcript` wiring**
      turn or warning) when `id` is already gone.
    - On `/clear` (`NewConversation`), await `CheckpointAccepted` before exposing the live queue clear and single discard
      notice (rewording `DiscardCounts::notice()` for a single queue), stop detaching viewers merely for a discard
-     (keeping detach only for transcript-replacing fresh conversations), and remove obsolete `unrecorded_discard` /
-     `repeat_discard_warning` once the durable barrier covers both `/clear` and `RetractQueued`.
+     (keeping detach only for transcript-replacing fresh conversations), and remove only the obsolete
+     `unrecorded_discard` field and its discard-resurrection warning once the durable barrier covers both `/clear` and
+     `RetractQueued`. Keep `repeat_recovery_warnings` (added by `clear-and-restart` PR #5464) so per-message and
+     per-prompt lost-delivery warnings from connection recovery (`R-650Q4`) still carry into a clear's fresh
+     conversation (`R-BWGME`).
    - Ensure `AcpDriver::drop_queued` emits the live queue clear + warning notice on agent exit, failed start, failed
      Guarded `/clear`, `Phase::Lost`, and broken stdin.
    - Ensure dequeue emits its live queue-sync event _before_ `UserPrompt` + `TurnStarted` so they stay strictly adjacent
@@ -462,10 +465,12 @@ Reviewed at planning across 2 shards plus `--part direct-agents` and `--part dur
   failed Guarded `/clear`, `Phase::Lost`, and broken stdin.
 - **`R-650Q4`** (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, PR 01): Require `CheckpointAccepted` before
   reporting `/clear` discard or emitting retraction; keep live-replacement warnings for unconfirmed in-flight enqueues
-  interrupted before checkpoint acceptance.
+  and outbound messages interrupted before checkpoint acceptance (and carrying them into a clear's fresh transcript per
+  `R-BWGME`).
 - **`R-BWGME`** (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, PR 01): Require durable checkpoint before
-  reporting `/clear` discard, emit live queue clear + one count without detaching viewers on discard, and keep viewer
-  detach only for transcript-replacing fresh conversations.
+  reporting `/clear` discard, emit live queue clear + one count without detaching viewers on discard, keep viewer detach
+  only for transcript-replacing fresh conversations, and preserve repeating each input lost during recovery (`R-650Q4`)
+  as a separate warning in the fresh snapshot.
 - **`R-ZE9PQ`** (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, PR 01): Remove discard-driven viewer detach;
   state live queue-sync events are live-only with `DirectAgentSnapshot::queued_prompts` authoritative on attach.
 - **`R-HCKBW`** (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, PR 01): Add `RetractQueued { id }` handling
