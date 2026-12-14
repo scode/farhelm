@@ -2967,6 +2967,42 @@ class ReferenceChecksTest(unittest.TestCase):
         self.assertNotIn("QQQQ7", errors)
         self.assertNotIn("QQQQ8", errors)
 
+    def test_unlanded_plan_reports_exempt_from_rule_citations_until_landed(self):
+        """A delivered plan report lands on main before its PRs do (and stays on main if landing bounces the plan
+        back to pending), so citing a rule ID minted in those unlanded PRs must not fail `spec-for check` on main.
+
+        Spec: `plans/reports/<slug>.report.md` is exempt from check 6 while `<slug>.md` has a `- [<state>] ` entry in
+        `plans/queue/INDEX.md`; once `<slug>.md` leaves `INDEX.md` (landed), its report is checked like any other file.
+        Plan files in `plans/queue/` and reports only mentioned in `INDEX.md` prose are never exempt.
+        """
+        files = base_files()
+        files["plans/queue/INDEX.md"] = (
+            "# Queue\n\n"
+            "Prose mentioning `prose-only.md` is not an entry.\n"
+            "- [complete] `alpha.md` — delivered, awaiting landing\n"
+            "- [pending] `beta.md` — bounced back from landing\n"
+            "- [in-flight abc123] `gamma.md` — resumed after answer\n"
+        )
+        files["plans/reports/alpha.report.md"] = "New rule R-QQQ11 defined in PR 1.\n"
+        files["plans/reports/beta.report.md"] = "New rule R-QQQ12 defined in PR 1.\n"
+        files["plans/reports/gamma.report.md"] = "New rule R-QQQ13 defined in PR 1.\n"
+        files["plans/reports/landed.report.md"] = "Typo R-QQQ14 in an already-landed report.\n"
+        files["plans/reports/prose-only.report.md"] = "Typo R-QQQ15 in an unlisted report.\n"
+        files["plans/queue/beta.md"] = "Plan file citing mistyped R-QQQ16.\n"
+        errors = check_errors(files)
+        self.assertNotIn("R-QQQ11", errors)
+        self.assertNotIn("R-QQQ12", errors)
+        self.assertNotIn("R-QQQ13", errors)
+        self.assertIn("plans/reports/landed.report.md:1: cites R-QQQ14, which is no rule", errors)
+        self.assertIn("plans/reports/prose-only.report.md:1: cites R-QQQ15, which is no rule", errors)
+        self.assertIn("plans/queue/beta.md:1: cites R-QQQ16, which is no rule", errors)
+        # Once alpha lands and leaves INDEX.md, its report is no longer exempt.
+        files["plans/queue/INDEX.md"] = files["plans/queue/INDEX.md"].replace(
+            "- [complete] `alpha.md` — delivered, awaiting landing\n", ""
+        )
+        errors_after = check_errors(files)
+        self.assertIn("plans/reports/alpha.report.md:1: cites R-QQQ11, which is no rule", errors_after)
+
     def test_duplicate_ids_across_files(self):
         """IDs are global: one ID, one rule, or a grep for it lands in two places."""
         files = base_files()
