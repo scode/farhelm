@@ -290,9 +290,6 @@ consequences.
   drift runner's fixed 720 s per case can kill a slow conversation-rotation or Codex base case before the test reports
   which step stalled.
 
-- [`trailing-tensorlake-key-clear-close-untested.md`](trailing-tensorlake-key-clear-close-untested.md) — Test gap:
-  closing Settings while a Tensorlake key Clear or a failing key Test is out is untested.
-
 - [`trailing-rotation-driver-echo-matches-menu-row.md`](trailing-rotation-driver-echo-matches-menu-row.md) — Test
   tooling: the rotation drift driver accepts the slash-menu row as the typed command's echo, so Enter can fire on a
   partial or different command.

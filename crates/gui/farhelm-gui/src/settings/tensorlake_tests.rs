@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 use super::Section;
 use super::tensorlake::{ASK_ID, EXPERIMENTAL_WARNING, USAGE_CREDITS_NOTE};
 use super::tests::{
-    available, drawn, fill, label_of, open_rail, open_settings, painted, preference_work, reach,
-    section_button, sent, switch_on,
+    available, click_section, drawn, fill, heading, label_of, open_rail, open_settings, painted,
+    preference_work, reach, section_button, sent, switch_on,
 };
 use crate::layers;
 use crate::operations::Work;
@@ -403,6 +403,103 @@ fn a_close_waits_for_the_switch_and_a_test_on_a_clean_key_form(cx: &mut TestAppC
     helm.reply(requests[0].id, 200, Some(json!({ "sandboxes": 0 })));
     settle(cx);
     assert!(!any_open(cx), "the answered test let the close go on");
+}
+
+/// Open Tensorlake with a key saved and answer the leftover-sandbox read a saved key starts, so the key form is shown
+/// clean with nothing out.
+fn show_a_saved_key(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
+    let read = show_tensorlake(helm, cx);
+    helm.reply(read.id, 200, Some(account(true, false)));
+    settle(cx);
+    let reads = sent(helm);
+    assert_eq!(reads.len(), 1, "the premise: the leftover read: {reads:?}");
+    assert_eq!(reads[0].path, "/api/tensorlake/orphans");
+    helm.reply(
+        reads[0].id,
+        200,
+        Some(super::tensorlake_sandbox_tests::leftover_list(&[], &[])),
+    );
+    settle(cx);
+    assert!(
+        !drawn(cx, "settings-unsaved"),
+        "the premise: the key form is clean"
+    );
+}
+
+/// Clear empties a key typed into the form, and a close that waited on it must see the field already emptied, or it
+/// would ask to save a key the person just cleared (R-NR1D5, R-4EZSC: the Clear completion settles the close only after
+/// emptying the field). Specified: with a key saved and another typed, Clear and Escape keep Settings open with nothing
+/// asked; the Clear's done answer closes Settings without a question.
+#[gpui::test]
+fn a_close_waiting_on_a_key_clear_closes_without_asking_about_the_cleared_key(
+    cx: &mut TestAppContext,
+) {
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    show_a_saved_key(&mut helm, cx);
+    fill(cx, "tensorlake-key", "fictional-typed-key");
+    assert!(
+        drawn(cx, "settings-unsaved"),
+        "the premise: the typed key is a draft a close would ask about"
+    );
+    press(cx, "tensorlake-key-clear");
+    let (clear, body) = one_account_save(&mut helm);
+    assert_eq!(body, json!({ "clear_api_key": true }));
+    keys(cx, "escape");
+    assert!(any_open(cx), "Escape waits for the Clear");
+    assert!(!drawn(cx, "prompt"), "and asks nothing yet");
+    helm.reply(clear, 200, Some(account(false, false)));
+    settle(cx);
+    assert!(
+        !drawn(cx, "prompt"),
+        "the cleared key is nothing to ask about"
+    );
+    assert!(!any_open(cx), "the done Clear let the close go on");
+}
+
+/// A key Test holds the form so that its outcome is not closed over unseen (R-NR1D5), and a failed Test is a refusal,
+/// which must keep Settings open on the form's page (R-FCTN5). Specified: with a key saved, Test out and Sessions shown, Escape keeps Settings open with nothing
+/// asked; the Test's error answer stops the close and brings Tensorlake back with the failure on the key form, still
+/// asking nothing.
+#[gpui::test]
+fn a_failed_key_test_stops_the_close_that_waited_for_it(cx: &mut TestAppContext) {
+    const FAILURE: &str = "Tensorlake did not accept the key.";
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    show_a_saved_key(&mut helm, cx);
+    assert_eq!(
+        heading(cx).as_deref(),
+        Some("Tensorlake"),
+        "the premise: the key form's page"
+    );
+    press(cx, "tensorlake-key-test");
+    let requests = sent(&mut helm);
+    assert_eq!(requests.len(), 1, "{requests:?}");
+    assert_eq!(requests[0].path, "/api/tensorlake/test");
+    // Away from Tensorlake, so the failure has to bring the form back rather than find it already shown. Tabbing to Test
+    // scrolled the navigation, so a plain click on Sessions' row ([`show_section`]) can miss it; `click_section`
+    // scrolls the row into view first.
+    click_section(cx, Section::Sessions);
+    assert_eq!(
+        heading(cx).as_deref(),
+        Some("Sessions"),
+        "the premise: the key form is out of view"
+    );
+    keys(cx, "escape");
+    assert!(any_open(cx), "Escape waits for the Test");
+    assert!(!drawn(cx, "prompt"), "the wait asks nothing");
+    // A saved key the account refuses comes back as a 502 with the classified failure (R-Z2Z2D).
+    helm.reply(requests[0].id, 502, Some(json!(FAILURE)));
+    settle(cx);
+    assert!(any_open(cx), "the failed Test stopped the close");
+    assert!(!drawn(cx, "prompt"), "and asked nothing");
+    assert_eq!(
+        heading(cx).as_deref(),
+        Some("Tensorlake"),
+        "Tensorlake is shown again"
+    );
+    assert_eq!(
+        label_of(cx, "tensorlake-key-outcome").as_deref(),
+        Some(FAILURE)
+    );
 }
 
 // ---- Creating sandboxes --------------------------------------------------------------------------------------------
