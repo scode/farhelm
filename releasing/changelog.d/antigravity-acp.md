@@ -454,3 +454,9 @@ for curation): a session launched with both a model and an effort now applies th
 lands on the efforts the chosen model offers; an agent answer that sends `null` for an optional field is no longer
 misread; and a session whose agent opens it without a usable conversation ID now shows an error instead of sending
 prompts nowhere. Whether a real Antigravity build ever sends such answers is unverified.
+
+The plan `direct-agent-runtime-stability` fixes three Antigravity (ACP) edge cases (context for curation): a failed
+start whose agent keeps running and closes its output no longer has its error, which says what to do next, replaced
+five seconds later by a generic one; output from a process the agent left behind after it exited no longer makes the ended session look active
+or reopens its prompt editor for a viewer that attaches later; and an agent that lists a mode more than once no longer
+risks a session state too large to show.

@@ -236,3 +236,12 @@ cited rule; nothing here is a current rule.
   a new format 4, as the maintainer chose on 2026-12-13; a format-3 reader from before this change matches its value by
   choice ID alone; source: triage of `trailing-direct-agent-acp-protocol-parsing-and-limits`, plan
   direct-agent-runtime-stability, PR 09.
+- 2026-12-14 (R-8SQ2T, R-ZE9PQ, R-0HQSX): a run that already failed keeps its own Error when its stdout then closes,
+  rather than having the closed-stream error replace the message that names the way out. Stdout and output gaps after
+  the agent's exit (a descendant that kept the pipe) are passed over, so it no longer counts as activity, reaches the
+  driver or pushes the exit out of later snapshots. An unfinished line still assembling when stdout closes after the
+  exit is dropped too: when the agent alone held the pipe, this build's agent host normally journals its closing before
+  the exit, so this only meets a descendant's line or the agent's own output past the host's bounded drain at exit. A
+  mode an agent lists twice is kept once, at the opening and when an earlier build's saved state is restored, so a
+  snapshot's current mode is one entry; source: triage of `trailing-direct-agent-core-edge-cases`, plan
+  direct-agent-runtime-stability, PR 10.

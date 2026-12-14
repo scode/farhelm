@@ -56489,3 +56489,49 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   clear's carried effort does, and a restore keeps a conversation ID openings now refuse (empty, over-long or holding
   control characters) readable, sending nothing that names it. Change `qqpzzmyynzkywrvlzzkssuwnykxkmvys`, bookmark `plan/direct-agent-runtime-stability/09-direct-agent-acp-protocol`,
   [#5556](https://github.com/scode/farhelm/pull/5556/changes).
+
+## trailing-direct-agent-core-edge-cases.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on main (04a8d5a6) across all 3 of 3 sub-items and both follow-up routes from the f677bd92
+  trailing review: 1. [g14/f4, confirmed] crates/farhelm-supervisor/src/direct_agent/runtime.rs:720-744
+  Core::settle_closed_output and closed_output_grace_left check only !self.stdout_closed || self.exit.is_some() ||
+  self.error.is_some(), omitting matches!(self.driver.phase(), DriverPhase::Failed(_)). Because Core::status
+  (runtime.rs:1290-1297) prefers self.error over DriverPhase::Failed(detail), if a failed Restart or failed Guarded
+  start leaves its agent running and stdout closes for 5s without exiting, self.error overwrites the original failure
+  message (losing the conversation ID / recovery guidance), contradicting R-N0Z5E and R-A6JEC. 2. [g14/f5 + restore/r18,
+  confirmed] AcpDriver::set_modes (acp.rs:1159-1176) accepts up to 64 availableModes without deduplicating by id, and
+  transcript::snapshot (crates/farhelm-supervisor/src/direct_agent/transcript.rs:424-430) retains all entries with id ==
+  current_mode without truncating to 1. With 64 duplicate current-mode entries carrying large escaped labels (~768+ KiB)
+  plus up to 256 KiB of pending permissions, DirectAgentSnapshot exceeds DIRECT_AGENT_MAX_OUTPUT_MESSAGE (1 MiB),
+  failing DirectAgentOutput::encode() on every viewer attach (including forced reattach after /clear), contradicting
+  R-ZE9PQ and R-7KWMV. 3. [g14/f9 + restore/r16, confirmed] Under crates/agent-host/CONTRACT.md R-W8GJX, descendants
+  inheriting stdout can emit output after the agent exits. Core::on_exited (runtime.rs:648-684) sets self.exit and emits
+  DirectAgentOutput::Exited while AcpDriver::on_end (acp.rs:2456-2457) keeps Phase::Ready for a previously opened run.
+  Core::on_output(Stream::Stdout, ...) (runtime.rs:545-581), on_stream_closed(Stream::Stdout, ...) (runtime.rs:687-702),
+  and on_gap (runtime.rs:620-645) never check self.exit.is_some(). Post-exit descendant stdout continues advancing
+  last_activity_ms (published by service/ticker.rs:1205), emitting warnings/protocol updates/YOLO latches/unanswerable
+  permissions/outbound intents, and (restore/r16) can displace DirectAgentOutput::Exited from the bounded
+  transcript/snapshot so GUI direct_agent/transcript.rs:257-298 rebuilds with exited=false and phase=Ready, showing an
+  active editor that refuses every prompt (violating R-0HQSX / R-F20D9). Note: stopping post-exit stdout/gap processing
+  in Core while keeping offset monotonic fixes both g14/f9 and restore/r16 without a wire change (Exited stays the last
+  event in transcript and is always included in snapshot once g14/f5 is fixed). None of the 3 sub-items is covered by
+  plans/queue/, BUGS.md, or FILTER.md.
+- Decision: Accepted Q2 per-item recommendation (`fix code`: All three fixes are small, self-contained supervisor
+  changes that need no wire-protocol bump: stopping post-exit stdout ingestion cleanly eliminates both the
+  activity/mutation bugs and the risk of pushing the exit event out of catch-up snapshots.) on the 2026-12-12 triage
+  page (submission 1). The maintainer requires an actual-complexity gate.
+- Completion criteria: (1) In crates/farhelm-supervisor/src/direct_agent/runtime.rs, return early from
+  settle_closed_output and closed_output_grace_left when matches!(self.driver.phase(), DriverPhase::Failed(_)). (2) In
+  crates/farhelm-supervisor/src/direct_agent/transcript.rs::snapshot, truncate state.meta.modes to at most 1 entry after
+  retaining current_mode, and deduplicate availableModes by id in AcpDriver::set_modes (acp.rs), pinning duplicate IDs
+  in the largest-snapshot size test. (3) In Core::on_output (Stream::Stdout), on_stream_closed (Stream::Stdout), and
+  on_gap (runtime.rs), continue advancing self.offset (and updating stderr_tail without checkout notices on
+  Stream::Stderr) when self.exit.is_some(), but skip stdout protocol/notice/gap handling so Exited remains the terminal
+  transcript event and last_activity_ms stops advancing; add unit tests for all three including reattach after post-exit
+  descendant output. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that
+  plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided: a failed run keeps its error when its stdout closes, stdout after the exit is passed over
+  (offset still advancing, stderr still kept for the excerpt), and modes are kept once per ID at opening and on
+  restore. Change `kmpnyrvnxyyqrtpkrsnpylqlwtnrwtvw`, bookmark `plan/direct-agent-runtime-stability/10-direct-agent-core-edge`,
+  [#5558](https://github.com/scode/farhelm/pull/5558/changes).

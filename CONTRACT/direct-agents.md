@@ -336,6 +336,7 @@ How the status line words each of the three cases is the desktop app's (R-F20D9)
 waiting is R-A70GF's.
 
 enforced_by: test:crates/farhelm/tests/e2e/direct_agents.rs::stop_leaves_the_final_transcript_viewable,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::output_after_the_exit_is_passed_over,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_agent_that_exited_leaves_its_transcript_and_a_calm_ended_line,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_failed_setup_replaces_the_editor_and_drops_the_waiting_prompts,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_lost_connection_drops_a_prompt_on_its_way_instead_of_handing_it_back,

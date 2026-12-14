@@ -7150,3 +7150,65 @@ fn a_restore_refuses_unbounded_counters_and_identifiers() {
         reason.len()
     );
 }
+
+/// Why: every attach starts with a snapshot, which keeps the current mode
+/// whatever else it sheds (`transcript::snapshot`). An agent listing its
+/// current mode many times over, each copy with a long label, would fill
+/// the kept list with entries no cut can shed and push the snapshot past
+/// the stream's bound, refusing every attach; a viewer would also offer the
+/// same mode twice.
+///
+/// Specified: a session whose opening lists a mode ID more than once keeps
+/// its first entry under that ID and drops the repeats, keeping the other
+/// modes in the agent's order; a saved state that lists a mode twice, as
+/// an earlier build could keep it, restores with it once.
+#[test]
+fn a_mode_listed_twice_is_kept_once() {
+    let mut agent = Agent::new(plan());
+    agent.begin();
+    agent.answer("initialize", json!({ "agentCapabilities": {} }));
+    agent.answer(
+        "session/new",
+        json!({ "sessionId": "s1", "modes": {
+        "currentModeId": "default",
+        "availableModes": [
+            { "id": "default", "name": "Default" },
+            { "id": "auto", "name": "Auto" },
+            { "id": "default", "name": "Default again" },
+            { "id": "default", "name": "And again" },
+            { "id": "auto", "name": "Auto again" },
+        ] } }),
+    );
+    let modes: Vec<(String, String)> = agent
+        .driver
+        .view()
+        .meta
+        .modes
+        .iter()
+        .map(|mode| (mode.id.clone(), mode.name.clone()))
+        .collect();
+    assert_eq!(
+        modes,
+        [
+            ("default".to_string(), "Default".to_string()),
+            ("auto".to_string(), "Auto".to_string()),
+        ]
+    );
+
+    let mut saved = agent.driver.save();
+    let repeated = saved["meta"]["modes"][0].clone();
+    saved["meta"]["modes"]
+        .as_array_mut()
+        .expect("premise: the saved modes")
+        .extend([repeated.clone(), repeated]);
+    assert_eq!(saved["meta"]["modes"].as_array().map(Vec::len), Some(4));
+    let restored = AcpDriver::restore(&ADAPTER, saved).expect("restores");
+    let ids: Vec<String> = restored
+        .view()
+        .meta
+        .modes
+        .iter()
+        .map(|mode| mode.id.clone())
+        .collect();
+    assert_eq!(ids, ["default", "auto"]);
+}

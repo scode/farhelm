@@ -375,6 +375,9 @@ fn shed_other_choices(meta: &mut SessionMeta) {
 fn shed_other_modes(meta: &mut SessionMeta) {
     let current = meta.current_mode.clone();
     meta.modes.retain(|mode| Some(&mode.id) == current.as_ref());
+    // A state an earlier build kept can list the current mode more than
+    // once; one entry is what "the current mode" fits in.
+    meta.modes.truncate(1);
 }
 
 /// Cut `meta` until `fits` holds: commands first, then configuration
@@ -1681,7 +1684,10 @@ mod tests {
     /// commands and plan entries, every label 1 KiB of control characters
     /// and every identifier at the identifier bound, full of quotes; and a
     /// full transcript, the snapshot encodes within the bound, keeping every
-    /// pending request, every queued prompt and the current mode.
+    /// pending request, every queued prompt and the current mode. The same
+    /// holds when all 64 modes carry the current mode's ID, as a state kept
+    /// by a build that did not drop repeated modes can, and the snapshot
+    /// then lists the current mode once.
     #[test]
     fn the_largest_session_state_still_fits_a_snapshot() {
         use crate::direct_agent::acp::{
@@ -1711,7 +1717,7 @@ mod tests {
             })
             .collect();
         let current_mode = modes[MAX_KEPT_LIST - 1].id.clone();
-        let config_options = (0..MAX_KEPT_LIST)
+        let config_options: Vec<ConfigOption> = (0..MAX_KEPT_LIST)
             .map(|option| {
                 let choices: Vec<ConfigChoice> = (0..MAX_KEPT_LIST)
                     .map(|choice| ConfigChoice {
@@ -1728,14 +1734,14 @@ mod tests {
                 }
             })
             .collect();
-        let commands = list(&|index| id(format!("k{index}")))
+        let commands: Vec<CommandInfo> = list(&|index| id(format!("k{index}")))
             .into_iter()
             .map(|name| CommandInfo {
                 name,
                 description: Some(label()),
             })
             .collect();
-        let plan = (0..MAX_KEPT_LIST)
+        let plan: Vec<PlanEntry> = (0..MAX_KEPT_LIST)
             .map(|_| PlanEntry {
                 content: label(),
                 status: PlanStatus::Pending,
@@ -1793,26 +1799,6 @@ mod tests {
             "premise: the queue nearly fills its budget ({queued_bytes})"
         );
 
-        let state = DirectAgentSnapshot {
-            phase: DirectAgentPhase::Ready,
-            run: farhelm_proto::FailedRun::Id([0xff; 16]),
-            meta: SessionMeta {
-                modes,
-                current_mode: Some(current_mode.clone()),
-                config_options,
-                commands,
-                mid_turn_prompts: true,
-            },
-            plan,
-            turn: Some(ActiveTurn {
-                turn: u64::MAX,
-                started_at_ms: u64::MAX,
-            }),
-            pending_permissions: pending_permissions.clone(),
-            queued_prompts: queued_prompts.clone(),
-            transcript: Vec::new(),
-            earlier_omitted: false,
-        };
         let mut transcript = Transcript::default();
         for index in 0..400 {
             transcript.push(DirectAgentOutput::Notice {
@@ -1821,22 +1807,74 @@ mod tests {
             });
         }
 
-        let snapshot = snapshot(state, &transcript);
-        let bytes = snapshot
-            .encode()
-            .expect("the snapshot encodes within the bound");
-        assert!(bytes.len() <= DIRECT_AGENT_MAX_OUTPUT_MESSAGE);
-        let DirectAgentOutput::Snapshot(state) = snapshot else {
-            panic!("a snapshot")
-        };
-        assert_eq!(state.pending_permissions, pending_permissions);
-        assert_eq!(state.queued_prompts, queued_prompts);
-        assert_eq!(state.meta.current_mode.as_ref(), Some(&current_mode));
-        assert!(
-            state.meta.modes.iter().any(|mode| mode.id == current_mode),
-            "the current mode is kept"
-        );
-        assert!(!state.transcript.is_empty(), "room is left for transcript");
+        // Shedding the modes other than the current one frees nothing when
+        // every entry is the current mode, so this list is fitted only by
+        // keeping that mode once.
+        let repeated: Vec<ModeInfo> = (0..MAX_KEPT_LIST)
+            .map(|_| ModeInfo {
+                id: current_mode.clone(),
+                name: label(),
+                description: Some(label()),
+            })
+            .collect();
+        for (modes, kind) in [(modes, "distinct"), (repeated, "repeated")] {
+            let state = DirectAgentSnapshot {
+                phase: DirectAgentPhase::Ready,
+                run: farhelm_proto::FailedRun::Id([0xff; 16]),
+                meta: SessionMeta {
+                    modes,
+                    current_mode: Some(current_mode.clone()),
+                    config_options: config_options.clone(),
+                    commands: commands.clone(),
+                    mid_turn_prompts: true,
+                },
+                plan: plan.clone(),
+                turn: Some(ActiveTurn {
+                    turn: u64::MAX,
+                    started_at_ms: u64::MAX,
+                }),
+                pending_permissions: pending_permissions.clone(),
+                queued_prompts: queued_prompts.clone(),
+                transcript: Vec::new(),
+                earlier_omitted: false,
+            };
+
+            let snapshot = snapshot(state, &transcript);
+            let bytes = snapshot
+                .encode()
+                .unwrap_or_else(|_| panic!("{kind} modes: the snapshot encodes within the bound"));
+            assert!(
+                bytes.len() <= DIRECT_AGENT_MAX_OUTPUT_MESSAGE,
+                "{kind} modes"
+            );
+            let DirectAgentOutput::Snapshot(state) = snapshot else {
+                panic!("a snapshot")
+            };
+            assert_eq!(
+                state.pending_permissions, pending_permissions,
+                "{kind} modes"
+            );
+            assert_eq!(state.queued_prompts, queued_prompts, "{kind} modes");
+            assert_eq!(
+                state.meta.current_mode.as_ref(),
+                Some(&current_mode),
+                "{kind} modes"
+            );
+            assert_eq!(
+                state
+                    .meta
+                    .modes
+                    .iter()
+                    .filter(|mode| mode.id == current_mode)
+                    .count(),
+                1,
+                "{kind} modes: the current mode is kept, once"
+            );
+            assert!(
+                !state.transcript.is_empty(),
+                "{kind} modes: room is left for transcript"
+            );
+        }
     }
 
     /// Why: a snapshot over the stream's output bound would refuse every

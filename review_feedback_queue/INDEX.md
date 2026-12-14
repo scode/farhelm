@@ -377,12 +377,6 @@ consequences.
   stale `SyncCredentialFile` test comment, TUI `hook_snapshot` for ACP, `ZDOTDIR` leak and wrong rule citations in
   `direct_agents.rs`, untested fd handoff wrappers, and `FakeDirectAgent` divergence.
 
-- [`trailing-direct-agent-core-edge-cases.md`](trailing-direct-agent-core-edge-cases.md) — Direct-agent core lets closed
-  stdout overwrite startup errors, allows duplicate mode IDs to exceed the 1 MiB snapshot bound, and keeps feeding
-  post-exit descendant stdout into the driver and activity clock. A clear forces reattachment and duplicate current
-  modes can prevent that attachment. Output after exit can push the exit out of the transcript and make a reopened
-  session look ready.
-
 - [`trailing-direct-agent-mac-keep-version-inherits-pipes.md`](trailing-direct-agent-mac-keep-version-inherits-pipes.md)
   — On macOS versioned layouts, `session_hold`'s detached keep-version process inherits direct-agent protocol pipes on
   FDs 40 and 41, keeping pipe ends open until the keeper exits.
