@@ -423,3 +423,11 @@ that output before it had begun talking to the agent, as when the supervisor res
 failed for good with "the agent's output was lost while its session was starting". The session now notes that output
 was lost and starts normally. Output lost once Farhelm has begun talking to the agent still fails the start; that case
 is not fixed.
+
+The plan `direct-agent-runtime-stability` fixes how an Antigravity (ACP) session shows a lost connection (context for
+curation): while the supervisor could not reach the session's agent host, the session list kept showing the agent's
+last state (Idle, say) instead of Unknown, and was not updated when the connection dropped or came back until its
+periodic refresh. When the host turned out to be unusable for good (a newer Farhelm had taken it over), open session
+views stayed attached to a transcript that no longer moved, and opening the session again showed that stale transcript
+instead of saying why it could not be shown. The session now reads Unknown while its host cannot be reached, its views
+close when the host becomes unusable, and opening it says the host is unavailable.

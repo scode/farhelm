@@ -3752,4 +3752,41 @@ mod listed_status_tests {
         );
         assert!(listed_status(&witnessed) != listed_status(&refused));
     }
+
+    /// Why: a runtime that loses its host, or finds it unusable, keeps the
+    /// core it served, so everything the listing shows of that core stays
+    /// the same; unless the link itself changes what is listed, connected
+    /// helms are not hinted (R-MQYER) and keep showing the agent as idle
+    /// until the next backstop poll.
+    ///
+    /// Specified: the same idle core under a connected link and under an
+    /// unavailable one compares as different.
+    #[test]
+    fn losing_the_host_alone_changes_the_listing() {
+        let core = CoreStatus {
+            run_id: None,
+            phase: DriverPhase::Ready,
+            turn: None,
+            waiting: false,
+            exit: None,
+            error: None,
+            last_activity_ms: 0,
+            conversation: None,
+            yolo_latched: false,
+            ended_before_opening: false,
+        };
+        let connected = DirectStatus {
+            link: Link::Connected,
+            core: Some(core.clone()),
+        };
+        let lost = DirectStatus {
+            link: Link::Unavailable {
+                reason: "the host cannot be reached".into(),
+                stopped: None,
+                run_id: None,
+            },
+            core: Some(core),
+        };
+        assert!(listed_status(&connected) != listed_status(&lost));
+    }
 }

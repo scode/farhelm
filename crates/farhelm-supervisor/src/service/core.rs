@@ -2337,9 +2337,10 @@ const HOST_PROMPT_DELIVERY_TIMEOUT: Duration = Duration::from_secs(10);
 /// The same refusals as typed delivery, read from the runtime rather than
 /// a screen: no runtime (the agent is not running here), a pending
 /// permission request (the agent waits on the user, and a prompt must not
-/// slip past that question), or an agent that has ended. A refusal from the
-/// runtime itself (the host reconnecting, a full queue) is a conflict the
-/// asking agent may retry.
+/// slip past that question), an agent that has ended, or a status the
+/// runtime cannot tell (its host connecting, reconnecting or unusable,
+/// `direct_agent` `CONTRACT.md` R-N0Z5E). A refusal from the runtime itself
+/// (a full queue) is a conflict the asking agent may retry.
 fn prompt_direct_agent(entry: &SessionEntry, prompt: &str) -> anyhow::Result<()> {
     let handle = entry
         .direct

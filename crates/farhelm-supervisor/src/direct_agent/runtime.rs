@@ -2050,10 +2050,18 @@ impl DirectStatus {
                 };
             }
         }
+        // Only a runtime talking to its host knows what the agent does now.
+        // A core kept across a lost connection (for the reconnect's
+        // warnings, `Core::warn_about_lost_input`) or one a host that
+        // became unusable left behind describes the past, so the session
+        // reads Unknown, as `service::status::direct_evidence` judges it;
+        // the link changing is then also a listed change
+        // (`service::core::direct_agents::listed_status`, R-MQYER).
         match (&self.link, &self.core) {
             (Link::Gone, _) => SessionStatus::Exited { exit_code: None },
-            (_, None) => SessionStatus::Unknown,
-            (_, Some(core)) => {
+            (Link::Connecting | Link::Unavailable { .. } | Link::Closed, _)
+            | (Link::Connected, None) => SessionStatus::Unknown,
+            (Link::Connected, Some(core)) => {
                 if core.waiting {
                     SessionStatus::Waiting
                 } else if core.turn.is_some() || core.phase == DriverPhase::Starting {
@@ -2120,6 +2128,12 @@ struct SharedState {
     /// process table ([`DirectAgentHandle::pinned_child_root`]), so a pid
     /// reused since never passes for the child.
     child: Option<ProcessRoot>,
+    /// Whether the core this runtime dropped, on finding its host unusable
+    /// for good ([`drop_core_and_viewers`]), knew its agent continues no
+    /// conversation. Such a runtime never adopts a host again, so this
+    /// stays what that core knew, and the session list keeps not offering
+    /// Restart (R-3XDE5) rather than offer one only to refuse it.
+    continues_none: bool,
 }
 
 /// Everything a runtime needs to find and drive its host.
@@ -2235,6 +2249,7 @@ impl DirectAgentHandle {
                 closed: false,
                 checkpoint_stored: false,
                 child: config.pinned_child,
+                continues_none: false,
             }),
             status,
             unwritten: watch::channel(0).0,
@@ -2263,6 +2278,7 @@ impl DirectAgentHandle {
                 closed: false,
                 checkpoint_stored: false,
                 child: None,
+                continues_none: false,
             }),
             status: watch::channel(status).0,
             unwritten: watch::channel(0).0,
@@ -2370,10 +2386,11 @@ impl DirectAgentHandle {
     }
 
     /// A viewer's catch-up snapshot and the live events after it, in
-    /// batches of whole runtime steps ([`DirectEventBatch`]). The receiver closes
-    /// on re-adoption, transcript replacement, a `/clear` discarding queued
-    /// prompts or runtime closure. Reattach for the current transcript and
-    /// queue (R-ZE9PQ).
+    /// batches of whole runtime steps ([`DirectEventBatch`]). Refused unless
+    /// the runtime is connected to its host, with the link's reason. The
+    /// receiver closes on re-adoption, transcript replacement, a `/clear`
+    /// discarding queued prompts, a host found unusable for good or runtime
+    /// closure. Reattach for the current transcript and queue (R-ZE9PQ).
     pub(crate) fn attach(
         &self,
     ) -> Result<(DirectAgentOutput, broadcast::Receiver<DirectEventBatch>), NotServing> {
@@ -2387,21 +2404,22 @@ impl DirectAgentHandle {
         // first, so the new viewer neither misses nor repeats them.
         sync_viewers(state);
         let link = self.shared.status.borrow().link.clone();
+        // A core is served only while the runtime talks to its host. One
+        // kept across a lost connection waits for the reconnect, which
+        // replaces it and its viewers (R-05KGH); serving it meanwhile would
+        // hand out a snapshot nothing will keep up to date (R-ZE9PQ).
+        if link != Link::Connected {
+            return Err(NotServing(unserved_link(&link)));
+        }
         match &state.core {
             // The core already holds the cleared conversation, which a
             // reconnect could still take back: no snapshot of it goes out
             // until a checkpoint holding it is accepted (`sync_viewers`).
-            // Usually that is one round trip to the host away, so "shortly"
-            // is honest only while the host is still being talked to. A
-            // runtime that lost its host or stopped trying it will never
-            // take that checkpoint, and the link's own reason says why.
-            Some(core) if core.opening_unsaved() => Err(NotServing(match link {
-                Link::Connecting | Link::Connected => {
-                    "the agent's new conversation is not saved yet; attach again shortly"
-                        .to_string()
-                }
-                Link::Unavailable { .. } | Link::Gone | Link::Closed => unserved_link(&link),
-            })),
+            // That is one round trip to the host away, and this arm is only
+            // reached while connected (above), so "shortly" is honest.
+            Some(core) if core.opening_unsaved() => Err(NotServing(
+                "the agent's new conversation is not saved yet; attach again shortly".to_string(),
+            )),
             Some(core) => Ok((core.snapshot(), state.viewers.subscribe())),
             None => Err(NotServing(unserved_link(&link))),
         }
@@ -2547,16 +2565,16 @@ impl DirectAgentHandle {
     /// (R-3XDE5; `service::status::continues_no_conversation`). `false`
     /// until a core is restored: the flag is in the checkpointed driver
     /// state, so a new runtime knows it only once it has adopted the host.
+    /// A runtime that found its host unusable for good keeps what its
+    /// dropped core knew (`SharedState::continues_none`).
     /// Read here rather than in [`DirectStatus`], whose core status the
     /// format 1 golden views pin as they are.
     pub(crate) fn continues_no_conversation(&self) -> bool {
-        self.shared
-            .state
-            .lock()
-            .expect("direct agent state lock")
+        let state = self.shared.state.lock().expect("direct agent state lock");
+        state
             .core
             .as_ref()
-            .is_some_and(Core::continues_no_conversation)
+            .map_or(state.continues_none, Core::continues_no_conversation)
     }
 
     /// Whether a `/clear` still holds prompts for the conversation it is
@@ -2611,11 +2629,21 @@ impl DirectAgentHandle {
 }
 
 /// Why an attach finds nothing to serve, read from the runtime's link: a
-/// host that cannot be read, one that is gone, or one still being adopted
-/// (the only case worth attaching again for).
+/// host it stopped trying for good or one that is gone (no point attaching
+/// again), or one not reachable right now or still being adopted (worth
+/// attaching again for).
 fn unserved_link(link: &Link) -> String {
     match link {
-        Link::Unavailable { reason, .. } => format!("the agent's host cannot be read ({reason})"),
+        Link::Unavailable {
+            reason,
+            stopped: Some(_),
+            ..
+        } => format!("the agent's host cannot be read ({reason})"),
+        Link::Unavailable {
+            reason,
+            stopped: None,
+            ..
+        } => format!("the agent's host cannot be read right now ({reason}); attach again shortly"),
         Link::Gone => "the agent's host is gone".to_string(),
         Link::Connecting | Link::Connected | Link::Closed => {
             "the agent's host is still being adopted; attach again shortly".to_string()
@@ -2762,6 +2790,14 @@ async fn run(shared: Arc<Shared>, config: RuntimeConfig) {
                 run_id,
             } => {
                 tracing::warn!(socket = %config.socket.display(), %reason, "direct agent host unusable");
+                // Nothing will reconnect, so no core will replace this one:
+                // its viewers end now rather than wait on events that never
+                // come, and later attaches are refused (R-05KGH, R-ZE9PQ).
+                // The published status keeps the core's last report, which
+                // holds the run's YOLO latch (R-3CZP5) and any exit or error
+                // already recorded; the link makes the rest read Unknown.
+                // The link moves first, so an attach that comes between is
+                // refused with this reason rather than told to retry.
                 set_link(
                     &shared,
                     Link::Unavailable {
@@ -2770,6 +2806,7 @@ async fn run(shared: Arc<Shared>, config: RuntimeConfig) {
                         run_id,
                     },
                 );
+                drop_core_and_viewers(&shared);
                 wait_closed(&shared).await;
                 set_link(&shared, Link::Closed);
                 return;
@@ -2808,6 +2845,21 @@ async fn run(shared: Arc<Shared>, config: RuntimeConfig) {
         }
         backoff = (backoff * 2).min(RECONNECT_MAX);
     }
+}
+
+/// End the runtime's service of its core for good: the core goes, and the
+/// viewers' channel is replaced, which ends every receiver of the old one.
+/// For a host the runtime will never read again; the published status is
+/// left as it was.
+fn drop_core_and_viewers(shared: &Shared) {
+    let mut state = shared.state.lock().expect("direct agent state lock");
+    state.continues_none = state
+        .core
+        .as_ref()
+        .is_some_and(Core::continues_no_conversation);
+    state.core = None;
+    let (viewers, _) = broadcast::channel(1);
+    state.viewers = viewers;
 }
 
 /// [`DirectAgentHandle::close`], for the handle and its last-drop guard.
