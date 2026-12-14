@@ -122,3 +122,72 @@ Each PR had a fresh-context code review, and every finding was fixed by amending
 blocking. The whole stack then had a spec-compliance review. It found one missing spec cross-reference (the
 session-status rules above), which was added to #5606 and verified by a second, narrower review; every other rule was
 reviewed clean at this revision.
+
+### Landing
+
+#### What else landed, and how it met this plan
+
+Since this plan's stack was based, main gained two plans besides bookkeeping:
+
+- delete-leftover-agent-runs: Delete and Replace end a leftover agent run in a host no runtime holds, instead of
+  refusing over it.
+- direct-agent-test-gaps: tests, fake-agent fixtures and spec citations around directly integrated agents, the agent
+  host and the `/clear` checkpoint.
+
+This plan was the only one in the round. The rebase conflicted only in the shared triage bookkeeping files, resolved by
+keeping both sides, and each PR's own changes were identical before and after it.
+
+The cross-plan review, the monitor's and an independent one, found no interaction. The drift tests delete only sessions
+they created, and always unconditionally, so the new Delete rules cannot change what they see. They use none of the test
+helpers or fake agents main changed. The Codex drift probe still matches how Farhelm launches Codex after the rebase.
+The only other file both sides edit is the validation inventory, in different entries.
+
+#### Reviews at landing
+
+The spec-compliance review ran on the rebased stack in two shards. Both found every rule the stack touches still true
+and asked for the same one fix in this work: the plan's new unit test pins what the helm compiles a launch to, but
+nothing routed the helm's launch rules to reviews of the `farhelm` crate, so a later change to that test alone would not
+have brought those rules into view. The landing added that link to the two module manifests, in the top PR (#5606),
+which already edited the same line. The fix went through a delta review, which came back clean. So: reviewed, then
+verified via delta review.
+
+The landing accepted one departure the executor made from a triage decision. Triage had decided to move the Codex drift
+probe onto a custom launch, because Farhelm's default Codex launch then carried a configuration override the probe
+refuses. Main had removed that override before this plan ran, and triage's own recommendation said dropping the change
+was reasonable once that happened, so the probe keeps testing Farhelm's real launch and the new unit test pins that
+launch instead. The executor's report explains this. If you want the probe on a custom launch after all, that is a
+follow-up.
+
+The reviews recorded points that need nothing now: the validation inventory's drift, screen-capture and docs-screenshot
+entries do not name the new unit tests (they stay true), and the new launch unit test could be added to the list of
+tests that enforce the Guarded Codex launch rule.
+
+Nothing in the executor's report was made untrue by the landing.
+
+#### Checks
+
+Checks run now, on the plan's rebased stack before the landing's fix:
+
+- On the arm64 Linux test worker: `cargo clippy --workspace --all-targets`, clean apart from one warning already on main
+  (the unused helm method the executor's report names); `cargo build -p farhelm --bins`; and through
+  `python3 scripts/record-test-run.py`, the drift test module
+  (`cargo nextest run -p farhelm --test e2e -E 'test(/^real_agent_capture::drift::/)'`, d458549a: 100 passed, the
+  real-agent cases opt-in and not selected), which includes the plan's four new unit tests.
+- Locally, through `python3 scripts/record-test-run.py`: the screen-capture tool's tests
+  (`python3 -B scripts/test-capture-agent-screens.py`, a90256bc: 17 passed), the docs screenshot engine's
+  (`python3 -B scripts/test-docs-shots.py`, c25b280e: 32 passed), the drift runner's
+  (`python3 -B scripts/test-run-harness-drift.py`, 5f0ce0b3: 33 passed), the brick-test harness's
+  (`python3 -B -m unittest discover -s releasing/mac-vm-test -p 'test_*.py'`, 12ae230d: 338 passed) and the boat
+  harness's (`deno test -A scripts/boat/boat-tests.ts`, 0f5cc47a: 23 passed).
+- Locally: `python3 -B scripts/spec-for check` (0 errors); `cargo fmt --check`; `dprint check` on the changed files; the
+  changelog lint; `python -B scripts/check-test-sleeps.py` (0 unexplained); `python3 scripts/check-agents-md.py`;
+  `deno check scripts/boat/boat-tests.ts`; `shellcheck` on the boat sandbox scripts.
+
+Checks run now, after the fix: `dprint check` and `python3 -B scripts/spec-for check` (0 errors) on the two edited
+manifests.
+
+Reused: nothing from before this round. The fix changed only two module manifests, which no test reads.
+
+Skipped: real vendor drift runs, a live docs-screenshot capture and the Mac VM brick test, which are opt-in or
+release-time and spend vendor turns or need a display or a VM; the full test battery, because the plan changes
+maintainer tooling and its tests only and the runs above cover every suite it edits.

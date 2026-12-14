@@ -4,7 +4,6 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 
 - [pending] `prompt-history-drafts.md` — Restore commands, drafts and uploads correctly (after `slash-command-selection.md`)
 - [in-flight f1eaa3] `acp-supervisor-prompt-queue.md` — Move ACP prompt queueing into a single supervisor queue (after `acp-viewer-step-order.md`, `queued-prompt-delivery.md`, `clear-and-restart.md`)
-- [landing bc0057] `maintainer-harness-tooling.md` — Fix maintainer drift, brick-test, boat, and screenshot harnesses
 - [pending] `direct-agent-clear-recovery.md` — Fix direct-agent /clear recovery, checkpoints, and setting carry-over (after `acp-supervisor-prompt-queue.md`, `direct-agent-runtime-stability.md`, `slash-command-selection.md`)
 - [pending] `direct-agent-slash-menu-origin.md` — Add ACP slash-menu origin labels, built-in precedence, and slash-menu polish (after `slash-command-selection.md`, `acp-supervisor-prompt-queue.md`)
 - [pending] `direct-agent-surface-and-composer.md` — Fix direct-agent inert veil, async paste, IME, and composer notices (after `acp-supervisor-prompt-queue.md`, `prompt-history-drafts.md`)

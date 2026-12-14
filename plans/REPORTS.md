@@ -16,3 +16,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`codex-profile-launches`](reports/codex-profile-launches.report.md) landed 2026-12-14 in #5402, #5406, #5411: Move Codex launches off the deprecated `-c` flag
 - [`delete-leftover-agent-runs`](reports/delete-leftover-agent-runs.report.md) landed 2026-12-14 in #5586: Let Delete and Replace stop verified unreachable leftover earlier agent runs automatically
 - [`direct-agent-test-gaps`](reports/direct-agent-test-gaps.report.md) landed 2026-12-14 in #5587, #5588, #5589, #5591, #5596, #5597, #5598: Close direct-agent, agent-host, and /clear test and fixture gaps
+- [`maintainer-harness-tooling`](reports/maintainer-harness-tooling.report.md) landed 2026-12-14 in #5590, #5592, #5593, #5594, #5595, #5599, #5600, #5601, #5602, #5603, #5604, #5606: Fix maintainer drift, brick-test, boat, and screenshot harnesses
