@@ -640,44 +640,6 @@
   its index entry.
 - Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
 
-## trailing-direct-agent-gap-before-begin-fails-startup.md
-
-- Outcome: `fix code`.
-- Assessment: Partly correct on current main (04a8d5a6); 1 of 2 coupled failure mechanisms still holds and 1 was already
-  mitigated: 1. Confirmed (`g13/f8` and `g14/f7` part 1): `serve()`
-  (crates/farhelm-supervisor/src/direct_agent/runtime.rs:2224-2228) waits until `caught_up` before calling
-  `core.begin()`, so `driver.phase()` is `DriverPhase::NotStarted` during initial journal catch-up. Because `agent-host`
-  shares one journal cap (`DEFAULT_AGENT_JOURNAL_CAP` = 32 MiB, crates/farhelm-supervisor/src/hosts/spawn.rs:121;
-  R-02TNB) across stdout and stderr, heavy pre-protocol stderr output (e.g. a noisy managed-checkout clone or post-clone
-  script before first connect or across a supervisor restart before `begin()` is checkpointed) can emit
-  `AgentEvent::Gap` while the driver is in `Phase::NotStarted`. `Core::on_gap` (runtime.rs:620-645) calls
-  `self.driver.on_gap(...)`, and `AcpDriver::on_gap` (acp.rs:2391-2421) only special-cases `Phase::Ready`,
-  `Phase::Failed`, and `Phase::Clearing`; `Phase::NotStarted` falls into
-  `_ => self.fail("the agent's output was lost while its session was starting", out)`. Once `Phase::Failed` is set,
-  `Core::begin()` (runtime.rs:535) skips `driver.begin()`, permanently failing startup before `initialize` is ever
-  sent. 2. Already mitigated (`g14/f7` part 2): The feedback also claimed that `Core::on_gap` setting
-  `self.stdout.skipping = true` (runtime.rs:627-630) would silently discard the agent's first `initialize` response and
-  wedge startup even if `AcpDriver::on_gap` ignored `Phase::NotStarted`. On current main, commit `5d78ce0a6` ("feat:
-  clear a direct agent's conversation in the running agent (#5280)") updated `Lines::feed` (runtime.rs:219-241, called
-  with `whole_json = true` for stdout at line 557) so the first line after a gap is retained whenever
-  `is_whole_json_object(&line)` is true (R-2G0T3). Thus the agent's `initialize` JSON-RPC reply would NOT be discarded.
-  (Not setting `stdout.skipping = true` when `NotStarted` is still cleaner, though no longer a wedge.) Not covered by
-  any plan in plans/queue/, BUGS.md, or FILTER.md (permanent startup failure is not self-correcting). No spec rule
-  explicitly states pre-`begin` gap handling in so many words, so needs_decision.
-- Decision: Accepted Q1 per-item recommendation (`fix code`: The remaining bug is a one-line oversight in a match arm
-  (treating "not started yet" the same as "handshake in flight"), and fixing it prevents noisy checkout preparation from
-  permanently failing session launch.) on the 2026-12-12 triage page (submission 1). The maintainer requires an
-  actual-complexity gate.
-- Completion criteria: In `crates/farhelm-supervisor/src/direct_agent/acp.rs`, handle `Phase::NotStarted` as a no-op in
-  `AcpDriver::on_gap` (`Phase::NotStarted | Phase::Failed { .. } => return`). Optionally in `Core::on_gap`
-  (`runtime.rs`), avoid setting `self.stdout.skipping = true` and invoking `self.driver.on_gap` while
-  `self.driver.phase() == DriverPhase::NotStarted` (still advancing offset, resetting stderr, and emitting `OutputGap`).
-  Add unit tests in `acp/tests.rs` and `runtime/tests.rs` verifying that a gap before `begin()` emits `OutputGap` and
-  still completes the `initialize` handshake normally. If execution reveals significant complexity the plan didn’t
-  anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the
-  feedback file and its index entry.
-- Execution: planned in `plans/queue/direct-agent-runtime-stability.md`.
-
 ## trailing-direct-agent-unavailable-link-serves-stale-state.md
 
 - Outcome: `fix code`.

@@ -416,3 +416,10 @@ a permission question, a viewer could see a stale transcript, a prompt or `/clea
 waited (a `/clear` then cancelled the waiting question), and an agent that had already exited could be sent its startup
 handshake, leaving a warning that a message was not delivered. The session now reads as connecting until it has caught
 up.
+
+The plan `direct-agent-runtime-stability` fixes a session that could fail to start (context for curation): when an
+Antigravity (ACP) session's launch printed a lot (a large managed checkout being prepared, say) and Farhelm lost some of
+that output before it had begun talking to the agent, as when the supervisor restarted early in the launch, the session
+failed for good with "the agent's output was lost while its session was starting". The session now notes that output
+was lost and starts normally. Output lost once Farhelm has begun talking to the agent still fails the start; that case
+is not fixed.

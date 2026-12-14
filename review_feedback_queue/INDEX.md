@@ -188,10 +188,6 @@ consequences.
 
 ## High priority: material UX degradation
 
-- [`trailing-direct-agent-gap-before-begin-fails-startup.md`](trailing-direct-agent-gap-before-begin-fails-startup.md) —
-  Pre-protocol startup output that overflows the agent host's journal before the runtime catches up permanently fails
-  direct-agent startup and causes the line skipper to eat the initialize response.
-
 - [`trailing-direct-agent-unavailable-link-serves-stale-state.md`](trailing-direct-agent-unavailable-link-serves-stale-state.md)
   — Once a direct-agent core is restored, its status and attach handlers ignore `Unavailable` and `Connecting` host
   links, suppressing Unknown status updates and serving stale snapshots to viewers.

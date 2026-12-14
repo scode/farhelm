@@ -256,6 +256,33 @@ fn config() -> Value {
     ])
 }
 
+/// Why: the agent host journals stdout and stderr together under one cap,
+/// so a launch whose checkout preparation prints a lot can lose output
+/// before the agent has said anything (`crates/agent-host/CONTRACT.md`,
+/// R-02TNB, R-G7KCV). The driver used to treat that gap like one during
+/// its handshake and fail the run before `initialize` was ever sent, for
+/// good: a failed driver is never begun.
+///
+/// Specified: a gap before `begin` leaves the driver not started and
+/// sends nothing; `begin` then sends `initialize` with the first request
+/// id, and the handshake opens the session as usual. Only output lost
+/// before `begin` is covered: a gap once the handshake is under way still
+/// fails the start, since an answer may be among the lost bytes.
+#[test]
+fn a_gap_before_the_handshake_does_not_fail_the_start() {
+    let mut agent = Agent::new(plan());
+    agent.gap();
+    assert_eq!(agent.driver.view().phase, DriverPhase::NotStarted);
+    assert!(agent.sent.is_empty());
+
+    agent.begin();
+    let id = agent.expect_request("initialize");
+    assert_eq!(id, json!(0), "initialize is the first request");
+    agent.answer("initialize", json!({ "agentCapabilities": {} }));
+    agent.answer("session/new", json!({ "sessionId": "s1" }));
+    assert_eq!(agent.driver.view().phase, DriverPhase::Ready);
+}
+
 /// Why: a Guarded launch must be in its asking mode before the agent sees
 /// the first prompt, and the launch's model and effort apply before it
 /// too; sending them together would let the initial prompt run in the
