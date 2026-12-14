@@ -246,7 +246,8 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   five seconds), uncheckpointed loss after reconnect, and uncheckpointed live-core discards or retractions (detail).
 - R-2G0T3: Pending permission requests survive viewer disconnects and supervisor restarts with their fixed arrival
   action and options independent of trimmed history; cancel oversize, unshowable, or gap-invalidated requests with a
-  notice (older checkpoints, title mismatch, and post-gap read in detail).
+  notice, a stdout line dropped past 4 MiB counting as a gap unless it starts as a notification (older checkpoints,
+  title mismatch, and post-gap read in detail).
 
 **The protocol**
 
@@ -565,9 +566,14 @@ Replay feeds every byte the host kept after the checkpoint through the protocol 
 host's journal retained is pending again after a restart. When the journal evicted output the checkpoint had not yet
 covered, the runtime knows it has a gap: a request it held may have been answered or withdrawn inside it, so it is
 withdrawn with a notice. A gap also makes the turn in progress uncertain: a cancel then ends it locally rather than
-waiting on an agent whose turn may have ended inside the gap. A whole message that is the first line after lost output
-is still read, whatever it is (an answer a conversation clear waits for, R-BWGME, included), so it is not lost with the
-partial line before it.
+waiting on an agent whose turn may have ended inside the gap. A stdout line the runtime drops for running past its 4 MiB
+bound can be lost output too: it may have been the answer a start or a conversation clear (R-BWGME) waits on, which
+would otherwise never come. Unless its first bytes show a notification (a JSON-RPC message with a method and no ID ahead
+of its payload), it is handled as a gap at that point in the stream, except that the transcript shows the warning that a
+message was ignored rather than a gap. A notification answers and asks nothing, so it gets only that warning: an agent's
+large update, which a `session/load` replays on every Restart, neither fails the start nor withdraws a pending request.
+A whole message that is the first line after lost output is still read, whatever it is (an answer a conversation clear
+waits for, R-BWGME, included), so it is not lost with the partial line before it.
 
 Keep the exact action with each pending request across checkpoints, independent of transcript trimming. If an older
 checkpoint cannot establish the action, withhold approval and explain why. Every snapshot lists the pending requests
@@ -622,6 +628,13 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::an_output_gap_while_no_superviso
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::pending_permission_requests_have_a_byte_budget,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::the_largest_session_state_still_fits_a_snapshot,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_whole_message_right_after_a_gap_is_kept,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_overlong_reply_during_startup_fails_the_start,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_overlong_answer_to_a_clear_ends_the_clear,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_overlong_answer_to_a_clears_setup_ends_the_wait,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_overlong_update_during_a_load_only_warns,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_overlong_update_mid_turn_keeps_the_waiting_question,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_piece_crossing_the_bound_waits_for_room,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::only_a_heads_notification_envelope_rules_out_lost_output,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_about_a_running_call_shows_its_whole_action,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_pending_request_keeps_the_action_it_was_asked_with,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_new_calls_request_with_paths_alone_starts_its_drawer,

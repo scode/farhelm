@@ -122,14 +122,15 @@
 //! [`MAX_INTENTS`] messages or [`MAX_INTENT_BYTES`] of them is one the
 //! next runtime cannot read. An agent that writes requests faster than it
 //! reads its stdin would otherwise get there with the driver's own
-//! replies. So every step that can make messages (a line of stdout, an
-//! output gap, the last line when stdout closes, the protocol's start, a
-//! viewer's input) is admitted only while room for the driver's whole
-//! declared worst case is left ([`Core::step_room`],
+//! replies. So every step that can make messages (a line of stdout, one
+//! dropped as overlong, an output gap, the last line when stdout closes,
+//! the protocol's start, a viewer's input) is admitted only while room for
+//! the driver's whole declared worst case is left ([`Core::step_room`],
 //! `DirectAgentDriver::step_bound`). A viewer's input without room is
 //! refused, as before; agent output without room is *deferred*: the core
-//! stops at the exact byte it processed up to (the start of the line it
-//! could not take, its line assembly as it was) and ignores the rest of
+//! stops at the exact byte it processed up to (the start of the piece it
+//! could not take, a line's rest or the part of one that crosses the
+//! length bound, its line assembly as it was) and ignores the rest of
 //! the host's stream (output, gaps, exit, stream closings), which the
 //! host's journal keeps. It still settles acknowledgements and checkpoint
 //! replies, and the task keeps sending the unwritten messages in order, so
@@ -308,8 +309,15 @@ struct Intent {
     /// (`crates/agent-host/CONTRACT.md`, R-BEYC2), so every output byte
     /// before this position was written before the agent could have read
     /// the message, and no answer to it can be among them: output lost
-    /// ending at or before it ([`Core::lost_output`]) counts the message as
-    /// unsent.
+    /// ending at or before it ([`Core::on_gap`]), or a dropped overlong line
+    /// beginning at or before it ([`Core::dropped_line`]), counts the message
+    /// as unsent. For the line its start is what counts, wherever the host's
+    /// record boundary let the drop be noticed: the agent writes each
+    /// message as one line, so a line it began before it could read the
+    /// message is not the answer to it. The position the core has for that
+    /// start can be later than the real one (stderr between the line's
+    /// records), never earlier, so the check can only count a message as
+    /// sent that was not, which gives up on a clear rather than wedging it.
     ///
     /// The proof is about positions, not about which connection sent the
     /// message, so it holds for a message this core sent on an earlier
@@ -351,6 +359,12 @@ impl Intent {
     }
 }
 
+/// How much of a stdout line dropped for its length the driver is shown
+/// ([`DirectAgentDriver::on_dropped`]). Enough for a protocol's envelope,
+/// which comes ahead of its payload in practice; not the payload itself,
+/// which is what made the line too long.
+const DROPPED_HEAD: usize = 512;
+
 /// Reassembly of one output pipe into lines.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Lines {
@@ -375,7 +389,9 @@ fn is_whole_json_object(line: &[u8]) -> bool {
 
 impl Lines {
     /// Split `data` into the complete lines it ends, keeping the rest.
-    /// Lines longer than `max` are dropped whole; `overlong` counts them.
+    /// Lines longer than `max` are dropped whole; `dropped` gets the first
+    /// [`DROPPED_HEAD`] bytes of each, for the driver to tell what it was
+    /// ([`Core::dropped_line`]).
     ///
     /// The line a gap cut is dropped up to its newline, but a gap need not
     /// cut a line: one can end between two lines, or cover only the other
@@ -388,7 +404,7 @@ impl Lines {
         &mut self,
         data: &[u8],
         max: usize,
-        overlong: &mut u32,
+        dropped: &mut Vec<Vec<u8>>,
         whole_json: bool,
     ) -> Vec<Vec<u8>> {
         let mut lines = Vec::new();
@@ -408,7 +424,7 @@ impl Lines {
                     }
                 }
             } else if self.partial.len() + head.len() > max {
-                *overlong += 1;
+                dropped.push(self.dropped_head(head));
                 self.partial.clear();
             } else {
                 let mut line = std::mem::take(&mut self.partial);
@@ -422,7 +438,7 @@ impl Lines {
         }
         if !self.skipping {
             if self.partial.len() + rest.len() > max {
-                *overlong += 1;
+                dropped.push(self.dropped_head(rest));
                 self.partial.clear();
                 self.skipping = true;
             } else {
@@ -434,6 +450,24 @@ impl Lines {
             self.partial.clear();
         }
         lines
+    }
+
+    /// The first [`DROPPED_HEAD`] bytes of the line being dropped: what is
+    /// assembled of it, then `more` of the bytes fed now.
+    fn dropped_head(&self, more: &[u8]) -> Vec<u8> {
+        self.partial
+            .iter()
+            .chain(more)
+            .take(DROPPED_HEAD)
+            .copied()
+            .collect()
+    }
+
+    /// Whether feeding `len` more bytes with no newline among them would
+    /// run the current line past `max` (so [`Self::feed`] drops it). On the
+    /// agent's stdout a dropped line is a driver step ([`Core::on_stdout`]).
+    fn overflows(&self, len: usize, max: usize) -> bool {
+        !self.skipping && self.partial.len() + len > max
     }
 
     /// Whether [`Self::finish`] would give a last line: one more step for
@@ -852,9 +886,10 @@ impl Core {
     // ---- Host records ------------------------------------------------------
 
     /// Output from one pipe at `offset`. Ignored while deferred; stdout is
-    /// processed line by line, each complete line admitted on its own
-    /// ([`Self::step_room`]), and deferred at its first byte when it does
-    /// not fit.
+    /// processed piece by piece, each one that completes a line or crosses
+    /// the line bound admitted on its own ([`Self::step_room`]), and
+    /// deferred at its first byte when it does not fit
+    /// ([`Self::on_stdout`]).
     pub(crate) fn on_output(&mut self, offset: u64, stream: Stream, data: &[u8], now_ms: u64) {
         if self.deferred {
             return;
@@ -880,11 +915,9 @@ impl Core {
             Stream::Stdout => self.on_stdout(start, data, now_ms),
             Stream::Stderr => {
                 self.offset = end;
-                let mut overlong = 0;
-                for line in self
-                    .stderr
-                    .feed(data, MAX_STDERR_LINE, &mut overlong, false)
-                {
+                // A dropped stderr line is only logging: nothing waits on it.
+                let mut dropped = Vec::new();
+                for line in self.stderr.feed(data, MAX_STDERR_LINE, &mut dropped, false) {
                     self.on_stderr_line(&line);
                 }
             }
@@ -899,6 +932,21 @@ impl Core {
     /// gives the same lines as feeding the record whole ([`Lines::feed`]
     /// carries everything else over). A piece is admitted even when its
     /// line turns out blank, overlong or skipped: it only waits.
+    ///
+    /// A line dropped for running past [`MAX_PARTIAL`] may be the answer the
+    /// driver waits on (a clear's `session/new` or setup step, a startup
+    /// reply), which would otherwise never come and leave it waiting for
+    /// good, or something nobody waits on (a large update, which the agent
+    /// can send at any time, a `session/load` replay included). Only the
+    /// driver can tell the two apart, so the drop is a driver step at that
+    /// point in the stream, given the line's start ([`Self::dropped_line`],
+    /// R-2G0T3), and the driver decides whether to run its lost-output
+    /// recovery. The transcript gets no `OutputGap`: the warning that a
+    /// message was ignored already says what was lost. The bound can be
+    /// crossed before the line's newline, so a piece that crosses it is a
+    /// driver step too and is admitted like one. A piece completes at most
+    /// one line or crosses the bound once, never both, so the step and the
+    /// lines keep stream order.
     fn on_stdout(&mut self, start: u64, data: &[u8], now_ms: u64) {
         let mut at = start;
         let mut rest = data;
@@ -908,16 +956,25 @@ impl Core {
                 .position(|b| *b == b'\n')
                 .map_or(rest.len(), |newline| newline + 1);
             let (piece, tail) = rest.split_at(len);
-            if piece.ends_with(b"\n") && !self.step_room() {
+            let step = piece.ends_with(b"\n") || self.stdout.overflows(piece.len(), MAX_PARTIAL);
+            if step && !self.step_room() {
                 self.defer_at(at);
                 return;
             }
+            // Where the current line began, or a little after: what is
+            // assembled of it came before this piece, but output positions
+            // count stderr too, so stderr written while the line was coming
+            // puts its real start earlier than this. Later only errs toward
+            // giving up on an adopted clear (`Intent::unwritten_through`).
+            // Only read for a line this piece drops, which is never one
+            // being skipped.
+            let line_start = at.saturating_sub(self.stdout.partial.len() as u64);
             at += len as u64;
             self.offset = at;
             rest = tail;
-            let mut overlong = 0;
-            let lines = self.stdout.feed(piece, MAX_PARTIAL, &mut overlong, true);
-            for _ in 0..overlong {
+            let mut dropped = Vec::new();
+            let lines = self.stdout.feed(piece, MAX_PARTIAL, &mut dropped, true);
+            for head in &dropped {
                 self.notice(
                     NoticeKind::Warning,
                     format!(
@@ -925,6 +982,7 @@ impl Core {
                         MAX_PARTIAL / (1024 * 1024)
                     ),
                 );
+                self.dropped_line(head, line_start, now_ms);
             }
             for line in lines {
                 self.on_stdout_line(&line, now_ms);
@@ -1013,21 +1071,39 @@ impl Core {
             skipping: true,
         };
         self.emit(DirectAgentOutput::OutputGap { omitted: None });
-        // Unsent from the agent's side: this connection has not handed it
-        // over, or it is an inherited message the adopting `Info` proved
-        // unwritten through all of the lost output (`Intent::unwritten_through`).
-        // Either way no answer to it can have been lost, so a clear waiting
-        // on it keeps waiting rather than giving up while the host is still
-        // committed to writing it (R-650Q4, R-BWGME).
-        let unsent: Vec<OutboundKind> = self
-            .intents
-            .iter()
-            .filter(|intent| intent.unsent_through(to))
-            .map(|intent| intent.kind)
-            .collect();
+        let unsent = self.unsent_through(to);
         let mut out = Effects::default();
         self.driver.on_gap(&unsent, &self.plan, now_ms, &mut out);
         self.apply(out, now_ms);
+    }
+
+    /// A stdout line from output position `start` was dropped for running
+    /// past [`MAX_PARTIAL`] ([`Self::on_stdout`]); `head` is its first
+    /// [`DROPPED_HEAD`] bytes. The driver decides from them whether it may
+    /// have been something it waits on, and if so runs its lost-output
+    /// recovery (`DirectAgentDriver::on_dropped`, R-2G0T3). The caller has
+    /// already admitted the step ([`Self::step_room`]) and warned viewers.
+    fn dropped_line(&mut self, head: &[u8], start: u64, now_ms: u64) {
+        let unsent = self.unsent_through(start);
+        let mut out = Effects::default();
+        self.driver
+            .on_dropped(head, &unsent, &self.plan, now_ms, &mut out);
+        self.apply(out, now_ms);
+    }
+
+    /// The kinds of the messages the agent cannot have seen before output
+    /// position `through`, oldest first ([`Intent::unsent_through`]): this
+    /// connection has not handed them over, or they are inherited ones an
+    /// `Info` proved unwritten that far. No answer to them can be in output
+    /// lost before `through`, so a clear waiting on one keeps waiting
+    /// rather than giving up while the host is still committed to writing
+    /// it (R-650Q4, R-BWGME).
+    fn unsent_through(&self, through: u64) -> Vec<OutboundKind> {
+        self.intents
+            .iter()
+            .filter(|intent| intent.unsent_through(through))
+            .map(|intent| intent.kind)
+            .collect()
     }
 
     /// The agent's process ended. Ignored while the output is deferred:
