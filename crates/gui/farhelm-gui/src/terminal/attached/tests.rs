@@ -190,19 +190,13 @@ fn harness_with(cx: &mut TestAppContext, two: bool) -> Harness<'_> {
 }
 
 /// [`harness`], with the session `s1` listed on a remote host: the pinned session fixture, whose host is the pinned
-/// host list's SSH host 2. Its terminal reads its tunnels as it opens.
+/// host list's SSH host 2 ([`remote_hosts`]). Its terminal reads its tunnels as it opens.
 fn remote_harness(cx: &mut TestAppContext) -> Harness<'_> {
-    let hosts: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../../farhelm-helm/http-contract/host-list.json"
-    ))
-    .unwrap();
-    let entries: Vec<_> = hosts["hosts"]
-        .as_array()
-        .unwrap()
-        .iter()
+    let entries: Vec<_> = remote_hosts()
+        .into_iter()
         .map(|host| farhelm_proto::ui_channel::KeyedEntry {
             key: farhelm_proto::ui_channel::HostView::key(host["id"].as_i64().unwrap()),
-            value: host.clone(),
+            value: host,
         })
         .collect();
     let keys: Vec<String> = entries.iter().map(|entry| entry.key.clone()).collect();
@@ -213,6 +207,29 @@ fn remote_harness(cx: &mut TestAppContext) -> Harness<'_> {
         entries,
     };
     harness_connected(cx, false, vec![test_support::sessions(&["s1"]), hosts])
+}
+
+/// The pinned host list as [`remote_harness`] lists it: host 2, the session's, is named `build-box`, the name the fake
+/// helm's tunnel listings give it ([`Harness::answer_listing`]), since the helm names a host the same in its registry
+/// and its listings. The tunnel hint, pill and notice name the host by the registry while it lists the host,
+/// so a fixture where the two disagreed would test the registry's name against the listing's by accident.
+fn remote_hosts() -> Vec<serde_json::Value> {
+    let hosts: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../farhelm-helm/http-contract/host-list.json"
+    ))
+    .unwrap();
+    hosts["hosts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|host| {
+            let mut host = host.clone();
+            if host["id"] == 2 {
+                host["name"] = serde_json::json!("build-box");
+            }
+            host
+        })
+        .collect()
 }
 
 /// The harness, connected with an empty preferences row and `more` collections.
@@ -7016,6 +7033,11 @@ impl Harness<'_> {
     /// Answer the one command the terminal has sent, which must be its tunnel read, with `listed` tunnels as (id,
     /// local port, remote port) on the remote host `build-box`.
     fn answer_listing(&mut self, listed: &[(&str, u16, u16)]) {
+        self.answer_listing_naming("build-box", listed);
+    }
+
+    /// [`Harness::answer_listing`], with the helm naming the session's host `host`.
+    fn answer_listing_naming(&mut self, host: &str, listed: &[(&str, u16, u16)]) {
         let commands = self.helm.commands();
         assert_eq!(
             commands
@@ -7034,7 +7056,7 @@ impl Harness<'_> {
             200,
             Some(serde_json::json!({
                 "available": true,
-                "host_name": "build-box",
+                "host_name": host,
                 "consent": true,
                 "tunnels": tunnels,
             })),
@@ -7138,6 +7160,125 @@ fn the_pill_names_one_mapping_or_a_count_and_follows_consent_changes(cx: &mut Te
         h.pill_label(),
         None,
         "consent withdrawn: the helm closed them, and the pill goes"
+    );
+}
+
+impl Harness<'_> {
+    /// Push host 2, the remote harness's session's host, renamed by the alias `alias`: the registry's display name for
+    /// a host is its alias when it has one, so the helm pushes both.
+    fn alias_remote_host(&mut self, alias: &str) {
+        self.push_remote_host(|host| {
+            host["alias"] = serde_json::json!(alias);
+            host["name"] = serde_json::json!(alias);
+        });
+    }
+}
+
+/// The tunnel hint [`LOOPBACK_URL`] gets in a session on the host named `host`.
+fn loopback_hint_on(host: &str) -> String {
+    format!(
+        "This is port 5173 on {host}, not on this Mac. ⌘-click to open it through a tunnel. A plain click opens it on \
+         this Mac."
+    )
+}
+
+/// Why: R-SD8RV makes a host's alias its name everywhere outside host details, and R-EAST9 has the tunnel hint name the
+/// session's host. The hint, the pill, its list and the notice once named the host as the last tunnel listing had,
+/// which nothing reads again on a rename, so an open terminal kept the old name, which another host may have taken
+/// since, until a session switch or a consent change.
+///
+/// Specified: on a Mac, a remote session's terminal with one tunnel open and the hint open over a loopback address,
+/// both drawn naming the host `build-box`. The helm pushes the host aliased `staging-box`; with nothing read from the
+/// helm again and no frame asked for by the test, the window draws the open hint and the pill naming `staging-box`
+/// (the views keep no observer of their own, so the push itself must redraw them); a fresh hover after the pointer
+/// left names it too, and so does the tunnel list's row. A close the helm then refuses names `staging-box` in the
+/// notice, and a second alias, `release-box`, pushed while the notice shows, is drawn in it as well, again with no
+/// frame asked for.
+#[gpui::test]
+fn a_host_renamed_while_its_tunnels_show_is_named_anew_at_once(cx: &mut TestAppContext) {
+    use farhelm_helm_client::Method;
+
+    let mut h = remote_harness(cx);
+    h.on_a_mac();
+    h.attach_showing(LOOPBACK_LINE);
+    let owner = h.owner.clone();
+    h.choose(&owner);
+    h.answer_listing(&[("t1", 54321, 5173)]);
+    let on = h.at_cell(12, 0);
+    h.rest_on(on);
+    assert_eq!(
+        h.hint().as_deref(),
+        Some(LOOPBACK_HINT),
+        "the premise: the open hint names the host's old name"
+    );
+    assert_eq!(
+        h.pill_label().as_deref(),
+        Some("Open tunnels from this Mac: :54321 → build-box:5173"),
+        "the premise: so does the pill"
+    );
+    assert_eq!(
+        test_support::label(h.cx, tunnels::HINT_ID),
+        Some(LOOPBACK_HINT.to_owned()),
+        "the premise: the last frame drew the hint with the old name"
+    );
+
+    // Only the push and its settling run here: the frame read next is one the window drew by itself, since the push
+    // invalidated what the last frame read from the store.
+    h.alias_remote_host("staging-box");
+    assert_eq!(
+        test_support::last_label(h.cx, tunnels::HINT_ID),
+        Some(loopback_hint_on("staging-box")),
+        "the push alone redraws the open hint with the new name"
+    );
+    assert_eq!(
+        test_support::last_label(h.cx, tunnels::PILL_ID).as_deref(),
+        Some("Open tunnels from this Mac: :54321 → staging-box:5173"),
+        "and the pill"
+    );
+    assert_eq!(
+        h.helm.commands(),
+        [],
+        "the rename reads nothing from the helm"
+    );
+    assert_eq!(
+        h.hint(),
+        Some(loopback_hint_on("staging-box")),
+        "the open display holds the new hint"
+    );
+
+    let off = h.at_cell(0, 0);
+    h.rest_on(off);
+    assert_eq!(h.hint(), None, "the premise: off the address, no hint");
+    h.rest_on(on);
+    assert_eq!(
+        h.hint(),
+        Some(loopback_hint_on("staging-box")),
+        "a fresh hover names the new name"
+    );
+
+    click(h.cx, tunnels::PILL_ID);
+    assert_eq!(
+        test_support::label(h.cx, "session-tunnel-mapping-t1").as_deref(),
+        Some(":54321 → staging-box:5173"),
+        "the list's row names the new name"
+    );
+    click(h.cx, tunnels::CLOSE_ALL_ID);
+    let (close, _) =
+        test_support::one_command(&mut h.helm, Method::Delete, "/api/sessions/s1/tunnels/t1");
+    h.helm
+        .reply(close, 409, Some(serde_json::json!("the listener is busy")));
+    settle(h.cx);
+    h.answer_listing_naming("staging-box", &[("t1", 54321, 5173)]);
+    assert_eq!(
+        test_support::last_label(h.cx, tunnels::NOTICE_ID).as_deref(),
+        Some(":54321 → staging-box:5173: the listener is busy"),
+        "a close failure is drawn naming the new name"
+    );
+    h.alias_remote_host("release-box");
+    assert_eq!(
+        test_support::last_label(h.cx, tunnels::NOTICE_ID).as_deref(),
+        Some(":54321 → release-box:5173: the listener is busy"),
+        "the push alone redraws a notice already shown with a later rename"
     );
 }
 
@@ -8192,21 +8333,16 @@ impl Harness<'_> {
 
     /// Push host 2 (the remote harness's session's host) with identity color `color`, a wire word.
     fn host_color(&mut self, color: &str) {
-        let hosts: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../../farhelm-helm/http-contract/host-list.json"
-        ))
-        .unwrap();
-        let mut host = hosts["hosts"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|host| host["id"] == 2)
-            .unwrap()
-            .clone();
-        host["color"] = serde_json::json!(color);
-        let keys: Vec<String> = hosts["hosts"]
-            .as_array()
-            .unwrap()
+        self.push_remote_host(|host| host["color"] = serde_json::json!(color));
+    }
+
+    /// Push host 2 (the remote harness's session's host) as [`remote_hosts`] lists it, changed by `change`, as the helm
+    /// pushes an edited host.
+    fn push_remote_host(&mut self, change: impl FnOnce(&mut serde_json::Value)) {
+        let hosts = remote_hosts();
+        let mut host = hosts.iter().find(|host| host["id"] == 2).unwrap().clone();
+        change(&mut host);
+        let keys: Vec<String> = hosts
             .iter()
             .map(|host| farhelm_proto::ui_channel::HostView::key(host["id"].as_i64().unwrap()))
             .collect();
@@ -10343,7 +10479,7 @@ fn the_staged_file_hover_rests_on_a_staged_path_and_never_asks_the_host(cx: &mut
     );
     assert_eq!(
         line_of(&mut h, "terminal-file-directory").as_deref(),
-        Some("host2:/Users/you/")
+        Some("build-box:/Users/you/")
     );
     assert_eq!(
         line_of(&mut h, "terminal-file-status").as_deref(),

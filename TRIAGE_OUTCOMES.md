@@ -525,44 +525,6 @@
   and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
 
-## trailing-tunnel-stale-alias.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed on main (04a8d5a6) and `clearly_settled` under `CONTRACT/hosts-connection.md` R-SD8RV. In
-  `crates/farhelm-helm/src/tunnels.rs:516-522`, `GET /api/sessions/{id}/tunnels` populates `host_name` from the host's
-  display name at read time. In `crates/gui/farhelm-gui/src/terminal/tunnels.rs:104,265-270,380-393,580-601`, `Tunnels`
-  caches `snapshot.host_name` and `Tunnels::stale(remote, cx)` checks only `consent_read != pushed_consent(cx)` after
-  the first read—never checking whether the host's alias/display name changed. `session_pane.rs:494-534` keeps the open
-  session mounted across a host rename, and `direct_agent/view.rs:2434-2445` (plus `terminal/attached.rs`) only calls
-  `stale()`, so `Tunnels::hint`, the tunnel pill, and close notices continue displaying the old alias indefinitely (even
-  if reassigned to another host), while clicks still route by session ID (`tunnels.rs:430-440`). Meanwhile,
-  `HostView::name` (`crates/farhelm-proto/src/ui_channel.rs:989-991`) and `SessionRow` already push the live display
-  name on rename, and `direct_agent/links.rs:364-365` already comments `(a tunnel opened, the host renamed)` assuming
-  renames refresh the hint. Directly contradicts R-SD8RV (`CONTRACT/hosts-connection.md:39-40,265-273`, no
-  `open-question:`): "A host's optional alias replaces its destination everywhere except host details; aliases are
-  unique among host display names, and the local host may have one." Also contradicts R-EAST9 / R-99F5K's host-naming
-  requirement. Not covered by `plans/queue/link-and-tunnel-consent.md`, `BUGS.md`, or `review_feedback_queue/FILTER.md`.
-  Basis: All three `clearly_settled` conditions hold on main (04a8d5a6): (a) `CONTRACT/hosts-connection.md` R-SD8RV
-  states verbatim with no `open-question:`: "A host's optional alias replaces its destination everywhere except host
-  details; aliases are unique among host display names, and the local host may have one." (with
-  `CONTRACT/open-url-and-tunnels.md` R-EAST9 requiring the tunnel hover to name the host); (b) current code in
-  `crates/gui/farhelm-gui/src/terminal/tunnels.rs:265-270,380-393` contradicts it by caching `snapshot.host_name` and
-  never updating it on host rename; (c) the fix follows directly using the already-pushed host display name
-  (`HostView::name`, with fallback to `snapshot.host_name`) with no design choice, no spec change, and overturning no
-  deliberate choice (`direct_agent/links.rs:365` already assumes host renames update the hint).
-- Decision: Recorded without asking under the clearly settled rule (`review_feedback_queue/.agents/triage.md`,
-  "Preparing each item"). The maintainer subsequently replaced the 100-line size gate with the actual-complexity gate.
-- Completion criteria: Resolve the session's current host display name from the pushed store (`SessionRow` /
-  `HostView::name`, falling back to `snapshot.host_name` when unlisted) or invalidate/refresh `Tunnels` when the host's
-  pushed display name changes, so `Tunnels::hint`, the tunnel pill, tunnel list, and close notices immediately reflect
-  host renames in both terminals and direct-agent transcripts without requiring a session switch or consent change. Add
-  regression coverage verifying that renaming a host updates subsequent and open tunnel hover hints. Size gate: if the
-  total diff across code, tests, and docs exceeds about 100 lines (excluding `TRIAGE_OUTCOMES.md`, queue removal, and
-  changelog fragment), block execution and bring the item back to the maintainer. If execution reveals significant
-  complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
-  line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/tunnels-and-transcript-links.md`.
-
 ## trailing-startup-empty-history.md
 
 - Outcome: `fix code`.

@@ -313,7 +313,7 @@ impl TranscriptLinks {
     /// here (R-XVKZJ).
     fn destination(&self, target: &LinkTarget, cx: &App) -> tunnels::Destination {
         match target {
-            LinkTarget::Web(url) => self.tunnels.read(cx).destination(url, self.platform),
+            LinkTarget::Web(url) => self.tunnels.read(cx).destination(url, self.platform, cx),
             LinkTarget::File(_) => tunnels::Destination::Direct,
         }
     }
@@ -454,8 +454,9 @@ impl TranscriptLinks {
         {
             shown.dismissed = true;
         }
-        // The hint counts too, as in a terminal: a display drawn before the session's tunnels were read again (a tunnel
-        // opened, the host renamed) opens again with the new words rather than keeping the old ones.
+        // The hint counts too, as in a terminal: a display drawn before its hint's words changed (the tunnels read again,
+        // or the host renamed in the pushed registry, which the hint reads as it is drawn: `tunnels::Tunnels::host`)
+        // opens again with the new words rather than keeping the old ones (R-99F5K, R-SD8RV).
         let current = self.disclosure.as_ref().is_some_and(|shown| {
             wanted.as_ref().map(|(link, _, hint)| (link, hint.as_ref()))
                 == Some((&shown.link, shown.hint.as_ref()))

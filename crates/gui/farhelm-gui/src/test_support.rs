@@ -904,6 +904,20 @@ pub(crate) fn arm_sequence(cx: &mut VisualTestContext, anchor: Anchor) -> Bounds
     bounds(cx, "sequence-capsule")
 }
 
+/// [`label`], read from the last frame the window drew rather than a fresh one: so it can differ from what an earlier
+/// read saw only if something the app did by itself drew the window again. For a test that a change (a push, say)
+/// redraws what shows it without the test asking for a frame. The window's driver record must already be on, which
+/// any earlier [`frame`] or [`label`] turned on; with it off this finds nothing.
+pub(crate) fn last_label(cx: &mut VisualTestContext, id: &str) -> Option<String> {
+    cx.update(|window, _| {
+        window
+            .driver_nodes()
+            .iter()
+            .find(|node| node.element_id.as_deref() == Some(id))
+            .and_then(|node| node.label.as_ref().map(|label| label.to_string()))
+    })
+}
+
 /// Tests of the shared helpers above, one per helper, appended with it.
 mod shared_helper_tests {
     use gpui::{IntoElement as _, ParentElement as _, TestAppContext, div};
@@ -1334,6 +1348,44 @@ mod shared_helper_tests {
             (capsule.center().x - area.center().x).abs() <= px(1.),
             "the capsule {capsule:?} is centered across the anchor {area:?}"
         );
+    }
+
+    /// Rename tests prove with this helper that a pushed change redrew what shows it by itself, so it must read the
+    /// frame last drawn and never draw one: a helper that drew would let a view that missed the change pass.
+    /// Specified: a label drawn and then changed with no notification still reads as drawn until a frame is drawn,
+    /// after which it reads the new words; an id that was not drawn reads as `None`.
+    #[gpui::test]
+    fn last_label_reads_the_last_drawn_frame_without_drawing(cx: &mut TestAppContext) {
+        use gpui::{Role, StatefulInteractiveElement as _};
+
+        let words = Rc::new(Cell::new("before"));
+        let drawn_words = words.clone();
+        let cx = open(cx, move |_, _| {
+            div()
+                .id("last-label-check")
+                .role(Role::Status)
+                .aria_label(drawn_words.get())
+                .size(px(20.))
+                .into_any_element()
+        });
+        assert_eq!(
+            super::label(cx, "last-label-check").as_deref(),
+            Some("before"),
+            "the premise: a frame drew the first words, with the driver record on"
+        );
+        words.set("after");
+        assert_eq!(
+            super::last_label(cx, "last-label-check").as_deref(),
+            Some("before"),
+            "no frame was drawn since the change"
+        );
+        super::redraw(cx);
+        assert_eq!(
+            super::last_label(cx, "last-label-check").as_deref(),
+            Some("after"),
+            "the next frame's words"
+        );
+        assert_eq!(super::last_label(cx, "never-drawn"), None);
     }
 }
 
