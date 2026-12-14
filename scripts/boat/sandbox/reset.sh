@@ -6,9 +6,10 @@
 # Usage: reset.sh [keep-stage]. `keep-stage` keeps the uploaded packs and the unpacked tree, so a rerun of the same
 # archive (`boat-tests.ts rust --reuse-stage`) sends nothing again.
 #
-# Nothing here touches /tmp/farhelm-tmp. Agent checkouts live under it (AGENTS.md, "Agent scratch space"), so the
-# unpacked tree sits there too, and removing it as `user` would take the tree with it (breaking `keep-stage`) or fail
-# on the root-owned directories `unpack` creates above the tree. The runners record into /home/user/test-runs instead.
+# /tmp/farhelm-tmp is never wiped wholesale. Agent checkouts live under it (AGENTS.md, "Agent scratch space"), so the
+# unpacked tree sits there too, and clearing it as `user` would take the tree with it (breaking `keep-stage`) or fail
+# on the root-owned directories `unpack` creates above the tree. Under it, only the paths the last unpack recorded (the
+# tree and its target symlink) are removed, and only without keep-stage. The runners record into /home/user/test-runs.
 set -u
 H=/home/user
 XDG_RUNTIME_DIR=/run/user/$(id -u)

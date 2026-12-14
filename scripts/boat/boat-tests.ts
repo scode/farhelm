@@ -1012,9 +1012,11 @@ Deno.test("a selected docs run clears only its outputs and invalidates a prior f
 
 /** Agent workspaces build into a target directory outside the checkout, and test binaries have that path compiled
  * in, so a shard can only find its binaries if the sandbox links that path to the tree's `target/`. Pins when a link is
- * made, that a path which would clobber the source or the tree is refused before anything is packed, and that the
- * command lists what it creates for reset.sh before creating it. An exec tree gets the same listing and the `warm`
- * kind, written last, so a tree whose setup failed halfway is never taken for warm. */
+ * made, that the helpers refuse a path which would clobber the source or the tree, and that the command lists what it
+ * creates for reset.sh before creating it. An exec tree gets the same listing and the `warm` kind, written last, so a
+ * tree whose setup failed halfway is never taken for warm. It does not pin that the command-line entry point runs
+ * these checks before building or packing anything: that call order lives in `import.meta.main` (and in `runLease`
+ * for an exec tree), which no test runs. */
 Deno.test("a target directory outside the checkout is linked to the tree's target/, and risky ones are refused", () => {
   assertEquals(targetAlias("/w/repo", "/w/repo/target"), null);
   assertEquals(targetAlias("/w/repo", "/w/repo/target/"), null);

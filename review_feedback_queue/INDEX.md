@@ -249,11 +249,6 @@ consequences.
   tooling: the rotation drift driver accepts the slash-menu row as the typed command's echo, so Enter can fire on a
   partial or different command.
 
-- [`trailing-boat-harness-comment-and-test-overclaims.md`](trailing-boat-harness-comment-and-test-overclaims.md) —
-  Maintainer tooling: the boat target-directory test claims to pin a refusal before anything is packed but only
-  exercises pure helpers, and reset.sh's header says it never touches /tmp/farhelm-tmp while it removes the checkout
-  tree there as root.
-
 - [`trailing-boat-pool-and-lease-bugs.md`](trailing-boat-pool-and-lease-bugs.md) — Maintainer tooling: six bugs in
   `scripts/boat/` across lease renewal/release, unlocked `pool down()` reads, exit-0 on missing exec frames, `NaN`
   `--budget` bypass, and unguarded `JSON.parse` orphaning sandboxes.
