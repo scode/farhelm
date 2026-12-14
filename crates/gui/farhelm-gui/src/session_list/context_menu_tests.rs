@@ -1,7 +1,7 @@
 //! Tests of the session list's context menus: a right press on a session row or a group header, or Shift+F10 on a
 //! focused one, opens its actions menu (at the pointer, or beside the row for the key), one press moves the menu from
-//! one row to another, and with two or more rows marked a right press on a marked row opens the marked menu with the
-//! bar's lifecycle actions too (R-0R196, R-3VDST).
+//! one row to another, and with two or more rows marked a right press or Shift+F10 on a marked row opens the marked
+//! menu with the bar's lifecycle actions too (R-0R196, R-0SXN6, R-3VDST).
 //!
 //! The menus themselves (what each command does) are tested from their ⋯ buttons in `menu_tests`, `marking_tests` and
 //! `bulk_tests`; these pin only the gestures, which menu each opens, where it opens and what it leaves alone. They run
@@ -209,9 +209,11 @@ fn a_right_press_on_a_group_header_opens_the_groups_menu(cx: &mut TestAppContext
 
 // ---- Marked rows ---------------------------------------------------------------------------------------------------
 
-/// R-3VDST: "With two or more marked rows displayed, a right press on a marked row opens" the combined menu: "the
-/// bar's applicable lifecycle actions (Restart/Replace, Stop, Delete), then a divider and the metadata actions, each
-/// acting as the bar's control does". A right press on one of several marked rows is a request about the marks, and
+/// R-3VDST: "With two or more marked rows displayed, a right press or Shift+F10 on a marked row opens the combined
+/// bulk menu (at the pointer or beside the row, respectively)"; this test covers the right press (Shift+F10's is
+/// `shift_f10_on_a_marked_row_opens_the_marked_menu_beside_it`). The combined menu holds "the bar's applicable
+/// lifecycle actions (Restart/Replace, Stop, Delete), then a divider and the metadata actions, each acting as the
+/// bar's control does". A right press on one of several marked rows is a request about the marks, and
 /// the menu must offer what the bar offers, so the user need not travel to the bar. Specified: with a, b and c ended
 /// and Skip session confirmations on, a and b marked, a right press on b opens the marked menu ("2 marked") at the press
 /// with Restart/Replace (focused), Stop and Delete, and the metadata actions (Pin among them), and no row menu; the
@@ -259,7 +261,8 @@ fn a_right_press_on_a_marked_row_opens_the_marked_menu_with_lifecycle_actions(
     );
 }
 
-/// R-3VDST: "A right press on an unmarked row opens that row's own menu and leaves the marks as they are". The
+/// R-3VDST: "A right press or Shift+F10 on an unmarked row opens that row's own menu and leaves the marks as they are";
+/// this test covers the right press, which goes through the same opening as the key. The
 /// plan's decision: the marks are the user's deliberate choice, and a press on another row asks about that row. Only
 /// a marked row's press asks about the marks. Specified: with a and b marked, a right press on c opens c's own menu,
 /// not the marked menu, and the bar still says "2 marked".
@@ -284,11 +287,12 @@ fn a_right_press_on_an_unmarked_row_opens_its_own_menu_and_keeps_the_marks(
     assert_eq!(count(cx).as_deref(), Some("2 marked"), "the marks stay");
 }
 
-/// R-3VDST: "with exactly one row marked, a right press on it opens its own menu". One mark is no batch, and the row's
-/// own menu offers more than the marked one. Specified: with only b marked, a right press on b opens b's own menu, not
-/// the marked menu, and the bar still says "1 marked".
+/// R-3VDST: "with exactly one row marked, a right press or Shift+F10 on it opens its own menu". One mark is no batch,
+/// and the row's own menu offers more than the marked one. Specified: with only b marked, a right press on b opens b's
+/// own menu, not the marked menu, and the bar still says "1 marked"; with that menu closed and focus on b's ⋯ button
+/// (its menu opened and closed with Escape), Shift+F10 also opens b's own menu and not the marked one.
 #[gpui::test]
-fn with_one_mark_a_right_press_on_it_opens_its_own_menu(cx: &mut TestAppContext) {
+fn with_one_mark_a_right_press_or_shift_f10_on_it_opens_its_own_menu(cx: &mut TestAppContext) {
     let (mut fake, _list, cx) =
         open_list(cx, snapshot(&[(session("a"), 0), (session("b"), 0)], false));
     requests(&mut fake);
@@ -300,6 +304,19 @@ fn with_one_mark_a_right_press_on_it_opens_its_own_menu(cx: &mut TestAppContext)
     assert_eq!(row_menu(cx).as_deref(), Some("Session actions for b"));
     assert!(!drawn(cx, MENU_ID));
     assert_eq!(count(cx).as_deref(), Some("1 marked"), "the mark stays");
+
+    keys(cx, "escape");
+    assert!(!any_layer(cx), "premise: the right press's menu closed");
+    test_support::click(cx, "session-menu-b");
+    keys(cx, "escape");
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("session-menu-b"),
+        "premise: focus is on b's ⋯ button"
+    );
+    keys(cx, "shift-f10");
+    assert_eq!(row_menu(cx).as_deref(), Some("Session actions for b"));
+    assert!(!drawn(cx, MENU_ID), "not the marked menu");
 }
 
 /// The bar's ⋯ keeps its metadata-only menu: the lifecycle actions are already the bar's own buttons beside it, and
@@ -344,6 +361,46 @@ fn the_rows_button_closes_a_marked_menu_opened_from_its_row(cx: &mut TestAppCont
     assert!(!drawn(cx, MENU_ID), "the click closed the marked menu");
     assert_eq!(row_menu(cx), None, "and opened no row menu");
     assert!(!any_layer(cx));
+}
+
+/// R-0SXN6: on a marked row with two or more marked rows displayed, Shift+F10 "mirrors a right press and opens the
+/// combined marked menu (R-3VDST) beside the row, while the row's ⋯ button still opens that row's own menu". The chord
+/// is the keyboard's right press, so a keyboard user reaches the same batch commands a pointer user does, placed where
+/// the row's own menu would open since a key has no pointer position. Specified: with a and b ended and marked and
+/// focus on b's ⋯ button (its own menu opened and closed with Escape), Shift+F10 opens the marked menu, offering the
+/// bar's Delete, with its left edge 10 pixels past b's ⋯ button and no row menu.
+#[gpui::test]
+fn shift_f10_on_a_marked_row_opens_the_marked_menu_beside_it(cx: &mut TestAppContext) {
+    let (mut fake, _list, cx) = open_list(cx, snapshot(&[(ended("a"), 0), (ended("b"), 0)], false));
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    requests(&mut fake);
+    assert_eq!(count(cx).as_deref(), Some("2 marked"), "premise: two marks");
+    test_support::click(cx, "session-menu-b");
+    assert_eq!(
+        row_menu(cx).as_deref(),
+        Some("Session actions for b"),
+        "premise: the row's ⋯ opens the row's own menu while rows are marked"
+    );
+    keys(cx, "escape");
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("session-menu-b"),
+        "premise: focus is on b's ⋯ button"
+    );
+    keys(cx, "shift-f10");
+    assert!(drawn(cx, MENU_ID), "the marked menu opened");
+    assert!(
+        drawn(cx, MENU_DELETE_ID),
+        "with the bar's lifecycle actions"
+    );
+    assert_eq!(row_menu(cx), None, "and no row menu");
+    let button = test_support::bounds(cx, "session-menu-b");
+    assert_eq!(
+        test_support::bounds(cx, MENU_ID).left(),
+        button.right() + px(10.)
+    );
+    assert_eq!(requests(&mut fake), [], "opening the menu sent nothing");
 }
 
 /// A right press's marked menu offers the lifecycle actions the bar offered when it opened, and it is a menu about two or

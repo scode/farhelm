@@ -927,8 +927,9 @@ impl SessionList {
         self.open_marked_menu_on(anchor, returns_to, start, false, window, cx);
     }
 
-    /// The marked menu for a right press on `key`, a marked session's row, at `at` (`None` for Shift+F10, beside the
-    /// row's ⋯ button), with the bar's lifecycle actions above the metadata ones ([`MarkedMenu`]).
+    /// The marked menu for a right press or Shift+F10 on `key`, a marked session's row (R-3VDST), at `at` (`None` for
+    /// Shift+F10, beside the row's ⋯ button), with the bar's lifecycle actions above the metadata ones
+    /// ([`MarkedMenu`]).
     ///
     /// It is anchored to the row's ⋯ button, so it closes with that row, and it is recorded as that row's open menu,
     /// so the button shows it open, a click on the button closes it rather than stacking the row's own menu on it, and
@@ -1146,11 +1147,11 @@ impl SessionList {
 /// in the window is cached, so a listing that changes under the open menu redraws both. The list closes it when the
 /// actions on offer change ([`SessionList::marks_projected`]).
 ///
-/// Opened by a right press on a marked row ([`SessionList::open_marked_context_menu`]), it also offers the marked
-/// bar's lifecycle actions, above the metadata ones and a separator, in the order Restart/Replace, Stop, Delete, each
-/// only when the bar offers it, and the header reads "Session actions". Each acts exactly as the bar's button does:
-/// it captures its targets and availability when drawn ([`ActionFrame`]), so a press acts on what the menu showed, and
-/// it closes the menu before the batch or its question starts.
+/// Opened by a right press or Shift+F10 on a marked row ([`SessionList::open_marked_context_menu`]; R-3VDST), it also
+/// offers the marked bar's lifecycle actions, above the metadata ones and a separator, in the order Restart/Replace,
+/// Stop, Delete, each only when the bar offers it, and the header reads "Session actions". Each acts exactly as the
+/// bar's button does: it captures its targets and availability when drawn ([`ActionFrame`]), so a press acts on what
+/// the menu showed, and it closes the menu before the batch or its question starts.
 pub(super) struct MarkedMenu {
     list: WeakEntity<SessionList>,
     /// Focus follows the offered item for this opening. The list closes the

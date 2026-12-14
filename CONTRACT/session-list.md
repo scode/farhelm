@@ -99,11 +99,13 @@ sessions-lifecycle, and the main pane in session-view.
   opened at the pointer stays at its opening position while the list shifts and closes if its row or group disappears;
   menus opened from ⋯ or Shift+F10 move with their row or header.
 - R-0SXN6: Shift+F10 on a focused row or group header, or a control inside it, opens its menu beside the row, where ⋯
-  opens it.
+  opens it, except that on a marked row with two or more marked rows displayed it opens the combined marked menu
+  (R-3VDST) beside that row.
 - R-5MDE7: A right press while another row's menu or the marked menu is open closes it and opens the new menu in the
   same press.
-- R-3VDST: With two or more marked rows displayed, a right press on a marked row opens the combined bulk menu; on an
-  unmarked row, or the only marked row, its own menu.
+- R-3VDST: With two or more marked rows displayed, a right press or Shift+F10 on a marked row opens the combined bulk
+  menu (at the pointer or beside the row, respectively); on an unmarked row, or the only marked row, it opens that row's
+  own menu, and the row's ⋯ button always opens that row's own menu.
 
 **Filters**
 
@@ -561,9 +563,14 @@ test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::a_right_pres
 
 ### R-0SXN6: Shift+F10 opens the menu beside the row
 
+On a marked row when two or more marked rows are displayed, Shift+F10 mirrors a right press and opens the combined
+marked menu (R-3VDST) beside the row, while the row's ⋯ button still opens that row's own menu. On an unmarked row, a
+lone marked row, or a group header, Shift+F10 opens that row's or group's own menu beside it.
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::shift_f10_on_a_focused_row_opens_its_menu_beside_it,
-test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::shift_f10_on_a_group_header_opens_its_menu_beside_it
+test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::shift_f10_on_a_group_header_opens_its_menu_beside_it,
+test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::shift_f10_on_a_marked_row_opens_the_marked_menu_beside_it
 
 ### R-5MDE7: One right press moves the menu
 
@@ -574,13 +581,15 @@ review
 ### R-3VDST: The combined marked menu
 
 The combined menu holds the bar's applicable lifecycle actions (**Restart/Replace**, **Stop**, **Delete**), then a
-divider and the metadata actions, each acting as the bar's control does. A right press on an unmarked row opens that
-row's own menu and leaves the marks as they are; with exactly one row marked, a right press on it opens its own menu.
+divider and the metadata actions, each acting as the bar's control does. A right press or Shift+F10 on an unmarked row
+opens that row's own menu and leaves the marks as they are; with exactly one row marked, a right press or Shift+F10 on
+it opens its own menu. The row's ⋯ button always opens that row's own menu even while several rows are marked.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::shift_f10_on_a_marked_row_opens_the_marked_menu_beside_it,
 test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::a_right_press_on_a_marked_row_opens_the_marked_menu_with_lifecycle_actions,
 test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::a_right_press_on_an_unmarked_row_opens_its_own_menu_and_keeps_the_marks,
-test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::with_one_mark_a_right_press_on_it_opens_its_own_menu
+test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::with_one_mark_a_right_press_or_shift_f10_on_it_opens_its_own_menu
 
 ### R-9MZAJ: The status filter
 

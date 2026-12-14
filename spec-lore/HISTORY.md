@@ -820,6 +820,11 @@ retired: R-ZP6WB
   which would let hours of unfetched output read as seen after an outage. Fails toward a false unread dot rather than a
   missed one; source: the landing monitor's answer on the maintainer's behalf 2026-12-13 (a decision to revisit), to the
   block of the `notifications-and-activity-status` plan
+- 2026-12-13 (R-0SXN6, R-3VDST): the maintainer approved that Shift+F10 on a marked row, with two or more marked rows
+  displayed, opens the combined marked menu beside the row, the keyboard counterpart of a right press, while the row's ⋯
+  button keeps opening that row's own menu, as the code had already chosen; source: the maintainer's planning answers of
+  2026-12-13 for the `terminal-tabs-menus-and-streams` plan (triage outcome
+  `trailing-shift-f10-marked-row-opens-combined-menu.md`).
 
 ## Deleting sessions
 

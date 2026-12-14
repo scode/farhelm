@@ -55229,3 +55229,28 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `zvulypopplowtttnkxyuqtlkvypluxol`, bookmark
   `plan/terminal-tabs-menus-and-streams/03-pointer-menu-does-not`,
   [#5490](https://github.com/scode/farhelm/pull/5490/changes).
+
+## trailing-shift-f10-marked-row-opens-combined-menu.md
+
+- Outcome: `fix spec`.
+- Assessment: Confirmed on main (04a8d5a6). In crates/gui/farhelm-gui/src/session_list/row.rs:568, Shift+F10 calls
+  SessionList::open_context_menu(&keyed_key, None, window, cx). In
+  crates/gui/farhelm-gui/src/session_list/menu.rs:444-449, open_context_menu checks
+  `shown.len() >= 2 && shown.iter().any(|marked| marked == key)` and calls open_marked_context_menu(key, at, window, cx)
+  regardless of whether `at` is Some or None. This was deliberate in the implementation: open_marked_context_menu's
+  docstring (crates/gui/farhelm-gui/src/session_list/marking.rs:930) explicitly says "(`None` for Shift+F10, beside the
+  row's ⋯ button)". However, CONTRACT/session-list.md R-0SXN6 says "Shift+F10 on a focused row or group header, or a
+  control inside it, opens its menu beside the row, where ⋯ opens it", R-3VDST names only "a right press on a marked
+  row" for opening the combined bulk menu, and menu.rs:16-25 module docs similarly say Shift+F10 opens the same menu as
+  its ⋯ button while a right press on a marked row opens the marked menu. Group headers never reach the combined menu.
+  The combined menu is clearly labelled ("N marked").
+- Decision: Accepted Q3 per-item recommendation (`fix spec`: Having Shift+F10 mirror right-click gives keyboard users
+  direct access to the combined context menu on marked rows (while the row's three-dot button still reaches the
+  single-row menu), and it matches the code's deliberate intent.) on the 2026-12-12 triage page (submission 1).
+- Completion criteria: Update CONTRACT/session-list.md R-0SXN6 and R-3VDST (and align the overview comment in
+  crates/gui/farhelm-gui/src/session_list/menu.rs:16-25) to state explicitly that Shift+F10 on a marked row with two or
+  more marked rows displayed opens the combined marked menu beside the row, matching a right press for keyboard users
+  (while the row's ⋯ button continues to open that row's own menu). Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `mvllxzlsqutuxvuyvmxqxswwwltsorwm`, bookmark
+  `plan/terminal-tabs-menus-and-streams/04-shift-f10-marked-row`,
+  [#5502](https://github.com/scode/farhelm/pull/5502/changes).
