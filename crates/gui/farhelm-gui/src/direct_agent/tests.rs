@@ -5359,7 +5359,7 @@ impl Harness<'_> {
             let lines: Vec<String> = view
                 .tunnels()
                 .read(cx)
-                .notice()
+                .notice(cx)
                 .iter()
                 .map(|line| line.raw().to_string())
                 .collect();
@@ -5864,6 +5864,76 @@ fn with_consent_a_cmd_click_opens_at_once_and_a_refusal_shows_until_dismissed(
     test_support::redraw(h.cx);
     assert!(!h.notice_drawn(), "Dismiss puts it away");
     assert_eq!(h.tunnel_notice(), None);
+}
+
+impl Harness<'_> {
+    /// Show a view of the session filed under `key` in the pane in place of this one, as the session view does when the
+    /// user chooses another session: the view shown before is dropped with the harness's handle on it. The new view
+    /// opens its stream into a slot of its own; [`Harness::remount`] brings `s1` back.
+    fn show_other_session(&mut self, key: &str) {
+        let (pane, session) = (self.pane.clone(), self.session.clone());
+        let view = self.cx.update(|_, cx| {
+            let metrics = CellMetrics::measure(text_size::current(cx), cx).unwrap();
+            let target = DirectAgentTarget {
+                session: key.into(),
+                lease: AttachmentLease::new(),
+            };
+            let view = cx.new(|cx| {
+                DirectAgentView::new(&session, target, metrics, opener(Opened::default()), cx)
+            });
+            pane.update(cx, |pane, cx| {
+                pane.view = view.clone();
+                cx.notify();
+            });
+            view
+        });
+        self.view = view;
+        test_support::redraw(self.cx);
+    }
+}
+
+/// Why: the transcript shares the terminal's tunnel notice (R-CZFGC), so it must keep the terminal's promise across a
+/// session switch too: a tunnel open the user sent from the transcript and the helm refused after they chose another
+/// session is shown when they come back, not lost with the view that sent it (R-14Z7Z, R-97RYH).
+///
+/// Spec: on a Mac, with consent pushed, a Cmd-click on an address offered a tunnel sends the open; with a view of
+/// session s2 shown in place of s1's, the helm refuses it, and s2's tunnels hold no notice; a new view of s1, made
+/// on return, draws the refusal in the helm's words. s2's side is checked in its tunnel state, not its drawing: a view
+/// of a session the listing does not hold may be inert, which hides any notice.
+#[gpui::test]
+fn a_tunnel_open_refused_after_switching_away_shows_in_the_transcript_on_return(
+    cx: &mut TestAppContext,
+) {
+    let mut h = harness(cx);
+    h.tunnel_consent(true);
+    let on = h.tunnel_offered();
+    h.click_with(on, cmd());
+    let open = h.helm.commands();
+    assert_eq!(
+        open.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(),
+        ["/api/sessions/s1/tunnels/open"],
+        "the premise: the Cmd-click asked for a tunnel"
+    );
+    let old = h.view.downgrade();
+    h.show_other_session("s2");
+    assert!(
+        h.cx.update(|_, _| old.upgrade().is_none()),
+        "the premise: s1's view is gone"
+    );
+    h.helm.reply(
+        open[0].id,
+        409,
+        Some(serde_json::json!("the helm is shutting down")),
+    );
+    settle(h.cx);
+    assert_eq!(h.tunnel_notice(), None, "s2's tunnels hold nothing of s1's");
+
+    h.remount();
+    assert_eq!(
+        h.notice_label().as_deref(),
+        Some("the helm is shutting down"),
+        "the view made on return shows the refusal"
+    );
 }
 
 /// Why: R-EAST9's gesture is Cmd alone (the maintainer chose ⌘-click over the TODO's Shift-click, matching terminals):

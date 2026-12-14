@@ -80,6 +80,12 @@ displays and clicks, file copy, what the terminal carries across a UI-session re
 - R-M0ZGB: The mark is an inverted chip (`on_fill` ground, `danger_bg` text), held above 4.5:1 contrast in both palettes
   by tests.
 
+**Tunnels across a session switch**
+
+- R-G4KWT: A session's undismissed tunnel action failures are kept per UI session and full session reference, outside
+  its views, until dismissed or the next open or close; its live tunnel state is shared by its views and outlives them
+  only while an open or close is in flight; a reset drops both.
+
 ## Rules
 
 ### R-3DZ3C: The tab strip keeps its own reveal
@@ -342,3 +348,31 @@ palettes use those two tokens, at about 6.07:1, and `crates/gui/farhelm-gui/src/
 4.5:1.
 
 enforced_by: test:crates/gui/farhelm-gui/src/theme.rs::a_link_warnings_marked_difference_is_readable_in_both_appearances
+
+### R-G4KWT: Tunnel state outlives the session's views
+
+Choosing another session drops the views of the one left (the session pane's keyed remount), unless the pane parks its
+set while a directly integrated agent holds submitted work (R-CZFGC), whose views then keep the state alive out of view.
+So the session's tunnel state cannot live only in its views. `SessionTunnels` (`tunnels.rs`) keeps, per session, a weak
+handle on the live `Tunnels` and the last tunnel action's failures that are not yet dismissed. An open's or close's
+operation callback holds the `Tunnels` strongly until the helm answers; every view of the session gets its tunnels
+through `Tunnels::for_session`, which reuses the live state when there is one, so a view made while an action is in
+flight shows that action's answer. The failures stay in `SessionTunnels` until they are dismissed or the next open or
+close starts, so a view made after the state itself went still shows them (R-14Z7Z, R-97RYH). A read's failure is not
+kept there; it lives and goes with the live state. A view that reuses the live state shows that state's read failure as
+it stands and sends no open-time read of its own; a view made after the state went starts without one and reads the
+listing as any new state does.
+
+The map is filed by the session's key as the store files it, the full entry-bound reference (R-VQKYV), so sessions that
+share a bare ID on different host entries keep separate failures (R-B37QE). It lives in `session::PerSession`, so a
+reset drops it with its UI session (R-PFA82, R-2N7QS). The handle is weak so that nothing but views and in-flight work
+keeps the state alive: the tunnel warning still closes with the state that asked it, and an Allow given before that
+state went opens nothing (R-CJBKS).
+
+enforced_by: test:attached/tests.rs::a_tunnel_open_refused_while_another_session_is_open_shows_on_return,
+test:attached/tests.rs::returning_while_a_tunnel_open_is_in_flight_shows_its_answer,
+test:attached/tests.rs::close_all_finishes_after_the_terminal_leaves_the_pane,
+test:attached/tests.rs::sessions_sharing_a_bare_id_keep_their_own_tunnel_failures,
+test:attached/tests.rs::a_tunnel_close_refused_while_another_session_is_open_shows_on_return,
+test:attached/tests.rs::a_reset_drops_a_kept_tunnel_failure,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_tunnel_open_refused_after_switching_away_shows_in_the_transcript_on_return

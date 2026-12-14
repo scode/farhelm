@@ -3,6 +3,7 @@ summary = "A session terminal: the uncached renderer owning its grid model, the 
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-grid-model","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/desktop","crates/gui/farhelm-gui/src/direct_agent","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/settings","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-input-mapping"]
 wire_depends = ["crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/ui_channel"]
 implements = ["terminal-core","terminal-links","file-links","attachments","open-url-and-tunnels","session-view","keyboard-focus","desktop-chrome-and-ui","destructive-consent","sessions-delete","sessions-lifecycle","helm-connection","terminal-tabs","direct-agents","security"]
+implements_rules = ["R-VQKYV","R-B37QE"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/terminal.rs"
@@ -32,12 +33,12 @@ reason = "the file status line precedence (R-GJ3JZ) needs a summary that names i
 [[allowance]]
 file = "INTERNALS.md"
 kind = "summary"
-reason = "31 rule summaries come to 5.4 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
+reason = "32 rule summaries come to 5.9 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 
 [[allowance]]
 file = "INTERNALS.md"
 kind = "size"
-reason = "the over-limit file disclosure (R-HS80C, R-E8249) took the file past 20.0 KB by under 0.5 KB; splitting the link rules out needs a submodule, left for spec maintenance"
+reason = "the over-limit file disclosure (R-HS80C, R-E8249) and the tunnel state across a session switch (R-G4KWT) took the file past 20.0 KB, to about 23.1 KB; splitting the link and tunnel rules out needs a submodule, left for spec maintenance"
 +++
 
 # Session terminal: contract

@@ -31,7 +31,8 @@ what each kind of card shows is the product part's.
 **The tunnel warning**
 
 - R-CJBKS: The UI keeps an accepted tunnel warning's action claim until its consent save finishes, even if its source
-  view retires; the existing source check then suppresses opening from that retired gesture.
+  view retires; the existing source check then suppresses opening once that source is gone (for a Cmd-click, the
+  session's tunnel state, which an open or close in flight keeps alive, R-G4KWT).
 
 ## Rules
 
@@ -111,7 +112,7 @@ that save finishes, whether or not the view that asked is still there. Today tha
 under the preferences' operation key: a card's Tunnel and open asks no second warning while any preferences save is out
 (`crates/gui/farhelm-gui/src/approvals/tunnel.rs`). When the save finishes, the opening runs only if its source is still
 current: a card sends its answer only while its request still waits, and a Cmd-click in a terminal or a directly
-integrated agent's transcript opens only while the session's tunnels view still exists
-(`crates/gui/farhelm-gui/src/terminal/tunnels.rs`).
+integrated agent's transcript opens only while the session's tunnel state still exists, which its views and any open or
+close for it still in flight keep alive (R-G4KWT; `crates/gui/farhelm-gui/src/terminal/tunnels.rs`).
 
 enforced_by: test:tunnel_tests.rs::a_press_while_the_consent_is_being_saved_asks_nothing, review
