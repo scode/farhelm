@@ -152,3 +152,102 @@ Skipped:
   your approved text word for word. The other spec changes record decisions you had already made or behavior as built
   (the model-row accessibility gap you chose in triage, the start column's marked row, the highlight following its row,
   the silent mid-click drop), so they needed no new approval.
+
+### Landing
+
+#### What landed with it
+
+This round landed only this plan. Since its stack was based, main gained three plans:
+
+- `host-provisioning-and-creds-ui`: automatic host updates, the environment launch size check and SSH host credentials;
+- `retired-cursor-polish`: finishing the retirement of the Cursor agent, including refusing a template's initial prompt
+  while a retired agent is selected, and scoping the clearing of permission settings on an agent switch to the launcher;
+- `spec-for-check-routing-warnings`: two new spec-tree warnings, one for a rule that names a file it does not route to,
+  and one for code that uses a module its spec manifest does not declare.
+
+Main also gained a test-only change that keeps test helms offline (#5511), a rule-summary wording fix for host operation
+waits (#5512) and changes to the review instructions (#5513).
+
+The rebase conflicted only in shared bookkeeping files: the triage outcomes, their archive, the review queue's index and
+the spec history. Where both sides had removed different entries, the resolution keeps only what both sides kept, so no
+entry either side removed came back. The stack's own changes came through identical to what the executor delivered.
+Neither side bumped the database schema or the wire protocol.
+
+The Cursor plan and this one both change launcher templates and the agent-option rules, and both edit the session list.
+An independent cross-plan review read the two against each other: refusing a template prompt for a retired agent, the
+retired agent's read-only Custom words next to this plan's summary changes, the session list's agent line and the new
+search-result identities. It found no interaction. The new manifest warning from main fires on modules this plan
+touched; the dependencies this plan and the landing declared clear those warnings (see below).
+
+#### Fixes made at landing
+
+The spec-compliance review of the rebased stack asked for two fixes, both made in the stack before it merged:
+
+- **Undeclared dependencies.** The session list, the launcher's search and its recent setups use other parts of the
+  desktop (the helm client, the recent setups, the model list, the launch code and the settings) without declaring them
+  in their spec manifests. Most of these uses predate the plan, but the plan edited those modules and their manifests,
+  so the landing declared them (in #5517). A later change to those parts' rules now triggers review of this code.
+- **A review-queue item this plan resolved.** A queued trailing-review item listed four rules a much older change had
+  dropped from the experimental-agent and slash-menu summaries. One of them, that the experimental-agent rule's summary
+  no longer named where an open session is marked, is fixed by the approved summary this plan applied. The landing
+  removed that sub-item and left the other three (in #5484).
+
+Because the first fix routes the review to rules the first review had not covered, a fresh delta review ran over the
+fixes.
+
+That delta review came back clean. Each new declaration matches a use the code already makes, none of the newly covered
+rules is broken by the stack, and the three sub-items left in the queue item are still open on main.
+
+#### Review
+
+The landing ran the spec-compliance review on the rebased stack in two parts. One came back clean; the other, which also
+looked for what the routing missed, asked for the two fixes above, which a delta review then verified. The cross-plan
+review found no interaction.
+
+Record-only findings not already in the report:
+
+- **A rule naming vendored code.** The model-list accessibility rule names the vendored toolkit file whose limitation it
+  records as an accepted gap. The new spec-tree check warns that the file does not route to that rule. The citation is
+  accurate, so it stays as a warning.
+- **Two older places where code and rules disagree**, which this plan does not depend on. Two launcher labels put the
+  app's own words inside one host-supplied value ("new" before a name, and a host name with its phase words), where the
+  rules keep such values apart (R-N9C6S). The model list's row identities do not separate their parts unambiguously, so
+  a model ID ending in a word the row uses for its other parts could collide with another row's identity (R-VZ0AB).
+
+#### Things the report should now say differently
+
+- **Bookkeeping.** Besides the launcher's model, search and recent-setup code, the session list now also declares the
+  parts it relies on, and the declarations go further than the report says (see "Fixes made at landing").
+
+#### Checks
+
+The checks ran on the rebased stack before the landing's two fixes. Those fixes changed only spec manifests and a
+review-queue item, which no build or test reads, so the runs below cover the merged code.
+
+Clippy and the desktop's tests ran on the SSH test worker (arm64 Linux). Each test run went through the test recorder
+with the pinned nextest, and the run IDs are the recorder's:
+
+- `cargo clippy --workspace --all-targets` and `cargo clippy -p farhelm --bins` (the shipped binary's feature set), both
+  without `-D warnings`: only the warning main already has (the helm's unused notification-settings save);
+- the desktop's library tests, `cargo nextest run -p farhelm-gui --lib`, which hold every launcher, template and
+  session-list test the plan touched: run `6856da90`, 4062 passed (4 skipped).
+
+Locally:
+
+- the GPUI golden screenshots for the launcher scenes, `scripts/check-gui-goldens.py --scene 'launcher*'`: run
+  `166c376f`, passed;
+- the GPUI golden screenshots for the session scenes, `scripts/check-gui-goldens.py --scene 'session*'`: run `c94803a3`,
+  passed;
+- `python3 -B scripts/spec-for check`: 0 errors at every PR of the final stack;
+- `python3 -B scripts/test-spec-for.py`: 222 tests passed;
+- `python3 scripts/check-agents-md.py`: 0 errors;
+- `cargo fmt --all -- --check`: clean;
+- `dprint check` on the changed Markdown files: clean. The triage archive was left out: main's copy already has older
+  entries dprint would rewrap, and those records are frozen;
+- `python3 releasing/check-changelog.py format`: clean;
+- `python3 -B scripts/check-test-sleeps.py`: no unexplained test delays.
+
+Skipped: the helm, protocol, host and end-to-end suites, and the full workspace battery. All of the plan's code changes
+are in the desktop app; besides those it changes specs, changelog fragments, review-queue records and two
+docs-screenshot capture scripts. The docs-screenshot capture needs a desktop compositor this machine does not have (the
+report already says so). Hosted CI runs only on demand and was not run.
