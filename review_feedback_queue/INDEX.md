@@ -370,10 +370,6 @@ consequences.
 - [`trailing-marked-menu-close-test-no-stays-open-control.md`](trailing-marked-menu-close-test-no-stays-open-control.md)
   — Test gap: the marked right-press menu's close test would pass if the menu closed on every helm update.
 
-- [`trailing-shift-f10-marked-row-opens-combined-menu.md`](trailing-shift-f10-marked-row-opens-combined-menu.md) —
-  Shift+F10 on a marked row opens the combined marked menu, while R-0SXN6 and the code's overview say it opens the row's
-  own menu.
-
 - [`trailing-marked-menu-metadata-steals-terminal-focus.md`](trailing-marked-menu-metadata-steals-terminal-focus.md) —
   Pin, Mark read, Mute or Move to group from the right-press marked menu, or on a Mac from the marked bar's ⋯, moves
   keyboard focus off the terminal to the list's sort title.

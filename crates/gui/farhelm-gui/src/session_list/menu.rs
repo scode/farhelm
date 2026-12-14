@@ -15,16 +15,17 @@
 //! beside the row too.
 //!
 //! **Right-click.** A right press anywhere on a row or a live group header (a macOS Ctrl+click is one by the time GPUI
-//! delivers it), or Shift+F10 while any control in it holds focus, opens the same menu as its ⋯ button
-//! ([`SessionList::open_context_menu`]; R-0R196, R-0SXN6). The row's list item takes both, so they reach it from
-//! the open control, the marks, the bell, the pin grip and the button alike. The menu is still anchored to the row's ⋯
-//! button, so it closes with its row, but a right press places it at the press ([`Anchor::at_point`]), where it stays
-//! while the list shifts under it; Shift+F10 keeps the beside placement, which moves with the row (R-ZQ9X6). Any row
-//! menu or marked menu still open closes first, so one press moves the menu to another row. A menu opened this way has
-//! no opener of its own, since a right press moves no focus, so closing it
-//! returns focus where it was before (usually the terminal), and a command chosen from it leaves focus there too
-//! rather than on the button, as R-DK175 asks. With two or more marks shown, a right press on a
-//! marked row opens the marked menu instead, with the bar's lifecycle actions ([`super::marking`]).
+//! delivers it), or Shift+F10 while any control in it holds focus, opens the same menu as its ⋯ button, except on a
+//! marked row among two or more marks (below) ([`SessionList::open_context_menu`]; R-0R196, R-0SXN6). The row's list
+//! item takes both, so they reach it from the open control, the marks, the bell, the pin grip and the button alike. The
+//! menu is still anchored to the row's ⋯ button, so it closes with its row, but a right press places it at the press
+//! ([`Anchor::at_point`]), where it stays while the list shifts under it; Shift+F10 keeps the beside placement, which
+//! moves with the row (R-ZQ9X6). Any row menu or marked menu still open closes first, so one press moves the menu to
+//! another row. A menu opened this way has no opener of its own, since a right press moves no focus, so closing it
+//! returns focus where it was before (usually the terminal), and a command chosen from it leaves focus there too rather
+//! than on the button, as R-DK175 asks. With two or more marks shown, a right press or Shift+F10 on a marked row opens
+//! the marked menu instead, at the press or beside the row, with the bar's lifecycle actions, while the row's ⋯ button
+//! still opens the row's own menu ([`super::marking`]; R-3VDST).
 //!
 //! **It never outgrows the window.** The layer manager only shifts a popover, so a menu taller than the window's
 //! content area would sit at the area's top and run past its bottom, out of reach. A row's menu can grow that tall:
@@ -211,8 +212,8 @@ enum Opening {
 /// The layer a row last opened from its menu button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Opened {
-    /// The row's menu, or the marked menu a right press on the row opened ([`super::marking`]): either way a menu
-    /// that closes with the row and that the row's button closes.
+    /// The row's menu, or the marked menu a right press or Shift+F10 on the row opened ([`super::marking`]): either
+    /// way a menu that closes with the row and that the row's button closes.
     Menu,
     /// A question one of its commands asked (Delete's), during which the button is inert.
     Question,
@@ -417,9 +418,10 @@ impl SessionList {
     /// anchor (this row's ⋯ button) is left to the anchor. A right press elsewhere on the row is outside a question a
     /// row's command asked, which therefore closes first; a right press on the button itself, or Shift+F10, leaves
     /// such a question open, and the row then opens nothing, neither its own menu nor the marked one, since the row's
-    /// button is inert while its question is open. With two or more sessions marked and shown, a press on a marked
-    /// session opens the marked menu with the lifecycle actions too ([`SessionList::open_marked_context_menu`]); a
-    /// press on any other row, a group header among them, opens that row's own menu and leaves the marks as they are.
+    /// button is inert while its question is open. With two or more sessions marked and shown, a right press or
+    /// Shift+F10 on a marked session opens the marked menu with the lifecycle actions too
+    /// ([`SessionList::open_marked_context_menu`]; R-3VDST); either on any other row, a group header among them, opens
+    /// that row's own menu and leaves the marks as they are.
     pub(super) fn open_context_menu(
         &mut self,
         key: &str,
