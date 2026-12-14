@@ -1,19 +1,5 @@
 # Triage outcomes
 
-## trailing-slash-scrolled-clear.md
-
-- Outcome: `fix code`.
-- Assessment: In a direct session, type / and scroll a long command menu with the wheel. Enter can still clear waiting
-  prompts after the warning leaves view. Confirmed. The menu scrolls without moving the default highlight. Enter checks
-  room for the menu as a whole. R-G9KB0 requires ignoring an unseen target. R-P2EH0 exempts only explicit arrow choices.
-- Decision: Require a visible default. Keep Enter working for a choice you explicitly highlighted with the arrow keys.
-  The maintainer requires “a gate on actual complexity”.
-- Completion criteria: Check the displayed row’s visibility before accepting an automatic highlight. Test wheel
-  scrolling without arrow keys and preserve explicit arrow choices. The menu needs to distinguish both kinds of
-  highlight. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
-  explain the cause and continue the drain. No line-count gate.
-- Execution: planned in `plans/queue/slash-command-selection.md`.
-
 ## trailing-slash-hidden-recall.md
 
 - Outcome: `fix code`.

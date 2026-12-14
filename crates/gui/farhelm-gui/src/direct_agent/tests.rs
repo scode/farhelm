@@ -11550,6 +11550,486 @@ fn an_unseen_pick_lost_with_the_view_is_an_ordinary_lost_pick(cx: &mut TestAppCo
     );
 }
 
+// ---- Enter and a default highlight scrolled out of view --------------------------------------------------------------
+
+/// Farhelm's `/clear` row, the default highlight when the draft is a bare `/`.
+fn clear_row() -> SharedString {
+    super::slash::row_id(&super::slash::Entry::Builtin(super::slash::Builtin::Clear))
+}
+
+impl Harness<'_> {
+    /// Thirty agent commands advertised mid-turn with `keep` queued, and `/` typed, so the menu lists Farhelm's
+    /// built-ins and then `cmd00` to `cmd29`, more than its height holds, with the default highlight on Farhelm's
+    /// `/clear` at the top; the frame showing that has gone up. Enter on that default discards `keep`, which is what
+    /// makes running it unseen costly.
+    fn thirty_commands_listed(&mut self) {
+        let mut meta = settings();
+        for index in 0..30 {
+            meta.commands.push(command(&format!("cmd{index:02}"), None));
+        }
+        let listed = super::slash::Builtin::ALL.len() + meta.commands.len();
+        self.attach(advertising(
+            snapshot(Vec::new(), turn_one(), Vec::new()),
+            meta,
+        ));
+        self.choose();
+        self.submit("keep");
+        self.type_in("/");
+        assert_eq!(
+            self.menu_rows().len(),
+            listed,
+            "the premise: every row listed"
+        );
+        test_support::show_next_frame(self.cx);
+        assert_eq!(
+            self.highlighted(),
+            Some(super::slash::Entry::Builtin(super::slash::Builtin::Clear)),
+            "the premise: the default highlight is Farhelm's `/clear`"
+        );
+        let in_view = self.read(|view, _| view.presented_in_view("/")).unwrap();
+        assert!(
+            in_view.contains(&clear_row()),
+            "the premise: the frame shown has `/clear` in view"
+        );
+        assert!(
+            in_view.len() < listed,
+            "the premise: the list scrolls ({} rows in view)",
+            in_view.len()
+        );
+        assert!(
+            self.editor_focused(),
+            "the premise: the keys reach the editor"
+        );
+    }
+
+    /// A wheel turn of `dy` pixels over the open menu (negative scrolls the list down), with its handlers run. The test
+    /// harness then draws the scrolled frame, as a key would, but shows none: what Enter sees next is a frame drawn and
+    /// not yet up.
+    fn wheel_menu(&mut self, dy: f32) {
+        let over = test_support::center(self.cx, super::slash::MENU_ID);
+        self.cx.simulate_event(wheel_at(over, dy));
+    }
+
+    /// Enter refused the default: nothing sent, `keep` still queued and the draft still `/`.
+    fn assert_default_held(&mut self) {
+        assert!(self.sent().is_empty(), "no new conversation");
+        assert_eq!(self.read(|view, _| view.queued()), ["keep"]);
+        assert_eq!(self.read(|view, cx| view.draft(cx)).as_deref(), Some("/"));
+    }
+}
+
+/// Why: the triage of `trailing-slash-scrolled-clear`. The wheel scrolls the menu without moving its highlight, so
+/// after a scroll the default can be a row the user no longer sees, and Enter on Farhelm's `/clear` then discards the
+/// queue for a choice the screen does not show. Enter runs the default only while its row is wholly in view, and
+/// brings it back into view instead (R-51AQN, R-G9KB0).
+///
+/// Spec: with thirty agent commands listed under `/` and the default on Farhelm's `/clear`, a wheel turn scrolls the
+/// list down and an Enter that beats the next shown frame (so the frame drawn for the key is the scrolled one, while
+/// the one shown last still had `/clear` in view) sends nothing, keeps `keep` queued and the draft `/`. The next frame
+/// shown has `/clear` back in view, and Enter then asks for a new conversation.
+#[test]
+fn a_default_the_wheel_scrolled_out_of_view_is_not_run() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.thirty_commands_listed();
+        h.wheel_menu(-400.);
+        assert!(
+            h.read(|view, _| view.presented_in_view("/"))
+                .unwrap()
+                .contains(&clear_row()),
+            "the premise: no frame shown since the scroll"
+        );
+        assert!(
+            !h.read(|view, _| view.drawn_in_view("/"))
+                .unwrap()
+                .contains(&clear_row()),
+            "the premise: the frame drawn for the key has `/clear` out of view"
+        );
+        h.cx.simulate_keystrokes("enter");
+        settle(h.cx);
+        h.assert_default_held();
+        assert_eq!(
+            h.highlighted(),
+            Some(super::slash::Entry::Builtin(super::slash::Builtin::Clear)),
+            "the default is unchanged"
+        );
+        assert!(
+            h.read(|view, _| view.drawn_in_view("/"))
+                .unwrap()
+                .contains(&clear_row()),
+            "Enter scrolled `/clear` back into view"
+        );
+        test_support::show_next_frame(h.cx);
+        keys(h.cx, "enter");
+        assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+    });
+}
+
+/// Why: a default the user last saw out of view stays unseen until a frame shows it, even once the list has scrolled
+/// back: the frame drawn for a key is not on screen yet (R-TS3VJ), so the drawn frame alone would run a row the user
+/// has not seen return (R-51AQN).
+///
+/// Spec: with thirty agent commands listed under `/`, a wheel turn scrolls `/clear` out of view and that frame is
+/// shown; a wheel turn back to the top followed by an Enter that beats the next shown frame sends nothing and keeps
+/// `keep` queued and the draft `/`. Once a frame showing `/clear` in view goes up, Enter asks for a new conversation.
+#[test]
+fn a_default_scrolled_back_but_not_yet_shown_is_not_run() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.thirty_commands_listed();
+        h.wheel_menu(-400.);
+        test_support::show_next_frame(h.cx);
+        assert!(
+            !h.read(|view, _| view.presented_in_view("/"))
+                .unwrap()
+                .contains(&clear_row()),
+            "the premise: the frame shown has `/clear` out of view"
+        );
+        h.wheel_menu(400.);
+        assert!(
+            h.read(|view, _| view.drawn_in_view("/"))
+                .unwrap()
+                .contains(&clear_row()),
+            "the premise: the frame drawn for the key has `/clear` back in view"
+        );
+        h.cx.simulate_keystrokes("enter");
+        settle(h.cx);
+        h.assert_default_held();
+        test_support::show_next_frame(h.cx);
+        assert!(
+            h.read(|view, _| view.presented_in_view("/"))
+                .unwrap()
+                .contains(&clear_row()),
+            "the premise: the frame shown has `/clear` back in view"
+        );
+        h.cx.simulate_keystrokes("enter");
+        settle(h.cx);
+        assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+    });
+}
+
+/// Why: the gate review of this change. A frame whose shown-frame callback finds the list scrolled since is not
+/// admitted whole, and a wheel turn past the top leaves the offset unclamped until the next layout, which draws a frame
+/// equal to the last drawn. If such a redraw asked nothing, no frame would be admitted again and Enter would keep
+/// refusing a `/clear` the user plainly sees at the top (R-51AQN, R-TS3VJ).
+///
+/// Spec: with thirty agent commands listed under `/`, a wheel turn scrolls `/clear` out of view and that frame is shown;
+/// a wheel turn back to the top is drawn, and a further turn up arrives before the next frame request, whose callback
+/// then sees the unclamped offset. The next quiet frame shown has `/clear` in view, and Enter asks for a new
+/// conversation.
+#[test]
+fn a_wheel_turn_past_the_top_does_not_leave_enter_refusing() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.thirty_commands_listed();
+        h.wheel_menu(-400.);
+        test_support::show_next_frame(h.cx);
+        assert!(
+            !h.read(|view, _| view.presented_in_view("/"))
+                .unwrap()
+                .contains(&clear_row()),
+            "the premise: the frame shown has `/clear` out of view"
+        );
+        h.wheel_menu(400.);
+        // The real loop's order: the overshooting turn lands, then the next frame request runs the callbacks before it
+        // redraws.
+        let over = test_support::center(h.cx, super::slash::MENU_ID);
+        h.cx.update(|window, cx| {
+            window.dispatch_event(gpui::PlatformInput::Scroll(wheel_at(over, 100.)), cx);
+            window.simulate_next_frame(cx);
+        });
+        settle(h.cx);
+        assert!(
+            !h.read(|view, _| view.presented_in_view("/"))
+                .unwrap()
+                .contains(&clear_row()),
+            "the premise: the callback refused the frame at the top"
+        );
+        test_support::show_next_frame(h.cx);
+        assert!(
+            h.read(|view, _| view.presented_in_view("/"))
+                .unwrap()
+                .contains(&clear_row()),
+            "a quiet frame admitted the top"
+        );
+        keys(h.cx, "enter");
+        assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+    });
+}
+
+/// Why: the gate review of this change. While the wheel keeps moving, each frame's shown-frame callback finds the list
+/// scrolled since. Refusing those frames outright left the frame from before the gesture as the one shown, so a scroll
+/// away and back within one gesture, then a quick Enter, ran a `/clear` the screen still showed out of view. Such a
+/// frame narrows the rows the shown frame has in view instead (R-51AQN, R-TS3VJ).
+///
+/// Spec: with thirty agent commands listed under `/`, a wheel turn scrolls `/clear` out of view and, before the next
+/// frame request, a turn back to the top lands, so the scrolled frame's callback sees the list moved; an Enter that
+/// beats the next frame sends nothing and keeps `keep` queued and the draft `/`. Once a quiet frame is shown, Enter asks
+/// for a new conversation.
+#[test]
+fn a_scroll_away_and_back_in_one_gesture_is_not_run_unseen() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.thirty_commands_listed();
+        h.wheel_menu(-400.);
+        assert!(
+            !h.read(|view, _| view.drawn_in_view("/"))
+                .unwrap()
+                .contains(&clear_row()),
+            "the premise: the scrolled frame was drawn with `/clear` out of view"
+        );
+        let over = test_support::center(h.cx, super::slash::MENU_ID);
+        h.cx.update(|window, cx| {
+            window.dispatch_event(gpui::PlatformInput::Scroll(wheel_at(over, 400.)), cx);
+            window.simulate_next_frame(cx);
+        });
+        settle(h.cx);
+        assert!(
+            h.read(|view, _| view.drawn_in_view("/"))
+                .unwrap()
+                .contains(&clear_row()),
+            "the premise: the frame drawn for the key has `/clear` back in view"
+        );
+        assert!(
+            !h.read(|view, _| view.presented_in_view("/"))
+                .unwrap()
+                .contains(&clear_row()),
+            "the premise: the scrolled frame narrowed the shown one to rows without `/clear`"
+        );
+        h.cx.simulate_keystrokes("enter");
+        settle(h.cx);
+        h.assert_default_held();
+        test_support::show_next_frame(h.cx);
+        keys(h.cx, "enter");
+        assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+    });
+}
+
+/// Why: the gate review of this change. The menu scrolls its highlight into view only when the highlight moves, so an
+/// edit that keeps the default at the same index after a wheel scroll left it out of view, and Enter, now refusing an
+/// unseen default, cost the user a second press for a row the menu itself failed to show. A new draft scrolls its
+/// highlight into view once (R-51AQN).
+///
+/// Spec: with thirty agent commands listed under `/`, a wheel turn scrolls `/clear` out of view and that frame is shown;
+/// typing `c` leaves Farhelm's `/clear` the default at the top, the next frame shown has it in view, and Enter asks for a
+/// new conversation.
+#[test]
+fn an_edit_scrolls_the_new_default_into_view() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.thirty_commands_listed();
+        h.wheel_menu(-400.);
+        test_support::show_next_frame(h.cx);
+        assert!(
+            !h.read(|view, _| view.presented_in_view("/"))
+                .unwrap()
+                .contains(&clear_row()),
+            "the premise: the frame shown has `/clear` out of view"
+        );
+        h.type_in("c");
+        assert_eq!(
+            h.highlighted(),
+            Some(super::slash::Entry::Builtin(super::slash::Builtin::Clear)),
+            "the premise: `/clear` is still the default"
+        );
+        let listed = h.menu_rows().len();
+        assert!(
+            h.read(|view, _| view.drawn_in_view("/c")).unwrap().len() < listed,
+            "the premise: the `/c` list still holds more rows than fit, so it scrolls"
+        );
+        test_support::show_next_frame(h.cx);
+        assert!(
+            h.read(|view, _| view.presented_in_view("/c"))
+                .unwrap()
+                .contains(&clear_row()),
+            "the edit scrolled `/clear` into view"
+        );
+        keys(h.cx, "enter");
+        assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+    });
+}
+
+/// Why: the triage kept Enter working for a row the user chose with the arrows. The menu scrolls to that choice, so a
+/// scroll away from it is the user's own, and R-P2EH0 runs an explicit pick out of view; only the default needs to be
+/// seen (R-51AQN).
+///
+/// Spec: with thirty agent commands listed under `/`, Down picks `cmd00`; a wheel turn scrolls it out of view
+/// and that frame is shown; Enter then queues `/cmd00` behind `keep`, with no new conversation.
+#[test]
+fn an_arrow_pick_scrolled_out_of_view_still_runs() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.thirty_commands_listed();
+        // Down until `cmd00`, wherever the settings' own commands put it.
+        for _ in 0..10 {
+            keys(h.cx, "down");
+            if matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "cmd00")
+            {
+                break;
+            }
+        }
+        assert!(
+            matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "cmd00"),
+            "the premise: the arrows picked `cmd00`"
+        );
+        h.wheel_menu(-400.);
+        test_support::show_next_frame(h.cx);
+        assert!(
+            !h.read(|view, _| view.presented_in_view("/"))
+                .unwrap()
+                .contains(&agent_row("cmd00")),
+            "the premise: the frame shown has `cmd00` out of view"
+        );
+        keys(h.cx, "enter");
+        assert!(h.sent().is_empty(), "no new conversation");
+        assert_eq!(h.read(|view, _| view.queued()), ["keep", "/cmd00"]);
+    });
+}
+
+/// The element id of the menu row for the value choice `id`.
+fn choice_row(id: &str) -> SharedString {
+    format!("{}-choice-{id}", super::slash::MENU_ID).into()
+}
+
+/// The settings' `model` option offering `choices` (id, name) with `current` active.
+fn models_with(current: &str, choices: &[(&str, &str)]) -> SessionMeta {
+    let mut meta = settings();
+    meta.config_options[0] = option("model", ConfigCategory::Model, current, choices);
+    meta
+}
+
+/// Why: the gate review of this change. GPUI drops a scroll request on a list it has not laid out yet, so a menu opened
+/// fresh on a value command's long choices stayed at the top with the current choice below the fold, and Enter, now
+/// refusing a default out of view, took two presses to keep the setting. A fresh menu asks again once its list is laid
+/// out (R-51AQN).
+///
+/// Spec: with thirty models `m00` to `m29` and `m25` current, `/model z` (no match, so the menu closes) and Backspace
+/// open the menu fresh over `/model `; the redraw its first frame asks for has `m25` wholly in view, and one Enter then
+/// sets `m25`.
+#[test]
+fn a_menu_opened_fresh_scrolls_its_default_into_view() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let owned: Vec<(String, String)> = (0..30)
+            .map(|index| (format!("m{index:02}"), format!("Model {index:02}")))
+            .collect();
+        let choices: Vec<(&str, &str)> = owned
+            .iter()
+            .map(|(id, name)| (id.as_str(), name.as_str()))
+            .collect();
+        h.attach(advertising(
+            snapshot(Vec::new(), None, Vec::new()),
+            models_with("m25", &choices),
+        ));
+        h.choose();
+        h.type_in("/model z");
+        assert!(!h.menu_open(), "the premise: nothing matches, so no menu");
+        keys(h.cx, "backspace");
+        assert!(h.menu_open(), "the premise: Backspace opened a fresh menu");
+        assert!(
+            !h.read(|view, _| view.drawn_in_view("/model "))
+                .unwrap()
+                .contains(&choice_row("m25")),
+            "the premise: the fresh menu's first frame left `m25` below the fold"
+        );
+        test_support::show_next_frame(h.cx);
+        assert!(
+            h.read(|view, _| view.drawn_in_view("/model "))
+                .unwrap()
+                .contains(&choice_row("m25")),
+            "the redraw the first frame asked for scrolled `m25` into view"
+        );
+        keys(h.cx, "enter");
+        assert_eq!(h.sent(), [set_config("model", "m25")]);
+    });
+}
+
+/// Why: the executor read "a visible default" as a row wholly in view, as the keyboard rules count a row partly cut off
+/// as out of view (R-P2EH0); a looser reading would run a `/clear` whose name the user may not have been able to read
+/// (R-51AQN).
+///
+/// Spec: with thirty agent commands listed under `/`, a small wheel turn leaves `/clear` partly cut off at the list's
+/// top; once that frame is shown, Enter sends nothing and keeps `keep` queued and the draft `/`.
+#[test]
+fn a_default_partly_scrolled_out_of_view_is_not_run() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.thirty_commands_listed();
+        h.wheel_menu(-12.);
+        test_support::show_next_frame(h.cx);
+        let menu = test_support::bounds(h.cx, super::slash::MENU_ID);
+        let clear = test_support::frame(h.cx)
+            .into_iter()
+            .find(|node| node.element_id.as_deref() == Some(clear_row().as_ref()))
+            .expect("the `/clear` row is drawn")
+            .bounds;
+        assert!(
+            clear.top() < menu.top() && clear.bottom() > menu.top(),
+            "the premise: `/clear` is cut off at the menu's top edge, not gone ({clear:?} in {menu:?})"
+        );
+        assert!(
+            !h.read(|view, _| view.presented_in_view("/"))
+                .unwrap()
+                .contains(&clear_row()),
+            "the premise: the frame shown does not count `/clear` as in view"
+        );
+        h.cx.simulate_keystrokes("enter");
+        settle(h.cx);
+        h.assert_default_held();
+    });
+}
+
+/// Why: the gate review of this change. The shown-frame check asked only whether the live default's row was in view,
+/// so a default the agent moved after the frame the user saw (a value command's current choice changing) ran though the
+/// screen highlighted another row. Enter may refuse what the user saw but never run another row in its place (R-2TZ5M,
+/// R-51AQN).
+///
+/// Spec: with models `a` (current), `b` and `c`, `/model ` shows `a` highlighted; the agent then makes `b` current, and
+/// an Enter that beats the next shown frame sets nothing and leaves `/model ` in the editor. Once a frame with `b`
+/// highlighted is shown, Enter sets `b`.
+#[test]
+fn a_default_moved_since_it_was_shown_is_not_run() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let choices = [("a", "A"), ("b", "B"), ("c", "C")];
+        h.attach(advertising(
+            snapshot(Vec::new(), None, Vec::new()),
+            models_with("a", &choices),
+        ));
+        h.choose();
+        h.type_in("/model ");
+        test_support::show_next_frame(h.cx);
+        let picked = |h: &mut Harness<'_>| match h.highlighted() {
+            Some(super::slash::Entry::Choice { id, .. }) => Some(id),
+            _ => None,
+        };
+        assert_eq!(picked(&mut h).as_deref(), Some("a"), "the premise");
+        h.send(DirectAgentOutput::SessionMetaUpdated(models_with(
+            "b", &choices,
+        )));
+        assert_eq!(
+            picked(&mut h).as_deref(),
+            Some("b"),
+            "the premise: the default followed the current choice"
+        );
+        assert!(
+            h.read(|view, _| view.presented_in_view("/model "))
+                .unwrap()
+                .contains(&choice_row("b")),
+            "the premise: `b` itself was in view, so only the highlight tells"
+        );
+        h.cx.simulate_keystrokes("enter");
+        settle(h.cx);
+        assert!(h.sent().is_empty(), "no value was set");
+        assert_eq!(
+            h.read(|view, cx| view.draft(cx)).as_deref(),
+            Some("/model ")
+        );
+        keys(h.cx, "enter");
+        assert_eq!(h.sent(), [set_config("model", "b")]);
+    });
+}
+
 /// Why: the gate review of this change. The refusal of an unseen arrow pick is for a row the agent withdrew; a live
 /// pick whose menu ran out of room before any frame showed it highlighted is a hidden pick, which Enter refuses only in
 /// the hidden-menu cases (the agent's `/clear`, or Farhelm's `/clear` in place of another pick) and otherwise treats as

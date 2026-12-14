@@ -13,9 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-slash-scrolled-clear.md`](trailing-slash-scrolled-clear.md) — Enter can run the default clear after its
-  discard warning scrolls out of view.
-
 - [`trailing-slash-hidden-recall.md`](trailing-slash-hidden-recall.md) — Recalling a command can put invisible
   agent-supplied text into the prompt editor.
 
