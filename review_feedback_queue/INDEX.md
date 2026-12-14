@@ -579,10 +579,6 @@ consequences.
   — Direct-agent view leaks paste/timer tasks on retire, grows `seen_asks`/thoughts unbounded, normalizes away
   whitespace/CRLF in diffs, overwrites plan/meta on rebuild, and mis-toggles reused tool-call drawers.
 
-- [`trailing-experimental-label-rule.md`](trailing-experimental-label-rule.md) — The experimental warning summary tells
-  maintainers to mark labels the detailed rule exempts. The rationale assumes the warning stays beside Launch even after
-  scrolling.
-
 - [`trailing-experimental-selected-color.md`](trailing-experimental-selected-color.md) — A selected experimental agent
   loses its warning color.
 

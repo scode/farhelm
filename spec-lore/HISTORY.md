@@ -1485,6 +1485,16 @@ retired: R-0TFT7
   refused for Cursor (R-HPYP7). Until then the rule read as if no Cursor launch could hold one; source: the maintainer's
   planning answers of 2026-12-13 for the `retired-cursor-polish` plan (triage outcome
   `trailing-cursor-command-resume-rule.md`)
+- 2026-12-13 (R-X7A0R): the maintainer approved, word for word, rewording R-X7A0R's summary to scope the launcher's
+  Experimental badge to the places where the user chooses the agent and Restart with's held agent, to name the
+  accessible-name requirement and the non-focusable callout note, and to point to the detail for exclusions and wording.
+  The summary had said "wherever the harness appears", which read as also badging text that names the agent after it is
+  chosen, which the detail exempts. The detail's reason for that exemption no longer says the chip badge and callout are
+  on screen beside the pinned footer, since a tall launcher form scrolls them out of view while the footer stays; it now
+  says the form already marks the choice. Execution started from the shorter summary that
+  `docs(spec): tighten oversized summary bullets` (#5463) had written after the approval; the approved wording replaces
+  it. The same approval's selected-row color exception is the next entry; source: maintainer approval at planning of the
+  `experimental-agent-labels` plan, PR 01
 
 ## Agent CLI
 

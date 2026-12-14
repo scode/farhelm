@@ -1394,10 +1394,10 @@ fn a_held_enter_in_the_model_field_does_nothing(cx: &mut TestAppContext) {
 }
 
 /// Restart with of a directly integrated agent's session holds the harness rather than offering chips, and the held
-/// harness is marked as prominently as a chip would be (R-X7A0R: "wherever the harness appears"): it carries the amber
-/// Experimental badge and is named with it, and the amber callout sits right under it, before the model field. Why
-/// this matters: Restart with is how a user relaunches such a session, often days after first choosing it, so without
-/// the marking here they could relaunch it without seeing that it is experimental.
+/// harness is marked as prominently as a chip would be (R-X7A0R: Restart with badges "its held agent"): it carries the
+/// amber Experimental badge and is named with it, and the amber callout sits right under it, before the model field.
+/// Why this matters: Restart with is how a user relaunches such a session, often days after first choosing it, so
+/// without the marking here they could relaunch it without seeing that it is experimental.
 ///
 /// Specified: `a` is an Antigravity (ACP) session offered `resume`. Restart with draws `launcher-held-harness`, named
 /// "Agent: Antigravity (ACP) · Experimental" and painting the badge's word, and `launcher-experimental-note` below it

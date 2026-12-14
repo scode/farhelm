@@ -30,8 +30,8 @@ status line shows the active model and effort alongside the mode — breaking a 
 `CONTRACT/session-status-row.md` (`R-X68AF`). Details: In commit `26f15b72e18f8c6c420a73599f9c97acb5a7d223`,
 `CONTRACT/direct-agents.md:44-47` shortened `R-QHC43`'s summary and appended
 `(navigation, /model//effort, and recovery in detail)` without editing `### R-QHC43: The slash-command menu`
-(`CONTRACT/direct-agents.md:262-289`). Checking `### R-QHC43` confirms that four obligations removed from the summary do
-not appear anywhere in `### R-QHC43`:
+(`CONTRACT/direct-agents.md:262-289`). Checking `### R-QHC43` confirms that three obligations removed from the summary
+do not appear anywhere in `### R-QHC43`:
 
 1. Keyboard navigation (`navigable by Up/Down, Tab, Enter and Esc`) and the Esc guarantee
    (`Esc closes the menu without clearing the draft or cancelling a turn`), even though the new summary explicitly
@@ -42,16 +42,14 @@ not appear anywhere in `### R-QHC43`:
    citation pointing to a rule that no longer states it.
 3. That `/clear` discards waiting prompts `without confirmation` (line 266 only says
    `The menu warns about discarded prompts`).
-4. Also in `CONTRACT/direct-agents.md:18-20` (`R-X7A0R`), the shortened summary points to `(exact places in detail)`
-   after dropping the specific open-session locations
-   (`the Agent tab's exp chip, a dim first-line notice, and · exp on the status line`), which `### R-X7A0R`
-   (`CONTRACT/direct-agents.md:59-75`) does not name either. Verification: Compare
-   `CONTRACT/direct-agents.md:18-20,44-47` and `59-75,262-289` against commit
-   `26f15b72e18f8c6c420a73599f9c97acb5a7d223~1`. Fix: Move the removed obligations into
-   `### R-QHC43: The slash-command menu` (menu keyboard navigation and Esc behavior, status line showing active model
-   and effort alongside mode when advertised, and `/clear` discarding waiting prompts without confirmation) and into
-   `### R-X7A0R: Experimental marking` (the exact open-session marking locations: Agent tab `exp` chip, dim first-line
-   notice, and `· exp` on the status line, plus the launcher warning callout below the agent chips).
+
+Verification: Compare `CONTRACT/direct-agents.md:44-47` and `262-289` against commit
+`26f15b72e18f8c6c420a73599f9c97acb5a7d223~1`. Fix: Move the removed obligations into
+`### R-QHC43: The slash-command menu` (menu keyboard navigation and Esc behavior, status line showing active model and
+effort alongside mode when advertised, and `/clear` discarding waiting prompts without confirmation).
+
+A fourth sub-item, on `R-X7A0R`'s summary no longer naming the open-session marking places, was resolved when the
+`experimental-agent-labels` plan restored them to that summary, so it was removed from this item.
 
 ### Provenance
 
