@@ -1565,7 +1565,9 @@ pub(crate) fn install_signal_handlers() -> Result<OwnedFd, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::{MAX_INPUT, Spawn, decode_host, encode_client};
+    use crate::protocol::{
+        CheckpointRejection, MAX_CHECKPOINT, MAX_INPUT, Spawn, decode_host, encode_client,
+    };
     use std::io::{Read as _, Write as _};
     use std::os::unix::net::UnixStream;
 
@@ -1863,6 +1865,52 @@ mod tests {
                 end: 7,
                 outcome: InputOutcome::Discarded
             }
+        );
+        drop(conn);
+        assert_eq!(host.shutdown(), Ended::Shutdown);
+    }
+
+    /// A `Checkpoint` whose blob is one byte over `MAX_CHECKPOINT` is
+    /// answered with "too large" and the connection stays the client.
+    ///
+    /// Why: CONTRACT.md makes this the one exception to strict decoding
+    /// ("Framing", "Checkpoints"): a client that overshoots the limit learns
+    /// so from a rejection and carries on, rather than being cut off with an
+    /// `Error` as for a malformed frame. The codec tests pin that such a
+    /// frame decodes; this pins that the loop reads a frame that large whole
+    /// and hands it to the journal rather than refusing the client. Spec: at
+    /// offset 0 (valid for every other condition) the reply is
+    /// `CheckpointRejected` with reason `TooLarge`; on the same connection an
+    /// `Info` is then answered and shows no checkpoint stored, and a small
+    /// checkpoint at offset 0 is accepted as number 1.
+    #[test]
+    fn an_oversized_checkpoint_is_rejected_on_an_open_connection() {
+        let host = serve(&["/bin/sh", "-c", "read line"], 1 << 20, None);
+        let mut conn = host.connect(false);
+        conn.send(&ClientMessage::Checkpoint {
+            offset: 0,
+            blob: vec![b'c'; MAX_CHECKPOINT + 1],
+        });
+        assert_eq!(
+            conn.recv(),
+            HostMessage::CheckpointRejected {
+                offset: 0,
+                reason: CheckpointRejection::TooLarge
+            }
+        );
+        let info = conn.info();
+        assert_eq!(
+            (info.checkpoint_seq, info.checkpoint_offset),
+            (0, 0),
+            "the rejection kept the journal as it was"
+        );
+        conn.send(&ClientMessage::Checkpoint {
+            offset: 0,
+            blob: b"state".to_vec(),
+        });
+        assert_eq!(
+            conn.recv(),
+            HostMessage::CheckpointAccepted { seq: 1, offset: 0 }
         );
         drop(conn);
         assert_eq!(host.shutdown(), Ended::Shutdown);

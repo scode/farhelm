@@ -105,7 +105,7 @@ What a change must keep (compile-time assertions in `src/tunables.rs` check the 
   (R-2EFTN).
 - `RUN_COST` and `INPUT_COST` cover what a run's record and a pending `Input`'s bookkeeping really cost, so that memory
   stays within a small multiple of the cap and the budget however small the runs and `Input`s are. At the values above,
-  pending input takes less than one and a half times its budget.
+  pending input takes less than twice its budget.
 - `RUN_COST` stays at most `RUN_CHARGE_LIMIT` (64), the charge the contract states the journal's floor with (R-G7KCV),
   so that trimming as far as the cost requires (R-1V0H3) never trims below the floor, whatever storage the journal uses
   (`tests/journal_model.rs` checks the floor directly, apart from this build's exact trimming).

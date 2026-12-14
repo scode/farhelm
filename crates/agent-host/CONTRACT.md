@@ -82,8 +82,8 @@ an agent host. The rule titles double as the section names the crate's code cite
   private is the caller's job.
 - R-D5JYH: The protocol only grows; nothing before a whole `Hello` depends on a version, and a `Hello` offering N gets
   only answers a version-N client understands; decoder ceilings belong to a version, host-wide bounds say what an older
-  connection gets; the journal and process setup are contract too, the tunable internals are not; golden fixtures stay
-  for good.
+  connection gets; the journal, process setup, command line and child spec are contract too, the tunable internals are
+  not; golden fixtures stay for good; every crate change justifies in its PR why the host must change.
 
 ## Rules
 
@@ -360,7 +360,9 @@ Input written once nothing holds stdin's read end is discarded (R-2EFTN).
 enforced_by: test:tests/host_lifecycle.rs::the_host_outlives_its_child,
 test:tests/host_lifecycle.rs::the_exit_is_reported_while_a_descendant_holds_the_pipes,
 test:tests/host_lifecycle.rs::output_before_a_client_connects_is_kept_and_the_exit_follows_it,
-test:tests/host_lifecycle.rs::the_exited_child_is_reaped, test:tests/host_process.rs::a_signal_exit_is_reported_as_such,
+test:tests/host_lifecycle.rs::the_exited_child_is_reaped,
+test:tests/host_lifecycle.rs::each_pipe_ends_on_its_own_while_the_child_runs,
+test:tests/host_process.rs::a_signal_exit_is_reported_as_such,
 test:tests/journal_model.rs::stream_ends_are_replayed_like_the_exit, review
 
 ### R-QKWRB: Ending
@@ -455,7 +457,8 @@ sequence number names one checkpoint: two records with the same number hold the 
 
 enforced_by: test:tests/journal_model.rs::checkpoint_rejections_come_in_order,
 test:tests/journal_model.rs::a_checkpoint_below_the_retained_output_leaves_a_gap,
-test:tests/host_lifecycle.rs::a_new_client_starts_from_the_accepted_checkpoint, review
+test:tests/host_lifecycle.rs::a_new_client_starts_from_the_accepted_checkpoint,
+test:src/host.rs::an_oversized_checkpoint_is_rejected_on_an_open_connection, review
 
 ### R-00SKY: Reading
 
@@ -527,7 +530,8 @@ kind is unknown for the negotiated version, whose body is too short or too long,
 
 enforced_by: test:tests/protocol_codec.rs::version_one_bytes_match_the_golden_fixtures,
 test:tests/protocol_codec.rs::malformed_frames_are_refused, test:tests/protocol_codec.rs::invalid_bodies_are_refused,
-test:tests/protocol_codec.rs::any_framed_body_never_panics_the_decoders, review
+test:tests/protocol_codec.rs::any_framed_body_never_panics_the_decoders,
+test:src/host.rs::an_oversized_checkpoint_is_rejected_on_an_open_connection, review
 
 ### R-P9XSW: Connections and version negotiation
 

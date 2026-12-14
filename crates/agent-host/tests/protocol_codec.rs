@@ -9,9 +9,9 @@
 
 use agent_host::protocol::{
     CheckpointRejection, ChildExit, ClientMessage, ErrorCode, HostMessage, Info, InputOutcome,
-    MAX_FRAME, MAX_INPUT, MAX_SPEC, Malformed, RawFrame, Spawn, StdinState, Stream, decode_client,
-    decode_host, decode_spawn, encode_client, encode_host, encode_spawn, kind, lifecycle,
-    split_frame,
+    MAX_CHECKPOINT, MAX_ERROR_MESSAGE, MAX_FRAME, MAX_INPUT, MAX_OUTPUT_CHUNK, MAX_SPEC, MAX_TAG,
+    Malformed, RawFrame, Spawn, StdinState, Stream, decode_client, decode_host, decode_spawn,
+    encode_client, encode_host, encode_spawn, kind, lifecycle, split_frame,
 };
 use proptest::prelude::*;
 use std::path::PathBuf;
@@ -768,7 +768,11 @@ proptest! {
 /// an empty frame, a length above the limit, a body with trailing bytes, a
 /// body cut short, a flag other than 0 or 1, empty input, input above the
 /// limit, unknown kinds and the terminal host's other kinds are all
-/// malformed.
+/// malformed. The one exception CONTRACT.md makes is not: a `Checkpoint`
+/// whose blob is `MAX_CHECKPOINT + 1` bytes, or as large as `MAX_FRAME`
+/// lets a frame hold, splits under `MAX_FRAME` and decodes with its blob
+/// whole, so that the journal can answer it with "too large" on a
+/// connection that stays open rather than the host closing it as malformed.
 #[test]
 fn malformed_frames_are_refused() {
     let refused = |bytes: &[u8]| -> Malformed {
@@ -819,6 +823,28 @@ fn malformed_frames_are_refused() {
         0x17, 0x20, 0x23, 0x44, 0x5f, 0x80, 0xc0, 0x02, 0x11, 0x12, 0x13, 0x14, 0x15,
     ] {
         refused(&[0, 0, 0, 1, kind]);
+    }
+    // The exception: a checkpoint over its limit is the journal's to reject.
+    // The decoder bounds its blob by the frame alone; a decoder that applied
+    // `MAX_CHECKPOINT` here would turn the "too large" reply into an `Error`
+    // that ends the connection. The largest blob a frame holds is the frame
+    // limit less the kind, the offset and the blob's length field.
+    for size in [MAX_CHECKPOINT + 1, MAX_FRAME - 1 - 8 - 4] {
+        let bytes = encode_client(&ClientMessage::Checkpoint {
+            offset: 7,
+            blob: vec![b'c'; size],
+        });
+        let frame = split_frame(&bytes, MAX_FRAME)
+            .expect("an oversized checkpoint is a frame within the limit")
+            .expect("whole frame");
+        match decode_client(frame, 1) {
+            Ok(ClientMessage::Checkpoint { offset: 7, blob }) => {
+                assert_eq!(blob.len(), size, "the blob decodes whole")
+            }
+            // Not printed whole: the message holds megabytes.
+            Ok(_) => panic!("a checkpoint of {size} bytes decoded as another message"),
+            Err(refusal) => panic!("a checkpoint of {size} bytes was refused: {refusal}"),
+        }
     }
 }
 
@@ -937,7 +963,13 @@ fn long_error_messages_are_cut_at_a_character_boundary() {
 /// non-UTF-8 error message, an unknown host kind, a child spec whose list
 /// count its body cannot hold, one beyond its total limit, and a host frame
 /// or the terminal host's spec kind given as a child spec are all
-/// malformed.
+/// malformed. So is a host message with a field one byte over its version-1
+/// ceiling (a `CheckpointRecord` blob over `MAX_CHECKPOINT`, `Output` data
+/// over `MAX_OUTPUT_CHUNK`, an `InfoReply` tag over `MAX_TAG`, an `Error`
+/// message over `MAX_ERROR_MESSAGE`), refused as "field too long" while the
+/// same message at exactly the ceiling decodes. Those ceilings belong to
+/// version 1 (CONTRACT.md, "Change policy"), and checking each at its edge
+/// is what keeps a decoder from silently letting one more byte through.
 #[test]
 fn invalid_bodies_are_refused() {
     let host = |kind: u8, body: &[u8]| -> Result<HostMessage, Malformed> {
@@ -1071,6 +1103,69 @@ fn invalid_bodies_are_refused() {
         decode_spawn(&encode_host(&HostMessage::Busy)),
         Err(Malformed("not a child spec"))
     );
+    // Host fields at and one byte over their ceilings. The encoder does not
+    // check them (a host never builds such a message), which is what lets
+    // these frames be made here. `Error` is the exception: its encoder cuts
+    // the message to the ceiling, so the oversized one is built by hand.
+    let decoded = |bytes: Vec<u8>| -> Result<HostMessage, Malformed> {
+        decode_host(split_frame(&bytes, MAX_FRAME).unwrap().unwrap(), 1)
+    };
+    let checkpoint_record = |size: usize| {
+        encode_host(&HostMessage::CheckpointRecord {
+            seq: 1,
+            offset: 0,
+            blob: vec![b'c'; size],
+        })
+    };
+    let output = |size: usize| {
+        encode_host(&HostMessage::Output {
+            offset: 0,
+            stream: Stream::Stdout,
+            data: vec![b'o'; size],
+        })
+    };
+    let info_reply = |size: usize| {
+        encode_host(&HostMessage::InfoReply(Info {
+            host_pid: 1,
+            child_pid: 2,
+            child_exit: None,
+            checkpoint_seq: 0,
+            checkpoint_offset: 0,
+            tail_start: 0,
+            end: 0,
+            input_accepted: 0,
+            input_written: 0,
+            stdin: StdinState::Open,
+            tag: vec![b't'; size],
+        }))
+    };
+    let error = |size: usize| {
+        let mut body = 1u16.to_be_bytes().to_vec();
+        body.extend((size as u32).to_be_bytes());
+        body.extend(vec![b'e'; size]);
+        let mut bytes = ((body.len() + 1) as u32).to_be_bytes().to_vec();
+        bytes.push(kind::ERROR);
+        bytes.extend(body);
+        bytes
+    };
+    let at_and_over =
+        |frame: &dyn Fn(usize) -> Vec<u8>, ceiling: usize| (frame(ceiling), frame(ceiling + 1));
+    for (field, (at, over)) in [
+        (
+            "CheckpointRecord blob",
+            at_and_over(&checkpoint_record, MAX_CHECKPOINT),
+        ),
+        ("Output data", at_and_over(&output, MAX_OUTPUT_CHUNK)),
+        ("InfoReply tag", at_and_over(&info_reply, MAX_TAG)),
+        ("Error message", at_and_over(&error, MAX_ERROR_MESSAGE)),
+    ] {
+        assert!(decoded(at).is_ok(), "{field} at its ceiling");
+        assert_eq!(
+            decoded(over).err(),
+            Some(Malformed("field too long")),
+            "{field} one byte over its ceiling"
+        );
+    }
 }
 
 /// A refusal's text says it is a malformed frame and why.

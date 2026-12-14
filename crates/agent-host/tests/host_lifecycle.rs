@@ -437,6 +437,118 @@ fn the_exit_is_reported_while_a_descendant_holds_the_pipes() {
     );
 }
 
+/// Each output pipe a live child closes is journaled as ended on its own,
+/// once, while the other pipe goes on streaming and the child keeps
+/// running.
+///
+/// Why: a pipe's end and the child's exit are separate events (CONTRACT.md,
+/// "Child exit and end of output"), and a client reads a stream-closed
+/// record while the child runs as "no more output can come on it": the
+/// supervisor's direct-agent runtime relies on it to tell a closed stdout
+/// from an exit. Only this test sees the record come from the host reading
+/// end of file on a real pipe; the codec and journal tests make it by hand.
+/// FIFOs hold the child at each step, so the child is known to be alive
+/// whenever the test looks. Spec: a child prints a line on stdout, closes
+/// stdout and waits. The host sends `StreamClosed` for stdout at the offset
+/// just past that line, and `Info` then reports the child running. Released,
+/// the child prints a line on stderr, which arrives as output after the
+/// stdout record, then closes stderr and waits again: `StreamClosed` for
+/// stderr follows at the offset just past both lines, with the child still
+/// running. Released again, it exits 0, and the exit record comes with no
+/// further stream-closed record: one per pipe, two in all.
+#[test]
+fn each_pipe_ends_on_its_own_while_the_child_runs() {
+    let files = tempfile::tempdir().expect("fixture: a directory for the FIFOs");
+    let stdout_closed = files.path().join("stdout-closed");
+    let stderr_closed = files.path().join("stderr-closed");
+    make_fifo(&stdout_closed);
+    make_fifo(&stderr_closed);
+    let script = format!(
+        "echo on-stdout; exec 1>&-; read x < '{}'; echo on-stderr >&2; exec 2>&-; read x < '{}'",
+        stdout_closed.display(),
+        stderr_closed.display()
+    );
+    let host = start(&spec(&["/bin/sh", "-c", &script]));
+    let mut client = host.connect(false);
+    client.read_all();
+    // Every stream-closed record the stream carries is collected wherever
+    // the test meets it, so that a second record for a pipe cannot hide
+    // among the messages a wait skips.
+    let mut closed: Vec<(Stream, u64)> = Vec::new();
+    fn note(closed: &mut Vec<(Stream, u64)>, message: &HostMessage) {
+        if let HostMessage::StreamClosed { offset, stream } = message {
+            closed.push((*stream, *offset));
+        }
+    }
+    /// Whether the host had reaped the child when it acted on an `Info`,
+    /// noting the records skipped on the way to the reply.
+    fn reaped(client: &mut Client, closed: &mut Vec<(Stream, u64)>) -> bool {
+        client.send(&ClientMessage::Info);
+        match client.until(|message| {
+            note(closed, message);
+            matches!(message, HostMessage::InfoReply(_))
+        }) {
+            HostMessage::InfoReply(info) => info.child_exit.is_some(),
+            _ => unreachable!("until returns a match"),
+        }
+    }
+    let stdout_end = "on-stdout\n".len() as u64;
+    let stderr_end = stdout_end + "on-stderr\n".len() as u64;
+
+    let (_, others) = client.output_until(Stream::Stdout, "on-stdout\n");
+    others.iter().for_each(|message| note(&mut closed, message));
+    client.until(|message| {
+        note(&mut closed, message);
+        matches!(message, HostMessage::StreamClosed { .. })
+    });
+    assert!(
+        !reaped(&mut client, &mut closed),
+        "the child runs after closing stdout"
+    );
+    assert_eq!(closed, [(Stream::Stdout, stdout_end)], "stdout ended alone");
+
+    release(&stdout_closed);
+    let (stderr, others) = client.output_until(Stream::Stderr, "on-stderr\n");
+    assert_eq!(stderr, "on-stderr\n");
+    others.iter().for_each(|message| note(&mut closed, message));
+    client.until(|message| {
+        note(&mut closed, message);
+        matches!(
+            message,
+            HostMessage::StreamClosed {
+                stream: Stream::Stderr,
+                ..
+            }
+        )
+    });
+    assert!(
+        !reaped(&mut client, &mut closed),
+        "the child runs after closing stderr"
+    );
+    assert_eq!(
+        closed,
+        [(Stream::Stdout, stdout_end), (Stream::Stderr, stderr_end)],
+        "stderr ended after its output, and stdout's end was not repeated"
+    );
+
+    release(&stderr_closed);
+    let exit = client.until(|message| {
+        note(&mut closed, message);
+        matches!(message, HostMessage::Exited { .. })
+    });
+    assert!(
+        matches!(
+            exit,
+            HostMessage::Exited {
+                exit: ChildExit::Code(0),
+                ..
+            }
+        ),
+        "the child exits 0 once released: {exit:?}"
+    );
+    assert_eq!(closed.len(), 2, "one record per pipe: {closed:?}");
+}
+
 /// Collect messages until `predicate` matches one, failing if the
 /// acknowledgement of the last of `total` input bytes comes first or the
 /// host discards input. Either could make a drained queue look stalled.
