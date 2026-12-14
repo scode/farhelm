@@ -372,6 +372,67 @@ async fn a_stream_closed_while_waiting_for_the_user_still_reports_closed() {
     .expect("the stream test finished in time");
 }
 
+/// R-6TMK4, R-13JEK: a stream that keeps sending messages the terminal cannot read must end on a bounded number of
+/// retries, and only the caller can count them, so an undecodable message must reach it as a fault and end the stream
+/// rather than reconnect inside it. Reconnecting here once hid every such fault: after an attachment's output it also
+/// started the ladder over each time, which replayed the screen every half second forever, and before any output it
+/// climbed into probing every 30 s forever.
+///
+/// Specified, on the wire: on a live attachment, a grid message then an undecodable binary message shows the GUI that
+/// output, then `ProtocolFault`, then `Closed`, and the feed ends; the stream closes the socket. On a fresh stream whose
+/// first message does not decode, the GUI sees `Attaching`, then `ProtocolFault` with no `Attached` before it, then
+/// `Closed`, and the feed ends.
+#[tokio::test]
+async fn an_undecodable_message_ends_the_stream_as_a_protocol_fault() {
+    tokio::time::timeout(Duration::from_secs(60), async {
+        let (_handle, mut events, _accepted, mut first) = attached(ChannelConfig::default()).await;
+        let output = GridOutput::HistoryReset.encode().unwrap();
+        first.socket.send(Message::binary(output)).await.unwrap();
+        first
+            .socket
+            .send(Message::binary(vec![0xff]))
+            .await
+            .unwrap();
+        assert_eq!(
+            next_event(&mut events).await,
+            TerminalEvent::Output(GridOutput::HistoryReset),
+            "what arrived before the fault is handed over first"
+        );
+        assert_eq!(next_event(&mut events).await, TerminalEvent::ProtocolFault);
+        assert_eq!(
+            next_event(&mut events).await,
+            TerminalEvent::State(StreamState::Closed)
+        );
+        assert_eq!(events.recv().await, None, "the stream ended");
+        ended_by_the_stream(&mut first.socket).await;
+
+        let (addr, mut accepted) = server().await;
+        let (_handle, mut events) = open_terminal(
+            HelmEndpoint::new(addr, "test-secret"),
+            attach("s1"),
+            ChannelConfig::default(),
+        );
+        assert_eq!(
+            next_event(&mut events).await,
+            TerminalEvent::State(StreamState::Attaching)
+        );
+        let mut socket = accepted.recv().await.unwrap();
+        socket
+            .socket
+            .send(Message::binary(vec![0xff]))
+            .await
+            .unwrap();
+        assert_eq!(next_event(&mut events).await, TerminalEvent::ProtocolFault);
+        assert_eq!(
+            next_event(&mut events).await,
+            TerminalEvent::State(StreamState::Closed)
+        );
+        assert_eq!(events.recv().await, None, "the stream ended");
+    })
+    .await
+    .expect("the stream test finished in time");
+}
+
 /// An agent-terminal attach for `session` at 80x24.
 fn attach(session: &str) -> TerminalAttach {
     TerminalAttach {

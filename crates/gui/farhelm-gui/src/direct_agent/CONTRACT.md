@@ -34,8 +34,8 @@ part's; how the surface keeps them is in `INTERNALS.md`.
 - R-A70GF: Beyond R-PXT0D, no prompt is resent: reattach settles an in-flight prompt against the next snapshot, putting
   it back or naming it beside a draft (or marking it uncertain after `/clear`); replacement runs and closed sessions
   drop waiting prompts with a note that setting changes leave intact (gaps in detail).
-- R-48NJ4: Each attachment's catch-up starts with its one snapshot; a breach is a protocol fault the surface restarts on
-  the terminal's fault ladder, ending on a red "Agent stream error" band.
+- R-48NJ4: An undecodable binary frame or a catch-up shape breach (each attachment starts with its one snapshot) is a
+  protocol fault the surface restarts on the terminal's fault ladder, ending on a red "Agent stream error" band.
 - R-67S0N: Beyond R-TVR0D, all agent/host text renders through the host-text element and slash completions enter the
   editor in escaped spelling.
 - R-MVNCQ: The experimental notice and `· exp` come only from the session's launch harness being experimental, never
@@ -154,14 +154,16 @@ test:crates/farhelm-helm-client/src/terminal/tests/direct_agent.rs::a_prompt_rea
 
 ### R-48NJ4: The catch-up's shape is enforced
 
-Beyond R-6A50T (an attach's catch-up is one snapshot, then events): an event before the attachment's snapshot, a second
-snapshot, or the end-of-replay marker before the snapshot would build the transcript on a stale base, so the surface
-treats each as a protocol fault, as a terminal treats a message its grid model refuses (R-13JEK): it closes the stream
-and restarts it on R-MGAHC's six rungs, forgets the count after R-QN2WF's 15 s live, and stops on the red "Agent stream
-error" band with Reconnect at the seventh fault in a row. A quiet catch-up ended by the stream's idle bound before its
-snapshot is not a fault: the attachment goes live when the snapshot comes.
+Beyond R-6A50T (an attach's catch-up is one snapshot, then events): an undecodable binary frame reported by the helm
+client, an event before the attachment's snapshot, a second snapshot, or the end-of-replay marker before the snapshot is
+a protocol fault, handled as a terminal handles one (R-13JEK, R-MGAHC): the surface closes the stream and restarts it on
+R-MGAHC's six rungs, forgets the count after R-QN2WF's 15 s live, and stops on the red "Agent stream error" band with
+Reconnect at the seventh fault in a row. A quiet catch-up ended by the stream's idle bound before its snapshot is not a
+fault: the attachment goes live when the snapshot comes.
 
-enforced_by: test:tests.rs::an_event_before_the_snapshot_restarts_the_stream, review
+enforced_by: test:tests.rs::an_event_before_the_snapshot_restarts_the_stream,
+test:tests.rs::undecodable_messages_on_live_attachments_end_in_the_red_band,
+test:tests.rs::undecodable_first_messages_end_in_the_red_band, review
 
 ### R-67S0N: Agent text goes through host text
 

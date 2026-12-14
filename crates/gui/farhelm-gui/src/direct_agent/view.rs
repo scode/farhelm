@@ -12,8 +12,9 @@
 //! Every attachment's catch-up starts with one snapshot, which rebuilds the transcript from the supervisor's record
 //! (see the transcript model), then replays events, then goes live. The snapshot must come first and only once: an
 //! event before it, a second one, or the end of the replay marker before it breaks the format, and the view treats it
-//! as a protocol fault (the restart ladder). A catch-up that went quiet before its snapshot is not a fault; the view
-//! waits for the snapshot and goes live when it comes.
+//! as a protocol fault (the restart ladder), as it does a message the helm client could not decode (R-6TMK4). A
+//! catch-up that went quiet before its snapshot is not a fault; the view waits for the snapshot and goes live when it
+//! comes.
 //!
 //! ## Startup
 //!
@@ -1257,6 +1258,9 @@ impl DirectAgentView {
                 StreamEvent::ReplayComplete => self.replay_ended(true, cx),
                 StreamEvent::ReplayIdle => self.replay_ended(false, cx),
                 StreamEvent::State(state) => self.stream_changed(state, cx),
+                // A message the helm client could not decode: the stream has ended itself, and the view counts it as it
+                // counts a breach of the catch-up's shape (R-48NJ4, R-6TMK4).
+                StreamEvent::ProtocolFault => self.fail(chrome::UNDECODABLE, cx),
             }
         }
         self.drop_unsendable();
@@ -1577,9 +1581,10 @@ impl DirectAgentView {
         self.recovery = Some(status);
     }
 
-    /// The catch-up broke its shape (`error` says how, in the app's words, never peer text): close the stream and
-    /// restart it on the next rung, or past the last show the stream error with Reconnect, as the terminal does for a
-    /// message its grid model refused. The transcript stays as it was until the restart's snapshot replaces it.
+    /// The catch-up broke its shape, or the helm client could not decode a message (`error` says which, in the app's
+    /// words, never peer text): close the stream and restart it on the next rung, or past the last show the stream
+    /// error with Reconnect, as the terminal does for a message its grid model refused (R-48NJ4). The transcript stays
+    /// as it was until the restart's snapshot replaces it.
     fn fail(&mut self, error: &str, cx: &mut Context<Self>) {
         let failed = self.recovery.is_some();
         if let Some(handle) = self.handle.take() {
@@ -1595,7 +1600,7 @@ impl DirectAgentView {
             error,
             fault = self.faults,
             restarting = restart.is_some(),
-            "a direct-agent stream broke its catch-up's shape; closing it"
+            "a direct-agent stream broke its format; closing it"
         );
         match restart {
             Some(status) => {

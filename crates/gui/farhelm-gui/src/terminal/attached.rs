@@ -33,9 +33,10 @@
 //!   and is coming back by itself says so on a calm card over the kept screen instead ("The reconnect card" below).
 //!   Its owner can hold these back, with the exit line, while something else explains what is happening
 //!   ([`AttachedTerminal::hold_notices`]).
-//! - A protocol fault restarts the stream. A message the grid model refuses means the peer broke the format, so that
-//!   attachment cannot go on; the owner closes its stream and, after a backoff, opens a fresh one, whose replay
-//!   rebuilds the screen from nothing. Only a peer that keeps faulting ends on the red band ("Protocol faults" below).
+//! - A protocol fault restarts the stream. A message the grid model refuses, or one the helm client could not decode,
+//!   means the peer broke the format, so that attachment cannot go on; the owner closes its stream and, after a
+//!   backoff, opens a fresh one, whose replay rebuilds the screen from nothing. Only a peer that keeps faulting ends on
+//!   the red band ("Protocol faults" below).
 //! - It retires with its UI session. A reset or a displacement retires the [`UiSession`] the owner was made for
 //!   (R-PFA82); the owner then closes its stream, cancels its delivery and drops its
 //!   views, so no reconnect worker or old screen outlives the session.
@@ -127,9 +128,10 @@
 //!   counting the restarts on the stream ladder's rungs ("Reconnecting in 1s (attempt 1 of 6)…" while waiting,
 //!   "Reconnecting (attempt 1 of 6)…" once the new stream is attaching). Reconnect now skips the wait.
 //! - **The bound.** Consecutive faults wait the ladder's six active retries in turn, 0.5, 1, 2, 4, 8 and 15 s, and the
-//!   seventh shows the red band, "Terminal stream error: …" with the model's own words, and Reconnect, which opens a
-//!   fresh stream at once and counts again from the first rung. There is no probing phase as for a lost network: a
-//!   peer that breaks the format on every replay does not get better with time (a judgment, not a measurement).
+//!   seventh shows the red band, "Terminal stream error: …" with the model's own words (or "an undecodable message"
+//!   when the helm client could not decode one, R-6TMK4), and Reconnect, which opens a fresh stream at once and counts
+//!   again from the first rung. There is no probing phase as for a lost network: a peer that breaks the format on
+//!   every replay does not get better with time (a judgment, not a measurement).
 //! - **When the count starts over.** Once a restart has stayed live for [`FAULTS_FORGOTTEN_AFTER`] with no fault, or
 //!   on the user's Reconnect. A drop the stream recovers from meanwhile does not stop that clock, but its reattach
 //!   going live starts it again.
@@ -240,8 +242,8 @@ use std::task::Poll;
 use std::time::Duration;
 
 use farhelm_grid_model::{
-    ExitState, GridError, GridOutput, LinkKind, Position, Selection, SelectionMode, TerminalLink,
-    tunnel_port, web_target,
+    ExitState, GridOutput, LinkKind, Position, Selection, SelectionMode, TerminalLink, tunnel_port,
+    web_target,
 };
 use farhelm_helm_client::terminal::{
     Attachment, AttachmentLease, ReconnectStatus, StreamState, TerminalAttach, TerminalEvent,
@@ -1047,9 +1049,9 @@ impl AttachedTerminal {
     /// owner retired or closed the stream over a protocol fault, both of which drop the handle.
     ///
     /// The handle is what tells this stream's events from a later one's. That holds because a fault drops it only
-    /// from inside this delivery (the grid model refuses a message this call applies), so the loop that called it ends
-    /// before a restart's wait or the user's Reconnect can open the next stream and set a handle again. A fault raised
-    /// anywhere else would need a per-stream token instead.
+    /// from inside this delivery (the grid model refuses a message this call applies, or the stream reports one it
+    /// could not decode), so the loop that called it ends before a restart's wait or the user's Reconnect can open the
+    /// next stream and set a handle again. A fault raised anywhere else would need a per-stream token instead.
     fn deliver(&mut self, batch: Vec<TerminalEvent>, cx: &mut Context<Self>) -> bool {
         #[cfg(test)]
         {
@@ -1074,6 +1076,8 @@ impl AttachedTerminal {
                 TerminalEvent::ReplayComplete => self.replay_complete(true, cx),
                 TerminalEvent::ReplayIdle => self.replay_complete(false, cx),
                 TerminalEvent::State(state) => self.stream_changed(state, cx),
+                // The stream has ended itself (its `Closed` follows, unapplied): counted like a refused message.
+                TerminalEvent::ProtocolFault => self.fail(chrome::UNDECODABLE, cx),
             }
         }
         self.handle.is_some()
@@ -1268,11 +1272,12 @@ impl AttachedTerminal {
         self.recovery = Some(status);
     }
 
-    /// A message the grid model refused: the peer broke the format, so this attachment cannot go on (the format's
-    /// rule). Close the stream and restart it after the next rung's wait, or past the last rung show the stream error
-    /// with Reconnect (see "Protocol faults" in the module docs). The error's wording is the model's or decoder's own,
-    /// never peer text, and it is logged because the card does not show it.
-    fn fail(&mut self, error: GridError, cx: &mut Context<Self>) {
+    /// A message the grid model refused, or one the helm client could not decode (R-6TMK4): the peer broke the format,
+    /// so this attachment cannot go on (the format's rule). Close the stream and restart it after the next rung's
+    /// wait, or past the last rung show the stream error with Reconnect (see "Protocol faults" in the module docs).
+    /// `error` is the model's own wording or the app's ([`chrome::UNDECODABLE`]), never peer text, and it is logged
+    /// because the card does not show it.
+    fn fail(&mut self, error: impl std::fmt::Display, cx: &mut Context<Self>) {
         // A fault during a recovery's catch-up is that reattach failing; any other fault starts a recovery.
         let failed = self.recovery.is_some();
         // Taking the handle also ends delivery: `deliver` applies nothing more of this batch and its loop ends.

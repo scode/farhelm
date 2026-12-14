@@ -21,9 +21,10 @@
 //! agrees.
 //!
 //! NOTE: Like the channel fake, this models outcomes, not mechanics: there is no ping, watchdog or timer here. A
-//! dropped link or an undecodable grid message shows the GUI the next reconnect wait, the test ends that wait when it
-//! likes ([`FakeTerminal::end_wait`], or [`FakeTerminal::attach`] for an attempt whose socket opens), and the GUI's
-//! "Reconnect now" ends it as in the real stream. A link that proved itself (it answered a ping), which the real stream
+//! dropped link shows the GUI the next reconnect wait, the test ends that wait when it likes
+//! ([`FakeTerminal::end_wait`], or [`FakeTerminal::attach`] for an attempt whose socket opens), and the GUI's
+//! "Reconnect now" ends it as in the real stream. An undecodable message ends the stream instead
+//! ([`FakeTerminal::protocol_fault`]). A link that proved itself (it answered a ping), which the real stream
 //! reconnects without a wait, is the test's to declare with [`FakeTerminal::drop_proven_link`]. The real stream's own
 //! tests cover the timing. The feed is not bounded the way the real one is: a slow GUI slowing the stream is the real
 //! stream's behavior to test, and a bound here would stall a GUI test until the test next called the fake.
@@ -357,11 +358,13 @@ impl<I, O> FakeStream<I, O> {
         self.emit(StreamEvent::State(StreamState::Reconnecting(status)));
     }
 
-    /// An undecodable grid message. The real stream treats it as a lost link that never earns an immediate
-    /// reconnect; to the GUI it looks the same as [`FakeTerminal::drop_link`]. Panics unless a socket is open.
+    /// A binary message the stream cannot decode, before or after the attachment went live. As the real stream does
+    /// (R-6TMK4), the GUI sees [`StreamEvent::ProtocolFault`] and then `Closed`, and nothing reconnects: restarting is
+    /// the GUI's call. Input sent after it is dropped, as on any closed stream. Panics unless a socket is open.
     pub fn protocol_fault(&mut self) {
         self.require_socket();
-        self.lose_link();
+        self.emit(StreamEvent::ProtocolFault);
+        self.close();
     }
 
     /// The helm refused the upgrade with `status`. A 5xx is a failed attempt, retried on the ladder like
@@ -861,18 +864,21 @@ mod tests {
         );
     }
 
-    /// An undecodable grid message is a lost link to the GUI: `Reconnecting`, dropped input, and a reconnect.
+    /// GUI tests reach the GUI's fault ladder through this fake, so it must end the stream the way the real one does
+    /// (R-6TMK4) rather than reconnect, which would let a GUI that never counts decode faults pass. Specified: on a live
+    /// attachment, a protocol fault shows `ProtocolFault` then `Closed` and nothing after; the fake is `Closed`; input
+    /// stamped for the attachment that faulted is not delivered.
     #[test]
-    fn a_protocol_fault_reconnects() {
+    fn a_protocol_fault_ends_the_stream() {
         let (mut fake, handle, mut events) = FakeTerminal::open(&attach());
         fake.attach();
         fake.replay_complete();
         let _ = [events.try_recv(), events.try_recv(), events.try_recv()];
         fake.protocol_fault();
-        assert_eq!(
-            state(events.try_recv()),
-            reconnecting(1, Retrying, Some(500))
-        );
+        assert_eq!(events.try_recv(), Some(StreamEvent::ProtocolFault));
+        assert_eq!(state(events.try_recv()), StreamState::Closed);
+        assert_eq!(events.try_recv(), None);
+        assert_eq!(fake.phase(), FakePhase::Closed);
         handle.input(Attachment(1), vec![text("x")]);
         assert_eq!(
             fake.received(),
@@ -881,7 +887,6 @@ mod tests {
                 delivered: false
             }]
         );
-        fake.attach();
     }
 
     /// A group typed for an attachment that has since been replaced is dropped whole, even though the stream is live

@@ -238,27 +238,54 @@ async fn a_snapshot_followed_by_silence_ends_the_catch_up_by_itself() {
 // ---- Faults and the detach policy ------------------------------------------------------------------------------------
 
 /// Why: a message this viewer cannot decode (here a grid message, as a helm that ignored `stream=` would send) is a
-/// protocol fault that would likely recur, so it must end the attachment and wait its rung rather than be skipped,
-/// which would leave a transcript with a silent hole in it, or loop on immediate reattaches.
+/// protocol fault that would likely recur. Skipped, it would leave a transcript with a silent hole in it; reconnected
+/// inside the stream, it would replay the transcript on the ladder forever, hidden from the view whose fault ladder
+/// bounds repeated faults (R-6TMK4, R-48NJ4). So it must reach the caller as a fault and end the stream.
 ///
-/// Spec: a grid frame on a live direct-agent attachment ends it; the stream shows the ladder's first wait and attaches
-/// again through the same route.
+/// Spec: a grid frame on a live direct-agent attachment shows `ProtocolFault`, then `Closed`, and the feed ends; so
+/// does a grid frame as a fresh stream's first message, with no `Attached` before it.
 #[tokio::test]
-async fn an_undecodable_message_ends_the_attachment_and_waits_its_rung() {
+async fn an_undecodable_message_ends_the_stream_as_a_protocol_fault() {
     tokio::time::timeout(Duration::from_secs(60), async {
-        let (_handle, mut events, mut accepted, mut first) = agent_attached(ChannelConfig {
-            terminal_ladder: ladder(&[10], 10),
-            ..ChannelConfig::default()
-        })
-        .await;
         let grid = GridOutput::HistoryReset.encode().unwrap();
-        first.socket.send(Message::binary(grid)).await.unwrap();
+        let (_handle, mut events, _accepted, mut first) =
+            agent_attached(ChannelConfig::default()).await;
+        first
+            .socket
+            .send(Message::binary(grid.clone()))
+            .await
+            .unwrap();
         assert_eq!(
             next_agent(&mut events).await,
-            agent_reconnecting(1, 1, ReconnectPhase::Retrying, Some(10))
+            DirectAgentEvent::ProtocolFault
         );
-        let again = accepted.recv().await.unwrap();
-        assert_eq!(again.uri, first.uri);
+        assert_eq!(
+            next_agent(&mut events).await,
+            DirectAgentEvent::State(StreamState::Closed)
+        );
+        assert_eq!(events.recv().await, None, "the stream ended");
+
+        let (addr, mut accepted) = server().await;
+        let (_handle, mut events) = open_direct_agent(
+            HelmEndpoint::new(addr, "test-secret"),
+            agent_attach("s1"),
+            ChannelConfig::default(),
+        );
+        assert_eq!(
+            next_agent(&mut events).await,
+            DirectAgentEvent::State(StreamState::Attaching)
+        );
+        let mut socket = accepted.recv().await.unwrap();
+        socket.socket.send(Message::binary(grid)).await.unwrap();
+        assert_eq!(
+            next_agent(&mut events).await,
+            DirectAgentEvent::ProtocolFault
+        );
+        assert_eq!(
+            next_agent(&mut events).await,
+            DirectAgentEvent::State(StreamState::Closed)
+        );
+        assert_eq!(events.recv().await, None, "the stream ended");
     })
     .await
     .expect("the stream test finished in time");

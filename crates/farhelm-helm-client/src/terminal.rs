@@ -48,6 +48,14 @@
 //!   lease (see [`AttachmentLease`]).
 //! - A closed tab, a stall, or an explicit refusal to attach an unavailable tab stops the stream in
 //!   [`StreamState::Detached`]. [`TerminalHandle::take_control`] attaches again.
+//! - A binary message the stream's codec cannot decode is a protocol fault, not a lost link (R-6TMK4): the stream
+//!   hands over what arrived before it, reports [`StreamEvent::ProtocolFault`] and ends in [`StreamState::Closed`].
+//!   It does not reconnect, because a fresh attach would replay the same broken message, and a stream that reconnected
+//!   by itself would hide each fault from the caller, which is what bounds them (R-13JEK): the GUI restarts a faulted
+//!   stream on its own fault ladder (R-MGAHC, R-48NJ4). When the message had followed an attachment's
+//!   output, a reconnect would also have started the ladder over every time, replaying the screen every half second
+//!   forever. Text control frames keep their tolerance: an unknown or unreadable one is skipped, so a newer helm's
+//!   notices never end a stream.
 //! - [`TerminalHandle::reconnect_now`] skips a running wait (the "Reconnect now" button), retrying or probing.
 //!
 //! Every attachment starts with a full replay of the screen and history, ended by [`TerminalEvent::ReplayComplete`]
@@ -63,8 +71,9 @@
 //! The event queue to the caller is bounded. When the caller falls behind, the stream stops reading its socket, and
 //! the supervisor's flow control sees a slow viewer (eventually a `stalled` detach) instead of this process buffering
 //! output without limit. While the stream waits on the caller its own watchdog is paused, because the delay is ours,
-//! not the link's. The stream task ends when it is closed, when every [`TerminalHandle`] is gone, or when its
-//! [`TerminalEvents`] is dropped: a stream nobody reads is a reconnect worker nobody owns.
+//! not the link's. The stream task ends when it is closed, when every [`TerminalHandle`] is gone, when its
+//! [`TerminalEvents`] is dropped (a stream nobody reads is a reconnect worker nobody owns), or by itself after a
+//! protocol fault.
 //!
 //! ## The catch-up's idle bound
 //!
@@ -78,8 +87,8 @@
 //!   takes each grid message, so a slow replay that keeps arriving is never cut off. Nothing else counts. A pong, a
 //!   control message this client does not know or a WebSocket ping is no evidence of a replay, and letting one count
 //!   would hand a broken or hostile peer a way to keep a terminal hidden for free (the old app excluded empty frames
-//!   for the same reason; here an empty binary message does not decode, which ends the socket outright). The bound is
-//!   paused while the stream waits on its caller, as the watchdog is, because that delay is ours.
+//!   for the same reason; here an empty binary message does not decode, which ends the stream as a protocol fault).
+//!   The bound is paused while the stream waits on its caller, as the watchdog is, because that delay is ours.
 //! - **No grid message at all.** The attach failed: the socket ends as a failed attempt that never attached, so the
 //!   ladder climbs a rung instead of starting over. This is the old app's rule for a reconnect that produced nothing.
 //!   A first attach goes the same way, which differs from the old app where its socket had opened: that one revealed
@@ -224,8 +233,8 @@ pub enum StreamState {
     Refused {
         status: u16,
     },
-    /// [`TerminalHandle::close`] was called, every handle was dropped, or the stream was handed out already over
-    /// ([`closed_terminal`]). Final.
+    /// [`TerminalHandle::close`] was called, every handle was dropped, the stream ended itself after a
+    /// [`StreamEvent::ProtocolFault`], or the stream was handed out already over ([`closed_terminal`]). Final.
     Closed,
 }
 
@@ -242,6 +251,15 @@ pub enum StreamEvent<O> {
     /// supervisor's word that the replay is complete, so a caller must not hold it to that marker's checks. At most
     /// once per attachment, and never after [`StreamEvent::ReplayComplete`].
     ReplayIdle,
+    /// The peer sent a binary message this stream's codec cannot decode (R-6TMK4). Last but for the `Closed` that
+    /// follows it: the stream does not reconnect, and the caller decides whether to open another and when, counting
+    /// the fault as it counts a message its own model refuses (R-13JEK). The events the socket delivered before the
+    /// bad message come first.
+    ///
+    /// It carries no error text on purpose: the decoder's words can quote what the peer sent, and the caller's fault
+    /// text must not carry peer bytes (the GUI's band, R-MGAHC and R-48NJ4, shows only the app's own words). The stream
+    /// logs the decoder's error instead.
+    ProtocolFault,
 }
 
 /// A terminal's grid stream event.
@@ -569,6 +587,9 @@ enum Ended {
         reason: String,
         tab_unavailable: bool,
     },
+    /// A binary message did not decode: the stream reports [`StreamEvent::ProtocolFault`] and ends, whether or not the
+    /// socket had attached (R-6TMK4). Neither the ladder nor `attached` applies, because nothing reconnects.
+    ProtocolFault,
     Closed,
 }
 
@@ -647,6 +668,14 @@ impl<C: Codec> Stream<C> {
             };
             match ended {
                 Ended::Closed => break,
+                // Not a lost link: reconnecting would replay the same broken message, and doing it here would hide the
+                // fault from the caller that bounds repeated ones (R-6TMK4, R-13JEK). End through the final `Closed`.
+                Ended::ProtocolFault => {
+                    if !self.emit(StreamEvent::ProtocolFault).await {
+                        return;
+                    }
+                    break;
+                }
                 Ended::Dropped {
                     attached,
                     skip_wait,
@@ -827,9 +856,10 @@ impl<C: Codec> Stream<C> {
                             pending.push_back(StreamEvent::Output(output));
                         }
                         Err(error) => {
-                            tracing::warn!(%error, "the terminal stream carried an undecodable message");
-                            // A protocol fault, not a lost link: it would likely recur, so it never skips the wait.
-                            break Ended::Dropped { attached, skip_wait: false };
+                            // The caller is told only that it happened (the error's words can quote the peer's bytes),
+                            // so the words are logged here.
+                            tracing::warn!(%error, "the terminal stream carried an undecodable message; ending it");
+                            break Ended::ProtocolFault;
                         }
                     },
                     Some(Ok(Message::Text(text))) => match serde_json::from_str::<TerminalServerMessage>(&text) {

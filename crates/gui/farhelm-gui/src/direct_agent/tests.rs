@@ -1811,6 +1811,112 @@ fn an_event_before_the_snapshot_restarts_the_stream(cx: &mut TestAppContext) {
     assert_eq!(h.opened.count.get(), 2, "the restart opened a new stream");
 }
 
+impl Harness<'_> {
+    /// The open socket sends a binary message the helm client cannot decode: the stream reports a protocol fault and
+    /// ends itself (R-6TMK4).
+    fn undecodable(&mut self) {
+        self.fake().protocol_fault();
+        settle(self.cx);
+    }
+
+    /// Fault `fault` (counted from 1) left the view reconnecting with no band: wait out its rung of `ms` milliseconds,
+    /// checking that no stream opens a millisecond before it and exactly one opens at it.
+    fn restart_after(&mut self, fault: u32, ms: u64) {
+        assert!(
+            self.read(|view, _| view.reconnecting()),
+            "fault {fault}: the card shows"
+        );
+        assert_eq!(
+            self.read(|view, _| view.status_line()),
+            None,
+            "fault {fault}: no band yet"
+        );
+        let opened = self.opened.count.get();
+        advance(self.cx, Duration::from_millis(ms - 1));
+        assert_eq!(
+            self.opened.count.get(),
+            opened,
+            "fault {fault}: no restart before its rung"
+        );
+        advance(self.cx, Duration::from_millis(1));
+        assert_eq!(
+            self.opened.count.get(),
+            opened + 1,
+            "fault {fault}: the restart opened one stream"
+        );
+    }
+
+    /// Past the bound: the stream error names an undecodable message, with Reconnect and no card, and no stream opens
+    /// by itself a minute later.
+    fn ended_on_the_undecodable_band(&mut self) {
+        let line = self
+            .read(|view, _| view.status_line())
+            .expect("the stream error shows");
+        assert_eq!(line.words, "Agent stream error: an undecodable message");
+        assert!(line.offers_reconnect);
+        assert!(!self.read(|view, _| view.reconnecting()));
+        let opened = self.opened.count.get();
+        advance(self.cx, Duration::from_secs(60));
+        assert_eq!(
+            self.opened.count.get(),
+            opened,
+            "nothing restarts by itself past the bound"
+        );
+    }
+}
+
+/// The fault ladder's six rungs in milliseconds (R-MGAHC), written out so a view that waited the wrong one fails.
+const RUNGS: [u64; 6] = [500, 1_000, 2_000, 4_000, 8_000, 15_000];
+
+/// Why: R-48NJ4 and R-6TMK4: a message the helm client cannot decode is a protocol fault like a breach of the
+/// catch-up's shape, so a peer that sends one on every live attachment must stop on the red band after the bounded
+/// restarts. The helm client once reconnected such a stream itself, starting its ladder over after each attachment:
+/// a full transcript replay every half second forever, with no fault for the view to count.
+///
+/// Spec: with a live transcript, an undecodable message leaves the view reconnecting with no band; with each restart
+/// attaching live and then sending another, the six faults each wait their rung of the fault ladder and open one new
+/// stream; the seventh shows "Agent stream error: an undecodable message" with Reconnect and no card; no stream opens
+/// by itself a minute later.
+#[gpui::test]
+fn undecodable_messages_on_live_attachments_end_in_the_red_band(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    assert!(
+        !h.read(|view, _| view.reconnecting()),
+        "the premise: attached"
+    );
+    h.undecodable();
+    for (fault, ms) in (1..).zip(RUNGS) {
+        h.restart_after(fault, ms);
+        h.attach(snapshot(Vec::new(), None, Vec::new()));
+        assert!(
+            !h.read(|view, _| view.reconnecting()),
+            "restart {fault}: the premise: attached"
+        );
+        h.undecodable();
+    }
+    h.ended_on_the_undecodable_band();
+}
+
+/// Why: R-48NJ4 and R-6TMK4: the same bound for a peer whose every attach sends an undecodable message first, before
+/// any snapshot, where the helm client once climbed into probing every 30 s forever behind the reconnect card.
+///
+/// Spec: with each stream's socket open and nothing received, an undecodable message leaves the view reconnecting with
+/// no band; the six faults each wait their rung and open one new stream; the seventh shows "Agent stream error: an
+/// undecodable message" with Reconnect and no card; no stream opens by itself a minute later.
+#[gpui::test]
+fn undecodable_first_messages_end_in_the_red_band(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    for (fault, ms) in (1..).zip(RUNGS) {
+        h.fake().attach();
+        h.undecodable();
+        h.restart_after(fault, ms);
+    }
+    h.fake().attach();
+    h.undecodable();
+    h.ended_on_the_undecodable_band();
+}
+
 /// Why: the turn header's elapsed time is the user's sense of how long the agent has been at it; it must read as a
 /// clock, not a raw count, and survive a host clock that runs ahead of this one.
 ///
