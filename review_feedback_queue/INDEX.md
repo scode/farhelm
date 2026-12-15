@@ -13,9 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-recalled-command-draft.md`](trailing-recalled-command-draft.md) — After recalling a setting and pressing
-  Down to return to your draft, switching sessions can lose the unsent text.
-
 - [`trailing-startup-history-upload.md`](trailing-startup-history-upload.md) — A file finishing its upload after setup
   fails can overwrite your unsent draft with an older prompt from history.
 
@@ -709,10 +706,6 @@ consequences.
 
 - [`trailing-direct-lines-feed-overlong-whole-json.md`](trailing-direct-lines-feed-overlong-whole-json.md) — Lines::feed
   re-buffers and can accept trailing JSON objects from discarded overlong stdout lines.
-
-- [`trailing-direct-restore-overwrites-history-browse-draft.md`](trailing-direct-restore-overwrites-history-browse-draft.md)
-  — Reattach settling self.restore while mid-history-walk on an empty attachment-only prompt overwrites the kept draft
-  and leaves self.history active.
 
 - [`trailing-drift-codex-home-login-shell-escape.md`](trailing-drift-codex-home-login-shell-escape.md) — Private-home
   Codex drift cases regress CODEX_HOME isolation when login-shell startup files export CODEX_HOME.

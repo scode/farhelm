@@ -613,9 +613,10 @@ Submission never waits for uploads. Each completed upload gives the draft a remo
 remaining chips' raw host paths as attachments and clears the chips, leaving outstanding uploads for the next draft.
 Removing a chip drops its path from the prompt and leaves the uploaded file alone. Refuse a kept draft with more than 32
 chips by count, leaving it intact. A handed-back prompt's attachments (taken back, refused or cut off) come back as
-chips only into an editor with no text, chips or uploads under way; otherwise none come back, its text goes to the
-prompt history, and the note says how many files to attach again (R-DBDAA, R-A70GF). An attachment count refusal never
-says the prompt is too long.
+chips only into an editor with no text, chips or uploads under way and no history walk under way (a walk's entry can
+read empty while the draft it set aside does not, R-F8PMQ); otherwise none come back, its text goes to the prompt
+history, and the note says how many files to attach again (R-DBDAA, R-A70GF). An attachment count refusal never says the
+prompt is too long.
 
 The terminal set alone routes carried upload notices once a remembered tab's restore settles (R-6YTCT, R-P79B4). Only
 when no shell tab is chosen does it hand them to the direct-agent surface.
@@ -631,6 +632,7 @@ test:tests.rs::submitting_leaves_outstanding_uploads_for_the_next_draft,
 test:tests.rs::a_refused_drop_and_an_unsent_prompt_stay_visible_as_the_last_upload_finishes,
 test:tests.rs::a_closed_surface_shows_both_the_dropped_prompt_and_the_file_refusal,
 test:tests.rs::files_added_meanwhile_keep_a_retraction_out_of_the_editor,
+test:tests.rs::a_prompt_handed_back_during_a_walk_never_joins_the_set_aside_draft,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_direct_agent_sessions_restored_tab_takes_the_carried_upload_notice
 
 ### R-F8PMQ: The draft outlives the view, not the UI session
@@ -649,7 +651,10 @@ test:tests.rs::a_view_made_again_forgets_a_completion_the_user_replaced,
 test:tests.rs::a_view_made_again_keeps_the_menus_pick,
 test:tests.rs::escape_then_a_view_made_again_is_still_a_dismissal,
 test:tests.rs::ctrl_c_leaves_no_pick_over_the_draft_it_empties,
-test:tests.rs::a_paste_over_a_walked_entry_ends_the_walk_as_an_edit_does
+test:tests.rs::a_paste_over_a_walked_entry_ends_the_walk_as_an_edit_does,
+test:tests.rs::a_setting_filled_during_a_walk_leaves_the_kept_draft_alone,
+test:tests.rs::an_edit_after_a_fill_during_a_walk_is_the_new_draft,
+test:tests.rs::a_prompt_handed_back_during_a_walk_never_joins_the_set_aside_draft
 
 ### R-NZ6AQ: A copy is the drawn text
 

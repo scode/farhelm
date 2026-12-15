@@ -1,19 +1,5 @@
 # Triage outcomes
 
-## trailing-recalled-command-draft.md
-
-- Outcome: `fix code`.
-- Assessment: Recall a bare /model or /effort, press Enter, then Down. Your text returns, but switching sessions can
-  bring back the command instead. Confirmed. Completing a recalled setting saves it while history browsing continues.
-  Down restores only the display. In crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md R-F8PMQ says “A history walk
-  shows entries without touching the kept draft, so leaving the walk restores what the user had typed.”
-- Decision: Recorded without asking under the clearly settled rule. The maintainer subsequently replaced the size gate
-  with a complexity gate.
-- Completion criteria: Keep the original draft while browsing, including during command completion. Test Down and
-  reopening without another edit. If execution reveals significant complexity the plan didn’t anticipate, use
-  `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: planned in `plans/queue/prompt-history-drafts.md`.
-
 ## trailing-startup-history-upload.md
 
 - Outcome: `fix code`.
