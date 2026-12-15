@@ -1237,8 +1237,10 @@ pub struct DirectAgentView {
     following: bool,
     /// How many rows had been appended when the reader last saw the bottom (see [`DirectAgentView::appended`]), for
     /// the new-lines pill. A snapshot rebases it (see [`DirectAgentView::output`]), so it is only ever compared with
-    /// the appended count of the same model.
-    seen_end: usize,
+    /// the appended count of the same model. Signed, as the appended count is: a snapshot shorter than the rows counted
+    /// as new before it (one that hides startup notices, or replaces history whose drawers the reader opened) rebases
+    /// it below zero. Clamped there, it shrank the count carried across the snapshot (R-Q76YA).
+    seen_end: isize,
     /// What the last draw laid out.
     drawn: Drawn,
     /// The transcript's scroll offset as the last frame left it, after GPUI's clamp and scroll to the bottom, recorded
@@ -1995,10 +1997,7 @@ impl DirectAgentView {
             DirectAgentOutput::Snapshot(snapshot) => Some(snapshot.run),
             _ => None,
         };
-        let pending = snapshot.then(|| {
-            self.appended(self.transcript.rows().len())
-                .saturating_sub(self.seen_end)
-        });
+        let pending = snapshot.then(|| self.unread(self.transcript.rows().len()));
         // An answer this view gave is no longer on its way once the supervisor resolves its request, even when a new
         // request under the same ID arrives in the same delivery: the batch-end check in `settle_sending` compares IDs
         // alone and would leave that new request busy, unanswerable.
@@ -2035,9 +2034,7 @@ impl DirectAgentView {
         // Settings arrive by a snapshot or a live update, both of which come through here.
         self.retire_settled_refusal();
         if let Some(pending) = pending {
-            self.seen_end = self
-                .appended(self.transcript.rows().len())
-                .saturating_sub(pending);
+            self.seen_end = self.appended(self.transcript.rows().len()) - pending.cast_signed();
         }
         if snapshot {
             self.awaiting_snapshot = false;
@@ -5796,24 +5793,32 @@ impl DirectAgentView {
             lead: usize::from(self.experimental),
             rows,
         };
-        let appended = self.appended(rows);
         if self.following {
             self.scroll.scroll_to_bottom();
-            self.seen_end = appended;
+            self.seen_end = self.appended(rows);
         }
-        appended.saturating_sub(self.seen_end)
+        self.unread(rows)
+    }
+
+    /// The pill's count: the rows appended since the reader last saw the bottom, given that the model lays out as
+    /// `rows` rows now. Only this count stops at zero, never [`DirectAgentView::appended`] or the mark it is compared
+    /// with. A snapshot carries this count across its rebuild, so it carries no shortfall below zero either.
+    fn unread(&self, rows: usize) -> usize {
+        (self.appended(rows) - self.seen_end).max(0).cast_unsigned()
     }
 
     /// How many rows the model has appended, given that it lays out as `rows` rows now: every one of them is still
     /// here, among the rows its trims dropped, or folded away since. The "Earlier transcript not shown" marker is none
     /// of them, and neither is a row a fold opened. Counted since the model was made, rebuilds included, so it means
     /// something only against [`DirectAgentView::seen_end`], which a rebuild rebases.
-    fn appended(&self, rows: usize) -> usize {
+    ///
+    /// It can be negative and is not clamped: the fold count survives a rebuild (R-Q76YA), so drawers opened in
+    /// history a shorter snapshot then replaced leave more fold rows than rows. Clamped at zero, the rows arriving
+    /// after went uncounted until they made up that shortfall.
+    fn appended(&self, rows: usize) -> isize {
         let trimmed = self.transcript.trimmed_rows();
         let marker = self.transcript.earlier_omitted();
-        ((trimmed + rows).cast_signed() - isize::from(marker) - self.transcript.fold_rows())
-            .max(0)
-            .cast_unsigned()
+        (trimmed + rows).cast_signed() - isize::from(marker) - self.transcript.fold_rows()
     }
 
     /// Rows of the last layout left (`gone`, by their index among its rows, the marker left out): a trim dropped them,

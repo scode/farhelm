@@ -304,9 +304,6 @@ consequences.
 
 ## Other: correctness, diagnostics, cleanup, or convenience
 
-- [`trailing-ready-unread-count.md`](trailing-ready-unread-count.md) — A shorter snapshot on reconnect can reduce the
-  unread line count even though you have not read those lines. After Restart it can miss subsequent messages too.
-
 - [`trailing-launch-settings-description.md`](trailing-launch-settings-description.md) — Launch details show requested
   model and effort even if the agent fell back to different settings.
 

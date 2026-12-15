@@ -1,47 +1,5 @@
 # Triage outcomes
 
-## trailing-ready-unread-count.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed on main (`04a8d5a68`) for both sub-items (`ready/r19` and `ready/r39`).
-  `crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md` `R-Q76YA` explicitly requires: (1) "otherwise the rows appended
-  since, and not rows a fold opened, are counted on the `↓ N new lines` pill" (lines 29-30), and (2) "So the count is
-  rebased as the snapshot is applied, not at the next draw: the rows counted as new just before the snapshot are still
-  counted after it" (lines 209-210), with no `open-question:`. Current code contradicts both: 1. (`ready/r19`): In
-  `view.rs:1151-1180`, `seen_end` (`usize`) is rebased via
-  `self.seen_end = self.appended(self.transcript.rows().len()).saturating_sub(pending);`. When a `Ready` snapshot hides
-  startup notices on rebuild (`transcript.rs:269, 287`), `rows` drops without a matching `fold_rows` delta, so
-  `appended` can be smaller than `pending`. `saturating_sub` clamps `seen_end` to `0`, shrinking the unread count shown
-  on the pill even though the user never read those lines. 2. (`ready/r39`): `view.rs:3576-3582` (`appended`) computes
-  `((trimmed + rows).cast_signed() - isize::from(marker) - self.transcript.fold_rows()).max(0).cast_unsigned()`. Because
-  `Transcript::rebuild` (`transcript.rs:263, 287`) preserves `fold_rows` across rebuilds (relied on by
-  `transcript.rs::fold_changes_are_counted_apart_from_new_rows`), expanding drawers while starting (large positive
-  `fold_rows`) followed by a shorter replacement snapshot (e.g. `session/load` + hidden `Ready` checkout notices) makes
-  `(trimmed + rows - marker - fold_rows)` negative; `.max(0)` clamps `appended` to `0`, and subsequent live rows
-  continue clamping to `0` until they overcome the negative deficit, leaving the `↓ N new lines` pill silent. Fix
-  follows directly with no design choice and no spec change: keep `appended` and `seen_end` signed (`isize`) in
-  `view.rs` (removing `.max(0)` in `appended` and `.saturating_sub(pending)` in rebasing, clamping only the final pill
-  delta `(appended - seen_end).max(0) as usize`), while leaving `Transcript::fold_rows` intact. Meets all three
-  conditions of `clearly_settled`. Basis: Clearly settled under `crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md`
-  `R-Q76YA` (no `open-question:`): "otherwise the rows appended since, and not rows a fold opened, are counted on the
-  `↓ N new lines` pill" and "the rows counted as new just before the snapshot are still counted after it." Current code
-  in `crates/gui/farhelm-gui/src/direct_agent/view.rs:1176-1180, 3576-3582` contradicts both via unsigned
-  `saturating_sub(pending)` and `.max(0).cast_unsigned()` clamping. Using signed `isize` for `appended` and `seen_end`
-  fixes both cases directly with no design choice, no spec edit, and no deliberate code choice overturned.
-- Decision: Recorded without asking under the clearly settled rule (`review_feedback_queue/.agents/triage.md`,
-  "Preparing each item"). The maintainer subsequently replaced the 100-line size gate with the actual-complexity gate.
-- Completion criteria: Keep `DirectAgentView::appended` and `DirectAgentView::seen_end` signed (`isize`) in
-  `crates/gui/farhelm-gui/src/direct_agent/view.rs` so rebasing across a shorter `Ready` or replacement snapshot
-  preserves the exact pre-snapshot `pending` count and immediately counts subsequent live rows without clamping at zero,
-  while preserving `Transcript::fold_rows` across rebuilds. Add regression tests for both (1) a shorter `Ready` snapshot
-  preserving an existing scrolled-up unread count and (2) later live output incrementing from zero after expanded
-  drawers are replaced by a shorter `Ready` snapshot. Enforce `R-Q76YA` with no spec changes. Size gate: block and
-  return to the maintainer if the diff exceeds about 100 lines (code, tests, and docs, excluding `TRIAGE_OUTCOMES.md`,
-  queue removal, and changelog fragment). If execution reveals significant complexity the plan didn’t anticipate, use
-  `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and
-  its index entry.
-- Execution: planned in `plans/queue/direct-agent-surface-and-composer.md`.
-
 ## trailing-launch-settings-description.md
 
 - Outcome: `fix spec+code`.
