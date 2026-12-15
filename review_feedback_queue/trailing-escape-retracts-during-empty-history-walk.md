@@ -53,13 +53,33 @@ How to verify: inspect `DirectAgentView::escape` and `DirectAgentView::put_back`
 prompt with attachments, types a draft, presses Up onto the empty history entry, and presses Escape.
 
 Fix: add `&& self.history.is_none()` to the `EscTarget::Held(shown)` guard in `DirectAgentView::escape`, matching
-`DirectAgentView::put_back`, and add a regression test.
+`DirectAgentView::put_back`, align `R-DBDAA`'s empty-editor wording in
+`crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md` with `R-A70GF` and `R-1S9PD`, and add a regression test.
+
+### Additional confirmation and spec-wording gap (`#5620`, `847c8a9b`)
+
+Reviewer record `prompt-history-and-editor/f4` (finding, log line 4); location:
+`crates/gui/farhelm-gui/src/direct_agent/view.rs:2760-2774` (at commit `27185613b46b5f8f103e7b3a0de324135954d70e` and
+tip `847c8a9bd7b5b2deb3766e8dfa6d66dd9a8b5f90`).
+
+- Confirmed `DirectAgentView::escape` (`view.rs:2766`) still omits `self.history.is_none()` after `#5620` tightened
+  `DirectAgentView::put_back` (`view.rs:3762-3765`) and updated `R-A70GF` and `R-1S9PD` to define an empty editor as
+  having no history walk under way.
+- Additional substance: `R-DBDAA` in `crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md` still defines Escape's
+  empty-editor check as "no text, no chips and no upload under way" without naming an active history walk, leaving it
+  out of sync with `R-A70GF` and `R-1S9PD`.
 
 ### Provenance
 
 Trailing code review of `eb65f30ac97ace103892d916d4adaabb1ef9858b..fd420b4433d26e7b688db05d842c1979532731c4` (run
 `eb3a347b-f6e7-4660-8130-28db9ff8cef3`), Antigravity CLI `agy -p` (`gemini-4-neon` at high effort) under
-`persistent-review`.
+`persistent-review`:
 
 - `gui-direct-agent-view/f3` (finding, `escape()` remainder after `#5620`), group `gui-direct-agent-view`, findings log
   line 8
+
+Extended by trailing code review of `fd420b4433d26e7b688db05d842c1979532731c4..847c8a9bd7b5b2deb3766e8dfa6d66dd9a8b5f90`
+(run `e1bf850f-3543-4a79-93dd-fee336dbfec0`), Antigravity CLI `agy -p` (`gemini-4-neon` at high effort) under
+`persistent-review`:
+
+- `prompt-history-and-editor/f4` (finding), group `prompt-history-and-editor`, findings log line 4
