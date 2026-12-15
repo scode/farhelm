@@ -7201,6 +7201,133 @@ fn output_while_the_view_is_not_drawn_is_counted_across_a_reattach(cx: &mut Test
     assert_eq!(h.pill().as_deref(), Some("↓ 3 new lines"));
 }
 
+/// A checkout-preparation notice of `lines` rows, `prep 1` to `prep <lines>` prefixed by `tag`.
+fn prep_lines(tag: &str, lines: usize) -> DirectAgentOutput {
+    checkout_prep(
+        &(1..=lines)
+            .map(|line| format!("{tag} prep {line}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+}
+
+/// Why: R-Q76YA: the rows counted as new before a reattach's snapshot are still counted after it. A snapshot that is
+/// the first to say the agent is ready hides the startup notices in its rebuild, which no fold change accounts for, so
+/// it can hold fewer rows than were counted as new just before it. The view rebased its mark with an unsigned
+/// subtraction that stopped at zero there, and the pill shrank to the rows the snapshot holds, though the reader had
+/// read none of the rows it had announced.
+///
+/// Spec: with the agent starting and 40 rows of checkout notices, scrolled to the top; 60 more notice rows arrive and
+/// the pill reads `↓ 60 new lines`. The link drops and the reattach's snapshot says the agent is ready, holding both
+/// notices (now hidden) and a 40-line reply; the reader is still scrolled up and the pill still reads
+/// `↓ 60 new lines`.
+#[gpui::test]
+fn a_shorter_ready_snapshot_keeps_a_scrolled_up_readers_count(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(in_phase(
+        DirectAgentPhase::Starting,
+        snapshot(vec![prep_lines("a", 40)], None, Vec::new()),
+    ));
+    h.wheel(100_000.);
+    settle(h.cx);
+    let (top, max) = h.scroll();
+    assert!(
+        top == px(0.) && max > px(0.),
+        "the premise: scrolled to the top"
+    );
+    h.send(prep_lines("b", 60));
+    assert_eq!(h.pill().as_deref(), Some("↓ 60 new lines"), "the premise");
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(snapshot(
+        vec![prep_lines("a", 40), prep_lines("b", 60), long_reply(40)],
+        None,
+        Vec::new(),
+    ));
+    assert_eq!(
+        h.rows().len(),
+        40,
+        "the premise: the ready snapshot hid the notices, leaving fewer rows than were counted"
+    );
+    let (offset, max) = h.scroll();
+    assert!(offset > -max, "the premise: still scrolled up");
+    assert_eq!(h.pill().as_deref(), Some("↓ 60 new lines"));
+}
+
+/// Why: R-Q76YA: the pill counts rows that arrive, and a drawer the user opened is none. The rows drawers opened stay
+/// counted as fold changes across a rebuild, so a snapshot that replaces history whose drawers the reader opened (a
+/// load while the agent starts, then the first ready snapshot) can leave fewer rows than the fold changes added. The
+/// appended count then fell below zero, a clamp held it at zero, and live output after the reattach drew no pill
+/// until it made up the shortfall.
+///
+/// Spec: with the agent starting, a checkout notice, ten finished reads (folded) and a 40-line reply, scrolled to the
+/// top; opening all ten drawers adds 50 rows and draws no pill. The link drops and the reattach's ready snapshot holds
+/// the notice (hidden) and a 40-line reply alone, with no pill; the reader is still scrolled up, and a one-line notice
+/// after it reads `↓ 1 new line`.
+#[gpui::test]
+fn live_output_after_a_shorter_ready_snapshot_counts_at_once(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let mut transcript = vec![checkout_prep("Cloning into 'app'...")];
+    for n in 0..10 {
+        let id = format!("r{n}");
+        transcript.extend([running_read(&id), read_finished(&id)]);
+    }
+    transcript.push(long_reply(40));
+    h.attach(in_phase(
+        DirectAgentPhase::Starting,
+        snapshot(transcript, None, Vec::new()),
+    ));
+    h.wheel(100_000.);
+    settle(h.cx);
+    let (top, max) = h.scroll();
+    assert!(
+        top == px(0.) && max > px(0.),
+        "the premise: scrolled to the top"
+    );
+    let heads = h
+        .rows()
+        .iter()
+        .enumerate()
+        .filter_map(|(index, row)| row.drawer.as_ref().map(|_| index))
+        .collect::<Vec<_>>();
+    assert_eq!(heads.len(), 10, "the premise: ten drawers");
+    let folded = h.rows().len();
+    // From the last up, so opening one moves none of the heads still to open.
+    for &head in heads.iter().rev() {
+        h.click_drawer(head);
+    }
+    assert_eq!(
+        h.rows().len(),
+        folded + 50,
+        "the premise: the drawers opened"
+    );
+    assert_eq!(
+        h.pill(),
+        None,
+        "the premise: opening drawers is no new output"
+    );
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(snapshot(
+        vec![checkout_prep("Cloning into 'app'..."), long_reply(40)],
+        None,
+        Vec::new(),
+    ));
+    assert_eq!(
+        h.rows().len(),
+        40,
+        "the premise: fewer rows than the opened drawers added"
+    );
+    let (offset, max) = h.scroll();
+    assert!(offset > -max, "the premise: still scrolled up");
+    assert_eq!(h.pill(), None, "the premise: nothing new yet");
+    h.send(DirectAgentOutput::Notice {
+        kind: NoticeKind::Info,
+        text: "one".into(),
+    });
+    assert_eq!(h.pill().as_deref(), Some("↓ 1 new line"));
+}
+
 /// Why: R-Q76YA and R-W4Y0S: a fold belongs to one call, and a stream ID names one call (R-5B6V2). A drawer the user
 /// opens must not open another call's, and the drawers a call has because the agent reported its start again must
 /// fold and open together. Neither counts as new output: the rows a fold opens are not rows that arrived.
