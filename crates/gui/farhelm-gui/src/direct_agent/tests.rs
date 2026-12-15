@@ -2844,6 +2844,407 @@ fn a_cut_off_prompt_comes_back_with_its_chips_under_the_names_they_showed(cx: &m
     );
 }
 
+impl Harness<'_> {
+    /// Send `text` (with whatever chips the editor holds) on a live, idle agent, drop the link before any answer, and
+    /// reattach to a snapshot that neither delivered nor holds it, so the prompt comes back into the empty editor. The
+    /// premise every test of the put-back note's lifetime starts from: the prompt is back, and the note says so.
+    fn put_back_by_a_reconnect(&mut self, text: &str) {
+        self.submit(text);
+        assert_eq!(self.sent().len(), 1, "the premise: the prompt went out");
+        self.fake().drop_proven_link();
+        settle(self.cx);
+        self.attach(snapshot(Vec::new(), None, Vec::new()));
+        assert_eq!(
+            self.read(|view, cx| view.draft(cx)).as_deref(),
+            Some(text),
+            "the premise: the prompt is back in the editor"
+        );
+        assert_eq!(
+            test_support::label(self.cx, NOTE_ID).as_deref(),
+            Some(UNSENT_TEXT),
+            "the premise: the note says the prompt is back in the editor"
+        );
+    }
+}
+
+/// Why: the note over a prompt a reconnect put back says "it is back in the editor" (R-A70GF). A review found it
+/// outliving the prompt: cleared with Ctrl+C or erased by hand, the editor read empty under a note still claiming the
+/// prompt was in it. The note must go once the editor holds nothing of the prompt, and not before, since a prompt
+/// partly edited is still the one the note brought back.
+///
+/// Spec: `deploy it` cut off by a reconnect comes back under the unconfirmed note, and Ctrl+C empties the editor and
+/// removes the note. `check it`, cut off the same way, comes back under the note; one Backspace at its end keeps the
+/// note, and erasing the rest of the text removes it. Nothing is resent.
+#[gpui::test]
+fn emptying_the_editor_retires_the_note_that_a_prompt_is_back_in_it(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+
+    h.put_back_by_a_reconnect("deploy it");
+    keys(h.cx, "ctrl-c");
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
+    assert!(!h.has_element(NOTE_ID), "Ctrl+C's clear retired the note");
+
+    h.put_back_by_a_reconnect("check it");
+    // A put-back prompt leaves the cursor at its start.
+    keys(h.cx, "end backspace");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("check i")
+    );
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some(UNSENT_TEXT),
+        "a partly edited prompt is still the one put back"
+    );
+    keys(h.cx, &["backspace"; 7].join(" "));
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
+    assert!(!h.has_element(NOTE_ID), "erasing the text retired the note");
+    assert!(h.sent().is_empty(), "nothing is resent");
+}
+
+/// Why: Enter sends whatever chips the editor holds, so the chips left from a prompt put back are still that prompt,
+/// and Ctrl+C clears only the text (R-DBDAA). The note must stay over them, the same notion of an occupied editor that
+/// keeps a put-back out of one holding chips alone (R-A70GF), and go with the last of them: removed by its button, it
+/// leaves an empty editor that a note claiming the prompt is there would misdescribe.
+///
+/// Spec: `look at this` sent with `Cargo.toml` and cut off by a reconnect comes back with its chip under the
+/// unconfirmed note. Ctrl+C empties the text and keeps the chip and the note; removing the chip with its button leaves
+/// the editor empty and the note gone.
+#[gpui::test]
+fn the_note_over_a_put_back_prompt_goes_with_its_last_chip(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.attach_file(real_file(), "/srv/up/Cargo.toml");
+    h.put_back_by_a_reconnect("look at this");
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/Cargo.toml"]);
+
+    keys(h.cx, "ctrl-c");
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/Cargo.toml"]);
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some(UNSENT_TEXT),
+        "the chip is still the prompt put back"
+    );
+
+    // The first chip, sent with the prompt, was 0; the one put back is the next.
+    assert!(
+        h.has_element("direct-agent-chip-1"),
+        "the premise: the put-back chip's button is drawn"
+    );
+    click(h.cx, "direct-agent-chip-1");
+    assert!(h.read(|view, _| view.chips().is_empty()));
+    assert!(
+        !h.has_element(NOTE_ID),
+        "removing the last chip retired the note"
+    );
+    assert!(h.sent().is_empty(), "nothing is resent");
+}
+
+/// Why: `/clear` empties the editor and opens a new conversation, the chips kept for the next prompt (R-QHC43). A
+/// review found the note over a prompt a reconnect put back surviving it, so the cleared conversation opened under a
+/// claim that the earlier prompt was still in the editor. Typing over the prompt never emptied the editor, so it leaves
+/// the note, but dispatching `/clear` must retire it, even with the prompt's chip still there.
+///
+/// Spec: `look at this` sent with `Cargo.toml` and cut off by a reconnect comes back with its chip under the
+/// unconfirmed note. With its text selected and `/clear` typed over it, the note still shows; Enter sends exactly
+/// `NewConversation`, empties the editor, keeps the chip and leaves no note.
+#[gpui::test]
+fn clear_retires_the_note_that_a_prompt_is_back_in_the_editor(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.attach_file(real_file(), "/srv/up/Cargo.toml");
+    h.put_back_by_a_reconnect("look at this");
+
+    test_support::select_all_text(h.cx);
+    h.type_in("/clear");
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some(UNSENT_TEXT),
+        "the premise: typing over the prompt never emptied the editor"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/Cargo.toml"]);
+    assert!(!h.has_element(NOTE_ID), "the clear retired the note");
+}
+
+/// Why: R-A70GF. The note naming a prompt beside a draft and the note that a send before `/clear` may not have gone
+/// can each be the only trace of their prompt, and neither prompt is in the editor, so emptying the editor or clearing
+/// the conversation says nothing about it. Retiring the put-back note on those actions must leave both alone.
+///
+/// Spec: `same` is sent, `/clear` dispatched and `check` sent, then `draft` typed; a reattach to a snapshot holding
+/// none of them names `same` as uncertain and `check` beside the draft. Ctrl+C, then `/clear` and Enter, empty the
+/// editor and leave both notes as they were.
+#[gpui::test]
+fn clearing_the_editor_leaves_the_notes_naming_prompts_never_put_back(cx: &mut TestAppContext) {
+    use super::view::UNSENT_NAMED_TEXT;
+
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.submit("same");
+    h.submit("/clear");
+    h.submit("check");
+    assert_eq!(
+        h.sent(),
+        [
+            send_prompt("same"),
+            (DirectAgentInput::NewConversation, true),
+            send_prompt("check")
+        ]
+    );
+    h.type_in("draft");
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    let uncertain = "Delivery uncertain for the prompt before /clear — same";
+    let named = format!("{UNSENT_NAMED_TEXT}check");
+    let notes = |h: &mut Harness<'_>| {
+        (
+            test_support::label(h.cx, UNCERTAIN_ID),
+            test_support::label(h.cx, NOTE_ID),
+        )
+    };
+    let both = (Some(uncertain.to_owned()), Some(named.clone()));
+    assert_eq!(notes(&mut h), both, "the premise: both prompts are named");
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("draft"));
+
+    keys(h.cx, "ctrl-c");
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
+    assert_eq!(notes(&mut h), both, "Ctrl+C's clear left both notes");
+    h.submit("/clear");
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
+    assert_eq!(notes(&mut h), both, "the clear left both notes");
+}
+
+/// Why: the note over a prompt put back can also count others handed back with it, which went to the prompt history
+/// alone (R-A70GF). That count is their only mention, and while a note names prompts only this surface holds, the
+/// session pane keeps the surface when the user looks away (`names_unsent_work`). Once the put-back prompt leaves the
+/// editor the note must stop saying it is there, and keep the count.
+///
+/// Spec: `a` and `b` sent while idle and cut off by a reconnect whose snapshot holds neither put `a` back under the
+/// unconfirmed note counting 1 more. Ctrl+C leaves the note `1 prompt, unconfirmed when the connection dropped, is in
+/// the prompt history (Up).`, still naming unsent work, and so does `/clear` after it; Up then reaches `b`.
+#[gpui::test]
+fn emptying_the_editor_keeps_the_count_of_prompts_left_in_the_history(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.submit("a");
+    h.submit("b");
+    assert_eq!(h.sent(), [send_prompt("a"), send_prompt("b")]);
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("a"));
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID),
+        Some(format!(
+            "{UNSENT_TEXT}{}",
+            more_text(HandedBack::CutOff, 1, HandedBack::CutOff)
+        )),
+        "the premise: the note puts one back and counts the other"
+    );
+
+    let others =
+        "1 prompt, unconfirmed when the connection dropped, is in the prompt history (Up).";
+    keys(h.cx, "ctrl-c");
+    assert_eq!(test_support::label(h.cx, NOTE_ID).as_deref(), Some(others));
+    assert!(h.read(|view, _| view.names_unsent_work()));
+    h.submit("/clear");
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some(others),
+        "the clear left the count"
+    );
+    let mut walked = Vec::new();
+    for _ in 0..4 {
+        keys(h.cx, "up");
+        walked.extend(h.read(|view, cx| view.draft(cx)));
+    }
+    assert!(walked.iter().any(|draft| draft == "b"), "{walked:?}");
+}
+
+impl Harness<'_> {
+    /// Leave `text` in the prompt history as a draft cleared with Ctrl+C, so a later walk has an entry to show that is
+    /// neither the put-back prompt nor anything on its way.
+    fn clear_into_history(&mut self, text: &str) {
+        self.type_in(text);
+        keys(self.cx, "ctrl-c");
+        assert_eq!(
+            self.read(|view, cx| view.draft(cx)).as_deref(),
+            Some(""),
+            "the premise: Ctrl+C cleared the draft into the history"
+        );
+    }
+}
+
+/// Why: an edit during a history walk makes the edited entry the draft and drops the draft the walk set aside for good
+/// (R-F8PMQ). When that set-aside draft was a prompt put back by a reconnect, the prompt is gone from the editor though
+/// the editor now holds text, so the note claiming it is back there must go. A review found it staying.
+///
+/// Spec: `earlier` is typed and cleared into the prompt history; `deploy it` cut off by a reconnect comes back under
+/// the unconfirmed note. Up shows `earlier` with the note still there; typing into it leaves a draft holding `earlier`
+/// and no note, and Down no longer brings `deploy it` back.
+#[gpui::test]
+fn an_edit_to_a_walked_entry_retires_the_note_over_a_put_back_prompt(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.clear_into_history("earlier");
+    h.put_back_by_a_reconnect("deploy it");
+
+    keys(h.cx, "up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("earlier"),
+        "the premise: Up walked to the earlier entry"
+    );
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some(UNSENT_TEXT),
+        "a walk is not an edit: the put-back prompt is still the draft it set aside"
+    );
+    h.type_in("x");
+    let draft = h.read(|view, cx| view.draft(cx)).unwrap_or_default();
+    assert!(
+        draft.contains("earlier") && draft.contains('x'),
+        "{draft:?}"
+    );
+    assert!(
+        !h.has_element(NOTE_ID),
+        "the edit dropped the put-back prompt"
+    );
+    keys(h.cx, "end down");
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some(draft));
+    assert!(h.sent().is_empty(), "nothing is resent");
+}
+
+/// Why: a chip's remove button works during a history walk, while the editor shows an entry rather than the draft the
+/// walk set aside. Whether the put-back note stays depends on that draft, which Down brings back, not on the entry:
+/// with the put-back prompt's text still set aside, removing its last chip leaves that text to come back, and the note
+/// must stay over it.
+///
+/// Spec: `earlier` is typed and cleared into the prompt history; `look at this` sent with `Cargo.toml` and cut off by a
+/// reconnect comes back with its chip under the unconfirmed note. Up shows `earlier`; removing the chip keeps the note;
+/// Down brings `look at this` back, still under the note.
+#[gpui::test]
+fn removing_the_last_chip_mid_walk_keeps_the_note_while_the_set_aside_draft_has_text(
+    cx: &mut TestAppContext,
+) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.clear_into_history("earlier");
+    h.attach_file(real_file(), "/srv/up/Cargo.toml");
+    h.put_back_by_a_reconnect("look at this");
+
+    keys(h.cx, "up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("earlier"),
+        "the premise: Up walked to the earlier entry"
+    );
+    // The first chip, sent with the prompt, was 0; the one put back is the next.
+    click(h.cx, "direct-agent-chip-1");
+    assert!(h.read(|view, _| view.chips().is_empty()));
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some(UNSENT_TEXT),
+        "the set-aside draft still holds the put-back prompt's text"
+    );
+    keys(h.cx, "end down");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("look at this")
+    );
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some(UNSENT_TEXT)
+    );
+}
+
+/// Why: the companion of the test above for a put-back prompt of files alone. Its set-aside draft is empty, so removing
+/// its last chip during a walk leaves nothing of it for Down to bring back, and the note claiming it is in the editor
+/// must go though the editor shows an entry's text.
+///
+/// Spec: `earlier` is typed and cleared into the prompt history; `Cargo.toml` sent alone and cut off by a reconnect
+/// comes back as a chip under the unconfirmed note. Up shows `earlier`; removing the chip removes the note.
+#[gpui::test]
+fn removing_the_last_chip_of_a_files_only_put_back_mid_walk_retires_the_note(
+    cx: &mut TestAppContext,
+) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.clear_into_history("earlier");
+    h.attach_file(real_file(), "/srv/up/Cargo.toml");
+    h.put_back_by_a_reconnect("");
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/Cargo.toml"]);
+
+    keys(h.cx, "up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("earlier"),
+        "the premise: Up walked to the earlier entry"
+    );
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some(UNSENT_TEXT),
+        "the premise: the walk left the note"
+    );
+    click(h.cx, "direct-agent-chip-1");
+    assert!(h.read(|view, _| view.chips().is_empty()));
+    assert!(
+        !h.has_element(NOTE_ID),
+        "nothing of the put-back prompt is left"
+    );
+}
+
+/// Why: an upload under way is the user's new offer, not part of the prompt put back, so it must not keep the note
+/// claiming that prompt is in the editor once its text and chips are gone; nor may the note come back when the upload
+/// lands as a chip.
+///
+/// Spec: `deploy it` cut off by a reconnect comes back under the unconfirmed note. With a dropped file's upload still
+/// under way, Ctrl+C empties the editor and removes the note; the upload then finishes as a chip, and no note returns.
+#[gpui::test]
+fn an_upload_under_way_does_not_hold_the_note_over_a_cleared_prompt(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.put_back_by_a_reconnect("deploy it");
+
+    h.drop_file(&real_file());
+    let upload = h.upload(UploadSource::File(real_file()));
+    assert!(
+        h.read(|view, _| view.chips().is_empty()),
+        "the premise: the upload is still under way"
+    );
+    keys(h.cx, "ctrl-c");
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
+    assert!(
+        !h.has_element(NOTE_ID),
+        "the upload under way did not hold the note"
+    );
+
+    upload.answer(Ok("/srv/up/Cargo.toml".into()));
+    settle(h.cx);
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/Cargo.toml"]);
+    assert!(
+        !h.has_element(NOTE_ID),
+        "the finished upload brought no note back"
+    );
+}
+
 /// Why: a prompt of attachments alone has empty text, and so does every other such prompt. A review found a reconnect
 /// settling one by text alone (R-A70GF): an earlier prompt of other files at the end of the snapshot's transcript made
 /// the lost one read as delivered, so it vanished, files and all, with no note. Its attachments must count as much as

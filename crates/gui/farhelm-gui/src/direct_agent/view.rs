@@ -80,6 +80,12 @@
 //! alone, so its attachments do not come back, and the note says how many to attach again
 //! ([`DirectAgentView::put_back`]).
 //!
+//! The note over a prompt put back in the editor says it is back there, so it goes once that stops being true: when
+//! the user empties the editor of text and chips (typing, Ctrl+C, removing chips) or dispatches `/clear`, which
+//! empties it and leaves any chips to the next prompt. A count of others handed back with it stays, since those are
+//! still only in the prompt history ([`DirectAgentView::put_back_gone`]). Notes naming a prompt that never went into
+//! the editor keep their own lifetimes.
+//!
 //! Farhelm's `/clear` discards the supervisor's queue (R-QHC43), which reports one count and empties every viewer's
 //! list with a live update; the view discards nothing and counts nothing of its own.
 //!
@@ -487,11 +493,10 @@ pub(crate) const RETRACTED_TEXT: &str = "Taken back from the queue; it is back i
 /// The prompt history keeps text alone, so with `files` the words also say how many attachments those others carried,
 /// for the user to attach again; a named prompt's note says that in its own words instead ([`named_text`]).
 pub(crate) fn more_unsent_text(lead: HandedBack, more: More, files: bool) -> String {
-    let lost = match (more.count, more.files) {
-        (_, 0) => String::new(),
-        _ if !files => String::new(),
-        (1, files) => format!(" without its {}", files_text(files)),
-        (_, files) => format!(" without their {}", files_text(files)),
+    let lost = if files {
+        lost_files_text(more)
+    } else {
+        String::new()
     };
     let count = more.count;
     match more.why {
@@ -500,17 +505,51 @@ pub(crate) fn more_unsent_text(lead: HandedBack, more: More, files: bool) -> Str
             count => format!(" {count} more are in the prompt history (Up){lost}."),
         },
         Some(why) => {
-            let why = match why {
-                HandedBack::Retracted => "taken back from the queue",
-                HandedBack::Refused => "not taken by the agent's host",
-                HandedBack::CutOff => "unconfirmed when the connection dropped",
-            };
+            let why = handed_back_text(why);
             match count {
                 1 => format!(" 1 more, {why}, is in the prompt history (Up){lost}."),
                 count => format!(" {count} more, {why}, are in the prompt history (Up){lost}."),
             }
         }
         None => format!(" {count} more came back to the prompt history (Up){lost}."),
+    }
+}
+
+/// The note left for the prompts handed back to the prompt history beside one put back in the editor, once the user
+/// has emptied the editor of that one or dispatched `/clear` ([`Unsent::Others`]). The note can no longer lead with
+/// "it is back in the editor", so it counts these on their own, with why they came back and how many attachments to
+/// add again, as [`more_unsent_text`] does after that lead.
+fn others_unsent_text(more: More) -> String {
+    let lost = lost_files_text(more);
+    let (prompts, verb) = match more.count {
+        1 => ("1 prompt".to_owned(), "is"),
+        count => (format!("{count} prompts"), "are"),
+    };
+    match more.why {
+        Some(why) => format!(
+            "{prompts}, {}, {verb} in the prompt history (Up){lost}.",
+            handed_back_text(why)
+        ),
+        None => format!("{prompts} came back to the prompt history (Up){lost}."),
+    }
+}
+
+/// Why a prompt came back, in the words the notes counting prompts in the prompt history use.
+fn handed_back_text(why: HandedBack) -> &'static str {
+    match why {
+        HandedBack::Retracted => "taken back from the queue",
+        HandedBack::Refused => "not taken by the agent's host",
+        HandedBack::CutOff => "unconfirmed when the connection dropped",
+    }
+}
+
+/// " without its 1 file" or " without their N files" for the attachments `more`'s prompts lost on their way to the
+/// prompt history, which keeps text alone; empty when they carried none.
+fn lost_files_text(more: More) -> String {
+    match (more.count, more.files) {
+        (_, 0) => String::new(),
+        (1, files) => format!(" without its {}", files_text(files)),
+        (_, files) => format!(" without their {}", files_text(files)),
     }
 }
 
@@ -868,7 +907,14 @@ enum EscTarget {
 enum Unsent {
     /// A handed-back prompt put back in the editor, attachments included; `more` others went to the prompt history
     /// without their attachments. Never left for a lone taken-back prompt, which the user asked for.
+    ///
+    /// The note says the prompt "is back in the editor", so it lasts only while that can still be true: emptying the
+    /// editor of text and chips (an edit, Ctrl+C or a chip's removal) or dispatching `/clear` retires it
+    /// ([`DirectAgentView::put_back_gone`]), leaving [`Unsent::Others`] when `more` counts any others.
     Restored { why: HandedBack, more: More },
+    /// What is left of [`Unsent::Restored`] once its prompt is gone from the editor: the others handed back with it are
+    /// still only in the prompt history, so the note keeps counting them ([`others_unsent_text`]).
+    Others(More),
     /// A handed-back prompt named because the editor already held a draft, or because it may have reached the agent
     /// already: it and `more` others went to the prompt history, text only, and `files` counts the attachments none of
     /// them got back, its own and theirs.
@@ -1497,7 +1543,12 @@ impl DirectAgentView {
     /// counted: the kept draft holds it.
     pub(crate) fn names_unsent_work(&self) -> bool {
         let named = match &self.unsent {
-            Some(Unsent::Replaced(_) | Unsent::Dropped(..) | Unsent::Named { .. }) => true,
+            Some(
+                Unsent::Replaced(_)
+                | Unsent::Dropped(..)
+                | Unsent::Named { .. }
+                | Unsent::Others(_),
+            ) => true,
             Some(Unsent::Restored { more, .. }) => more.count > 0,
             None => false,
         };
@@ -2998,8 +3049,11 @@ impl DirectAgentView {
                 self.slash.lost = None;
                 self.history = None;
                 self.keep_draft(cx);
-                // `set_text` raises no edit, so close a menu the cleared draft had open here: left open over an empty
-                // editor it would be a blank surface that takes the next Escape, and a history walk would fill it.
+                // `set_text` raises no edit, so what an edit emptying the editor would do happens here: a put-back
+                // note goes unless chips remain, and a menu the cleared draft had open closes, since left open over
+                // an empty editor it would be a blank surface that takes the next Escape, and a history walk would
+                // fill it.
+                self.retire_put_back_if_emptied(cx);
                 self.follow_slash(false, window, cx);
             }
             // The field takes Ctrl+C with nothing selected either way (`TextInput::on_interrupt`), so whether a turn
@@ -3107,6 +3161,36 @@ impl DirectAgentView {
                 .composer
                 .as_ref()
                 .is_some_and(|composer| !composer.state.text(cx).is_empty())
+    }
+
+    /// The prompt [`Unsent::Restored`] says is back in the editor no longer is: retire that claim, keeping the count of
+    /// the others handed back with it ([`Unsent::Others`]), which are still only in the prompt history. Every other
+    /// note keeps its own lifetime: a prompt named beside a draft, one dropped or replaced, and the uncertainty about a
+    /// send before `/clear` were never in the editor, and the note can be their only trace (R-A70GF).
+    fn put_back_gone(&mut self) {
+        let more = match &self.unsent {
+            Some(Unsent::Restored { more, .. }) => *more,
+            _ => return,
+        };
+        self.unsent = (more.count > 0).then_some(Unsent::Others(more));
+    }
+
+    /// After the user's own change to the draft (an edit, Ctrl+C's clear, a chip's removal), retire the put-back note
+    /// once the editor holds nothing of the prompt it names: no text and no chips ([`Self::has_draft`]), the same
+    /// notion of empty that keeps a put-back out of an editor holding chips alone. A partly edited prompt, or its chips
+    /// left after its text went, is still what the note brought back, and Enter would send it. Mid-walk the editor
+    /// shows a history entry, so the text that counts is the draft the walk set aside ([`Browse::draft`]), which Down
+    /// brings back: a chip removed then leaves the note only while that draft holds text. (An edit ends the walk and
+    /// drops that draft first, which `composer_changed` handles itself.) Uploads still under way are the user's new
+    /// offer, not the put-back prompt, and do not hold the note.
+    fn retire_put_back_if_emptied(&mut self, cx: &App) {
+        let emptied = match &self.history {
+            Some(walk) => self.chips.is_empty() && walk.draft.is_empty(),
+            None => !self.has_draft(cx),
+        };
+        if emptied {
+            self.put_back_gone();
+        }
     }
 
     /// Whether a key or a click may answer the waiting request now (R-N40W8, R-K1HWE). The bar's drawing must be of the
@@ -3489,7 +3573,7 @@ impl DirectAgentView {
     /// (`set_text` reports none), so a draft restored on remount or shown by a history walk never opens the menu
     /// (R-51AQN).
     fn composer_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.history = None;
+        let walked = self.history.take().is_some();
         self.slash.dismissed = false;
         self.slash.lost = None;
         self.clear_refusal = None;
@@ -3510,6 +3594,14 @@ impl DirectAgentView {
         }
         // Kept after the menu followed the edit, so the kept pick is the row the new menu shows.
         self.keep_draft(cx);
+        // An edit during a walk makes the edited entry the draft and drops the one the walk set aside for good
+        // (R-F8PMQ). That set-aside draft held whatever was left of a put-back prompt's text, so only the chips can
+        // still be the prompt the note names, however much text the edited entry holds.
+        if walked && self.chips.is_empty() {
+            self.put_back_gone();
+        } else {
+            self.retire_put_back_if_emptied(cx);
+        }
         // The ask bar's key hints follow whether the editor holds a draft (`has_draft`). A chip's arrival or removal
         // redraws the bar too.
         cx.notify();
@@ -3889,6 +3981,12 @@ impl DirectAgentView {
         self.clear_refusal = None;
         handle.input(attachment, vec![input]);
         state.set_text("", window, cx);
+        if clear {
+            // The editor is empty now, and the chips it keeps belong to the next prompt (R-QHC43), so a note saying a
+            // handed-back prompt is back in the editor would be false over the cleared conversation, even with that
+            // prompt's chips still there. The notes naming prompts that never were in the editor stay (R-A70GF).
+            self.put_back_gone();
+        }
         self.history = None;
         self.keep_draft(cx);
         self.follow_slash(false, window, cx);
@@ -4248,6 +4346,7 @@ impl DirectAgentView {
         if let Some(index) = self.chips.iter().position(|chip| chip.id == id) {
             self.chips.remove(index);
             self.keep_draft(cx);
+            self.retire_put_back_if_emptied(cx);
             cx.notify();
         }
     }
@@ -5582,6 +5681,7 @@ impl DirectAgentView {
                         sentence.text(more_unsent_text(*why, *more, true))
                     }
                 }
+                Unsent::Others(more) => sentence.text(others_unsent_text(*more)),
                 Unsent::Named {
                     why,
                     prompt,
@@ -5605,9 +5705,10 @@ impl DirectAgentView {
             };
             rows.push(
                 warning(NOTE_ROW_ID, sentence)
-                    .when(!matches!(unsent, Unsent::Restored { .. }), |row| {
-                        row.line_clamp(2).text_ellipsis()
-                    })
+                    .when(
+                        !matches!(unsent, Unsent::Restored { .. } | Unsent::Others(_)),
+                        |row| row.line_clamp(2).text_ellipsis(),
+                    )
                     .into_any_element(),
             );
         }
