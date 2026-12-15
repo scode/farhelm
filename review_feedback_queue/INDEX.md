@@ -305,9 +305,6 @@ consequences.
 - [`trailing-clear-discard-covered.md`](trailing-clear-discard-covered.md) — An upload error can cover the last line
   showing how many attachments the host discarded.
 
-- [`trailing-slash-label-handling.md`](trailing-slash-label-handling.md) — The menu delays marking agent labels as
-  untrusted until drawing them. No additional unsafe display was found.
-
 - [`trailing-slash-key-hints.md`](trailing-slash-key-hints.md) — The editor says Enter sends and Escape cancels while
   the command menu uses those keys for other actions.
 

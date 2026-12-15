@@ -59277,3 +59277,33 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `kxskpnyxuvxsroxuuzqonorxvyyvswww`, bookmark
   `plan/direct-agent-slash-menu-origin/11-slash-empty-settings`,
   [#5636](https://github.com/scode/farhelm/pull/5636/changes).
+
+## trailing-slash-label-handling.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed in source on main (04a8d5a6). In crates/gui/farhelm-gui/src/direct_agent/slash.rs:212-230,
+  Entry::Agent { name, description } and Entry::Choice { option_id, id, name, .. } store plain String values copied from
+  farhelm_proto::direct_agent::SessionMeta, and only wrap them in HostText::from_host(...) during rendering in
+  slash::row() (slash.rs:770-808). Similarly, DirectAgentView::current_mode and current_setting (view.rs:3322-3346) read
+  raw String fields from self.transcript.meta() (proto SessionMeta stored in Transcript) and wrap them in
+  HostText::from_host(...) at status-line render time. All existing display paths in slash.rs and view.rs do escape and
+  isolate through HostText/HostSentence (and escaped() for Tab completion), so there is no current unescaped-display
+  vulnerability. However, this departs from crates/gui/farhelm-gui/src/components/CONTRACT.md R-7KPFS ("Host-supplied
+  text is its own type (HostText) from the moment the GUI decodes it.") and the guidance in
+  crates/gui/farhelm-gui/src/host_text.rs:75-81,95-100 ("Call this where the GUI first reads a host-authored field (a
+  session title, a host name, a model name, an error message relayed from a supervisor), not later at drawing time.").
+- Decision: Accepted Q2 per-item recommendation (`fix code`: Wrapping the slash row fields at construction is a very
+  small change in one file that brings the new menu projection in line with the desktop app's host-text type discipline
+  and prevents future regressions.) on the 2026-12-12 triage page (submission 1). The maintainer requires an
+  actual-complexity gate.
+- Completion criteria: Wrap agent-supplied display fields on slash::Entry (name and description in Entry::Agent; id and
+  name in Entry::Choice) in HostText at construction in crates/gui/farhelm-gui/src/direct_agent/slash.rs (using
+  HostText::raw() explicitly where raw values are needed for matching, row IDs, or dispatch, and reusing HostText in
+  slash::row()), aligning Entry with R-7KPFS and R-3K9DF. (Optionally extend to a GUI-side HostText projection of
+  SessionMeta if the maintainer prefers covering view.rs status lookups too.) Add/update unit checks covering the typed
+  projection alongside existing escaping tests. If execution reveals significant complexity the plan didn’t anticipate,
+  use `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file
+  and its index entry.
+- Execution: Fixed as decided. Change `nxssquoxtuxmvrmpssqqtsoyploxnyms`, bookmark
+  `plan/direct-agent-slash-menu-origin/12-slash-label-handling`,
+  [#5639](https://github.com/scode/farhelm/pull/5639/changes).

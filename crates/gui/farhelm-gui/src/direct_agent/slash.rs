@@ -310,21 +310,27 @@ fn breaks_line(ch: char) -> bool {
 }
 
 /// One row the menu offers.
+///
+/// What the agent wrote (a command's name and description, a choice's ID and name) is [`HostText`] from the moment
+/// [`entries`] reads it (R-7KPFS), so a row, its hover help and its accessible name can only draw it escaped. The raw
+/// value is reached through [`HostText::raw`], and only where the agent's own bytes are what counts: matching, row
+/// ids, completion's escaped spelling and what is sent (R-3K9DF). The option's ID is never drawn, so it stays a plain
+/// string for dispatch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Entry {
     /// One of Farhelm's own commands, listed whether or not the agent offers what it changes.
     Builtin(Builtin),
     /// A command the agent advertised, as it wrote it.
     Agent {
-        name: String,
-        description: Option<String>,
+        name: HostText,
+        description: Option<HostText>,
     },
     /// One value of the setting a value command chooses.
     Choice {
         command: Builtin,
         option_id: String,
-        id: String,
-        name: String,
+        id: HostText,
+        name: HostText,
         /// The agent's current value.
         active: bool,
     },
@@ -364,8 +370,8 @@ pub(crate) fn entries(query: Query<'_>, meta: &SessionMeta) -> Vec<Entry> {
                 }
                 seen.push(&command.name);
                 entries.push(Entry::Agent {
-                    name: command.name.clone(),
-                    description: command.description.clone(),
+                    name: HostText::from_host(command.name.as_str()),
+                    description: command.description.as_deref().map(HostText::from_host),
                 });
             }
             entries
@@ -395,8 +401,8 @@ pub(crate) fn entries(query: Query<'_>, meta: &SessionMeta) -> Vec<Entry> {
                 entries.push(Entry::Choice {
                     command,
                     option_id: option.id.clone(),
-                    id: choice.id.clone(),
-                    name: choice.name.clone(),
+                    id: HostText::from_host(choice.id.as_str()),
+                    name: HostText::from_host(choice.name.as_str()),
                     active: choice.id == option.current,
                 });
             }
@@ -415,7 +421,9 @@ pub(crate) fn default_highlight(query: Query<'_>, entries: &[Entry]) -> usize {
             .iter()
             .enumerate()
             .filter_map(|(index, entry)| match entry {
-                Entry::Choice { id, name, .. } => Some((exact_rank(id, name, filter)?, index)),
+                Entry::Choice { id, name, .. } => {
+                    Some((exact_rank(id.raw(), name.raw(), filter)?, index))
+                }
                 _ => None,
             })
             .min()
@@ -657,10 +665,10 @@ impl Entry {
                 }
                 Some(_) => Run::Fill(command.drill_down()),
             },
-            Entry::Agent { name, .. } => Run::Prompt(format!("/{name}")),
+            Entry::Agent { name, .. } => Run::Prompt(format!("/{}", name.raw())),
             Entry::Choice { option_id, id, .. } => Run::SetConfig {
                 option_id: option_id.clone(),
-                value: id.clone(),
+                value: id.raw().to_owned(),
             },
         }
     }
@@ -669,7 +677,7 @@ impl Entry {
     /// every prompt it sends); `None` for Farhelm's own rows and for choices, which send no prompt.
     pub(crate) fn command_name(&self) -> Option<&str> {
         match self {
-            Entry::Agent { name, .. } => Some(name),
+            Entry::Agent { name, .. } => Some(name.raw()),
             Entry::Builtin(_) | Entry::Choice { .. } => None,
         }
     }
@@ -686,9 +694,13 @@ impl Entry {
         match self {
             Entry::Builtin(Builtin::Clear) => "/clear".to_owned(),
             Entry::Builtin(command) => command.drill_down(),
-            Entry::Agent { name, .. } if Builtin::named(name).is_some() => format!("/{name}"),
-            Entry::Agent { name, .. } => format!("/{} ", escaped(name)),
-            Entry::Choice { command, id, .. } => format!("/{} {}", command.name(), escaped(id)),
+            Entry::Agent { name, .. } if Builtin::named(name.raw()).is_some() => {
+                format!("/{}", name.raw())
+            }
+            Entry::Agent { name, .. } => format!("/{} ", escaped(name.raw())),
+            Entry::Choice { command, id, .. } => {
+                format!("/{} {}", command.name(), escaped(id.raw()))
+            }
         }
     }
 }
@@ -1059,8 +1071,8 @@ impl Completed {
     pub(crate) fn of(entry: &Entry) -> Option<Completed> {
         match entry {
             Entry::Agent { name, .. } => Some(Completed {
-                name: name.clone(),
-                spelled: format!("/{}", escaped(name)),
+                name: name.raw().to_owned(),
+                spelled: format!("/{}", escaped(name.raw())),
                 restored: false,
                 fallback: None,
             }),
@@ -2046,13 +2058,14 @@ impl Render for SlashMenu {
 pub(crate) fn row_id(entry: &Entry) -> SharedString {
     match entry {
         Entry::Builtin(builtin) => format!("{MENU_ID}-{}", builtin.name()).into(),
-        Entry::Agent { name, .. } => agent_row_id(name),
-        Entry::Choice { id, .. } => format!("{MENU_ID}-choice-{id}").into(),
+        Entry::Agent { name, .. } => agent_row_id(name.raw()),
+        Entry::Choice { id, .. } => format!("{MENU_ID}-choice-{}", id.raw()).into(),
     }
 }
 
-/// [`row_id`] for the agent command `name`, which [`Completed`] needs without the row's description.
-fn agent_row_id(name: &str) -> SharedString {
+/// [`row_id`] for the agent command `name`, which [`Completed`] needs without the row's description, and the view
+/// needs for the agent's `/clear` without building a row for it.
+pub(crate) fn agent_row_id(name: &str) -> SharedString {
     format!("{MENU_ID}-command-{name}").into()
 }
 
@@ -2140,11 +2153,9 @@ fn row(
             HoverHelp::tooltip(builtin.description()),
         ),
         Entry::Agent { name, description } => {
-            let words = words.text("/").host(&HostText::from_host(name.as_str()));
+            let words = words.text("/").host(name);
             let words = match description {
-                Some(description) => words
-                    .text(" — ")
-                    .host(&HostText::from_host(description.as_str())),
+                Some(description) => words.text(" — ").host(description),
                 None => words,
             };
             (
@@ -2253,12 +2264,12 @@ fn pill_slot(width: f32, pill: impl IntoElement) -> impl IntoElement {
 /// `sentence` followed by a choice: its name, then its ID in parentheses when the two differ, both as the agent's
 /// escaped parts (R-67S0N). The row and its hover help name a choice alike through this, so the help shows exactly
 /// what the row would if it were not cut.
-fn choice_words(sentence: HostSentence, id: &str, name: &str) -> HostSentence {
-    let sentence = sentence.host(&HostText::from_host(name));
-    if id == name {
+fn choice_words(sentence: HostSentence, id: &HostText, name: &HostText) -> HostSentence {
+    let sentence = sentence.host(name);
+    if id.raw() == name.raw() {
         sentence
     } else {
-        sentence.text(" (").host(&HostText::from_host(id)).text(")")
+        sentence.text(" (").host(id).text(")")
     }
 }
 
