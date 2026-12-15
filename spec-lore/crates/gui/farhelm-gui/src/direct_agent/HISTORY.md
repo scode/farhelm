@@ -352,5 +352,12 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   announces an attachment before its snapshot, so a frame drawn in between still shows the old transcript, and the
   stream a protocol fault restarts numbers its attachments from 1 again. The count is recorded at the press, as the
   draft is, so a press held through a reconnect cancels too.
+- 2026-12-14 (R-51AQN): Enter on the slash-command menu's default highlight when the agent swapped it out before the
+  next frame was presented (it replaced or reordered its commands, or moved a value command's current choice, so the
+  frame on screen highlighted another row) shows the note asking the user to choose again, keeping the draft and chips,
+  rather than being ignored silently; a default merely scrolled out of view is still brought back into view without a
+  note. Before, both cases scrolled the default into view and said nothing, so a refused Enter read as a lost key.
+  Source: the maintainer's planning answer of 2026-12-13, carried out in PR 01 of the `direct-agent-slash-menu-origin`
+  plan.
 
 retired: R-89Q4W

@@ -1025,6 +1025,14 @@ pub(crate) struct Slash {
     /// frame drawing it highlighted ([`Slash::note_seen`]). A close that loses the pick ([`Slash::lose`]) clears it
     /// too, and the kept draft does not carry it: the lost pick then follows the rule for any lost pick.
     pub(crate) unseen_pick: Option<SharedString>,
+    /// The default highlight Enter last refused because it moved after the frame on screen ([`MovedDefault`]): the
+    /// agent replaced or reordered its commands, or moved a value command's current choice, before a frame drawing the
+    /// new default went up, so the user saw another row highlighted. While it stands, the view keeps up the note asking
+    /// them to choose again (R-51AQN), which would otherwise go at the next draw for want of a pick of theirs. It
+    /// goes with whatever moves or drops the highlight ([`Slash::close`], [`Slash::follow`], [`Slash::lose`], an edit,
+    /// an arrow, Tab, a click) and once the live default is again the row the user saw
+    /// ([`Slash::moved_default_held`]), so it never outlives the draft and menu it was refused over.
+    pub(crate) moved_default: Option<MovedDefault>,
     /// The agent command name Farhelm last wrote into the draft (Tab's completion, or the leading name of a prompt that
     /// went out and was recalled or put back, [`put_back`]), while the draft still bears it out. Unlike the highlight
     /// it survives the menu closing (by the completion itself, Escape, or anything else) and edits after the name, and
@@ -1058,6 +1066,16 @@ pub(crate) struct Slash {
 pub(crate) struct LostPick {
     pub(crate) row: SharedString,
     pub(crate) draft: String,
+}
+
+/// A default highlight Enter refused because it moved since the frame on screen ([`Slash::moved_default`]): the draft
+/// it was refused over, and the row that frame drew highlighted, the one the user saw. That row can be `None` (a frame
+/// that drew nothing highlighted, the live default since appearing), and it need not be listed any more. It counts only
+/// while the draft is still that text, like [`LostPick`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct MovedDefault {
+    pub(crate) draft: String,
+    pub(crate) seen: Option<SharedString>,
 }
 
 /// Why the menu closed without the view closing it ([`Slash::follow`]).
@@ -1105,6 +1123,7 @@ impl Slash {
         };
         let view = cx.weak_entity();
         self.pressed = None;
+        self.moved_default = None;
         self.presented = Frames::default();
         self.drawn = Frames::default();
         self.scroll = ScrollHandle::new();
@@ -1149,6 +1168,7 @@ impl Slash {
         self.opened_on = None;
         self.highlighted = None;
         self.unseen_pick = None;
+        self.moved_default = None;
         self.pressed = None;
     }
 
@@ -1184,6 +1204,7 @@ impl Slash {
         }
         self.highlighted = None;
         self.unseen_pick = None;
+        self.moved_default = None;
         self.dismissed = true;
         Some(Closed::ByUser)
     }
@@ -1194,6 +1215,7 @@ impl Slash {
         self.lost = pick.map(|row| LostPick { row, draft });
         self.highlighted = None;
         self.unseen_pick = None;
+        self.moved_default = None;
     }
 
     /// Whether the highlight is an arrow's pick that no shown frame for `draft` has drawn highlighted
@@ -1262,6 +1284,42 @@ impl Slash {
                 })
         };
         in_view(&self.presented, true) && in_view(&self.drawn, false)
+    }
+
+    /// Why Enter cannot run the default `live` over `draft` when [`Slash::in_view`] says no: `Some` when it moved since
+    /// the frame on screen, which drew another row highlighted (or none), and `None` when it is only out of view (that
+    /// frame drew it highlighted, or no frame for `draft` has gone up yet, so nothing on screen showed another row).
+    /// The two get different answers (R-51AQN): a moved default is refused with a note asking the user to choose
+    /// again, since what they saw highlighted is not what Enter would run (R-2TZ5M), while one the wheel scrolled away
+    /// is brought back into view without a word, the row the user saw being still the one Enter will run.
+    pub(crate) fn moved_default_over(
+        &self,
+        draft: &str,
+        live: &SharedString,
+    ) -> Option<MovedDefault> {
+        let seen = self.presented_rows(draft)?.highlighted;
+        (seen.as_ref() != Some(live)).then(|| MovedDefault {
+            draft: draft.to_owned(),
+            seen,
+        })
+    }
+
+    /// Whether a refused moved default ([`Slash::moved_default`]) still stands over `draft`, with `live` the row the
+    /// live rows highlight by default now. It stands until the live default is again the row the user saw and a shown
+    /// frame for `draft` has drawn that row highlighted, that is until Enter would run the row the user saw. A shown
+    /// frame of the new default does not end it: Enter then runs that default (R-DT3YT, on what is now on screen), and
+    /// running it ends the note with the draft, but the note itself must not vanish in the very frame it first goes up
+    /// in, which is a frame showing the new default.
+    pub(crate) fn moved_default_held(&self, draft: &str, live: Option<&SharedString>) -> bool {
+        self.moved_default
+            .as_ref()
+            .filter(|moved| moved.draft == draft)
+            .is_some_and(|moved| {
+                let shown_again = self.presented.0.borrow().as_ref().is_some_and(|frame| {
+                    frame.rows.draft == draft && frame.rows.highlighted.as_ref() == live
+                });
+                moved.seen.as_ref() != live || !shown_again
+            })
     }
 
     /// The ids of the rows the latest shown frame for `draft` had wholly in view, for tests; `None` when no frame for
@@ -1416,7 +1474,10 @@ impl Frame {
 /// GPUI draws a dirty frame to dispatch a key (R-TS3VJ), and a frame drawn for an agent's withdrawal just before Down
 /// would otherwise count as seen. A shown frame takes effect at the frame request after it goes up, about a frame
 /// later. Until a frame for the current draft has taken effect, the arrows step over the rows as drawn now, which are
-/// then the only rows there are for that draft.
+/// then the only rows there are for that draft. Keys read the record when they arrive, but the view's render reads it
+/// only when it draws, and taking effect changes nothing GPUI redraws for: an admission that changes the shown draft
+/// or highlight therefore asks the view to draw again ([`SlashMenu::recorder`]), so a note waiting on the shown frame
+/// ends on screen as soon as that frame does.
 ///
 /// [`prompt::when_shown`] alone is not exact enough for this: a frame drawn early for a key runs its callback in the
 /// next frame request, which then redraws a dirty window and shows that instead. So a frame is admitted only when a
@@ -1486,7 +1547,8 @@ pub(crate) struct SlashMenu {
     view: WeakEntity<DirectAgentView>,
     /// Where this menu records its frames ([`Frames`]) and its list's scroll, shared with the view's [`Slash`]. The
     /// frames also keep repeats quiet: a frame equal to both the last drawn and the last shown does not ask to learn
-    /// when it is shown, since it changes nothing Enter or the arrows read, and a turn redraws the menu once a second.
+    /// when it is shown, since it changes nothing Enter, the arrows or the view's render read, and a turn redraws the
+    /// menu once a second. The same check ends the redraw an admission asks of the view ([`SlashMenu::recorder`]).
     frames: MenuFrames,
     /// The row last scrolled into view, with the draft it was listed for. The list scrolls only when the highlight moves
     /// or the draft changes, so a wheel scroll is not pulled back on the next redraw (and a turn's once-a-second redraw
@@ -1514,6 +1576,13 @@ impl SlashMenu {
     /// [`Frames`]), and once a frame other than the last is shown, as shown. Frames go up in the order they were drawn,
     /// so the latest shown wins. With `ask_again`, the render asked to scroll a list GPUI had not laid out yet, which it
     /// drops ([`SlashMenu::render`]); once this frame is up, the menu is redrawn so that it asks again.
+    ///
+    /// Admitting a frame whose draft or highlight differs from the shown one before it (or the first for this menu)
+    /// also redraws the [`DirectAgentView`]. Its render retires a note once the frame on screen agrees with it again
+    /// (R-51AQN: a moved default's note ends when a shown frame draws the seen row highlighted again), and a frame going
+    /// up is not itself a change GPUI redraws for, so without this the note stood until unrelated input or output
+    /// redrew the window. A turn's once-a-second redraw adds nothing to this: its menu frame repeats the one recorded,
+    /// asks for no callback, and so admits nothing.
     fn recorder(
         &self,
         rows: Rows,
@@ -1561,29 +1630,49 @@ impl SlashMenu {
                     return;
                 }
                 let mut shown = presented.0.borrow_mut();
-                if scroll.offset().y == frame.offset {
-                    *shown = Some(frame);
-                    return;
-                }
-                // The same rows, but the wheel moved since: `frame` may have gone up (the wheel moved after it did)
-                // or not (it was drawn early for a key and the redraw replaces it). Its rows stand either way, for the
-                // arrows. Which rows the user saw in view is unsure, so keep only those this frame and the one shown
-                // before both had in view. That errs toward refusing a default, and the next frame the wheel leaves
-                // alone is admitted whole. Keeping the older set instead let a scroll away and back within one
-                // gesture leave the frame from before it, with the default in view, as the one shown.
-                let in_view = match shown
-                    .as_ref()
-                    .filter(|old| old.rows.draft == frame.rows.draft)
-                {
-                    Some(old) => frame
-                        .in_view
-                        .iter()
-                        .filter(|row| old.in_view.contains(row))
-                        .cloned()
-                        .collect(),
-                    None => frame.in_view.clone(),
+                // Whether admitting `frame` changes what the view's render reads from the shown frame: its draft and
+                // highlight, by which a note waiting for a frame to go up retires (a moved default's,
+                // [`Slash::moved_default_held`]). Read before `frame` replaces the old record.
+                let retold = shown.as_ref().is_none_or(|old| {
+                    old.rows.draft != frame.rows.draft
+                        || old.rows.highlighted != frame.rows.highlighted
+                });
+                let admitted = if scroll.offset().y == frame.offset {
+                    frame
+                } else {
+                    // The same rows, but the wheel moved since: `frame` may have gone up (the wheel moved after it
+                    // did) or not (it was drawn early for a key and the redraw replaces it). Its rows stand either
+                    // way, for the arrows. Which rows the user saw in view is unsure, so keep only those this frame
+                    // and the one shown before both had in view. That errs toward refusing a default, and the next
+                    // frame the wheel leaves alone is admitted whole. Keeping the older set instead let a scroll away
+                    // and back within one gesture leave the frame from before it, with the default in view, as the
+                    // one shown.
+                    let in_view = match shown
+                        .as_ref()
+                        .filter(|old| old.rows.draft == frame.rows.draft)
+                    {
+                        Some(old) => frame
+                            .in_view
+                            .iter()
+                            .filter(|row| old.in_view.contains(row))
+                            .cloned()
+                            .collect(),
+                        None => frame.in_view.clone(),
+                    };
+                    Frame { in_view, ..frame }
                 };
-                *shown = Some(Frame { in_view, ..frame });
+                *shown = Some(admitted);
+                drop(shown);
+                // GPUI draws only a window something changed, and nothing else changes when a frame goes up: without
+                // this the view never re-reads the record, and a note it retires on a shown frame stays beside a row
+                // it no longer applies to until unrelated input or output redraws the window. Only a changed draft or
+                // highlight asks, since the render reads nothing else from here; the rows in view and the offset are
+                // read by keys, at the key. That also keeps the redraw from looping: the menu frame it draws repeats
+                // this one, so it either asks nothing more (equal to both records) or, after a wheel-narrowed
+                // admission, admits the same draft and highlight again, which asks no further redraw.
+                if retold {
+                    let _ = view.update(cx, |_, cx| cx.notify());
+                }
             });
         }
     }

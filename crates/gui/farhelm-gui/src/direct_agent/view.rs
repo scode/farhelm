@@ -487,7 +487,9 @@ pub(crate) fn named_text(why: HandedBack, more: usize, files: usize) -> String {
 
 /// Falling back to the draft could run Farhelm's `/clear` in place of another pick, or send a partial
 /// filter and its chips as a prompt in place of the agent's `/clear` or of a command an arrow picked that
-/// the agent withdrew before the user saw the menu settle on it.
+/// the agent withdrew before the user saw the menu settle on it. Enter on a default highlight the agent moved before a
+/// frame showing the new one went up gets it too: the command the user saw highlighted is no longer the one Enter would
+/// run (R-51AQN).
 const PICK_GONE_TEXT: &str = "That command is no longer shown. Choose again.";
 
 /// The note naming the first prompt the agent's exit left unsent (see "Prompts and the queue").
@@ -2452,7 +2454,9 @@ impl DirectAgentView {
     /// `/clear`, or for any arrow pick the agent withdrew before a shown frame drew it highlighted (R-51AQN), whether
     /// gone when the arrow reached it or just after. A pick the menu lost when it closed with the editor
     /// ([`slash::Slash::lost`]) counts as a hidden one until the user edits the draft. A recalled or put-back prompt
-    /// goes out as that prompt whatever its own row's state. With no draft
+    /// goes out as that prompt whatever its own row's state. A default highlight runs only once a shown frame drew it
+    /// highlighted and in view: one that moved since that frame is refused with the choose-again note, one merely out
+    /// of view is scrolled back without one. With no draft
     /// ([`Self::has_draft`]: neither text nor chips) Enter answers a waiting request with the option Up and Down
     /// picked. Chips alone are a prompt, sent like any other (R-P8XKC).
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2479,16 +2483,32 @@ impl DirectAgentView {
         // the wheel scrolls the list without moving it, and an unseen target is ignored (R-G9KB0, R-51AQN). Enter then
         // brings the row into view instead, so the next Enter acts on a row the user can see. A row the user chose
         // runs scrolled out of view too (R-51AQN; the arrows' case is R-P2EH0).
+        //
+        // A default that moved since the frame on screen (the agent replaced or reordered its commands, or moved a
+        // value command's current choice, and the frame the user saw highlighted another row) is a refusal the user
+        // must hear about: Enter was aimed at a command that is no longer the one it would run, and a silent no-op
+        // reads as a lost key. That gets the choose-again note, held up past the next draw by the marker
+        // ([`slash::Slash::moved_default`]). A default merely scrolled away is still the row the user saw highlighted,
+        // so bringing it back is answer enough (R-51AQN).
         if self.slash.highlighted.is_none()
             && let Some(entry) = &selected
             && !self.slash.in_view(&text, &slash::row_id(entry))
         {
+            if let Some(moved) = self.slash.moved_default_over(&text, &slash::row_id(entry)) {
+                self.slash.moved_default = Some(moved);
+                self.clear_refusal = Some(PICK_GONE_TEXT);
+            }
             if let Some(index) = shown_open.and_then(|shown| shown.highlighted) {
                 self.slash.bring_into_view(index);
             }
             cx.notify();
             return;
         }
+        // Past the gate, Enter acts on what is on screen (a shown frame drew this default, or the user chose a row), so
+        // a moved default's note has had its answer. Drop its marker now rather than when a run succeeds: a refusal
+        // further on (not connected, not ready, too many files) must not leave "Choose again" standing beside its own
+        // note.
+        self.slash.moved_default = None;
         // An agent command whose name Farhelm wrote (Tab's completion or a put-back prompt) is still the user's pick
         // once the menu has closed over it, as most such completions close it: Enter sends it as a click on its row
         // would, never as whatever the draft reads as when typed (R-51AQN, R-P8XKC). `follow_slash` already drops a
@@ -3057,6 +3077,7 @@ impl DirectAgentView {
             // in ([`slash::Slash::note_seen`]).
             self.slash.unseen_pick = highlighted.clone();
             self.slash.highlighted = highlighted;
+            self.slash.moved_default = None;
             // The kept draft carries the pick, so a view made again before the next edit still knows it (R-51AQN).
             self.keep_draft(cx);
             cx.notify();
@@ -3255,6 +3276,7 @@ impl DirectAgentView {
         self.clear_refusal = None;
         self.slash.highlighted = None;
         self.slash.unseen_pick = None;
+        self.slash.moved_default = None;
         self.slash.pressed = None;
         self.follow_slash(true, window, cx);
         // An agent command Tab completed, or a recalled or put-back prompt, whose name the edit left intact is still
@@ -3479,6 +3501,9 @@ impl DirectAgentView {
         if !self.slash.release(&draft, self.connection, window, cx) {
             return;
         }
+        // A click is the user choosing a row, so a refused moved default's note asks nothing of them any more: the
+        // next draw retires it unless the run that follows says something of its own (R-51AQN).
+        self.slash.moved_default = None;
         match entry.run(self.transcript.meta()) {
             Run::Prompt(text) => {
                 let command = entry.command_name().map(str::to_owned);
@@ -3519,6 +3544,7 @@ impl DirectAgentView {
                 state.set_text_at_end(text, window, cx);
                 self.slash.highlighted = None;
                 self.slash.unseen_pick = None;
+                self.slash.moved_default = None;
                 self.follow_slash(false, window, cx);
                 // Kept once the menu followed the new text, so the kept pick is not the row that filled it. A fill is
                 // the view's change, not an edit, so a history walk goes on over it, and what is kept then is the draft
@@ -3675,6 +3701,7 @@ impl DirectAgentView {
             Entry::Builtin(_) => None,
         };
         self.slash.unseen_pick = None;
+        self.slash.moved_default = None;
         self.slash.completed = slash::Completed::of(entry);
         // Kept only now, with the record, so a view made again on this draft still sends what Tab completed.
         self.keep_draft(cx);
@@ -5581,11 +5608,28 @@ impl Render for DirectAgentView {
         // the warning as soon as Enter would run that row again: the menu's pick shown again, and a
         // completed agent command advertised again, and a lost pick no longer in conflict (the agent
         // advertising Tab's command again, which Enter then sends).
+        //
+        // A refused moved default ([`slash::Slash::moved_default`]) holds no pick of the user's, so "nothing
+        // highlighted" would retire its note at once, in the frame meant to show it. While its marker stands the note
+        // stays, until the live default is the row the user saw again and a shown frame drew it so (the menu asks for
+        // the draw that sees this once it admits that frame, [`slash::SlashMenu::recorder`]). The marker lives
+        // only beside its note: whatever else replaced or cleared the note (a command run, an edit, an arrow) takes
+        // it too.
         if self.clear_refusal == Some(PICK_GONE_TEXT) {
-            let open_pick_back = self.slash.highlighted.is_none()
-                || self
-                    .slash_shown_open(window, cx)
-                    .is_some_and(|shown| shown.selected().is_some());
+            let shown_open = self.slash_shown_open(window, cx);
+            let live_default = shown_open
+                .as_ref()
+                .and_then(|shown| shown.selected().map(slash::row_id));
+            // A menu hidden for want of room takes Enter as closed (R-51AQN), reading the draft as typed, so a note
+            // asking for a choice in it would be false: the hidden menu ends a moved default's note as a close does.
+            let moved_held =
+                shown_open.is_some() && self.slash.moved_default_held(&text, live_default.as_ref());
+            if !moved_held {
+                self.slash.moved_default = None;
+            }
+            let open_pick_back = !moved_held
+                && (self.slash.highlighted.is_none()
+                    || shown_open.is_some_and(|shown| shown.selected().is_some()));
             let completion_back = self.slash.completed.as_ref().is_none_or(|completed| {
                 !completed.intact(&text) || completed.run(&text, self.transcript.meta()).is_some()
             });
@@ -5593,6 +5637,8 @@ impl Render for DirectAgentView {
             if open_pick_back && completion_back && lost_pick_back {
                 self.clear_refusal = None;
             }
+        } else {
+            self.slash.moved_default = None;
         }
         let warnings = self.prompt_warnings();
         // When a long call can take up the whole pane, leave room for the upload strip and one menu row

@@ -194,9 +194,6 @@ consequences.
   — The direct-agent prompt editor reads the clipboard synchronously on paste, breaking file and screenshot attachments
   on Wayland and pasting text labels instead of images on macOS.
 
-- [`trailing-slash-default-live.md`](trailing-slash-default-live.md) — Enter can run a different default command when
-  the agent updates the list before redraw.
-
 - [`trailing-slash-reappearing-pick.md`](trailing-slash-reappearing-pick.md) — Enter can send a command and files while
   the menu still asks you to choose again.
 

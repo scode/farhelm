@@ -14343,7 +14343,8 @@ impl Harness<'_> {
 ///
 /// Spec: with thirty agent commands listed under `/` and the default on Farhelm's `/clear`, a wheel turn scrolls the
 /// list down and an Enter that beats the next shown frame (so the frame drawn for the key is the scrolled one, while
-/// the one shown last still had `/clear` in view) sends nothing, keeps `keep` on its way and the draft `/`. The next
+/// the one shown last still had `/clear` in view) sends nothing, keeps `keep` on its way and the draft `/`, and shows
+/// no note, since the row highlighted is still the one the user saw (the maintainer's decision of 2026-12-13). The next
 /// frame shown has `/clear` back in view, and Enter then asks for a new conversation.
 #[test]
 fn a_default_the_wheel_scrolled_out_of_view_is_not_run() {
@@ -14377,6 +14378,10 @@ fn a_default_the_wheel_scrolled_out_of_view_is_not_run() {
                 .contains(&clear_row()),
             "Enter scrolled `/clear` back into view"
         );
+        assert!(
+            !h.has_element(CLEAR_REFUSAL_ID),
+            "a default only scrolled away is no command gone: no note"
+        );
         test_support::show_next_frame(h.cx);
         keys(h.cx, "enter");
         assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
@@ -14388,8 +14393,8 @@ fn a_default_the_wheel_scrolled_out_of_view_is_not_run() {
 /// has not seen return (R-51AQN).
 ///
 /// Spec: with thirty agent commands listed under `/`, a wheel turn scrolls `/clear` out of view and that frame is
-/// shown; a wheel turn back to the top followed by an Enter that beats the next shown frame sends nothing and keeps
-/// `keep` on its way and the draft `/`. Once a frame showing `/clear` in view goes up, Enter asks for a new
+/// shown; a wheel turn back to the top followed by an Enter that beats the next shown frame sends nothing, keeps `keep`
+/// on its way and the draft `/`, and shows no note. Once a frame showing `/clear` in view goes up, Enter asks for a new
 /// conversation.
 #[test]
 fn a_default_scrolled_back_but_not_yet_shown_is_not_run() {
@@ -14414,6 +14419,10 @@ fn a_default_scrolled_back_but_not_yet_shown_is_not_run() {
         h.cx.simulate_keystrokes("enter");
         settle(h.cx);
         h.assert_default_held();
+        assert!(
+            !h.has_element(CLEAR_REFUSAL_ID),
+            "a default only out of view on screen is no command gone: no note"
+        );
         test_support::show_next_frame(h.cx);
         assert!(
             h.read(|view, _| view.presented_in_view("/"))
@@ -14705,11 +14714,11 @@ fn a_default_partly_scrolled_out_of_view_is_not_run() {
 /// Why: the gate review of this change. The shown-frame check asked only whether the live default's row was in view,
 /// so a default the agent moved after the frame the user saw (a value command's current choice changing) ran though the
 /// screen highlighted another row. Enter may refuse what the user saw but never run another row in its place (R-2TZ5M,
-/// R-51AQN).
+/// R-51AQN), and the maintainer decided (2026-12-13) that the refusal says so rather than swallowing the key.
 ///
 /// Spec: with models `a` (current), `b` and `c`, `/model ` shows `a` highlighted; the agent then makes `b` current, and
-/// an Enter that beats the next shown frame sets nothing and leaves `/model ` in the editor. Once a frame with `b`
-/// highlighted is shown, Enter sets `b`.
+/// an Enter that beats the next shown frame sets nothing, leaves `/model ` in the editor and says the command is no
+/// longer shown. Once a frame with `b` highlighted is shown, Enter sets `b` and the note goes.
 #[test]
 fn a_default_moved_since_it_was_shown_is_not_run() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
@@ -14748,8 +14757,213 @@ fn a_default_moved_since_it_was_shown_is_not_run() {
             h.read(|view, cx| view.draft(cx)).as_deref(),
             Some("/model ")
         );
+        assert_eq!(
+            test_support::label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
+            Some("That command is no longer shown. Choose again.")
+        );
         keys(h.cx, "enter");
         assert_eq!(h.sent(), [set_config("model", "b")]);
+        assert!(
+            !h.has_element(CLEAR_REFUSAL_ID),
+            "running `b` ended the note"
+        );
+    });
+}
+
+impl Harness<'_> {
+    /// A chip attached and the menu over `/a` listing only the agent's `alpha` and `ant` (no built-in starts with
+    /// `a`), with `alpha` the default and a frame showing it highlighted on screen; then the agent advertises `ant`
+    /// first, so the live default is `ant`, and the view draws that without the frame going up, as when the update
+    /// lands just before a key (GPUI draws a dirty frame to dispatch it, R-TS3VJ). Finally an Enter that beats the next
+    /// shown frame. The start of the tests of a default the agent swapped before redraw.
+    fn enter_on_a_default_swapped_unseen(&mut self) {
+        let commands = |names: &[&str]| SessionMeta {
+            commands: names.iter().map(|name| command(name, None)).collect(),
+            ..SessionMeta::default()
+        };
+        self.attach(advertising(
+            snapshot(Vec::new(), None, Vec::new()),
+            commands(&["alpha", "ant"]),
+        ));
+        self.choose();
+        self.attach_file(real_file(), "/srv/keep");
+        self.type_in("/a");
+        test_support::show_next_frame(self.cx);
+        assert_eq!(
+            self.read(|view, _| view.presented_highlight("/a")),
+            Some(agent_row("alpha")),
+            "the premise: the frame shown drew `alpha`, the first row, highlighted"
+        );
+        assert_eq!(
+            self.read(|view, _| view.presented_rows("/a")),
+            Some(2),
+            "the premise: only the agent's two rows are listed"
+        );
+        self.send(DirectAgentOutput::SessionMetaUpdated(commands(&[
+            "ant", "alpha",
+        ])));
+        assert!(
+            matches!(self.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "ant"),
+            "the premise: the live default is now `ant`"
+        );
+        assert_eq!(
+            self.read(|view, _| view.presented_highlight("/a")),
+            Some(agent_row("alpha")),
+            "the premise: no frame drawing `ant` highlighted went up"
+        );
+        assert!(
+            self.editor_focused(),
+            "the premise: the keys reach the editor"
+        );
+        // A raw key: `keys` would show a frame first, which would make this the test of a default the user saw move.
+        self.cx.simulate_keystrokes("enter");
+        settle(self.cx);
+    }
+
+    /// Enter refused the swapped default: nothing sent, the draft `/a` and its chip kept, and the editor saying the
+    /// command is no longer shown, in a fresh frame (so the note outlives the draw after the refusal).
+    fn assert_swapped_default_refused(&mut self) {
+        assert!(self.sent().is_empty(), "nothing was sent");
+        assert_eq!(self.read(|view, cx| view.draft(cx)).as_deref(), Some("/a"));
+        assert_eq!(self.read(|view, _| view.chips()), ["/srv/keep"]);
+        assert_eq!(
+            test_support::label(self.cx, CLEAR_REFUSAL_ID).as_deref(),
+            Some("That command is no longer shown. Choose again.")
+        );
+    }
+}
+
+/// Why: the maintainer's decision of 2026-12-13 on the slash menu's default. When the agent replaces or reorders its
+/// commands just before a redraw, Enter used to scroll the new default into view and do nothing else: the user, who
+/// saw another command highlighted and pressed Enter to run it, got no sign that the key was refused. Enter must not
+/// run a command the screen did not highlight (R-2TZ5M, R-51AQN), and it must say so, keeping the draft and chips; once
+/// the new default is on screen, Enter acts on what is shown (R-DT3YT).
+///
+/// Spec: with a chip attached and `/a` listing the agent's `alpha` then `ant`, a frame showing `alpha` highlighted, the
+/// agent advertising `ant` first and an Enter that beats the next shown frame, nothing is sent, the draft `/a` and its
+/// chip stay, and the editor says the command is no longer shown. The note stays up while a frame showing `ant`
+/// highlighted goes up; Enter then sends `/ant` with the chip, and the note goes.
+#[test]
+fn a_default_the_agent_swapped_before_redraw_asks_to_choose_again() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.enter_on_a_default_swapped_unseen();
+        h.assert_swapped_default_refused();
+        test_support::show_next_frame(h.cx);
+        assert_eq!(
+            h.read(|view, _| view.presented_highlight("/a")),
+            Some(agent_row("ant")),
+            "the premise: a frame drawing `ant` highlighted went up"
+        );
+        assert_eq!(
+            test_support::label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
+            Some("That command is no longer shown. Choose again."),
+            "the note outlives the frame showing the new default"
+        );
+        keys(h.cx, "enter");
+        assert_eq!(h.sent(), [send_prompt_with("/ant", &["/srv/keep"])]);
+        assert!(
+            !h.has_element(CLEAR_REFUSAL_ID),
+            "sending `/ant` ended the note"
+        );
+    });
+}
+
+/// Why: the choose-again note for a swapped default holds itself up past the next draw, so it needs its own end; an
+/// edit is the user's fresh choice (R-51AQN), and a note left standing over a draft they changed would name a refusal
+/// that no longer applies.
+///
+/// Spec: after Enter refused the default the agent swapped before redraw over `/a` (the note up, the draft and chip
+/// kept), typing `n` makes the draft `/an` and the note goes, and Enter then sends `/ant` with the chip.
+#[test]
+fn an_edit_ends_the_note_for_a_swapped_default() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.enter_on_a_default_swapped_unseen();
+        h.assert_swapped_default_refused();
+        h.type_in("n");
+        assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/an"));
+        assert!(!h.has_element(CLEAR_REFUSAL_ID), "the edit ended the note");
+        keys(h.cx, "enter");
+        assert_eq!(h.sent(), [send_prompt_with("/ant", &["/srv/keep"])]);
+    });
+}
+
+/// Why: the arrows are the user's other fresh choice (R-51AQN); after them Enter runs the row they picked, so the
+/// choose-again note must not linger over it.
+///
+/// Spec: after Enter refused the default the agent swapped before redraw over `/a`, Down picks `alpha`, the row after
+/// the `ant` now listed first, and the note goes; Enter then sends `/alpha` with the chip.
+#[test]
+fn an_arrow_ends_the_note_for_a_swapped_default() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.enter_on_a_default_swapped_unseen();
+        h.assert_swapped_default_refused();
+        keys(h.cx, "down");
+        assert_eq!(
+            h.read(|view, _| view.slash_pick()),
+            Some(agent_row("alpha")),
+            "Down picked `alpha`"
+        );
+        assert!(!h.has_element(CLEAR_REFUSAL_ID), "the arrow ended the note");
+        keys(h.cx, "enter");
+        assert_eq!(h.sent(), [send_prompt_with("/alpha", &["/srv/keep"])]);
+    });
+}
+
+/// Why: the one end of a swapped default's note that no user action brings: the agent putting back the row the user
+/// saw. Once a shown frame draws that row highlighted again, Enter would run what the user aimed at, so the note
+/// asking them to choose again no longer holds (R-51AQN); left standing, it would contradict the screen. Nothing the
+/// user does asks for the draw that drops it, so the frame going up has to: GPUI draws only a window something
+/// changed, and the note once stayed beside the restored row until an unrelated redraw, which an idle session may
+/// not make for a long time. The check after the frame goes up therefore reads the last frame the app drew by itself,
+/// never a fresh one, since drawing one would hide exactly that.
+///
+/// Spec: after Enter refused the default the agent swapped before redraw over `/a`, and a frame showing the note over
+/// `ant` highlighted went up, the agent lists `alpha` first again. The draw for that still shows the note, as no
+/// frame showing `alpha` highlighted again has gone up; once one does, with no key pressed and no frame asked for,
+/// the app draws again by itself and the note is gone. Enter then sends `/alpha` with the chip.
+#[test]
+fn the_agent_restoring_the_seen_default_ends_its_note() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.enter_on_a_default_swapped_unseen();
+        h.assert_swapped_default_refused();
+        test_support::show_next_frame(h.cx);
+        assert_eq!(
+            h.read(|view, _| view.presented_highlight("/a")),
+            Some(agent_row("ant")),
+            "the premise: the note went up over `ant` highlighted, so the frame shown no longer draws `alpha`"
+        );
+        h.send(DirectAgentOutput::SessionMetaUpdated(SessionMeta {
+            commands: vec![command("alpha", None), command("ant", None)],
+            ..SessionMeta::default()
+        }));
+        assert!(
+            matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "alpha"),
+            "the premise: the live default is `alpha` again"
+        );
+        // `last_label` reads the frame the restoring update drew, not a fresh one: the note must still be up in it,
+        // or the test below could not tell a note that waits for a shown frame from one any draw drops.
+        assert_eq!(
+            test_support::last_label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
+            Some("That command is no longer shown. Choose again."),
+            "the premise: no frame showing `alpha` highlighted again has gone up, so the note stands"
+        );
+        test_support::show_next_frame(h.cx);
+        assert_eq!(
+            h.read(|view, _| view.presented_highlight("/a")),
+            Some(agent_row("alpha")),
+            "the premise: a frame drawing `alpha` highlighted again went up"
+        );
+        assert_eq!(
+            test_support::last_label(h.cx, CLEAR_REFUSAL_ID),
+            None,
+            "the row the user saw is back on screen, so the app drew again by itself and the note went"
+        );
+        keys(h.cx, "enter");
+        assert_eq!(h.sent(), [send_prompt_with("/alpha", &["/srv/keep"])]);
     });
 }
 

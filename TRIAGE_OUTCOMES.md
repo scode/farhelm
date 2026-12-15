@@ -256,38 +256,6 @@
   its index entry.
 - Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
 
-## trailing-slash-default-live.md
-
-- Outcome: `fix spec+code`.
-- Assessment: Confirmed on main (04a8d5a6) by source inspection; no runtime execution. In
-  crates/gui/farhelm-gui/src/direct_agent/view.rs:1508-1513, submit() resolves Enter via slash_shown_open() ->
-  slash_shown() (view.rs:1943-1959), which rebuilds entries from live self.transcript.meta(). While
-  self.slash.highlighted is None (the default after any edit, view.rs:1914), slash_shown() recomputes
-  slash::default_highlight() (index 0 for commands when no built-in matches, or exact/active/0 for choices). An
-  available_commands_update or config_option_update (crates/farhelm-supervisor/src/direct_agent/acp.rs:2054-2062,
-  2074-2080) updates meta in place, so pressing Enter before the updated frame is presented (GPUI draws dirty frames
-  before key dispatch without presenting, vendor/gpui-pre/src/window.rs:6509-6512) dispatches the newly substituted
-  command via Entry::run (slash.rs:444) and consumes the draft and chips (view.rs:1584-1596). R-51AQN
-  (crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md:310-312) states "The highlight is held by the row's identity,
-  never its index: the agent changing its rows never moves it to another", and R-DT3YT/R-TS3VJ/R-2TZ5M
-  (crates/gui/farhelm-gui/src/prompt/CONTRACT.md:154-180) require controls to act on presented state, while
-  R-5NHH8/R-XRNS6 (CONTRACT/helm-connection.md:83-90,321-341) allow sub-second early input outside named guards
-  (R-YT23K). Not covered by plans/queue/slash-command-selection.md (PR 05 covers arrow navigation; PR 06 covers
-  wheel-scrolled visibility of automatic highlights).
-- Decision: Accepted Q1 per-item recommendation (`fix spec+code`: Binding Enter on the default row to the row that was
-  actually shown on screen prevents an agent metadata refresh from silently hijacking a prompt and its attached files,
-  and aligns the default highlight with the existing row-identity rule; clarifying the spec settles the interaction with
-  the general early-input allowance.) on the 2026-12-12 triage page (submission 1). The maintainer requires an
-  actual-complexity gate.
-- Completion criteria: Clarify R-51AQN (crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md) on how automatic default
-  highlights bind to the presented row identity (and whether Enter refuses or ignores an unpresented replacement). Track
-  the presented row identity via prompt::when_shown in DirectAgentView/Slash, refuse or ignore Enter when live metadata
-  replaced that default before presentation, and add a regression test covering an available_commands_update
-  reordering/replacing index 0 between presentation and Enter. If execution reveals significant complexity the plan
-  didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-  Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
-
 ## trailing-slash-reappearing-pick.md
 
 - Outcome: `fix code`.
