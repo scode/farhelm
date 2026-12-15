@@ -114,7 +114,9 @@
 //! with nothing queued shown) both interrupt the turn, even before the view hears it start. A live prompt during
 //! startup can be history, so an interrupt then waits for the very next event to confirm the turn unless the view
 //! already shows one, and is dropped when prompts the user queued take that turn over at once
-//! (`DirectAgentView::cancel_turn`, R-DBDAA).
+//! (`DirectAgentView::cancel_turn`, R-DBDAA). An Escape with nothing queued shown or waiting and no turn to interrupt is
+//! not the editor's: it goes on to close a tooltip or put focus help away, as from any other text field (R-X7RG1,
+//! R-MJM9P).
 //!
 //! Up on the editor's first line steps back through the prompt history (the transcript's prompts, the cleared drafts
 //! and the prompts handed back that found the editor taken, then what the supervisor holds and what is still on its
@@ -183,10 +185,15 @@
 //! ## Selection and copy
 //!
 //! The transcript selects by whole rows: a drag across rows selects them and copies them as it ends (R-D132T), and the
-//! platform copy key copies them again while the editor has nothing selected. A copy is what the rows show: a folded
-//! drawer's summary, an open drawer's lines, markdown without its markers, every host value in its escaped
-//! presentation, and no gutter. It goes through the tracked clipboard write, so it supersedes a file copy still
-//! pending (R-1JGRX). Switching to a shell tab cancels an unfinished drag without copying. A completed
+//! platform copy key copies them again. On Linux that is Ctrl+Shift+C, read anywhere in the surface. On a Mac the Edit
+//! menu's Copy copies the rows from anywhere in the surface, the transcript's stop and a closed surface included
+//! (R-NZ6AQ, R-C65ZF), and so does Cmd+C, which GPUI Kit's window root binds to its Copy wherever focus is, so it
+//! reaches the surface as Kit's Copy from the editor and the transcript's stop alike. Either copies the editor's own
+//! selection instead while the editor is drawn, holds focus and has text selected. A selection Kit keeps
+//! in an editor that lost focus, or that a closed or inert surface no longer draws, never takes precedence. A copy is
+//! what the rows show: a folded drawer's summary, an open drawer's lines, markdown without its markers, every host
+//! value in its escaped presentation, and no gutter. It goes through the tracked clipboard write, so it supersedes a
+//! file copy still pending (R-1JGRX). Switching to a shell tab cancels an unfinished drag without copying. A completed
 //! selection survives the switch as long as its rows stay the same.
 //!
 //! ## Keyboard scrolling
@@ -1319,10 +1326,17 @@ impl DirectAgentView {
         &self.focus
     }
 
-    /// The prompt editor's state, once the first draw made the editor; `None` before, and for nothing else to edit. The
-    /// session shortcuts ask it whether an input method is composing (R-VDCN9), which takes the window mutably, so
-    /// they take the state rather than a borrow of this view.
+    /// The prompt editor's state while the surface draws the editor: once the first draw made it, and only while the
+    /// surface is neither inert nor closed ([`Self::composer`]). `None` otherwise, though the state itself lives on,
+    /// keeping the draft (and anything Kit left in it, such as a selection or an input method's marked text) for the
+    /// next time the editor is drawn. So nothing read through here can let a hidden editor's leftovers act: the session
+    /// shortcuts ask it whether an input method is composing (R-VDCN9), and the copy keys whether its selection comes
+    /// first (R-NZ6AQ). Reading marked text takes the window mutably, so the shortcuts take the state rather than a
+    /// borrow of this view.
     pub(crate) fn composer_state(&self) -> Option<TextInputState> {
+        if self.inert || self.closed().is_some() {
+            return None;
+        }
         self.composer
             .as_ref()
             .map(|composer| composer.state.clone())
@@ -2832,9 +2846,15 @@ impl DirectAgentView {
     ///
     /// GPUI draws a dirty window before it dispatches a key, so in practice a stale press lands in the "not on screen"
     /// arm. The comparisons against the live queue in the other arms guard a queue change that skipped a redraw.
-    fn escape(&mut self, cx: &mut Context<Self>) {
+    ///
+    /// The answer says whether the press was the editor's, which keeps it from going on to close a tooltip or put focus
+    /// help away (R-X7RG1, R-MJM9P): every press aimed at a prompt the user was shown, or made while what they saw is
+    /// unknown, is the editor's even when it does nothing (that is what keeps a stale press from becoming anything
+    /// else), and so is an interrupt sent or armed. Only an idle press is not: nothing queued shown or waiting, and no
+    /// turn to interrupt ([`Self::cancel_turn`]).
+    fn escape(&mut self, cx: &mut Context<Self>) -> bool {
         let drawn = self.escape_frame.current();
-        match drawn.as_ref().and_then(ShownAction::shown) {
+        let taken = match drawn.as_ref().and_then(ShownAction::shown) {
             // The newest prompt on screen: still the newest, so it is what the press takes back.
             Some(Some(EscTarget::Held(shown))) => {
                 let newest = self.transcript.held().last().map(|newest| newest.id);
@@ -2846,14 +2866,16 @@ impl DirectAgentView {
                 {
                     self.retract(*shown);
                 }
+                true
             }
-            // No queue on screen, and none waiting unseen: the press is an interrupt.
+            // No queue on screen, and none waiting unseen: the press is an interrupt, if there is a turn to stop.
             Some(None) if self.waiting_target().is_none() => self.cancel_turn(),
             // Nothing drawn yet, the latest frame is not on screen, the newest prompt shown is still on its way, or a
             // prompt was queued since: what the user saw is unknown, gone or not the supervisor's to take back yet.
-            _ => {}
-        }
+            _ => true,
+        };
         cx.notify();
+        taken
     }
 
     /// What Escape would take back now: the newest waiting prompt as the local rows draw it, held or on its way to the
@@ -2920,7 +2942,11 @@ impl DirectAgentView {
                 // editor it would be a blank surface that takes the next Escape, and a history walk would fill it.
                 self.follow_slash(false, window, cx);
             }
-            None => self.cancel_turn(),
+            // The field takes Ctrl+C with nothing selected either way (`TextInput::on_interrupt`), so whether a turn
+            // was there to stop changes nothing here, unlike Escape's answer.
+            None => {
+                self.cancel_turn();
+            }
         }
         cx.notify();
     }
@@ -2932,12 +2958,15 @@ impl DirectAgentView {
     ///
     /// Only a startup prompt without a known turn needs confirmation. A load replays history the same way, so wait
     /// for the very next output (R-6A50T).
-    fn cancel_turn(&mut self) {
+    ///
+    /// Answers whether it sent the interrupt or armed (or found armed) the startup one: `false` means there was nothing
+    /// to interrupt, which lets an idle Escape go on to the window ([`Self::escape`]).
+    fn cancel_turn(&mut self) -> bool {
         if !self.is_live() || self.inert || self.closed().is_some() {
-            return;
+            return false;
         }
         let (Some(handle), Some(attachment)) = (&self.handle, self.attachment) else {
-            return;
+            return false;
         };
         // A prompt of ours on its way to an agent that takes it at once is a turn about to start; one bound for the
         // queue starts none.
@@ -2947,8 +2976,12 @@ impl DirectAgentView {
             .any(|in_flight| !in_flight.queued && !in_flight.stale);
         if self.transcript.turn().is_some() || sent_to_the_agent || self.turn_pending {
             handle.input(attachment, vec![DirectAgentInput::CancelTurn]);
+            true
         } else if self.transcript.settling_startup_prompt() {
             self.cancel_on_start = true;
+            true
+        } else {
+            false
         }
     }
 
@@ -4238,6 +4271,17 @@ impl DirectAgentView {
         cx.notify();
     }
 
+    /// Whether a copy belongs to the prompt editor's own selection rather than to the selected rows: the editor is drawn,
+    /// holds focus and has text selected. Kit keeps a selection through blur, and the editor's state outlives its
+    /// drawing ([`Self::composer_state`]), so a selection left in an editor the user has tabbed away from, or one that
+    /// a failed setup or ended run took off the screen, would otherwise keep the copy keys from copying the rows the
+    /// user selected after it (R-NZ6AQ).
+    fn editor_selects(&self, window: &Window, cx: &App) -> bool {
+        self.composer_state().is_some_and(|state| {
+            state.focus_handle(cx).is_focused(window) && !state.selection_empty(cx)
+        })
+    }
+
     /// The rows a finished drag selected, if any.
     fn selected_rows(&self) -> Option<std::ops::RangeInclusive<usize>> {
         self.selection
@@ -5102,7 +5146,9 @@ impl DirectAgentView {
         .monospace()
         .line_text_size(self.metrics.font_size())
         .on_escape_when_empty(move |_, cx| {
-            let _ = escape.update(cx, |view, cx| view.escape(cx));
+            escape
+                .update(cx, |view, cx| view.escape(cx))
+                .unwrap_or(false)
         })
         .on_interrupt(move |window, cx| {
             let _ = interrupt.update(cx, |view, cx| view.interrupt(window, cx));
@@ -6097,23 +6143,36 @@ impl Render for DirectAgentView {
                             cx.stop_propagation();
                         }
                     }))
-                    // On a Mac the copy key, and the Edit menu's Copy, reach the editor as Kit's Copy: with the
-                    // editor's own selection empty, a transcript selection is what the user means. Linux's Ctrl+C is
+                    // On a Mac the copy key reaches the surface as Kit's Copy wherever focus is (Kit's window root
+                    // binds it), and the Edit menu's Copy does too while the editor holds focus: unless the drawn,
+                    // focused editor has its own selection, a transcript selection is what the user means. Linux's Ctrl+C is
                     // the editor's interrupt there, so its copy chord is the key listener's instead.
                     .when(THIS_PLATFORM == Platform::Mac, |root| {
                         root.capture_action(cx.listener(
-                            |view, _: &gpui_component::input::Copy, _, cx| {
-                                let editor_selection = view
-                                    .composer
-                                    .as_ref()
-                                    .is_some_and(|composer| !composer.state.selection_empty(cx));
-                                if !editor_selection && view.selected_rows().is_some() {
+                            |view, _: &gpui_component::input::Copy, window, cx| {
+                                if !view.editor_selects(window, cx)
+                                    && view.selected_rows().is_some()
+                                {
                                     cx.stop_propagation();
                                     view.copy_selection(cx);
                                 }
                             },
                         ))
                     })
+                    // The Edit menu's Copy is the terminal's action ([`crate::components::EditCommand`]). The editor's
+                    // field takes it first while it holds focus, handing it on as Kit's Copy above, so it arrives here
+                    // only with focus elsewhere in the surface: the transcript's stop, or the stop a closed surface
+                    // gives focus to. GPUI enables the menu item only while something on the focused path handles the
+                    // action (R-C65ZF), so without this the menu could not copy selected rows from there, though the
+                    // copy key can (R-BKMZE, R-KJ5VF). Not limited to the Mac: nothing else dispatches the
+                    // action inside the surface, and tests on any machine can drive it.
+                    .on_action(cx.listener(
+                        |view, _: &actions::CopyTerminalSelection, window, cx| {
+                            if !view.editor_selects(window, cx) && view.selected_rows().is_some() {
+                                view.copy_selection(cx);
+                            }
+                        },
+                    ))
                     .on_action(cx.listener(|view, _: &actions::PasteViaFileUpload, _, cx| {
                         view.paste_via_file_upload(cx)
                     }))

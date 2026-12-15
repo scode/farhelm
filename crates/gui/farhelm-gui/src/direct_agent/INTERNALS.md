@@ -52,8 +52,9 @@ links are found and followed.
 - R-F8PMQ: The editor's draft and chips are kept per UI session and session key, with the command name Farhelm wrote
   into the draft and the slash-command menu's pick over it, and a view made again opens on them; a history walk keeps
   the draft it set aside, never the entry it shows.
-- R-NZ6AQ: Select whole rows and copy displayed sentences/stats via tracked clipboard write; drop selection on rebuild,
-  fold, going inert, or edits up to the last selected row (detail).
+- R-NZ6AQ: Select whole rows and copy displayed sentences/stats via tracked clipboard write (on a Mac from anywhere in
+  the surface, unless a drawn, focused editor has its own selection); drop selection on rebuild, fold, going inert, or
+  edits up to the last selected row (detail).
 
 **Links**
 
@@ -79,7 +80,9 @@ since gone, or whose newest prompt shown is one still on its way to the host's q
 and is never reinterpreted as an interrupt. Chips or an upload under way without text block only the retraction, which
 would otherwise come back beside them as text alone: with nothing queued shown, Escape still interrupts. Ctrl+C never
 retracts. Each retraction, draft clear or interrupt needs a fresh press; ordinary copying, menu handling and typing are
-unchanged.
+unchanged. An editor with no text keeps every Escape it acts on, a stale press, one whose take-back chips or an upload
+hold back and a held repeat included, but an idle one, with nothing queued shown or waiting and no interrupt to send or
+arm, goes on to close a tooltip or put focus help away (R-X7RG1, R-MJM9P).
 
 One retraction waits at a time, and presses while it waits send nothing more. The queue update that names its id as
 retracted confirms it, and the next draw puts the prompt's text and attachments back in the editor, a `/command` kept a
@@ -152,7 +155,8 @@ test:tests.rs::a_reconnect_never_replays_a_startup_interrupt, test:tests.rs::an_
 test:tests.rs::a_retired_surface_forgets_a_startup_interrupt,
 test:tests.rs::a_held_escape_takes_back_one_prompt_per_press,
 test:tests.rs::a_held_ctrl_c_clears_the_draft_and_interrupts_only_on_fresh_presses,
-test:tests.rs::held_keys_still_copy_a_selection_and_close_the_menu
+test:tests.rs::held_keys_still_copy_a_selection_and_close_the_menu,
+test:tests.rs::an_idle_escape_in_an_empty_editor_still_closes_a_tooltip
 
 ### R-W4Y0S: Folds are the user's
 
@@ -728,8 +732,15 @@ copy joins each selected row's sentence as `HostSentence::shown_text` gives it (
 markdown markers are gone and host values are escaped), plus its stat, and writes it with `components::write_clipboard`,
 which counts the write (R-1JGRX).
 
+On a Mac, the Edit menu's Copy and Cmd+C copy them from anywhere in the surface (R-C65ZF, R-KJ5VF). Either copies the
+editor's own text selection instead while the editor is drawn, holds focus and has text selected. A selection Kit kept
+in an editor that lost focus or is not drawn never takes precedence.
+
 enforced_by: test:tests.rs::a_drag_across_rows_copies_what_they_show,
-test:tests.rs::a_selection_goes_when_the_rows_above_it_change
+test:tests.rs::a_selection_goes_when_the_rows_above_it_change,
+test:tests.rs::the_edit_menus_copy_copies_selected_rows_from_the_transcripts_stop,
+test:tests.rs::a_selection_left_in_a_hidden_editor_does_not_block_copying_the_rows,
+test:tests.rs::a_selection_left_in_an_unfocused_editor_does_not_block_copying_the_rows
 
 ### R-NFHM0: How a row's links are found and followed
 

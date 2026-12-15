@@ -25,6 +25,12 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   `queued-prompt-delivery` plan had added for the composer's Escape and Ctrl+C (R-17VXP), which the plan's rebase
   adopted in place of a second, equivalent one, so it reads the latest key-down's flag until a click; source: plan
   permission-request-integrity, PR 4.
+- 2026-12-15 (R-VDCN9): a directly integrated agent's prompt editor now counts as composing only while it is drawn,
+  holds focus and has marked text, as a terminal already counted only with focus. Kit keeps marked text through blur and
+  the editor's state outlives its drawing, so marked text left behind when focus moved away, or when the surface went
+  inert or its run closed, held back the session shortcuts and the tab chords for as long as the surface lived; the
+  summary's wording, which had also left out focus for terminals, changed with it; source: review finding
+  `trailing-direct-agent-ime-and-escape-focus-bugs.md`, executed by plan direct-agent-surface-and-composer, PR 4.
 
 ## Findings
 

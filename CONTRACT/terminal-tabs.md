@@ -77,7 +77,7 @@ terminal-core part; process cleanup in general is the process-cleanup part.
 - R-T9ZRX: The tab chords use the physical US bracket positions with no extra modifiers, repeat while held, work
   anywhere in the main window, and focus and reveal the chosen tab.
 - R-DKAHM: The tab chords do nothing with only the main terminal, no usable terminal, a covering card, a dialog or menu
-  holding the keyboard, or marked IME text.
+  holding the keyboard, or marked IME text in the focused terminal or prompt editor.
 - R-R870F: The tab chords are consumed before they can reach a terminal program or text field.
 - R-C1C20: `Cmd+T` (macOS) / `Ctrl+Shift+T` (Linux) opens a new shell tab as New terminal does, from anywhere in the
   main window; New terminal's tooltip names the chord.
@@ -374,12 +374,13 @@ review
 
 ### R-DKAHM: When the tab chords do nothing
 
-The IME case is marked text in the focused terminal or the direct-agent prompt editor.
+The IME case is marked text in the focused terminal or the focused direct-agent prompt editor.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::tab_shortcuts_do_nothing_with_only_the_main_terminal,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::an_inert_set_makes_every_terminal_and_the_strip_inert,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::tab_shortcuts_leave_dialog_focus_and_terminal_composition_alone,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::marked_text_left_in_an_unfocused_or_hidden_direct_agent_editor_blocks_no_shortcut,
 review
 
 ### R-R870F: The tab chords are consumed
@@ -423,11 +424,12 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_press_against_a_busy_cl
 ### R-M0DN7: When the new-tab and close chords do nothing
 
 Both do nothing with no session open, while a card covers the terminal, while a dialog or menu holds the keyboard, or
-while the focused terminal has marked text from an input method. The new-tab chord also does nothing while a request on
-the session is pending, as New terminal does. The close chord does nothing where the tab's close button is disabled (an
-inert strip or a close already in flight), and also, with that button enabled, when the tab it would close was drawn but
-is not yet on screen, or is gone, when the press is handled (R-TS3VJ, R-2TZ5M): the shown tab can change on its own (its
-shell exits, another window closes it, a remembered tab is restored), and the user presses again once the new tab shows.
+while the focused terminal, or the focused prompt editor of a directly integrated agent's surface, has marked text from
+an input method. The new-tab chord also does nothing while a request on the session is pending, as New terminal does.
+The close chord does nothing where the tab's close button is disabled (an inert strip or a close already in flight), and
+also, with that button enabled, when the tab it would close was drawn but is not yet on screen, or is gone, when the
+press is handled (R-TS3VJ, R-2TZ5M): the shown tab can change on its own (its shell exits, another window closes it, a
+remembered tab is restored), and the user presses again once the new tab shows.
 
 Exception: while a card covers the terminal, the Mac's `Cmd+W` still deletes the session, as on the main terminal.
 

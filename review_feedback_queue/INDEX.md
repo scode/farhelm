@@ -304,11 +304,6 @@ consequences.
 
 ## Other: correctness, diagnostics, cleanup, or convenience
 
-- [`trailing-direct-agent-ime-and-escape-focus-bugs.md`](trailing-direct-agent-ime-and-escape-focus-bugs.md) — Stale IME
-  marked text after blur/exit locks out session shortcuts, ended direct-agent surfaces mishandle focus/scroll/Mac Copy,
-  and idle Escape in an empty prompt editor blocks tooltip and focus-help dismissal. After setup fails, a selection left
-  in the hidden editor can block copying the visible transcript on a Mac.
-
 - [`trailing-direct-agent-composer-attachments-and-refusals.md`](trailing-direct-agent-composer-attachments-and-refusals.md)
   — The direct-agent composer drops attachment chips when restoring a prompt on reconnect, and the ask bar shows
   unusable shortcuts past option 9.
