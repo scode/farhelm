@@ -5075,7 +5075,9 @@ fn collect_choices(options: Option<&Value>, choices: &mut Vec<ConfigChoice>) {
 enum CarriedChoice {
     /// An option of its category already has it as its current value.
     Current,
-    /// The option with this ID offers it, and is set to it.
+    /// The option with this ID is set to it: the option lists it, or, while
+    /// the new conversation has reported no configuration, the old one
+    /// reported it as that option's current value ([`carried_choice`]).
     Set(String, String),
     /// No option of its category offers it.
     NotOffered,
@@ -5194,7 +5196,21 @@ fn consistency_refusal(state: &AcpState) -> Option<String> {
 /// here could pick a different choice that happens to be called the same.
 /// A value an option reports as current needs nothing sent even when its
 /// choice list does not hold it, unless `unknown` says the configuration
-/// held is the old conversation's.
+/// held is the old conversation's. Then an option that has the value as its
+/// current one is set to it whether or not it lists it: the old
+/// conversation reported it there, and its choice list is no evidence of
+/// what the new conversation offers, so calling it not offered would warn
+/// about a conversation that has reported nothing yet. Still an ID match,
+/// never a label one. The first option of the category that lists the
+/// value or has it current wins; since the carried value was captured as
+/// the current value of the category's first option, that is the option
+/// it came from.
+///
+/// A `currentValue` that was not a JSON string is held as its JSON text
+/// ([`config_options`]), which no choice ID matches, so in that
+/// window it is sent back as that text (the number `3` as the string
+/// `"3"`). An agent that refuses it answers with an error, which shows a
+/// warning as any refused setting change does.
 fn carried_choice(
     meta: &SessionMeta,
     category: ConfigCategory,
@@ -5209,7 +5225,10 @@ fn carried_choice(
         return CarriedChoice::Current;
     }
     options
-        .find(|option| option.choices.iter().any(|choice| choice.id == value))
+        .find(|option| {
+            option.choices.iter().any(|choice| choice.id == value)
+                || (unknown && option.current == value)
+        })
         .map_or(CarriedChoice::NotOffered, |option| {
             CarriedChoice::Set(option.id.clone(), value.to_string())
         })

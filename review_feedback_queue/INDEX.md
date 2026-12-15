@@ -338,9 +338,6 @@ consequences.
 - [`trailing-clear-discard-covered.md`](trailing-clear-discard-covered.md) — An upload error can cover the last line
   showing how many attachments the host discarded.
 
-- [`trailing-clear-unlisted-effort.md`](trailing-clear-unlisted-effort.md) — A second clear can skip your confirmed
-  effort setting and incorrectly blame the new conversation.
-
 - [`trailing-conflicting-guarded-mode.md`](trailing-conflicting-guarded-mode.md) — A conflicting name and ID can make
   Farhelm flag YOLO and release waiting prompts at once. Actual unguarded work is unconfirmed.
 
