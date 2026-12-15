@@ -188,7 +188,8 @@
 //! key or the Mac Edit menu item while the surface holds focus) use the terminal's upload queue and status strip
 //! (R-PGWZB, R-E2PP7). A successful upload gives the editor a removable chip. Its host path goes in
 //! `SendPrompt.attachments`. A disconnected or inert surface refuses files visibly (R-ZQQ17), as does one whose
-//! agent takes no more prompts, even if the attachment stays live.
+//! agent takes no more prompts, even if the attachment stays live. Unless inert, that surface still draws the draft's
+//! chips beside its closed line, removable, among them those of uploads that finish after it closed (R-1S9PD).
 //!
 //! Each chip and each outstanding upload occupies one of the prompt's 32 slots (R-1S9PD, R-MQ6EB). A drop or paste
 //! that does not fit is refused whole, before any of its uploads start. Its warning stays beside the note about an
@@ -235,12 +236,13 @@
 //! the `Agent ready` cue, the prompts the supervisor holds, then the prompts on their way), the upload strip while an
 //! upload runs or a failure stands (a row of its own, not the overlay a terminal draws, so it never covers the newest
 //! rows), the ask bar while a permission request waits (R-N40W8), the prompt editor, or once the agent takes no more
-//! prompts a calm line in its place, and the status line (the agent's mode, model and effort, how many prompts the
-//! supervisor holds) with `· exp` at its right for an experimental integration (R-X7A0R). An unsent prompt, a refused
-//! submission or command, and a refused attachment each get a warning between the ask bar and editor (or the closed
-//! line), in that order, below the upload strip, and `/clear`'s notes follow them there. None takes another's place, so
-//! a refusal never hides the only note naming a prompt that may not have gone (R-A70GF). The ask bar, warnings, notes
-//! and editor share the slash menu's anchor, so the menu opens above all of them and closes when the editor goes.
+//! prompts the draft's chips (if any) and a calm line in its place, and the status line (the agent's mode, model and
+//! effort, how many prompts the supervisor holds) with `· exp` at its right for an experimental integration
+//! (R-X7A0R). An unsent prompt, a refused submission or command, and a refused attachment each get a warning between
+//! the ask bar and editor (or the closed line), in that order, below the upload strip, and `/clear`'s notes follow them
+//! there. None takes another's place, so a refusal never hides the only note naming a prompt that may not have gone
+//! (R-A70GF). The ask bar, warnings, notes and editor share the slash menu's anchor, so the menu opens above all of
+//! them and closes when the editor goes.
 //!
 //! Each of these that is status text reaches assistive technology (R-R6TZG). The turn header is a label named by its
 //! words, without its glyph or the ticking elapsed time, so it is read when the user goes to it and never re-read each
@@ -293,9 +295,10 @@
 //! through the focus coordinator, so choosing the session puts the caret where the user types. Once the agent takes no
 //! more prompts (it ended, or its run failed or lost its session) no editor is drawn, and that focus goes on to the
 //! transcript's scroll stop instead, whose handle the view owns for this, so the scroll keys read the transcript at
-//! once, as after Shift+Tab. An inert surface draws neither and holds none, as an inert terminal holds none. The handle
-//! is no tab stop: it is only ever focused by code, and as a stop drawn before the editor it would take Shift+Tab from
-//! the editor and hand it straight back, trapping the user there.
+//! once, as after Shift+Tab; the draft's chips drawn beside the closed line are Tab stops after it, and removing the
+//! focused one sends focus home, and so back to that stop. An inert surface draws none of these and holds none, as an
+//! inert terminal holds none. The handle is no tab stop: it is only ever focused by code, and as a stop drawn before
+//! the editor it would take Shift+Tab from the editor and hand it straight back, trapping the user there.
 
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -4152,7 +4155,8 @@ impl DirectAgentView {
         cx.notify();
     }
 
-    /// Take over the slot `offer` counted for this upload, even if the surface cannot send right now. Keep this
+    /// Take over the slot `offer` counted for this upload, even if the surface cannot send right now: an agent that
+    /// closed since the offer still gets the chip, drawn beside its closed line ([`Self::closed_chips`]). Keep this
     /// synchronous with the `Uploaded` event (see `Attachments::finished`). The bound here is defensive. By now the
     /// file is on the host, so a refusal must say that it was uploaded.
     fn uploaded(&mut self, uploaded: &Uploaded, cx: &mut Context<Self>) {
@@ -4174,10 +4178,11 @@ impl DirectAgentView {
     /// the files went with the prompt. Check the path limit (R-MQ6EB) against the draft and queue as they stand
     /// when the files are known, since a clipboard read can take time.
     ///
-    /// An agent that ended, failed or lost its session takes no prompt, though its attachment can stay live: the
-    /// editor and its chips are gone, so an upload would put a file on the host for a chip nobody can see or remove.
-    /// It is refused with the closed line's words instead. A starting agent still takes attachments, since the editor
-    /// is there and the prompt waits for it.
+    /// An agent that ended, failed or lost its session takes no prompt, though its attachment can stay live, so a new
+    /// offer is refused before upload, in the closed line's words. What the draft already holds is a different matter:
+    /// its chips, and those of uploads admitted while the agent could still take the prompt that finish after it
+    /// closed, stay drawn beside the closed line, where the user can see and remove them ([`Self::closed_chips`],
+    /// R-1S9PD). A starting agent still takes attachments, since the editor is there and the prompt waits for it.
     fn offer(&mut self, offered: Vec<Offered>, cx: &mut Context<Self>) {
         if self.closed().is_some() {
             self.refuse_attachment(AttachmentRefusal::Closed, cx);
@@ -4540,8 +4545,8 @@ impl DirectAgentView {
 
     /// Focus landed on the view's own handle: hand it on, through the coordinator, which leaves it where it is while a
     /// dialog holds focus. To the editor while one is drawn; once the agent takes no more prompts, to the transcript's
-    /// scroll stop, which is always drawn then, so the scroll keys read the transcript at once. An inert surface keeps
-    /// none.
+    /// scroll stop, so the scroll keys read the transcript at once (the draft's chips, drawn beside the closed line,
+    /// are Tab stops after it, [`Self::closed_chips`]). An inert surface keeps none.
     fn forward_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Focus must never go to an element that is not drawn (R-8GH0R): an inert surface draws neither the editor nor
         // the stop, and a closed one no editor (`composer`).
@@ -5395,6 +5400,29 @@ impl DirectAgentView {
         }
     }
 
+    /// The draft's chips once the agent takes no more prompts, drawn above the closed line in the editor's place, or
+    /// `None` while the surface is open (the editor draws them, [`Self::composer`]) or inert (R-1S9PD).
+    ///
+    /// The draft outlives the run (R-F8PMQ), and an upload admitted while the agent was starting can finish after its
+    /// setup failed, its chip joining that draft (`uploaded`). Hiding the chips with the editor left such a file on
+    /// the host and on the kept draft with nothing on screen to say so (R-EDBS2), so they stay, removable, and removing
+    /// one updates the kept draft as it does with the editor drawn. The buttons are Tab stops after the transcript's,
+    /// the stop a closed surface gives focus to (R-40VYY). Under the veil they are not drawn at all, since a button
+    /// there would be a Tab stop behind the unavailable card (R-WHJ9X, R-CZFGC).
+    fn closed_chips(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.inert || self.closed().is_none() {
+            return None;
+        }
+        let list = self.chip_list(window, cx)?;
+        Some(
+            div()
+                .flex_none()
+                .px(px(PANE_PADDING))
+                .child(list)
+                .into_any_element(),
+        )
+    }
+
     /// Leave room for the editor and its warnings even when the chips wrap to 32 rows (R-1S9PD). The buttons are
     /// the list's tab stops. Tab reveals the button it reaches and the page keys scroll the list from there.
     fn chip_list(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -6217,7 +6245,7 @@ impl Render for DirectAgentView {
         };
         // Keep the prompt and attachment warnings and the clear's notes under the menu and out of the transcript (and
         // below the upload strip), so a short window hides the menu before it covers one. The anchor goes away with
-        // the editor, but the warnings and notes stay beside a closed agent's status line.
+        // the editor, but the warnings, notes and the draft's chips stay beside a closed agent's status line.
         // A menu that closed with the editor (the surface went inert, its pane was not shown) was not dismissed: keep
         // the row it showed highlighted, the user's arrow pick or the default, as a pick Enter must not read the draft
         // in place of until the user edits it (R-51AQN).
@@ -6333,7 +6361,9 @@ impl Render for DirectAgentView {
                 .child(composer)
                 .into_any_element()
         } else {
-            prompt_area.into_any_element()
+            prompt_area
+                .children(self.closed_chips(window, cx))
+                .into_any_element()
         };
         // The upload strip is a row of its own between the transcript and the prompt area, never an overlay on the
         // transcript as it is on a terminal: there it would cover the newest rows, which scrolling never uncovers, and

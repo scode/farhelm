@@ -5694,6 +5694,157 @@ fn a_late_upload_after_a_failed_setup_keeps_its_chip_with_the_draft(cx: &mut Tes
     assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/Cargo.toml"]);
 }
 
+// ---- Chips beside the closed line -----------------------------------------------------------------------------------
+
+/// The id the first chip a view adds is drawn under: chip ids count from zero per view (`add_chip`).
+const FIRST_CHIP_ID: &str = "direct-agent-chip-0";
+
+/// Why: a trailing review found that a file dropped while the agent started, whose upload finished after the setup
+/// failed, landed on the host and joined the kept draft with nothing on screen: the failed line had replaced the editor
+/// and the chips with it, and the upload's strip went as it finished. An attachment must never disappear silently
+/// (R-EDBS2), and the chip appears when the upload completes (R-FSQB0). The maintainer chose to keep removable chips
+/// beside the closed line over a notice naming where the file landed (R-1S9PD), so the user sees what the draft carries
+/// and can take it off.
+///
+/// Spec: with the agent starting, `my long draft` typed and a dropped file's upload under way, the setup fails. The
+/// upload finishing afterwards draws its chip, named for the file, above the failed line. Focus rests on the
+/// transcript's stop, and Tab reaches the chip's remove button (R-40VYY). Pressing it removes the chip, sends focus
+/// back to the transcript's stop (R-8GH0R, R-S0XCJ), and leaves the UI session keeping `my long draft` with no chip,
+/// so a view made again on the failed run draws none (R-F8PMQ).
+#[gpui::test]
+fn a_file_finishing_after_a_failed_setup_shows_a_removable_chip_beside_the_failed_line(
+    cx: &mut TestAppContext,
+) {
+    use super::view::{CHIPS_ID, TRANSCRIPT_STOP_ID};
+
+    let mut h = harness(cx);
+    let upload = h.starting_draft_with_an_upload_under_way("my long draft");
+    h.send(phase_changed(DirectAgentPhase::Failed));
+    assert!(
+        !h.has_element(COMPOSER_ID),
+        "the premise: the failed setup replaced the editor"
+    );
+    assert!(
+        !h.has_element(CHIPS_ID),
+        "the premise: no chip before the upload finishes"
+    );
+    upload.answer(Ok("/srv/up/Cargo.toml".into()));
+    settle(h.cx);
+    assert_eq!(
+        test_support::label(h.cx, FIRST_CHIP_ID).as_deref(),
+        Some("Remove attachment Cargo.toml"),
+        "the finished upload's chip is drawn on the failed surface"
+    );
+    let chips = test_support::bounds(h.cx, CHIPS_ID);
+    let failed = test_support::bounds(h.cx, ENDED_ID);
+    assert!(
+        chips.bottom() <= failed.top(),
+        "the chips {chips:?} sit above the failed line {failed:?}"
+    );
+    assert_eq!(
+        test_support::label(h.cx, ENDED_ID).as_deref(),
+        Some(FAILED_TEXT),
+        "the failed line stays"
+    );
+
+    assert_eq!(
+        test_support::focused_id(h.cx).as_deref(),
+        Some(TRANSCRIPT_STOP_ID),
+        "the premise: the failed surface's focus rests on the transcript's stop"
+    );
+    keys(h.cx, "tab");
+    assert_eq!(
+        test_support::focused_id(h.cx).as_deref(),
+        Some(FIRST_CHIP_ID),
+        "Tab reaches the chip's remove button"
+    );
+    keys(h.cx, "space");
+    assert!(h.read(|view, _| view.chips().is_empty()), "the chip went");
+    assert!(!h.has_element(CHIPS_ID));
+    assert_eq!(
+        test_support::focused_id(h.cx).as_deref(),
+        Some(TRANSCRIPT_STOP_ID),
+        "focus went back to the transcript's stop"
+    );
+    assert_eq!(
+        h.kept_draft(),
+        Some(("my long draft".into(), Vec::new())),
+        "the removal reached the kept draft"
+    );
+    h.remount();
+    h.attach(in_phase(
+        DirectAgentPhase::Failed,
+        snapshot(Vec::new(), None, Vec::new()),
+    ));
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("my long draft"),
+        "the premise: the view made again opened on the kept draft"
+    );
+    assert!(h.read(|view, _| view.chips().is_empty()));
+    assert!(!h.has_element(CHIPS_ID));
+}
+
+/// Why: the chips a closed surface keeps drawn are buttons, and under the unavailable card's veil a button would be a
+/// Tab stop behind the card on a control nobody may use (R-WHJ9X, R-CZFGC, R-40VYY). The veil hides them as it hides
+/// the editor and the new-lines pill; the draft keeps them for when the veil goes.
+///
+/// Spec: with a kept draft holding one chip and a view made again on a failed run, the chip is drawn. Made inert, the
+/// chip list is not drawn, so it holds no Tab stop; made live again, the chip is drawn once more.
+#[gpui::test]
+fn a_closed_surfaces_chips_are_hidden_while_it_is_inert(cx: &mut TestAppContext) {
+    use super::view::CHIPS_ID;
+
+    let mut h = harness(cx);
+    h.remount_with_chips("draft", 1);
+    h.attach(in_phase(
+        DirectAgentPhase::Failed,
+        snapshot(Vec::new(), None, Vec::new()),
+    ));
+    h.choose();
+    assert!(
+        h.has_element(FIRST_CHIP_ID),
+        "the premise: the kept chip is drawn beside the failed line"
+    );
+    let view = h.view.clone();
+    h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(true, cx)));
+    settle(h.cx);
+    assert!(!h.has_element(CHIPS_ID), "no chip under the veil");
+    h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(false, cx)));
+    settle(h.cx);
+    assert!(
+        h.has_element(FIRST_CHIP_ID),
+        "the chip is back with the veil gone"
+    );
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/f0.txt"]);
+}
+
+/// Why: keeping a closed surface's chips on screen must not reopen the door R-1S9PD closes: a run that takes no prompt
+/// refuses new files before upload, in the closed line's words, whatever chips the draft already holds.
+///
+/// Spec: with a kept draft holding one chip and a view made again on a failed run, a dropped file uploads nothing, the
+/// chip stays the only one and stays drawn, and the refusal says the failed line's words.
+#[gpui::test]
+fn a_closed_surface_with_chips_still_refuses_a_new_file(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.remount_with_chips("draft", 1);
+    h.attach(in_phase(
+        DirectAgentPhase::Failed,
+        snapshot(Vec::new(), None, Vec::new()),
+    ));
+    h.choose();
+    assert!(h.read(|view, _| view.is_live()), "the premise: still live");
+    assert!(
+        h.has_element(FIRST_CHIP_ID),
+        "the premise: the kept chip is drawn"
+    );
+    h.drop_file(&real_file());
+    h.assert_uploads_done();
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/f0.txt"]);
+    assert!(h.has_element(FIRST_CHIP_ID));
+    h.assert_attachment_note(FAILED_TEXT);
+}
+
 // ---- Attachments ---------------------------------------------------------------------------------------------------
 
 /// A real file of this checkout, so the attachments' directory check finds a regular file; the fake never reads it.
@@ -8214,7 +8365,9 @@ fn submitting_leaves_outstanding_uploads_for_the_next_draft(cx: &mut TestAppCont
 
 /// Why: a run that failed (or lost its session, or ended) takes no prompt, yet its attachment usually stays live, so a
 /// review found that a file dropped on the transcript still uploaded to the session's host and became a chip on a
-/// draft the user could no longer see or clear. The surface refuses it instead, in the closed line's words.
+/// draft the user could no longer see or clear. The surface refuses it instead, in the closed line's words. Chips the
+/// draft already holds are now drawn beside that line (R-1S9PD), but a new file is still refused, since the run takes
+/// no prompt it could ride (`a_closed_surface_with_chips_still_refuses_a_new_file`).
 ///
 /// Spec: with the attachment live and the agent's start failed (the editor replaced by the failed line), a dropped file
 /// uploads nothing, makes no chip, and the failed line's words show a second time, as the refusal.
