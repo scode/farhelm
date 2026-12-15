@@ -210,9 +210,6 @@ consequences.
 
 ## High priority: material UX degradation
 
-- [`trailing-startup-screen-reader.md`](trailing-startup-screen-reader.md) — Screen readers miss the startup status and
-  why the prompt editor disappeared.
-
 - [`trailing-grok-enrichment-overwrites-resumable.md`](trailing-grok-enrichment-overwrites-resumable.md) —
   `evidence::at_admission` collapses `ConcurrentChange` and transient `io::Error` into `resumable = false` with
   `Ok(Accepted)`, durably withdrawing verified Grok Build 2.x Resume readiness and deleting waiting `enrichment.json`

@@ -1,37 +1,5 @@
 # Triage outcomes
 
-## trailing-startup-screen-reader.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed on main (04a8d5a6) by source inspection of crates/gui/farhelm-gui/src/direct_agent/view.rs and
-  vendor/gpui-pre/src/{element.rs,elements/div.rs,elements/text.rs}. In view.rs:2765-2782, DirectAgentView::turn_header
-  renders the header state ("connecting…", "◐ starting…", "● ready", "✕ setup failed", "✕ agent connection lost",
-  "ended", turn status, and plan progress) in a div().id(TURN_HEADER_ID) with no .role(...) or .aria_label(...). In
-  view.rs:3848-3856, the closed-editor status line (closed.line() for Ended, Failed, Lost) renders in
-  div().id(ENDED_ID).child(closed.line()) with no .role(...) or .aria_label(...). (Similarly, CONNECTING_ID at
-  view.rs:3858-3874 has no role or label.) Per vendor/gpui-pre/src/element.rs:446-450, div.rs:1956-1962, and
-  text.rs:256-336, GPUI emits an AccessKit node only when an element has both an id and a non-GenericContainer
-  a11y_role(); bare &str / String children have no id or role. By contrast, READY_ID ("Agent ready", view.rs:3382) uses
-  HostSentence (host_text.rs:949-956), which sets Role::Label and aria_label. Directly contradicts
-  CONTRACT/keyboard-focus.md R-R6TZG ("All consent, warning and status text shown in the desktop app is exposed to
-  assistive technology (screen readers and similar)"). Unverified with a live screen reader; confirmed from
-  accessibility-tree emission code. Basis: CONTRACT/keyboard-focus.md R-R6TZG states in so many words: "All consent,
-  warning and status text shown in the desktop app is exposed to assistive technology (screen readers and similar)" with
-  no open-question line. Current code on main (04a8d5a6) at view.rs:2765-2782 and 3848-3856 emits no accessibility nodes
-  for these status lines (despite view.rs:288 citing R-R6TZG). The fix follows directly by adding roles and accessible
-  labels using existing component patterns, with no spec change or deliberate code choice overturned.
-- Decision: Recorded without asking under the clearly settled rule (`review_feedback_queue/.agents/triage.md`,
-  "Preparing each item"). The maintainer subsequently replaced the 100-line size gate with the actual-complexity gate.
-- Completion criteria: Expose the direct-agent turn header (TURN_HEADER_ID), closed-editor status line (ENDED_ID), and
-  connecting placeholder (CONNECTING_ID) to assistive technology with appropriate accessibility roles and labels per
-  CONTRACT/keyboard-focus.md R-R6TZG (matching existing status/label conventions in farhelm-gui and avoiding noisy
-  live-region spam on 1-second elapsed-time ticks). Add accessibility-node tests covering connecting, starting, ready,
-  setup failed, connection lost, and ended states. Size gate: block and return to the maintainer if the diff (code,
-  tests, and docs, excluding TRIAGE_OUTCOMES.md, queue removal, and changelog fragment) exceeds about 100 lines. If
-  execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
-  and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/direct-agent-surface-and-composer.md`.
-
 ## trailing-ready-unread-count.md
 
 - Outcome: `fix code`.
