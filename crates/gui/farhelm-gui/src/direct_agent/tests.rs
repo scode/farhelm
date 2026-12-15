@@ -3451,12 +3451,12 @@ fn a_held_key_never_answers_across_a_click_and_a_fresh_press_does(cx: &mut TestA
     let request = next_request(&mut h, rounds.len());
     h.type_in("/model ");
     assert!(
-        matches!(h.highlighted(), Some(super::slash::Entry::Choice { id, .. }) if id == "neon"),
+        matches!(h.highlighted(), Some(super::slash::Entry::Choice { id, .. }) if id.raw() == "neon"),
         "the premise: the active choice is highlighted"
     );
     keyboard(&mut h, "down", true);
     assert!(
-        matches!(h.highlighted(), Some(super::slash::Entry::Choice { id, .. }) if id == "carbon"),
+        matches!(h.highlighted(), Some(super::slash::Entry::Choice { id, .. }) if id.raw() == "carbon"),
         "a held Down still walks the open menu"
     );
     click_carbon(&mut h, "down");
@@ -9407,7 +9407,7 @@ fn the_arrows_move_the_menus_highlight_and_enter_or_a_click_runs_it(cx: &mut Tes
     );
     keys(h.cx, "up");
     assert!(
-        matches!(h.highlighted(), Some(Entry::Agent { name, .. }) if name == "memory"),
+        matches!(h.highlighted(), Some(Entry::Agent { name, .. }) if name.raw() == "memory"),
         "Up from the first row wraps to the last"
     );
     keys(h.cx, "down down");
@@ -9514,7 +9514,7 @@ fn a_click_on_a_slash_row_brings_focus_back_to_the_editor(cx: &mut TestAppContex
     );
     keys(h.cx, "down");
     assert!(
-        matches!(h.highlighted(), Some(Entry::Choice { id, .. }) if id == "carbon"),
+        matches!(h.highlighted(), Some(Entry::Choice { id, .. }) if id.raw() == "carbon"),
         "Down reached the editor and moved the menu's highlight"
     );
     keys(h.cx, "enter");
@@ -10202,7 +10202,7 @@ fn model_and_effort_drill_down_in_place_and_set_the_advertised_option(cx: &mut T
         ["Gemini 4 Neon (neon) · current", "Gemini 4 Carbon (carbon)"]
     );
     assert!(
-        matches!(h.highlighted(), Some(super::slash::Entry::Choice { id, .. }) if id == "neon"),
+        matches!(h.highlighted(), Some(super::slash::Entry::Choice { id, .. }) if id.raw() == "neon"),
         "the current value is highlighted"
     );
     h.type_in("carb");
@@ -10370,6 +10370,70 @@ fn a_setting_with_no_choices_refuses_from_its_row_and_when_typed() {
             "{command:?} with a value"
         );
     }
+}
+
+/// Why: the triage of `trailing-slash-label-handling`. The menu's rows held what the agent wrote as plain strings and
+/// wrapped them as host text only when drawing, which every drawing path did, but nothing stopped a new one from
+/// forgetting; host text is its own type from the moment the app reads it (R-7KPFS), and the raw value is reached
+/// explicitly where the agent's own bytes count (R-3K9DF).
+///
+/// Spec: for an advertised command `evil<U+202E>cmd` described as `a<U+202E>b`, and a model choice with ID
+/// `x<U+202E>y` named `Wide<U+200B>Name`, the rows the menu lists hold each value as host text that keeps the agent's
+/// bytes and draws them escaped. Running the command's row sends its raw name, Tab writes its escaped spelling, and
+/// running the choice's row sets its raw ID.
+#[test]
+fn the_menus_rows_hold_what_the_agent_wrote_as_host_text() {
+    use super::slash::{Entry, Query, Run, entries};
+    let mut meta = models_with("x\u{202e}y", &[("x\u{202e}y", "Wide\u{200b}Name")]);
+    meta.commands = vec![command("evil\u{202e}cmd", Some("a\u{202e}b"))];
+
+    let rows = entries(Query::Commands { filter: "evil" }, &meta);
+    let [Entry::Agent { name, description }] = rows.as_slice() else {
+        panic!("the premise: the one agent command is listed, got {rows:?}");
+    };
+    assert_eq!(name.raw(), "evil\u{202e}cmd");
+    assert!(name.is_escaped(), "the name draws escaped");
+    let description = description.as_ref().expect("the description is kept");
+    assert_eq!(description.raw(), "a\u{202e}b");
+    assert!(description.is_escaped(), "the description draws escaped");
+    assert_eq!(
+        rows[0].run(&meta),
+        Run::Prompt("/evil\u{202e}cmd".into()),
+        "running the row sends the agent's own name"
+    );
+    assert_eq!(
+        rows[0].completion(),
+        "/evil<U+202E>cmd ",
+        "Tab writes the escaped spelling"
+    );
+
+    let rows = entries(
+        Query::Choices {
+            command: super::slash::Builtin::Model,
+            filter: "",
+        },
+        &meta,
+    );
+    let [Entry::Choice { id, name, .. }] = rows.as_slice() else {
+        panic!("the premise: the one model choice is listed, got {rows:?}");
+    };
+    assert_eq!(id.raw(), "x\u{202e}y");
+    assert!(id.is_escaped(), "the ID draws escaped");
+    assert_eq!(name.raw(), "Wide\u{200b}Name");
+    assert!(name.is_escaped(), "the name draws escaped");
+    assert_eq!(
+        rows[0].run(&meta),
+        Run::SetConfig {
+            option_id: "model".into(),
+            value: "x\u{202e}y".into(),
+        },
+        "running the row sets the agent's own ID"
+    );
+    assert_eq!(
+        rows[0].completion(),
+        "/model x<U+202E>y",
+        "Tab writes the ID's escaped spelling"
+    );
 }
 
 /// Why: R-A70GF names a prompt a reattach cut off in a note beside the user's new draft, and that note can be the only
@@ -10874,13 +10938,13 @@ fn a_choice_typed_exactly_is_highlighted_over_a_longer_active_one(cx: &mut TestA
     h.choose();
     h.type_in("/model ");
     assert!(
-        matches!(h.highlighted(), Some(super::slash::Entry::Choice { id, .. }) if id == "pro-preview"),
+        matches!(h.highlighted(), Some(super::slash::Entry::Choice { id, .. }) if id.raw() == "pro-preview"),
         "with nothing typed the active choice is highlighted"
     );
     h.type_in("pro");
     assert_eq!(h.menu_rows().len(), 2, "the premise: both choices match");
     assert!(
-        matches!(h.highlighted(), Some(super::slash::Entry::Choice { id, .. }) if id == "pro"),
+        matches!(h.highlighted(), Some(super::slash::Entry::Choice { id, .. }) if id.raw() == "pro"),
         "the exact ID wins over the active one"
     );
     keys(h.cx, "enter");
@@ -11450,8 +11514,9 @@ fn an_unreadable_paste_over_a_plain_agent_command_keeps_the_pick(cx: &mut TestAp
 /// of text holding `evil<U+202E>cmd` is. For the plain `clear`, not even `/clear` pasted over the whole name is.
 #[test]
 fn a_paste_ends_a_written_names_record_only_inside_the_name_or_spelling_it() {
+    use crate::host_text::HostText;
     let completed = super::slash::Completed::of(&super::slash::Entry::Agent {
-        name: "evil\u{202e}cmd".into(),
+        name: HostText::from_host("evil\u{202e}cmd"),
         description: None,
     })
     .expect("an agent command has a record");
@@ -11472,7 +11537,7 @@ fn a_paste_ends_a_written_names_record_only_inside_the_name_or_spelling_it() {
         "a paste after the name that spells it"
     );
     let plain = super::slash::Completed::of(&super::slash::Entry::Agent {
-        name: "clear".into(),
+        name: HostText::from_host("clear"),
         description: None,
     })
     .expect("an agent command has a record");
@@ -11987,7 +12052,7 @@ fn a_withdrawn_row_never_moves_the_users_pick_onto_another(cx: &mut TestAppConte
     h.type_in("/model ");
     keys(h.cx, "down");
     let picked = |h: &mut Harness<'_>| match h.highlighted() {
-        Some(super::slash::Entry::Choice { id, .. }) => Some(id),
+        Some(super::slash::Entry::Choice { id, .. }) => Some(id.raw().to_owned()),
         _ => None,
     };
     assert_eq!(picked(&mut h).as_deref(), Some("b"));
@@ -12085,7 +12150,7 @@ fn the_choice_tab_completes_is_the_one_enter_sends(cx: &mut TestAppContext) {
         Some("/model n<U+200B>eon".into())
     );
     assert!(
-        matches!(h.highlighted(), Some(super::slash::Entry::Choice { name, .. }) if name == "Real"),
+        matches!(h.highlighted(), Some(super::slash::Entry::Choice { name, .. }) if name.raw() == "Real"),
         "the completed choice is the highlighted one"
     );
     keys(h.cx, "enter");
@@ -12678,7 +12743,7 @@ fn a_cut_back_old_recalled_prompt_with_a_hidden_argument_stays_a_prompt(cx: &mut
         "the premise: the argument is gone and the first word is intact"
     );
     assert!(
-        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "clear"),
+        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "clear"),
         "the reopened menu highlights the agent's row, the prompt's own"
     );
     keys(h.cx, "enter");
@@ -12925,7 +12990,7 @@ fn an_agent_clear_put_back_after_a_reattach_stays_a_prompt(cx: &mut TestAppConte
     h.type_in("/cl");
     keys(h.cx, "down");
     assert!(
-        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "clear"),
+        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "clear"),
         "the premise: Down picked the agent's row"
     );
     keys(h.cx, "enter");
@@ -13110,7 +13175,7 @@ fn a_hidden_menu_refuses_an_arrow_pick_of_another_row_over_a_recalled_prompt() {
         h.type_in(" ");
         keys(h.cx, "backspace");
         assert!(h.menu_open(), "the premise: the edit opened the menu");
-        let is_clearer = |entry: &Option<super::slash::Entry>| matches!(entry, Some(super::slash::Entry::Agent { name, .. }) if name == "clearer");
+        let is_clearer = |entry: &Option<super::slash::Entry>| matches!(entry, Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "clearer");
         for _ in 0..3 {
             if is_clearer(&h.highlighted()) {
                 break;
@@ -13162,7 +13227,7 @@ fn the_arrows_never_end_a_recalled_prompt(cx: &mut TestAppContext) {
     keys(h.cx, "backspace");
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
     assert!(
-        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "clear"),
+        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "clear"),
         "the premise: the reopened menu highlights the agent's row"
     );
     keys(h.cx, "down");
@@ -13201,7 +13266,7 @@ fn enter_on_a_row_arrowed_to_over_a_recalled_prompt_runs_that_row(cx: &mut TestA
     keys(h.cx, "backspace");
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
     assert!(
-        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "clear"),
+        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "clear"),
         "the premise: the reopened menu highlights the agent's row"
     );
     keys(h.cx, "down");
@@ -13316,7 +13381,7 @@ fn a_choice_completed_by_tab_stays_the_pick_when_the_agent_withdraws_it(cx: &mut
     keys(h.cx, "down tab");
     assert_eq!(h.read(|view, cx| view.draft(cx)), Some("/model pro".into()));
     let picked = |h: &mut Harness<'_>| match h.highlighted() {
-        Some(super::slash::Entry::Choice { id, .. }) => Some(id),
+        Some(super::slash::Entry::Choice { id, .. }) => Some(id.raw().to_owned()),
         _ => None,
     };
     assert_eq!(picked(&mut h).as_deref(), Some("pro"));
@@ -13362,8 +13427,7 @@ fn an_agent_command_named_as_a_built_in_is_listed_and_sent_to_the_agent(cx: &mut
     h.choose();
     h.type_in("/cl");
     use super::slash::{Builtin, Entry};
-    let agents_clear =
-        |entry: Option<Entry>| matches!(entry, Some(Entry::Agent { name, .. }) if name == "clear");
+    let agents_clear = |entry: Option<Entry>| matches!(entry, Some(Entry::Agent { name, .. }) if name.raw() == "clear");
     assert_eq!(h.highlighted(), Some(Entry::Builtin(Builtin::Clear)));
     assert_eq!(
         h.menu_rows().len(),
@@ -13428,8 +13492,7 @@ fn tab_then_enter_on_an_agent_command_does_what_a_click_on_it_does(cx: &mut Test
     assert_eq!(h.sent(), [send_prompt("keep")]);
     assert_eq!(h.read(|view, _| view.in_flight()), ["keep"]);
     use super::slash::Entry;
-    let agents_clear =
-        |entry: Option<Entry>| matches!(entry, Some(Entry::Agent { name, .. }) if name == "clear ");
+    let agents_clear = |entry: Option<Entry>| matches!(entry, Some(Entry::Agent { name, .. }) if name.raw() == "clear ");
 
     h.type_in("/cl");
     assert_eq!(h.menu_rows().len(), 2, "{:?}", h.menu_rows());
@@ -13567,7 +13630,7 @@ fn a_value_typed_after_an_agent_model_command_belongs_to_farhelms_choices(cx: &m
         h.type_in("/mo");
         keys(h.cx, "down");
         assert!(
-            matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "model"),
+            matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "model"),
             "the premise: the agent's row is picked"
         );
         keys(h.cx, "tab");
@@ -13607,8 +13670,7 @@ fn a_menu_reopened_over_a_completed_agent_command_keeps_it_picked(cx: &mut TestA
     let mut h = harness(cx);
     h.complete_agent_clear();
     use super::slash::Entry;
-    let agents_clear =
-        |entry: Option<Entry>| matches!(entry, Some(Entry::Agent { name, .. }) if name == "clear");
+    let agents_clear = |entry: Option<Entry>| matches!(entry, Some(Entry::Agent { name, .. }) if name.raw() == "clear");
     h.type_in(" ");
     assert!(!h.menu_open(), "the premise: the space closed the menu");
     keys(h.cx, "backspace");
@@ -13670,7 +13732,7 @@ fn an_agent_command_named_like_a_choice_keeps_what_tab_completed(cx: &mut TestAp
     h.type_in("/mo");
     keys(h.cx, "down");
     assert!(
-        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "model x"),
+        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "model x"),
         "the premise: the agent's row is picked: {:?}",
         h.highlighted()
     );
@@ -13725,7 +13787,7 @@ fn a_view_made_again_forgets_a_completion_the_user_replaced(cx: &mut TestAppCont
     h.type_in("/cl");
     keys(h.cx, "down tab");
     assert!(
-        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "clear"),
+        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "clear"),
         "the premise: Tab completed the agent's row"
     );
     keys(h.cx, "up");
@@ -13931,7 +13993,7 @@ fn a_typed_clear_runs_farhelms_clear_whatever_the_agent_advertises(cx: &mut Test
     h.type_in("/clear");
     keys(h.cx, "down");
     assert!(
-        matches!(h.highlighted(), Some(Entry::Agent { name, .. }) if name == "clear"),
+        matches!(h.highlighted(), Some(Entry::Agent { name, .. }) if name.raw() == "clear"),
         "the premise: Down picked the agent's row"
     );
     keys(h.cx, "enter");
@@ -14245,7 +14307,7 @@ impl Harness<'_> {
         keys(self.cx, "down");
         assert_eq!(self.read(|view, cx| view.draft(cx)).as_deref(), Some(draft));
         assert!(
-            matches!(self.highlighted(), Some(super::slash::Entry::Agent {name, ..}) if name == command_name)
+            matches!(self.highlighted(), Some(super::slash::Entry::Agent {name, ..}) if name.raw() == command_name)
         );
     }
 
@@ -14258,7 +14320,7 @@ impl Harness<'_> {
             Some("/clear")
         );
         assert!(
-            matches!(self.highlighted(), Some(super::slash::Entry::Agent {name, ..}) if name == "clear")
+            matches!(self.highlighted(), Some(super::slash::Entry::Agent {name, ..}) if name.raw() == "clear")
         );
     }
 
@@ -14297,7 +14359,7 @@ fn a_missing_agent_clear_never_submits_the_partial_draft() {
         h.resize(PANE.1);
         assert_eq!(h.menu_rows().len(), 2);
         assert!(
-            matches!(h.highlighted(), Some(super::slash::Entry::Agent {name, ..}) if name == "clear")
+            matches!(h.highlighted(), Some(super::slash::Entry::Agent {name, ..}) if name.raw() == "clear")
         );
         // The refusal came while the menu was hidden, so only a frame drawn since then and shown shows the pick
         // back; the last frame drawn, not a fresh one, shows that its going up redrew the view by itself.
@@ -14418,7 +14480,7 @@ fn a_refused_click_after_a_withdrawn_pick_retires_the_note_and_never_highlights_
     // Up from the first row wraps to the last, the agent's `clear`.
     keys(h.cx, "up");
     assert!(
-        matches!(h.highlighted(), Some(Entry::Agent { name, .. }) if name == "clear"),
+        matches!(h.highlighted(), Some(Entry::Agent { name, .. }) if name.raw() == "clear"),
         "the premise: the agent's `clear` is the pick"
     );
     test_support::show_next_frame(h.cx);
@@ -14568,7 +14630,7 @@ fn a_menu_over_a_refused_completed_command_waits_for_a_frame_showing_it(cx: &mut
         "the premise: the Backspace opened the menu again"
     );
     assert!(
-        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "clear"),
+        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "clear"),
         "the premise: the reopened menu has the agent's row picked"
     );
     h.send(DirectAgentOutput::SessionMetaUpdated(settings()));
@@ -14590,7 +14652,7 @@ fn a_menu_over_a_refused_completed_command_waits_for_a_frame_showing_it(cx: &mut
     meta.commands.push(command("clear", None));
     h.send(DirectAgentOutput::SessionMetaUpdated(meta));
     assert!(
-        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "clear"),
+        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "clear"),
         "the premise: the live rows list the command again"
     );
     assert!(
@@ -14706,7 +14768,7 @@ impl Harness<'_> {
         assert_eq!(self.menu_rows().len(), 3, "the premise: three rows drawn");
         keys(self.cx, "down");
         assert!(
-            matches!(self.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "clean"),
+            matches!(self.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "clean"),
             "the premise: Down picked `clean`"
         );
         // The frame with the three rows goes up: they are what the user saw.
@@ -14743,10 +14805,7 @@ impl Harness<'_> {
         settle(self.cx);
         assert_eq!(
             self.read(|view, _| view.slash_pick()),
-            Some(super::slash::row_id(&super::slash::Entry::Agent {
-                name: "cleanup".into(),
-                description: None,
-            })),
+            Some(agent_row("cleanup")),
             "Down landed on the withdrawn `cleanup`, the row after `clean` the user saw"
         );
         assert_eq!(self.highlighted(), None, "nothing live is highlighted");
@@ -14782,10 +14841,7 @@ fn down_moves_over_the_rows_shown_not_a_list_shortened_since(cx: &mut TestAppCon
 
 /// The row id of the agent command `name`, as the menu's pick and its shown frames name it.
 fn agent_row(name: &str) -> SharedString {
-    super::slash::row_id(&super::slash::Entry::Agent {
-        name: name.into(),
-        description: None,
-    })
+    super::slash::agent_row_id(name)
 }
 
 /// Why: the gate review of this change. The refusal first covered only a row already gone when the arrow reached it,
@@ -14806,7 +14862,7 @@ fn a_pick_withdrawn_before_it_was_shown_is_refused(cx: &mut TestAppContext) {
     h.cx.simulate_keystrokes("down");
     settle(h.cx);
     assert!(
-        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "cleanup"),
+        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "cleanup"),
         "the premise: Down picked `cleanup` while the agent still listed it"
     );
     h.withdraw_cleanup_unseen();
@@ -14932,7 +14988,7 @@ fn after_refusing_an_arrow_onto_a_withdrawn_row_another_arrow_chooses_again(
     );
     keys(h.cx, "up");
     assert!(
-        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "clean"),
+        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "clean"),
         "Up picked `clean`"
     );
     assert!(!h.has_element(CLEAR_REFUSAL_ID), "the refusal went");
@@ -14968,7 +15024,7 @@ fn a_refused_pick_the_agent_lists_again_waits_until_it_is_shown(cx: &mut TestApp
     meta.commands.push(command("cleanup", None));
     h.send(DirectAgentOutput::SessionMetaUpdated(meta));
     assert!(
-        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "cleanup"),
+        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "cleanup"),
         "the premise: the live rows list the pick again"
     );
     assert_eq!(
@@ -15051,7 +15107,7 @@ fn a_refused_agent_clear_listed_again_waits_for_a_frame_showing_it(cx: &mut Test
     meta.commands.push(command("clear", None));
     h.send(DirectAgentOutput::SessionMetaUpdated(meta));
     assert!(
-        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "clear"),
+        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "clear"),
         "the premise: the live rows list the pick again"
     );
     assert_eq!(
@@ -15120,7 +15176,7 @@ impl Harness<'_> {
         meta.commands.push(command("cleanup", None));
         self.send(DirectAgentOutput::SessionMetaUpdated(meta));
         assert!(
-            matches!(self.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "cleanup"),
+            matches!(self.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "cleanup"),
             "the premise: the live rows list the pick again"
         );
         assert_eq!(
@@ -15283,7 +15339,7 @@ fn a_relisted_pick_shown_only_before_its_refusal_waits_for_a_frame_after_it(
     meta.commands.push(command("clear", None));
     h.send(DirectAgentOutput::SessionMetaUpdated(meta));
     assert!(
-        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "clear"),
+        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "clear"),
         "the premise: the live rows list the pick again"
     );
     assert_eq!(
@@ -15412,7 +15468,7 @@ fn down_with_no_pick_starts_from_the_highlight_shown(cx: &mut TestAppContext) {
     h.type_in("/fo");
     assert_eq!(h.menu_rows().len(), 3, "the premise: three rows drawn");
     assert!(
-        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "foo"),
+        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "foo"),
         "the premise: `foo` is the default highlight"
     );
     test_support::show_next_frame(h.cx);
@@ -15439,13 +15495,7 @@ fn down_with_no_pick_starts_from_the_highlight_shown(cx: &mut TestAppContext) {
     // Raw keys: `keys` would show a frame first and put the shorter list on screen.
     h.cx.simulate_keystrokes("down");
     settle(h.cx);
-    assert_eq!(
-        h.read(|view, _| view.slash_pick()),
-        Some(super::slash::row_id(&super::slash::Entry::Agent {
-            name: "foo2".into(),
-            description: None,
-        }))
-    );
+    assert_eq!(h.read(|view, _| view.slash_pick()), Some(agent_row("foo2")));
 }
 
 /// Why: binding the arrows to the rows shown has a second half the withdrawal tests do not reach: a row the agent adds
@@ -15468,7 +15518,7 @@ fn down_skips_a_row_added_since_the_shown_frame(cx: &mut TestAppContext) {
     h.type_in("/cl");
     keys(h.cx, "down");
     assert!(
-        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "clean"),
+        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "clean"),
         "the premise: Down picked `clean`"
     );
     test_support::show_next_frame(h.cx);
@@ -15545,7 +15595,7 @@ fn down_ignores_a_frame_replaced_before_it_went_up(cx: &mut TestAppContext) {
     h.cx.simulate_keystrokes("down");
     settle(h.cx);
     assert!(
-        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "cleanup"),
+        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "cleanup"),
         "Down landed on `cleanup`, the row after `clean` the user saw"
     );
 }
@@ -15618,7 +15668,7 @@ fn a_recalled_prompts_own_row_withdrawn_unseen_still_sends_the_prompt(cx: &mut T
     keys(h.cx, "backspace");
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clean"));
     assert!(
-        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "clean"),
+        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "clean"),
         "the premise: the reopened menu highlights the prompt's own row"
     );
     keys(h.cx, "down");
@@ -15782,7 +15832,7 @@ fn the_highlight_scrolled_to_under_the_headers_is_the_row_in_view() {
         keys(h.cx, "up");
         let last = "direct-agent-slash-command-cmd29";
         assert!(
-            matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "cmd29"),
+            matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "cmd29"),
             "the premise: Up wrapped to the last row"
         );
         test_support::show_next_frame(h.cx);
@@ -16078,13 +16128,13 @@ fn an_arrow_pick_scrolled_out_of_view_still_runs() {
         // Down until `cmd00`, wherever the settings' own commands put it.
         for _ in 0..10 {
             keys(h.cx, "down");
-            if matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "cmd00")
+            if matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "cmd00")
             {
                 break;
             }
         }
         assert!(
-            matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "cmd00"),
+            matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "cmd00"),
             "the premise: the arrows picked `cmd00`"
         );
         h.wheel_menu(-400.);
@@ -16223,7 +16273,7 @@ fn a_default_moved_since_it_was_shown_is_not_run() {
         h.type_in("/model ");
         test_support::show_next_frame(h.cx);
         let picked = |h: &mut Harness<'_>| match h.highlighted() {
-            Some(super::slash::Entry::Choice { id, .. }) => Some(id),
+            Some(super::slash::Entry::Choice { id, .. }) => Some(id.raw().to_owned()),
             _ => None,
         };
         assert_eq!(picked(&mut h).as_deref(), Some("a"), "the premise");
@@ -16294,7 +16344,7 @@ impl Harness<'_> {
             "ant", "alpha",
         ])));
         assert!(
-            matches!(self.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "ant"),
+            matches!(self.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "ant"),
             "the premise: the live default is now `ant`"
         );
         assert_eq!(
@@ -16432,7 +16482,7 @@ fn the_agent_restoring_the_seen_default_ends_its_note() {
             ..SessionMeta::default()
         }));
         assert!(
-            matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "alpha"),
+            matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "alpha"),
             "the premise: the live default is `alpha` again"
         );
         // `last_label` reads the frame the restoring update drew, not a fresh one: the note must still be up in it,
@@ -16968,7 +17018,7 @@ fn an_unseen_live_pick_in_a_hidden_menu_is_no_withdrawn_pick() {
         h.cx.simulate_keystrokes("down");
         settle(h.cx);
         assert!(
-            matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "cleanup"),
+            matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "cleanup"),
             "the premise: Down picked the live `cleanup`"
         );
         let anchor = test_support::bounds(h.cx, super::slash::ANCHOR_ID);
@@ -17012,7 +17062,7 @@ fn a_hidden_agent_clear_never_runs_the_builtin() {
         h.resize(below + 40.);
         assert!(!test_support::drawn(h.cx, super::slash::MENU_ID));
         assert!(
-            matches!(h.highlighted(), Some(super::slash::Entry::Agent {name, ..}) if name == "clear")
+            matches!(h.highlighted(), Some(super::slash::Entry::Agent {name, ..}) if name.raw() == "clear")
         );
         h.check_stale_clear("/clear");
         assert_eq!(

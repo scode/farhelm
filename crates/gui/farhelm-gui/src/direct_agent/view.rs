@@ -527,11 +527,7 @@ fn refusal_sentence(words: impl Into<SharedString>) -> HostSentence {
 /// another pick (R-51AQN). `submit` refuses then, with [`PICK_GONE_TEXT`].
 fn draft_stands_in_for(picked: &SharedString, typed: &Run) -> bool {
     let clear = slash::Builtin::Clear;
-    let agent_clear = Entry::Agent {
-        name: clear.name().into(),
-        description: None,
-    };
-    *picked == slash::row_id(&agent_clear)
+    *picked == slash::agent_row_id(clear.name())
         || (*typed == Run::NewConversation && *picked != slash::row_id(&Entry::Builtin(clear)))
 }
 
