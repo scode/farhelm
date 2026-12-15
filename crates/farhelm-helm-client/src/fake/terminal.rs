@@ -100,7 +100,7 @@ pub enum FakePhase {
     /// Connecting for the first time, or again after a take-control.
     Attaching,
     /// An attach's socket is open but nothing has arrived on it: the GUI still sees the previous state and its input
-    /// is dropped. The first output or end of replay makes it `Attached`.
+    /// is dropped. The first output or end of replay, or [`FakeStream::announce`], makes it `Attached`.
     Open,
     /// The attachment is live; input is delivered.
     Attached,
@@ -278,6 +278,22 @@ impl<I, O> FakeStream<I, O> {
         );
         self.start_attempt();
         self.phase = FakePhase::Open;
+    }
+
+    /// Announce the attachment on its own, ahead of its first output. The real stream queues `Attached` and that output
+    /// together but hands them to the caller one event at a time, so a caller can take the announcement in one batch
+    /// and the output in a later one, drawing a frame between them; [`FakeStream::output`] alone always delivers both
+    /// before the caller reads. Panics unless a socket is open and not yet announced, since a second announcement
+    /// would silently do nothing and leave a test drawing the frame it meant to draw before the announcement. The
+    /// output that follows announces nothing again.
+    pub fn announce(&mut self) {
+        self.settle();
+        assert_eq!(
+            self.phase,
+            FakePhase::Open,
+            "the fake stream announces an attachment only on an open socket not yet announced"
+        );
+        self.go_live();
     }
 
     /// One output message from the supervisor (replay or live). Panics unless a socket is open.

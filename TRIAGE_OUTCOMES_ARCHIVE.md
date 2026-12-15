@@ -58668,3 +58668,33 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: Fixed in change `zsxuzrro`, bookmark `plan/direct-agent-clear-recovery/02-clear-oversize-reply`,
   [#5616](https://github.com/scode/farhelm/pull/5616/changes).
+
+## trailing-clear-stale-click.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on main (04a8d5a6) by source inspection. In
+  crates/gui/farhelm-gui/src/direct_agent/slash.rs:762,823-826, row() builds each slash-menu OptionRow with an on_click
+  closure capturing only entry and WeakEntity<DirectAgentView>, not the drawn attachment ID (view.attachment). In
+  crates/gui/farhelm-gui/src/direct_agent/view.rs:1082-1099,1181-1190,1253-1299, deliver() can process
+  StreamState::Attached(new_attachment), Snapshot, and ReplayComplete in a single update batch, updating self.attachment
+  and self.live = true before GPUI repaints. In vendor/gpui-pre/src/window.rs:6429-6463, dispatch_mouse_event dispatches
+  against rendered_frame.mouse_listeners without flushing dirty views (unlike dispatch_key_event at :6510). A click
+  completing on the still-rendered /clear row invokes run_slash_entry -> run_slash (view.rs:1991-2104), which reads the
+  new live self.attachment and sends DirectAgentInput::NewConversation to the replacement attachment before its
+  transcript is ever drawn. Neither plans/queue/slash-command-selection.md PR 07 (trailing-slash-release-undo.md, which
+  checks same open menu and unchanged draft — neither of which changes on stream reattach) nor
+  plans/queue/clear-and-restart.md removes this cause. R-DT3YT and R-2TZ5M (prompt/CONTRACT.md) and R-G9KB0
+  (CONTRACT/helm-connection.md) favor acting on the shown target, while R-5NHH8 and R-XRNS6 accept some sub-second early
+  input without explicitly addressing cross-attachment /clear retargeting. Runtime/GUI execution not run.
+- Decision: Accepted Q1 per-item recommendation (`fix code`: Binding the click handler to the drawn connection is a
+  tiny, clean change that prevents a click on the old transcript's menu from clearing a replacement conversation you
+  have not seen yet.) on the 2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
+- Completion criteria: Capture the drawn stream attachment ID (or equivalent rendered attachment identity) when
+  constructing slash-menu row click handlers in crates/gui/farhelm-gui/src/direct_agent/slash.rs, and ignore the click
+  in DirectAgentView::run_slash_entry if self.attachment has changed since the row was drawn. Add a GUI test verifying
+  that a click on a rendered /clear row after a stream reattachment before redraw does not clear the replacement
+  attachment, while an ordinary click on the same attachment still works. If execution reveals significant complexity
+  the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count
+  gate. Remove the feedback file and its index entry.
+- Execution: Fixed in change `rsykolzz`, bookmark `plan/direct-agent-clear-recovery/03-clear-stale-click`,
+  [#5618](https://github.com/scode/farhelm/pull/5618/changes).

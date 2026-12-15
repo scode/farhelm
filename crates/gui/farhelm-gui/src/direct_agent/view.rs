@@ -1277,6 +1277,33 @@ impl DirectAgentView {
         cx.notify();
     }
 
+    /// The identity of the connection whose state the transcript shows, which is the count of snapshots this view has
+    /// applied: what a slash-menu frame records, so a click on it acts only on the conversation it was drawn over
+    /// ([`Self::click_slash_entry`]).
+    pub(super) fn connection(&self) -> u64 {
+        self.connection
+    }
+
+    /// The current attachment's stamp, for tests whose premise is that two attachments share one: a stream a protocol
+    /// fault restarts numbers its attachments from 1 again ([`Self::connection`] is what tells them apart).
+    #[cfg(test)]
+    pub(super) fn attachment(&self) -> Option<Attachment> {
+        self.attachment
+    }
+
+    /// Whether the current attachment's snapshot has not arrived yet, for tests that draw a frame in that gap.
+    #[cfg(test)]
+    pub(super) fn awaiting_snapshot(&self) -> bool {
+        self.awaiting_snapshot
+    }
+
+    /// Whether a press on the slash menu is on record for its release ([`slash::Slash::pressed`]), for tests whose
+    /// premise is that a press survived until the release.
+    #[cfg(test)]
+    pub(super) fn slash_press_on_record(&self) -> bool {
+        self.slash.pressed.is_some()
+    }
+
     /// Whether the surface shows its live attachment's transcript and can send.
     pub fn is_live(&self) -> bool {
         self.live && self.fault.is_none() && !self.retired
@@ -3409,8 +3436,8 @@ impl DirectAgentView {
         cx.notify();
     }
 
-    /// A press on the open menu's frame drawn for `drawn_in`: note the draft it was made over, so that the release of
-    /// a click on a row runs it only if nothing changed in between ([`slash::Slash::press`]).
+    /// A press on the open menu's frame drawn for `drawn_in`: note the draft and the connection it was made over, so
+    /// that the release of a click on a row runs it only if neither changed in between ([`slash::Slash::press`]).
     pub(super) fn press_slash_menu(
         &mut self,
         drawn_in: &slash::DrawnIn,
@@ -3421,7 +3448,8 @@ impl DirectAgentView {
             .composer_state()
             .map(|state| state.text(cx).to_string())
             .unwrap_or_default();
-        self.slash.press(drawn_in, &draft, window, cx);
+        self.slash
+            .press(drawn_in, &draft, self.connection, window, cx);
     }
 
     /// A click on the menu row for `entry`: run it as Enter would, but only if the menu it was pressed in is still open
@@ -3430,6 +3458,14 @@ impl DirectAgentView {
     /// or changed: Undo restoring the draft a `/` replaced, then a release a slight move kept on the row, ran `/clear`
     /// and cleared the draft Undo had just brought back (R-51AQN). Focus stays in the editor, since the menu never takes
     /// it (R-RWZ0K).
+    ///
+    /// The click also runs only while the transcript still shows the connection the row's frame showed when pressed
+    /// ([`Self::connection()`], R-G9KB0, R-DT3YT). A reconnect can bring a new attachment live, snapshot and all,
+    /// in one update with no frame drawn, and a reattach leaves the menu open over the same draft, so the draft check
+    /// does not notice it: a `/clear` clicked on the old frame then cleared the new connection's conversation before
+    /// the user had seen it. Such a click does nothing and says nothing, as for any target no longer in view; once the
+    /// menu is drawn over the new transcript a click runs as usual. The check is per drawn frame, so a frame drawn for
+    /// a key event but not yet shown still counts, within the sub-second gap R-5NHH8 accepts.
     pub(super) fn click_slash_entry(
         &mut self,
         entry: &Entry,
@@ -3440,7 +3476,7 @@ impl DirectAgentView {
             return;
         };
         let draft = state.text(cx).to_string();
-        if !self.slash.release(&draft, window, cx) {
+        if !self.slash.release(&draft, self.connection, window, cx) {
             return;
         }
         match entry.run(self.transcript.meta()) {

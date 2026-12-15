@@ -14852,6 +14852,218 @@ fn an_ordinary_press_and_release_on_a_row_runs_it(cx: &mut TestAppContext) {
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
 }
 
+impl Harness<'_> {
+    /// Arm a click at `at` for the first notification that finds the view live. Returns the flag set once it has
+    /// clicked, and the subscription that keeps it armed. The view must not be live when this is called, so the click
+    /// lands as the next attachment goes live.
+    ///
+    /// The test harness draws a changed window at the end of every update, and the fake stream's events reach the view
+    /// in an update of their own, so a click dispatched after a reattach settles would land on a frame already drawn
+    /// for the new attachment. An observer of the view runs inside the delivering update before that draw, while the
+    /// window still holds the frame drawn before it, as a real display does until its next frame request.
+    fn click_once_live(
+        &mut self,
+        at: gpui::Point<gpui::Pixels>,
+    ) -> (Rc<Cell<bool>>, gpui::Subscription) {
+        assert!(
+            self.read(|view, _| !view.is_live()),
+            "the premise: not live before the click is armed"
+        );
+        let clicked = Rc::new(Cell::new(false));
+        let view = self.view.clone();
+        let watch = self.cx.update(|window, cx| {
+            let clicked = clicked.clone();
+            window.observe(&view, cx, move |view, window, cx| {
+                if view.read(cx).is_live() && !clicked.replace(true) {
+                    test_support::click_before_redraw(at, window, cx);
+                }
+            })
+        });
+        (clicked, watch)
+    }
+
+    /// The refused click left everything as it was: nothing sent, `/` in the editor, the menu open. Then, once a frame
+    /// shows the menu over the new transcript, an ordinary click on Farhelm's `/clear` row asks for a new conversation
+    /// and empties the editor, so the check refuses only clicks on rows drawn over another transcript.
+    fn assert_refused_then_clear_runs(&mut self) {
+        assert!(
+            self.sent().is_empty(),
+            "a click on a row drawn over another transcript clears nothing"
+        );
+        assert_eq!(self.read(|view, cx| view.draft(cx)).as_deref(), Some("/"));
+        assert!(
+            self.menu_open(),
+            "the refused click leaves the menu as it was"
+        );
+        test_support::show_next_frame(self.cx);
+        self.click_row("direct-agent-slash-clear");
+        assert_eq!(self.sent(), [(DirectAgentInput::NewConversation, true)]);
+        assert_eq!(self.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
+    }
+}
+
+/// Why: the triage of `trailing-clear-stale-click`. A reconnect can bring a new attachment live, its snapshot applied,
+/// in one update with no frame drawn, and GPUI hands the pointer to the listeners of the frame last drawn. A reattach
+/// leaves the menu open over the same draft, so the draft check passes, and a click on the old frame's `/clear` row
+/// cleared the new connection's conversation before its transcript was ever shown. A row's click acts only on the
+/// attachment whose transcript its frame showed (R-G9KB0, R-DT3YT), which this pins.
+///
+/// Spec: idle and attached, with `/` typed and the menu shown, the link drops and the menu is drawn again over the old
+/// transcript; then a new attachment goes live, and a click on the `/clear` row, landing in the update that brought it
+/// live and so on the frame drawn before, sends nothing and leaves `/` in the editor with the menu open. Once a frame
+/// shows the menu again, a click on the same row asks the new attachment for a new conversation and empties the editor.
+#[gpui::test]
+fn a_click_on_a_row_drawn_before_a_reattach_runs_nothing(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let idle = || snapshot(Vec::new(), None, Vec::new());
+    h.attach(idle());
+    h.choose();
+    h.type_in("/");
+    assert!(h.menu_open(), "the premise: the menu opened");
+    h.fake().drop_proven_link();
+    test_support::show_next_frame(h.cx);
+    // Measured on the frame the click lands on, so a row the dropped link moved or hid fails here, not silently.
+    let at = h.row_center("direct-agent-slash-clear");
+    let (clicked, watch) = h.click_once_live(at);
+    h.fake().attach();
+    h.fake().output(idle());
+    h.fake().replay_complete();
+    settle(h.cx);
+    drop(watch);
+    assert!(
+        clicked.get(),
+        "the premise: the click landed as the new attachment went live"
+    );
+    h.assert_refused_then_clear_runs();
+}
+
+/// Why: a second way into the stale-frame click above (R-G9KB0). The stream announces a new attachment before its
+/// snapshot, and the two can arrive in separate updates with a frame drawn between them; that frame still shows the old
+/// transcript under the menu. A check keyed on the announced attachment would take its rows for rows drawn over the new
+/// conversation, and a click on them once the snapshot brought it live would clear a conversation the user never saw
+/// (R-G9KB0).
+///
+/// Spec: idle and attached, with `/` typed and the menu shown, the link drops and a new attachment is announced, and the
+/// menu is drawn before its snapshot; a click on the `/clear` row, landing in the update whose snapshot brings it live,
+/// sends nothing and leaves `/` in the editor with the menu open. Once a frame shows the menu again, a click on the same
+/// row asks for a new conversation.
+#[gpui::test]
+fn a_click_on_a_row_drawn_before_the_new_snapshot_runs_nothing(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let idle = || snapshot(Vec::new(), None, Vec::new());
+    h.attach(idle());
+    h.choose();
+    h.type_in("/");
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.fake().attach();
+    h.fake().announce();
+    test_support::show_next_frame(h.cx);
+    // This frame was drawn after the view learned of the new attachment and before its snapshot.
+    assert!(
+        h.read(|view, _| view.awaiting_snapshot()),
+        "the premise: the new attachment was announced and its snapshot is awaited"
+    );
+    let at = h.row_center("direct-agent-slash-clear");
+    let (clicked, watch) = h.click_once_live(at);
+    h.fake().output(idle());
+    h.fake().replay_complete();
+    settle(h.cx);
+    drop(watch);
+    assert!(
+        clicked.get(),
+        "the premise: the click landed as the new attachment went live"
+    );
+    h.assert_refused_then_clear_runs();
+}
+
+/// Why: a press can begin before the reconnect and end after it. GPUI keeps a press pending across frames that draw the
+/// same row and fires the click from the frame drawn at the release, so a press on a row drawn over one conversation,
+/// held through a reconnect to the release over the next, would run on a conversation the user had not seen when they
+/// pressed. The connection is recorded at the press, like the draft (R-51AQN, R-G9KB0).
+///
+/// Spec: idle and attached, with `/` typed and the menu shown, a press on the `/clear` row, then the link dropping and a
+/// new attachment going live with the menu drawn over its transcript, then the release on that row, send nothing and
+/// leave `/` in the editor with the menu open. A fresh click on the row then asks for a new conversation.
+#[gpui::test]
+fn a_press_held_through_a_reattach_runs_nothing(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let idle = || snapshot(Vec::new(), None, Vec::new());
+    h.attach(idle());
+    h.choose();
+    h.type_in("/");
+    test_support::show_next_frame(h.cx);
+    let at = h.row_center("direct-agent-slash-clear");
+    h.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.fake().attach();
+    h.fake().output(idle());
+    h.fake().replay_complete();
+    test_support::show_next_frame(h.cx);
+    assert!(
+        h.read(|view, _| view.is_live()),
+        "the premise: live on the new attachment, drawn over its transcript"
+    );
+    // Without this, a press the reattach had already cancelled would pass the test for the wrong reason.
+    assert!(
+        h.read(|view, _| view.slash_press_on_record()),
+        "the premise: the press is still on record for its release"
+    );
+    let at = h.row_center("direct-agent-slash-clear");
+    h.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    // Only a release reaching the row's click, an edit, or the menu opening or closing drops the press; the draft and
+    // menu checks below rule out the others, so this shows the click arrived and the connection check refused it.
+    assert!(
+        !h.read(|view, _| view.slash_press_on_record()),
+        "the release reached the row's click and used up the press"
+    );
+    h.assert_refused_then_clear_runs();
+}
+
+/// Why: a third way into the stale-frame click above (R-G9KB0). A protocol fault ends the stream and the view opens a
+/// new one, whose attachments are numbered from 1 again, so the first attachment after a fault carries the same number
+/// as the one the menu was drawn over before it. A check keyed on the stream's attachment number would take the old
+/// frame's rows for rows drawn over the new conversation; the view's count of applied snapshots never repeats
+/// (R-G9KB0).
+///
+/// Spec: idle and attached on the first attachment, with `/` typed and the menu shown, an undecodable message faults
+/// the stream and the menu is drawn again over the old transcript; after the first rung a new stream opens and its
+/// first attachment goes live, and a click on the `/clear` row, landing in the update that brought it live, sends
+/// nothing and leaves `/` in the editor with the menu open. Once a frame shows the menu again, a click on the same row
+/// asks for a new conversation.
+#[gpui::test]
+fn a_click_on_a_row_drawn_before_a_fault_restart_runs_nothing(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let idle = || snapshot(Vec::new(), None, Vec::new());
+    h.attach(idle());
+    h.choose();
+    h.type_in("/");
+    let drawn_over = h.read(|view, _| view.attachment());
+    h.undecodable();
+    test_support::show_next_frame(h.cx);
+    let at = h.row_center("direct-agent-slash-clear");
+    let (clicked, watch) = h.click_once_live(at);
+    h.restart_after(1, RUNGS[0]);
+    h.fake().attach();
+    h.fake().output(idle());
+    h.fake().replay_complete();
+    settle(h.cx);
+    drop(watch);
+    assert!(
+        clicked.get(),
+        "the premise: the click landed as the restarted stream's first attachment went live"
+    );
+    assert_eq!(
+        h.read(|view, _| view.attachment()),
+        drawn_over,
+        "the premise: the restarted stream's first attachment has the stamp the menu was drawn over"
+    );
+    h.assert_refused_then_clear_runs();
+}
+
 /// Why: the triage decision binds a click to the row it was pressed on, not to the spot under the pointer. The agent can
 /// replace its rows while the button is held, with the menu still open over the same draft, so neither of the release
 /// checks above catches it; a row that slid under the pointer was never pressed, and running it would set a value the

@@ -194,9 +194,6 @@ consequences.
   — The direct-agent prompt editor reads the clipboard synchronously on paste, breaking file and screenshot attachments
   on Wayland and pasting text labels instead of images on macOS.
 
-- [`trailing-clear-stale-click.md`](trailing-clear-stale-click.md) — If a click reaches the previous menu after
-  reconnect, it can clear the replacement conversation.
-
 - [`trailing-slash-default-live.md`](trailing-slash-default-live.md) — Enter can run a different default command when
   the agent updates the list before redraw.
 

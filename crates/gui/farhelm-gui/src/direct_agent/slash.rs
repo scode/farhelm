@@ -1041,13 +1041,13 @@ pub(crate) struct Slash {
     /// Like the completed command it is kept with the draft (`drafts::PromptDraft::pick`), so a view made again (a
     /// session switch, the pane dropped while the host is lost) opens on it too.
     pub(crate) lost: Option<LostPick>,
-    /// The draft a press on the open menu was made over, until its release: a click runs its row only while this press
-    /// is on record, the menu is still open and the draft is still this text (R-51AQN). GPUI hands a release to the
-    /// listeners of the frame last drawn and keeps a press pending across frames that draw the same row, so neither the
-    /// row nor its frame can tell that the user edited the draft or closed the menu while holding the button. Every
-    /// user edit, open and close drops it; the text comparison covers the view's own changes to the draft, which report
-    /// no edit.
-    pub(crate) pressed: Option<String>,
+    /// What a press on the open menu was made over, until its release: a click runs its row only while this press is on
+    /// record, the menu is still open, the draft is still this text (R-51AQN) and the transcript still shows this
+    /// connection's state (R-G9KB0). GPUI hands a release to the listeners of the frame last drawn and keeps a press pending
+    /// across frames that draw the same row, so neither the row nor its frame can tell that the user edited the draft,
+    /// closed the menu or saw a reconnect while holding the button. Every user edit, open and close drops it; the text
+    /// comparison covers the view's own changes to the draft, which report no edit.
+    pub(crate) pressed: Option<DrawnIn>,
 }
 
 /// A pick the menu lost to a close the user did not make ([`Slash::lost`]): the row it highlighted, by its row id
@@ -1288,24 +1288,42 @@ impl Slash {
             .map(|frame| frame.in_view.clone())
     }
 
-    /// Record a press on the open menu's frame drawn for `drawn_in`, made while the draft is `draft`. A press that
-    /// reaches a frame drawn for another draft (an edit landed after it was drawn, and GPUI hands pointer input to the
-    /// frame last drawn) or a menu since closed records nothing, so its release runs nothing.
-    pub(crate) fn press(&mut self, drawn_in: &DrawnIn, draft: &str, window: &Window, cx: &App) {
-        self.pressed =
-            (self.is_open(window, cx) && drawn_in.draft == draft).then(|| draft.to_owned());
+    /// Record a press on the open menu's frame drawn over `drawn_in`, made while the draft is `draft` and the transcript
+    /// shows connection `connection` ([`DrawnIn::connection`]). GPUI hands pointer input to the frame last drawn, so a
+    /// press can reach a frame drawn before an edit, or before a reconnect brought another connection's snapshot in an
+    /// update that drew nothing; such a press, or one on a menu since closed, records nothing, and its release runs
+    /// nothing.
+    pub(crate) fn press(
+        &mut self,
+        drawn_in: &DrawnIn,
+        draft: &str,
+        connection: u64,
+        window: &Window,
+        cx: &App,
+    ) {
+        self.pressed = (self.is_open(window, cx) && drawn_in.is_over(draft, connection))
+            .then(|| drawn_in.clone());
     }
 
-    /// Whether the release of a click on a row may run it, with the draft now `draft`: the press that began the click
-    /// is on record ([`Slash::pressed`]), so no edit, close or reopening came between, the menu is still open, and the
-    /// draft is the text the press was made over. The press is used up either way, so one press runs at most one row.
+    /// Whether the release of a click on a row may run it, with the draft now `draft` and the transcript showing
+    /// connection `connection`: the press that began the click is on record ([`Slash::pressed`]), so no edit, close or
+    /// reopening came between, the menu is still open, and the view is still over the draft and connection the press
+    /// was made over, so a press held through a reconnect runs nothing. The press is used up either way, so one press
+    /// runs at most one row.
     ///
     /// Which row runs is GPUI's to pair: it fires a click only on the element the press hit, matched by element id, and
     /// a row's id names the command or choice it stands for ([`row_id`]), so a row the agent put where the pressed one
     /// was never runs.
-    pub(crate) fn release(&mut self, draft: &str, window: &Window, cx: &App) -> bool {
+    pub(crate) fn release(
+        &mut self,
+        draft: &str,
+        connection: u64,
+        window: &Window,
+        cx: &App,
+    ) -> bool {
         let pressed = self.pressed.take();
-        self.is_open(window, cx) && pressed.as_deref() == Some(draft)
+        self.is_open(window, cx)
+            && pressed.is_some_and(|pressed| pressed.is_over(draft, connection))
     }
 
     /// Scroll the open menu's list so the row at `index` is in view at its next draw.
@@ -1424,10 +1442,25 @@ struct MenuFrames {
     scroll: ScrollHandle,
 }
 
-/// The draft a menu frame was drawn for, which a press on that frame carries, so that a press reaching a frame drawn
-/// before an edit records nothing ([`Slash::press`]).
+/// What a menu frame was drawn over, which a press on that frame carries: the draft, so that a press reaching a frame
+/// drawn before an edit records nothing ([`Slash::press`]), and the connection whose state the transcript showed, so
+/// that a press reaching a frame drawn before a reconnect does not act on a conversation the user has not seen
+/// (R-G9KB0, R-DT3YT).
+#[derive(Clone)]
 pub(crate) struct DrawnIn {
     draft: String,
+    /// The view's [`DirectAgentView::connection()`] at the draw: the count of snapshots it had applied. Not the
+    /// stream's attachment number, which changes when an attachment is announced, before its snapshot replaces the
+    /// transcript, and starts again from 1 on the stream a protocol fault restarts.
+    connection: u64,
+}
+
+impl DrawnIn {
+    /// Whether a view with `draft` in the editor and its transcript showing connection `connection` is still over
+    /// what this frame was drawn over.
+    fn is_over(&self, draft: &str, connection: u64) -> bool {
+        self.draft == draft && self.connection == connection
+    }
 }
 
 /// What the open menu draws, read from the view's draft and the agent's advertised state at this draw: the draft, its
@@ -1562,6 +1595,7 @@ impl Render for SlashMenu {
             return div().into_any_element();
         };
         let shown = view.read(cx).slash_shown(cx);
+        let connection = view.read(cx).connection();
         // Scroll the highlighted row into view when it moves or the draft changes. GPUI applies the request at the
         // list's next prepaint, but on a list it has never laid out it does not yet know the list scrolls (it learns
         // that later in the same prepaint) and drops the request. So a request made before the first layout does not
@@ -1619,11 +1653,13 @@ impl Render for SlashMenu {
                 .child(div().px(px(7.)).text_color(dim).child(EMPTY_TEXT))
                 .into_any_element();
         }
-        // A press anywhere on the list records the menu and draft it was made in, for the release of a click on a row
-        // to check ([`Slash::press`], [`Slash::release`]). On the list rather than each row, since the option rows
-        // take a click handler only; a press between rows records one too, but no row's click follows it.
+        // A press anywhere on the list records the menu, draft and connection it was made over, for the release
+        // of a click on a row to check ([`Slash::press`], [`Slash::release`]). On the list rather than each row, since
+        // the option rows take a click handler only; a press between rows records one too, but no row's click follows
+        // it.
         let drawn_in = DrawnIn {
             draft: shown.draft.clone(),
+            connection,
         };
         let pressing = self.view.clone();
         let list = list.on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
@@ -1658,7 +1694,8 @@ fn agent_row_id(name: &str) -> SharedString {
 
 /// One row: the command or choice as a host sentence (the agent's parts escaped, R-67S0N) cut at the menu's computed
 /// width, named by that sentence, with hover help in the app's own words. A click runs it if the menu and draft it was
-/// pressed in still stand ([`Slash::release`]), and the floating popover leaves focus in the editor (R-RWZ0K).
+/// pressed in, and the connection it was drawn over, still stand ([`Slash::release`]); the floating popover leaves focus
+/// in the editor (R-RWZ0K).
 fn row(entry: Entry, selected: bool, view: &WeakEntity<DirectAgentView>) -> OptionRow {
     let id = row_id(&entry);
     let words = HostSentence::new(SharedString::from(format!("{id}-words")));

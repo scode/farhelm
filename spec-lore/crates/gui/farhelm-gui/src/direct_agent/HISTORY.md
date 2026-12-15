@@ -344,5 +344,13 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   again. The first-word readings (a prompt sent as typed, and an older prompt whose name nothing proves and in which
   nothing is hidden) still escape nothing. Source: PR 02 of the `prompt-history-drafts` plan, executing the triage
   decision on `trailing-slash-literal-escape.md`; keeping raw prompts apart from cleared drafts came with PR 01.
+- 2026-12-14 (R-51AQN): a slash-menu row's click also needs the transcript to still show the attachment the row was
+  drawn over, from press through release, per the triage of `trailing-clear-stale-click` (R-G9KB0, R-DT3YT). A reconnect
+  could bring a new attachment live in an update that drew nothing, so a `/clear` clicked on the old frame cleared the
+  new connection's conversation before it was shown. Identifying what the transcript shows by the view's count of
+  applied snapshots rather than by the stream's attachment number is an executor decision within that scope: the stream
+  announces an attachment before its snapshot, so a frame drawn in between still shows the old transcript, and the
+  stream a protocol fault restarts numbers its attachments from 1 again. The count is recorded at the press, as the
+  draft is, so a press held through a reconnect cancels too.
 
 retired: R-89Q4W
