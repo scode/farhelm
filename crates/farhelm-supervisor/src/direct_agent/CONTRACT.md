@@ -231,8 +231,9 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 
 - R-AE47K: Every checkpoint format, a launch's initial one included, stays readable by every later supervisor; each
   format keeps golden blobs adopted under test.
-- R-HADPJ: Leave a host with an unreadable checkpoint untouched (Unknown unless prior reading or R-BDDCN applies); an
-  unreadable or unfittable event in a readable checkpoint becomes one notice, never a silent gap.
+- R-HADPJ: Refuse an unreadable checkpoint (one a newer supervisor wrote, or a malformed, truncated or hostile blob)
+  without a panic and leave its host untouched (Unknown unless prior reading or R-BDDCN applies); an unreadable or
+  unfittable event in a readable checkpoint becomes one notice, never a silent gap.
 - R-PS4ZX: Checkpoints stay under the 16 MiB slot (shedding oldest transcript past 2 MiB / 8192 events, retaining a
   bounded current-run startup-notice prefix while starting or failed, and fitting tool events before keeping; meta and
   plan updates are cut live and not kept); unwritten agent messages are bounded too, refusing new input (except a
@@ -441,7 +442,8 @@ test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_hostile_d
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::unreadable_events_become_one_notice_and_the_rest_are_kept,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_checkpoints_large_tool_events_are_kept_fitted,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_checkpoints_full_tool_body_is_fitted_valid,
-test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restore_refuses_unbounded_counters_and_identifiers
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restore_refuses_unbounded_counters_and_identifiers,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restore_refuses_a_state_whose_parts_contradict_each_other
 
 ### R-PS4ZX: Compact checkpoints
 
