@@ -299,9 +299,6 @@ consequences.
 - [`trailing-ready-unread-count.md`](trailing-ready-unread-count.md) — A shorter snapshot on reconnect can reduce the
   unread line count even though you have not read those lines. After Restart it can miss subsequent messages too.
 
-- [`trailing-slash-stale-withdrawal.md`](trailing-slash-stale-withdrawal.md) — A refused model or effort choice can
-  leave the warning for a different, withdrawn command beside the menu.
-
 - [`trailing-launch-settings-description.md`](trailing-launch-settings-description.md) — Launch details show requested
   model and effort even if the agent fell back to different settings.
 

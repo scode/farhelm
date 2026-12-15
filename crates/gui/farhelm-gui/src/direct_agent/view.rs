@@ -3541,6 +3541,7 @@ impl DirectAgentView {
         // A click is the user choosing a row, so a refused moved default's note asks nothing of them any more: the
         // next draw retires it unless the run that follows says something of its own (R-51AQN).
         self.slash.moved_default = None;
+        self.choose_clicked_row(entry, cx);
         match entry.run(self.transcript.meta()) {
             Run::Prompt(text) => {
                 let command = entry.command_name().map(str::to_owned);
@@ -3548,6 +3549,37 @@ impl DirectAgentView {
             }
             run => self.run_slash(run, &state, window, cx),
         }
+    }
+
+    /// Make the clicked row `entry` the menu's pick, as an arrow onto it would, before the click runs it. A click can be
+    /// refused (a `/model` the agent offers no models for, an agent not ready yet) and leave the menu open; without
+    /// this the highlight stayed on whatever it was before, which after Enter refused a withdrawn pick is that
+    /// withdrawn row, so the "Choose again" note stayed up with nothing able to retire it, though the user had just
+    /// chosen. Clearing the highlight instead would be worse on a bare `/` draft: the default highlight there is
+    /// Farhelm's `/clear`, and the next Enter would run it (R-51AQN).
+    ///
+    /// The pick is seen, unlike an arrow's: the user clicked it where it was drawn, so it gets no unseen mark. A
+    /// completed agent command stops being the pick when another row is clicked, as it does when an arrow moves away
+    /// from it; a recalled or put-back prompt stays what it was, which only an edit ends (R-P8XKC). Only the
+    /// withdrawn-pick note goes: the not-ready and not-connected notes describe the agent, not the pick, and the run
+    /// that follows says its own.
+    fn choose_clicked_row(&mut self, entry: &Entry, cx: &mut Context<Self>) {
+        let row = slash::row_id(entry);
+        if self.clear_refusal == Some(PICK_GONE_TEXT) {
+            self.clear_refusal = None;
+        }
+        if self
+            .slash
+            .completed
+            .as_ref()
+            .is_some_and(|completed| !completed.restored() && completed.row_id() != row)
+        {
+            self.slash.completed = None;
+        }
+        self.slash.unseen_pick = None;
+        self.slash.highlighted = Some(row);
+        self.keep_draft(cx);
+        cx.notify();
     }
 
     /// Run a command that is not a prompt (see [`slash`]'s "What a command does"). A command reaches the agent only

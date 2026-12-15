@@ -14143,6 +14143,74 @@ fn a_missing_agent_clear_never_submits_the_partial_draft() {
     });
 }
 
+/// Why: the triage of `trailing-slash-stale-withdrawal`. After Enter refused a withdrawn agent `/clear` pick, a click
+/// on a row the agent then refused (`/model` with no models offered) left the highlight on the withdrawn row and the
+/// "Choose again" note up with nothing able to retire it, though the user had just chosen. The fix must not fall back
+/// to no highlight either: on a bare `/` the default highlight is Farhelm's `/clear`, and the next Enter would run it,
+/// discarding the queued prompts and starting a new conversation (R-51AQN).
+///
+/// Spec: with an agent that advertises `clear` and no model setting, `/` with the agent's `clear` picked by arrow and
+/// then withdrawn makes Enter refuse with the withdrawn-pick note. A click on `/model` is then refused for the missing
+/// setting, the withdrawn-pick note goes, the highlight is `/model` and not Farhelm's `/clear`, and Enter sends
+/// nothing and keeps the `/` draft.
+#[gpui::test]
+fn a_refused_click_after_a_withdrawn_pick_retires_the_note_and_never_highlights_clear(
+    cx: &mut TestAppContext,
+) {
+    use super::slash::{Builtin, Entry};
+    let mut h = harness(cx);
+    let mut meta = settings();
+    meta.config_options
+        .retain(|option| option.category != ConfigCategory::Model);
+    meta.commands.push(command("clear", None));
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        meta.clone(),
+    ));
+    h.choose();
+    h.type_in("/");
+    // Up from the first row wraps to the last, the agent's `clear`.
+    keys(h.cx, "up");
+    assert!(
+        matches!(h.highlighted(), Some(Entry::Agent { name, .. }) if name == "clear"),
+        "the premise: the agent's `clear` is the pick"
+    );
+    test_support::show_next_frame(h.cx);
+    meta.commands.retain(|command| command.name != "clear");
+    h.send(DirectAgentOutput::SessionMetaUpdated(meta));
+    keys(h.cx, "enter");
+    assert!(
+        h.sent().is_empty(),
+        "the premise: Enter refused the withdrawn pick"
+    );
+    assert_eq!(
+        test_support::label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
+        Some("That command is no longer shown. Choose again."),
+        "the premise: the withdrawn-pick note is up"
+    );
+
+    h.click_row(&super::slash::row_id(&Entry::Builtin(Builtin::Model)));
+    assert_eq!(
+        test_support::label(h.cx, REFUSAL_ID).as_deref(),
+        Some("This agent offers no model setting, so /model has nothing to change."),
+        "the premise: the click ran /model and the agent refused it"
+    );
+    assert_eq!(
+        test_support::label(h.cx, CLEAR_REFUSAL_ID),
+        None,
+        "the click retired the withdrawn-pick note"
+    );
+    assert_eq!(
+        h.highlighted(),
+        Some(Entry::Builtin(Builtin::Model)),
+        "the clicked row is the pick, not Farhelm's `/clear`"
+    );
+    assert!(h.editor_focused(), "the premise: the keys reach the editor");
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty(), "Enter runs no `/clear`");
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/"));
+}
+
 /// Why: the second gate review of PR 02 (finding 1). A frame's shown callback runs a frame after it is drawn, so a
 /// frame drawn with the pick highlighted just before a resize hid the menu can be admitted as shown after Enter refused
 /// the hidden pick. When the refusal was dated by admissions, that admission counted as "shown after the refusal": the

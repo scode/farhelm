@@ -1214,7 +1214,7 @@ pub(crate) struct Slash {
     /// went out and was recalled or put back, [`put_back`]), while the draft still bears it out. Unlike the highlight
     /// it survives the menu closing (by the completion itself, Escape, or anything else) and edits after the name, and
     /// is kept with the draft when the view is made again (`drafts::PromptDraft`); it goes when the name is edited or
-    /// another row is completed or, for Tab's pick, chosen with the arrows, and a history walk or put-back replaces it
+    /// another row is completed or, for Tab's pick, chosen with the arrows or clicked, and a history walk or put-back replaces it
     /// with the new draft's own record.
     pub(crate) completed: Option<Completed>,
     /// The user closed the menu over this draft (Escape, a press outside): it stays closed until their next edit.
