@@ -13,7 +13,7 @@
 //! Ported from the old app's `list/row.rs` (`harness_glyph`, `harness_name`, `kind_glyph`), `launch_composer.rs`
 //! (`screen_yolo_mode`) and the stylesheet's `.harness-glyph` color rules at the reference commit.
 
-use farhelm_proto::{AgentKind, LaunchHarness};
+use farhelm_proto::{AgentKind, LaunchHarness, SessionLaunch};
 
 use crate::assets::Icon;
 use crate::marks::HarnessGlyph;
@@ -69,6 +69,19 @@ pub(crate) const fn kind_glyph(kind: AgentKind) -> HarnessGlyph {
         AgentKind::Muse => HarnessGlyph::Muse,
         AgentKind::Custom => HarnessGlyph::Custom,
         AgentKind::Generic => HarnessGlyph::Terminal,
+    }
+}
+
+/// The mark a session's stored launch draws: its agent type's ([`glyph`]), a legacy session's recorded kind
+/// ([`kind_glyph`]), or the Terminal mark for a command launch that declares no agent type. Every surface that marks a
+/// session by its agent asks here (the session row and switcher, and a directly integrated agent's slash-command menu
+/// beside the commands that agent advertises), so no two of them can mark one session differently.
+pub(crate) fn launch_glyph(launch: &SessionLaunch) -> HarnessGlyph {
+    match launch {
+        SessionLaunch::Legacy { agent_kind, .. } => kind_glyph(*agent_kind),
+        launch @ (SessionLaunch::Agent { .. } | SessionLaunch::Command(_)) => {
+            launch.agent_type().map_or(HarnessGlyph::Terminal, glyph)
+        }
     }
 }
 

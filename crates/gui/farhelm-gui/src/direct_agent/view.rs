@@ -1075,6 +1075,9 @@ pub struct DirectAgentView {
     frame: Option<HostColor>,
     /// The session's agent type is an experimental integration (`LaunchHarness::is_experimental`).
     experimental: bool,
+    /// The session's agent as the slash-command menu marks and names the commands it advertises, from the pushed row
+    /// ([`agent_origin`]).
+    agent: slash::AgentOrigin,
     /// The session's tunnels, which the terminal set hands its shell tabs, as the agent terminal's are.
     tunnels: Entity<Tunnels>,
     /// Ticks the turn header's elapsed time while a turn runs.
@@ -1136,6 +1139,7 @@ impl DirectAgentView {
         let mut view = DirectAgentView {
             frame: chrome::frame_color(&target.session, cx),
             experimental: is_experimental(&target.session, cx),
+            agent: agent_origin(&target.session, cx),
             target,
             hold: None,
             metrics,
@@ -2507,8 +2511,8 @@ impl DirectAgentView {
                 self.slash.moved_default = Some(moved);
                 self.refuse_pick_gone();
             }
-            if let Some(index) = shown_open.and_then(|shown| shown.highlighted) {
-                self.slash.bring_into_view(index);
+            if let Some(shown) = &shown_open {
+                self.slash.bring_into_view(shown);
             }
             cx.notify();
             return;
@@ -3424,6 +3428,11 @@ impl DirectAgentView {
         })
     }
 
+    /// The session's agent as the slash-command menu marks and names its commands ([`slash::AgentOrigin`]).
+    pub(super) fn slash_agent(&self) -> slash::AgentOrigin {
+        self.agent
+    }
+
     /// [`DirectAgentView::slash_shown`], only while the menu is open and drawn: what Enter, Tab and the arrows act on.
     /// A menu the room above the editor cannot show one row of is not drawn ([`slash::MENU_MIN_ROOM`]), so these keys
     /// treat it as closed rather than acting on rows the user cannot see. This does not dismiss the user's pick
@@ -4112,8 +4121,9 @@ impl DirectAgentView {
         }
     }
 
-    /// What the surface takes from the pushed state: the frame's color, whether the agent is experimental, the text
-    /// size, and the tunnel reads that are due (as the terminal's `follow_store`).
+    /// What the surface takes from the pushed state: the frame's color, whether the agent is experimental, the agent
+    /// the slash-command menu names, the text size, and the tunnel reads that are due (as the terminal's
+    /// `follow_store`).
     fn follow_store(&mut self, cx: &mut Context<Self>) {
         let remote = tunnels::session_is_remote(&self.target.session, cx);
         if self.tunnels.read(cx).stale(remote, cx) {
@@ -4129,9 +4139,11 @@ impl DirectAgentView {
         self.follow_text_size(cx);
         let frame = chrome::frame_color(&self.target.session, cx);
         let experimental = is_experimental(&self.target.session, cx);
-        if frame != self.frame || experimental != self.experimental {
+        let agent = agent_origin(&self.target.session, cx);
+        if frame != self.frame || experimental != self.experimental || agent != self.agent {
             self.frame = frame;
             self.experimental = experimental;
+            self.agent = agent;
             cx.notify();
         }
     }
@@ -4168,6 +4180,16 @@ pub(crate) fn is_experimental(session: &str, cx: &App) -> bool {
             .and_then(|row| row.info.launch.agent_type())
             .is_some_and(LaunchHarness::is_experimental)
     })
+}
+
+/// The agent of session `session` as the slash-command menu marks and names the commands it advertises, from the
+/// pushed row's launch through [`crate::harness`] (R-48XTJ); a row not listed yet claims no harness.
+fn agent_origin(session: &str, cx: &App) -> slash::AgentOrigin {
+    let store = session::current_store(cx);
+    let row = store
+        .as_ref()
+        .and_then(|store| store.read(cx).collections().get::<SessionRow>(session));
+    slash::AgentOrigin::of(row.map(|row| &row.info.launch))
 }
 
 /// The elapsed time of a turn that started at `started_at_ms` (Unix milliseconds) as of `now`: `m:ss`, or `h:mm:ss`

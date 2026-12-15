@@ -194,9 +194,6 @@ consequences.
   — The direct-agent prompt editor reads the clipboard synchronously on paste, breaking file and screenshot attachments
   on Wayland and pasting text labels instead of images on macOS.
 
-- [`trailing-clear-identical-agent-row.md`](trailing-clear-identical-agent-row.md) — Two identical clear warnings can do
-  opposite things. One discards queued work and the other sends the draft’s files.
-
 - [`trailing-startup-screen-reader.md`](trailing-startup-screen-reader.md) — Screen readers miss the startup status and
   why the prompt editor disappeared.
 

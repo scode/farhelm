@@ -391,12 +391,7 @@ pub(super) fn agent_mark(
     selected: bool,
     palette: &Palette,
 ) -> (HarnessGlyph, Token) {
-    let glyph = match &row.info.launch {
-        SessionLaunch::Legacy { agent_kind, .. } => harness::kind_glyph(*agent_kind),
-        launch @ (SessionLaunch::Agent { .. } | SessionLaunch::Command(_)) => launch
-            .agent_type()
-            .map_or(HarnessGlyph::Terminal, harness::glyph),
-    };
+    let glyph = harness::launch_glyph(&row.info.launch);
     let ink = if selected {
         palette.on_fill
     } else {

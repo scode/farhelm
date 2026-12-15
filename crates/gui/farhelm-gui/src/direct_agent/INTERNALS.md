@@ -33,12 +33,14 @@ links are found and followed.
 
 **The slash-command menu**
 
-- R-51AQN: Beyond R-QHC43, the never-focus slash popover opens only on user edits of a one-line `/` draft, holds
-  highlight by row identity, which the arrows move over the rows last shown for the draft (else those drawn now) and
-  pointer hover never moves, only shading a row for clicking (R-9GM3R); it closes on Escape until next edit; built-ins
-  never queue and `/clear` keeps chips (withdrawn, hidden, lost or unseen default pick refusals and a click cancelled
-  before its release, or by a reconnect, in detail). A recalled, put-back or retracted submitted prompt stays a prompt
-  until its leading name is edited or what is typed after it brings up Farhelm's `model` or `effort` choices.
+- R-51AQN: Beyond R-QHC43, the never-focus slash popover opens only on user edits of a one-line `/` draft, separates
+  Farhelm's built-ins from agent-advertised commands by origin (mark, section header, pill and accessible prefix) with
+  Farhelm-first precedence on duplicate names, holds highlight by row identity, which the arrows move over the rows last
+  shown for the draft (else those drawn now) and pointer hover never moves, only shading a row for clicking (R-9GM3R);
+  it closes on Escape until next edit; built-ins never queue and `/clear` keeps chips (withdrawn, hidden, lost or unseen
+  default pick refusals and a click cancelled before its release, or by a reconnect, in detail). A recalled, put-back or
+  retracted submitted prompt stays a prompt until its leading name is edited or what is typed after it brings up
+  Farhelm's `model` or `effort` choices.
 
 **Keys, attachments, drafts and copy**
 
@@ -344,7 +346,18 @@ open it; the view's own changes (a completion, a command run) may close it, neve
 walk close it, the walk even when the menu is not drawn for want of room. Its rows are read from the draft at every
 draw, so the command list and a value command's choices are one menu that changes in place, never a popover opened from
 another (R-9B0KF). Up to 512 advertised entries draw at a computed width (R-44AXK). An advertised command named as a
-built-in is listed as the agent's own row after the built-ins.
+built-in is listed as the agent's own row after the built-ins, so the built-in is the default highlight on the typed
+name and Enter on it runs the built-in, menu open or closed, whatever the agent's row says or where the agent lists it;
+the agent's row runs only when picked explicitly (an arrow, a click, Tab, or a recalled prompt, below). Each command row
+shows whose it is: Farhelm's mark or the session's harness mark before its words, both from the harness map
+(`crate::harness`, R-48XTJ), a pill naming Farhelm or the harness (while the session's row is not listed yet, a plain
+"Agent" with the Terminal mark, which claims no harness) in a slot of its own after the words, which the cut of a long
+description never reaches, and an accessible name opening with the same name ("Farhelm command: …"), app words put
+before the row's host sentence, never into it (R-N9C6S). A quiet section header, which is no row and takes no highlight,
+heads each origin's run. Both marks turn to the fill's ink on the highlighted row (R-AVK7G), the harness mark keeping
+its identity color elsewhere (R-KZ1EX), and the pill is one neutral treatment for both origins, never a warning's. A
+value command's choices have no origin and draw neither. The headers are children of the list, so scrolling to a row and
+the rows a frame counts in view go by the row's place among the list's children, never its index among the rows.
 
 While it is open, Up and Down move its highlight over the rows last shown for the draft (on screen, not merely drawn,
 R-TS3VJ, as far as that signal tells: a frame whose rows the agent changed before its callback is not counted, so an
@@ -457,6 +470,11 @@ test:tests.rs::the_menu_opens_above_the_editor_and_any_waiting_request,
 test:tests.rs::a_restored_draft_and_a_history_walk_do_not_open_the_menu,
 test:tests.rs::clear_asks_for_a_new_conversation_and_keeps_the_attachments,
 test:tests.rs::the_clear_menu_warns_about_discard_before_the_cut,
+test:tests.rs::an_agent_clear_described_as_farhelms_is_told_apart_by_its_origin,
+test:tests.rs::a_typed_clear_runs_farhelms_clear_whatever_the_agent_advertises,
+test:tests.rs::a_long_description_never_cuts_the_origin_pill, test:tests.rs::every_command_row_is_named_with_its_origin,
+test:tests.rs::the_origin_marks_keep_their_inks_and_turn_inverse_when_highlighted,
+test:tests.rs::the_highlight_scrolled_to_under_the_headers_is_the_row_in_view,
 test:tests.rs::an_uncertain_send_stays_visible_beside_an_upload_failure,
 test:tests.rs::clear_leaves_the_count_to_the_host,
 test:tests.rs::a_refused_clear_keeps_the_draft_and_the_upload_warning,

@@ -1775,6 +1775,20 @@ retired: R-0TFT7
   the approved `acp-supervisor-prompt-queue` plan, PR 02. The summary also keeps, after the approved words, main's later
   clause that each press of `Esc` or Ctrl+C does one thing (the 2026-12-12 held-key decision), which the approved
   wording predates; no change of meaning.
+- 2026-12-13 (R-QHC43): the maintainer approved, word for word, that the slash-command menu tells Farhelm's built-in
+  commands from the agent's by origin, visibly and for screen readers (Farhelm's mark against the session's harness
+  mark, quiet section headers, origin labels a long description cannot cut, and an origin prefix in each row's
+  accessible name), and that on a name both share, such as `/clear`, Farhelm's built-in always lists first and runs on
+  its typed name and Enter, menu open or closed, unless the agent's command was picked, completed or recalled. The
+  built-in already had that precedence in code. Before this, an agent advertising `/clear` with Farhelm's own
+  description gave two rows identical to the eye and to a screen reader, though one discards the queued prompts and the
+  other sends a prompt with the editor's files. The approved summary was written against the rule's text from before the
+  `acp-supervisor-prompt-queue` plan rewrote it, so its origin and precedence clauses were put into main's current
+  summary unchanged, and the approved detail paragraph was added as written; no change of meaning. The summary's
+  navigation and status-line sentences, which an earlier tightening of the rule on main had dropped from the summary
+  without moving them to the detail, were restored to the detail from the approved text, also with no change of meaning.
+  Source: the maintainer's triage decision of 2026-12-12 on `trailing-clear-identical-agent-row.md` and the planning
+  answers of 2026-12-13 for the `direct-agent-slash-menu-origin` plan, carried out in its PR 04.
 
 ## Agent CLI
 

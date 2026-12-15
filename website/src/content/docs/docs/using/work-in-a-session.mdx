@@ -299,10 +299,13 @@ check what's queued.
 ### Slash commands
 
 Type `/` at the start of a one-line prompt to open a menu of commands above the editor, and above the agent's question
-if one is waiting. It lists Farhelm's own commands first, then the commands the agent offers, and narrows as you type.
-Up and Down move the highlight, Tab copies the highlighted command into the editor, and Enter or a click runs it. The
-editor keeps the keyboard throughout. Escape closes the menu and leaves your draft and the agent's turn alone; the menu
-opens again when you next type.
+if one is waiting. It lists Farhelm's own commands first, under a **Farhelm** heading, then the commands the agent
+offers, under a heading with the agent's name, and narrows as you type. Each command also shows whose it is: Farhelm's
+mark or the agent's mark in front of it, and a label with Farhelm's or the agent's name after it that stays visible even
+when a long description is cut off. A screen reader hears the same name before each command. Up and Down move the
+highlight, Tab copies the highlighted command into the editor, and Enter or a click runs it. The editor keeps the
+keyboard throughout. Escape closes the menu and leaves your draft and the agent's turn alone; the menu opens again when
+you next type.
 
 - Farhelm's `/clear` **discards queued prompts without asking**, even if it can't start a new conversation. The host
   discards every prompt in its queue at once and saves that. If it discarded any, it then tells you in one note how many
@@ -329,9 +332,11 @@ opens again when you next type.
   [**Restart**](/docs/using/stop-restart-resume/#restart-an-antigravity-acp-session) starts the agent again with the
   model and effort you launched it with. If the restarted conversation doesn't offer them, you get the same warning.
 - A command the agent offers, and any other `/` command, goes to the agent as a prompt, the same as typing it. If the
-  agent offers its own `/clear`, `/model` or `/effort`, the menu lists it after Farhelm's; pick it there to send it to
-  the agent, because typing the name and pressing Enter runs Farhelm's command. If you pick the agent's `/clear` and
-  that choice disappears, Enter asks you to choose again.
+  agent offers its own `/clear`, `/model` or `/effort`, the menu always lists it after Farhelm's, labeled with the
+  agent's name, even when its description reads exactly like Farhelm's. Typing the name and pressing Enter runs
+  Farhelm's command, whether the menu is open or closed; to send the agent's command instead, pick it with the arrow
+  keys or a click, or complete it with Tab. If you pick the agent's `/clear` and that choice disappears, Enter asks you
+  to choose again.
 
 `/clear`, `/model` and `/effort` are sent only while the agent is connected and ready. While the session is reconnecting
 or the agent is still starting, a note says the command was not sent. Your draft stays and nothing is discarded.

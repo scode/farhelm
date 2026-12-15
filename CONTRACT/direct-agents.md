@@ -48,11 +48,14 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
 - R-Q52B9: A directly integrated agent's transcript and prompt editor draw at the terminal text size and step with it,
   and its surface counts as an open terminal for the text size shortcut.
 - R-QHC43: Typing `/` at the start of a single-line prompt opens a non-focusing menu above the editor and ask bar with
-  built-ins (`/clear`, `/model`, `/effort`) and agent commands (navigation, `/model`/`/effort` in detail). Farhelm's
-  `/clear` discards all waiting prompts atomically on the host without confirmation, which its menu row warns about,
-  reporting one count of discarded prompts and attachment references once persisted, even if a fresh conversation is
-  refused or fails (and refuses without discarding while starting or disconnected). It starts a fresh conversation only
-  when idle and ready (limits and recovery in detail).
+  built-ins (`/clear`, `/model`, `/effort`) and agent commands (navigation, `/model`/`/effort` in detail), visibly and
+  accessibly distinguished by origin (Farhelm's mark vs. the session's harness mark, quiet section headers,
+  truncation-safe origin labels, and screen-reader origin prefixes); on duplicate names such as `/clear`, Farhelm's
+  built-in always lists first and runs on a typed name plus Enter unless an agent command was explicitly picked,
+  completed, or recalled. Farhelm's `/clear` discards all waiting prompts atomically on the host without confirmation,
+  which its menu row warns about, reporting one count of discarded prompts and attachment references once persisted,
+  even if a fresh conversation is refused or fails (and refuses without discarding while starting or disconnected). It
+  starts a fresh conversation only when idle and ready (limits and recovery in detail).
 
 **Durability and the transcript**
 
@@ -323,6 +326,10 @@ A disconnect or refusal before the host processes the command leaves its queue i
 taken before the host saved the discard can bring those prompts back, but no viewer was shown that discard. Farhelm
 never retries the command on a guess.
 
+In the menu, Up and Down move the highlight, Tab completes the highlighted command or choice into the editor, and Enter
+runs it; Esc closes the menu without clearing the draft or cancelling a turn. The status line under the editor shows the
+active model and effort alongside the mode when the agent advertises them.
+
 `/model` and `/effort` change the session's advertised configuration options, and an unrecognized `/command` submitted
 with `Enter` is forwarded as a normal prompt. A `/model` or `/effort` choice lasts for the agent's run and carries over
 across `/clear` while the new conversation still offers that choice; if it does not, Farhelm warns and leaves the
@@ -330,11 +337,22 @@ agent's own setting in place. Restart starts again from the launch's model and e
 leaving the agent's own setting if the restarted conversation does not offer it), and Restart with opens on those launch
 settings.
 
+The command menu separates Farhelm's built-in commands from commands the agent advertises with quiet section headers,
+Farhelm's mark versus the session's harness mark, truncation-safe origin pills that stay visible even when long command
+descriptions clip, and screen-reader origin prefixes. When an agent advertises a command sharing a built-in's name (such
+as `/clear`), Farhelm's built-in always lists first and is highlighted by default, so typing the name and pressing Enter
+(with the menu open or closed) runs Farhelm's built-in; explicitly picking, Tab-completing, or recalling the agent's
+command keeps it as an agent prompt.
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::typing_a_slash_lists_the_built_in_commands_first_and_filters_as_you_type,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_arrows_move_the_menus_highlight_and_enter_or_a_click_runs_it,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::clear_asks_for_a_new_conversation_and_keeps_the_attachments,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_clear_menu_warns_about_discard_before_the_cut,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_agent_clear_described_as_farhelms_is_told_apart_by_its_origin,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_typed_clear_runs_farhelms_clear_whatever_the_agent_advertises,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_long_description_never_cuts_the_origin_pill,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::every_command_row_is_named_with_its_origin,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_uncertain_send_stays_visible_beside_an_upload_failure,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::clear_leaves_the_count_to_the_host,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_refused_clear_keeps_the_draft_and_the_upload_warning,

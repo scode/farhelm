@@ -40,6 +40,28 @@
 //! reattach) is no typed text either: until its leading name is edited, Enter sends it as a prompt again, even when it
 //! reads as a built-in ([`put_back`]).
 //!
+//! ## Whose command a row is
+//!
+//! A command row is either Farhelm's own (a built-in, which Farhelm runs) or the agent's (which goes to the agent as a
+//! prompt), and an agent may advertise a command with a built-in's name and even its description, so the row's words
+//! alone cannot say which is which (R-QHC43). Every command row therefore shows its origin ([`Origin`]) three ways: a
+//! leading mark (Farhelm's own, or the session's harness mark, [`AgentOrigin`]), a pill naming Farhelm or the agent
+//! that stays whole however much of a long description the menu cuts, and its accessible name opening with the same
+//! name. Quiet section headers above each run of rows say it once more. The origin is the row's kind, never anything
+//! the agent wrote: the agent's name and mark come from the session's launch through [`crate::harness`] (R-48XTJ).
+//!
+//! Precedence on a shared name comes from how the rows are read, not how they are drawn: [`entries`] lists the
+//! built-ins first, so a built-in is the default highlight on a typed name ([`default_highlight`]), and [`typed`] runs
+//! the built-in for the name with the menu closed. The agent's row of that name runs only when the user picks it
+//! explicitly (the arrows, a click, Tab, or a recalled prompt, [`Completed`]).
+//!
+//! Section headers sit among the list's children, so a row's place in the list is not its index among the rows: the
+//! scroll and the frame record go by [`Rows::children`], never the row index. Scrolling brings the highlighted row,
+//! not its header, into view, so in a list long enough to scroll, a highlight that wraps to `/clear` or moves up into
+//! the agent's first row leaves that section's header just above the view. The row's own mark and pill still say
+//! whose it is. Scrolling to the header instead would need to know the direction of travel, and could not, in a menu
+//! capped to one row's height, leave the row itself wholly in view, which Enter on the default requires.
+//!
 //! ## Where it is drawn
 //!
 //! The menu is the layer manager's never-focus popover (`layers::Popover::floating`, R-RWZ0K) of the component layer's
@@ -63,6 +85,7 @@
 //! typed by the user is not escaped again when shown, so it reads the same as the escaped spelling of a real U+202E.
 //! For an ordinary name the two spellings are the same and nothing changes.
 
+use farhelm_proto::SessionLaunch;
 use farhelm_proto::direct_agent::{
     ConfigCategory, ConfigChoice, ConfigOption, DIRECT_AGENT_MAX_ID_BYTES, SessionMeta,
 };
@@ -71,18 +94,21 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Render, ScrollHandle, SharedString,
+    AnyElement, App, AppContext as _, Bounds, Context, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div, px,
 };
 
 use super::view::DirectAgentView;
-use crate::components::{HoverHelp, OptionRow, Role, Vertical};
+use crate::assets::Icon;
+use crate::components::{HoverHelp, OptionRow, Role, Vertical, command_glyph, option_heading};
 use crate::focus::Mark;
+use crate::harness;
 use crate::host_text::{HostSentence, HostText};
 use crate::layers::{self, Anchor, LayerId, Popover};
+use crate::marks::HarnessGlyph;
 use crate::prompt;
-use crate::theme::{self, metrics};
+use crate::theme::{self, Palette, Token, metrics};
 
 // ---- Words and ids -------------------------------------------------------------------------------------------------
 
@@ -127,6 +153,35 @@ const ROW_GAP: f32 = 2.;
 /// The width a row's text is cut to: the menu's, less the surface's and a compact row's borders and padding and the
 /// list's padding.
 const TEXT_WIDTH: f32 = MENU_WIDTH - 2. * (1. + MENU_PAD + 1. + 7.);
+
+/// A command row's leading mark: [`command_glyph`]'s size, and the gap between a row's parts.
+const MARK_WIDTH: f32 = 13.;
+const PART_GAP: f32 = 7.;
+
+/// The slot a command row keeps for its origin pill at its right, whatever the words before it: wide enough for the
+/// longest harness name the pill can hold ("Antigravity (ACP)") in the pill's small type. A slot of its own, rather
+/// than the pill taking what the words leave, is what keeps the pill visible when a long description is cut: the
+/// words are cut at their own computed width ([`COMMAND_TEXT_WIDTH`]) and can never push it out (R-44AXK). The slot
+/// clips what does not fit, so a harness with a longer product name needs a wider slot; a test measures every
+/// harness's name against it.
+pub(crate) const ORIGIN_WIDTH: f32 = 124.;
+
+/// The origin pill's type size and weight, and its padding and border on each side: what, with the name's shaped
+/// width, decides whether a pill fits [`ORIGIN_WIDTH`].
+pub(crate) const PILL_TEXT_SIZE: f32 = 11.;
+pub(crate) const PILL_WEIGHT: FontWeight = FontWeight::MEDIUM;
+pub(crate) const PILL_PAD_X: f32 = 6.;
+pub(crate) const PILL_BORDER: f32 = 1.;
+
+/// The width a command row's words are cut to: [`TEXT_WIDTH`] less the mark, the origin slot and the gaps between.
+const COMMAND_TEXT_WIDTH: f32 = TEXT_WIDTH - MARK_WIDTH - ORIGIN_WIDTH - 2. * PART_GAP;
+
+/// The name the menu gives Farhelm's own commands: their section header, their pill and the start of their accessible
+/// names.
+pub(crate) const FARHELM_NAME: &str = "Farhelm";
+
+/// The name for the agent when the session's launch is not known yet (its row not listed): never a guess at a harness.
+pub(crate) const UNKNOWN_AGENT_NAME: &str = "Agent";
 
 // ---- The draft's reading -------------------------------------------------------------------------------------------
 
@@ -409,6 +464,107 @@ pub(crate) fn step(from: Option<usize>, arrow: Vertical, count: usize) -> Option
         (Some(from), Vertical::Down) => (from + 1) % count,
         (Some(from), Vertical::Up) => (from + last) % count,
     })
+}
+
+// ---- Whose command a row is ----------------------------------------------------------------------------------------
+
+/// Whose command a row is: Farhelm's built-in, run by Farhelm, or one the agent advertised, sent to it as a prompt. The
+/// menu shows it on every command row (see "Whose command a row is" in the module docs). A choice row has none: it is a
+/// value of Farhelm's own `/model` or `/effort`, under the command the draft already names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Origin {
+    Farhelm,
+    Agent,
+}
+
+impl Entry {
+    /// Whose command this row is; `None` for a choice.
+    pub(crate) fn origin(&self) -> Option<Origin> {
+        match self {
+            Entry::Builtin(_) => Some(Origin::Farhelm),
+            Entry::Agent { .. } => Some(Origin::Agent),
+            Entry::Choice { .. } => None,
+        }
+    }
+}
+
+/// The session's agent as the menu marks and names the commands it advertises: its harness mark and the harness's
+/// product name, both answered by [`crate::harness`] from the session's launch, so this menu never decides anything per
+/// harness itself (R-48XTJ) and marks the agent as its session row does. Owned by the view, which reads the launch
+/// from the session's row ([`AgentOrigin::of`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct AgentOrigin {
+    glyph: HarnessGlyph,
+    name: &'static str,
+}
+
+impl AgentOrigin {
+    /// The agent of a session launched as `launch`, or, while the session's row is not listed (`None`), the Terminal
+    /// mark and a plain "Agent", which claim no particular harness.
+    pub(crate) fn of(launch: Option<&SessionLaunch>) -> Self {
+        match launch {
+            Some(launch) => AgentOrigin {
+                glyph: harness::launch_glyph(launch),
+                name: launch
+                    .agent_type()
+                    .map_or(UNKNOWN_AGENT_NAME, harness::name),
+            },
+            None => AgentOrigin {
+                glyph: HarnessGlyph::Terminal,
+                name: UNKNOWN_AGENT_NAME,
+            },
+        }
+    }
+
+    /// The name the menu gives commands of `origin`: their section header, their pill and the start of their
+    /// accessible names.
+    pub(crate) fn name(self, origin: Origin) -> &'static str {
+        match origin {
+            Origin::Farhelm => FARHELM_NAME,
+            Origin::Agent => self.name,
+        }
+    }
+
+    /// The leading mark of a row of `origin` and the ink it draws in. Farhelm's mark is quiet (`fg_1`), as Farhelm's
+    /// own Terminal mark is; the harness mark keeps the harness's identity color where it has one (R-KZ1EX), else the
+    /// same quiet ink. On the highlighted row both turn to the fill's ink (R-AVK7G): [`command_glyph`] sets its own
+    /// color, so the row's ink does not reach it, and it must be given here.
+    pub(crate) fn mark(self, origin: Origin, selected: bool, palette: &Palette) -> (Icon, Token) {
+        let (icon, ink) = match origin {
+            Origin::Farhelm => (Icon::Farhelm, palette.fg_1),
+            Origin::Agent => (
+                harness::icon(self.glyph),
+                harness::ink(self.glyph, palette).unwrap_or(palette.fg_1),
+            ),
+        };
+        (icon, if selected { palette.on_fill } else { ink })
+    }
+}
+
+/// The origin whose section header goes before row `index` of `entries`: the row's origin when it starts a run of
+/// rows of that origin, else `None` (and always `None` for a choice). The menu draws a header there
+/// ([`SlashMenu::render`]), and [`child_indexes`] counts the same headers, so the two never disagree about where a row
+/// sits among the list's children.
+fn heading_before(entries: &[Entry], index: usize) -> Option<Origin> {
+    let origin = entries.get(index)?.origin()?;
+    let previous = index
+        .checked_sub(1)
+        .and_then(|before| entries.get(before))
+        .and_then(Entry::origin);
+    (previous != Some(origin)).then_some(origin)
+}
+
+/// Each row's index among the list's children, which the section headers before it shift ([`heading_before`]). The
+/// list's scroll and its laid-out bounds are by child, so whatever scrolls to a row or asks where it was laid out
+/// translates through this.
+fn child_indexes(entries: &[Entry]) -> Vec<usize> {
+    let mut headers = 0;
+    (0..entries.len())
+        .map(|index| {
+            headers += usize::from(heading_before(entries, index).is_some());
+            index + headers
+        })
+        .collect()
 }
 
 // ---- What a command does -------------------------------------------------------------------------------------------
@@ -1423,9 +1579,12 @@ impl Slash {
             && pressed.is_some_and(|pressed| pressed.is_over(draft, connection))
     }
 
-    /// Scroll the open menu's list so the row at `index` is in view at its next draw.
-    pub(crate) fn bring_into_view(&self, index: usize) {
-        self.scroll.scroll_to_item(index);
+    /// Scroll the open menu's list so `shown`'s highlighted row is in view at its next draw. By the row's place among
+    /// the list's children ([`Shown::child`]), which the section headers shift.
+    pub(crate) fn bring_into_view(&self, shown: &Shown) {
+        if let Some(row) = shown.highlighted {
+            self.scroll.scroll_to_item(shown.child(row));
+        }
     }
 
     /// The row a menu that closed with its anchor lost, if `draft` is still the text it was picked over.
@@ -1439,14 +1598,18 @@ impl Slash {
 
 // ---- The open menu's view ------------------------------------------------------------------------------------------
 
-/// The rows one menu frame drew: the draft they were listed for, each row's id ([`row_id`]) in the menu's order, and
-/// the id of the row it drew highlighted. The highlight belongs with the rows because an arrow with no pick of its own
-/// yet starts from the highlight the user saw: the default the live rows give can since have moved (the default row
-/// withdrawn, or a value command's active choice changed), and stepping from it would skip the row the user expected.
+/// The rows one menu frame drew: the draft they were listed for, each row's id ([`row_id`]) in the menu's order, each
+/// row's index among the list's children, and the id of the row it drew highlighted. The highlight belongs with the
+/// rows because an arrow with no pick of its own yet starts from the highlight the user saw: the default the live rows
+/// give can since have moved (the default row withdrawn, or a value command's active choice changed), and stepping from
+/// it would skip the row the user expected.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Rows {
     draft: String,
     pub(crate) ids: Vec<SharedString>,
+    /// Each row's index among the list's children, which the section headers shift ([`child_indexes`]): what the
+    /// list's laid-out bounds are looked up by ([`Frame::laid_out`]).
+    children: Vec<usize>,
     pub(crate) highlighted: Option<SharedString>,
 }
 
@@ -1456,6 +1619,7 @@ impl Rows {
         Rows {
             draft: shown.draft.clone(),
             ids: shown.entries.iter().map(row_id).collect(),
+            children: child_indexes(&shown.entries),
             highlighted: shown.selected().map(row_id),
         }
     }
@@ -1498,12 +1662,13 @@ impl Frame {
             bounds.top() + offset >= viewport.top() - slack
                 && bounds.bottom() + offset <= viewport.bottom() + slack
         };
+        // By each row's child index: the section headers are children of the list too.
         let in_view = rows
             .ids
             .iter()
-            .enumerate()
-            .filter(|(index, _)| scroll.bounds_for_item(*index).is_some_and(whole))
-            .map(|(_, id)| id.clone())
+            .zip(&rows.children)
+            .filter(|(_, child)| scroll.bounds_for_item(**child).is_some_and(whole))
+            .map(|(id, _)| id.clone())
             .collect();
         Frame {
             rows,
@@ -1588,6 +1753,13 @@ impl Shown {
     /// The highlighted row, if any: what Enter and Tab act on.
     pub(crate) fn selected(&self) -> Option<&Entry> {
         self.entries.get(self.highlighted?)
+    }
+
+    /// Row `row`'s index among the list's children ([`child_indexes`]), which is what the list scrolls by.
+    pub(crate) fn child(&self, row: usize) -> usize {
+        row + (0..=row)
+            .filter(|index| heading_before(&self.entries, *index).is_some())
+            .count()
     }
 }
 
@@ -1738,6 +1910,7 @@ impl Render for SlashMenu {
         };
         let shown = view.read(cx).slash_shown(cx);
         let connection = view.read(cx).connection();
+        let agent = view.read(cx).slash_agent();
         // Scroll the highlighted row into view when it moves or the draft changes. GPUI applies the request at the
         // list's next prepaint, but on a list it has never laid out it does not yet know the list scrolls (it learns
         // that later in the same prepaint) and drops the request. So a request made before the first layout does not
@@ -1752,7 +1925,7 @@ impl Render for SlashMenu {
                 .as_ref()
                 .is_none_or(|(draft, index)| *draft != shown.draft || *index != highlighted)
         {
-            self.frames.scroll.scroll_to_item(highlighted);
+            self.frames.scroll.scroll_to_item(shown.child(highlighted));
             if self.frames.scroll.bounds().size.height > px(0.) {
                 self.scrolled_to = Some((shown.draft.clone(), highlighted));
             } else {
@@ -1807,15 +1980,18 @@ impl Render for SlashMenu {
         let list = list.on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
             let _ = pressing.update(cx, |view, cx| view.press_slash_menu(&drawn_in, window, cx));
         });
-        let rows: Vec<AnyElement> = shown
-            .entries
-            .into_iter()
-            .enumerate()
-            .map(|(index, entry)| {
-                row(entry, Some(index) == shown.highlighted, &self.view).into_any_element()
-            })
-            .collect();
-        list.children(rows).into_any_element()
+        // Each run of rows of one origin under its quiet header ([`heading_before`]), which [`child_indexes`] counts.
+        let palette = theme::palette(cx);
+        let mut children: Vec<AnyElement> = Vec::with_capacity(shown.entries.len() + 2);
+        for (index, entry) in shown.entries.iter().enumerate() {
+            if let Some(origin) = heading_before(&shown.entries, index) {
+                children.push(heading(origin, agent, palette));
+            }
+            let selected = Some(index) == shown.highlighted;
+            children
+                .push(row(entry.clone(), selected, agent, palette, &self.view).into_any_element());
+        }
+        list.children(children).into_any_element()
     }
 }
 
@@ -1834,11 +2010,74 @@ fn agent_row_id(name: &str) -> SharedString {
     format!("{MENU_ID}-command-{name}").into()
 }
 
+/// The element id of the section header over `origin`'s rows: one per origin, named by it (R-SAMRN).
+pub(crate) fn heading_id(origin: Origin) -> SharedString {
+    match origin {
+        Origin::Farhelm => format!("{MENU_ID}-heading-farhelm").into(),
+        Origin::Agent => format!("{MENU_ID}-heading-agent").into(),
+    }
+}
+
+/// The element id of the origin pill on the row with id `row`.
+pub(crate) fn origin_pill_id(row: &str) -> SharedString {
+    format!("{row}-origin").into()
+}
+
+/// The quiet section header over a run of `origin`'s rows: the component layer's option heading, which labels the run
+/// without becoming an option, so the arrows and Enter never land on it.
+fn heading(origin: Origin, agent: AgentOrigin, palette: &Palette) -> AnyElement {
+    option_heading(heading_id(origin), agent.name(origin), palette)
+}
+
+/// The pill naming a command row's origin: one neutral treatment for Farhelm and the agent alike, never a warning's
+/// colors, since an agent's command is no danger in itself; only telling the two apart matters. It is the quick
+/// switcher's "opens New" tag's shape and inks, quiet at rest and inverse on the highlighted row, where the rest
+/// cannot be read on the accent fill. It draws app words only (Farhelm's name or the harness's product name), never
+/// anything the agent wrote, and is named by its row's label, which opens with the same name.
+fn origin_pill(
+    id: SharedString,
+    name: &'static str,
+    selected: bool,
+    palette: &Palette,
+) -> impl IntoElement {
+    let (ink, edge, ground) = if selected {
+        (
+            palette.on_fill,
+            theme::SELECTED_TEMPLATE_TAG_BORDER,
+            theme::SELECTED_TEMPLATE_TAG_GROUND,
+        )
+    } else {
+        (palette.fg_1, palette.border_dim, palette.bg_1)
+    };
+    div()
+        .id(id)
+        .flex_none()
+        .px(px(PILL_PAD_X))
+        .py(px(1.))
+        .border(px(PILL_BORDER))
+        .border_color(theme::color(edge))
+        .bg(theme::color(ground))
+        .rounded_full()
+        .text_size(px(PILL_TEXT_SIZE))
+        .line_height(px(14.))
+        .font_weight(PILL_WEIGHT)
+        .text_color(theme::color(ink))
+        .child(name)
+}
+
 /// One row: the command or choice as a host sentence (the agent's parts escaped, R-67S0N) cut at the menu's computed
-/// width, named by that sentence, with hover help in the app's own words. A click runs it if the menu and draft it was
-/// pressed in, and the connection it was drawn over, still stand ([`Slash::release`]); the floating popover leaves focus
-/// in the editor (R-RWZ0K).
-fn row(entry: Entry, selected: bool, view: &WeakEntity<DirectAgentView>) -> OptionRow {
+/// width, named by that sentence, with hover help in the app's own words. A command row also shows whose it is
+/// ([`Origin`]): its mark before the words, its pill in a slot of its own after them, and its accessible name opening
+/// with the same name ("Farhelm command: /clear — …"), the app's words put before the sentence and never into it
+/// (R-N9C6S). A click runs it if the menu and draft it was pressed in, and the connection it was drawn over, still
+/// stand ([`Slash::release`]); the floating popover leaves focus in the editor (R-RWZ0K).
+fn row(
+    entry: Entry,
+    selected: bool,
+    agent: AgentOrigin,
+    palette: &Palette,
+    view: &WeakEntity<DirectAgentView>,
+) -> OptionRow {
     let id = row_id(&entry);
     let words = HostSentence::new(SharedString::from(format!("{id}-words")));
     let (words, help) = match &entry {
@@ -1886,21 +2125,64 @@ fn row(entry: Entry, selected: bool, view: &WeakEntity<DirectAgentView>) -> Opti
             )
         }
     };
-    let label = words.accessible_name();
+    let origin = entry.origin();
+    let label = match origin {
+        Some(origin) => words
+            .clone()
+            .prepend_text(origin_prefix(agent.name(origin)))
+            .accessible_name(),
+        None => words.accessible_name(),
+    };
+    let content = match origin {
+        Some(origin) => {
+            let (icon, ink) = agent.mark(origin, selected, palette);
+            div()
+                .flex()
+                .items_center()
+                .gap(px(PART_GAP))
+                .child(command_glyph(icon, ink))
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(COMMAND_TEXT_WIDTH))
+                        .truncate()
+                        .child(words.named_by_parent()),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(ORIGIN_WIDTH))
+                        .flex()
+                        .justify_end()
+                        .overflow_hidden()
+                        .child(origin_pill(
+                            origin_pill_id(&id),
+                            agent.name(origin),
+                            selected,
+                            palette,
+                        )),
+                )
+        }
+        None => div()
+            .flex_none()
+            .w(px(TEXT_WIDTH))
+            .truncate()
+            .child(words.named_by_parent()),
+    };
     let view = view.clone();
     OptionRow::new(id, label, HoverHelp::tooltip(help), Role::ListBoxOption)
         .in_popover()
         .compact()
         .selected(selected)
-        .child(
-            div()
-                .flex_none()
-                .w(px(TEXT_WIDTH))
-                .truncate()
-                .child(words.named_by_parent()),
-        )
+        .child(content)
         .on_click(move |_, window, cx| {
             let entry = entry.clone();
             let _ = view.update(cx, |view, cx| view.click_slash_entry(&entry, window, cx));
         })
+}
+
+/// The words a command row's accessible name opens with, for a row whose origin is named `name`: a screen reader hears
+/// whose command it is before its words, which an agent can make match a built-in's exactly (R-QHC43).
+pub(crate) fn origin_prefix(name: &str) -> String {
+    format!("{name} command: ")
 }

@@ -59023,3 +59023,41 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `mryswlplkvxnmoxvkyzrtrvkwxsryuyy`, bookmark
   `plan/direct-agent-slash-menu-origin/03-slash-hover-target`,
   [#5621](https://github.com/scode/farhelm/pull/5621/changes).
+
+## trailing-clear-identical-agent-row.md
+
+- Outcome: `fix spec+code`.
+- Assessment: Confirmed on main (04a8d5a6) by source inspection. In
+  crates/farhelm-supervisor/src/direct_agent/acp.rs:2054-2062,2753-2768, available_commands_update accepts an
+  agent-advertised command named "clear" with arbitrary description (clamped to 1 KiB). In
+  crates/gui/farhelm-gui/src/direct_agent/slash.rs:128-134,253-270,762-826, entries() lists
+  Entry::Builtin(Builtin::Clear) followed by Entry::Agent { name: "clear", description }. Both rows are formatted
+  identically as "/<name> — <description>" with no origin label or badge, and both pass words.accessible_name() to
+  OptionRow::new(..., label, ...) -> .aria_label(label) (components/option_row.rs:184). HostSentence escapes/isolates
+  host text but adds no origin tag to plain ASCII words. Thus an agent advertising /clear with description "Discard
+  queued prompts and start a new conversation if idle" produces two rows with identical visible text and identical
+  accessible names (only order and hover tooltip differ), while Entry::Builtin(Clear) discards waiting prompts and keeps
+  editor attachment chips (view.rs:2069-2098) and Entry::Agent { name: "clear" } submits "/clear" as a prompt carrying
+  the editor's attached files while leaving queued prompts intact (slash.rs:444, view.rs:2001). R-QHC43
+  (CONTRACT/direct-agents.md), R-51AQN (gui direct_agent/INTERNALS.md), R-569FE and R-BN9KY (CONTRACT/global.md) treat
+  agent output as untrusted, but no rule currently specifies an origin prefix/label. Not covered by
+  plans/queue/slash-command-selection.md, BUGS.md, or FILTER.md. No evidence shipped Antigravity advertises such a
+  colliding description. Runtime/GUI execution not run.
+- Decision: Keep agent-advertised ACP slash commands in the menu, distinguish Farhelm built-ins from agent-advertised
+  commands with both a clear visual mark (Farhelm's mark vs. the session's harness mark) and brief self-explanatory text
+  in the menu (section headers plus truncation-safe origin pills and screen-reader origin prefixes), and guarantee
+  deterministic precedence so Farhelm's built-in command always ranks first and wins when typing a duplicate name such
+  as `/clear` and pressing Enter. Mockup shared at https://snippets.scode.org/s/farhelm-acp-slash-origin-mockup/. The
+  maintainer requires an actual-complexity gate.
+- Completion criteria: Update R-QHC43 (`CONTRACT/direct-agents.md`) and R-51AQN
+  (`crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md`) to specify both (1) visible and accessible origin distinction
+  between Farhelm built-ins and agent-advertised commands (using Farhelm's mark vs. the harness mark via the exhaustive
+  harness UI map, quiet section headers, and truncation-safe origin labels/aria prefixes) and (2) deterministic built-in
+  precedence so duplicate names (such as `/clear`) always list Farhelm's built-in first and run it on plain `/clear` +
+  Enter (menu open or closed). Implement in `crates/gui/farhelm-gui/src/direct_agent/slash.rs` with tests covering
+  identical spoofed descriptions, 460 px truncation, accessible labels, and deterministic `/clear` + Enter precedence.
+  If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the
+  cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `kxusylqtxvoqssvtwotonrnyxrntsstr`, bookmark
+  `plan/direct-agent-slash-menu-origin/04-clear-identical-agent-row`,
+  [#5622](https://github.com/scode/farhelm/pull/5622/changes).
