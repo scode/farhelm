@@ -427,5 +427,16 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   lines overflow was rejected: overflow is known after layout, so the stop would follow a frame behind and come and go
   with how the lines wrap. Keeping a reader's own scroll position when a line arrives was rejected too: the new line is
   a failure not yet seen.
+- 2026-12-15 (R-1S9PD, R-40VYY, R-FSQB0, R-EDBS2): a surface whose agent ended, failed to set up or lost its session
+  keeps the draft's removable chips drawn beside its closed line, while it is not inert, rather than hiding them with
+  the editor. Before, an upload admitted while the agent started that finished after the setup failed joined the kept
+  draft with nothing on screen, its strip gone as it finished: the file sat on the host and on the draft for a later
+  run, invisibly. The maintainer chose, on 2026-12-13, to keep removable chips beside the closed line; the rejected
+  alternative was a completion notice naming the host path and whether the file stays on the draft. New offers on a
+  closed surface are still refused before upload in the closed line's words. Removing a chip there updates the kept
+  draft, its buttons are Tab stops after the transcript's (removing a focused one sends focus home, and so back to the
+  transcript's stop), and none is drawn while the surface is inert. `CONTRACT/attachments.md` R-FSQB0 ("the chip appears
+  when it completes") stays as it was, now true on a closed surface too. Source: PR 12 of the
+  `direct-agent-surface-and-composer` plan, executing the triage decision on `trailing-startup-completed-upload.md`.
 
 retired: R-89Q4W

@@ -48,7 +48,9 @@ links are found and followed.
   clock's 400 ms guard; ignore repeats, IME composition, and plain keys without native key identity (mapping resets in
   detail).
 - R-1S9PD: Drafts share 32 attachment slots across chips and in-flight uploads; refuse over-budget offers whole before
-  upload, keep refusals beside prompt notes, send only finished chips' paths, and refuse closed surfaces (detail).
+  upload, keep refusals beside prompt notes, send only finished chips' paths, and refuse new offers on closed surfaces
+  while their draft's chips (uploads admitted before closure that finish after it included) stay visible and removable
+  beside the closed line unless inert (detail).
 - R-F8PMQ: The editor's draft and chips are kept per UI session and session key, with the command name Farhelm wrote
   into the draft and the slash-command menu's pick over it, and a view made again opens on them; a history walk keeps
   the draft it set aside, never the entry it shows.
@@ -298,11 +300,15 @@ test:transcript.rs::a_trim_forgets_the_thought_counts_of_the_turns_it_drops, rev
 The surface's own handle is what the session view makes home, as an attached terminal's is, and focus that lands on it
 is handed to the editor through `focus::focus_control`, which leaves focus alone while a dialog holds it. An inert
 surface tracks no handle and draws no editor, so it keeps none. An ended, failed or lost one draws a status line in the
-editor's place, so focus goes to the transcript's scroll stop instead, which it always still draws: the scroll keys then
-read the transcript at once, rather than focus resting on an editor it does not draw (R-8GH0R).
+editor's place, so home focus goes to the transcript's scroll stop instead (so scroll keys read the transcript at once
+rather than focus resting on an editor it does not draw, R-8GH0R). Any kept or newly landed removable attachment chip
+buttons remain Tab-reachable beside the closed status line while the surface is not inert (never while inert), and
+removing a focused chip recovers focus cleanly (R-8GH0R, R-S0XCJ).
 
 enforced_by: test:tests.rs::a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends,
-test:tests.rs::a_failed_setup_replaces_the_editor_and_drops_the_waiting_prompts, review
+test:tests.rs::a_failed_setup_replaces_the_editor_and_drops_the_waiting_prompts,
+test:tests.rs::a_file_finishing_after_a_failed_setup_shows_a_removable_chip_beside_the_failed_line,
+test:tests.rs::a_closed_surfaces_chips_are_hidden_while_it_is_inert, review
 
 ### R-7Q1B1: Keyboard scrolling
 
@@ -680,8 +686,12 @@ test:tests.rs::ask_options_past_the_ninth_show_no_key_hint
 
 Beyond R-PGWZB, each surface has its own uploads. An ordinary paste in the editor offers files and images before the
 editor takes text. A drop and Paste via file upload use the same admission rule, including text offered as a file. An
-agent still starting can take files. Once the agent ends, fails to start or loses its session, refuse files before
-upload with the closed line's words. Keep the line itself.
+agent still starting can take files. Once the agent ends, fails to start or loses its session, refuse new offers before
+upload with the closed line's words. Keep the line itself. The draft's chips stay drawn beside it, removable: those the
+draft held when the surface closed, and those of uploads admitted before it closed that finish after, which would
+otherwise sit on the host and on the kept draft with nothing on screen (R-EDBS2). Removing one there drops it from the
+kept draft as it does with the editor drawn (R-F8PMQ). While the surface is inert no chip is drawn (R-WHJ9X, R-CZFGC,
+R-40VYY); the draft keeps them for when it is not.
 
 The 32 slots are the prompt's path bound (R-MQ6EB). Count each admitted item once, from admission through any wait,
 directory check and transfer until its chip takes the slot or it fails visibly. No other offer can take that slot in the
@@ -718,6 +728,9 @@ test:tests.rs::a_closed_surface_shows_both_the_dropped_prompt_and_the_file_refus
 test:tests.rs::files_added_meanwhile_keep_a_retraction_out_of_the_editor,
 test:tests.rs::a_prompt_handed_back_during_a_walk_never_joins_the_set_aside_draft,
 test:tests.rs::a_late_upload_after_a_failed_setup_keeps_its_chip_with_the_draft,
+test:tests.rs::a_file_finishing_after_a_failed_setup_shows_a_removable_chip_beside_the_failed_line,
+test:tests.rs::a_closed_surfaces_chips_are_hidden_while_it_is_inert,
+test:tests.rs::a_closed_surface_with_chips_still_refuses_a_new_file,
 test:tests.rs::a_file_or_image_another_program_holds_pastes_as_a_chip,
 test:tests.rs::an_image_beside_a_text_label_pastes_as_the_image,
 test:tests.rs::a_cut_off_prompt_comes_back_with_its_chips_under_the_names_they_showed,
@@ -744,6 +757,7 @@ test:tests.rs::a_setting_filled_during_a_walk_leaves_the_kept_draft_alone,
 test:tests.rs::an_edit_after_a_fill_during_a_walk_is_the_new_draft,
 test:tests.rs::a_prompt_handed_back_during_a_walk_never_joins_the_set_aside_draft,
 test:tests.rs::a_late_upload_after_a_failed_setup_keeps_the_draft_a_walk_set_aside,
+test:tests.rs::a_file_finishing_after_a_failed_setup_shows_a_removable_chip_beside_the_failed_line,
 test:tests.rs::down_after_a_restart_brings_back_the_draft_a_failed_run_left_mid_walk,
 test:tests.rs::down_brings_back_the_draft_when_the_walked_held_prompt_goes,
 test:tests.rs::a_late_paste_is_dropped_once_the_user_moved_on_and_one_that_lands_is_kept

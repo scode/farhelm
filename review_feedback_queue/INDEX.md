@@ -304,9 +304,6 @@ consequences.
 
 ## Other: correctness, diagnostics, cleanup, or convenience
 
-- [`trailing-startup-completed-upload.md`](trailing-startup-completed-upload.md) — A file can finish uploading after
-  setup fails without showing where it went.
-
 - [`trailing-r-pryfd-summary-omits-warning-fields.md`](trailing-r-pryfd-summary-omits-warning-fields.md) — Spec text:
   `CONTRACT/attachments.md` `R-PRYFD` summary omits the required refused-count and free-slot warning fields from its
   detail and narrows outstanding uploads (queued/checking/uploading) to "in-flight".
