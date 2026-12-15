@@ -16,7 +16,9 @@
 //! - Every failure is shown in the strip at the bottom right of the terminal ([`strip`]), which takes no room from the
 //!   grid, and says whether the upload was definitely not attached or its outcome cannot be told
 //!   ([`TransferError::upload_outcome`]). A failure stays until the next paste or drop this module acts on, never on a
-//!   timer, and outlives its terminal ([`Carried`]). On a direct agent's surface, only an admitted offer clears it.
+//!   timer, and outlives its terminal ([`Carried`]). On a direct agent's surface, only an admitted offer clears it, and
+//!   the strip there is a row of its own below the transcript ([`InFlowStrip`]), so it never covers the newest rows: a
+//!   capped one that Tab reaches and the scroll keys scroll, with its newest line in view.
 //! - Files or an image offered to a terminal that is not live, or text pasted via file upload there, are refused
 //!   ([`DETACHED_TEXT`]), and the refusal goes once the terminal is live again.
 //! - A terminal that goes away with uploads running or waiting preserves each outcome ([`Attachments::hand_over`]).
@@ -47,12 +49,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use farhelm_helm_client::{TransferError, Transfers, UploadOutcome};
 use farhelm_proto::ui_channel::SessionRow;
 use gpui::{
-    AnyElement, App, ClipboardEntry, ClipboardItem, Context, ElementId, EventEmitter, Global,
-    Image, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, div, px, relative,
+    AnyElement, App, Bounds, ClipboardEntry, ClipboardItem, Context, Div, ElementId, EventEmitter,
+    Global, Image, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce,
+    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled, Subscription, Task,
+    Window, canvas, div, fill, point, px, relative, size,
 };
 
-use crate::components::Role;
+use crate::components::{Ring, Role, scroll_stop};
 use crate::host_text::{HostSentence, HostText};
 use crate::local_state::{self, LocalState};
 use crate::notices::{self, InterruptedUploads, Notice};
@@ -292,44 +295,203 @@ fn strip(busy: Option<HostSentence>, lines: &[HostSentence], cx: &App) -> Option
     if busy.is_none() && lines.is_empty() {
         return None;
     }
-    let palette = theme::palette(cx);
-    let label: SharedString = busy
-        .iter()
-        .chain(lines)
-        .map(HostSentence::accessible_name)
-        .collect::<Vec<_>>()
-        .join("\n")
-        .into();
-    let busy = busy.map(|busy| div().text_color(theme::color(palette.fg_dim)).child(busy));
-    let lines = lines
-        .iter()
-        .cloned()
-        .map(|line| div().text_color(theme::color(palette.danger)).child(line));
-    Some(
+    let strip = strip_ground(
         div()
             .id(STRIP_ID)
             .debug_selector(|| STRIP_ID.into())
             .role(Role::Status)
-            .aria_label(label)
+            .aria_label(strip_label(busy.as_ref(), lines))
             .absolute()
             .right_0()
             .bottom_0()
             .max_w(relative(0.8))
-            .px(px(10.))
-            .py(px(2.))
+            .px(STRIP_PADDING.1)
+            .py(STRIP_PADDING.0)
             .flex()
             .flex_col()
-            .bg(theme::color(palette.bg_2))
-            .text_color(theme::color(palette.fg_0))
-            .text_size(theme::metrics::TEXT_SM)
-            .children(busy)
-            .children(lines)
-            .into_any_element(),
-    )
+            .children(strip_lines(busy, lines, cx)),
+        cx,
+    );
+    Some(strip.into_any_element())
 }
 
-/// The strip's element id, and the selector tests and the bridge find it by.
+/// The strip as a row of its own, for a direct agent's surface to place between its transcript and its prompt area.
+/// The overlay's reason does not hold there: no program reads a transcript's size, and an overlay covers its bottom
+/// rows, the newest ones, where the supervisor's count of what a `/clear` discarded can be the last row (R-QHC43).
+/// Scrolling never uncovers a bottom row, so the strip takes room instead.
+///
+/// The row is at most `max_height` tall, the room its owner budgets for it, and scrolls past that, so a batch of
+/// failures (one per file of an offer) takes no more of the owner's layout than that room and still keeps every
+/// failure (R-EDBS2). Three things keep every line within reach of that small window:
+///
+/// - It is the component layer's scroll stop (R-A06TZ, R-KNSJK): Tab reaches it, the scroll keys scroll it, and its
+///   accessible name reads every line. Its role is the status role, not the region role other scroll stops take, so a
+///   screen reader announces a new failure (R-2ZY9Q's exception, R-R6TZG). It is a stop whenever it is drawn on a
+///   surface that is not inert, short content included, as the permission details beside it and a `ScrollBox` are;
+///   under the inert veil it is the same status with no stop, since an inert surface draws no Tab stop (R-40VYY,
+///   R-CZFGC). As with the permission details, a press on it takes focus from the editor (the stop's
+///   `OnPress::Focus`), so a click there leaves the keys with the strip until the user goes back.
+/// - Every line added scrolls it to its end ([`Attachments::add`]), so a failure that arrives below the visible lines
+///   shows at once, whatever the reader had scrolled to. Deliberately, that also scrolls the `Attaching …` line, drawn
+///   first, out of view once the failures fill the slot: the newest failure wins, and the busy line stays in the
+///   accessible name and one scroll key away.
+/// - While its lines overflow, a slim thumb at its right edge shows how much more there is and where the visible part
+///   sits ([`overflow_cue`]), the busy line scrolled out of view included.
+#[derive(IntoElement)]
+pub(crate) struct InFlowStrip {
+    /// What is uploading now, drawn first and dim ([`Attachments::busy`]); `None` with nothing running.
+    busy: Option<HostSentence>,
+    /// The failures and refusals standing, oldest first, drawn below the busy line in the danger color.
+    lines: Vec<HostSentence>,
+    /// The owner's scroll state for the row ([`Attachments::scroll`]), so a line added between frames can ask for the
+    /// end before the next draw.
+    scroll: ScrollHandle,
+    /// The tallest the row may be: the slot its owner's layout budgets for it. Taller content scrolls inside it.
+    max_height: Pixels,
+    /// Whether the row is a Tab stop: everywhere but under the inert veil.
+    stop: bool,
+}
+
+impl RenderOnce for InFlowStrip {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let label = strip_label(self.busy.as_ref(), &self.lines);
+        // The stop is a box around the scrolling element, never the scrolling element itself (`scroll_box.rs`, "Its
+        // shape"), so the ring and the overflow cue stay put while the lines move.
+        let scroller = div()
+            .id(STRIP_SCROLLER_ID)
+            .flex()
+            .flex_col()
+            .flex_shrink_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .px(STRIP_PADDING.1)
+            .py(STRIP_PADDING.0)
+            .children(strip_lines(self.busy, &self.lines, cx));
+        let row = strip_ground(
+            div()
+                .id(STRIP_ID)
+                .debug_selector(|| STRIP_ID.into())
+                .relative()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .max_h(self.max_height)
+                .child(scroller)
+                .child(overflow_cue(&self.scroll, cx)),
+            cx,
+        );
+        if self.stop {
+            scroll_stop(
+                row,
+                &SharedString::from(STRIP_ID),
+                &self.scroll,
+                Role::Status,
+                label,
+                Ring::default(),
+                window,
+                cx,
+            )
+        } else {
+            row.role(Role::Status).aria_label(label)
+        }
+    }
+}
+
+/// The thumb that tells a sighted reader the in-flow strip holds more than it shows: drawn at the row's right edge
+/// only while `scroll`'s content overflows, as tall as the visible share of it and placed where the visible part sits.
+///
+/// It is painted from the scroll state of the frame being drawn, which the scrolling element has laid out by the time
+/// this canvas paints, so it never lags a line added or a key that scrolled. It is a cue only: it takes no pointer
+/// input and is not in the accessibility tree, which already reads every line from the stop's name.
+fn overflow_cue(scroll: &ScrollHandle, cx: &App) -> impl IntoElement {
+    let scroll = scroll.clone();
+    let ink = theme::color(theme::palette(cx).fg_dim);
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            let hidden = scroll.max_offset().y;
+            if hidden <= px(0.) {
+                return;
+            }
+            let shown = scroll.bounds().size.height;
+            let track = bounds.size.height;
+            let thumb = (track * (shown / (shown + hidden))).max(px(CUE_MIN_HEIGHT));
+            let travel = (track - thumb).max(px(0.));
+            let top = travel * (-scroll.offset().y / hidden).clamp(0., 1.);
+            window.paint_quad(fill(
+                Bounds::new(
+                    point(bounds.right() - px(CUE_WIDTH), bounds.top() + top),
+                    size(px(CUE_WIDTH), thumb),
+                ),
+                ink,
+            ));
+        },
+    )
+    .absolute()
+    .top_0()
+    .bottom_0()
+    .right(px(CUE_INSET))
+    .w(px(CUE_WIDTH))
+}
+
+/// The overflow cue's width, in pixels.
+const CUE_WIDTH: f32 = 3.;
+
+/// How far the overflow cue sits in from the strip's right edge. With [`CUE_WIDTH`] it stays inside the strip's side
+/// padding ([`STRIP_PADDING`]), so it never covers a line's text.
+const CUE_INSET: f32 = 3.;
+
+/// The shortest the overflow cue's thumb gets, so it stays visible over a long batch of failures.
+const CUE_MIN_HEIGHT: f32 = 8.;
+
+/// The strip's padding, vertical then horizontal, in both placements.
+const STRIP_PADDING: (Pixels, Pixels) = (px(2.), px(10.));
+
+/// The strip's accessible name: every line, the busy one first, each host value escaped (R-BHA03). A screen reader
+/// hears the whole strip from it, whatever part of it is scrolled into view.
+fn strip_label(busy: Option<&HostSentence>, lines: &[HostSentence]) -> SharedString {
+    busy.into_iter()
+        .chain(lines)
+        .map(HostSentence::accessible_name)
+        .collect::<Vec<_>>()
+        .join("\n")
+        .into()
+}
+
+/// The strip's lines, as both placements draw them: the busy line dim, then the failures and refusals in the danger
+/// color, oldest first.
+fn strip_lines(
+    busy: Option<HostSentence>,
+    lines: &[HostSentence],
+    cx: &App,
+) -> impl Iterator<Item = Div> + use<> {
+    let palette = theme::palette(cx);
+    let (dim, danger) = (theme::color(palette.fg_dim), theme::color(palette.danger));
+    let busy = busy.map(move |busy| div().text_color(dim).child(busy));
+    let lines: Vec<Div> = lines
+        .iter()
+        .cloned()
+        .map(|line| div().text_color(danger).child(line))
+        .collect();
+    busy.into_iter().chain(lines)
+}
+
+/// The strip's ground and type, in both placements.
+fn strip_ground<E: Styled>(strip: E, cx: &App) -> E {
+    let palette = theme::palette(cx);
+    strip
+        .bg(theme::color(palette.bg_2))
+        .text_color(theme::color(palette.fg_0))
+        .text_size(theme::metrics::TEXT_SM)
+}
+
+/// The strip's element id, and the selector tests and the bridge find it by. In a direct agent's surface it is the
+/// row, which is also its scroll stop, not the scrolling element inside it ([`STRIP_SCROLLER_ID`]).
 pub(crate) const STRIP_ID: &str = "terminal-attachment-status";
+
+/// The scrolling element inside a direct agent's strip ([`InFlowStrip`]).
+const STRIP_SCROLLER_ID: &str = "terminal-attachment-status-scroller";
 
 /// A new line's element id. Process-wide, because lines move between terminals ([`Carried`]) and two with one id in
 /// one frame would be one accessible node.
@@ -516,6 +678,10 @@ pub(crate) struct Attachments {
     lines: Vec<Line>,
     /// Set once the terminal went away; from then on nothing is started or taken.
     retired: bool,
+    /// The scroll state of the strip drawn as a row of its own ([`InFlowStrip`]), kept here rather than in element
+    /// state because a line added between frames must ask for the strip's end ([`Self::add`]) before the next draw.
+    /// The overlay a terminal draws never scrolls and leaves it alone.
+    scroll: ScrollHandle,
     /// Hands the lines over when the entity goes, and (for an agent terminal) takes those carried for it.
     _carry: Vec<Subscription>,
     /// Prunes the carried lines of gone sessions whenever the current UI session's store changes ([`prune_carried`]).
@@ -590,6 +756,7 @@ impl Attachments {
             running: None,
             lines: Vec::new(),
             retired: false,
+            scroll: ScrollHandle::new(),
             _carry: carry,
             _prune: prune,
         };
@@ -684,7 +851,7 @@ impl Attachments {
     pub(crate) fn refuse_preserving_failures(&mut self, inert: bool, cx: &mut Context<Self>) {
         let reason = if inert { INERT_TEXT } else { DETACHED_TEXT };
         self.lines.retain(|line| !line.refusal);
-        self.lines.push(Line {
+        self.add(Line {
             sentence: HostSentence::new(line_id()).text(reason),
             refusal: true,
         });
@@ -797,10 +964,21 @@ impl Attachments {
     }
 
     fn push(&mut self, sentence: HostSentence) {
-        self.lines.push(Line {
+        self.add(Line {
             sentence,
             refusal: false,
         });
+    }
+
+    /// Show `line` below the others, and scroll the in-flow strip to its end at its next layout, so the newest line is
+    /// in view however few the strip's slot shows (R-EDBS2). Always, even when the reader had scrolled the strip
+    /// themselves: the new line is a failure or refusal they have not seen yet, and the older ones stay one scroll key
+    /// away and in the strip's accessible name. Deliberately, this also scrolls the busy line (`Attaching …`, drawn
+    /// first) out of view once the failures overflow the slot: the newest failure wins, the busy line stays in the
+    /// accessible name and one scroll key away, and the strip's thumb shows there is more ([`InFlowStrip`]).
+    fn add(&mut self, line: Line) {
+        self.lines.push(line);
+        self.scroll.scroll_to_bottom();
     }
 
     /// The terminal is going away (retired with its window's connection, or dropped): stop the running upload, which
@@ -900,12 +1078,38 @@ impl Attachments {
 
     /// The strip, for the owner to draw over the bottom of its terminal; `None` when there is nothing to say.
     pub(crate) fn strip(&self, cx: &App) -> Option<AnyElement> {
-        let lines: Vec<HostSentence> = self
-            .lines
+        strip(self.busy(), &self.sentences(), cx)
+    }
+
+    /// The strip as a row in the owner's layout, at most `max_height` tall, for a direct agent's surface, which places
+    /// it below its transcript rather than over it ([`InFlowStrip`]); `None` when there is nothing to say. `stop` makes
+    /// it a Tab stop, which the owner withholds while inert.
+    pub(crate) fn strip_in_flow(&self, max_height: Pixels, stop: bool) -> Option<InFlowStrip> {
+        let busy = self.busy();
+        if busy.is_none() && self.lines.is_empty() {
+            return None;
+        }
+        Some(InFlowStrip {
+            busy,
+            lines: self.sentences(),
+            scroll: self.scroll.clone(),
+            max_height,
+            stop,
+        })
+    }
+
+    /// The in-flow strip's scroll state, for tests that check what it shows.
+    #[cfg(test)]
+    pub(crate) fn strip_scroll(&self) -> ScrollHandle {
+        self.scroll.clone()
+    }
+
+    /// The failure and refusal lines the strip shows, oldest first.
+    fn sentences(&self) -> Vec<HostSentence> {
+        self.lines
             .iter()
             .map(|line| line.sentence.clone())
-            .collect();
-        strip(self.busy(), &lines, cx)
+            .collect()
     }
 }
 

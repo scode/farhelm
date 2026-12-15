@@ -11842,7 +11842,7 @@ fn a_setting_change_keeps_the_note_about_a_send_before_clear(cx: &mut TestAppCon
 }
 
 impl Harness<'_> {
-    /// Leave a real upload failure in the strip over the transcript, including host text that must be escaped.
+    /// Leave a real upload failure in the upload strip, including host text that must be escaped.
     /// The failure must survive both a refused clear and a successful dispatch.
     fn fail_upload(&mut self) {
         self.drop_file(&real_file());
@@ -11926,9 +11926,9 @@ fn clear_keeps_the_attachment_limit_warning(cx: &mut TestAppContext) {
     assert_eq!(h.read(|view, _| view.chips().len()), 32);
 }
 
-/// Reattach can replace every transcript row while the upload strip covers the bottom ones. In a short pane, the
-/// failed upload and the escaped uncertain prompt must both stay visible without displacing a later draft or taking
-/// focus. Check the actual positions in one frame, as labels alone survive occlusion.
+/// Reattach can replace every transcript row, so the uncertain send is named beside the editor instead. In a short
+/// pane, the failed upload and the escaped uncertain prompt must both stay visible without displacing a later draft or
+/// taking focus. Check the actual positions in one frame, as labels alone survive occlusion.
 #[test]
 fn an_uncertain_send_stays_visible_beside_an_upload_failure() {
     use crate::terminal::attachments::STRIP_ID;
@@ -11995,6 +11995,529 @@ fn an_uncertain_send_stays_visible_beside_an_upload_failure() {
         h.type_in("!");
         assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("next!"));
     });
+}
+
+/// Where the element with id `id` lies in a frame's record ([`test_support::frame`]). Looked up by element id rather
+/// than through [`test_support::bounds`], which finds only debug selectors, and the editor registers none.
+fn node_bounds(nodes: &[gpui::DriverNode], id: &str) -> gpui::Bounds<gpui::Pixels> {
+    nodes
+        .iter()
+        .find(|node| node.element_id.as_deref() == Some(id))
+        .unwrap_or_else(|| panic!("{id} was not drawn"))
+        .bounds
+}
+
+/// The supervisor's notice of what a `/clear` discarded, with the reason the conversation stayed open (R-QHC43). It
+/// arrives as the newest transcript row when the clear could not start a fresh conversation, so nothing replaces the
+/// transcript under it.
+const HOST_DISCARD: &str = concat!(
+    "Discarded 2 waiting prompts (3 attachments). ",
+    "The conversation stays open because the agent is working on a turn. Try /clear again after it ends."
+);
+
+/// Why: a `/clear` that cannot start a fresh conversation leaves a long transcript in place, with the supervisor's
+/// count of the prompts and attachments it discarded as the newest row (R-QHC43). The upload strip used to be drawn
+/// over the bottom right of the transcript, and a failure stays there until the next admitted offer, so it covered
+/// that count; scrolling up only moves the bottom row further down, so nothing uncovered it (R-0GZCQ, R-EDBS2).
+///
+/// Spec: following a long transcript whose last row is the host's discard warning, a failed upload's strip leaves
+/// every painted line of that warning wholly inside the transcript's visible area and clear of the strip, and the
+/// reader still follows the bottom. Real text, since where the warning wraps decides what the strip could cover.
+#[test]
+fn a_host_discard_count_at_the_bottom_stays_clear_of_an_upload_failure() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(snapshot(
+            vec![
+                long_reply(100),
+                DirectAgentOutput::Notice {
+                    kind: NoticeKind::Warning,
+                    text: HOST_DISCARD.into(),
+                },
+            ],
+            turn_one(),
+            Vec::new(),
+        ));
+        h.choose();
+        let (offset, max) = h.scroll();
+        assert!(
+            max > px(0.) && offset == -max,
+            "the premise: a long transcript, followed at its bottom ({offset:?} of {max:?})"
+        );
+        h.fail_upload();
+        let (offset, max) = h.scroll();
+        assert_eq!(
+            offset, -max,
+            "the strip's arrival kept the reader at the bottom"
+        );
+
+        let nodes = test_support::frame(h.cx);
+        let strip = node_bounds(&nodes, STRIP_ID);
+        let transcript = node_bounds(&nodes, super::view::TRANSCRIPT_ID);
+        // A wrapped paragraph is recorded as one painted text whose bounds cover all its lines, and every host value
+        // is painted inside direction isolates (R-BHA03).
+        let warning = nodes
+            .iter()
+            .flat_map(|node| &node.texts)
+            .find(|text| text.text.contains("Discarded"))
+            .expect("the premise: the warning is painted");
+        assert_eq!(
+            warning.text.trim().trim_matches(['\u{2066}', '\u{2069}']),
+            HOST_DISCARD,
+            "the premise: the warning is painted whole"
+        );
+        let line_height = h.read(|view, cx| {
+            CellMetrics::measure(view.text_size(), cx)
+                .unwrap()
+                .line_height()
+        });
+        assert!(
+            warning.bounds.size.height > line_height,
+            "the premise: the warning wraps, so more than its last line is at stake: {:?}",
+            warning.bounds
+        );
+        assert!(
+            warning.visible_bounds == warning.bounds
+                && warning.bounds.intersect(&transcript) == warning.bounds,
+            "the warning at {:?} is not wholly visible in the transcript at {transcript:?}",
+            warning.bounds
+        );
+        assert!(
+            !warning.bounds.intersects(&strip),
+            "the warning at {:?} is under the strip at {strip:?}",
+            warning.bounds
+        );
+    });
+}
+
+/// Why: the strip takes room from the transcript instead of covering it, and that must cost the transcript nothing in
+/// the steady state: a pane with no upload running and no failure standing keeps the transcript as tall as before
+/// (R-HD5JQ), and the room comes back when the strip goes.
+///
+/// Spec: with no strip the transcript reaches down to the prompt area; while a failure shows, the strip sits between
+/// them and the transcript is shorter by exactly the strip's height; once an admitted offer clears the failure, the
+/// transcript reaches the prompt area again.
+#[gpui::test]
+fn the_transcript_gives_the_strip_room_only_while_it_shows(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![long_reply(100)], None, Vec::new()));
+    h.choose();
+    let transcript =
+        |h: &mut Harness<'_>| test_support::bounds(h.cx, super::view::TRANSCRIPT_STOP_ID);
+    let prompt_area = |h: &mut Harness<'_>| test_support::bounds(h.cx, super::slash::ANCHOR_ID);
+    assert!(
+        !test_support::drawn(h.cx, STRIP_ID),
+        "the premise: nothing to say"
+    );
+    let before = transcript(&mut h);
+    assert_eq!(before.bottom(), prompt_area(&mut h).top());
+
+    h.fail_upload();
+    let during = transcript(&mut h);
+    let strip = test_support::bounds(h.cx, STRIP_ID);
+    assert_eq!(during.bottom(), strip.top());
+    assert_eq!(strip.bottom(), prompt_area(&mut h).top());
+    assert_eq!(during.size.height, before.size.height - strip.size.height);
+
+    h.attach_file(real_file(), "/srv/keep");
+    assert!(
+        !test_support::drawn(h.cx, STRIP_ID),
+        "the admitted offer cleared the failure"
+    );
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
+    assert_eq!(transcript(&mut h).bottom(), prompt_area(&mut h).top());
+}
+
+impl Harness<'_> {
+    /// Answer the upload at the head of the queue, of `path`, with a refusal the strip shows as a failure line.
+    fn fail_next_upload(&mut self, path: &Path) {
+        self.fail_next_upload_saying(path, "disk full");
+    }
+
+    /// [`Self::fail_next_upload`] with the helm's reason `message`, for a test that must tell one failure line from
+    /// another.
+    fn fail_next_upload_saying(&mut self, path: &Path, message: &str) {
+        self.upload(UploadSource::File(path.to_path_buf()))
+            .answer(Err(TransferError::Refused {
+                status: 507,
+                message: message.into(),
+            }));
+        settle(self.cx);
+    }
+
+    /// Check that the prompt area got the height it asked for while the strip shows, and return the strip's bounds:
+    /// every one of `rows` (the editor, and the request's parts when one is up) lies wholly inside the prompt area,
+    /// the prompt area ends above the status line, and the status line is inside the surface. The prompt area may
+    /// shrink (it sets `min_h_0`), so a strip that takes more than its slot shows here as rows spilling out of the
+    /// prompt area, not as the prompt area leaving the pane. The caller checks the strip against its slot afterwards
+    /// ([`assert_strip_in_its_slot`]), so a squeeze is reported first.
+    fn assert_prompt_area_fits(&mut self, rows: &[&str]) -> gpui::Bounds<gpui::Pixels> {
+        let nodes = test_support::frame(self.cx);
+        let pane = node_bounds(&nodes, VIEW_ID);
+        let strip = node_bounds(&nodes, STRIP_ID);
+        let area = node_bounds(&nodes, super::slash::ANCHOR_ID);
+        let status = node_bounds(&nodes, super::view::STATUS_ID);
+        let geometry =
+            format!("pane {pane:?}, strip {strip:?}, prompt area {area:?}, status {status:?}");
+        assert!(
+            strip.bottom() <= area.top() && area.bottom() <= status.top(),
+            "{geometry}"
+        );
+        assert!(status.intersect(&pane) == status, "{geometry}");
+        for id in rows {
+            let row = node_bounds(&nodes, id);
+            assert!(
+                !row.is_empty() && row.intersect(&area) == row,
+                "{id} at {row:?} spills out of the prompt area: {geometry}"
+            );
+        }
+        strip
+    }
+}
+
+/// The strip keeps to the one slot the editor's budgets give it and the slash menu together (`STRIP_ROOM`, the menu's
+/// least room).
+fn assert_strip_in_its_slot(strip: gpui::Bounds<gpui::Pixels>) {
+    assert!(
+        strip.size.height > px(0.) && strip.size.height <= px(super::slash::MENU_MIN_ROOM),
+        "{strip:?}"
+    );
+}
+
+/// Why: an offer of many files that all fail leaves one failure line per file in the strip (up to the 32 a draft
+/// takes), and every one must stay readable (R-EDBS2). As a row of the surface's own layout, a strip that tall would
+/// push the editor and the status line out of the pane, so it keeps to its slot and scrolls.
+///
+/// Spec: after 32 failed uploads from one drop, the strip names all 32 failures, is no taller than its slot, and the
+/// editor and the status line stay wholly inside the surface below it. Real text, since line heights decide what fits.
+#[test]
+fn a_batch_of_failed_uploads_never_pushes_the_editor_out() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(snapshot(vec![long_reply(100)], None, Vec::new()));
+        h.choose();
+        let file = real_file();
+        h.drop_files(&vec![file.clone(); 32]);
+        for _ in 0..32 {
+            h.fail_next_upload(&file);
+        }
+        assert_eq!(h.read(|view, cx| view.attachment_lines(cx)).len(), 32);
+        let label = test_support::label(h.cx, STRIP_ID).unwrap();
+        assert_eq!(label.matches("disk full").count(), 32, "{label}");
+        let strip = h.assert_prompt_area_fits(&[COMPOSER_ID]);
+        assert_strip_in_its_slot(strip);
+    });
+}
+
+/// Why: the editor's height cap (`fit_composer`) and the room a permission request's buttons need (`ASK_CONTROLS`)
+/// are budgets of the whole pane that keep one slot for the upload strip and the slash menu together. A strip that
+/// took more than that slot would take the difference from the prompt area, which then squeezes: the editor or the
+/// request's buttons spill over the status line or are clipped.
+///
+/// Spec: with 29 failures standing, three chips, the attachment limit's warning and a 20-line draft in a 560 px pane,
+/// the editor stays inside the prompt area above the status line; with a permission request up in a 420 px pane, so
+/// do the request's details, answers and key hint. The strip keeps to its slot in both. Real text, since line heights
+/// decide what fits.
+#[test]
+fn many_upload_failures_leave_a_long_draft_and_a_request_their_room() {
+    use super::view::{ATTACHMENT_NOTE_ROW_ID, CHIPS_ID};
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(snapshot(vec![long_reply(100)], None, Vec::new()));
+        h.choose();
+        let file = real_file();
+        h.drop_files(&vec![file.clone(); 32]);
+        for n in 0..3 {
+            h.finish_upload(&file, &format!("/srv/up/{n}.toml"));
+        }
+        for _ in 3..32 {
+            h.fail_next_upload(&file);
+        }
+        // An offer past the 29 free slots is refused whole, adding its warning without clearing the failures.
+        h.drop_files(&vec![file.clone(); 30]);
+        assert!(h.transfers.take().is_empty());
+        assert!(h.has_element(ATTACHMENT_NOTE_ID));
+        assert_eq!(h.read(|view, cx| view.attachment_lines(cx)).len(), 29);
+        assert_eq!(h.read(|view, _| view.chips().len()), 3);
+        assert!(h.editor_focused());
+        for n in 0..20 {
+            if n > 0 {
+                keys(h.cx, "shift-enter");
+            }
+            h.type_in(&format!("draft line {n}"));
+        }
+        assert_eq!(
+            h.read(|view, cx| view.draft(cx))
+                .map(|draft| draft.lines().count()),
+            Some(20),
+            "the premise: a draft taller than the editor's cap"
+        );
+        let drafting = h.assert_prompt_area_fits(&[COMPOSER_ID, CHIPS_ID, ATTACHMENT_NOTE_ROW_ID]);
+
+        let mut request = three_way_ask("r1", Some("t1"));
+        request.title = WRAPPING_ASK_TITLE.into();
+        request.body = long_edit_body();
+        h.send(DirectAgentOutput::PermissionRequested(request));
+        h.resize(420.);
+        assert!(h.has_element(ASK_BAR_ID), "the premise: the request is up");
+        let answers = [0, 1, 2].map(|i| format!("{}-{i}", super::view::ASK_OPTION_ID));
+        let mut rows = vec![
+            COMPOSER_ID,
+            ASK_BAR_ID,
+            ASK_DETAILS_ID,
+            super::view::ASK_KEYS_ID,
+        ];
+        rows.extend(answers.iter().map(String::as_str));
+        let asking = h.assert_prompt_area_fits(&rows);
+        assert_strip_in_its_slot(drafting);
+        assert_strip_in_its_slot(asking);
+    });
+}
+
+impl Harness<'_> {
+    /// Drop `count` copies of a real file in one gesture and fail each upload in turn, the `n`th with the reason
+    /// `reason n`, so the strip holds one distinguishable failure line per file. One gesture, since a later drop would
+    /// clear the lines before it.
+    fn fail_uploads(&mut self, count: usize) {
+        let file = real_file();
+        self.drop_files(&vec![file.clone(); count]);
+        for n in 0..count {
+            self.fail_next_upload_saying(&file, &format!("reason {n}"));
+        }
+    }
+
+    /// How far the upload strip is scrolled down and how far it can scroll, as [`Self::scroll`] reports the
+    /// transcript's: the offset runs from zero at the top to minus the second value at the end.
+    fn strip_scroll(&mut self) -> (gpui::Pixels, gpui::Pixels) {
+        test_support::redraw(self.cx);
+        let scroll = self.read(|view, cx| view.strip_scroll(cx));
+        (scroll.offset().y, scroll.max_offset().y)
+    }
+}
+
+/// Why: R-W4PPP, R-A06TZ, R-KNSJK and R-7Q1B1: the upload strip keeps to a two-line slot and scrolls past it, and its
+/// lines hold nothing focusable. It used to scroll by the wheel alone, so a keyboard user could reach only the failures
+/// that happened to fit; as the component layer's scroll stop it is a named Tab stop the scroll keys scroll.
+///
+/// Spec: with six failures standing, far more than the strip's slot shows, and the editor focused, Shift+Tab puts focus
+/// on the strip, a status named by all six lines. Home scrolls it to its top, Down moves it down but short of its end,
+/// End to its end and Page Up up again; nothing is typed into the editor, and Tab returns to the editor. Real text,
+/// since line heights decide what overflows.
+#[test]
+fn an_overflowing_upload_strip_is_a_named_tab_stop_the_scroll_keys_scroll() {
+    // Six, so the strip hides more than one Down step (40 px): with fewer, Down could land on the end and End would
+    // have nothing left to show.
+    const FAILURES: usize = 6;
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(snapshot(vec![long_reply(100)], None, Vec::new()));
+        h.choose();
+        h.fail_uploads(FAILURES);
+        let (_, hidden) = h.strip_scroll();
+        assert!(
+            hidden > px(0.),
+            "the premise: the failures overflow the strip's slot"
+        );
+        assert!(h.editor_focused(), "the premise: the editor has focus");
+
+        keys(h.cx, "shift-tab");
+        assert_eq!(
+            test_support::focused_id(h.cx).as_deref(),
+            Some(STRIP_ID),
+            "Shift+Tab from the editor reached the strip"
+        );
+        let stop = test_support::frame(h.cx)
+            .into_iter()
+            .find(|node| node.element_id.as_deref() == Some(STRIP_ID))
+            .expect("the strip is drawn");
+        assert_eq!(stop.role, Some(gpui::Role::Status));
+        let label = stop.label.expect("the strip is named");
+        for n in 0..FAILURES {
+            assert!(label.contains(&format!("reason {n}")), "{label}");
+        }
+
+        keys(h.cx, "home");
+        assert_eq!(h.strip_scroll().0, px(0.), "Home scrolled to the top");
+        keys(h.cx, "down");
+        let (down, hidden) = h.strip_scroll();
+        assert!(down < px(0.), "Down scrolled down, to {down:?}");
+        assert!(
+            down > -hidden,
+            "the premise: Down left the strip short of its end ({down:?} of {hidden:?}), so End has a way to go"
+        );
+        keys(h.cx, "end");
+        let (end, hidden) = h.strip_scroll();
+        assert_eq!(end, -hidden, "End scrolled to the end");
+        keys(h.cx, "pageup");
+        let (up, _) = h.strip_scroll();
+        assert!(up > end, "Page Up scrolled up from the end, to {up:?}");
+        assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
+
+        keys(h.cx, "tab");
+        assert!(
+            h.editor_focused(),
+            "Tab from the strip returned to the editor"
+        );
+    });
+}
+
+/// Why: R-EDBS2: an upload's failure must be visible. The strip lists failures oldest first in a two-line slot, so a
+/// failure arriving below a full slot used to stay out of view until the user scrolled, with nothing on screen saying
+/// it had come; the same held for a reader who had scrolled the strip back up.
+///
+/// Spec: with three failures from one drop standing and the fourth upload still running, the strip scrolled to its top
+/// from the keyboard, the fourth failure's line is painted wholly inside the strip once it arrives. Real text, since
+/// line heights decide what overflows.
+#[test]
+fn a_new_upload_failure_scrolls_into_view_in_a_full_strip() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(snapshot(vec![long_reply(100)], None, Vec::new()));
+        h.choose();
+        let file = real_file();
+        h.drop_files(&vec![file.clone(); 4]);
+        for n in 0..3 {
+            h.fail_next_upload_saying(&file, &format!("reason {n}"));
+        }
+        keys(h.cx, "shift-tab");
+        assert_eq!(
+            test_support::focused_id(h.cx).as_deref(),
+            Some(STRIP_ID),
+            "the premise: the strip has focus"
+        );
+        keys(h.cx, "home");
+        let (top, hidden) = h.strip_scroll();
+        assert!(
+            top == px(0.) && hidden > px(0.),
+            "the premise: an overflowing strip scrolled to its top ({top:?} of {hidden:?})"
+        );
+
+        h.fail_next_upload_saying(&file, "reason 3");
+        let nodes = test_support::frame(h.cx);
+        let strip = node_bounds(&nodes, STRIP_ID);
+        let newest = nodes
+            .iter()
+            .flat_map(|node| &node.texts)
+            .find(|text| text.text.contains("reason 3"))
+            .expect("the premise: the newest failure is painted");
+        assert!(
+            newest.visible_bounds == newest.bounds
+                && strip.intersect(&newest.bounds) == newest.bounds,
+            "the newest failure at {:?} (visible {:?}) is not wholly inside the strip at {strip:?}",
+            newest.bounds,
+            newest.visible_bounds
+        );
+    });
+}
+
+/// Why: R-40VYY, R-CZFGC and R-WHJ9X: an inert surface, under the unreachable host's card, draws no Tab stop, so the
+/// keyboard never lands behind the card. The strip still says what failed there, as a status with no stop.
+///
+/// Spec: with four failures standing, the strip is a Tab stop while live (the premise); made inert, it is still drawn
+/// as a status named by its lines but tracks no focus, and no Tab press of more than the live view has stops reaches it
+/// or leaves the view's key context on the focused path; made live again, it is a stop again.
+#[gpui::test]
+fn the_upload_strip_is_no_tab_stop_while_the_view_is_inert(cx: &mut TestAppContext) {
+    const TABS: usize = 8;
+    let strip_node = |h: &mut Harness<'_>| {
+        test_support::frame(h.cx)
+            .into_iter()
+            .find(|node| node.element_id.as_deref() == Some(STRIP_ID))
+            .expect("the strip is drawn")
+    };
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![long_reply(100)], None, Vec::new()));
+    h.choose();
+    h.fail_uploads(4);
+    assert!(
+        strip_node(&mut h).focus.is_some(),
+        "the premise: the live strip is a stop"
+    );
+    let view = h.view.clone();
+    h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(true, cx)));
+    settle(h.cx);
+    test_support::redraw(h.cx);
+    let inert = strip_node(&mut h);
+    assert_eq!(inert.role, Some(gpui::Role::Status));
+    assert!(
+        inert
+            .label
+            .as_deref()
+            .is_some_and(|label| label.contains("reason 3")),
+        "{:?}",
+        inert.label
+    );
+    assert_eq!(inert.focus, None, "the inert strip tracks no focus");
+    for step in 0..TABS {
+        keys(h.cx, "tab");
+        assert_ne!(
+            test_support::focused_id(h.cx).as_deref(),
+            Some(STRIP_ID),
+            "Tab {step} reached the strip under the veil"
+        );
+        assert!(
+            !direct_agent_keys(h.cx),
+            "Tab {step} put focus inside the inert view's key context"
+        );
+    }
+    h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(false, cx)));
+    settle(h.cx);
+    assert!(
+        strip_node(&mut h).focus.is_some(),
+        "the strip is a stop again once live"
+    );
+}
+
+/// Why: R-7Q1B1 and R-8GH0R: GPUI orders Tab stops as they are drawn, and the upload strip sits between the transcript
+/// and the prompt area, which holds the permission request. Reached backwards from the editor, the stops must come in
+/// the order they are drawn on screen, bottom to top, so a keyboard user reading a request and then the failures above
+/// it never skips one or jumps past the transcript.
+///
+/// Spec: with a permission request waiting, an upload failure standing and the editor focused, Shift+Tab (past the
+/// request's answer buttons where the platform makes them stops) reaches the permission details, the next Shift+Tab
+/// the upload strip, and the next the transcript's stop.
+#[gpui::test]
+fn shift_tab_passes_the_permission_details_and_the_upload_strip_on_its_way_to_the_transcript(
+    cx: &mut TestAppContext,
+) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        vec![long_reply(100)],
+        turn_one(),
+        vec![three_way_ask("r1", Some("t1"))],
+    ));
+    h.choose();
+    h.fail_upload();
+    assert!(
+        test_support::drawn(h.cx, ASK_DETAILS_ID),
+        "the premise: the request is up"
+    );
+    assert!(h.editor_focused(), "the premise: the editor has focus");
+    // Whether the answers are stops depends on the platform's keyboard navigation setting (R-HHRNV), so pass however
+    // many there are; the three answers are at most three presses.
+    for _ in 0..=3 {
+        keys(h.cx, "shift-tab");
+        if test_support::focused_id(h.cx).as_deref() == Some(ASK_DETAILS_ID) {
+            break;
+        }
+    }
+    assert_eq!(
+        test_support::focused_id(h.cx).as_deref(),
+        Some(ASK_DETAILS_ID),
+        "Shift+Tab from the editor reached the permission details"
+    );
+    keys(h.cx, "shift-tab");
+    assert_eq!(
+        test_support::focused_id(h.cx).as_deref(),
+        Some(STRIP_ID),
+        "then the upload strip"
+    );
+    keys(h.cx, "shift-tab");
+    assert_eq!(
+        test_support::focused_id(h.cx).as_deref(),
+        Some(super::view::TRANSCRIPT_STOP_ID),
+        "then the transcript"
+    );
 }
 
 /// Why: R-Q76YA: following is the reader's, and a snapshot is not the reader asking for the newest rows. A `/clear`
@@ -21413,10 +21936,19 @@ fn a_refused_drop_and_an_unsent_prompt_stay_visible_as_the_last_upload_finishes(
         assert_eq!(test_support::bounds(h.cx, VIEW_ID).size.width, px(320.));
         assert!(h.editor_focused());
         let bottom = h.scroll().0;
-        keys(h.cx, "shift-pageup");
+        // Read from more than the upload strip's slot above the bottom. In a pane this tight the transcript and the
+        // busy strip share the menu's least room, so the strip going grows the transcript by the strip's height, and
+        // a reader less than that above the bottom is clamped onto it, as by any resize (R-Q76YA). A page of a
+        // transcript this short is less than that, so page up until the reader is clear of it.
+        for _ in 0..10 {
+            if h.scroll().0 - bottom > px(super::slash::MENU_MIN_ROOM) {
+                break;
+            }
+            keys(h.cx, "shift-pageup");
+        }
         let up = h.scroll().0;
         assert!(
-            up > bottom,
+            up - bottom > px(super::slash::MENU_MIN_ROOM),
             "the reader scrolled up from {bottom:?} to {up:?}"
         );
         // Reopen over the draft and pick a non-default row. If a redraw resets the highlight, Enter would

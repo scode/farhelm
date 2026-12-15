@@ -420,5 +420,12 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   attachments against the held queue, but its whole-transcript check still compares text alone, which can only name a
   prompt rather than put it back. Source: PR 05 of the `direct-agent-surface-and-composer` plan, executing the triage
   decision on `trailing-direct-agent-composer-attachments-and-refusals.md`.
+- 2026-12-15 (R-7Q1B1, R-40VYY): the upload strip, a row of its own below the transcript capped at two lines' room, is a
+  named scroll stop like the transcript and the permission details, a stop whenever drawn on a surface that is not
+  inert, so a keyboard user reaches the failures past its slot (R-W4PPP, R-A06TZ); each line added scrolls it to its
+  end, so a new failure never arrives out of view (R-EDBS2), and a thumb shows when it overflows. A stop only while the
+  lines overflow was rejected: overflow is known after layout, so the stop would follow a frame behind and come and go
+  with how the lines wrap. Keeping a reader's own scroll position when a line arrives was rejected too: the new line is
+  a failure not yet seen.
 
 retired: R-89Q4W

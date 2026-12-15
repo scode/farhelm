@@ -213,7 +213,8 @@
 //! Shift+PageUp and Shift+PageDown page the transcript from the editor, as they page a terminal's scrollback
 //! (R-W4PPP). The transcript is also a scroll stop of its own, the component layer's one (R-A06TZ, R-KNSJK), and
 //! while it holds focus the scroll keys scroll it. GPUI orders tab stops as they are drawn. Shift+Tab from the editor
-//! reaches the transcript, passing any attachment and permission buttons and the permission details' own stop.
+//! reaches the transcript, passing any attachment and permission buttons, the permission details' own stop, and the
+//! upload strip's while it shows: capped at two lines' room, it is a scroll stop too, named by every line it holds.
 //! The view's own focus handle
 //! is no tab stop (see "Focus"). A press on the transcript still sends focus to the editor, since the
 //! innermost focus target under a press wins and the transcript's own is the view's handle. A drawer's head folds and
@@ -231,14 +232,15 @@
 //!
 //! Top to bottom: the stream's red band when it has one, the pinned turn header (where the agent stands, or `turn n ·
 //! working m:ss`, then `· plan n/m`), the scrolling transcript (the experimental notice first, then the model's rows,
-//! the `Agent ready` cue, the prompts the supervisor holds, then the prompts on their way), the ask bar while a
-//! permission request waits (R-N40W8), the prompt editor, or once the agent takes no more prompts a calm line in its
-//! place, and the status line (the agent's mode, model and effort, how many prompts the supervisor holds) with `· exp`
-//! at its right for an experimental integration (R-X7A0R). An unsent prompt, a refused submission or command, and a
-//! refused attachment each get a warning between the ask bar and editor (or the closed line), in that order, clear of
-//! the transcript's upload strip, and `/clear`'s notes follow them there. None takes another's place, so a refusal
-//! never hides the only note naming a prompt that may not have gone (R-A70GF). The ask bar, warnings, notes and editor
-//! share the slash menu's anchor, so the menu opens above all of them and closes when the editor goes.
+//! the `Agent ready` cue, the prompts the supervisor holds, then the prompts on their way), the upload strip while an
+//! upload runs or a failure stands (a row of its own, not the overlay a terminal draws, so it never covers the newest
+//! rows), the ask bar while a permission request waits (R-N40W8), the prompt editor, or once the agent takes no more
+//! prompts a calm line in its place, and the status line (the agent's mode, model and effort, how many prompts the
+//! supervisor holds) with `· exp` at its right for an experimental integration (R-X7A0R). An unsent prompt, a refused
+//! submission or command, and a refused attachment each get a warning between the ask bar and editor (or the closed
+//! line), in that order, below the upload strip, and `/clear`'s notes follow them there. None takes another's place, so
+//! a refusal never hides the only note naming a prompt that may not have gone (R-A70GF). The ask bar, warnings, notes
+//! and editor share the slash menu's anchor, so the menu opens above all of them and closes when the editor goes.
 //!
 //! Each of these that is status text reaches assistive technology (R-R6TZG). The turn header is a label named by its
 //! words, without its glyph or the ticking elapsed time, so it is read when the user goes to it and never re-read each
@@ -736,9 +738,16 @@ const ASK_DETAIL_LINES: f32 = 12.;
 
 /// Rough height in pixels to leave for fixed-size controls with a request up. The three warnings (the unsent
 /// prompt's note and the editor's refusal at two lines each, the attachment count's full row) can take eight 17 px
-/// lines, the chip row 27 px and the strip or menu 44 px. That leaves about 145 px for the permission buttons, their
-/// key hint and the bar's spacing at the narrowest width.
+/// lines, the chip row 27 px and the slot the upload strip and the slash menu share 44 px ([`STRIP_ROOM`]). That
+/// leaves about 145 px for the permission buttons, their key hint and the bar's spacing at the narrowest width.
 const ASK_CONTROLS: f32 = 354.;
+
+/// The most height, in pixels, the upload strip takes below the transcript: about two of its lines, after which it
+/// scrolls. It is the one slot the editor's budgets ([`ASK_CONTROLS`], `fit_composer`) keep for the strip and the
+/// slash menu together: the menu opens over the strip, so with a request up the transcript and the strip share the
+/// menu's least room (R-51AQN) rather than each taking its own. A strip allowed to grow past this slot would take its
+/// height from the prompt area, squeezing the editor or the permission buttons under the status line.
+const STRIP_ROOM: f32 = slash::MENU_MIN_ROOM;
 
 /// The surface's inner padding, the terminal pane's.
 const PANE_PADDING: f32 = 8.;
@@ -1687,6 +1696,12 @@ impl DirectAgentView {
     #[cfg(test)]
     pub(crate) fn attachment_lines(&self, cx: &App) -> Vec<SharedString> {
         self.attachments.read(cx).lines_shown()
+    }
+
+    /// The upload strip's scroll state, for tests: how far it is scrolled and how much it hides.
+    #[cfg(test)]
+    pub(crate) fn strip_scroll(&self, cx: &App) -> ScrollHandle {
+        self.attachments.read(cx).strip_scroll()
     }
 
     /// The attachment chips' host paths, for tests.
@@ -4525,7 +4540,8 @@ impl DirectAgentView {
 
     /// Focus landed on the view's own handle: hand it on, through the coordinator, which leaves it where it is while a
     /// dialog holds focus. To the editor while one is drawn; once the agent takes no more prompts, to the transcript's
-    /// scroll stop, the one stop left, so the scroll keys read the transcript at once. An inert surface keeps none.
+    /// scroll stop, which is always drawn then, so the scroll keys read the transcript at once. An inert surface keeps
+    /// none.
     fn forward_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Focus must never go to an element that is not drawn (R-8GH0R): an inert surface draws neither the editor nor
         // the stop, and a closed one no editor (`composer`).
@@ -5362,8 +5378,8 @@ impl DirectAgentView {
             cx.notify();
         }
         // Without a request, budget 274 px for eight 17 px warning lines (see `ASK_CONTROLS`), three chip rows
-        // (85 px) and the strip or menu (44 px). Allow two terminal lines for the header and one for the status,
-        // plus at least one for the request's scrolling text when it is up.
+        // (85 px) and the slot the upload strip and the menu share (44 px, `STRIP_ROOM`). Allow two terminal lines for
+        // the header and one for the status, plus at least one for the request's scrolling text when it is up.
         let (controls, lines) = if self.transcript.ask().is_some() {
             (ASK_CONTROLS, 4)
         } else {
@@ -5558,10 +5574,10 @@ impl DirectAgentView {
         Some(HostText::from_host(name))
     }
 
-    /// A reattach can replace every transcript row and the upload strip can cover the last few. Keep the clear's
-    /// refusal and uncertain send beside the editor, each with its own accessible name. The prompt can be arbitrarily
-    /// long, so cut its preview at the edge as the status line does (R-67S0N). The discard's count is the supervisor's
-    /// notice, in the transcript (R-QHC43).
+    /// A reattach can replace every transcript row. Keep the clear's refusal and uncertain send beside the editor,
+    /// below the upload strip, each with its own accessible name. The prompt can be arbitrarily long, so cut its
+    /// preview at the edge as the status line does (R-67S0N). The discard's count is the supervisor's notice, in the
+    /// transcript (R-QHC43), which the upload strip never covers.
     fn clear_notes(&self) -> impl Iterator<Item = gpui::Div> + use<> {
         let line = || {
             div()
@@ -6200,8 +6216,8 @@ impl Render for DirectAgentView {
             .size_0()
         };
         // Keep the prompt and attachment warnings and the clear's notes under the menu and out of the transcript (and
-        // thus clear of the upload strip), so a short window hides the menu before it covers one. The anchor goes away
-        // with the editor, but the warnings and notes stay beside a closed agent's status line.
+        // below the upload strip), so a short window hides the menu before it covers one. The anchor goes away with
+        // the editor, but the warnings and notes stay beside a closed agent's status line.
         // A menu that closed with the editor (the surface went inert, its pane was not shown) was not dismissed: keep
         // the row it showed highlighted, the user's arrow pick or the default, as a pick Enter must not read the draft
         // in place of until the user edits it (R-51AQN).
@@ -6292,9 +6308,10 @@ impl Render for DirectAgentView {
             self.slash.moved_default = None;
         }
         let warnings = self.prompt_warnings();
-        // When a long call can take up the whole pane, leave room for the upload strip and one menu row
-        // (R-51AQN) even before the first warning. Growing a short transcript when the menu opens or an
-        // offer is refused can clamp a scrolled-up reader to the bottom.
+        // When a long call can take up the whole pane, leave room above the prompt area for one menu row (R-51AQN)
+        // even before the first warning. Growing a short transcript when the menu opens or an offer is refused can
+        // clamp a scrolled-up reader to the bottom. The room is kept across the transcript and the upload strip
+        // together, since the menu opens over the strip (see `STRIP_ROOM`).
         let reserve = self.transcript.ask().is_some()
             && self
                 .composer
@@ -6318,7 +6335,17 @@ impl Render for DirectAgentView {
         } else {
             prompt_area.into_any_element()
         };
-        let strip = self.attachments.read(cx).strip(cx);
+        // The upload strip is a row of its own between the transcript and the prompt area, never an overlay on the
+        // transcript as it is on a terminal: there it would cover the newest rows, which scrolling never uncovers, and
+        // the last can be the supervisor's count of what a `/clear` discarded (R-QHC43). It takes room only while it
+        // shows, and never more than its slot in the editor's budgets (`STRIP_ROOM`); a reader following the newest
+        // rows keeps them in view as it comes and goes (R-Q76YA). Past its slot it scrolls, so it is a scroll stop
+        // (R-7Q1B1), drawn after the transcript's and before the prompt area's; an inert surface draws no stop
+        // (R-40VYY), so under the veil it is the same status without one.
+        let strip = self
+            .attachments
+            .read(cx)
+            .strip_in_flow(px(STRIP_ROOM), !self.inert);
         let view = cx.weak_entity();
         // Fit the editor and the set's hidden tabs after the frame. Kit's notify must land outside
         // layout (R-6A4K7).
@@ -6411,22 +6438,29 @@ impl Render for DirectAgentView {
             .child(self.turn_header(cx))
             .child(
                 div()
-                    .relative()
+                    .flex()
+                    .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .when(reserve, |body| body.min_h(px(slash::MENU_MIN_ROOM)))
-                    .children(self.frame.map(|color| chrome::host_frame(color, cx)))
-                    .child(transcript)
-                    .child(offset_recorder)
-                    .child(self.links.origin_recorder(cx.weak_entity()))
-                    .child(super::links::TranscriptLinks::press_follower(
-                        cx.weak_entity(),
-                    ))
-                    .children(disclosure_anchor)
-                    .children(link_message)
-                    .children(pill)
-                    .children(strip)
-                    .children(connecting),
+                    .when(reserve, |area| area.min_h(px(slash::MENU_MIN_ROOM)))
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_h_0()
+                            .children(self.frame.map(|color| chrome::host_frame(color, cx)))
+                            .child(transcript)
+                            .child(offset_recorder)
+                            .child(self.links.origin_recorder(cx.weak_entity()))
+                            .child(super::links::TranscriptLinks::press_follower(
+                                cx.weak_entity(),
+                            ))
+                            .children(disclosure_anchor)
+                            .children(link_message)
+                            .children(pill)
+                            .children(connecting),
+                    )
+                    .children(strip),
             )
             .child(prompt_area)
             .children(ended)

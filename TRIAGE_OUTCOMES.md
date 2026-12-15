@@ -1,45 +1,5 @@
 # Triage outcomes
 
-## trailing-clear-discard-covered.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed in source on main (04a8d5a6), including after commit bcc99b7af (#5301, `acp-attachment-limit`).
-  In crates/gui/farhelm-gui/src/direct_agent/view.rs:3754-3797,4003-4020, the transcript scroller has no bottom
-  clearance, and `strip` (`self.attachments.read(cx).strip(cx)`) is drawn as an
-  `.absolute().right_0().bottom_0().max_w(relative(0.8))` opaque overlay
-  (crates/gui/farhelm-gui/src/terminal/attachments.rs:283-328) directly over the bottom-right corner of the transcript
-  container, with no dismiss control on upload failures. Local `/clear` discard counts (`self.discard`) are rendered in
-  `prompt_area` below the transcript container (view.rs:3889-3891,3912-3918) and are therefore protected from `strip`
-  (verified by `clear_counts_and_an_uncertain_send_stay_visible_beside_an_upload_failure` at
-  direct_agent/tests.rs:5027-5067, which attaches an empty snapshot). However, host-side discard warnings ("Discarded N
-  queued prompt(s) at the agent (M attachment(s))..." from acp.rs:582-594,1274-1282) are emitted as
-  `DirectAgentOutput::Notice` inside the transcript itself. When a long transcript is NOT replaced (e.g., `/clear`
-  discards prompts queued at the agent while a turn or another clear is in progress, or `session/new` fails) and an
-  upload failure persists in `strip`, that host discard warning is the bottom row of the transcript, directly beneath
-  the opaque bottom-right overlay—and scrolling up only moves that last row down out of the viewport, so the obscured
-  right 80% (attachment counts and reason the conversation stayed open) cannot be scrolled into view until more output
-  arrives or another upload clears the strip. Note: `attachments.rs:286-290` explains the overlay exists for PTY
-  terminals so adding a line does not resize/reflow the terminal grid—a constraint that does not apply to a direct-agent
-  transcript. Governing rules: R-QHC43 (CONTRACT/direct-agents.md:232-233) and R-F20D9
-  (crates/gui/farhelm-gui/src/direct_agent/CONTRACT.md:242-243: "Report discard counts separately from warnings about
-  uploads and uncertain sends"). Not covered_plan (queued-prompt-delivery.md PR 04 covers refusal vs unsent notes beside
-  the editor, not the upload strip over the transcript), not covered_filter (reachable in ordinary long sessions, cannot
-  be scrolled into view), and not clearly_settled (multiple reasonable UI fixes: adding bottom clearance to the
-  direct-agent scroller when `strip` is shown vs placing the direct-agent upload strip outside the transcript overlay).
-- Decision: Accepted Q2 per-item recommendation (`fix code`: The overlay only exists to avoid resizing a PTY terminal
-  grid, which does not apply to the direct-agent transcript; giving the direct-agent surface non-overlapping upload
-  status (or bottom scroll clearance) is a small, clean fix that prevents unreadable bottom lines during upload errors.)
-  on the 2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
-- Completion criteria: Ensure host-side `/clear` discard notices at the bottom of a long direct-agent transcript cannot
-  be covered by the upload status strip in crates/gui/farhelm-gui/src/direct_agent/view.rs (either by rendering the
-  direct-agent upload strip in flow outside the transcript scroller, or by reserving matching bottom clearance inside
-  the transcript scroller while the strip is visible). Add a real-layout regression test in
-  `crates/gui/farhelm-gui/src/direct_agent/tests.rs` with a long transcript, a trailing host discard warning, and a
-  persistent upload failure verifying their bounds do not overlap. If execution reveals significant complexity the plan
-  didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-  Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/direct-agent-surface-and-composer.md`.
-
 ## trailing-startup-completed-upload.md
 
 - Outcome: `fix spec+code`.
