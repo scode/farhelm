@@ -1,9 +1,9 @@
 {
   "_comment": "Written by scripts/publish-docs-shots.sh; never edit by hand. See docs/docs-shots/SPEC.md.",
   "base": "https://raw.githubusercontent.com/scode/farhelm",
-  "captured_at": "2026-11-27T16:59:08Z",
-  "captured_from": "16547752a4da19417115c5cf9d01f6e467be0d36",
-  "commit": "ae878b58152c19340aecb7096ab7caec6b0a7080",
+  "captured_at": "2026-12-15T04:58:22Z",
+  "captured_from": "eca1345ea83e655f67449c594dc8321b51a2169d",
+  "commit": "1bf205e455e3c61ce6b4f5219f3c66ff0ad1f609",
   "shots": {
     "add-a-remote-host/add-button": {
       "height": 699,
@@ -22,11 +22,11 @@
       "width": 1847
     },
     "first-session/running-session": {
-      "height": 720,
+      "height": 1049,
       "width": 1860
     },
     "first-session/statuses": {
-      "height": 818,
+      "height": 839,
       "width": 1368
     },
     "first-session/this-machine": {
@@ -70,7 +70,7 @@
       "width": 1866
     },
     "manage-hosts/host-settings": {
-      "height": 2771,
+      "height": 3358,
       "width": 1600
     },
     "manage-hosts/remove-dialog": {
@@ -449,6 +449,30 @@
       "height": 390,
       "width": 1450
     },
+    "release-notes/v0-47-0-antigravity-acp": {
+      "height": 619,
+      "width": 1384
+    },
+    "release-notes/v0-47-0-grace-period": {
+      "height": 444,
+      "width": 1710
+    },
+    "release-notes/v0-47-0-quiet-hours": {
+      "height": 519,
+      "width": 1704
+    },
+    "release-notes/v0-47-0-ssh-credentials": {
+      "height": 1027,
+      "width": 1550
+    },
+    "release-notes/v0-47-0-tab-overflow": {
+      "height": 868,
+      "width": 1170
+    },
+    "release-notes/v0-47-0-transfer": {
+      "height": 979,
+      "width": 1740
+    },
     "session-list/controls": {
       "height": 1166,
       "width": 1656
@@ -458,11 +482,11 @@
       "width": 1496
     },
     "session-list/row-menu": {
-      "height": 1315,
+      "height": 1316,
       "width": 1866
     },
     "session-list/statuses": {
-      "height": 819,
+      "height": 977,
       "width": 1368
     },
     "session-list/trash-button": {

@@ -1,0 +1,34 @@
+{
+  "screenshots": [
+    {
+      "entry": 5246,
+      "name": "release-notes/v0-47-0-antigravity-acp",
+      "alt": "The session launcher with Antigravity (ACP) selected and marked Experimental."
+    },
+    {
+      "entry": 5582,
+      "name": "release-notes/v0-47-0-transfer",
+      "alt": "Export & import in Settings with the option to include saved credentials turned off."
+    },
+    {
+      "entry": 5234,
+      "name": "release-notes/v0-47-0-ssh-credentials",
+      "alt": "An SSH host's settings with choices for GitHub, Claude Code and Codex credentials."
+    },
+    {
+      "entry": 5180,
+      "name": "release-notes/v0-47-0-quiet-hours",
+      "alt": "The quiet hours switch, start and end times and ntfy priority choices."
+    },
+    {
+      "entry": 5177,
+      "name": "release-notes/v0-47-0-tab-overflow",
+      "alt": "The scroll buttons and the list of open tabs in a session with more tabs than fit."
+    },
+    {
+      "entry": 5178,
+      "name": "release-notes/v0-47-0-grace-period",
+      "alt": "The grace period choices for ntfy alerts in Notifications settings."
+    }
+  ]
+}

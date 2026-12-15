@@ -588,3 +588,139 @@ SHOTS += [
         ],
     ),
 ]
+
+# --- v0.47.0 --------------------------------------------------------------------------------------------------------
+
+
+def experimental_antigravity(bridge):
+    """Show the distinction between the two launcher choices before starting a session."""
+    bridge.click("id:new-session-button")
+    bridge.click("id:launcher-harness-Antigravity (ACP)")
+    bridge.wait("id:launcher-experimental-note")
+
+
+def transfer_settings(bridge):
+    """Keep credentials out of the export and stop short of opening either file picker."""
+    bridge.click("id:app-settings-toggle")
+    bridge.click("id:settings-section-transfer")
+    bridge.wait("id:settings-transfer-import")
+
+
+def ssh_credentials(bridge):
+    """Show where to assign saved credentials on an ordinary SSH host without storing a token."""
+    bridge.click("id:hosts-panel-toggle")
+    bridge.click("id:host-menu-toggle-{host:build-box}")
+    bridge.click("id:host-menu-settings")
+    bridge.scroll_into_view("id:host-settings-credentials")
+    bridge.wait("id:host-credentials-github")
+    bridge.scroll_into_view("id:host-credentials-codex-mode")
+
+
+def ntfy_form(bridge):
+    """The blocked agent instructions sit above the ntfy form. Scroll past them to reach the alert controls."""
+    bridge.click("id:app-settings-toggle")
+    bridge.click("id:settings-section-notifications")
+    bridge.scroll_into_view("id:ntfy-heading")
+    bridge.scroll_into_view("id:ntfy-server")
+
+
+def quiet_hours(bridge):
+    """The test button below the priority choices keeps the whole row clear of the footer."""
+    ntfy_form(bridge)
+    bridge.scroll_into_view("id:ntfy-send-test")
+    bridge.wait("id:ntfy-quiet-priority-Off")
+
+
+def alert_grace(bridge):
+    """Keep the explanation of when Farhelm skips an alert in view with the delay choices."""
+    ntfy_form(bridge)
+    bridge.wait("id:ntfy-grace-10 s")
+
+
+def overflowing_tabs(bridge):
+    """Give the staged session enough shells to overflow at the docs viewport, then leave it as we found it."""
+    bridge.click(f"id:session-row-{{session:{OPEN_SESSION}}}")
+    bridge.wait("id:session-terminal-add")
+    request = bridge.gui.helm_request
+    path = f"/api/sessions/{bridge.session_key(OPEN_SESSION)}/tabs"
+    tabs = []
+
+    def close_tabs():
+        """The later Work in a session shots expect the agent tab alone."""
+        for tab in reversed(tabs):
+            request(bridge.run, "DELETE", f"{path}/{tab}")
+        bridge.wait_gone_text("Terminal 1")
+
+    try:
+        for _ in range(12):
+            tabs.append(request(bridge.run, "POST", path, {})["tab"]["id"])
+        bridge.wait("id:session-terminal-all-tabs")
+        bridge.click("id:session-terminal-all-tabs")
+        bridge.wait("id:session-terminal-all-tabs-menu")
+    except Exception:
+        close_tabs()
+        raise
+    return close_tabs
+
+
+SHOTS += [
+    Shot(
+        "v0-47-0-antigravity-acp",
+        experimental_antigravity,
+        ["id:launcher-harness-row", "id:launcher-experimental-note"],
+        park=LAUNCHER_PARK,
+        annotations=[
+            Callout("id:launcher-harness-Antigravity (ACP)",
+                    "Choose Antigravity (ACP) to try the direct integration.", side="top"),
+        ],
+    ),
+    Shot(
+        "v0-47-0-transfer",
+        transfer_settings,
+        ["id:settings-transfer"],
+        park=SETTINGS_PARK,
+        annotations=[
+            Callout("id:settings-transfer-credentials",
+                    "Leave this off unless you want your credentials in the file, unencrypted.", side="left"),
+        ],
+    ),
+    Shot(
+        "v0-47-0-ssh-credentials",
+        ssh_credentials,
+        ["id:host-settings-credentials", "id:host-credentials-github", "id:host-credentials-codex-mode"],
+        park="id:host-settings-status",
+        annotations=[
+            Callout("id:host-credentials-github",
+                    "Choose a token you saved in Settings → Credentials for this host.", side="right"),
+        ],
+    ),
+    Shot(
+        "v0-47-0-quiet-hours",
+        quiet_hours,
+        ["id:ntfy-quiet-hours", "id:ntfy-quiet-priority-Off", "id:ntfy-quiet-priority-Urgent"],
+        park=SETTINGS_PARK,
+        annotations=[
+            Callout("id:ntfy-quiet-priority-Off", "Choose Off to silence ntfy alerts during these hours.",
+                    side="left"),
+        ],
+    ),
+    Shot(
+        "v0-47-0-tab-overflow",
+        overflowing_tabs,
+        ["id:session-terminal-overflow-controls", "id:session-terminal-all-tabs-menu"],
+        annotations=[
+            Callout("id:session-terminal-all-tabs", "Jump to any tab, including those scrolled out of view.",
+                    side="left", dy=90),
+        ],
+    ),
+    Shot(
+        "v0-47-0-grace-period",
+        alert_grace,
+        ["id:ntfy-blocked", "id:ntfy-grace", "id:ntfy-grace-note"],
+        park=SETTINGS_PARK,
+        annotations=[
+            Callout("id:ntfy-grace", "Choose how long Farhelm waits before sending the ntfy alert.",
+                    side="left"),
+        ],
+    ),
+]
