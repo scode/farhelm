@@ -197,7 +197,7 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_cleared_draft_keeps_the
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_recalled_prompt_keeps_the_users_joined_emoji_after_the_command,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_paste_over_a_completed_agent_command_goes_out_as_written,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_paste_ends_a_written_names_record_only_inside_the_name_or_spelling_it,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_paste_the_editor_cannot_read_yet_still_ends_a_written_names_record
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_paste_from_another_program_over_a_written_name_ends_its_record
 
 ### R-9KBGZ: Identities never look alike
 

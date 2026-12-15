@@ -567,6 +567,14 @@ retired: R-976QA
   field is read-only or closed, as part of the key-ordering tradeoff already accepted to keep the window responsive
   while a slow clipboard owner answers; source: the maintainer's planning answers of 2026-12-13 for the
   `settings-dialogs-and-focus` plan (triage outcome `trailing-wayland-submit-overtakes-field-paste.md`).
+- 2026-12-15 (R-5W6NH): decided that on Wayland, when the user pastes another program's text into a text field and
+  pastes again before the first text arrives, only one of the two lands and it may be the earlier one, with the
+  clipboard as it stood then, as every text field already behaved and the direct-agent prompt box did before it read the
+  clipboard for files and images first; the rule no longer promises that a second paste always drops the first, and the
+  prompt box's paste was not changed for it (inserting pasted text in its own code instead of the text input library's
+  paste would put the whole text at every cursor rather than one line at each); source: the landing monitor's answer of
+  2026-12-15 on the maintainer's behalf, under the maintainer's standing instruction of 2026-10-28, to the block of the
+  `direct-agent-surface-and-composer` plan (PR #5647).
 
 ## Helm and topology
 

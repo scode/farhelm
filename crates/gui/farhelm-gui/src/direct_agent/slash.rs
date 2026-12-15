@@ -1147,9 +1147,9 @@ impl Completed {
     /// all, paste `/clear`) keeps the record where typing the same text ends it; Enter then sends the agent's prompt,
     /// never Farhelm's command in its place.
     ///
-    /// Two multi-cursor cases stay unseen: on Wayland a paste of another application's text at a second cursor,
-    /// whose text is not known in time ([`TextInput::on_paste`]), and a paste at a second cursor of the very
-    /// characters it replaces inside the name, which leaves the name as Farhelm wrote it.
+    /// One multi-cursor case stays unseen: a paste at a second cursor of the very characters it replaces inside the
+    /// name, which leaves the name as Farhelm wrote it. The pasted text itself is always known by then, since the
+    /// editor's owner reads the clipboard before any text goes in ([`TextInput::on_paste`]).
     ///
     /// [`TextInput::on_paste`]: crate::components::TextInput::on_paste
     pub(crate) fn pasted_over(&self, selection: &std::ops::Range<usize>, pasted: &str) -> bool {

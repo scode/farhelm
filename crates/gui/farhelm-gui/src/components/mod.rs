@@ -109,6 +109,7 @@ pub use status_card::{status_card, status_heading};
 pub use status_mark::StatusMark;
 pub use submenu::submenu;
 pub use tab_strip::{TabOption, TabStrip};
+pub(crate) use text_input::PasteTarget;
 pub use text_input::{EditCommand, TextInput, TextInputEvent, TextInputState, Vertical};
 pub(crate) use transition::cue_progress;
 #[cfg(feature = "agent")]

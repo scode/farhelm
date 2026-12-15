@@ -80,12 +80,19 @@
 //! ([`crate::focus::key_held`]); the Mac's Ctrl+C key-down says so itself. Copying with a selection, and Escape with
 //! text in the field, keep every repeat, as Kit has them.
 //!
-//! A composer's owner can take two more things from Kit, each only when it says so. Up and Down
-//! ([`TextInput::on_vertical_if`]): the owner answers whether it took the arrow (an agent's composer walks its prompt
-//! history from the first and last lines, or moves the choice of a pending question), and an arrow it leaves goes on
-//! to move the caret as usual. Paste ([`TextInput::on_paste`]): the owner sees the clipboard before Kit inserts its
-//! text, and takes a paste that holds files or an image (which Kit would drop, inserting at most a path) to upload
-//! them; text it leaves goes into the field as any paste does (R-DMFXM).
+//! A composer's owner can take two more things from Kit. Up and Down ([`TextInput::on_vertical_if`]), each only when it
+//! says so: the owner answers whether it took the arrow (an agent's composer walks its prompt history from the first
+//! and last lines, or moves the choice of a pending question), and an arrow it leaves goes on to move the caret as
+//! usual. Paste ([`TextInput::on_paste`]), always once it asks for it: the owner takes every paste from Kit and reads
+//! the clipboard itself, asynchronously, so that files or an image (which Kit would drop, inserting at most a path) are
+//! offered first and uploaded; text it leaves goes back to Kit's own Paste, unless the user moved on while the
+//! clipboard was being read ([`PasteTarget::paste_via_kit`], R-DMFXM, R-5W6NH).
+//!
+//! The text goes back to Kit rather than in through an edit of the field's own because Kit's paste does more than
+//! insert it: with several cursors (Alt+click) it puts one line of the clipboard at each cursor when the line and
+//! cursor counts match. It does that in a private method over a selection list Kit does not expose, so only Kit's own
+//! Paste handler can do it. The field lets exactly that one handed-back Paste past its interceptor; every other Paste
+//! still goes to the owner first.
 //!
 //! ## A held Enter
 //!
@@ -152,10 +159,10 @@ use std::rc::Rc;
 
 use farhelm_input_mapping::Platform;
 use gpui::{
-    AnyElement, App, AppContext as _, ClipboardItem, Context, ElementId, Entity,
-    EntityInputHandler as _, FocusHandle, Focusable as _, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, Pixels, RenderOnce, SharedString, Styled, Subscription, Window,
-    div, prelude::FluentBuilder as _,
+    AnyElement, App, AppContext as _, Context, ElementId, Entity, EntityInputHandler as _,
+    FocusHandle, Focusable as _, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    Pixels, RenderOnce, SharedString, Styled, Subscription, Window, div,
+    prelude::FluentBuilder as _,
 };
 use gpui::{KeyBinding, KeybindingKeystroke, Keystroke};
 
@@ -231,7 +238,9 @@ pub(crate) const GROWING_MAX_ROWS: usize = 12;
 /// key-down that passed [`TextInput`] and no submission has read yet (the module docs, "A held Enter"). An Enter that
 /// submits nothing, such as Alt+Enter, leaves its flag there until the next Enter key-down overwrites it or a
 /// submission reads or clears it. They also share how many of the state's subscriptions are kept, since a state takes
-/// only one at a time ([`TextInputState::subscribe`]).
+/// only one at a time ([`TextInputState::subscribe`]), the field's paste revision ([`PasteTarget`]) and the one
+/// handed-back Paste the field's interceptor lets through to Kit, named by the revision it was handed back at
+/// ([`PasteTarget::paste_via_kit`]).
 #[derive(Clone)]
 pub struct TextInputState(
     Field,
@@ -239,9 +248,128 @@ pub struct TextInputState(
     Rc<Cell<bool>>,
     Rc<Cell<Option<bool>>>,
     Rc<Cell<usize>>,
+    Rc<Cell<u64>>,
+    Rc<Cell<Option<u64>>>,
 );
 
+/// Where a paste the field handed to its owner ([`TextInput::on_paste`]) lands, taken as the user pasted, so that
+/// text the owner reads from the clipboard later goes in only if the user has not moved on since (R-5W6NH).
+///
+/// Kit keeps its own document revision private (`paste_target` in gpui-base 0.9.1, which its own async paste checks),
+/// so the field keeps one of its own: a count every state shares between its clones, moved by every change Kit
+/// reports (an edit, an undo, an input method's committed text), by Kit's blur, by [`TextInputState::set_text`] and
+/// by every paste the field hands over. A target holds while that count, the active selection, focus and
+/// editability are what they were. Kit reports only its active selection, so a move of another cursor alone does not
+/// count, though any edit at it does.
+#[derive(Clone)]
+pub(crate) struct PasteTarget {
+    state: TextInputState,
+    revision: u64,
+    selection: std::ops::Range<usize>,
+}
+
+impl PasteTarget {
+    /// The active selection the paste replaces, as a UTF-8 byte range of the text as it stood when the user pasted
+    /// (empty at the caret). While the target holds, it is also the active selection Kit's paste replaces once the
+    /// paste is handed back ([`PasteTarget::paste_via_kit`]).
+    pub(crate) fn selection(&self) -> &std::ops::Range<usize> {
+        &self.selection
+    }
+
+    /// Hand the paste back to Kit's own Paste, for text the owner leaves to the field, if the target still holds;
+    /// answer whether Kit got it. Kit then pastes as it pastes anywhere (the module docs, "The composer"): one line per
+    /// cursor when the counts match, line breaks dropped in a single-line field, one edit that joins the undo history
+    /// and raises [`TextInputEvent::Changed`] when it changes the text, so an owner's draft follows it as it follows
+    /// typing. A field that holds marked text is left alone too, since Kit would put the paste in place of the input
+    /// method's composition.
+    ///
+    /// Kit reads the clipboard again for this, which is why only text goes back: Kit's read takes text first, so it
+    /// finds the text the owner's read found, short of another copy landing in between. Where its synchronous read
+    /// sees nothing (another program's clipboard on Wayland) Kit reads asynchronously and drops the text itself if
+    /// the user moves on before it arrives, so a `true` here means Kit took the paste, not that its text is in yet.
+    ///
+    /// NOTE: While Kit's own read waits, a later paste of the user's does not move the target Kit checks, since that
+    /// paste goes to the owner and edits nothing. If the owner hands that paste back too, Kit has two reads waiting
+    /// for the same spot and lands whichever answers first, normally the earlier, with the older clipboard's text if
+    /// the user copied something new in between; the other finds the field changed and is dropped. One text lands,
+    /// never both. Kit's own paste behaved the same way when it took every paste itself (accepted, R-5W6NH).
+    ///
+    /// The Paste is dispatched synchronously to the field's own node (`FocusHandle::dispatch_action`), which the
+    /// field's interceptor passes on to Kit because it is armed for this target's revision. It is disarmed again
+    /// whether or not the dispatch reached the field, so no later Paste the user makes can skip the owner's read and
+    /// the files and images it offers first (R-ZT4FW, R-6KW0W). A field the last frame did not draw editable has
+    /// neither the interceptor nor Kit's handler, so the paste is then dropped and this answers `false`.
+    pub(crate) fn paste_via_kit(&self, window: &mut Window, cx: &mut App) -> bool {
+        let state = &self.state;
+        let holds = state.5.get() == self.revision
+            && !state.2.get()
+            && state.focus_handle(cx).is_focused(window)
+            && state.selected_range(cx) == self.selection
+            && !state.is_composing(window, cx);
+        if !holds {
+            return false;
+        }
+        state.6.set(Some(self.revision));
+        state
+            .focus_handle(cx)
+            .dispatch_action(&input::Paste, window, cx);
+        // The interceptor disarms the bypass as it lets the Paste through; one still armed means it never got there.
+        state.6.take().is_none()
+    }
+}
+
+/// Move a state's paste revision for a Kit event that changes where a paste would land ([`PasteTarget`]): an edit or
+/// leaving the field. Focus arriving and Enter change nothing a paste replaces; a submission that empties the field
+/// does so through [`TextInputState::set_text`], which moves it itself.
+fn count_paste_revision(revision: &Cell<u64>, event: &InputEvent) {
+    match event {
+        InputEvent::Change | InputEvent::Blur => revision.set(revision.get().wrapping_add(1)),
+        InputEvent::PressEnter { .. } | InputEvent::Focus => {}
+    }
+}
+
 impl TextInputState {
+    /// A state around a new Kit `field`, with nothing reported, editable, no Enter seen, no subscription kept, no paste
+    /// handed back and its paste revision counting Kit's events from now on ([`PasteTarget`]). The counting
+    /// subscription is detached: it holds only the count, and GPUI drops it with the field's entity.
+    fn assemble(field: Field, cx: &mut App) -> Self {
+        let revision = Rc::new(Cell::new(0));
+        let counted = revision.clone();
+        let counting = match &field {
+            Field::Line(input) => cx.subscribe(input, move |_, event: &InputEvent, _| {
+                count_paste_revision(&counted, event)
+            }),
+            Field::Row(area) | Field::Area(area) | Field::Composer(area) => cx
+                .subscribe(area, move |_, event: &InputEvent, _| {
+                    count_paste_revision(&counted, event)
+                }),
+        };
+        counting.detach();
+        TextInputState(
+            field,
+            Rc::new(RefCell::new(SharedString::default())),
+            Rc::new(Cell::new(false)),
+            Rc::new(Cell::new(None)),
+            Rc::new(Cell::new(0)),
+            revision,
+            Rc::new(Cell::new(None)),
+        )
+    }
+
+    /// Where a paste the user makes now lands ([`PasteTarget`]). Taking it is itself a move of the revision, so every
+    /// earlier target stops holding: a paste made again supersedes one whose text the owner's read has not delivered
+    /// yet. Once a paste has been handed back to Kit, Kit's own reads decide instead, and they keep whichever answers
+    /// first, normally the earlier ([`PasteTarget::paste_via_kit`], R-5W6NH).
+    fn paste_target(&self, cx: &App) -> PasteTarget {
+        let revision = self.5.get().wrapping_add(1);
+        self.5.set(revision);
+        PasteTarget {
+            state: self.clone(),
+            revision,
+            selection: self.selected_range(cx),
+        }
+    }
+
     /// A new, empty single-line input state with Kit's right-click menu turned off. Line breaks inserted in any way
     /// are dropped (see the module docs).
     pub fn new(window: &mut Window, cx: &mut App) -> Self {
@@ -258,17 +386,12 @@ impl TextInputState {
     /// The single-line field behind [`Self::new`] and [`Self::new_masked`]: Kit's input with its right-click menu off,
     /// its text drawn masked when `masked` is set.
     fn line(masked: bool, window: &mut Window, cx: &mut App) -> Self {
-        TextInputState(
-            Field::Line(cx.new(|cx| {
-                InputState::new(window, cx)
-                    .context_menu(false)
-                    .masked(masked)
-            })),
-            Rc::new(RefCell::new(SharedString::default())),
-            Rc::new(Cell::new(false)),
-            Rc::new(Cell::new(None)),
-            Rc::new(Cell::new(0)),
-        )
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .context_menu(false)
+                .masked(masked)
+        });
+        Self::assemble(Field::Line(input), cx)
     }
 
     /// A new, empty input state that keeps line breaks a paste or [`Self::set_text`] puts in it, for a field whose
@@ -284,13 +407,7 @@ impl TextInputState {
             area.set_soft_wrap(false, window, cx);
             area
         });
-        TextInputState(
-            Field::Row(area),
-            Rc::new(RefCell::new(SharedString::default())),
-            Rc::new(Cell::new(false)),
-            Rc::new(Cell::new(None)),
-            Rc::new(Cell::new(0)),
-        )
+        Self::assemble(Field::Row(area), cx)
     }
 
     /// A new, empty multi-line box `rows` rows tall that grows with its text to [`GROWING_MAX_ROWS`] and then scrolls,
@@ -304,13 +421,7 @@ impl TextInputState {
                 .auto_grow(rows, GROWING_MAX_ROWS)
                 .context_menu(false)
         });
-        TextInputState(
-            Field::Area(area),
-            Rc::new(RefCell::new(SharedString::default())),
-            Rc::new(Cell::new(false)),
-            Rc::new(Cell::new(None)),
-            Rc::new(Cell::new(0)),
-        )
+        Self::assemble(Field::Area(area), cx)
     }
 
     /// A composer starts with the growing box's cap. Its owner can lower it to fit the pane.
@@ -327,13 +438,7 @@ impl TextInputState {
                 .submit_on_enter(true)
                 .context_menu(false)
         });
-        TextInputState(
-            Field::Composer(area),
-            Rc::new(RefCell::new(SharedString::default())),
-            Rc::new(Cell::new(false)),
-            Rc::new(Cell::new(None)),
-            Rc::new(Cell::new(0)),
-        )
+        Self::assemble(Field::Composer(area), cx)
     }
 
     /// Grow a prompt from one line to `max_rows`, then scroll. Keep the same editor, including its selection
@@ -399,7 +504,7 @@ impl TextInputState {
     }
 
     /// The active selection as a UTF-8 byte range of [`Self::text`], empty at the caret. Read before an edit lands
-    /// (a paste's handler, [`TextInput::on_paste`]), it says which part of the text the edit replaces, which the
+    /// (a paste's target, [`PasteTarget::selection`]), it says which part of the text the edit replaces, which the
     /// text before and after cannot: pasting the very characters a selection holds leaves the text unchanged.
     pub(crate) fn selected_range(&self, cx: &App) -> std::ops::Range<usize> {
         match &self.0 {
@@ -446,7 +551,8 @@ impl TextInputState {
     }
 
     /// Replace the whole text, as when a dialog opens prefilled with the current value. Not an edit: it joins no undo
-    /// history and raises no change event.
+    /// history and raises no change event. A paste whose text has not arrived yet no longer lands ([`PasteTarget`]):
+    /// Kit reports no change for it, but the text it would have gone into is gone.
     ///
     /// What [`TextInputEvent::Changed`] is judged against afterwards is the text the field then holds, not `text`: the
     /// single-line field strips line breaks from what it is given (see the module docs).
@@ -459,6 +565,7 @@ impl TextInputState {
             }
         }
         self.1.replace(self.text(cx));
+        self.5.set(self.5.get().wrapping_add(1));
     }
 
     /// Replace the text as one undoable step and put the caret after it, without counting as the user's edit: for text
@@ -537,6 +644,20 @@ impl TextInputState {
                 }),
             (Field::Row(area) | Field::Area(area) | Field::Composer(area), None) => {
                 area.update(cx, |state, cx| state.unmark_text(window, cx))
+            }
+        }
+    }
+
+    /// Add a second cursor at byte offset `at`, keeping the ones the field has, as an Alt+click does (Kit's
+    /// `add_selection`), for a test of what a paste does with several cursors that places them by offset rather than
+    /// by clicking at a laid-out position. A single-line field has no second cursor: Kit moves its one caret there
+    /// instead.
+    #[cfg(test)]
+    pub(crate) fn add_cursor_for_test(&self, at: usize, cx: &mut App) {
+        match &self.0 {
+            Field::Line(input) => input.update(cx, |state, cx| state.add_selection(at..at, cx)),
+            Field::Row(area) | Field::Area(area) | Field::Composer(area) => {
+                area.update(cx, |state, cx| state.add_selection(at..at, cx))
             }
         }
     }
@@ -698,7 +819,7 @@ pub struct TextInput {
     on_vertical: Option<VerticalHandler>,
     /// Who may take Up and Down before Kit, arrow by arrow ([`TextInput::on_vertical_if`]).
     on_vertical_if: Option<VerticalIfHandler>,
-    /// Who sees a paste before Kit and may take it ([`TextInput::on_paste`]).
+    /// Who takes every paste in place of Kit ([`TextInput::on_paste`]).
     on_paste: Option<PasteHandler>,
     /// Drawn in the monospace face ([`TextInput::monospace`]).
     monospace: bool,
@@ -758,8 +879,8 @@ type VerticalHandler = Rc<dyn Fn(Vertical, &mut Window, &mut App)>;
 /// What a field offers Up and Down to first, which answers whether it took the arrow ([`TextInput::on_vertical_if`]).
 type VerticalIfHandler = Rc<dyn Fn(Vertical, &mut Window, &mut App) -> bool>;
 
-/// What a field shows a paste's clipboard to first, which answers whether it took the paste ([`TextInput::on_paste`]).
-type PasteHandler = Rc<dyn Fn(Option<&ClipboardItem>, &mut Window, &mut App) -> bool>;
+/// What a field hands every paste to, with where it lands ([`TextInput::on_paste`]).
+type PasteHandler = Rc<dyn Fn(PasteTarget, &mut Window, &mut App)>;
 
 /// Which arrow a field handed to its owner ([`TextInput::on_vertical`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -967,18 +1088,20 @@ impl TextInput {
         self
     }
 
-    /// Show every paste into this field to `handler` before Kit inserts it (the module docs, "The composer"): Cmd+V or
-    /// Ctrl+V, and the Edit menu's Paste. A paste it answers `true` for stops there and inserts nothing; one it answers
-    /// `false` for goes on to Kit. The clipboard is read synchronously, as Kit's own paste reads it, so the handler
-    /// sees what Kit would insert. A read-only field takes no paste, so the handler is never asked there.
+    /// Hand every paste into this field to `handler` instead of Kit (the module docs, "The composer"): Cmd+V or Ctrl+V,
+    /// and the Edit menu's Paste. Kit does not see the user's paste, and the field itself reads no clipboard. The owner
+    /// reads the clipboard itself, asynchronously, and hands any text it leaves to the field back to Kit's Paste
+    /// through the [`PasteTarget`] it is handed, which drops the paste if the user has moved on by the time the
+    /// clipboard arrives (R-5W6NH). Kit's Paste then reads the clipboard again for that text
+    /// ([`PasteTarget::paste_via_kit`]). A read-only field takes no paste, so the handler is never asked there.
     ///
-    /// The handler is asked with `None` when that synchronous read finds nothing. That is not always an empty
-    /// clipboard: on Wayland another application's clipboard can only be read asynchronously, and Kit then starts that
-    /// read itself and inserts whatever text it finds, after the handler has answered. Such a paste cannot be taken,
-    /// but its owner still learns that one is on its way, and where the selection is as it lands.
+    /// The field cannot read for its owner: Kit's synchronous read sees nothing of another program's clipboard on
+    /// Wayland, and on macOS it reads text first, so a screenshot that comes with a text label reads as the label. Only
+    /// the payload read the owner makes (`App::read_from_clipboard_payload_async`, which an attached terminal's paste
+    /// uses too) offers files and images first everywhere (R-ZT4FW, R-6KW0W, R-4YZ96).
     pub(crate) fn on_paste(
         mut self,
-        handler: impl Fn(Option<&ClipboardItem>, &mut Window, &mut App) -> bool + 'static,
+        handler: impl Fn(PasteTarget, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_paste = Some(Rc::new(handler));
         self
@@ -1192,17 +1315,25 @@ impl RenderOnce for TextInput {
             }
             None => wrapper,
         };
-        // Caught on the way down, before Kit's own Paste handler on the field reads the clipboard; Kit's Paste is what
-        // both the field's key and the Edit menu's Paste (handed on above) dispatch. Only while editable, as Kit pastes
-        // only then.
+        // Caught on the way down and stopped, so Kit's own Paste handler on the field does not read the clipboard;
+        // Kit's Paste is what both the field's key and the Edit menu's Paste (handed on above) dispatch. Only while
+        // editable, as Kit pastes only then. The one exception is the Paste the owner hands back with text it left to
+        // the field, armed for the revision it was handed back at ([`PasteTarget::paste_via_kit`]): that one goes on to
+        // Kit and disarms the bypass. A Paste that finds it unarmed, or armed for another revision, is caught as usual
+        // and leaves it alone, so `paste_via_kit` never reports a paste Kit did not get; it clears the bypass itself
+        // once its dispatch returns.
         let wrapper = match self.on_paste.filter(|_| !self.state.2.get()) {
-            Some(handler) => wrapper.capture_action(move |_: &input::Paste, window, cx| {
-                // Asked even when the read finds nothing, as Kit may still paste text it reads asynchronously.
-                let item = cx.read_from_clipboard();
-                if handler(item.as_ref(), window, cx) {
+            Some(handler) => {
+                let state = self.state.clone();
+                wrapper.capture_action(move |_: &input::Paste, window, cx| {
+                    if state.6.get() == Some(state.5.get()) {
+                        state.6.set(None);
+                        return;
+                    }
                     cx.stop_propagation();
-                }
-            }),
+                    handler(state.paste_target(cx), window, cx);
+                })
+            }
             None => wrapper,
         };
         // Kit fills a dark-mode input with its border color at 30%, not the old stylesheet's recessed `--well`, and

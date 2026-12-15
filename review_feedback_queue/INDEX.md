@@ -210,10 +210,6 @@ consequences.
 
 ## High priority: material UX degradation
 
-- [`trailing-direct-agent-composer-sync-paste-breaks-files.md`](trailing-direct-agent-composer-sync-paste-breaks-files.md)
-  — The direct-agent prompt editor reads the clipboard synchronously on paste, breaking file and screenshot attachments
-  on Wayland and pasting text labels instead of images on macOS.
-
 - [`trailing-startup-screen-reader.md`](trailing-startup-screen-reader.md) — Screen readers miss the startup status and
   why the prompt editor disappeared.
 
@@ -792,10 +788,6 @@ consequences.
 
 - [`trailing-v3-golden-checkpoints-not-adopted.md`](trailing-v3-golden-checkpoints-not-adopted.md) — Format 3 golden
   blobs for /clear and Restart are never adopted by a runtime, leaving R-AE47K unsatisfied for the current format.
-
-- [`trailing-wayland-multicursor-paste-escaped-command.md`](trailing-wayland-multicursor-paste-escaped-command.md) —
-  Wayland multi-cursor paste from another app over an escaped command name at a non-active cursor keeps Completed intact
-  (retained after `DR3` `DISAGREE`).
 
 - [`trailing-clear-undelivered-arms-expected-dispatch.md`](trailing-clear-undelivered-arms-expected-dispatch.md) —
   `AcpDriver::drop_queued` emits `QueueUpdated` after warnings, leaving `expected_dispatch` armed after

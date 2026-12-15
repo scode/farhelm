@@ -402,25 +402,27 @@ the name is intact and Enter sends the command by it, even after an edit, since 
 never the command's row, and Enter sends what a click on it sends; once the agent withdraws a command Tab completed,
 Enter reads the draft as typed, and the menu lists those choices again): arguments typed after the name keep it, and
 with only whitespace after the name Enter sends what a click on that command sends (save for the `model` and `effort`
-case below). For a name the escaping changed, a paste that lands in the name, or whose text the editor reads in time and
-repeats the name's escaped spelling anywhere in the draft, also ends the identity, even one that leaves the text as it
-was, since the editor reports only its active selection and pasted text must go out as written (R-3K9DF); a paste after
-the name that does not repeat it keeps it, as typing does. A name the escaping leaves as it is reads back to itself, so
-a paste never ends its identity unless it edits the name. It is kept with the draft when the view is made again
-(R-F8PMQ), and a menu that a later edit opens again over the intact name (Backspace over the space Tab added) has that
-command's row picked, save for a name that reads as a choice query, over which it stays closed as above. A space or
-value typed after an agent command named `model` or `effort` ends the identity, since the draft is then one of Farhelm's
-own choice queries, whose menu owns it whether or not it is drawn; a command whose own name is already such a query
-(`model x`) keeps it. Once the picked row is withdrawn nothing is highlighted, and Enter reads the typed text as with
-the menu closed (an arrow's pick withdrawn before a shown frame drew it highlighted aside, above). Two exceptions apply
-to both withdrawn and hidden picks. Enter refuses the agent's `/clear` even if the draft is still a partial filter like
-`/cl`. It also refuses to run Farhelm's `/clear` in place of any other pick (for example, `/clear` typed and the agent's
-`/clearer` picked, or the agent's `clear ` completed as `/clear  ` and then withdrawn). Keep the draft and chips intact
-and ask the user to choose again. The refusal ends when the pick is shown again (listed and drawn highlighted in a frame
-drawn after the refusal and presented on screen, R-TS3VJ, not merely listed or drawn; Tab meanwhile completes nothing)
-or the user edits, chooses another row or dismisses the menu, except that for a completed agent command it lasts until
-the agent advertises it again (and, while a menu is drawn over it, until it is shown again as above), its name is edited
-or another row is chosen, and for a pick automatic closure lost it lasts until the user edits the draft.
+case below). For a name the escaping changed, a paste that lands in the name, or whose text repeats the name's escaped
+spelling anywhere in the draft, also ends the identity, even one that leaves the text as it was, since the editor
+reports only its active selection and pasted text must go out as written (R-3K9DF); on Wayland, where the editor's own
+paste waits for another program's clipboard, it ends once the paste is handed to the editor, even if the editor then
+drops the text because the user moved on (R-5W6NH); a paste after the name that does not repeat it keeps it, as typing
+does. A name the escaping leaves as it is reads back to itself, so a paste never ends its identity unless it edits the
+name. It is kept with the draft when the view is made again (R-F8PMQ), and a menu that a later edit opens again over the
+intact name (Backspace over the space Tab added) has that command's row picked, save for a name that reads as a choice
+query, over which it stays closed as above. A space or value typed after an agent command named `model` or `effort` ends
+the identity, since the draft is then one of Farhelm's own choice queries, whose menu owns it whether or not it is
+drawn; a command whose own name is already such a query (`model x`) keeps it. Once the picked row is withdrawn nothing
+is highlighted, and Enter reads the typed text as with the menu closed (an arrow's pick withdrawn before a shown frame
+drew it highlighted aside, above). Two exceptions apply to both withdrawn and hidden picks. Enter refuses the agent's
+`/clear` even if the draft is still a partial filter like `/cl`. It also refuses to run Farhelm's `/clear` in place of
+any other pick (for example, `/clear` typed and the agent's `/clearer` picked, or the agent's `clear ` completed as
+`/clear  ` and then withdrawn). Keep the draft and chips intact and ask the user to choose again. The refusal ends when
+the pick is shown again (listed and drawn highlighted in a frame drawn after the refusal and presented on screen,
+R-TS3VJ, not merely listed or drawn; Tab meanwhile completes nothing) or the user edits, chooses another row or
+dismisses the menu, except that for a completed agent command it lasts until the agent advertises it again (and, while a
+menu is drawn over it, until it is shown again as above), its name is edited or another row is chosen, and for a pick
+automatic closure lost it lasts until the user edits the draft.
 
 A submitted prompt (sent, on its way or queued) that comes back, through a history walk, put back after a reattach or
 retracted, keeps its intent as a prompt until its leading name is edited or, as after Tab, what is typed after it brings
@@ -580,7 +582,7 @@ test:tests.rs::a_value_typed_after_an_agent_model_command_belongs_to_farhelms_ch
 test:tests.rs::a_menu_reopened_over_a_completed_agent_command_keeps_it_picked,
 test:tests.rs::a_hidden_menu_reopened_over_a_completed_agent_clear_refuses_until_dismissed,
 test:tests.rs::a_pasted_argument_never_ends_the_pick_of_a_plainly_named_agent_command,
-test:tests.rs::an_unreadable_paste_over_a_plain_agent_command_keeps_the_pick,
+test:tests.rs::an_empty_paste_over_a_plain_agent_command_keeps_the_pick,
 test:tests.rs::an_agent_command_named_like_a_choice_keeps_what_tab_completed,
 test:tests.rs::tab_then_enter_on_an_agent_command_named_like_a_choice_sends_what_a_click_sends,
 test:tests.rs::a_withdrawn_agent_command_named_like_a_choice_lets_the_menu_show_the_choice,
@@ -589,7 +591,7 @@ test:tests.rs::typed_or_pasted_text_naming_an_agent_command_goes_out_as_written,
 test:tests.rs::a_recalled_literal_prompt_never_takes_a_lookalikes_raw_name,
 test:tests.rs::a_paste_over_a_completed_agent_command_goes_out_as_written,
 test:tests.rs::a_paste_ends_a_written_names_record_only_inside_the_name_or_spelling_it,
-test:tests.rs::a_paste_the_editor_cannot_read_yet_still_ends_a_written_names_record,
+test:tests.rs::a_paste_from_another_program_over_a_written_name_ends_its_record,
 test:tests.rs::a_recalled_agent_clear_stays_a_prompt,
 test:tests.rs::a_recalled_agent_clear_the_agent_withdrew_still_goes_as_a_prompt,
 test:tests.rs::a_typed_clear_cleared_and_recalled_still_runs_farhelms_clear,
@@ -689,6 +691,8 @@ test:tests.rs::a_closed_surface_shows_both_the_dropped_prompt_and_the_file_refus
 test:tests.rs::files_added_meanwhile_keep_a_retraction_out_of_the_editor,
 test:tests.rs::a_prompt_handed_back_during_a_walk_never_joins_the_set_aside_draft,
 test:tests.rs::a_late_upload_after_a_failed_setup_keeps_its_chip_with_the_draft,
+test:tests.rs::a_file_or_image_another_program_holds_pastes_as_a_chip,
+test:tests.rs::an_image_beside_a_text_label_pastes_as_the_image,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_direct_agent_sessions_restored_tab_takes_the_carried_upload_notice
 
 ### R-F8PMQ: The draft outlives the view, not the UI session
@@ -713,7 +717,8 @@ test:tests.rs::an_edit_after_a_fill_during_a_walk_is_the_new_draft,
 test:tests.rs::a_prompt_handed_back_during_a_walk_never_joins_the_set_aside_draft,
 test:tests.rs::a_late_upload_after_a_failed_setup_keeps_the_draft_a_walk_set_aside,
 test:tests.rs::down_after_a_restart_brings_back_the_draft_a_failed_run_left_mid_walk,
-test:tests.rs::down_brings_back_the_draft_when_the_walked_held_prompt_goes
+test:tests.rs::down_brings_back_the_draft_when_the_walked_held_prompt_goes,
+test:tests.rs::a_late_paste_is_dropped_once_the_user_moved_on_and_one_that_lands_is_kept
 
 ### R-NZ6AQ: A copy is the drawn text
 
