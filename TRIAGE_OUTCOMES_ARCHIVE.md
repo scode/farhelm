@@ -58555,3 +58555,57 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `tqvmyzps`, bookmark
   `plan/prompt-history-drafts/03-setting-fill-draft`,
   [#5620](https://github.com/scode/farhelm/pull/5620/changes).
+
+## trailing-startup-history-upload.md
+
+- Outcome: `fix code`.
+- Assessment: While a direct agent starts, look back at a queued prompt. If setup fails and a file finishes uploading,
+  switching sessions can lose your separate draft. Confirmed. Setup failure hides the editor. The upload saves the
+  recalled text with the file. In crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md R-F8PMQ says “A history walk
+  shows entries without touching the kept draft, so leaving the walk restores what the user had typed.”
+- Decision: Recorded without asking under the clearly settled rule. The maintainer subsequently replaced the size gate
+  with a complexity gate.
+- Completion criteria: Save the chip with the original draft while browsing. Test late success after failure and
+  reopening. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
+  explain the cause and continue the drain. No line-count gate.
+- Execution: Fixed as decided. Change `upvluvpu`, bookmark `plan/prompt-history-drafts/04-late-upload-draft`,
+  [#5630](https://github.com/scode/farhelm/pull/5630/changes).
+
+## trailing-startup-empty-history.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed in crates/gui/farhelm-gui/src/direct_agent/view.rs:1233-1248,1850-1903,3075-3077 (with same-pane
+  surface retention confirmed in session_pane.rs:507-534 and terminal/set.rs:1602-1605). When the user queues a prompt
+  during a fresh start (with no prior transcript prompts), types a draft, and presses Up, self.history becomes
+  Some(Browse { index: 0, draft }) and the editor shows the queued entry. If setup fails, drop_unsendable() clears
+  self.queued and composer() hides the editor without unwinding self.history or restoring the draft. A same-pane named
+  Restart with (permitted by R-0B625) reuses the same DirectAgentView and reopens the editor while
+  self.history_entries() is now empty. Pressing Down calls browse(false, ...) which returns false early at line 1879
+  (`let Some(newest) = entries.len().checked_sub(1) else { return false; }`) before taking self.history and restoring
+  browse.draft. Directly contradicts crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md R-F8PMQ ("A history walk shows
+  entries without touching the kept draft, so leaving the walk restores what the user had typed."), which has no
+  open-question: and was already used under the clearly settled rule for sibling items
+  trailing-recalled-command-draft.md and trailing-startup-history-upload.md in TRIAGE_OUTCOMES.md. Not covered by
+  plans/queue/prompt-history-drafts.md. Fix follows directly in browse() (~10 lines plus test). Basis: All three
+  conditions of the clearly settled rule in review_feedback_queue/.agents/triage.md hold: (a)
+  crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md R-F8PMQ states in so many words with no open-question: "A history
+  walk shows entries without touching the kept draft, so leaving the walk restores what the user had typed." (same rule
+  already applied under clearly settled in TRIAGE_OUTCOMES.md for trailing-recalled-command-draft.md and
+  trailing-startup-history-upload.md); (b) confirmed in crates/gui/farhelm-gui/src/direct_agent/view.rs:1878-1897 that
+  browse() returns early when entries is empty without restoring browse.draft on Down; (c) handling (!older,
+  Some(browse)) on empty entries in browse() follows directly with no design choice, no spec rule change, and no
+  overturned deliberate code choice. Not covered by plans/queue/prompt-history-drafts.md.
+- Decision: Recorded without asking under the clearly settled rule (`review_feedback_queue/.agents/triage.md`,
+  "Preparing each item"). The maintainer subsequently replaced the 100-line size gate with the actual-complexity gate.
+- Completion criteria: In crates/gui/farhelm-gui/src/direct_agent/view.rs, update DirectAgentView::browse() so pressing
+  Down (older == false) while self.history is Some(browse) still ends the history walk, restores browse.draft, closes
+  any slash menu, and notifies even when history_entries() is empty. Add a regression test covering a queued prompt
+  during a fresh start, Up from a draft, failed setup, same-pane restart with no transcript prompts, and Down restoring
+  the draft. Size gate: block and bring back to the user if total diff exceeds about 100 lines (code, tests, and docs,
+  excluding TRIAGE_OUTCOMES.md, queue removal, and changelog fragment). If execution reveals significant complexity the
+  plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
+  Remove the feedback file and its index entry.
+- Execution: Fixed as decided, by PR 04 of plan `prompt-history-drafts` (its fix for an emptied history, with the
+  regression test `down_after_a_restart_brings_back_the_draft_a_failed_run_left_mid_walk`), ahead of the plan this
+  entry was scheduled in. Change `upvluvpu`, bookmark `plan/prompt-history-drafts/04-late-upload-draft`,
+  [#5630](https://github.com/scode/farhelm/pull/5630/changes).
