@@ -1875,14 +1875,22 @@ impl AcpDriver {
     /// driver keeps only a prefix of the list, so a negative answer here
     /// says nothing about whether the mode is safe for Guarded.
     fn current_mode_is_unrestricted(&self) -> bool {
-        let Some(current) = self.state.meta.current_mode.as_deref() else {
-            return false;
-        };
+        self.state
+            .meta
+            .current_mode
+            .as_deref()
+            .is_some_and(|current| self.mode_is_unrestricted(current))
+    }
+
+    /// Whether `mode_id` names a listed mode that does not ask before
+    /// acting. Like [`Self::current_mode_is_unrestricted`], `false` says
+    /// nothing about safety when the mode is not in the kept prefix.
+    fn mode_is_unrestricted(&self, mode_id: &str) -> bool {
         self.state
             .meta
             .modes
             .iter()
-            .find(|mode| mode.id == current)
+            .find(|mode| mode.id == mode_id)
             .is_some_and(|mode| self.adapter.is_unrestricted_mode(mode))
     }
 
@@ -2225,6 +2233,113 @@ impl AcpDriver {
         } else {
             None
         }
+    }
+
+    /// Lost output in a ready session: stop waiting on the user's mode and
+    /// setting changes, whose answers may have been in it (R-2G0T3). Left
+    /// pending, such a change waits for an answer that never comes, and
+    /// every `/clear` is refused while it does
+    /// ([`Self::new_conversation_refusal`]), for the rest of the run, since
+    /// the request rides in every checkpoint. A late answer finds no request
+    /// and is ignored by its ID ([`Self::on_response`]), so it can never be
+    /// applied to a conversation a later clear opened. That includes an
+    /// answer read after the gap: a reconnect replays the journal's tail
+    /// after this runs, and the runtime still writes a change it had not
+    /// sent yet. One warning names every change retired, since whether the
+    /// agent made any of them is unknown.
+    ///
+    /// A retired switch to a mode that does not ask counts as made: the
+    /// session shows that mode, and the YOLO latch fires as it would had
+    /// the retired switches been answered in order (R-3CZP5). Ignoring its
+    /// answer would otherwise hide a switch the agent may well have made,
+    /// leaving the session showing an asking mode while the agent runs
+    /// unrestricted. Showing the switch as made is wrong only in the safe
+    /// direction. The mode shown has to be the unrestricted one, not just
+    /// the latch, since a supervisor restart keeps the latch only while the
+    /// current mode does not ask ([`Self::after_supervisor_restart`]). With
+    /// several such switches the last one is shown.
+    ///
+    /// A change not yet written to the agent goes too: its kind is shared
+    /// with other protocol traffic, so the unsent kinds `on_gap` gets cannot
+    /// single it out, and the warning is true of it as well. Startup steps
+    /// are not this function's: a ready session has none, and a clear's own
+    /// setup is settled by `clear_cut_short`.
+    fn retire_setting_changes(&mut self, out: &mut Effects) {
+        let mut retired = Vec::new();
+        let mut switches = Vec::new();
+        self.state.requests.retain(|request| match &request.call {
+            Call::SetMode {
+                mode_id,
+                startup: false,
+            } => {
+                retired.push(format!("switching to mode {}", clamp_label(mode_id)));
+                switches.push(mode_id.clone());
+                false
+            }
+            Call::SetConfig {
+                option_id,
+                value,
+                startup: false,
+            } => {
+                retired.push(format!(
+                    "setting {} to {}",
+                    clamp_label(option_id),
+                    clamp_label(value)
+                ));
+                false
+            }
+            _ => true,
+        });
+        if retired.is_empty() {
+            return;
+        }
+        let which = if retired.len() == 1 {
+            "this change"
+        } else {
+            "these changes"
+        };
+        out.notice(
+            NoticeKind::Warning,
+            format!(
+                "some of the agent's output was lost, so whether it made {which} is unknown: {}",
+                retired.join(", ")
+            ),
+        );
+        // Replay the switches in the order they were asked for, from the
+        // mode shown now: each one into a mode that does not ask, from any
+        // other mode, would have latched had its answer been read
+        // (R-3CZP5). The latch is set here rather than through
+        // `mode_changed`, because the mode shown at the end can be the one
+        // shown now (out of `yolo` and back), which that treats as no switch.
+        let mut from = self.state.meta.current_mode.clone();
+        let (mut shown, mut latch) = (None, false);
+        for mode_id in switches {
+            if self.mode_is_unrestricted(&mode_id) {
+                latch |= from.as_ref() != Some(&mode_id);
+                shown = Some(mode_id.clone());
+            }
+            from = Some(mode_id);
+        }
+        let Some(mode_id) = shown else {
+            return;
+        };
+        // Without a latch every switch into `mode_id` started from it, the
+        // first from the mode shown now, so nothing would change.
+        if !latch {
+            return;
+        }
+        out.notice(
+            NoticeKind::Warning,
+            format!(
+                "mode {} does not ask before acting, so the session shows it as current in case the agent switched",
+                clamp_label(&mode_id)
+            ),
+        );
+        self.state.meta.current_mode = Some(mode_id);
+        self.state.yolo |= latch;
+        out.event(DirectAgentOutput::SessionMetaUpdated(
+            self.state.meta.clone(),
+        ));
     }
 
     /// Each `/clear` discards only what is waiting at this input step.
@@ -2705,7 +2820,11 @@ impl AcpDriver {
         let Some(index) = self.state.requests.iter().position(|r| r.id == id) else {
             // An answer to nothing this driver is waiting for: a request
             // whose turn already ended here (a cancel that ended an
-            // uncertain turn), or a confused agent. Nothing depends on it.
+            // uncertain turn), a mode or setting change lost output retired
+            // (`retire_setting_changes`, which already counted a switch to a
+            // mode that does not ask as made), or a confused agent. What the
+            // agent reports in it is given up: the warning at retirement
+            // already said its outcome is unknown.
             return;
         };
         let call = self.state.requests.remove(index).call;
@@ -3997,6 +4116,7 @@ impl DirectAgentDriver for AcpDriver {
         // it may have been withdrawn in it: both are resolved now rather
         // than left hanging (R-VVYHG).
         self.withdraw_permissions(true, out);
+        self.retire_setting_changes(out);
         if let Some(turn) = self.state.turn.as_mut() {
             turn.uncertain = true;
             out.notice(

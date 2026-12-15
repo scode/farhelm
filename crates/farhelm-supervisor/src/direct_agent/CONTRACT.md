@@ -246,8 +246,9 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   five seconds), uncheckpointed loss after reconnect, and uncheckpointed live-core discards or retractions (detail).
 - R-2G0T3: Pending permission requests survive viewer disconnects and supervisor restarts with their fixed arrival
   action and options independent of trimmed history; cancel oversize, unshowable, or gap-invalidated requests with a
-  notice, a stdout line dropped past 4 MiB counting as a gap unless it starts as a notification (older checkpoints,
-  title mismatch, and post-gap read in detail).
+  notice, a stdout line dropped past 4 MiB counting as a gap unless it starts as a notification; a gap in a ready
+  session retires unanswered mode and setting changes with a warning, a switch to a mode that does not ask counting as
+  made (older checkpoints, title mismatch, and post-gap read in detail).
 
 **The protocol**
 
@@ -566,14 +567,22 @@ Replay feeds every byte the host kept after the checkpoint through the protocol 
 host's journal retained is pending again after a restart. When the journal evicted output the checkpoint had not yet
 covered, the runtime knows it has a gap: a request it held may have been answered or withdrawn inside it, so it is
 withdrawn with a notice. A gap also makes the turn in progress uncertain: a cancel then ends it locally rather than
-waiting on an agent whose turn may have ended inside the gap. A stdout line the runtime drops for running past its 4 MiB
-bound can be lost output too: it may have been the answer a start or a conversation clear (R-BWGME) waits on, which
-would otherwise never come. Unless its first bytes show a notification (a JSON-RPC message with a method and no ID ahead
-of its payload), it is handled as a gap at that point in the stream, except that the transcript shows the warning that a
-message was ignored rather than a gap. A notification answers and asks nothing, so it gets only that warning: an agent's
-large update, which a `session/load` replays on every Restart, neither fails the start nor withdraws a pending request.
-A whole message that is the first line after lost output is still read, whatever it is (an answer a conversation clear
-waits for, R-BWGME, included), so it is not lost with the partial line before it.
+waiting on an agent whose turn may have ended inside the gap. In a ready session, a gap also retires every mode or
+setting change the user asked for that the agent has not answered, with a warning that whether the agent made it is
+unknown: its answer may have been inside the gap, and while one waits a conversation clear is refused (R-BWGME), so an
+answer that never comes would refuse every later `/clear` until Restart. A late answer to a retired change is ignored by
+its ID, one read after the gap included (a reconnect's replayed tail, or the answer to a change not yet written when the
+gap came). A retired switch to a mode that does not ask therefore counts as made, with a second warning: the session
+shows the last such mode as current and the YOLO latch fires as it would had the retired switches been answered in order
+(R-3CZP5), since the agent may have made them. A clear's own setup steps are left to its recovery (R-BWGME). A stdout
+line the runtime drops for running past its 4 MiB bound can be lost output too: it may have been the answer a start or a
+conversation clear (R-BWGME) waits on, which would otherwise never come. Unless its first bytes show a notification (a
+JSON-RPC message with a method and no ID ahead of its payload), it is handled as a gap at that point in the stream,
+except that the transcript shows the warning that a message was ignored rather than a gap. A notification answers and
+asks nothing, so it gets only that warning: an agent's large update, which a `session/load` replays on every Restart,
+neither fails the start nor withdraws a pending request. A whole message that is the first line after lost output is
+still read, whatever it is (an answer a conversation clear waits for, R-BWGME, included), so it is not lost with the
+partial line before it.
 
 Keep the exact action with each pending request across checkpoints, independent of transcript trimming. If an older
 checkpoint cannot establish the action, withhold approval and explain why. Every snapshot lists the pending requests
@@ -635,6 +644,9 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_overlong_up
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_overlong_update_mid_turn_keeps_the_waiting_question,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_piece_crossing_the_bound_waits_for_room,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::only_a_heads_notification_envelope_rules_out_lost_output,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_goes_ahead_after_lost_output_takes_a_setting_answer,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_retired_switch_to_a_mode_that_does_not_ask_counts_as_made,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_dropped_reply_retires_a_setting_change_and_a_dropped_notification_does_not,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_about_a_running_call_shows_its_whole_action,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_pending_request_keeps_the_action_it_was_asked_with,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_new_calls_request_with_paths_alone_starts_its_drawer,
@@ -775,17 +787,18 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_mode_reply_with_
 
 ### R-3CZP5: The YOLO latch and Guarded
 
-The latch fires whether the agent or the user changed the mode (R-X3YRS), and holds for the rest of the run, a switch
-back included (R-P951M). The checkpoint saves it, and adopting the host again keeps it as saved: after a lost
-connection, and in the runtime a refused Restart reopens. Only a supervisor restart may clear it, until a new definite
-sample: the starting supervisor's first adoption of the host (its startup reload's, or a keyed create retry's recovery
-of a launch an earlier supervisor left unconfirmed, R-1PMHJ) keeps it as saved only when the mode the checkpoint records
-as current is one of the agent's modes and unrestricted, and clears it otherwise (that mode asks, or none is recorded
-that the agent lists, so there is no definite sample). A reconnect before the host has stored a checkpoint that
-supervisor took clears it again the same way, so the cleared latch does not come back. A restart never sets a latch the
-run did not, since the run latches only on a switch, never on the mode its agent opened in. A later switch latches as
-usual once the agent's modes are known (a checkpoint whose meta this build cannot read leaves none until the agent's
-next session/new, load or resume reply lists them). A Restart's run starts with no latch.
+The latch fires whether the agent or the user changed the mode (R-X3YRS), or lost output left a switch the user asked
+for unanswered (R-2G0T3), and holds for the rest of the run, a switch back included (R-P951M). The checkpoint saves it,
+and adopting the host again keeps it as saved: after a lost connection, and in the runtime a refused Restart reopens.
+Only a supervisor restart may clear it, until a new definite sample: the starting supervisor's first adoption of the
+host (its startup reload's, or a keyed create retry's recovery of a launch an earlier supervisor left unconfirmed,
+R-1PMHJ) keeps it as saved only when the mode the checkpoint records as current is one of the agent's modes and
+unrestricted, and clears it otherwise (that mode asks, or none is recorded that the agent lists, so there is no definite
+sample). A reconnect before the host has stored a checkpoint that supervisor took clears it again the same way, so the
+cleared latch does not come back. A restart never sets a latch the run did not, since the run latches only on a switch,
+never on the mode its agent opened in. A later switch latches as usual once the agent's modes are known (a checkpoint
+whose meta this build cannot read leaves none until the agent's next session/new, load or resume reply lists them). A
+Restart's run starts with no latch.
 
 Guarded (R-QJB3P) is the agent's own asking mode (Antigravity (ACP): `auto`, else `default`), applied before anything
 else. When it cannot be applied, because the agent offers no such mode or refuses the switch, and the agent is not
@@ -815,6 +828,7 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_repeated_report_
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_guarded_clear_that_turns_unrestricted_during_setup_fails_the_run,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::switching_to_an_unrestricted_mode_latches_yolo,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_supervisor_restart_can_only_clear_the_yolo_latch,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_retired_switch_to_a_mode_that_does_not_ask_counts_as_made,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::the_yolo_latch_survives_a_lost_connection_and_a_supervisor_restart_clears_it,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_guarded_launch_that_cannot_be_guarded_fails_before_its_first_turn,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_guarded_start_losing_its_asking_mode_never_releases_work,
