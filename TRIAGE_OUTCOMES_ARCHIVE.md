@@ -59061,3 +59061,31 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `kxusylqtxvoqssvtwotonrnyxrntsstr`, bookmark
   `plan/direct-agent-slash-menu-origin/04-clear-identical-agent-row`,
   [#5622](https://github.com/scode/farhelm/pull/5622/changes).
+
+## trailing-slash-editor-focus.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on main (04a8d5a6) by source inspection; no runtime execution. direct_agent/tests.rs:4651-4670
+  (tab_completes_the_open_menus_row_and_shift_tab_still_reaches_the_transcript) establishes that Shift+Tab moves focus
+  from the prompt editor to TRANSCRIPT_STOP_ID while leaving the slash menu open. SlashMenu is a never-focus popover
+  (layers::Popover::floating, R-RWZ0K: "a press on it leaves focus where it was") of OptionRow controls
+  (components/option_row.rs:206 calls window.prevent_default() on mouse down). Clicking a command row such as /model
+  runs view.rs:1991-2004 -> run_slash(Run::Fill(text)) (view.rs:2032-2037), which calls state.set_text_at_end(text,
+  window, cx) (components/text_input.rs:448-464, which never moves focus) and never calls focus::focus_control on the
+  editor. Focus therefore stays on TRANSCRIPT_STOP_ID, so subsequent typing, Up/Down, Tab (complete_slash checks
+  is_focused at view.rs:2113), and Enter go to the transcript instead of the editor. This conflicts with R-51AQN
+  (crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md:291-292: "a click on a row leaves focus in the editor
+  (R-1A6DV)"), which assumed focus was already in the editor under R-RWZ0K. Not covered by any plan or filter.
+- Decision: Accepted Q2 per-item recommendation (`fix code`: If a user explicitly clicks /model or /effort in the slash
+  menu while focus happens to be on the transcript, they clearly want to continue picking a choice or typing in the
+  prompt editor; routing focus back to the editor on click is a small, clean fix that matches what the slash-menu rule
+  already promises.) on the 2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
+- Completion criteria: When DirectAgentView::run_slash_entry handles a click on a slash-menu row, explicitly focus the
+  prompt editor through focus::focus_control (using a fresh focus::Mark from the click) if the editor is not already
+  focused, keeping never-focus popover behavior intact. Add a regression test: type `/mo`, Shift+Tab to the transcript,
+  click `/model`, and verify the editor has focus so arrows/typing/Enter drive the choice list. If execution reveals
+  significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
+  drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `zpykuuskpovpsxoxyswmxvqoxxomvoku`, bookmark
+  `plan/direct-agent-slash-menu-origin/05-slash-editor-focus`,
+  [#5624](https://github.com/scode/farhelm/pull/5624/changes).

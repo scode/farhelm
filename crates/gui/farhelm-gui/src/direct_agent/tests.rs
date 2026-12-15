@@ -9476,6 +9476,51 @@ fn pointer_hover_never_moves_the_slash_menus_highlight(cx: &mut TestAppContext) 
     );
 }
 
+/// Why: the menu stays open while Shift+Tab takes focus to the transcript (R-7Q1B1), and it never takes focus itself
+/// (R-RWZ0K), so a click on a row can arrive with focus outside the editor. A row that fills the editor, `/model`, opens
+/// its choice list there, and the keys that pick a choice must reach the editor, not the transcript: a click on a row
+/// brings focus back to the editor (R-51AQN, R-1AA63), through the focus coordinator (R-J71VR).
+///
+/// Spec: with `/mo` typed and Shift+Tab having moved focus to the transcript's stop (the menu still open), a click on
+/// the `/model` row fills the editor with `/model `, puts focus in the editor, and leaves the menu open on the model
+/// choices; Down then highlights the next choice, `carbon`, and Enter sets the model to it.
+#[gpui::test]
+fn a_click_on_a_slash_row_brings_focus_back_to_the_editor(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        settings(),
+    ));
+    h.choose();
+    h.type_in("/mo");
+    keys(h.cx, "shift-tab");
+    assert_eq!(
+        test_support::focused_id(h.cx).as_deref(),
+        Some(super::view::TRANSCRIPT_STOP_ID),
+        "the premise: Shift+Tab took focus to the transcript"
+    );
+    assert!(h.menu_open(), "the premise: the menu is still open");
+    use super::slash::{Builtin, Entry};
+    h.click_row(&super::slash::row_id(&Entry::Builtin(Builtin::Model)));
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some("/model ".into()));
+    assert!(
+        h.editor_focused(),
+        "the click brought focus back to the editor"
+    );
+    assert_eq!(
+        h.menu_rows(),
+        ["Gemini 4 Neon (neon) · current", "Gemini 4 Carbon (carbon)"],
+        "the premise: the menu now lists the model choices"
+    );
+    keys(h.cx, "down");
+    assert!(
+        matches!(h.highlighted(), Some(Entry::Choice { id, .. }) if id == "carbon"),
+        "Down reached the editor and moved the menu's highlight"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [set_config("model", "carbon")]);
+}
+
 /// Why: R-Y35VV and R-7Q1B1: plain Tab completes the menu's row only while it is open, and only from the editor; Shift+Tab
 /// is never taken, so the transcript stays reachable backwards with the menu open, and Tab there must not complete the
 /// editor's draft from afar. Once the menu is closed, Tab moves focus as in any text field.

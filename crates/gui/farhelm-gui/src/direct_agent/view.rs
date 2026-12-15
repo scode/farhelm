@@ -3505,8 +3505,7 @@ impl DirectAgentView {
     /// over the draft it was pressed over, with no edit between ([`slash::Slash::release`]). GPUI hands a release to the
     /// listeners of the frame last drawn, so without that a release could run a row of a menu the user had already left
     /// or changed: Undo restoring the draft a `/` replaced, then a release a slight move kept on the row, ran `/clear`
-    /// and cleared the draft Undo had just brought back (R-51AQN). Focus stays in the editor, since the menu never takes
-    /// it (R-RWZ0K).
+    /// and cleared the draft Undo had just brought back (R-51AQN).
     ///
     /// The click also runs only while the transcript still shows the connection the row's frame showed when pressed
     /// ([`Self::connection()`], R-G9KB0, R-DT3YT). A reconnect can bring a new attachment live, snapshot and all,
@@ -3515,6 +3514,13 @@ impl DirectAgentView {
     /// the user had seen it. Such a click does nothing and says nothing, as for any target no longer in view; once the
     /// menu is drawn over the new transcript a click runs as usual. The check is per drawn frame, so a frame drawn for
     /// a key event but not yet shown still counts, within the sub-second gap R-5NHH8 accepts.
+    ///
+    /// A click that runs a row also brings focus back to the editor. The menu never takes focus (R-RWZ0K), but it stays
+    /// open while Shift+Tab moves focus to the transcript (R-7Q1B1), so a click can arrive with focus elsewhere; without
+    /// this, a row that fills the editor (`/model`, `/effort`) left the arrows, typing and Enter of the choice list that
+    /// follows going to the transcript. The move goes through the focus coordinator (R-J71VR), so an open dialog
+    /// keeps focus. The mark is taken at release, the click's end, so a focus move made while the button was held
+    /// (Tab before letting go) does not outrank it: the row the user let go over runs, and focus follows it.
     pub(super) fn click_slash_entry(
         &mut self,
         entry: &Entry,
@@ -3527,6 +3533,10 @@ impl DirectAgentView {
         let draft = state.text(cx).to_string();
         if !self.slash.release(&draft, self.connection, window, cx) {
             return;
+        }
+        let editor = state.focus_handle(cx);
+        if !editor.is_focused(window) {
+            focus::focus_control(&editor, &focus::Mark::take(cx), window, cx);
         }
         // A click is the user choosing a row, so a refused moved default's note asks nothing of them any more: the
         // next draw retires it unless the run that follows says something of its own (R-51AQN).
