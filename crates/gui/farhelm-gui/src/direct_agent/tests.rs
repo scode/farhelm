@@ -10288,6 +10288,57 @@ fn a_reconnect_retires_the_not_connected_refusal(cx: &mut TestAppContext) {
     );
 }
 
+/// Why: `/clear` has a refusal row of its own, apart from the editor's other refusal, and going live used to retire
+/// neither (#5360 made it retire both), so a `/clear` refused while the view was still connecting kept saying the agent
+/// was not connected beside the ready cue until the user edited the draft. The other row's reconnect case has its own
+/// test (`a_reconnect_retires_the_not_connected_refusal`); this one pins `/clear`'s row on the first attach.
+///
+/// Spec: on the view's first attach, before the first snapshot, `/clear` and Enter send nothing and say the agent is
+/// not connected; once the Ready snapshot arrives and the catch-up ends, the ready cue shows, the refusal is gone,
+/// nothing has been sent, and the draft stays for the user to send.
+#[gpui::test]
+fn going_live_retires_a_clear_refused_during_the_first_catch_up(cx: &mut TestAppContext) {
+    use super::view::NOT_CONNECTED_TEXT;
+
+    let mut h = harness(cx);
+    // The socket is open, but the view hears of the attachment only with the
+    // first snapshot, which the real stream delivers together with it; until
+    // then the view is connecting, the window a user can reach.
+    h.fake().attach();
+    h.choose();
+    assert!(
+        !h.read(|view, _| view.is_live()),
+        "the premise: connecting, before the first snapshot"
+    );
+    assert!(h.editor_focused(), "the premise: the editor has focus");
+    h.type_in("/clear");
+    keys(h.cx, "escape enter");
+    assert!(h.sent().is_empty());
+    assert_eq!(
+        test_support::label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
+        Some(NOT_CONNECTED_TEXT),
+        "the premise: refused while connecting"
+    );
+    h.fake().output(snapshot(Vec::new(), None, Vec::new()));
+    h.fake().replay_complete();
+    h.present();
+    assert!(
+        h.read(|view, _| view.is_live()),
+        "the premise: the catch-up ended"
+    );
+    let (texts, labels) = h.painted();
+    assert!(
+        texts.iter().chain(&labels).any(|text| text == READY_TEXT),
+        "the premise: the agent is ready"
+    );
+    assert!(
+        !h.has_element(CLEAR_REFUSAL_ID),
+        "going live answered the refusal"
+    );
+    assert!(h.sent().is_empty());
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
+}
+
 /// Why: R-QHC43: Farhelm recognizes only its own few commands; everything else typed after a slash is the user's to
 /// send, whether a command the agent understands but does not advertise or a pasted path such as `/etc/hosts`, and an
 /// advertised command is the agent's to run, so both go to the agent as an ordinary prompt.
