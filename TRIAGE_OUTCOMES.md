@@ -1,42 +1,5 @@
 # Triage outcomes
 
-## trailing-direct-agent-composer-sync-paste-breaks-files.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed on main (04a8d5a6). In crates/gui/farhelm-gui/src/components/text_input.rs:1142-1152,
-  TextInput::render handles input::Paste by calling synchronous cx.read_from_clipboard(), returning early if None. (1)
-  On Wayland, vendor/gpui-pre-linux/src/linux/wayland/clipboard.rs:693-699 returns None from Clipboard::read() for every
-  clipboard offer owned by another program, so DirectAgentView::composer_paste is never called; the Paste action falls
-  through to GPUI Kit's text-only async paste, dropping screenshots and pasting text or nothing for copied files. (2) On
-  macOS, vendor/gpui-pre-macos/src/platform.rs:1207-1220 calls general_pasteboard.read() (text-first) from
-  read_from_clipboard(), whereas read_from_clipboard_payload_async() calls general_pasteboard.read_payload() (File >
-  Image > Text priority), so mixed image+text pasteboard items paste the text label instead of attaching the image. Both
-  AttachedTerminal::paste (crates/gui/farhelm-gui/src/terminal/attached.rs:1599) and
-  DirectAgentView::paste_via_file_upload already use cx.read_from_clipboard_payload_async() for these reasons. Directly
-  contradicts CONTRACT/attachments.md R-ZT4FW ("file references first, then image data, then plain text"), R-PGWZB
-  ("Pasted or dropped files and images are uploaded ... or in a directly integrated agent's session attached to the next
-  prompt as a removable chip"), R-6KW0W, direct_agent/INTERNALS.md R-1S9PD ("An ordinary paste in the editor offers
-  files and images before the editor takes text"), and CONTRACT/terminal-links.md R-4YZ96 / R-5W6NH. Basis:
-  CONTRACT/attachments.md R-ZT4FW ("classified by flavor: file references first, then image data, then plain text"),
-  R-PGWZB ("Pasted or dropped files and images are uploaded ... or in a directly integrated agent's session attached to
-  the next prompt as a removable chip"), R-6KW0W, direct_agent/INTERNALS.md R-1S9PD ("An ordinary paste in the editor
-  offers files and images before the editor takes text"), and CONTRACT/terminal-links.md R-4YZ96 / R-5W6NH explicitly
-  require this behavior with no open-question lines. Current code on main (04a8d5a6) at text_input.rs:1142-1152
-  contradicts them, and the fix follows the existing async payload-read pattern in AttachedTerminal::paste with no spec
-  change or design fork.
-- Decision: Recorded without asking under the clearly settled rule (`review_feedback_queue/.agents/triage.md`,
-  "Preparing each item"). The maintainer subsequently replaced the 100-line size gate with the actual-complexity gate.
-- Completion criteria: In crates/gui/farhelm-gui/src/components/text_input.rs, when on_paste is set on an editable
-  TextInput, intercept input::Paste with stop_propagation and read via cx.read_from_clipboard_payload_async(),
-  preserving R-4YZ96 and R-5W6NH (drop late plain-text insertion if the user edited, moved the cursor, left the field,
-  or pasted again before the async read finishes); pass the resolved ClipboardItem to on_paste and insert plain text
-  only when on_paste returns false and the paste target still matches. Add regression tests for foreign Wayland
-  file/image paste and macOS mixed image+text paste in the direct-agent composer. Size gate: block and return to the
-  maintainer if the diff (code, tests, and docs, excluding TRIAGE_OUTCOMES.md, queue removal, and changelog fragment)
-  exceeds about 100 lines. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on
-  that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/direct-agent-surface-and-composer.md`.
-
 ## trailing-startup-screen-reader.md
 
 - Outcome: `fix code`.

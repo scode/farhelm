@@ -307,9 +307,9 @@ use super::transcript::{
 use crate::actions::{self, THIS_PLATFORM};
 use crate::assets::TERMINAL_FONT;
 use crate::components::{
-    Button, HoverHelp, Ring, Role, Spinner, TextInput, TextInputEvent, TextInputState, Tier,
-    Vertical, activate_on_click, scroll_from_controls, scroll_handle, scroll_stop, scroll_stop_on,
-    with_hover_help, write_clipboard,
+    Button, HoverHelp, PasteTarget, Ring, Role, Spinner, TextInput, TextInputEvent, TextInputState,
+    Tier, Vertical, activate_on_click, scroll_from_controls, scroll_handle, scroll_stop,
+    scroll_stop_on, with_hover_help, write_clipboard,
 };
 use crate::drafts::{self, PromptDraft};
 use crate::focus::{self, OnPress};
@@ -1028,7 +1028,8 @@ pub struct DirectAgentView {
     chips: Vec<Chip>,
     /// Never reuse an id in this view. A click from an older frame must still name the upload the button showed.
     next_chip_id: usize,
-    /// The paste via file upload waiting for its clipboard read; each waits for the one before it.
+    /// The newest paste waiting for its clipboard read, an ordinary paste into the editor or a paste via file upload;
+    /// each waits for the one before it, as an attached terminal's do.
     paste: Option<Task<()>>,
     /// The selected transcript rows.
     selection: Option<Selection>,
@@ -3941,38 +3942,90 @@ impl DirectAgentView {
             .update(cx, |attachments, cx| attachments.attach(offered, cx));
     }
 
-    /// The editor's paste, offered before Kit pastes: files or an image are uploaded and taken (`true`); text is left
-    /// to the editor (`false`), as is an empty clipboard. The attachments' rule decides which
-    /// ([`attachments::classify`]). The field reads the clipboard synchronously, as every text field's paste does.
+    /// The editor's ordinary paste (its key or the Edit menu's Paste), which the editor hands over whole
+    /// ([`TextInput::on_paste`]): read the clipboard and hand what it holds to [`Self::composer_pasted`] once it
+    /// arrives, behind every paste still waiting.
+    ///
+    /// The read is the payload read an attached terminal's paste makes (`AttachedTerminal::start_paste`), not a text
+    /// field's: on Wayland only an asynchronous read sees another program's clipboard, and on macOS only the payload
+    /// read prefers a file or an image to the text label that comes with it, so files and images are offered before
+    /// the editor takes text (R-ZT4FW, R-6KW0W, R-1S9PD). It shares Paste via file upload's queue, so the two are
+    /// handled in the order asked and their uploads serialize. While both still wait on this read, the text a later
+    /// ordinary paste leaves wins over an earlier one's, which is dropped ([`PasteTarget`]). A paste via file upload
+    /// deliberately does not supersede a text paste still waiting: it never touches the editor's text, so that text
+    /// can still land after it.
+    ///
+    /// NOTE: Once an earlier paste has been handed back to the editor's own paste and that waits on another program's
+    /// clipboard (Wayland), a later paste no longer supersedes it: whichever of the editor's reads answers first lands,
+    /// normally the earlier, and the other is dropped, one text landing, never both ([`PasteTarget::paste_via_kit`];
+    /// accepted, R-5W6NH).
+    ///
+    /// A retired or inert view starts no read, as [`Self::paste_via_file_upload`] starts none. An inert one draws no
+    /// editor and drops its queue (R-CZFGC). A retired one may still draw its editor, and typing there still works,
+    /// but its stream is closed for good ([`Self::retire`]), so no prompt will ever carry what a paste would attach,
+    /// and it starts no new work on the queue it is meant to wind down.
+    fn composer_paste(&mut self, target: PasteTarget, window: &mut Window, cx: &mut Context<Self>) {
+        if self.retired || self.inert {
+            return;
+        }
+        let read = cx.read_from_clipboard_payload_async();
+        let earlier = self.paste.take();
+        self.paste = Some(cx.spawn_in(window, async move |view, cx| {
+            if let Some(earlier) = earlier {
+                earlier.await;
+            }
+            // A failed read is silent, as every clipboard failure is (R-3FK26).
+            let Ok(Some(item)) = read.await else {
+                return;
+            };
+            let _ = view.update_in(cx, |view, window, cx| {
+                view.composer_pasted(&target, &item, window, cx)
+            });
+        }));
+    }
+
+    /// The paste hook: `item`, read for an ordinary paste into the editor at `target`. Files or an image are offered
+    /// as a drop's are ([`Self::offer`]), whatever the user did meanwhile, since they never touch the text; text goes
+    /// back to the editor's own paste only if `target` still holds, and is dropped otherwise (R-DMFXM, R-5W6NH). The
+    /// attachments' rule decides which ([`attachments::classify`]). The editor's own paste is what puts one line at
+    /// each cursor when the user pasted with several ([`PasteTarget::paste_via_kit`]).
     ///
     /// For a command name Farhelm wrote into the draft whose spelling the escaping changed, text pasted over any part
-    /// of it, or holding that spelling, ends that record first, as the paste makes the name the user's own: without
-    /// this, pasting the name's escaped spelling over it (with arguments, or even unchanged) would leave a draft that
-    /// still starts with it, and Enter would send the raw name for text the user pasted (R-3K9DF, R-51AQN). A paste
-    /// after the name that does not spell it, such as an argument after Tab, keeps it, and a name the escaping left as
-    /// it was keeps its record unless the paste edits it ([`slash::Completed::pasted_over`]). An old prompt's record
-    /// of a stretch [`slash::put_back`] could not place hands over to its fallback instead of ending, as an edit's end
-    /// of it does ([`Self::follow_slash`]). Ending the record also ends a history walk, as an edit does.
-    ///
-    /// A paste whose clipboard the field could not read in time (`None`: on Wayland, another application's clipboard,
-    /// which Kit then reads and inserts later) is judged by where it lands alone, as its text is not known yet, and
-    /// leaves a history walk going: it may insert nothing, and the change Kit's later insert raises ends the walk.
-    fn composer_paste(&mut self, item: Option<&ClipboardItem>, cx: &mut Context<Self>) -> bool {
-        let pasted = match item.map(attachments::classify) {
-            Some(Paste::Attach(offered)) => {
-                self.offer(offered, cx);
-                return true;
-            }
-            Some(Paste::Nothing) => return false,
-            Some(Paste::Text(pasted)) => Some(pasted),
-            None => None,
+    /// of it, or holding that spelling, ends that record, as the paste makes the name the user's own: without this,
+    /// pasting the name's escaped spelling over it (with arguments, or even unchanged) would leave a draft that still
+    /// starts with it, and Enter would send the raw name for text the user pasted (R-3K9DF, R-51AQN). A paste after
+    /// the name that does not spell it, such as an argument after Tab, keeps it, and a name the escaping left as it
+    /// was keeps its record unless the paste edits it ([`slash::Completed::pasted_over`]). An old prompt's record of a
+    /// stretch [`slash::put_back`] could not place hands over to its fallback instead of ending, as an edit's end of
+    /// it does ([`Self::follow_slash`]). Ending the record also ends a history walk, as an edit does. Only text handed
+    /// back counts: a paste dropped, or one that finds nothing to paste, inserts nothing and ends nothing. Where the
+    /// editor's own paste has to wait for another program's clipboard (Wayland), the record is settled before that
+    /// text arrives, since a paste of the very text it replaces raises no change to settle it by later; a paste the
+    /// editor then drops because the user moved on meanwhile has still ended it.
+    fn composer_pasted(
+        &mut self,
+        target: &PasteTarget,
+        item: &ClipboardItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let pasted = match attachments::classify(item) {
+            Paste::Attach(offered) => return self.offer(offered, cx),
+            Paste::Nothing => return,
+            Paste::Text(pasted) => pasted,
         };
-        let touched = self.composer.as_ref().is_some_and(|composer| {
-            let selection = composer.state.selected_range(cx);
-            self.slash.completed.as_ref().is_some_and(|completed| {
-                completed.pasted_over(&selection, pasted.as_deref().unwrap_or(""))
-            })
-        });
+        // The change Kit's paste raises reaches `composer_changed` only once this update returns, so the record below
+        // is settled before the menu follows the new text. Handing the paste back runs Kit's Paste handler while this
+        // view is being updated; that is safe only because the editor's interceptor lets the handed-back Paste through
+        // without asking this view again.
+        if !target.paste_via_kit(window, cx) {
+            return;
+        }
+        let touched = self
+            .slash
+            .completed
+            .as_ref()
+            .is_some_and(|completed| completed.pasted_over(target.selection(), &pasted));
         if touched {
             // A fallback's name reads back to itself, so this paste cannot have made it the user's own text; it keeps
             // an old prompt a prompt as long as its first word stands (`slash::Completed::fallback`).
@@ -3984,21 +4037,15 @@ impl DirectAgentView {
             // A paste is an edit, so a history walk ends where it stands, the shown entry becoming the draft, as
             // `composer_changed` would have it. A paste that leaves the text as it was raises no change, so this
             // cannot wait for that, or a walked entry would be kept as the draft while the walk went on and later
-            // put the user's own draft back in the editor. A paste the field could not read is the exception: an
-            // empty clipboard reads the same and inserts nothing, so it must not end a walk and lose the draft the
-            // walk set aside. Should Kit insert text it reads later, that change ends the walk as any edit does.
-            let unread = pasted.is_none();
-            if !(unread && self.history.is_some()) {
-                self.history = None;
-                self.keep_draft(cx);
-            }
+            // put the user's own draft back in the editor.
+            self.history = None;
+            self.keep_draft(cx);
         }
-        false
     }
 
     /// Paste via file upload (its key or the Mac Edit menu item): files and an image upload as a paste's do, and text
     /// is uploaded as a file rather than typed (R-E2PP7). The clipboard is read asynchronously, as the terminal's paste
-    /// reads it (R-4YZ96), and each waits for the one before it.
+    /// reads it (R-4YZ96), and each waits for the one before it, ordinary pastes included ([`Self::composer_paste`]).
     fn paste_via_file_upload(&mut self, cx: &mut Context<Self>) {
         if self.retired || self.inert {
             return;
@@ -4972,10 +5019,8 @@ impl DirectAgentView {
                 .update(cx, |view, cx| view.vertical(direction, window, cx))
                 .unwrap_or(false)
         })
-        .on_paste(move |item: Option<&ClipboardItem>, _, cx| {
-            paste
-                .update(cx, |view, cx| view.composer_paste(item, cx))
-                .unwrap_or(false)
+        .on_paste(move |target, window, cx| {
+            let _ = paste.update(cx, |view, cx| view.composer_paste(target, window, cx));
         });
         Some(
             div()

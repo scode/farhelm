@@ -126,7 +126,8 @@ review
 
 ### R-DMFXM: Plain text passes through
 
-enforced_by: test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::pasted_text_that_looks_like_a_path_is_typed
+enforced_by: test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::pasted_text_that_looks_like_a_path_is_typed,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_paste_puts_one_line_at_each_cursor
 
 ### R-9A5T9: Directories are refused
 

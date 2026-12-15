@@ -31,9 +31,10 @@ use farhelm_proto::direct_agent::{
 };
 use farhelm_proto::ui_channel::CollectionState;
 use gpui::{
-    AppContext as _, ClipboardEntry, ClipboardItem, Context, Entity, ExternalPaths, FileDropEvent,
-    IntoElement, Modifiers, MouseButton, ParentElement, Render, SharedString, Styled,
-    TestAppContext, VisualTestContext, Window, div, px,
+    AppContext as _, ClipboardEntry, ClipboardItem, ClipboardString, Context, Entity,
+    ExternalPaths, FileDropEvent, Image, ImageFormat, IntoElement, Modifiers, MouseButton,
+    ParentElement, Render, SharedString, Styled, TestAppContext, VisualTestContext, Window, div,
+    px,
 };
 
 use super::transcript::Tone;
@@ -6734,6 +6735,314 @@ fn paste_shares_the_attachment_limit_and_removing_a_chip_frees_a_slot(cx: &mut T
     h.send_chips(text, paths);
 }
 
+// ---- An ordinary paste reads the clipboard asynchronously ------------------------------------------------------------
+//
+// These stage another program's clipboard with the test platform's simulation of a Wayland selection
+// (`TestAppContext::simulate_foreign_clipboard`): the synchronous read sees nothing, every asynchronous read waits until
+// the test answers it, the payload read gets the item whole, and a text field's own read gets only its text (or failing
+// that its images), as Wayland's text read takes a mixed offer.
+
+impl Harness<'_> {
+    /// Paste into the editor while another program holds the clipboard, and let the clipboard's contents arrive,
+    /// checking that exactly `reads` reads were waiting on it.
+    fn paste_arriving(&mut self, reads: usize) {
+        self.cx.dispatch_action(crate::actions::Paste);
+        settle(self.cx);
+        self.clipboard_arrives(reads);
+    }
+
+    /// Answer every read waiting on another program's clipboard, checking there were `reads` of them, and settle what
+    /// the answer wakes.
+    fn clipboard_arrives(&mut self, reads: usize) {
+        assert_eq!(
+            self.cx.answer_clipboard_reads(),
+            reads,
+            "the premise: the pastes waited on the other program's clipboard"
+        );
+        settle(self.cx);
+    }
+}
+
+/// Why: an ordinary paste in the prompt editor offers files and images before the editor takes text (R-ZT4FW,
+/// R-PGWZB, R-1S9PD), on Wayland as anywhere (R-6KW0W). A review found that the editor read the clipboard
+/// synchronously, which on Wayland sees nothing of another program's clipboard, so the paste fell through to the
+/// editor's own text paste: a file copied in a file manager attached nothing, and a pasted screenshot was dropped.
+///
+/// Spec: with an empty draft and another program holding a copied file, a Paste uploads the file once the clipboard
+/// arrives and it becomes the next prompt's chip; the same with another program holding an image, whose bytes upload;
+/// neither paste puts any text in the draft.
+#[gpui::test]
+fn a_file_or_image_another_program_holds_pastes_as_a_chip(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let mut paths = h.live_draft("", 0);
+    h.cx.simulate_foreign_clipboard(ClipboardItem {
+        entries: vec![ClipboardEntry::ExternalPaths(ExternalPaths(
+            vec![real_file()].into(),
+        ))],
+    });
+    assert!(
+        h.cx.read_from_clipboard().is_none(),
+        "the premise: the synchronous read sees nothing of another program's clipboard"
+    );
+    h.paste_arriving(1);
+    h.upload(UploadSource::File(real_file()))
+        .answer(Ok("/srv/up/Cargo.toml".into()));
+    settle(h.cx);
+    paths.push("/srv/up/Cargo.toml".into());
+    assert_eq!(h.read(|view, _| view.chips()), paths, "the file's chip");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some(""),
+        "the file pasted no text"
+    );
+
+    let png = Image::from_bytes(ImageFormat::Png, b"png bytes".to_vec());
+    h.cx.simulate_foreign_clipboard(ClipboardItem {
+        entries: vec![ClipboardEntry::Image(png)],
+    });
+    h.paste_arriving(1);
+    h.upload(UploadSource::Bytes(b"png bytes".to_vec()))
+        .answer(Ok("/srv/up/pasted-1.png".into()));
+    settle(h.cx);
+    paths.push("/srv/up/pasted-1.png".into());
+    assert_eq!(h.read(|view, _| view.chips()), paths, "the image's chip");
+    h.assert_uploads_done();
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some(""),
+        "the image pasted no text"
+    );
+}
+
+/// Why: a screenshot another app puts on the clipboard often comes with a text label or address beside the image.
+/// Image data goes before plain text (R-ZT4FW), and a review found that on macOS the editor's synchronous read, which
+/// is text first there, read such a clipboard as the label and typed it instead of attaching the image.
+///
+/// Spec: with `look` typed and another program holding an image beside a text address, a Paste uploads the image's
+/// bytes as the next prompt's chip once the clipboard arrives, and the draft stays `look`, without the address.
+///
+/// The test platform cannot reproduce macOS's text-first synchronous read: its synchronous read hands this app's own
+/// clipboard back whole, image included. What it shows is which read the paste takes: another program's mixed item
+/// reaches a text field's own read as its text alone, and the payload read gets it whole, which is the read macOS
+/// serves files, then images, then text from.
+#[gpui::test]
+fn an_image_beside_a_text_label_pastes_as_the_image(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let mut paths = h.live_draft("look", 0);
+    let png = Image::from_bytes(ImageFormat::Png, b"png bytes".to_vec());
+    h.cx.simulate_foreign_clipboard(ClipboardItem {
+        entries: vec![
+            ClipboardEntry::Image(png),
+            ClipboardEntry::String(ClipboardString::new(
+                "https://example.invalid/screenshot.png".into(),
+            )),
+        ],
+    });
+    h.paste_arriving(1);
+    h.upload(UploadSource::Bytes(b"png bytes".to_vec()))
+        .answer(Ok("/srv/up/pasted-1.png".into()));
+    settle(h.cx);
+    paths.push("/srv/up/pasted-1.png".into());
+    h.assert_uploads_done();
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("look"));
+    h.send_chips("look", paths);
+}
+
+/// Why: the editor's paste waits for the clipboard, and on Wayland a slow program may answer long after the user
+/// pressed Paste. R-5W6NH drops a paste whose text arrives after the user typed in the field, moved its cursor or left
+/// it, rather than landing it where they no longer mean it, and lands only one of two pastes still on their way. While
+/// both wait on the view's own read the later one is the one that lands, as pinned here; once a paste has been handed
+/// back to the editor's own paste, that paste's reads keep whichever answers first, normally the earlier, which the
+/// rule accepts. A paste that does land is an edit like typing, so the draft kept for a view made again has it
+/// (R-F8PMQ). The view's read must make these checks ([`PasteTarget`]), and so must GPUI Kit's own paste, which the
+/// view hands the paste back to and which reads another program's clipboard a second time.
+///
+/// Spec: with `ab` typed and another program holding `late`: a Paste, then `c` typed, then the clipboard arriving
+/// leaves `abc`; a Paste, `x` typed and deleted again and the clipboard arriving leave `abc`; a Paste, the caret moved
+/// left and the clipboard arriving leave `abc`; with the caret back at the end, a Paste whose text the view hands back,
+/// the caret moved left and the editor's own read arriving leave `abc`; with the caret at the end again, two Pastes and
+/// then both reads arriving put `late` in once (`abclate`); a Paste, Shift+Tab to the transcript and the clipboard
+/// arriving leave `abclate`; and a view made again opens on `abclate`.
+///
+/// [`PasteTarget`]: crate::components::PasteTarget
+#[gpui::test]
+fn a_late_paste_is_dropped_once_the_user_moved_on_and_one_that_lands_is_kept(
+    cx: &mut TestAppContext,
+) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.type_in("ab");
+    let draft = |h: &mut Harness<'_>| h.read(|view, cx| view.draft(cx));
+    h.cx.simulate_foreign_clipboard(ClipboardItem::new_string("late".into()));
+
+    h.cx.dispatch_action(crate::actions::Paste);
+    settle(h.cx);
+    h.type_in("c");
+    h.clipboard_arrives(1);
+    assert_eq!(draft(&mut h).as_deref(), Some("abc"), "typed meanwhile");
+
+    // Typing a character and deleting it again leaves the text and the caret as they were, so only the field's own
+    // count of its edits tells this paste from one nobody interrupted.
+    h.cx.dispatch_action(crate::actions::Paste);
+    settle(h.cx);
+    h.type_in("x");
+    keys(h.cx, "backspace");
+    assert_eq!(
+        draft(&mut h).as_deref(),
+        Some("abc"),
+        "the premise: x is gone"
+    );
+    h.clipboard_arrives(1);
+    assert_eq!(
+        draft(&mut h).as_deref(),
+        Some("abc"),
+        "typed and deleted meanwhile"
+    );
+
+    h.cx.dispatch_action(crate::actions::Paste);
+    settle(h.cx);
+    keys(h.cx, "left");
+    h.clipboard_arrives(1);
+    assert_eq!(draft(&mut h).as_deref(), Some("abc"), "the caret moved");
+
+    // The view's read finds text and hands it back to the editor's own paste, which reads the other program's
+    // clipboard again and drops the paste itself when the caret moved before that read arrived.
+    keys(h.cx, "right");
+    h.paste_arriving(1);
+    keys(h.cx, "left");
+    h.clipboard_arrives(1);
+    assert_eq!(
+        draft(&mut h).as_deref(),
+        Some("abc"),
+        "the caret moved while the editor's own read waited"
+    );
+
+    keys(h.cx, "right");
+    h.cx.dispatch_action(crate::actions::Paste);
+    h.paste_arriving(2);
+    h.clipboard_arrives(1);
+    assert_eq!(
+        draft(&mut h).as_deref(),
+        Some("abclate"),
+        "pasted again: only the second paste lands"
+    );
+
+    h.cx.dispatch_action(crate::actions::Paste);
+    settle(h.cx);
+    keys(h.cx, "shift-tab");
+    assert!(!h.editor_focused(), "the premise: focus left the editor");
+    h.clipboard_arrives(1);
+    assert_eq!(
+        draft(&mut h).as_deref(),
+        Some("abclate"),
+        "the field was left"
+    );
+
+    h.remount();
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    assert_eq!(
+        draft(&mut h).as_deref(),
+        Some("abclate"),
+        "the view made again opens on the pasted text"
+    );
+}
+
+/// Why: with several cursors (Alt+click), the editor's own paste puts one line of the clipboard at each cursor when
+/// the line and cursor counts match, as every multi-line text field in the app does. Once the view read every paste
+/// itself so that files and images come first, it put plain text in through an ordinary edit, which put the whole
+/// text at every cursor; a spec review found that regression. Text the view leaves must go back to the editor's own
+/// paste, both when it can read the clipboard at once and when it has to wait for another program's.
+///
+/// Spec: with `ab` typed, the caret at the end and a second cursor added at the start, a Paste of this app's own
+/// `x\ny` leaves `xaby`; with the draft back to `ab`, the same cursors and another program holding `x\ny`, a Paste
+/// waits on the view's read and then on the editor's own, and leaves `xaby`.
+#[gpui::test]
+fn a_paste_puts_one_line_at_each_cursor(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.type_in("ab");
+    let draft = |h: &mut Harness<'_>| h.read(|view, cx| view.draft(cx));
+    let second_cursor_at_start = |h: &mut Harness<'_>| {
+        let state = h.read(|view, _| view.composer_state()).unwrap();
+        h.cx.update(|_, cx| state.add_cursor_for_test(0, cx));
+        settle(h.cx);
+    };
+
+    second_cursor_at_start(&mut h);
+    h.cx.write_to_clipboard(ClipboardItem::new_string("x\ny".into()));
+    h.cx.dispatch_action(crate::actions::Paste);
+    settle(h.cx);
+    assert_eq!(
+        draft(&mut h).as_deref(),
+        Some("xaby"),
+        "this app's own clipboard: one line at each cursor"
+    );
+
+    let state = h.read(|view, _| view.composer_state()).unwrap();
+    h.cx.update(|window, cx| state.set_text_at_end("ab", window, cx));
+    settle(h.cx);
+    second_cursor_at_start(&mut h);
+    h.cx.simulate_foreign_clipboard(ClipboardItem::new_string("x\ny".into()));
+    h.paste_arriving(1);
+    assert_eq!(
+        draft(&mut h).as_deref(),
+        Some("ab"),
+        "the premise: the editor's own paste waits on the other program too"
+    );
+    h.clipboard_arrives(1);
+    assert_eq!(
+        draft(&mut h).as_deref(),
+        Some("xaby"),
+        "another program's clipboard: one line at each cursor"
+    );
+}
+
+/// Why: text the view leaves to the editor goes back to the editor's own paste past the editor's interceptor, which
+/// otherwise sends every paste to the view so that files and images come first (R-ZT4FW, R-6KW0W). That one-shot
+/// bypass must not outlive the paste it was armed for. Were it left armed, a later paste made before anything changed
+/// the editor (here, while the editor's own read of another program's clipboard was still waiting and then cancelled
+/// by a new copy) would skip the view and reach the editor's text-only paste, and a copied file would attach nothing.
+///
+/// Spec: with `ab` typed and another program holding `late`, a Paste whose text the view hands back to the editor,
+/// then another program copying a file before the editor's own read arrives, leaves `ab`; a Paste then uploads the
+/// file as the next prompt's chip once the clipboard arrives, and the draft stays `ab`.
+#[gpui::test]
+fn a_paste_after_text_handed_to_the_editor_still_offers_files_first(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let mut paths = h.live_draft("ab", 0);
+    h.cx.simulate_foreign_clipboard(ClipboardItem::new_string("late".into()));
+    h.paste_arriving(1);
+    // The editor's own read of `late` is waiting now; a new copy in another program cancels it, so the text never
+    // lands and nothing moves the editor's paste revision.
+    h.cx.simulate_foreign_clipboard(ClipboardItem {
+        entries: vec![ClipboardEntry::ExternalPaths(ExternalPaths(
+            vec![real_file()].into(),
+        ))],
+    });
+    settle(h.cx);
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("ab"),
+        "the premise: the handed-back text never landed"
+    );
+
+    h.paste_arriving(1);
+    h.upload(UploadSource::File(real_file()))
+        .answer(Ok("/srv/up/Cargo.toml".into()));
+    settle(h.cx);
+    paths.push("/srv/up/Cargo.toml".into());
+    assert_eq!(h.read(|view, _| view.chips()), paths, "the file's chip");
+    h.assert_uploads_done();
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("ab"),
+        "the file pasted no text"
+    );
+}
+
 /// Enter sends completed chips immediately. Clearing those chips cannot grant the next draft 32 free
 /// slots while an earlier upload still needs one, and its path belongs only to that next draft.
 #[gpui::test]
@@ -11778,16 +12087,16 @@ fn a_paste_over_a_completed_agent_command_goes_out_as_written(cx: &mut TestAppCo
     enter_sends(&mut h, "/evil\u{202e}cmd x", "pasted after the name");
 }
 
-/// Why: on Wayland the editor cannot read another application's clipboard synchronously, so the paste reaches the
-/// view with no text while Kit reads and inserts it afterwards. A spec review found that the view's paste check never
-/// ran for such a paste, so selecting all and pasting the escaped name copied from a browser kept the record and sent
-/// the raw name (R-3K9DF). The test platform's empty clipboard stands in for that read: the view is asked with nothing
-/// to read either way.
+/// Why: on Wayland another application's clipboard reaches the editor only after an asynchronous read. A spec review
+/// found that the view's paste check never ran for such a paste, back when the editor read the clipboard synchronously
+/// and saw nothing, so selecting all and pasting the escaped name copied from a browser kept the record and sent the
+/// raw name (R-3K9DF). The view now reads every paste itself, and the check must run on the text once it arrives.
 ///
-/// Spec: with the command `evil<U+202E>cmd` advertised and nothing on the clipboard, `/ev`, Tab, select all and Paste
-/// leave `/evil<U+202E>cmd ` as it was, and Enter sends that text literally rather than the raw name.
+/// Spec: with the command `evil<U+202E>cmd` advertised, `/ev`, Tab and select all, a Paste while another program holds
+/// `/evil<U+202E>cmd ` on the clipboard leaves the draft unchanged once the clipboard arrives, and Enter sends that
+/// text literally rather than the raw name.
 #[gpui::test]
-fn a_paste_the_editor_cannot_read_yet_still_ends_a_written_names_record(cx: &mut TestAppContext) {
+fn a_paste_from_another_program_over_a_written_name_ends_its_record(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(advertising(
         snapshot(Vec::new(), None, Vec::new()),
@@ -11797,19 +12106,28 @@ fn a_paste_the_editor_cannot_read_yet_still_ends_a_written_names_record(cx: &mut
         },
     ));
     h.choose();
-    assert!(
-        h.cx.read_from_clipboard().is_none(),
-        "the premise: the clipboard holds nothing to read"
-    );
     h.type_in("/ev");
     keys(h.cx, "tab");
     test_support::select_all_text(h.cx);
+    h.cx.simulate_foreign_clipboard(ClipboardItem::new_string("/evil<U+202E>cmd ".into()));
     h.cx.dispatch_action(crate::actions::Paste);
+    settle(h.cx);
+    assert_eq!(
+        h.cx.answer_clipboard_reads(),
+        1,
+        "the premise: the paste waited on the other program"
+    );
+    settle(h.cx);
+    assert_eq!(
+        h.cx.answer_clipboard_reads(),
+        1,
+        "the premise: the view handed the text back and the editor's own paste read it again"
+    );
     settle(h.cx);
     assert_eq!(
         h.read(|view, cx| view.draft(cx)).as_deref(),
         Some("/evil<U+202E>cmd "),
-        "the premise: the paste inserted nothing"
+        "the premise: the paste put the same text back"
     );
     keys(h.cx, "enter");
     assert_eq!(h.sent(), [send_prompt("/evil<U+202E>cmd ")]);
@@ -11863,14 +12181,15 @@ fn a_paste_over_a_walked_entry_ends_the_walk_as_an_edit_does(cx: &mut TestAppCon
     );
 }
 
-/// Why: a paste the editor cannot read in time may insert nothing at all (an empty clipboard reads the same), so it
-/// must not end a history walk the way an edit does. A code review found that it did: the walked entry became the
-/// draft, and the draft the walk had set aside was lost (R-F8PMQ: a walk never touches the kept draft).
+/// Why: a Paste that finds nothing on the clipboard inserts nothing, so it must not end a history walk the way an edit
+/// does. A code review found that it did, back when the editor could not tell an empty clipboard from another
+/// program's it had not read yet: the walked entry became the draft, and the draft the walk had set aside was lost
+/// (R-F8PMQ: a walk never touches the kept draft).
 ///
 /// Spec: with `/evil` U+202E `cmd old` in the transcript and `mine` typed, Up shows `/evil<U+202E>cmd old`; select all
 /// and a Paste with nothing on the clipboard leave it as it was, and Down brings back `mine`.
 #[gpui::test]
-fn an_unreadable_paste_over_a_walked_entry_keeps_the_walk(cx: &mut TestAppContext) {
+fn an_empty_paste_over_a_walked_entry_keeps_the_walk(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(advertising(
         snapshot(vec![user_prompt("/evil\u{202e}cmd old")], None, Vec::new()),
@@ -11950,15 +12269,16 @@ fn a_pasted_argument_never_ends_the_pick_of_a_plainly_named_agent_command() {
     });
 }
 
-/// Why: a paste the editor cannot read in time (an empty clipboard, or on Wayland another application's) is judged by
-/// where it lands alone. A spec review found that over the agent's plain `clear ` it ended the user's pick although
-/// it inserted nothing, so Enter read `/clear  ` as Farhelm's own `/clear` and discarded the queued prompt (R-P8XKC).
+/// Why: a Paste that finds nothing on the clipboard is no edit. A spec review found that over the agent's plain
+/// `clear ` it ended the user's pick although it inserted nothing (when the editor judged a paste it could not read by
+/// where it landed alone), so Enter read `/clear  ` as Farhelm's own `/clear` and discarded the queued prompt
+/// (R-P8XKC).
 ///
 /// Spec: with `keep` sent and a chip attached, the agent's `clear ` completed by Tab to `/clear  `, select all and a
 /// Paste with nothing on the clipboard leave the draft as it was, and Enter sends the agent's prompt `/clear ` and
 /// discards nothing.
 #[gpui::test]
-fn an_unreadable_paste_over_a_plain_agent_command_keeps_the_pick(cx: &mut TestAppContext) {
+fn an_empty_paste_over_a_plain_agent_command_keeps_the_pick(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.pick_agent_command("clear ", "/cl");
     keys(h.cx, "tab");
