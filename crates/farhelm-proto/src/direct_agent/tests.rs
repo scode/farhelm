@@ -930,8 +930,9 @@ fn attachments_are_host_paths() {
 
 // ---- How a viewer draws a diff ---------------------------------------------------------------------------------------
 
-/// The removed and added lines a viewer draws for a diff: the changed region of its laid-out lines, as the desktop
-/// app's ask bar and drawers draw it.
+/// The removed and added lines a viewer that compares lines as laid out draws for a diff: its changed region, as the
+/// v0.47 desktop's ask bar and drawers draw it (R-BGGMT). Today's desktop compares lines as written; the GUI's own test
+/// ties that comparison to the reduction.
 fn drawn(old_text: Option<&str>, new_text: &str) -> (Vec<String>, Vec<String>) {
     let old = old_text.map(layout_lines).unwrap_or_default();
     let new = layout_lines(new_text);
@@ -1028,7 +1029,7 @@ fn a_diff_reduced_to_what_is_drawn_draws_the_same() {
     );
 }
 
-/// Why: a viewer compares lines as laid out, so it draws a change of only a tab against spaces, a line ending, or a
+/// Why: a viewer that compares lines as laid out draws a change of only a tab against spaces, a line ending, or a
 /// final line break as no change. The request must still carry such a change (R-BGGMT), or no later viewer could show
 /// it; and where the viewer would count more lines as shared than exact equality does, the reduction must keep what
 /// its comparison needs to draw the same lines in the same order.

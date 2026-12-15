@@ -174,7 +174,8 @@ test:tests.rs::distinct_calls_fold_apart_and_a_reported_again_call_folds_as_one,
 test:transcript.rs::a_snapshot_rebuilds_the_transcript_and_keeps_the_users_folds,
 test:transcript.rs::a_thought_cut_from_its_turn_never_takes_a_real_turns_key,
 test:transcript.rs::a_thought_fold_survives_a_rebuild_after_a_restart_reuses_its_turn_number,
-test:transcript.rs::a_finish_without_its_start_leaves_the_next_thought_without_a_turn
+test:transcript.rs::a_finish_without_its_start_leaves_the_next_thought_without_a_turn,
+test:transcript.rs::a_click_flips_the_drawer_it_lands_on_under_a_reused_id
 
 ### R-Q76YA: Following the newest rows
 
@@ -287,7 +288,8 @@ test:tests.rs::a_waiting_request_keeps_its_whole_action_past_the_item_bound,
 test:tests.rs::a_waiting_request_keeps_its_whole_action_past_the_byte_bound,
 test:transcript.rs::a_resolution_releases_its_requests_record,
 test:transcript.rs::a_new_runs_request_shows_none_of_an_earlier_runs_call_under_its_id,
-test:tests.rs::a_resolution_in_the_background_releases_the_bars_drawing, review
+test:tests.rs::a_resolution_in_the_background_releases_the_bars_drawing,
+test:transcript.rs::a_trim_forgets_the_thought_counts_of_the_turns_it_drops, review
 
 ### R-40VYY: Focus goes on to the editor
 

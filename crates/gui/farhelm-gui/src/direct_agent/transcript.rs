@@ -90,7 +90,7 @@
 //! how many rows it makes, a rebuild) forgets it, and the view falls back to keeping its place over a trim alone, by
 //! count.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use farhelm_proto::direct_agent::{
     ActiveTurn, DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot, NoticeKind,
@@ -230,7 +230,8 @@ pub(crate) struct Transcript {
     /// to ([`Transcript::current_turn`]). A finish of another turn (one whose start an output gap lost) clears it, and so
     /// does a Restart separator.
     last_started: Option<ActiveTurn>,
-    /// How many thoughts each turn has had, for their fold keys (`None`: thoughts outside any turn seen).
+    /// How many thoughts each turn has had, for their fold keys (`None`: thoughts outside any turn seen). A trim
+    /// forgets the turns it took away ([`Transcript::prune_thought_counts`]).
     thoughts: HashMap<Option<TurnKey>, usize>,
     /// Permission requests still waiting, oldest first, each whole as it arrived: the one copy of its action the ask
     /// bar draws and answers from (R-N40W8, R-2G0T3). They are not items, so no trim ([`MAX_ITEMS`],
@@ -407,6 +408,32 @@ impl Transcript {
         self.run_start -= doomed.partition_point(|&at| at < self.run_start);
         self.bytes = bytes;
         self.earlier_omitted = true;
+        self.prune_thought_counts();
+    }
+
+    /// Forget the thought counts of turns the trim took away, so the counts stay as bounded as the items (R-9AFFA):
+    /// one entry per turn with thoughts would otherwise outlive its turn's items for as long as the attachment lasts.
+    ///
+    /// A count is only ever read to number the next thought of its turn, and only the current turn (or no turn) takes
+    /// new thoughts, so those two counts stay whatever was trimmed: a current turn whose earlier thoughts were trimmed
+    /// still numbers its next thought after them, and a thought outside any turn never takes an ordinal an earlier one
+    /// had, whose fold choice the user may have made and `folds` still holds. The counts of turns whose thoughts are
+    /// still items stay too.
+    fn prune_thought_counts(&mut self) {
+        let current = self.current_turn();
+        let shown: HashSet<Option<TurnKey>> = self
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Thought {
+                    key: FoldKey::Thought { turn, .. },
+                    ..
+                } => Some(*turn),
+                _ => None,
+            })
+            .collect();
+        self.thoughts
+            .retain(|turn, _| turn.is_none() || *turn == current || shown.contains(turn));
     }
 
     /// The indices of the items a trim keeps however old: while startup output shows, the current run's
@@ -989,21 +1016,27 @@ impl Transcript {
         Some(self.folds.get(&key).copied().unwrap_or(default))
     }
 
-    /// The user folded or opened the drawer `key`, which then keeps that state: the first drawer with that key is
-    /// flipped, and every other drawer sharing the key (the same call, its start reported again) takes the same state.
-    /// The rows that adds or takes away, over all of them, count as a fold change ([`Transcript::fold_rows`]).
-    pub(crate) fn toggle(&mut self, key: &FoldKey) {
-        let Some(item) = self
+    /// The user clicked the head of a drawer `key` that was drawn open (`drawn_open`) or folded: it goes to the other
+    /// state and keeps it (R-P2FZ3), and every other drawer sharing the key (the same call, its start reported again)
+    /// takes the same state. The rows that adds or takes away, over all of them, count as a fold change
+    /// ([`Transcript::fold_rows`]). A key no item holds any more (its drawer trimmed away) changes nothing.
+    ///
+    /// The clicked drawer's own drawn state decides, not any other drawer's under the key: with no choice made yet,
+    /// drawers sharing a key can differ: only a call's latest drawer is updated, so a call whose start was reported
+    /// again can leave an earlier drawer open as running above its finished, folded read, and under R-5B6V2's exception
+    /// for calls a supervisor from before checkpoint format 3 wrote, a finished read can sit folded above a later
+    /// running call under the same `id`. Flipping another drawer's state would leave the clicked drawer as it was while
+    /// opening or folding the other.
+    pub(crate) fn toggle(&mut self, key: &FoldKey, drawn_open: bool) {
+        if !self
             .items
             .iter()
-            .find(|item| fold_key(item).as_ref() == Some(key))
-        else {
+            .any(|item| fold_key(item).as_ref() == Some(key))
+        {
             return;
-        };
-        let open = !self.open(item).unwrap_or(false);
-        // Each drawer goes from its own state now, which with no choice made yet can differ from the first one's: only
-        // a call's latest drawer is updated, so an earlier one can still be open as running while the latest is a
-        // finished, folded read.
+        }
+        let open = !drawn_open;
+        // Each drawer goes from its own state now, which with no choice made yet can differ from the clicked one's.
         let folded = self
             .items
             .iter()
@@ -1071,7 +1104,7 @@ impl Transcript {
                     Row::host(Mark::Fold { open }, Tone::Dim, &first)
                         .prefixed("thinking: ")
                         .stat(stat)
-                        .drawer(key.clone()),
+                        .drawer(key.clone(), open),
                 );
                 if open {
                     drawer_into(
@@ -1101,7 +1134,7 @@ impl Transcript {
                     Row::host(mark, tone, &title)
                         .prefixed(tool_word(call.kind))
                         .stat(tool_stat(call))
-                        .drawer(FoldKey::Tool(call.id.clone())),
+                        .drawer(FoldKey::Tool(call.id.clone()), open),
                 );
                 if open {
                     let mut body: Vec<BodyLine> = title_lines.map(BodyLine::Plain).collect();
@@ -1262,7 +1295,15 @@ fn tool_stat(call: &ToolCall) -> String {
 /// ([`diff_common_lines`]). This is all a diff draws, by R-BGGMT: the supervisor sends a permission request's diff
 /// without the byte-identical lines around this region (`farhelm_proto::direct_agent::diff_as_drawn`), so drawing
 /// anything more of a diff (context, line numbers) needs that reduction changed with it, under a protocol bump.
-fn changed_region<'a>(old: &'a [String], new: &'a [String]) -> (&'a [String], &'a [String]) {
+///
+/// The region is found over the lines as written ([`diff_lines`]), never as laid out: laying out expands tabs and drops
+/// a `\r` before a line break and the final line break, so a change of only a tab against spaces, a line ending or the
+/// final line break would compare equal and leave the drawer and the ask bar showing no change at all (R-N40W8).
+/// Laying out applies only to the lines drawn ([`diff_line_shown`]).
+fn changed_region<'a, 'b>(
+    old: &'a [&'b str],
+    new: &'a [&'b str],
+) -> (&'a [&'b str], &'a [&'b str]) {
     let (prefix, suffix) = diff_common_lines(old, new);
     (
         &old[prefix..old.len() - suffix],
@@ -1270,10 +1311,28 @@ fn changed_region<'a>(old: &'a [String], new: &'a [String]) -> (&'a [String], &'
     )
 }
 
+/// One side of a diff as the lines it was written in, each with its line break, for [`changed_region`] to compare. An
+/// empty text has no lines, so a new line in an empty file is one added line and nothing removed, and a final line
+/// that gained or lost its line break differs from what it was.
+///
+/// The supervisor's reduction of a request's diff (`diff_as_drawn`, R-BGGMT) keeps every line that differs in any
+/// byte and only drops lines identical to the byte around them, so this comparison finds the same changed lines in the
+/// reduced diff as in the whole one.
+fn diff_lines(text: &str) -> Vec<&str> {
+    text.split_inclusive('\n').collect()
+}
+
+/// A line of [`diff_lines`] as a row shows it: laid out like any agent text ([`layout_lines`]), its line break and a
+/// `\r` before it gone and its tabs expanded. Such a line holds at most one line break, at its end, so it lays out as
+/// exactly one line.
+fn diff_line_shown(line: &str) -> String {
+    layout_lines(line).concat()
+}
+
 /// A diff's added and removed line counts.
 fn diff_counts(old: Option<&str>, new: &str) -> (usize, usize) {
-    let old = old.map(layout_lines).unwrap_or_default();
-    let new = layout_lines(new);
+    let old = old.map(diff_lines).unwrap_or_default();
+    let new = diff_lines(new);
     let (removed, added) = changed_region(&old, &new);
     (added.len(), removed.len())
 }
@@ -1294,11 +1353,19 @@ fn body_lines(part: &ToolBody, out: &mut Vec<BodyLine>) {
             new_text,
         } => {
             out.push(BodyLine::Plain(path.clone()));
-            let old = old_text.as_deref().map(layout_lines).unwrap_or_default();
-            let new = layout_lines(new_text);
+            let old = old_text.as_deref().map(diff_lines).unwrap_or_default();
+            let new = diff_lines(new_text);
             let (removed, added) = changed_region(&old, &new);
-            out.extend(removed.iter().cloned().map(BodyLine::Removed));
-            out.extend(added.iter().cloned().map(BodyLine::Added));
+            out.extend(
+                removed
+                    .iter()
+                    .map(|line| BodyLine::Removed(diff_line_shown(line))),
+            );
+            out.extend(
+                added
+                    .iter()
+                    .map(|line| BodyLine::Added(diff_line_shown(line))),
+            );
         }
         ToolBody::Text { text } => out.extend(layout_lines(text).into_iter().map(BodyLine::Plain)),
     }
@@ -1627,11 +1694,20 @@ pub(crate) struct Row {
     /// A dim stat drawn right-aligned.
     pub(crate) stat: Option<String>,
     /// The drawer this row heads, which a press on it folds or opens.
-    pub(crate) drawer: Option<FoldKey>,
+    pub(crate) drawer: Option<DrawerHead>,
     /// Drawn one gutter further in, as a drawer's body.
     pub(crate) indented: bool,
     /// The markdown block the row is part of.
     pub(crate) block: Block,
+}
+
+/// The drawer a row heads, as that row drew it: a press on the head hands both to [`Transcript::toggle`], so the
+/// click flips the drawer the user saw from the state they saw it in, even where another drawer shares its key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DrawerHead {
+    pub(crate) key: FoldKey,
+    /// Drawn open, its body showing; a running call's head draws no fold mark, so the mark alone does not say.
+    pub(crate) open: bool,
 }
 
 /// A row's main text and who wrote it.
@@ -1691,8 +1767,8 @@ impl Row {
         self
     }
 
-    fn drawer(mut self, key: FoldKey) -> Row {
-        self.drawer = Some(key);
+    fn drawer(mut self, key: FoldKey, open: bool) -> Row {
+        self.drawer = Some(DrawerHead { key, open });
         self
     }
 
@@ -1815,7 +1891,7 @@ mod tests {
         transcript.apply(snapshot(vec![read_call("t1"), finished("t1")]));
         let call = transcript.items()[0].clone();
         assert_eq!(transcript.open(&call), Some(false), "a finished read folds");
-        transcript.toggle(&FoldKey::Tool("t1".into()));
+        transcript.toggle(&FoldKey::Tool("t1".into()), false);
         assert_eq!(transcript.open(&call), Some(true));
 
         transcript.apply(snapshot(vec![read_call("t1"), finished("t1")]));
@@ -1847,7 +1923,7 @@ mod tests {
             locations: Vec::new(),
             body: Vec::new(),
         });
-        transcript.toggle(&FoldKey::Tool("t2".into()));
+        transcript.toggle(&FoldKey::Tool("t2".into()), true);
         transcript.apply(finished("t2"));
         let t2 = transcript.items()[1].clone();
         assert_eq!(
@@ -1855,6 +1931,44 @@ mod tests {
             Some(false),
             "folded while running, still folded"
         );
+    }
+
+    /// Why: a drawer the user clicks must change, and stay as they left it (R-P2FZ3, R-W4Y0S). Drawers sharing a key
+    /// can differ with no choice made yet: under R-5B6V2's exception for calls a supervisor from before checkpoint
+    /// format 3 wrote, a finished read can sit folded above a later running call under the same `id`. Taking the state
+    /// to flip from the earliest drawer with the key, a click that folds the running call opened the read above it
+    /// instead and left the clicked drawer open.
+    ///
+    /// Spec: after a finished read `r1` and a new running read `r1`, the earlier drawer is drawn folded and the later
+    /// open; a click on the later one, with the state it was drawn in, folds both; a click on the later one again opens
+    /// both.
+    #[test]
+    fn a_click_flips_the_drawer_it_lands_on_under_a_reused_id() {
+        let mut transcript = Transcript::default();
+        transcript.apply(read_call("r1"));
+        transcript.apply(finished("r1"));
+        transcript.apply(read_call("r1"));
+        let heads = |transcript: &Transcript| -> Vec<DrawerHead> {
+            transcript
+                .rows()
+                .into_iter()
+                .filter_map(|row| row.drawer)
+                .collect()
+        };
+        let opens = |transcript: &Transcript| -> Vec<bool> {
+            heads(transcript).iter().map(|head| head.open).collect()
+        };
+        assert_eq!(
+            opens(&transcript),
+            [false, true],
+            "the premise: the finished read folded, the running one open"
+        );
+        let later = heads(&transcript)[1].clone();
+        transcript.toggle(&later.key, later.open);
+        assert_eq!(opens(&transcript), [false, false], "the click folded it");
+        let later = heads(&transcript)[1].clone();
+        transcript.toggle(&later.key, later.open);
+        assert_eq!(opens(&transcript), [true, true], "and opened it again");
     }
 
     /// Why: the view's new-lines pill counts the rows appended since the reader left the bottom as the model's rows
@@ -1919,7 +2033,7 @@ mod tests {
             "the premise: the finished read folded"
         );
         assert_eq!(appended(&transcript), 6);
-        transcript.toggle(&FoldKey::Tool("r1".into()));
+        transcript.toggle(&FoldKey::Tool("r1".into()), false);
         assert_eq!(
             transcript.rows().len(),
             8,
@@ -1969,8 +2083,9 @@ mod tests {
     /// Why: the supervisor sends a permission request's diff without the identical lines around its change
     /// (`diff_as_drawn`), so an edit to a large file fits its budget (R-BGGMT). That is safe only while the ask bar draws
     /// exactly the same rows from the reduced diff as from the whole one; this ties the reduction to the ask bar's own
-    /// drawing ([`detail_rows`]), not to the protocol crate's copy of the comparison. A change the ask bar draws as
-    /// nothing (only a tab against spaces, a line ending, a final line break) must still reach the request in its bytes.
+    /// drawing ([`detail_rows`]), not to the protocol crate's copy of the comparison. A change only in layout (a tab
+    /// against spaces, a line ending, a final line break) must still reach the request in its bytes, since the ask bar
+    /// compares lines as written and shows it as a changed line.
     ///
     /// Spec: for a one-line edit in a long file, an insertion, a deletion at the start, a change spanning a tab against
     /// spaces and a `\r\n` against a `\n`, identical texts, a new file, and in a long file a tab turned into spaces, a
@@ -2041,6 +2156,77 @@ mod tests {
                 detail_rows(&request(reduced_old, reduced_new)),
                 detail_rows(&request(old_text, new_text)),
                 "case {index}"
+            );
+        }
+    }
+
+    /// Why: a diff is compared to find its changed lines, and comparing the lines as laid out hid edits that matter: a
+    /// Makefile's tab turned into spaces, a script's line endings turned into `\r\n`, or a final line break added or
+    /// dropped compared equal, so the drawer said `+0 −0` and the ask bar showed no changed line for an edit the user
+    /// was asked to approve (R-N40W8). An empty file read as one empty line, so adding a line to it showed a removed
+    /// empty line and counted `+1 −1`. What is drawn is still laid out: tabs expanded and line breaks gone, so the
+    /// escaping shows only characters that are not layout (R-67S0N).
+    ///
+    /// Spec: in an open edit drawer and in the ask bar's details, a tab turned into the spaces it lays out as, a `\n`
+    /// turned into `\r\n` and a dropped final line break each count `+1 −1` and draw the old line as removed and the new
+    /// one as added, both laid out (the tab expanded, the `\r` and line breaks gone); a line added to an empty file
+    /// counts `+1 −0` and draws only the added line; emptying a one-line file counts `+0 −1`.
+    #[test]
+    fn a_diff_shows_changes_only_in_layout_and_counts_an_empty_file_as_no_lines() {
+        let cases: [(&str, &str, &str, &[&str]); 5] = [
+            (
+                "\techo hi\n",
+                "        echo hi\n",
+                "+1 −1",
+                &["-         echo hi", "+         echo hi"],
+            ),
+            (
+                "#!/bin/sh\n",
+                "#!/bin/sh\r\n",
+                "+1 −1",
+                &["- #!/bin/sh", "+ #!/bin/sh"],
+            ),
+            ("a\nb\n", "a\nb", "+1 −1", &["- b", "+ b"]),
+            ("", "a\n", "+1 −0", &["+ a"]),
+            ("a\n", "", "+0 −1", &["- a"]),
+        ];
+        for (old, new, stat, lines) in cases {
+            let body = vec![ToolBody::Diff {
+                path: "Makefile".into(),
+                old_text: Some(old.into()),
+                new_text: new.into(),
+            }];
+            let mut transcript = Transcript::default();
+            transcript.apply(DirectAgentOutput::ToolCallStarted {
+                id: "e1".into(),
+                kind: ToolKind::Edit,
+                title: "Makefile".into(),
+                locations: Vec::new(),
+                body: body.clone(),
+            });
+            transcript.apply(finished("e1"));
+            let rows = transcript.rows();
+            assert_eq!(rows[0].stat.as_deref(), Some(stat), "{old:?} -> {new:?}");
+            // The drawer's body and the ask bar's details alike: the path, then each changed line after its sign.
+            let mut expected = vec!["Makefile".to_owned()];
+            expected.extend(lines.iter().map(|line| (*line).to_owned()));
+            assert_eq!(texts(&rows[1..]), expected, "drawer: {old:?} -> {new:?}");
+            let request = PermissionRequest {
+                request_id: "r1".into(),
+                tool_call: None,
+                title: "Edit".into(),
+                locations: Vec::new(),
+                body,
+                options: vec![PermissionOption {
+                    id: "o0".into(),
+                    label: "Allow".into(),
+                    kind: PermissionOptionKind::AllowOnce,
+                }],
+            };
+            assert_eq!(
+                texts(&detail_rows(&request)),
+                expected,
+                "ask bar: {old:?} -> {new:?}"
             );
         }
     }
@@ -2432,7 +2618,7 @@ mod tests {
         let mut transcript = Transcript::default();
         transcript.apply(snapshot(whole));
         let first = fold_key(&thought_at(&transcript, "new first")).expect("a drawer");
-        transcript.toggle(&first);
+        transcript.toggle(&first, false);
         let opened = |transcript: &Transcript, text: &str| {
             transcript.open(&thought_at(transcript, text)) == Some(true)
         };
@@ -2603,6 +2789,79 @@ mod tests {
             signal: None,
         });
         assert!(transcript.held().is_empty());
+    }
+
+    /// Why: the model's bound must hold for everything it keeps per turn, not just its items (R-9AFFA, R-SDPP7): it
+    /// counted every turn's thoughts, for their fold keys, for as long as the attachment lasted, one entry per turn
+    /// with thoughts however many turns the trim had dropped. Pruning must not renumber the thoughts still to come, or
+    /// a fold the user made on one could move to another.
+    ///
+    /// Spec: after more turns with one thought each than the item bound holds, the model counts thoughts for exactly
+    /// the turns whose thoughts are still items, fewer than all the turns. In a turn still running when a trim drops its
+    /// first thought, the next thought takes the second ordinal.
+    #[test]
+    fn a_trim_forgets_the_thought_counts_of_the_turns_it_drops() {
+        let turns = u64::try_from(MAX_ITEMS / 3 + 1).expect("small");
+        let mut transcript = Transcript::default();
+        for turn in 1..=turns {
+            transcript.apply(DirectAgentOutput::TurnStarted {
+                turn,
+                started_at_ms: turn,
+            });
+            transcript.apply(thought("hm"));
+            transcript.apply(DirectAgentOutput::TurnFinished {
+                turn,
+                stop_reason: StopReason::EndTurn,
+                finished_at_ms: turn,
+            });
+        }
+        assert!(transcript.trimmed_rows() > 0, "the premise: a trim came");
+        let kept: HashSet<Option<TurnKey>> = transcript
+            .items()
+            .iter()
+            .filter_map(|item| match item {
+                Item::Thought {
+                    key: FoldKey::Thought { turn, .. },
+                    ..
+                } => Some(*turn),
+                _ => None,
+            })
+            .collect();
+        assert!(kept.len() < usize::try_from(turns).expect("small"));
+        assert_eq!(
+            transcript.thoughts.keys().copied().collect::<HashSet<_>>(),
+            kept,
+            "counts only for the turns still there"
+        );
+
+        let mut transcript = Transcript::default();
+        transcript.apply(DirectAgentOutput::TurnStarted {
+            turn: 1,
+            started_at_ms: 1,
+        });
+        transcript.apply(thought("first"));
+        for n in 0..MAX_ITEMS {
+            transcript.apply(prompt(&format!("p{n}")));
+        }
+        assert!(
+            !transcript
+                .items()
+                .iter()
+                .any(|item| matches!(item, Item::Thought { .. })),
+            "the premise: the trim dropped the first thought"
+        );
+        transcript.apply(thought("second"));
+        assert_eq!(
+            transcript.items().last().and_then(fold_key),
+            Some(FoldKey::Thought {
+                turn: Some(TurnKey {
+                    turn: 1,
+                    started_at_ms: 1,
+                }),
+                ordinal: 1,
+            }),
+            "the running turn's count outlived the trim"
+        );
     }
 
     /// Why: a long live attachment only ever adds to the model, and the supervisor's transcript bound limits only what

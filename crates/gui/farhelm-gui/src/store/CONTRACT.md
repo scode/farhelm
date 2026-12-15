@@ -167,7 +167,8 @@ The UI-session owner is `crates/gui/farhelm-gui/src/session.rs`; the UI channel'
 `crates/farhelm-helm-client` detects the break.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/session_tests.rs::a_completion_queued_across_a_reset_never_reaches_the_new_session
+test:crates/gui/farhelm-gui/src/session_tests.rs::a_completion_queued_across_a_reset_never_reaches_the_new_session,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_retired_surface_drops_its_waiting_paste_and_its_clock
 
 ### R-XC6EG: One failure path
 

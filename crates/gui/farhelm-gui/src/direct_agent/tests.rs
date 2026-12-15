@@ -2631,6 +2631,65 @@ fn a_retired_surface_forgets_a_startup_interrupt(cx: &mut TestAppContext) {
     assert!(h.sent().is_empty());
 }
 
+/// Why: a reset drops the UI's async owners (R-PFA82), but the session pane or a parked set can keep a retired view
+/// alive a while (R-CZFGC), so whatever the view runs on its own must stop with its stream. A review found that
+/// retiring kept the paste task, so a clipboard read finishing later still offered its file to a surface that can never
+/// send and posted a refusal on it, and kept the turn header's one-second clock, which went on redrawing the view.
+///
+/// Spec: with a paste of another program's file waiting on the clipboard, three seconds redraw an idle view some
+/// number of times (whatever else redraws the window) and a view with a turn running more often (the clock); once the
+/// UI session retires with the turn still running, three seconds redraw the view exactly as often as the idle one, and
+/// once the clipboard answers, no upload starts, no chip appears and the strip says nothing.
+#[gpui::test]
+fn a_retired_surface_drops_its_waiting_paste_and_its_clock(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    assert!(
+        h.editor_focused(),
+        "the premise: the editor takes the paste"
+    );
+    h.cx.simulate_foreign_clipboard(ClipboardItem {
+        entries: vec![ClipboardEntry::ExternalPaths(ExternalPaths(
+            vec![real_file()].into(),
+        ))],
+    });
+    h.cx.dispatch_action(crate::actions::Paste);
+    settle(h.cx);
+    let redraws = |h: &mut Harness<'_>| {
+        h.cx.update(|_, cx| crate::render_count::reset(cx));
+        test_support::advance(h.cx, Duration::from_secs(3));
+        h.cx.update(|_, cx| crate::render_count::count("direct-agent", cx))
+    };
+    let idle = redraws(&mut h);
+    h.send(turn_one_started());
+    assert!(
+        redraws(&mut h) > idle,
+        "the premise: the running turn's clock redraws the view"
+    );
+
+    h.helm.break_channel();
+    settle(h.cx);
+    assert!(h.cx.update(|_, cx| h.session.read(cx).is_retired()));
+    assert!(!h.read(|view, _| view.is_live()));
+    assert_eq!(
+        h.read(|view, _| view.transcript().turn()),
+        turn_one(),
+        "the premise: the turn still reads as running"
+    );
+    assert_eq!(redraws(&mut h), idle, "no clock redraws a retired view");
+    // The test platform counts every read still waiting, its waiter dropped or not, so this also proves the paste's
+    // read was still waiting when the view retired.
+    h.clipboard_arrives(1);
+    h.assert_uploads_done();
+    assert!(h.read(|view, _| view.chips()).is_empty());
+    assert_eq!(
+        h.read(|view, cx| view.attachment_lines(cx)),
+        Vec::<SharedString>::new(),
+        "a paste that finishes after retiring posts nothing"
+    );
+}
+
 // ---- Reconnecting with a prompt in flight ---------------------------------------------------------------------------
 
 /// Why: R-PXT0D: input is never resent. A prompt on its way when the connection drops may or may not have reached the

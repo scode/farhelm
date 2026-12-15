@@ -2493,6 +2493,13 @@ impl DirectAgentView {
     }
 
     /// The session retired or went away: close the stream and open no other. The transcript stays drawn.
+    ///
+    /// Everything the view runs on its own stops with the stream: a reset drops the UI's async owners (R-PFA82), but
+    /// the session pane or a parked set can keep a retired view alive a while (R-CZFGC), and a task or timer it held
+    /// would go on working for a surface that will never send again. Dropping the paste task drops the clipboard read
+    /// still in flight and the earlier ones it waits on, as retiring an attached terminal does, so a read that finishes
+    /// later offers nothing and posts no refusal. The turn header's clock and the reconnect card's spinner go too, and
+    /// the draw starts neither again on a retired view.
     fn retire(&mut self, cx: &mut Context<Self>) {
         if self.retired {
             return;
@@ -2506,6 +2513,9 @@ impl DirectAgentView {
         self.pump = None;
         self.restart = None;
         self.forget_faults = None;
+        self.paste = None;
+        self.clock = None;
+        self.spinner = None;
         self.live = false;
         cx.notify();
     }
@@ -4726,7 +4736,7 @@ impl DirectAgentView {
             )
             .child(line);
         let element = match row.drawer.clone() {
-            Some(key) => {
+            Some(drawer) => {
                 let id: SharedString = format!("{DRAWER_ID}-{index}").into();
                 // Through the shared click filter like every control (R-CEG08), although the head never takes
                 // focus today, so a key's synthetic click cannot reach it.
@@ -4749,8 +4759,9 @@ impl DirectAgentView {
                                 return;
                             }
                             // No selection to drop: the guard above returned while there was one. A selection made
-                            // later is checked against the changed rows by `refresh_rows`.
-                            view.transcript.toggle(&key);
+                            // later is checked against the changed rows by `refresh_rows`. The row's own drawn state
+                            // goes with the key, so the click flips the drawer it landed on.
+                            view.transcript.toggle(&drawer.key, drawer.open);
                             cx.notify();
                         },
                     ))),
@@ -5776,8 +5787,9 @@ impl Render for DirectAgentView {
         if self.focus_in.is_none() {
             self.focus_in = Some(cx.on_focus(&self.focus, window, Self::forward_focus));
         }
-        // The elapsed time ticks only while a turn runs.
-        let ticking = self.transcript.turn().is_some();
+        // The elapsed time ticks only while a turn runs, and never on a retired view, whose stream will tell it no
+        // more of the turn ([`Self::retire`]).
+        let ticking = self.transcript.turn().is_some() && !self.retired;
         if ticking != self.clock.is_some() {
             self.clock = ticking.then(|| ticker::every_second(cx));
         }

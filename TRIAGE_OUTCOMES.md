@@ -42,49 +42,6 @@
   its index entry.
 - Execution: planned in `plans/queue/direct-agent-surface-and-composer.md`.
 
-## trailing-direct-agent-transcript-memory-and-drawer-bugs.md
-
-- Outcome: `fix code`.
-- Assessment: Bundled 5 sub-items in `crates/gui/farhelm-gui/src/direct_agent/view.rs` and `transcript.rs` against main
-  `04a8d5a68`: 4 still hold, 1 is already fixed. 1. STILL HOLDS (`g20/f12`): `DirectAgentView::retire`
-  (`view.rs:1386-1401`) clears `opener`, `handle`, `pump`, `restart`, `forget_faults`, `cancel_on_start`, `live`,
-  `retired`, but omits `self.paste = None`, `self.clock = None`, and `self.spinner = None` (contrast `set_inert` at
-  `view.rs:873` clearing `self.paste = None`). A completing clipboard read calls `view.offer(...)`, posting an
-  attachment refusal on the retired view; `self.clock` and `self.spinner` keep running while the entity is held. 2.
-  STILL HOLDS (`g21/f1`): `Transcript::seen_asks` (`transcript.rs:198, 452-453, 461`) calls
-  `self.seen_asks.get(&request_id)` instead of `.remove(&request_id)` on `PermissionResolved`, and `Transcript::trim`
-  (`transcript.rs:303-328`) never prunes `seen_asks` or `thoughts` (`transcript.rs:194`). Both grow without bound over a
-  long-lived attachment, contrary to `R-9AFFA` and `R-SDPP7`. 3. STILL HOLDS (`g21/f3`): `diff_counts`
-  (`transcript.rs:1114-1119`) and `body_lines` (`transcript.rs:1129-1145`, also used by `detail_rows` at
-  `transcript.rs:1159` for the ask bar) pass `old_text` and `new_text` through `layout_lines`
-  (`transcript.rs:1349-1354`) before `changed_region` (`transcript.rs:1097-1111`). Because `layout_lines` strips
-  trailing `\n`, strips `\r` before `\n`, and expands `\t` to 8-column spaces, tab-vs-space, CRLF-vs-LF, and
-  trailing-newline edits compare equal (`+0 −0` and zero diff rows in both drawers and ask bar, weakening `R-N40W8`).
-  Also `layout_lines("")` returns `[""]`, so `old_text: Some("")` -> `"a\n"` renders a bogus `- ` line and `+1 −1`. 4.
-  ALREADY FIXED (`g21/f6`): `Transcript::rebuild` (`transcript.rs:284-290`) now assigns `self.plan = snapshot.plan;` and
-  `self.meta = snapshot.meta;` AFTER the `for event in snapshot.transcript` loop. Fixed in commit `9b2ddc5f8`
-  (`feat: show when a direct agent is starting, ready or failed (#5287)`). 5. STILL HOLDS (`g21/f8`):
-  `Transcript::toggle` (`transcript.rs:831-855`) derives target polarity from
-  `self.items.iter().find(|item| fold_key(item).as_ref() == Some(key))` (the oldest matching item) instead of the
-  clicked drawer. If a tool-call ID is reused after a finished read (`open == false`) for a newer running call
-  (`open == true`), clicking the running call negates `false` to `true`, leaving it open while expanding the earlier
-  finished read. (Not covered by `plans/queue/permission-request-integrity.md` PR 01, which targets overlapping carried
-  commands rather than sequential reuse after completion.)
-- Decision: Accepted Q2 per-item recommendation (`fix code`: All four remaining bugs are concrete and straightforward to
-  fix in the desktop direct-agent module—especially unbounded memory growth over long attachments and hidden
-  whitespace/line-ending diffs in the permission bar.) on the 2026-12-12 triage page (submission 1). The maintainer
-  requires an actual-complexity gate.
-- Completion criteria: Fix the 4 remaining bugs in `crates/gui/farhelm-gui/src/direct_agent/view.rs` and
-  `transcript.rs`: (1) clear `paste`, `clock`, and `spinner` in `DirectAgentView::retire`; (2) remove resolved entries
-  from `seen_asks` and bound/prune `thoughts` in `Transcript`; (3) compare raw lines (preserving tabs, CR, trailing
-  newlines, and empty-file zero-line handling) before display normalization in `diff_counts` and `body_lines` so
-  whitespace/line-ending edits show up in drawers and the ask bar; (4) pass the clicked drawer's open state (or target
-  state) into `Transcript::toggle` so reused tool IDs toggle from the clicked drawer. Add focused unit/GUI regression
-  tests for each of the four fixes. (Sub-item 4 on `Transcript::rebuild` plan/meta overwrite is already fixed in
-  `9b2ddc5f8`.). If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
-  explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/direct-agent-surface-and-composer.md`.
-
 ## trailing-blank-send-notes.md
 
 - Outcome: `fix code`.
