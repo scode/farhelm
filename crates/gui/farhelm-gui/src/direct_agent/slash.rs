@@ -651,6 +651,20 @@ impl Refusal {
                 .text(format!(". Type /{} to see its choices.", command.name())),
         }
     }
+
+    /// Whether what the agent advertises now (`meta`) answers this refusal, so its note would contradict the status
+    /// line beside it: the setting it said was missing is offered (whatever its choices), or the setting it said had
+    /// no choices now lists some. A typed value that matched no choice is never settled here: it is the user's word,
+    /// and a later list that happens to hold it says nothing about what they meant (R-0GZCQ).
+    pub(crate) fn settled(&self, meta: &SessionMeta) -> bool {
+        match self {
+            Refusal::NoOption(command) => option_for(*command, meta).is_some(),
+            Refusal::EmptyChoices(command) => {
+                option_for(*command, meta).is_some_and(|option| !option.choices.is_empty())
+            }
+            Refusal::NoChoice(..) => false,
+        }
+    }
 }
 
 impl Entry {
