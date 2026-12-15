@@ -5117,6 +5117,142 @@ fn a_guarded_clear_that_turns_unrestricted_during_setup_fails_the_run() {
     }
 }
 
+/// Why: the triage of `trailing-conflicting-guarded-mode`. The adapter
+/// accepted a mode as Guarded by its ID alone (`auto`, `default`) but
+/// flagged it as unrestricted by its ID and name together, so a mode
+/// `auto` named "Bypass permissions" was both. A switch to it latched YOLO,
+/// and the same report kept a Guarded clear going and released its held
+/// prompt into that mode, where R-3CZP5 says the run never goes on
+/// unguarded.
+///
+/// Specified: a Guarded clear into a conversation that lists `default` and
+/// an `auto` named "Bypass permissions", opened in `default`, switches to
+/// nothing (`auto` is no Guarded pick and `default` is current) and sends
+/// only the carried model. A live report of `auto` while that setting is
+/// pending fails the run on the report itself, as a switch out of the
+/// asking mode, latches YOLO, and neither the setting's answer nor lost
+/// output afterwards revives it; so does a report of `AUTO`, which the
+/// guard matches to the listed `auto` ignoring case. A restored clear whose saved mode is `auto` is not
+/// failed by the restore, and fails when setup completes with the model's
+/// answer (no asking mode known) or when lost output ends it (asking mode
+/// unconfirmed). Every error names the new conversation and the mode, and
+/// the held prompt never goes out.
+#[test]
+fn a_guarded_clear_refuses_an_asking_mode_id_named_as_a_bypass() {
+    let conflicting = json!({
+        "currentModeId": "default",
+        "availableModes": [
+            { "id": "default", "name": "Default" },
+            { "id": "auto", "name": "Bypass permissions" },
+        ],
+    });
+    // Each case: how `auto` becomes the current mode (`None` restores a
+    // saved `auto`, `Some` is a live report of that ID), whether lost
+    // output rather than the model's answer ends setup, and the reason the
+    // error gives.
+    let switched = "the agent switched out of its asking mode";
+    for (report, gap, reason) in [
+        (Some("auto"), false, switched),
+        (Some("auto"), true, switched),
+        (Some("AUTO"), false, switched),
+        (
+            None,
+            false,
+            "the agent is not known to be in an asking mode",
+        ),
+        (
+            None,
+            true,
+            "some of the agent's output was lost and its asking mode is unconfirmed",
+        ),
+    ] {
+        let what = format!("report {report:?}, gap {gap}");
+        let mut agent = idle(LaunchPlan {
+            guarded: true,
+            model: Some("pro".to_string()),
+            ..plan()
+        });
+        agent
+            .input(DirectAgentInput::NewConversation)
+            .expect("an idle session clears");
+        agent.answer(
+            "session/new",
+            json!({ "sessionId": "s2", "modes": conflicting, "configOptions": config() }),
+        );
+        assert_eq!(
+            methods_from_new(&agent, 1),
+            vec!["session/new", "session/set_config_option"],
+            "{what}: no switch to the bypass-named `auto`"
+        );
+        agent.input(prompt("after the clear")).expect("held");
+        assert_eq!(agent.driver.queued_prompts().len(), 1, "{what}: premise");
+        match report {
+            Some(report) => {
+                agent.line(update_in(
+                    "s2",
+                    json!({ "sessionUpdate": "current_mode_update", "currentModeId": report }),
+                ));
+                assert!(
+                    matches!(agent.driver.view().phase, DriverPhase::Failed(_)),
+                    "{what}: the report itself fails the run"
+                );
+                if report == "auto" {
+                    assert!(
+                        agent.driver.view().yolo_latched,
+                        "{what}: a switch to the listed bypass mode latches"
+                    );
+                }
+            }
+            None => {
+                let mut saved = agent.driver.save();
+                saved["meta"]["current_mode"] = json!("auto");
+                agent.driver =
+                    AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one())
+                        .expect("restores");
+                assert_eq!(
+                    agent.driver.view().meta.current_mode.as_deref(),
+                    Some("auto"),
+                    "{what}: premise"
+                );
+                assert_eq!(agent.driver.state.phase, Phase::Clearing, "{what}: premise");
+                assert!(
+                    agent.driver.state.requests.iter().any(|request| matches!(
+                        request.call,
+                        Call::SetConfig { startup: true, .. }
+                    )),
+                    "{what}: premise: the carried model is still unanswered"
+                );
+            }
+        }
+        if gap {
+            agent.gap();
+        } else {
+            agent.answer("session/set_config_option", json!({}));
+        }
+        assert!(
+            matches!(agent.driver.view().phase, DriverPhase::Failed(_)),
+            "{what}: {:?}",
+            agent.driver.view().phase
+        );
+        let mode = format!("mode {}", report.unwrap_or("auto"));
+        assert!(
+            errors(&agent).iter().any(|error| {
+                error.contains("new conversation")
+                    && error.contains(reason)
+                    && error.contains(&mode)
+            }),
+            "{what}: {:?}",
+            errors(&agent)
+        );
+        assert!(
+            !conversation_prompts(&agent)
+                .iter()
+                .any(|(_, text)| text == "after the clear"),
+            "{what}: the held prompt never goes out"
+        );
+    }
+}
+
 /// A clear can lose the switch's answer after the new conversation
 /// already reported an asking mode. That report suffices to send the
 /// held prompt to the new conversation once the gap ends setup. The

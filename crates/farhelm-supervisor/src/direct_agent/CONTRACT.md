@@ -808,19 +808,20 @@ never on the mode its agent opened in. A later switch latches as usual once the 
 whose meta this build cannot read leaves none until the agent's next session/new, load or resume reply lists them). A
 Restart's run starts with no latch.
 
-Guarded (R-QJB3P) is the agent's own asking mode (Antigravity (ACP): `auto`, else `default`), applied before anything
-else. When it cannot be applied, because the agent offers no such mode or refuses the switch, and the agent is not
-already in one, the run never goes on unguarded: it ends as a failed start (R-N0Z5E) before its first turn, with an
-error naming the mode the agent runs in and saying that a YOLO launch runs it in that mode. The initial prompt is never
-sent (R-JE2Q9), nor the launch's model and effort; every later prompt, permission answer and mode or setting change is
-refused, and a permission request the agent makes is answered cancelled, so nothing the user does reaches the agent. A
-Restart of a Guarded session is held to the same. No latch is set, since the agent never works in that run. The agent's
-process stays, idle, with its host and transcript, until Stop, Restart, Replace or Delete ends it, as after any failed
-start. So does a Guarded launch whose agent, once in an asking mode, reports a mode that does not ask before its setup
-finishes (Guarded's own switch, the model or the effort still being set), even if it switches back before answering, and
-one resumed from a checkpoint with setup outstanding and no asking mode recorded. Only the opening reply says which mode
-a conversation opened in, never a mode a load replays before it. A switch seen while the launch is still being set up
-latches only once the run is ready; a failed start keeps no latch.
+Guarded (R-QJB3P) is the agent's own asking mode (Antigravity (ACP): `auto`, else `default`, excluding any listed mode
+classified as unrestricted so ID/name conflicts fail closed), applied before anything else. When it cannot be applied,
+because the agent offers no such mode or refuses the switch, and the agent is not already in one, the run never goes on
+unguarded: it ends as a failed start (R-N0Z5E) before its first turn, with an error naming the mode the agent runs in
+and saying that a YOLO launch runs it in that mode. The initial prompt is never sent (R-JE2Q9), nor the launch's model
+and effort; every later prompt, permission answer and mode or setting change is refused, and a permission request the
+agent makes is answered cancelled, so nothing the user does reaches the agent. A Restart of a Guarded session is held to
+the same. No latch is set, since the agent never works in that run. The agent's process stays, idle, with its host and
+transcript, until Stop, Restart, Replace or Delete ends it, as after any failed start. So does a Guarded launch whose
+agent, once in an asking mode, reports a mode that does not ask before its setup finishes (Guarded's own switch, the
+model or the effort still being set), even if it switches back before answering, and one resumed from a checkpoint with
+setup outstanding and no asking mode recorded. Only the opening reply says which mode a conversation opened in, never a
+mode a load replays before it. A switch seen while the launch is still being set up latches only once the run is ready;
+a failed start keeps no latch.
 
 A conversation clear (R-BWGME) of a Guarded launch applies the asking mode to the new conversation before anything else
 is sent to it. When that fails the same way, the run fails the same way: nothing more reaches the agent, and the error
@@ -834,6 +835,8 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_guarded_clear_th
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_keeps_the_runs_yolo_latch,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_repeated_report_of_the_mode_a_conversation_opened_in_latches_nothing,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_guarded_clear_that_turns_unrestricted_during_setup_fails_the_run,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_guarded_clear_refuses_an_asking_mode_id_named_as_a_bypass,
+test:crates/farhelm-supervisor/src/direct_agent/antigravity.rs::guarded_is_the_auto_mode_and_bypass_modes_latch_yolo,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::switching_to_an_unrestricted_mode_latches_yolo,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_supervisor_restart_can_only_clear_the_yolo_latch,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_retired_switch_to_a_mode_that_does_not_ask_counts_as_made,

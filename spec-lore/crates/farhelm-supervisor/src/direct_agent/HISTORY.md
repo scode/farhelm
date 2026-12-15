@@ -72,6 +72,14 @@ cited rule; nothing here is a current rule.
   checkpointed record of the last change sent per option. Whether any real agent refuses a setting this way rather than
   with an error is unverified. Source: triage outcome `trailing-clear-setting-fallback.md`, plan
   direct-agent-clear-recovery, PR 08.
+- 2026-12-15 (R-3CZP5): a listed mode that counts as unrestricted is no longer Guarded's asking mode even when its ID is
+  one Guarded names (Antigravity (ACP): `auto` or `default`): Guarded never switches to it, and the agent being in it
+  does not keep a Guarded launch or clear going. Before, the asking mode was recognized by its ID alone while the YOLO
+  latch read the ID and the name together, so an `auto` named like a bypass mode was both: a switch to it latched YOLO
+  while the same report let a Guarded clear finish and send its held prompts into that mode. ID precedence was the
+  alternative; failing closed was taken because the two readings of the same mode disagree about whether it asks, and
+  Guarded holds only on evidence that it does. No agent is known to list such a mode. Source: triage outcome
+  `trailing-conflicting-guarded-mode.md`, plan direct-agent-clear-recovery, PR 10.
 
 ## The agent's phase
 
