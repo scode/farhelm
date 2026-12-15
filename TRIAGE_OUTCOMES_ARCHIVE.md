@@ -59151,3 +59151,35 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `kxtlpvxxypsplyukpvykokorrylkuzsm`, bookmark
   `plan/direct-agent-slash-menu-origin/07-slash-layout-test`,
   [#5628](https://github.com/scode/farhelm/pull/5628/changes).
+
+## trailing-slash-stale-withdrawal.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on main (04a8d5a6) by source inspection; no runtime execution. On a `/` draft with the agent's
+  own /clear picked and then withdrawn, Enter sets self.clear_refusal = Some(PICK_GONE_TEXT)
+  (crates/gui/farhelm-gui/src/direct_agent/view.rs:1519-1535). If the user then clicks an enabled /model or /effort row
+  whose category the agent does not offer, OptionRow::on_click invokes DirectAgentView::run_slash_entry
+  (view.rs:1991-2004) -> entry.run(meta) returning Run::Refuse(Refusal::NoOption(..)) -> run_slash (view.rs:2024-2029),
+  which sets self.refusal and returns without clearing self.clear_refusal or updating self.slash.highlighted (same for
+  non-clear NOT_READY_TEXT/NOT_CONNECTED_TEXT refusals at view.rs:2045-2064). Unlike arrow navigation
+  (view.rs:1827-1833), this leaves self.slash.highlighted pointing at the withdrawn agent /clear and leaves
+  self.clear_refusal = Some(PICK_GONE_TEXT) pinned beside the editor, and render() (view.rs:3895-3902) cannot retire it
+  because the withdrawn row is still absent. Contradicts R-51AQN (direct_agent/INTERNALS.md:316-317: "The refusal ends
+  when the pick is shown again or the user edits, chooses another row or dismisses the menu"). Note: resetting
+  self.slash.highlighted to None on `/` would select row 0 (Farhelm's destructive /clear), so the fix must update
+  self.slash.highlighted to the clicked row (Some(slash::row_id(entry))) and clear self.clear_refusal = None. Not
+  covered by any plan or filter.
+- Decision: Accepted Q2 per-item recommendation (`fix code`: Updating the highlight to the clicked row and clearing the
+  stale warning is a tiny, self-contained fix that aligns clicking with arrow navigation under the existing slash-menu
+  rule while safely avoiding falling back to Farhelm's clear command.) on the 2026-12-12 triage page (submission 1). The
+  maintainer requires an actual-complexity gate.
+- Completion criteria: In crates/gui/farhelm-gui/src/direct_agent/view.rs (run_slash_entry), when the user clicks
+  another row in the open slash menu, clear self.clear_refusal if it holds PICK_GONE_TEXT and move
+  self.slash.highlighted to Some(slash::row_id(entry)) before running the entry (so a refused click never falls back to
+  default highlight 0, Farhelm's /clear, on a `/` draft). Add a regression test verifying that after a withdrawn-pick
+  refusal on `/`, clicking an unavailable `/model` or `/effort` clears the withdrawn-pick warning and does not highlight
+  `/clear`. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
+  explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `ssmzwvnvmmrqlonlpwuzlnmplznkxlks`, bookmark
+  `plan/direct-agent-slash-menu-origin/08-slash-stale-withdrawal`,
+  [#5631](https://github.com/scode/farhelm/pull/5631/changes).

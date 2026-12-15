@@ -394,29 +394,29 @@ is intact and the agent still advertises it; typed or pasted lookalikes stay lit
 matched by its escaped ID as well as its raw one. A choice the typed filter names exactly is highlighted ahead of the
 active one, by the precedence Enter with the menu closed also uses, so the choice Tab completed is the one sent. The
 highlight is held by the row's identity, never its index: the agent changing its rows never moves it to another; a
-completed choice stays the pick until the next edit or arrow. A completed agent command keeps its identity across Tab
-and Enter until its name is edited or another row is completed or chosen with the arrows, also after the menu closes
-(most such completions close it, and Escape closes the rest): arguments typed after the name keep it, and with only
-whitespace after the name Enter sends what a click on that command sends (save for the `model` and `effort` case below).
-For a name the escaping changed, a paste that lands in the name, or whose text the editor reads in time and repeats the
-name's escaped spelling anywhere in the draft, also ends the identity, even one that leaves the text as it was, since
-the editor reports only its active selection and pasted text must go out as written (R-3K9DF); a paste after the name
-that does not repeat it keeps it, as typing does. A name the escaping leaves as it is reads back to itself, so a paste
-never ends its identity unless it edits the name. It is kept with the draft when the view is made again (R-F8PMQ), and a
-menu that a later edit opens again over the intact name (Backspace over the space Tab added) has that command's row
-picked. A space or value typed after an agent command named `model` or `effort` ends the identity, since the draft is
-then one of Farhelm's own choice queries, whose menu owns it whether or not it is drawn; a command whose own name is
-already such a query (`model x`) keeps it. Once the picked row is withdrawn nothing is highlighted, and Enter reads the
-typed text as with the menu closed (an arrow's pick withdrawn before a shown frame drew it highlighted aside, above).
-Two exceptions apply to both withdrawn and hidden picks. Enter refuses the agent's `/clear` even if the draft is still a
-partial filter like `/cl`. It also refuses to run Farhelm's `/clear` in place of any other pick (for example, `/clear`
-typed and the agent's `/clearer` picked, or the agent's `clear ` completed as `/clear  ` and then withdrawn). Keep the
-draft and chips intact and ask the user to choose again. The refusal ends when the pick is shown again (listed and drawn
-highlighted in a frame drawn after the refusal and presented on screen, R-TS3VJ, not merely listed or drawn; Tab
-meanwhile completes nothing) or the user edits, chooses another row or dismisses the menu, except that for a completed
-agent command it lasts until the agent advertises it again (and, while a menu is drawn over it, until it is shown again
-as above), its name is edited or another row is chosen, and for a pick automatic closure lost it lasts until the user
-edits the draft.
+completed choice stays the pick until the next edit, arrow or click on another row. A completed agent command keeps its
+identity across Tab and Enter until its name is edited or another row is completed, chosen with the arrows or clicked,
+also after the menu closes (most such completions close it, and Escape closes the rest): arguments typed after the name
+keep it, and with only whitespace after the name Enter sends what a click on that command sends (save for the `model`
+and `effort` case below). For a name the escaping changed, a paste that lands in the name, or whose text the editor
+reads in time and repeats the name's escaped spelling anywhere in the draft, also ends the identity, even one that
+leaves the text as it was, since the editor reports only its active selection and pasted text must go out as written
+(R-3K9DF); a paste after the name that does not repeat it keeps it, as typing does. A name the escaping leaves as it is
+reads back to itself, so a paste never ends its identity unless it edits the name. It is kept with the draft when the
+view is made again (R-F8PMQ), and a menu that a later edit opens again over the intact name (Backspace over the space
+Tab added) has that command's row picked. A space or value typed after an agent command named `model` or `effort` ends
+the identity, since the draft is then one of Farhelm's own choice queries, whose menu owns it whether or not it is
+drawn; a command whose own name is already such a query (`model x`) keeps it. Once the picked row is withdrawn nothing
+is highlighted, and Enter reads the typed text as with the menu closed (an arrow's pick withdrawn before a shown frame
+drew it highlighted aside, above). Two exceptions apply to both withdrawn and hidden picks. Enter refuses the agent's
+`/clear` even if the draft is still a partial filter like `/cl`. It also refuses to run Farhelm's `/clear` in place of
+any other pick (for example, `/clear` typed and the agent's `/clearer` picked, or the agent's `clear ` completed as
+`/clear  ` and then withdrawn). Keep the draft and chips intact and ask the user to choose again. The refusal ends when
+the pick is shown again (listed and drawn highlighted in a frame drawn after the refusal and presented on screen,
+R-TS3VJ, not merely listed or drawn; Tab meanwhile completes nothing) or the user edits, chooses another row or
+dismisses the menu, except that for a completed agent command it lasts until the agent advertises it again (and, while a
+menu is drawn over it, until it is shown again as above), its name is edited or another row is chosen, and for a pick
+automatic closure lost it lasts until the user edits the draft.
 
 A submitted prompt (sent, on its way or queued) that comes back, through a history walk, put back after a reattach or
 retracted, keeps its intent as a prompt until its leading name is edited or, as after Tab, what is typed after it brings
@@ -468,6 +468,7 @@ test:tests.rs::the_arrows_move_the_menus_highlight_and_enter_or_a_click_runs_it,
 test:tests.rs::pointer_hover_never_moves_the_slash_menus_highlight,
 test:tests.rs::tab_completes_the_open_menus_row_and_shift_tab_still_reaches_the_transcript,
 test:tests.rs::a_click_on_a_slash_row_brings_focus_back_to_the_editor,
+test:tests.rs::a_refused_click_after_a_withdrawn_pick_retires_the_note_and_never_highlights_clear,
 test:tests.rs::escape_closes_the_menu_and_keeps_the_draft_and_the_turn,
 test:tests.rs::the_menu_opens_above_the_editor_and_any_waiting_request,
 test:tests.rs::a_restored_draft_and_a_history_walk_do_not_open_the_menu,

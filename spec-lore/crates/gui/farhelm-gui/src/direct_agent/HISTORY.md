@@ -393,5 +393,13 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   rule had said a click "leaves focus in the editor", assuming the never-focus popover meant focus was already there.
   Source: the maintainer's triage decision of 2026-12-12 on `trailing-slash-editor-focus.md`, carried out in PR 05 of
   the `direct-agent-slash-menu-origin` plan.
+- 2026-12-14 (R-51AQN): a click on a slash-command menu row now makes that row the pick before it runs, as an arrow onto
+  it would, so a click on another row ends a completed agent command's or a completed choice's pick. Before, a click the
+  agent then refused (a `/model` with no models offered) left the highlight on the previous pick: after Enter refused a
+  withdrawn pick, that kept the withdrawn row highlighted and its "Choose again" note up with nothing able to retire it.
+  Dropping the highlight instead was ruled out, since on a bare `/` the default highlight is Farhelm's `/clear`. Source:
+  the maintainer's triage decision of 2026-12-12 on `trailing-slash-stale-withdrawal.md`, carried out in PR 08 of the
+  `direct-agent-slash-menu-origin` plan. That a click also ends a completed pick is an executor decision within that
+  scope, matching what an arrow onto another row does.
 
 retired: R-89Q4W
