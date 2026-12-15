@@ -2,6 +2,123 @@
 
 Notable user-facing changes in each stable release of Farhelm. Release candidates and dev builds are not listed; their changes appear under the stable release that follows them. Entries are written for someone running Farhelm, not for someone reading its source, so internal mechanics are left out unless they change what you have to do. cargo-dist copies each release's section into its GitHub release; `releasing/AGENTS.md` describes the format and how a section is written.
 
+## v0.47.0 - 2026-12-14
+
+**DRAFT release notes - not yet finalized**
+
+### 💥 Breaking
+
+- **Farhelm no longer stores or sends Claude Code or Codex subscription logins to remote environments.** Saved subscription logins are removed on upgrade and recipes using them switch to None; API endpoints, GitHub tokens, and recipe port forwarding stay as before, and any Codex login file already on a host remains until you sign out in Codex. The motivation for this change is to not take on any risk on behalf of the users with respect to the terms of service. Automatic tunneling is still supported, so if you are using an API endpoint or a load balancer, you can continue to get that set up automatically by Farhelm by configuring the appropriate ports. (#5218, #5221, #5313)
+- **Farhelm no longer offers Cursor for new sessions because [Cursor is part of Grok Build](https://grok.com/news/cursor-is-now-grok-build).** Running sessions stay open, but you’ll need to choose another agent in “Replace with…”, in Cursor templates and in scripts that use `--agent cursor`. (#5297, #5497, #5498, #5499)
+- **Codex sessions now use temporary per-session profiles instead of deprecated command-line overrides.** To pass session settings to Codex without modifying your `config.toml`, Farhelm previously used `-c` overrides; because Codex has deprecated `-c`, Farhelm now uses temporary per-session `--profile` files instead. New launches refuse `-p` or `--profile` in Custom permission flags, and any existing Codex session with those flags saved will fail on Restart or Replace until you remove the flag with "Replace with…". (#5402, #5406)
+
+### 🚀 Added
+
+- **Experimental direct integration for Antigravity via ACP.** You can now launch Antigravity using the Agent Client Protocol alongside the existing terminal mode, with a local terminal-styled interface, inline tool-approval prompts, and exact Waiting status. This is experimental and labeled as such in the launcher and session view; raw terminal mode remains unchanged. (#5245, #5246, #5247, #5248)
+- **You can now export and import your Farhelm configuration to move between laptops.** Open Settings → Export & import to save a configuration file (with an opt-in, unencrypted option to include saved credentials) and import it on another machine, replacing that installation's active configuration while keeping its own identity and local sessions. Currently, importing is only guaranteed between the exact same Farhelm version (cross-version imports warn and let you try anyway), and per-app desktop preferences like automatic updates and window layout are not included yet. (#5568, #5575, #5582)
+- **Ordinary SSH hosts can now use your named credentials.** In any SSH host's settings, you can assign a saved GitHub token or Claude Code and Codex API endpoint from Settings → Credentials, and replacing a token pushes the update to connected hosts automatically. (#5226, #5234, #5329, #5332, #5336, #5339, #5444)
+- **You can now set quiet hours for ntfy alerts.** Choose a local-time hour range in Settings to automatically lower or silence ntfy alert priority during off-hours. (#5179, #5180, #5521)
+- **Cmd+T and Cmd+W now open and close individual terminal tabs like in a typical terminal emulator.** Pressing Cmd+W on the main agent tab still deletes the session, and deleting a session with open terminal tabs now always asks for confirmation. (#5164, #5166, #5205, #5392)
+- **Overflowing terminal tabs now stay visible and easy to reach.** Opening or switching to a tab brings it into view automatically, and overflow controls let you navigate all open tabs in a session. (#5176, #5177)
+- **Hovering a file path over 100 MB now explains why it cannot be downloaded, and standalone terminal file paths stay clickable next to dividers or other paths.** Files larger than the 100 MB download limit show their size and the limit on hover instead of staying silent, and a two-line path-joining bug no longer swallows standalone paths. (#5378, #5389)
+
+### 🔄 Changed
+
+- **Blocked-agent alerts now use the red waiting indicator and sound instead of the navigation bell.** A configurable grace period in Settings also gives you a few seconds to switch to or interact with the session before an ntfy alert is sent. (#5172, #5174, #5178)
+- **New Guarded Codex sessions ask Codex to review eligible actions for you.** This overrides a personal setting for manual review and keeps the workspace sandbox in place. (#5293, #5406)
+
+<details>
+<summary>All changes</summary>
+
+#### 💥 Breaking
+
+- Farhelm no longer stores or sends Claude Code or Codex subscription logins to remote hosts, removing saved logins, switching affected recipes to None, and clearing old Claude tokens on next connect. You now sign in directly on those hosts or use an API endpoint, while any existing Codex login file (`~/.codex/auth.json`) stays until you sign out in Codex. (#5218, #5221, #5313)
+- Farhelm no longer offers Cursor for new sessions because [Cursor is part of Grok Build](https://grok.com/news/cursor-is-now-grok-build). Running Cursor sessions stay open, while **Replace with…**, Cursor templates, and `--agent cursor` scripts need another agent or a standalone command with no agent type, `{farhelm_args}`, or resume command. (#5297, #5497, #5498, #5499)
+- New Grok sessions now require Grok Build 2.x (`grok update --channel unified`) and use **Grok Build 2.x** (`--agent grok-build`), refusing `--agent grok` and shadowing any custom agent named `grok-build` on the CLI. Existing Grok 1.x sessions stay attached as **Grok (old)** without **Restart**, and saved Grok templates need editing before reuse. (#5306)
+- Codex sessions now use a temporary `--profile` file in Codex's folder instead of `-c`, so `-p` and `--profile` are refused in Custom flags and saved sessions with them fail on **Restart** or **Replace** until edited with **Replace with…**. Launches needing a profile fail if `codex app-server` cannot report the folder (affecting wrappers and custom commands without `codex` on `PATH`), container wrappers or inline `CODEX_HOME` miss profile settings unless the path is shared, and agents cannot clone or spawn from pre-v0.47.0 Codex sessions where YOLO prompts are on. (#5402, #5406)
+
+#### 🚀 Added
+
+- You can now try experimental **Antigravity (ACP)** sessions (`--agent antigravity-acp`, marked Experimental in the launcher) with a transcript view, inline approvals, exact Waiting status, slash commands (`/clear`, `/model`, `/effort`), mid-turn prompts, and a host-side prompt queue. `antigravity-acp` is now reserved on the CLI, checkouts cannot prompt for credentials, **Restart** only resumes an existing conversation, and `/model` or `/effort` changes last until the agent stops. (#5245, #5246, #5247, #5248, #5276, #5277, #5278, #5279, #5280, #5281, #5283, #5284, #5285, #5286, #5287, #5294, #5298, #5299, #5301, #5319, #5321, #5327, #5330, #5333, #5335, #5337, #5338, #5341, #5348, #5350, #5351, #5352, #5353, #5354, #5355, #5360, #5362, #5363, #5364, #5367, #5371, #5374, #5382, #5387, #5388, #5391, #5395, #5401, #5403, #5407, #5418, #5426, #5437, #5450, #5456, #5459, #5464, #5469, #5477, #5491, #5508, #5520, #5525, #5526, #5530, #5532, #5533, #5535, #5536, #5539, #5540, #5541, #5542, #5543, #5545, #5547, #5548, #5549, #5551, #5553, #5556, #5557, #5558, #5560, #5563, #5565, #5571, #5573, #5574, #5579, #5581, #5584, #5585, #5586, #5605, #5607)
+- **Settings → Export & import** can now move your configuration to another machine running the same Farhelm version, keeping its identity, local sessions and local permission switches. Credentials are optional and unencrypted in the export, and importing without them clears saved credentials, the Tensorlake API key and the ntfy token and topic. (#5568, #5575, #5582)
+- You can now assign saved GitHub tokens and Claude Code or Codex API endpoints to ordinary SSH hosts in host settings, and replacing a token updates connected hosts automatically. GitHub tokens on SSH hosts are passed only as `GH_TOKEN`, and removing or uninstalling a host leaves delivered credential files behind until a Farhelm connects again. (#5226, #5234, #5329, #5332, #5336, #5339, #5444)
+- You can now set quiet hours for ntfy alerts in **Settings → Notifications** to lower alert priority or drop alerts during a local-time hour range on the helm's clock (off by default). **Send test** reports whether quiet hours applied and still sends at normal priority when quiet hours are set to Off. (#5179, #5180, #5521)
+- In an open session, `Cmd+T` now opens a new shell tab and `Cmd+W` closes the active shell tab while `Cmd+W` on the main tab still deletes the session. Deleting a single session with open terminal tabs now always asks for confirmation even with **Skip session confirmations** on, though bulk **Delete** on marked sessions still follows that setting. (#5164, #5166, #5205, #5392)
+- When terminal tabs overflow the tab strip, the main tab stays pinned on the left while shell tabs scroll and active tabs scroll into view automatically. Overflow controls let you scroll or pick and close any open tab from a list. (#5176, #5177)
+- Hovering a file path over 100 MB in a terminal or Antigravity (ACP) reply now shows a card with its host, path, and size marked "too large to download (100 MB limit)" instead of staying silent. (#5389)
+- `farhelm agent hosts` now shows a `TAILSCALE` column (`yes` or `no`) in its plain-text table, matching `--json`. (#5161)
+
+#### 🔄 Changed
+
+- Blocked agents (`farhelm agent notify`) now trigger the red waiting dot and sound instead of a bell notice, and **Ask agents to notify when blocked** now works without ntfy. A new 10-second ntfy **Grace period** (shifting waiting alerts to about 13 seconds unless set to Off) cancels alerts if you attend to the session first, and old blocked bell notices are cleared on upgrade. (#5172, #5174, #5178)
+- Guarded Codex sessions now ask Codex to review eligible actions inside the workspace sandbox, overriding a personal manual-review setting (reviews may use extra model calls). Pre-v0.47.0 Guarded Codex sessions also gain this automatic review on their next **Restart** or **Replace**. (#5293, #5406)
+- The desktop app uses less CPU when many sessions are running by batching working-session activity timestamps and polling hosts every 30 seconds instead of every 3. A working session's "last active" age can now lag by up to two minutes, an unresponsive host can take up to a minute to show unreachable, and host clock skew over a minute can briefly affect unread dots. (#5111, #5113, #5117, #5120, #5427)
+- `farhelm agent` and `farhelm spawn` now refuse free-text options missing a value instead of reading the next flag as the value. Values starting with `-` now use `=` (such as `--title=-draft`) or follow `--` for positional arguments, except `--prompt` and `--prompt-file -`. (#5163)
+- Hovering a downloadable file over 10 MB in a terminal now shows "too large to copy contents" instead of silently dropping the copy hint. (#5162)
+- Approval cards for agent requests that launch a session into an existing conversation now display the full conversation ID on its own row. (#5316)
+
+#### 🔧 Fixed
+
+- Farhelm recognizes updated Claude Code, Codex, and Antigravity screens again. Opening Claude Code's `/model` picker no longer marks the session as waiting, and Codex and Antigravity workspace-trust prompts are detected again. (#5252)
+- Claude Code sessions now return to Idle after a background agent finishes and Claude replies, even when the reply leaves the old waiting line visible. (#5296)
+- After **Restart** starts a Claude Code session fresh with no saved conversation, **Restart** now stays unavailable until the new Claude reports its conversation ID so repeated restarts cannot discard the new conversation. (#5202)
+- The session launcher now suggests current Antigravity Gemini models (Gemini 4 Neon, Gemini 4 Carbon, and Gemini 4 Hydrogen) instead of removed models. Saved commands or templates naming an old model without an explicit agent now ask you to pick an agent. (#5217)
+- **Stop** and **Delete** now end commands started by new OpenCode 2.x sessions instead of leaving them running until another session stops. Custom commands and wrappers must pass through `--standalone` (which conflicts with `--server`), and running sessions keep their old behavior. (#5295)
+- Choosing a model for a new OpenCode 2.x session no longer makes OpenCode exit with an unrecognized flag. If the host or a wrapper already sets `OPENCODE_CONFIG_CONTENT`, leaving **Model** blank avoids an early exit, and **Replace with…** rebuilds older sessions' commands. (#5302)
+- Standalone terminal file paths now stay clickable next to punctuation-ended lines, box-drawing or ASCII dividers, and other `~/` paths instead of being wrongly joined across lines. Paths wrapped right after `.`, another sentence mark, or `:` are no longer joined. (#5378)
+- A slow Shift-Cmd-click file copy from a terminal no longer overwrites something you copied inside Farhelm while it was loading, showing "Copy skipped: a newer copy was started" instead. A refused second copy no longer cancels the first. (#5203, #5515)
+- A terminal's file status line now keeps a copy failure visible when a download finishes behind it, and returns to "Downloading…" once a copy message clears while a download is still running. (#5509)
+- A terminal tab whose terminal host was force-ended no longer stays in the tab strip or blocks **Stop** and **Delete** while leftover process cleanup retries. (#5489)
+- Closing a terminal tab now follows the **Skip session confirmations** setting that was on screen when you pressed, and `Cmd+W` pressed just as a session becomes unavailable no longer deletes the session before its card appears. (#5519)
+- **Stop and suspend** on a sandbox or container session with no open terminal tabs no longer claims it will close terminal tabs. (#5488)
+- A terminal or Antigravity (ACP) stream that keeps sending undecodable messages now stops after six retries with an error line and **Reconnect** button instead of reconnecting forever. (#5527)
+- In the Mac app, clicking or Cmd-clicking a terminal `localhost` link before Farhelm knows the session's host or paints the remote tunnel preview now refuses with an explanation instead of opening the wrong service. (#5331, #5337)
+- Clicking a link in a terminal or Antigravity (ACP) reply is now refused with an explanation when its destination box is partly covered by the quick-launch indicator, bottom launch status, or a tooltip. (#5555)
+- In the Mac app, tunnel errors that happen while viewing another session now stay visible when you return until dismissed, and the busy-tunnel message no longer vanishes as soon as an in-flight close finishes. (#5529, #5561)
+- In the Mac app, renaming a host now updates its open sessions' tunnel hovers, list, button, and error messages right away. (#5570)
+- In the Mac app, the first-tunnel security warning now stays open while saving your **Allow tunnels** choice so any save error appears in place for retry. (#5580)
+- In the Mac app, screen readers can now read the full **Allow tunnels** security warning, and `Shift+Tab` from **Cancel** moves focus to the warning for keyboard scrolling. (#5340)
+- Uninstalling Farhelm from a remote Mac now stops if mounted volumes cannot be listed, preventing accidental deletion of files on a volume mounted inside Farhelm's installation folder. (#5322)
+- Automatic remote-host updates now run in their own single-host slot so slow background updates no longer stall manual **Add host**, **Update**, **Uninstall**, or new sandbox and container launches. Updates whose SSH sign-in check just succeeded still start right away without taking those slots. (#5425)
+- A host left at **Sign-in needed** now stays there across helm restarts and after a failed Tailscale toggle instead of re-prompting at every launch. Hosts already waiting before upgrading are tried once more. (#5204, #5438)
+- Changing a host's destination while Farhelm is still checking the old one no longer stamps the old destination's refusal onto the updated host. (#5432)
+- A host needing a required update now keeps its **Update required** row and **Update** button in the attention list (and stays red when blocked) even when credentials failed to deliver or a prior update failed. (#5447)
+- Credential delivery failure messages now name a renamed host by its current alias instead of its old name or address. (#5440)
+- New sandbox and container launches whose combined title, command, and prompt exceed 64 KiB are now refused before creating the environment, avoiding unnecessary sandbox billing. Checkout launches right at the limit can still be caught after creation once host paths are known. (#5428)
+- The Trash button now keeps rechecking a host freeing disk space even after a transient read failure instead of staying stuck in its removing state. (#5200)
+- Bulk **Restart/Replace** now skips marked sessions whose conversation just became resumable or that were unavailable on screen even if their host reconnects as you click. (#5317, #5334)
+- **Delete** and **Replace** now refuse to close a terminal tab opened after the session showed no open tabs, even when confirmations are skipped. (#5325)
+- The ntfy note in **Settings → Notifications** now discloses that blocked-agent alerts include the agent's own reason text. (#5201)
+- The helm now finishes a `farhelm agent notify` alert even if the host disconnects mid-request, and over-long notify reasons consistently report the 500-character limit. (#5434, #5439)
+- Pressing Enter on a highlighted template or recent setup as the launcher window narrows now warns that the choice is no longer available instead of dropping Enter or acting on the wrong session. (#5320, #5475)
+- **Replace with** no longer replaces a session before a loading template or in-flight session operation finishes displaying. (#5328)
+- Answering **Start, and don't ask again on this host** on a YOLO prompt now keeps the launcher open until the setting saves and clears stale launch refusals when their panel closes. (#5479, #5481)
+- Answering **Start, and don't ask again on this host** when a sandbox or container suspends now saves the setting and wakes the host to launch on verified hosts instead of aborting. (#5487)
+- Highlighted recent setups in the launcher now show their full scrollable wrapper prefix below the results. (#5467)
+- Custom agents sharing a display name now show their ID in parentheses in recent setups, and right-to-left text in saved launcher values no longer scrambles surrounding labels. (#5473, #5503)
+- Arrow-key selection in the launcher's model list now stays on the same row as models load. (#5504)
+- Clicking a launcher search result that disappears mid-press no longer activates the row that shifts into its place. (#5517)
+- In **Templates**, pressing Delete as a template finishes saving or clicking field controls as another template opens can no longer delete or edit the wrong template. (#5324, #5506)
+- Command templates can no longer be saved declaring Bash, Zsh, or Antigravity (ACP) in **Templates** or the CLI. (#5522)
+- Hidden characters in a template's Custom approval flags now display as visible read-only escapes in the template editor. (#5423)
+- On macOS, closing button-opened dialogs and menus now returns keyboard focus to where it was before (such as your terminal) instead of the clicked button. (#5208)
+- Marked-session actions such as Pin, Mute, Mark read, or moving to an existing group now keep keyboard focus in the terminal. (#5505)
+- **Keep editing** or Escape on Templates' unsaved-changes prompt now returns focus to the field you were editing. (#5550)
+- A refused host removal now keeps focus where you moved it, and launcher template shortcuts that remove the focused control send typing to the search box. (#5207, #5209)
+- When Settings stays open on close after a refused save or missed credential delivery, it now scrolls to the reason. (#5470)
+- **Discard** on Settings' close prompt now switches to any draft that changed while the prompt was open, and saving on close no longer closes over an active leftover sandbox or container delete. (#5478, #5483)
+- Settings search now keeps your selected row when custom agents change in the background. (#5476)
+- Held clicks on a custom agent's Save or Discard button in Settings now stay bound to that page. (#5453)
+- Pressing Space after a workspace-trust change fails to save can no longer turn trust on unintentionally. (#5310)
+- **Rename** now shows hidden characters in existing session or group titles as visible escapes such as `<U+200B>`. (#5507)
+- The Welcome dialog (**Help → Welcome**) no longer shows the inert `⌘N` hint on **Start a session**. (#5510)
+- Screen readers now announce the header hints in the quick switcher and template list as one sentence instead of loose key names and words. (#5486)
+- `farhelm custom-agent report-conversation --help` now prints help instead of nothing, and `--prompt-file -` fails immediately on invalid flags instead of waiting on stdin. (#5165)
+- `farhelm agent clone` refusals now suggest only **Clone** instead of destructive **Replace with**. (#5495)
+- The fresh-install feedback hint now points to the `?` button at the bottom of the navigation rail, and CLI help no longer includes internal spec references. (#5394)
+
+</details>
+
 ## v0.46.0 - 2026-11-27
 
 ### 🚀 Added
