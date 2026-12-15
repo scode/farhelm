@@ -13791,34 +13791,138 @@ fn a_long_description_never_cuts_the_origin_pill() {
 /// yet, shaped in the pill's type, with the pill's padding and border, fits the origin slot.
 #[test]
 fn every_origin_name_fits_the_pill_slot() {
-    use super::slash::{
-        FARHELM_NAME, ORIGIN_WIDTH, PILL_BORDER, PILL_PAD_X, PILL_TEXT_SIZE, PILL_WEIGHT,
-        UNKNOWN_AGENT_NAME,
-    };
+    use super::slash::{FARHELM_NAME, ORIGIN_WIDTH, UNKNOWN_AGENT_NAME};
     crate::launcher::view_tests::with_real_text_system(|cx| {
-        let h = harness(cx);
+        let mut h = harness(cx);
         let names = farhelm_proto::LaunchHarness::ALL
             .iter()
             .map(|&harness| crate::harness::name(harness))
             .chain([FARHELM_NAME, UNKNOWN_AGENT_NAME]);
         for name in names {
-            let run = gpui::TextStyle {
-                font_family: crate::assets::UI_FONT.into(),
-                font_weight: PILL_WEIGHT,
-                ..gpui::TextStyle::default()
-            }
-            .to_run(name.len());
-            let text = f32::from(h.cx.update(|window, _| {
-                window
-                    .text_system()
-                    .shape_line(name.to_owned().into(), px(PILL_TEXT_SIZE), &[run], None)
-                    .width
-            }));
-            assert!(text > 0., "the premise: {name:?} shaped to some width");
-            let pill = text + 2. * (PILL_PAD_X + PILL_BORDER);
+            let pill = pill_width(&mut h, name);
             assert!(
                 pill <= ORIGIN_WIDTH,
                 "{name:?} needs {pill} px, the slot holds {ORIGIN_WIDTH}"
+            );
+        }
+    });
+}
+
+/// The width a slash-menu row pill holding `name` takes: the name shaped in the pill's type by the text system `h`
+/// draws with, plus the pill's padding and border on each side. Meaningful only under the real text system; the test
+/// one gives every glyph the same made-up width.
+fn pill_width(h: &mut Harness, name: &str) -> f32 {
+    use super::slash::{PILL_BORDER, PILL_PAD_X, PILL_TEXT_SIZE, PILL_WEIGHT};
+    let run = gpui::TextStyle {
+        font_family: crate::assets::UI_FONT.into(),
+        font_weight: PILL_WEIGHT,
+        ..gpui::TextStyle::default()
+    }
+    .to_run(name.len());
+    let text = f32::from(h.cx.update(|window, _| {
+        window
+            .text_system()
+            .shape_line(name.to_owned().into(), px(PILL_TEXT_SIZE), &[run], None)
+            .width
+    }));
+    assert!(text > 0., "the premise: {name:?} shaped to some width");
+    text + 2. * (PILL_PAD_X + PILL_BORDER)
+}
+
+/// Why: the current-choice pill's slot is fixed and clips what does not fit, like the origin pill's, so a wording
+/// change or a wider UI font could cut the very marker the slot exists to keep whole (R-44AXK). Fitting is a matter of
+/// text layout, hence the real text system (R-VE9DD).
+///
+/// Spec: the current-choice pill's word, shaped in the pill's type with its padding and border, fits its slot.
+#[test]
+fn the_current_choice_marker_fits_its_slot() {
+    use super::slash::{CURRENT_TEXT, CURRENT_WIDTH};
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let pill = pill_width(&mut h, CURRENT_TEXT);
+        assert!(
+            pill <= CURRENT_WIDTH,
+            "{CURRENT_TEXT:?} needs {pill} px, the slot holds {CURRENT_WIDTH}"
+        );
+    });
+}
+
+/// Why: the triage of `trailing-slash-long-options`. A value command's choice row wrote its "· current" marker after
+/// the choice's name and ID, inside the words the menu cuts at its edge, so with long names sharing a start the marker
+/// and whatever told the names apart were cut off, and the row's hover help said only "Switch the agent to this
+/// model". The maintainer decided the marker goes in a pill the cut never reaches and the help names the choice whole
+/// (R-QHC43, R-44AXK, R-4J7VJ, R-95RYK). Truncation is a matter of text layout, hence the real text system (R-VE9DD).
+///
+/// Spec: with two models whose names are far longer than the menu is wide and differ only at the end, the second
+/// current, `/model ` lists both, the current one's label still ending " · current". The current row's words are cut
+/// with an ellipsis, and its "current" pill draws whole, inside the row, to the right of the words. Hovering each row
+/// shows help naming that choice's whole name and ID.
+#[test]
+fn a_long_current_choice_keeps_its_marker_and_its_help_names_it_whole() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let mut meta = settings();
+        let stem = "Gemini 4 Neon Experimental Long Context Thinking Preview Build ";
+        let older = format!("{stem}2025-06");
+        let newer = format!("{stem}2025-09");
+        meta.config_options[0] = option(
+            "model",
+            ConfigCategory::Model,
+            "preview-09",
+            &[("preview-06", &older), ("preview-09", &newer)],
+        );
+        h.attach(advertising(snapshot(Vec::new(), None, Vec::new()), meta));
+        h.choose();
+        h.type_in("/model ");
+        assert_eq!(
+            h.menu_rows(),
+            [
+                format!("{older} (preview-06)"),
+                format!("{newer} (preview-09) · current"),
+            ],
+            "the premise: both choices listed, the second current"
+        );
+
+        let id = "direct-agent-slash-choice-preview-09";
+        let pill = h.only_line(&super::slash::current_pill_id(id));
+        let nodes = test_support::frame(h.cx);
+        let words: Vec<_> = crate::session_list::tests::texts_within(&nodes, id)
+            .into_iter()
+            .filter(|line| line.text != pill.text)
+            .collect();
+        let [words] = words.as_slice() else {
+            panic!("expected one line of words, got {words:?}");
+        };
+        let row = test_support::bounds(h.cx, id);
+        // The drawn line holds the host sentence's direction isolates around the agent's parts.
+        assert!(
+            words.text.contains("Gemini") && words.text.ends_with('…'),
+            "the premise: the words are cut: {words:?}"
+        );
+        assert_eq!(pill.text, super::slash::CURRENT_TEXT);
+        assert!(
+            pill.bounds.left() >= words.bounds.right()
+                && pill.bounds.right() <= row.right()
+                && pill.visible_bounds.size.width + px(0.5) >= pill.bounds.size.width,
+            "the pill is whole, inside the row, after the words: {pill:?} {words:?} in {row:?}"
+        );
+
+        for (row_id, help) in [
+            (
+                "direct-agent-slash-choice-preview-06",
+                format!("Set the agent's model to {older} (preview-06)"),
+            ),
+            (id, format!("Set the agent's model to {newer} (preview-09)")),
+        ] {
+            // Rest on the row's words, clear of the pill, so the row's own help is what shows.
+            let bounds = test_support::bounds(h.cx, row_id);
+            h.rest_on(gpui::point(bounds.left() + px(40.), bounds.center().y));
+            advance(h.cx, crate::layers::HOVER_DELAY);
+            assert_eq!(
+                h.cx.update(|window, cx| crate::layers::shown_tooltip(window, cx))
+                    .map(|shown| shown.text.to_string()),
+                Some(help),
+                "hovering {row_id} names its choice whole"
             );
         }
     });

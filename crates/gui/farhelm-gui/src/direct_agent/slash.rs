@@ -167,7 +167,7 @@ const PART_GAP: f32 = 7.;
 pub(crate) const ORIGIN_WIDTH: f32 = 124.;
 
 /// The origin pill's type size and weight, and its padding and border on each side: what, with the name's shaped
-/// width, decides whether a pill fits [`ORIGIN_WIDTH`].
+/// width, decides whether a pill fits its slot ([`ORIGIN_WIDTH`], [`CURRENT_WIDTH`]).
 pub(crate) const PILL_TEXT_SIZE: f32 = 11.;
 pub(crate) const PILL_WEIGHT: FontWeight = FontWeight::MEDIUM;
 pub(crate) const PILL_PAD_X: f32 = 6.;
@@ -175,6 +175,19 @@ pub(crate) const PILL_BORDER: f32 = 1.;
 
 /// The width a command row's words are cut to: [`TEXT_WIDTH`] less the mark, the origin slot and the gaps between.
 const COMMAND_TEXT_WIDTH: f32 = TEXT_WIDTH - MARK_WIDTH - ORIGIN_WIDTH - 2. * PART_GAP;
+
+/// The word on the pill that marks a value command's current choice.
+pub(crate) const CURRENT_TEXT: &str = "current";
+
+/// The slot the current choice's row keeps for its [`CURRENT_TEXT`] pill at its right, for the reason the origin pill
+/// has one: a marker written after a long choice name was cut off with the end of the name, so a list of long names
+/// sharing a start showed neither which was current nor, often, what told them apart. The row's hover help carries the
+/// whole name and ID. The slot clips what does not fit; a test measures the word against it.
+pub(crate) const CURRENT_WIDTH: f32 = 64.;
+
+/// The width the current choice's name is cut to: [`TEXT_WIDTH`] less its pill's slot and the gap before it. The other
+/// choices keep the whole [`TEXT_WIDTH`], having no pill to make room for.
+const CURRENT_CHOICE_TEXT_WIDTH: f32 = TEXT_WIDTH - CURRENT_WIDTH - PART_GAP;
 
 /// The name the menu gives Farhelm's own commands: their section header, their pill and the start of their accessible
 /// names.
@@ -2023,18 +2036,23 @@ pub(crate) fn origin_pill_id(row: &str) -> SharedString {
     format!("{row}-origin").into()
 }
 
+/// The element id of the [`CURRENT_TEXT`] pill on the current choice's row, whose id is `row`.
+pub(crate) fn current_pill_id(row: &str) -> SharedString {
+    format!("{row}-current").into()
+}
+
 /// The quiet section header over a run of `origin`'s rows: the component layer's option heading, which labels the run
 /// without becoming an option, so the arrows and Enter never land on it.
 fn heading(origin: Origin, agent: AgentOrigin, palette: &Palette) -> AnyElement {
     option_heading(heading_id(origin), agent.name(origin), palette)
 }
 
-/// The pill naming a command row's origin: one neutral treatment for Farhelm and the agent alike, never a warning's
-/// colors, since an agent's command is no danger in itself; only telling the two apart matters. It is the quick
-/// switcher's "opens New" tag's shape and inks, quiet at rest and inverse on the highlighted row, where the rest
-/// cannot be read on the accent fill. It draws app words only (Farhelm's name or the harness's product name), never
-/// anything the agent wrote, and is named by its row's label, which opens with the same name.
-fn origin_pill(
+/// A row's pill: a command row's origin (Farhelm's name or the harness's product name) or the current choice's
+/// [`CURRENT_TEXT`]. One neutral treatment for every pill, never a warning's colors: an agent's command is no danger in
+/// itself, and only telling rows apart matters. It is the quick switcher's "opens New" tag's shape and inks, quiet at
+/// rest and inverse on the highlighted row, where the rest cannot be read on the accent fill. It draws app words only,
+/// never anything the agent wrote, and is named by its row's label, which carries the same words.
+fn row_pill(
     id: SharedString,
     name: &'static str,
     selected: bool,
@@ -2066,7 +2084,9 @@ fn origin_pill(
 }
 
 /// One row: the command or choice as a host sentence (the agent's parts escaped, R-67S0N) cut at the menu's computed
-/// width, named by that sentence, with hover help in the app's own words. A command row also shows whose it is
+/// width, named by that sentence, with hover help saying what a click does (a choice's help also names the choice
+/// whole, which the cut may hide). The current choice keeps its marker in a [`CURRENT_TEXT`] pill of its own after the
+/// words, which the cut never reaches, and its label ends " · current". A command row also shows whose it is
 /// ([`Origin`]): its mark before the words, its pill in a slot of its own after them, and its accessible name opening
 /// with the same name ("Farhelm command: /clear — …"), the app's words put before the sentence and never into it
 /// (R-N9C6S). A click runs it if the menu and draft it was pressed in, and the connection it was drawn over, still
@@ -2084,7 +2104,7 @@ fn row(
     let (words, help) = match &entry {
         Entry::Builtin(builtin) => (
             words.text(format!("/{} — {}", builtin.name(), builtin.description())),
-            builtin.description().to_owned(),
+            HoverHelp::tooltip(builtin.description()),
         ),
         Entry::Agent { name, description } => {
             let words = words.text("/").host(&HostText::from_host(name.as_str()));
@@ -2096,41 +2116,38 @@ fn row(
             };
             (
                 words,
-                "Send this command to the agent as a prompt".to_owned(),
+                HoverHelp::tooltip("Send this command to the agent as a prompt"),
             )
         }
         Entry::Choice {
             command,
-            id,
+            id: choice,
             name,
-            active,
             ..
         } => {
-            let words = words.host(&HostText::from_host(name.as_str()));
-            let words = if id == name {
-                words
-            } else {
-                words
-                    .text(" (")
-                    .host(&HostText::from_host(id.as_str()))
-                    .text(")")
-            };
-            let words = if *active {
-                words.text(" · current")
-            } else {
-                words
-            };
-            (
-                words,
-                format!("Switch the agent to this {}", command.setting()),
-            )
+            // The help names the choice whole, which the row may have cut (R-95RYK): the agent's name and ID go in as
+            // host parts of a sentence, never formatted into the app's words.
+            let help = choice_words(
+                HostSentence::new(SharedString::from(format!("{id}-help")))
+                    .text(format!("Set the agent's {} to ", command.setting())),
+                choice,
+                name,
+            );
+            (choice_words(words, choice, name), HoverHelp::sentence(help))
         }
     };
     let origin = entry.origin();
+    let current = matches!(entry, Entry::Choice { active: true, .. });
+    // The current choice's marker is a pill outside the words, so the cut never reaches it, but its label still says
+    // so in words, as the row did before the pill: a screen reader hears it where it always did.
     let label = match origin {
         Some(origin) => words
             .clone()
             .prepend_text(origin_prefix(agent.name(origin)))
+            .accessible_name(),
+        None if current => words
+            .clone()
+            .text(format!(" · {CURRENT_TEXT}"))
             .accessible_name(),
         None => words.accessible_name(),
     };
@@ -2149,21 +2166,26 @@ fn row(
                         .truncate()
                         .child(words.named_by_parent()),
                 )
-                .child(
-                    div()
-                        .flex_none()
-                        .w(px(ORIGIN_WIDTH))
-                        .flex()
-                        .justify_end()
-                        .overflow_hidden()
-                        .child(origin_pill(
-                            origin_pill_id(&id),
-                            agent.name(origin),
-                            selected,
-                            palette,
-                        )),
-                )
+                .child(pill_slot(
+                    ORIGIN_WIDTH,
+                    row_pill(origin_pill_id(&id), agent.name(origin), selected, palette),
+                ))
         }
+        None if current => div()
+            .flex()
+            .items_center()
+            .gap(px(PART_GAP))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(CURRENT_CHOICE_TEXT_WIDTH))
+                    .truncate()
+                    .child(words.named_by_parent()),
+            )
+            .child(pill_slot(
+                CURRENT_WIDTH,
+                row_pill(current_pill_id(&id), CURRENT_TEXT, selected, palette),
+            )),
         None => div()
             .flex_none()
             .w(px(TEXT_WIDTH))
@@ -2171,7 +2193,7 @@ fn row(
             .child(words.named_by_parent()),
     };
     let view = view.clone();
-    OptionRow::new(id, label, HoverHelp::tooltip(help), Role::ListBoxOption)
+    OptionRow::new(id, label, help, Role::ListBoxOption)
         .in_popover()
         .compact()
         .selected(selected)
@@ -2180,6 +2202,31 @@ fn row(
             let entry = entry.clone();
             let _ = view.update(cx, |view, cx| view.click_slash_entry(&entry, window, cx));
         })
+}
+
+/// A slot `width` wide at a row's right holding `pill` against its right edge. The slot's width is fixed so the words
+/// before it can be cut at a computed width (R-44AXK) that never reaches the pill, and it clips a pill wider than
+/// itself rather than growing; the tests measure each pill's words against their slot.
+fn pill_slot(width: f32, pill: impl IntoElement) -> impl IntoElement {
+    div()
+        .flex_none()
+        .w(px(width))
+        .flex()
+        .justify_end()
+        .overflow_hidden()
+        .child(pill)
+}
+
+/// `sentence` followed by a choice: its name, then its ID in parentheses when the two differ, both as the agent's
+/// escaped parts (R-67S0N). The row and its hover help name a choice alike through this, so the help shows exactly
+/// what the row would if it were not cut.
+fn choice_words(sentence: HostSentence, id: &str, name: &str) -> HostSentence {
+    let sentence = sentence.host(&HostText::from_host(name));
+    if id == name {
+        sentence
+    } else {
+        sentence.text(" (").host(&HostText::from_host(id)).text(")")
+    }
 }
 
 /// The words a command row's accessible name opens with, for a row whose origin is named `name`: a screen reader hears
