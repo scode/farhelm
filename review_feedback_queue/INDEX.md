@@ -13,9 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-slash-hidden-recall.md`](trailing-slash-hidden-recall.md) — Recalling a command can put invisible
-  agent-supplied text into the prompt editor.
-
 - [`trailing-slash-literal-escape.md`](trailing-slash-literal-escape.md) — Recalling an escaped command name can send a
   different command with the same visible spelling.
 
@@ -184,10 +181,6 @@ consequences.
 - [`trailing-import-colliding-ssh-host-keeps-grants-and-creds.md`](trailing-import-colliding-ssh-host-keeps-grants-and-creds.md)
   — Importing an SSH host whose identity matches this machine strips its identity without clearing its permission grants
   or credential choices.
-
-- [`trailing-put-back-spaced-command-unescaped.md`](trailing-put-back-spaced-command-unescaped.md) — Recalling or
-  putting back a spaced agent command leaves bidi and invisible characters unescaped in the prompt editor (borderline
-  `highest`/`high`; overlaps `trailing-slash-hidden-recall.md` / `prompt-history-drafts.md` PR 01 on Part 2).
 
 - [`trailing-slash-menu-click-on-unshown-frame.md`](trailing-slash-menu-click-on-unshown-frame.md) — Slash menu click
   handler (`press_slash_menu`/`click_slash_entry`) accepts clicks on a dirty, unshown frame where `/clear` shifted under

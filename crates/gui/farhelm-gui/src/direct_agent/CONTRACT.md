@@ -42,8 +42,8 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   named beside a draft (uncertain after `/clear`); new runs and closed sessions drop it with a note.
 - R-48NJ4: An undecodable binary frame or a catch-up shape breach (each attachment starts with its one snapshot) is a
   protocol fault the surface restarts on the terminal's fault ladder, ending on a red "Agent stream error" band.
-- R-67S0N: Beyond R-TVR0D, all agent/host text renders through the host-text element and slash completions enter the
-  editor in escaped spelling.
+- R-67S0N: Beyond R-TVR0D, all agent/host text renders via the host-text element; completions and restored command names
+  enter the editor escaped.
 - R-MVNCQ: The experimental notice and `· exp` come only from the session's launch harness being experimental, never
   from a harness's name.
 - R-P8XKC: Enter sends the prompt (completed attachments alone count), runs a closed-menu built-in (but a Tab-completed
@@ -213,11 +213,13 @@ Beyond R-TVR0D and R-07RYQ: transcript rows, the ask bar's title and option labe
 configuration choices' names and IDs) and their accessible names, the status line's mode, model and effort, and a
 command's refusal that quotes a typed value are drawn as host sentences, and Tab puts a command or choice in the editor
 in its escaped spelling, never raw, so the agent's text is escaped and direction-isolated and the app's own words around
-it stay plain. A prompt the editor gets back (a history walk, a put-back after a reattach, a retraction) shows a leading
-`/word` holding an invisible or direction-changing character in that spelling too, whether or not the agent still
-advertises the command (R-3K9DF's editor exception). Agent text is split at its line breaks, and its tabs expanded,
-before it becomes a row, so a reply's paragraphs stay paragraphs and only characters that are not layout show as
-escapes.
+it stay plain. A prompt the editor gets back (a history walk, a put-back after a reattach, a retraction) shows the
+entire leading command name, including words after spaces, with invisible or direction-changing characters in that
+spelling too, whether or not the agent still advertises the command (R-3K9DF's editor exception), while one that went
+out as the user typed it holds no name Farhelm wrote and comes back exactly as it went; where Farhelm has no record of
+where an older prompt's name ends, it shows in that spelling every such character the name could hold, the user's own
+included (R-51AQN). Agent text is split at its line breaks, and its tabs expanded, before it becomes a row, so a reply's
+paragraphs stay paragraphs and only characters that are not layout show as escapes.
 
 enforced_by: test:tests.rs::prompts_prose_and_diffs_are_drawn_escaped,
 test:tests.rs::the_ask_bar_shows_escaped_choices_and_answers_with_the_option_it_showed,
@@ -225,6 +227,10 @@ test:tests.rs::the_menu_and_the_status_line_draw_the_agents_names_escaped,
 test:tests.rs::tab_completes_the_agents_names_escaped_and_sending_reads_them_back,
 test:tests.rs::a_recalled_or_put_back_command_prompt_shows_the_agents_name_escaped,
 test:tests.rs::a_recalled_prompt_shows_a_withdrawn_commands_name_escaped,
+test:tests.rs::a_recalled_multiword_command_shows_its_whole_name_escaped,
+test:tests.rs::a_put_back_multiword_command_shows_its_whole_name_escaped,
+test:tests.rs::a_recalled_prompt_with_an_unproven_name_shows_every_hidden_character,
+test:tests.rs::old_history_without_a_record_shows_a_joined_emoji_escaped,
 test:tests.rs::a_cleared_draft_holding_a_completed_command_is_recalled_as_it_was
 
 ### R-MVNCQ: Experimental marks come from the launch harness
@@ -296,7 +302,9 @@ test:tests.rs::a_retracted_command_prompt_comes_back_escaped_and_stays_a_prompt,
 test:tests.rs::a_recalled_agent_clear_stays_a_prompt,
 test:tests.rs::a_typed_clear_cleared_and_recalled_still_runs_farhelms_clear,
 test:tests.rs::an_agent_clear_put_back_after_a_reattach_stays_a_prompt,
-test:tests.rs::typing_over_a_recalled_agent_clear_hands_it_to_farhelms_clear
+test:tests.rs::typing_over_a_recalled_agent_clear_hands_it_to_farhelms_clear,
+test:tests.rs::a_cut_back_old_recalled_prompt_with_a_hidden_argument_stays_a_prompt,
+test:tests.rs::a_paste_into_an_old_recalled_prompts_hidden_argument_keeps_it_a_prompt
 
 ### R-XJGTX: The surface follows the terminal text size
 
