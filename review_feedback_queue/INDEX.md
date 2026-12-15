@@ -194,9 +194,6 @@ consequences.
   — The direct-agent prompt editor reads the clipboard synchronously on paste, breaking file and screenshot attachments
   on Wayland and pasting text labels instead of images on macOS.
 
-- [`trailing-slash-reappearing-pick.md`](trailing-slash-reappearing-pick.md) — Enter can send a command and files while
-  the menu still asks you to choose again.
-
 - [`trailing-slash-hover-target.md`](trailing-slash-hover-target.md) — Enter can act on a different command from the one
   under the pointer.
 

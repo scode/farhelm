@@ -359,5 +359,13 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   note. Before, both cases scrolled the default into view and said nothing, so a refused Enter read as a lost key.
   Source: the maintainer's planning answer of 2026-12-13, carried out in PR 01 of the `direct-agent-slash-menu-origin`
   plan.
+- 2026-12-14 (R-51AQN): A pick in the open slash-command menu that Enter refused as no longer shown, and that the agent
+  then lists again, stays refused, with its note, draft and chips, until a frame drawn after the refusal and presented
+  on screen draws it highlighted, and Tab completes nothing meanwhile. The same wait applies when a menu hidden for want
+  of room comes back over a pick Enter refused while it was hidden, and when a menu is drawn over a refused completed
+  agent command the agent advertises again. Before, an earlier executor's gate-review choice let Enter run it as soon as
+  the agent listed it, and the draw GPUI makes before dispatching a key retired the note on the live rows, so a
+  relisting that landed just before Enter sent a command the screen had not shown back. Source: the maintainer's triage
+  decision of 2026-12-12, carried out in PR 02 of the `direct-agent-slash-menu-origin` plan.
 
 retired: R-89Q4W
