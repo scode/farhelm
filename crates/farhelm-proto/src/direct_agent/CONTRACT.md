@@ -224,16 +224,21 @@ start and at the end (`diff_common_lines`); a new file (no `old_text`) is all ad
 permission request's diff without the lines around its change that are identical to the byte, line breaks included
 (`diff_as_drawn`), so a small edit to a large file fits the pending budget: every line that differs in any byte stays,
 as the agent wrote it. It keeps the identical lines the viewer's comparison needs to draw what the whole texts would
-draw, and one beside a pure insertion or deletion; a new file is sent whole. That the desktop compares lines as laid out
-(`layout_lines`), drawing a change of only a tab against spaces or a line ending as none, is its own behavior, not this
-rule; the request still carries such a change. Drawing more of a diff (context, line numbers) would make the ask bar
-show less than the agent asked about. A supervisor and a desktop of other builds meet at one protocol version (R-AF6SM),
-so changing the drawing or the reduction bumps the protocol (R-BHMV9).
+draw, and one beside a pure insertion or deletion; a new file is sent whole. The reduction serves two ways of comparing
+lines, and which a viewer uses is its own behavior, not this rule: as written, line breaks included, as the desktop
+compares them, so a change of only a tab against spaces, a line ending or the final line break draws as a changed line;
+and as laid out (`layout_lines`), drawing such a change as none, as desktops before that comparison did (v0.47 among
+them), which a supervisor at the same protocol version can still serve. The request carries such a change either way. A
+viewer comparing lines any other way may need lines the reduction drops, so adopting one changes the reduction with it.
+Drawing more of a diff (context, line numbers) would make the ask bar show less than the agent asked about. A supervisor
+and a desktop of other builds meet at one protocol version (R-AF6SM), so changing the drawing or the reduction bumps the
+protocol (R-BHMV9).
 
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::a_diff_reduced_to_what_is_drawn_draws_the_same,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::a_small_edit_to_a_large_file_reduces_to_the_changed_lines,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::a_change_only_in_layout_stays_in_the_reduced_diff,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::the_ask_bar_draws_a_reduced_diff_as_the_whole_one,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_diff_shows_changes_only_in_layout_and_counts_an_empty_file_as_no_lines,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_small_edit_to_a_large_file_is_asked_about_and_a_large_one_is_not,
 review
 

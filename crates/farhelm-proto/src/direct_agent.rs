@@ -976,11 +976,13 @@ fn check_list(name: &str, len: usize) -> Result<(), DirectAgentError> {
 // ---- How a viewer draws a diff ---------------------------------------------------------------------------------------
 //
 // R-BGGMT: a viewer draws a [`ToolBody::Diff`] as its changed region alone: the lines between the longest common
-// leading and trailing lines of the old and new text, compared as laid out. The supervisor relies on that to send a
+// leading and trailing lines of the old and new text ([`diff_common_lines`]). The supervisor relies on that to send a
 // permission request's diff without the identical lines around the change ([`diff_as_drawn`]), so a whole-file diff of
 // a large file does not fill the pending requests' budget with lines nobody is shown. It drops only lines identical to
-// the byte, so a change the viewer's comparison cannot see (a tab against spaces, a line ending) still reaches the
-// request. Both sides use these functions, so the two can never disagree about which lines are drawn; a viewer that
+// the byte, so every changed line reaches the request, and it keeps what a viewer needs to draw the same region whether
+// it compares lines as written (the desktop, so a tab against spaces or a line ending shows as a change) or as laid out
+// ([`layout_lines`], which shows neither). No viewer in this tree compares as laid out any more: that is the v0.47
+// desktop's comparison, kept because such a desktop still meets supervisors at the same protocol version. A viewer that
 // starts drawing context or line numbers must change [`diff_as_drawn`] with it, under a protocol bump (R-BHMV9).
 
 /// How many columns a tab in agent text stands for when a viewer lays it out: the terminal's tab stop.
@@ -1045,12 +1047,14 @@ pub fn diff_common_lines<T: PartialEq>(old: &[T], new: &[T]) -> (usize, usize) {
 /// written, so every line that differs in any byte stays. A viewer drawing the result draws exactly what it would draw
 /// from the whole text.
 ///
-/// The viewer compares lines as laid out ([`layout_lines`]), which can count more lines as shared than exact equality
-/// does. Where its shared leading lines would reach into the identical trailing lines of the shorter text, those
-/// trailing lines are kept, unless both texts have as many lines (then the viewer draws nothing either way): cut, they
-/// could let its comparison of the cut text pair different lines and draw the change elsewhere. Where one side would be
-/// cut to nothing (a pure insertion or deletion), one identical line beside the change is kept, since an empty text is
-/// one empty line and could not stand for no lines; the viewer's comparison takes that line out again. A new file
+/// A viewer comparing lines exactly as written (the desktop) draws the same from any cut of identical lines around the
+/// change. One comparing them as laid out ([`layout_lines`]), as the v0.47 desktop does and a desktop at the same
+/// protocol version still may, can count more lines as shared than exact equality does; the keeping below is for it.
+/// Where its shared leading lines would reach into the identical trailing lines of the shorter text, those trailing
+/// lines are kept, unless both texts have as many lines (then that viewer draws nothing either way): cut, they could
+/// let its comparison of the cut text pair different lines and draw the change elsewhere. Where one side would be cut
+/// to nothing (a pure insertion or deletion), one identical line beside the change is kept, since laid out an empty
+/// text is one empty line and could not stand for no lines; either comparison takes that line out again. A new file
 /// (`old_text` absent) and a diff with no identical lines around its change come back unchanged.
 pub fn diff_as_drawn(old_text: Option<&str>, new_text: &str) -> (Option<String>, String) {
     let Some(old_text) = old_text else {
