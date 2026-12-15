@@ -2520,7 +2520,7 @@ fn an_interrupt_cannot_come_from_a_snapshot(cx: &mut TestAppContext) {
     h.choose();
     assert!(h.editor_focused());
     assert!(!h.read(|view, _| view.is_live()));
-    assert!(h.read(|view, _| view.transcript().last_prompt() == Some("history")));
+    assert!(h.read(|view, _| view.transcript().last_prompt() == Some(("history", &[][..]))));
     keys(h.cx, "escape ctrl-c");
     h.fake().replay_complete();
     settle(h.cx);
@@ -2710,6 +2710,224 @@ fn a_prompt_delivered_while_away_is_not_put_back(cx: &mut TestAppContext) {
     assert_eq!(h.read(|view, _| view.sending().map(str::to_owned)), None);
     assert!(!h.has_element(NOTE_ID), "no unsent note");
     h.send(turn_one_done());
+    assert!(h.sent().is_empty(), "nothing is resent");
+}
+
+/// Why: a prompt cut off by a reconnect goes back into the editor so the user can send it again (R-A70GF), and Enter
+/// sends whatever chips the editor holds. A review found the chips left behind: the text came back alone, so sending it
+/// again sent a prompt without its files, with nothing saying they were gone. The chips must come back under the names
+/// the user saw, too. The host makes an upload's file name shell-safe and picks a free one (R-YWXPG), so its path can
+/// read differently from the file the user offered, and a chip renamed on the way back reads as a different file.
+///
+/// Spec: with a file `Cargo.toml` uploaded to host path `/srv/up/Cargo-2.toml` and `look at this` sent with it, a
+/// reattach whose snapshot lacks the prompt puts `look at this` back in the editor with one chip for that path, named
+/// `Cargo.toml` and not `Cargo-2.toml`, kept with the draft under that name, under the unconfirmed note, and sends
+/// nothing; Enter then sends the text with the file again.
+#[gpui::test]
+fn a_cut_off_prompt_comes_back_with_its_chips_under_the_names_they_showed(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.attach_file(real_file(), "/srv/up/Cargo-2.toml");
+    let (_, labels) = h.painted();
+    assert!(
+        labels
+            .iter()
+            .any(|label| label == "Remove attachment Cargo.toml"),
+        "the premise: the chip shows the file's own name, not the host's: {labels:?}"
+    );
+    h.submit("look at this");
+    assert_eq!(
+        h.sent(),
+        [send_prompt_with("look at this", &["/srv/up/Cargo-2.toml"])]
+    );
+    assert!(h.read(|view, _| view.chips().is_empty()));
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("look at this")
+    );
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/Cargo-2.toml"]);
+    let (_, labels) = h.painted();
+    assert!(
+        labels
+            .iter()
+            .any(|label| label == "Remove attachment Cargo.toml"),
+        "the chip came back under the name it showed: {labels:?}"
+    );
+    assert!(
+        labels.iter().any(|label| label == UNSENT_TEXT),
+        "{labels:?}"
+    );
+    let kept: Vec<(String, String)> =
+        h.cx.update(|_, cx| crate::drafts::prompt("s1", cx))
+            .map(|draft| {
+                draft
+                    .attachments
+                    .into_iter()
+                    .map(|(name, path)| (name.raw().to_owned(), path))
+                    .collect()
+            })
+            .unwrap_or_default();
+    assert_eq!(
+        kept,
+        [("Cargo.toml".to_owned(), "/srv/up/Cargo-2.toml".to_owned())],
+        "the kept draft holds the chip under its name, so a view made again shows it the same"
+    );
+    assert!(h.sent().is_empty(), "nothing is resent");
+    keys(h.cx, "enter");
+    assert_eq!(
+        h.sent(),
+        [send_prompt_with("look at this", &["/srv/up/Cargo-2.toml"])]
+    );
+}
+
+/// Why: a prompt of attachments alone has empty text, and so does every other such prompt. A review found a reconnect
+/// settling one by text alone (R-A70GF): an earlier prompt of other files at the end of the snapshot's transcript made
+/// the lost one read as delivered, so it vanished, files and all, with no note. Its attachments must count as much as
+/// its text against the snapshot's newest prompts; the two tests after this one cover what the host holds and a
+/// Restart's snapshot.
+///
+/// Spec: with `/srv/up/Cargo-2.toml` attached and no text, Enter sends a prompt of the file alone. A reattach whose
+/// snapshot ends with an empty prompt carrying `/srv/up/Cargo.toml` instead puts the cut-off prompt back: the editor
+/// holds no text and the one chip, under the unconfirmed note, and nothing is resent. Sent again, and cut off again by a
+/// reattach whose snapshot ends with this very prompt, it settles as delivered: no chip, no note, nothing resent.
+#[gpui::test]
+fn an_attachment_only_prompt_cut_off_is_never_taken_for_an_earlier_one(cx: &mut TestAppContext) {
+    let earlier = DirectAgentOutput::UserPrompt {
+        text: String::new(),
+        attachments: vec!["/srv/up/Cargo.toml".into()],
+    };
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![earlier.clone()], None, Vec::new()));
+    h.choose();
+    h.attach_file(real_file(), "/srv/up/Cargo-2.toml");
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt_with("", &["/srv/up/Cargo-2.toml"])]);
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(snapshot(vec![earlier.clone()], None, Vec::new()));
+
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
+    assert_eq!(
+        h.read(|view, _| view.chips()),
+        ["/srv/up/Cargo-2.toml"],
+        "the lost prompt came back rather than reading as the earlier one"
+    );
+    let (_, labels) = h.painted();
+    assert!(
+        labels.iter().any(|label| label == UNSENT_TEXT),
+        "{labels:?}"
+    );
+    assert!(h.sent().is_empty(), "nothing is resent");
+
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt_with("", &["/srv/up/Cargo-2.toml"])]);
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(snapshot(
+        vec![
+            earlier,
+            DirectAgentOutput::UserPrompt {
+                text: String::new(),
+                attachments: vec!["/srv/up/Cargo-2.toml".into()],
+            },
+        ],
+        None,
+        Vec::new(),
+    ));
+    assert!(h.read(|view, _| view.chips().is_empty()));
+    assert_eq!(h.read(|view, _| view.sending().map(str::to_owned)), None);
+    assert!(!h.has_element(NOTE_ID), "a delivered prompt gets no note");
+    assert!(h.sent().is_empty(), "nothing is resent");
+}
+
+/// Why: the same empty-text collision as the test above, against what the host holds rather than the transcript. A
+/// reconnect settles a cut-off prompt as held when the snapshot's queue lists it (R-A70GF); matched by text alone, a
+/// different prompt of files alone waiting there made the lost one read as held, so it vanished with no note.
+///
+/// Spec: with a turn running and `/srv/up/Cargo-2.toml` attached and no text, Enter sends a prompt of the file alone. A
+/// reattach whose snapshot holds an empty prompt carrying `/srv/up/Cargo.toml` instead, and whose transcript has no
+/// prompt, puts the cut-off prompt back: no text and the one chip, under the unconfirmed note, and nothing is resent.
+#[gpui::test]
+fn an_attachment_only_prompt_cut_off_is_never_taken_for_a_held_one(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+    h.choose();
+    h.attach_file(real_file(), "/srv/up/Cargo-2.toml");
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt_with("", &["/srv/up/Cargo-2.toml"])]);
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(holding_prompts(
+        snapshot(Vec::new(), turn_one(), Vec::new()),
+        vec![farhelm_proto::direct_agent::QueuedPrompt {
+            id: 1,
+            text: String::new(),
+            attachments: vec!["/srv/up/Cargo.toml".into()],
+        }],
+    ));
+
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
+    assert_eq!(
+        h.read(|view, _| view.chips()),
+        ["/srv/up/Cargo-2.toml"],
+        "the lost prompt came back rather than reading as the held one"
+    );
+    let (_, labels) = h.painted();
+    assert!(
+        labels.iter().any(|label| label == UNSENT_TEXT),
+        "{labels:?}"
+    );
+    assert!(h.sent().is_empty(), "nothing is resent");
+}
+
+/// Why: a reattach to another run (a Restart) drops a cut-off prompt the new run's snapshot does not account for and
+/// names it, rather than handing it back under a note that would not say a different run would take it (R-A70GF). It
+/// first asks whether the snapshot shows the prompt delivered or held; asked by text alone, an empty earlier prompt of
+/// other files in the new run's transcript made a prompt of files alone look accounted for, and it was settled as
+/// delivered instead of named.
+///
+/// Spec: with `/srv/up/Cargo-2.toml` attached and no text, Enter sends a prompt of the file alone. A reattach to another
+/// run, starting, whose transcript ends with an empty prompt carrying `/srv/up/Cargo.toml`, drops it: the note says the
+/// agent restarted, the editor holds no chip, and nothing is resent.
+#[gpui::test]
+fn a_restart_names_an_attachment_only_prompt_rather_than_taking_it_for_an_earlier_one(
+    cx: &mut TestAppContext,
+) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.attach_file(real_file(), "/srv/up/Cargo-2.toml");
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt_with("", &["/srv/up/Cargo-2.toml"])]);
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(of_run(
+        FailedRun::Id([8; 16]),
+        in_phase(
+            DirectAgentPhase::Starting,
+            snapshot(
+                vec![DirectAgentOutput::UserPrompt {
+                    text: String::new(),
+                    attachments: vec!["/srv/up/Cargo.toml".into()],
+                }],
+                None,
+                Vec::new(),
+            ),
+        ),
+    ));
+
+    let note = test_support::label(h.cx, NOTE_ID).unwrap_or_default();
+    assert!(
+        note.starts_with(REPLACED_UNSENT_TEXT),
+        "the note names the prompt the restart left unsent: {note:?}"
+    );
+    assert!(h.read(|view, _| view.chips().is_empty()));
     assert!(h.sent().is_empty(), "nothing is resent");
 }
 
@@ -3400,6 +3618,83 @@ fn an_attachment_makes_the_plain_answer_keys_type_and_alt_digits_answer(cx: &mut
     keys(h.cx, "alt-2");
     assert_eq!(h.sent(), [answered("r2", "o-always")]);
     assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/Cargo-2.toml"]);
+}
+
+/// Why: only the digits 1 to 9 answer a waiting request, alone or with Alt (R-K1HWE), and the bar's line of keys
+/// already stops at 9. A review found the option buttons past the ninth still drawing `10`, `11` (or `⌥10` with a
+/// draft) beside their labels: a hint no key answers, which a user would press in vain (R-KJ5VF, R-N40W8).
+///
+/// Spec: with a request of eleven options waiting and the editor empty, the ninth option's button draws `9` beside its
+/// label, while the tenth and eleventh draw their labels and no other text. With a draft typed, the ninth draws the Alt
+/// chord with `9`, and the tenth and eleventh still draw only their labels.
+#[gpui::test]
+fn ask_options_past_the_ninth_show_no_key_hint(cx: &mut TestAppContext) {
+    use super::view::ASK_OPTION_ID;
+    use crate::session_list::tests::texts_within;
+
+    let mut h = harness(cx);
+    let options = (1..=11)
+        .map(|n| PermissionOption {
+            id: format!("o{n}"),
+            label: format!("Choice {n}"),
+            kind: PermissionOptionKind::AllowOnce,
+        })
+        .collect();
+    h.attach(snapshot(
+        Vec::new(),
+        turn_one(),
+        vec![PermissionRequest {
+            request_id: "r1".into(),
+            tool_call: None,
+            title: "Pick one".into(),
+            locations: Vec::new(),
+            body: Vec::new(),
+            options,
+        }],
+    ));
+    h.choose();
+    let option_texts = |h: &mut Harness<'_>, index: usize| -> Vec<String> {
+        let nodes = test_support::frame(h.cx);
+        texts_within(&nodes, &format!("{ASK_OPTION_ID}-{index}"))
+            .into_iter()
+            .map(|text| text.text.to_string())
+            .collect()
+    };
+    let only_labels = |texts: &[String]| texts.iter().all(|text| text.contains("Choice"));
+
+    let ninth = option_texts(&mut h, 8);
+    assert!(
+        ninth.iter().any(|text| text == "9"),
+        "the premise: the ninth option draws its digit: {ninth:?}"
+    );
+    for index in [9, 10] {
+        let texts = option_texts(&mut h, index);
+        assert!(
+            !texts.is_empty() && only_labels(&texts),
+            "option {} draws no key hint: {texts:?}",
+            index + 1
+        );
+    }
+
+    h.type_in("x");
+    let alt_nine = if cfg!(target_os = "macos") {
+        "⌥9"
+    } else {
+        "Alt+9"
+    };
+    let ninth = option_texts(&mut h, 8);
+    assert!(
+        ninth.iter().any(|text| text == alt_nine),
+        "the premise: with a draft the ninth option draws the Alt chord: {ninth:?}"
+    );
+    for index in [9, 10] {
+        let texts = option_texts(&mut h, index);
+        assert!(
+            !texts.is_empty() && only_labels(&texts),
+            "with a draft option {} still draws no key hint: {texts:?}",
+            index + 1
+        );
+    }
 }
 
 /// The physical key behind `key` (a keystroke's key name, modifiers left out), as this platform's keyboard reports it:
@@ -11639,6 +11934,73 @@ fn the_note_and_a_long_refusal_both_fit_beside_the_editor_and_outlast_a_setting_
     });
 }
 
+/// Why: R-0GZCQ: a refused submission must say why, and R-A70GF keeps the note about a prompt that may not have gone
+/// readable beside it. A review found the note hiding the editor's refusal: with a prompt put back after a reconnect,
+/// Enter on a draft too long to send, or with the link down again, did nothing visible, so Enter looked broken.
+///
+/// Spec: with `deploy it` put back in the editor by a reattach under the unconfirmed note, text that takes the draft
+/// past the prompt bound and Enter send nothing and show the too-long refusal, with the note still there. With the link
+/// then down, Enter shows the not-connected refusal instead, again with the note.
+#[gpui::test]
+fn the_editors_refusals_show_beside_the_note_about_a_prompt_put_back(cx: &mut TestAppContext) {
+    use super::view::{NOT_CONNECTED_TEXT, TOO_LONG_TEXT};
+
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.submit("deploy it");
+    assert_eq!(h.sent(), [send_prompt("deploy it")]);
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("deploy it")
+    );
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some(UNSENT_TEXT),
+        "the premise: the note says the prompt is back in the editor"
+    );
+
+    // Past the 60 KiB bound on an encoded prompt (R-7KWMV), pasted in one piece: typed, it would take minutes.
+    let long = format!("deploy it{}", " and more".repeat(8_000));
+    keys(h.cx, "end");
+    h.cx.write_to_clipboard(ClipboardItem::new_string(long[9..].into()));
+    h.cx.dispatch_action(crate::actions::Paste);
+    settle(h.cx);
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)),
+        Some(long),
+        "the premise: the paste made the draft too long to send"
+    );
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty());
+    assert_eq!(
+        test_support::label(h.cx, REFUSAL_ID).as_deref(),
+        Some(TOO_LONG_TEXT)
+    );
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some(UNSENT_TEXT),
+        "the refusal left the note"
+    );
+
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty());
+    assert_eq!(
+        test_support::label(h.cx, REFUSAL_ID).as_deref(),
+        Some(NOT_CONNECTED_TEXT)
+    );
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some(UNSENT_TEXT),
+        "the refusal left the note"
+    );
+}
+
 /// Why: "not connected" is the one editor refusal a reconnect answers. Before the refusal had a row of its own, the
 /// note a reattach writes hid it; beside that note it would tell the user the agent is still away while the surface is
 /// live again.
@@ -19206,6 +19568,72 @@ fn a_failed_setup_clears_the_not_ready_note_and_the_editor_hints(cx: &mut TestAp
     assert!(
         !labels.iter().any(|label| label.starts_with("Enter sends")),
         "{labels:?}"
+    );
+}
+
+/// Why: the note naming a prompt the agent's exit left unsent outlives a same-pane Restart, since it can be the only
+/// trace of that prompt. A review found it hiding the not-ready note there: `/model` typed while the new run started
+/// did nothing visible, though R-51AQN has that note ask the user to try again once the agent is ready (R-0GZCQ).
+///
+/// Spec: with `first` sent during a turn, the agent's exit names it in the dropped-prompt note. A Restart (a reattach to
+/// another run, starting) keeps that note; `/model carbon` and Enter there send nothing, keep the draft and show the
+/// not-ready note, with the dropped-prompt note still naming `first`.
+#[gpui::test]
+fn the_not_ready_note_shows_beside_a_dropped_prompt_after_a_restart(cx: &mut TestAppContext) {
+    use super::view::ENDED_UNSENT_TEXT;
+
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+    h.choose();
+    h.submit("first");
+    assert_eq!(h.sent(), [send_prompt("first")]);
+    h.send(DirectAgentOutput::Exited {
+        code: Some(0),
+        signal: None,
+    });
+    let dropped = format!("{ENDED_UNSENT_TEXT}first");
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some(dropped.as_str()),
+        "the premise: the exit named the prompt it left unsent"
+    );
+
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(of_run(
+        FailedRun::Id([8; 16]),
+        in_phase(
+            DirectAgentPhase::Starting,
+            snapshot(Vec::new(), None, Vec::new()),
+        ),
+    ));
+    h.choose();
+    assert!(
+        h.has_element(COMPOSER_ID),
+        "the premise: the new run's editor is drawn"
+    );
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some(dropped.as_str()),
+        "the premise: the Restart kept the note"
+    );
+    h.type_in("/model carbon");
+    // Escape closes the slash menu the typing opened, so Enter runs the typed command rather than a menu row.
+    keys(h.cx, "escape");
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty());
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/model carbon")
+    );
+    assert_eq!(
+        test_support::label(h.cx, REFUSAL_ID).as_deref(),
+        Some(NOT_READY_TEXT)
+    );
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some(dropped.as_str()),
+        "the refusal left the note"
     );
 }
 

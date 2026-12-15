@@ -607,18 +607,20 @@ test:tests.rs::a_hidden_menu_reopened_over_a_recalled_agent_clear_still_sends_th
 test:tests.rs::a_hidden_menu_refuses_an_arrow_pick_of_another_row_over_a_recalled_prompt,
 test:tests.rs::the_arrows_never_end_a_recalled_prompt,
 test:tests.rs::enter_on_a_row_arrowed_to_over_a_recalled_prompt_runs_that_row,
-test:tests.rs::a_put_back_agent_clear_stays_a_prompt_in_a_view_made_again
+test:tests.rs::a_put_back_agent_clear_stays_a_prompt_in_a_view_made_again,
+test:tests.rs::the_not_ready_note_shows_beside_a_dropped_prompt_after_a_restart
 
 ### R-K1HWE: Where the answer keys are read
 
-Beyond R-N40W8 and the GUI's R-AMSNJ: `y`, `a`, `n`, digits and Alt with a digit are read by the surface's root
-`capture_key_down`, which stops a key it takes so it never types; Kit's field binds none of them. Up, Down and Enter are
-Kit's bindings, so they reach the surface through the editor's `on_vertical_if` hook and its `Submitted` event instead.
-Every one checks the guard against `cx.background_executor().now()`, the clock the tests advance, from presentation of
-the current request and checks composition. Keys and clicks act only on that same connection, request, action details
-and ordered choices. Rebuild the option mapping and restart the 400 ms guard on any change to them. Identical redraws
-keep the guard. Refuse ambiguous or stale answers. A new connection that shows the identical request restarts the guard
-but keeps the highlighted answer; any change to the request puts the highlight back on its first answer.
+Beyond R-N40W8 and the GUI's R-AMSNJ: `y`, `a`, `n`, the digits 1 to 9 and Alt with one of them are read by the
+surface's root `capture_key_down` (an option past the ninth has no key, so neither its button nor the bar's line of keys
+shows one), which stops a key it takes so it never types; Kit's field binds none of them. Up, Down and Enter are Kit's
+bindings, so they reach the surface through the editor's `on_vertical_if` hook and its `Submitted` event instead. Every
+one checks the guard against `cx.background_executor().now()`, the clock the tests advance, from presentation of the
+current request and checks composition. Keys and clicks act only on that same connection, request, action details and
+ordered choices. Rebuild the option mapping and restart the 400 ms guard on any change to them. Identical redraws keep
+the guard. Refuse ambiguous or stale answers. A new connection that shows the identical request restarts the guard but
+keeps the highlighted answer; any change to the request puts the highlight back on its first answer.
 
 Only a fresh press answers or moves the highlighted answer. The listener reads the key-down's `is_held` and lets an
 auto-repeat, Alt with a digit included, go on to the editor unanswered, where it types as any held key does. The
@@ -651,7 +653,8 @@ test:tests.rs::the_guard_starts_when_the_request_is_shown_not_drawn,
 test:tests.rs::a_request_resolved_and_asked_again_in_one_delivery_is_a_new_request,
 test:transcript.rs::a_second_request_under_a_waiting_id_never_takes_its_record,
 test:transcript.rs::a_waiting_requests_record_outlasts_a_replayed_request_under_its_id,
-test:transcript.rs::a_resolution_cut_from_its_request_never_names_a_waiting_request
+test:transcript.rs::a_resolution_cut_from_its_request_never_names_a_waiting_request,
+test:tests.rs::ask_options_past_the_ninth_show_no_key_hint
 
 ### R-1S9PD: Attachments become chips
 
@@ -697,6 +700,7 @@ test:tests.rs::a_prompt_handed_back_during_a_walk_never_joins_the_set_aside_draf
 test:tests.rs::a_late_upload_after_a_failed_setup_keeps_its_chip_with_the_draft,
 test:tests.rs::a_file_or_image_another_program_holds_pastes_as_a_chip,
 test:tests.rs::an_image_beside_a_text_label_pastes_as_the_image,
+test:tests.rs::a_cut_off_prompt_comes_back_with_its_chips_under_the_names_they_showed,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_direct_agent_sessions_restored_tab_takes_the_carried_upload_notice
 
 ### R-F8PMQ: The draft outlives the view, not the UI session

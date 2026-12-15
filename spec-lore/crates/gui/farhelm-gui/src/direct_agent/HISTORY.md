@@ -412,5 +412,13 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   `trailing-slash-tab-setting.md`, carried out in PR 16 of the `direct-agent-slash-menu-origin` plan; keeping the menu
   closed after edits and over a recalled prompt, and opening it once Enter would run Farhelm's choice, are executor
   decisions within that scope.
+- 2026-12-15 (R-A70GF): a reattach settles a cut-off prompt against the snapshot by its text and attachments together,
+  not its text alone, narrowing the accepted gap that a lost prompt matching the last delivered one reads as delivered:
+  a prompt of attachments alone has empty text, so any earlier such prompt made it vanish, files and all, with no note.
+  A prompt this view sent comes back with its chips under the names they showed when sent, not its host files' names,
+  which the host makes shell-safe and unique. The stricter settlement of a cut-off retraction compares text and
+  attachments against the held queue, but its whole-transcript check still compares text alone, which can only name a
+  prompt rather than put it back. Source: PR 05 of the `direct-agent-surface-and-composer` plan, executing the triage
+  decision on `trailing-direct-agent-composer-attachments-and-refusals.md`.
 
 retired: R-89Q4W

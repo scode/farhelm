@@ -280,9 +280,10 @@ note says the agent restarted and names it. Your draft and the files attached to
 
 If the session reconnects and Farhelm can't tell whether a prompt on its way reached the host, you decide whether to
 send it again. Farhelm never resends it on its own. While the agent still takes prompts, Farhelm puts it back in the
-editor with a note, or names it in the note if you have typed something new. If you sent Farhelm's `/clear` while the
-prompt was on its way, you may have discarded it. In that case Farhelm names it in the note and leaves it out of the
-editor even if the editor is empty.
+editor with its attached files and a note, or, if you have typed something or attached a file since, names it in the
+note and says how many files to attach again. If you sent Farhelm's `/clear` while the prompt was on its way, you may
+have discarded it. In that case Farhelm names it in the note and leaves it out of the editor even if the editor is
+empty.
 
 If the agent has meanwhile ended, could not be set up or lost its connection to Farhelm, the prompt is dropped and
 the note names it. When the whole window shows **Reconnecting to the helm…** instead, it starts over without your
