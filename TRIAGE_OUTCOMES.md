@@ -471,34 +471,6 @@
   its index entry.
 - Execution: planned in `plans/queue/direct-agent-surface-and-composer.md`.
 
-## trailing-slash-empty-name.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed in source on main (04a8d5a6). In crates/farhelm-supervisor/src/direct_agent/acp.rs:2828-2831,
-  collect_choices sets ConfigChoice.name via option.get("name").and_then(Value::as_str).unwrap_or(value), which defaults
-  only a missing or non-string name to the ID, preserving "" or whitespace-only strings.
-  crates/farhelm-proto/src/direct_agent.rs:643-646,835-843 only checks max byte length on choice names. In
-  crates/gui/farhelm-gui/src/direct_agent/view.rs:3333-3346, DirectAgentView::current_setting falls back to
-  option.current only when no choice matches option.current; when a choice matches, it unconditionally returns
-  HostText::from_host(choice.name.as_str()). Since farhelm_proto::text::escaped("") == "" (and spaces stay spaces),
-  status_line_element (view.rs:3264-3283) renders "model " or "effort " followed by blank text both visually and in its
-  accessible name, even though the slash menu (slash.rs:790-798) still displays the choice's ID in parentheses. (Note:
-  current_mode at view.rs:3322-3329 has the same pattern if a mode's name is blank.) Relates to
-  CONTRACT/direct-agents.md R-QHC43 ("the status line shows the active model and effort alongside the mode when
-  advertised") and direct_agent/CONTRACT.md R-67S0N. Actual vendor emission of blank choice names is unverified.
-- Decision: Accepted Q2 per-item recommendation (`fix code`: Falling back to the active choice's identifier when the
-  display label is blank is a few lines of code and ensures the status line always shows the active setting instead of a
-  dangling label.) on the 2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
-- Completion criteria: In crates/gui/farhelm-gui/src/direct_agent/view.rs (current_setting, and optionally current_mode
-  for consistency), when a matched choice's escaped display text is empty or whitespace-only (checking after escaping so
-  visible escaped control/invisible characters still display as themselves), fall back to
-  HostText::from_host(option.current.as_str()), preserving R-67S0N escaping. Add a regression test in
-  crates/gui/farhelm-gui/src/direct_agent/tests.rs checking both the rendered status line text and its accessible name
-  when the active model or effort choice has a short ID and an empty or space-only name. If execution reveals
-  significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
-  drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
-
 ## trailing-slash-tab-setting.md
 
 - Outcome: `fix code`.
