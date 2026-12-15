@@ -532,6 +532,16 @@ retired: R-976QA
   the import is the user's newer answer and replaces what that confirmation is about; a leftover list's Delete question,
   about something the import leaves alone, refuses the import instead (R-818J3); decided at landing, not confirmed by
   the maintainer; source: the `config-export-import` plan's landing spec-compliance review
+- 2026-12-13 (R-9GM3R): the maintainer approved, verbatim, narrowing the one-highlight rule to dropdown and context
+  menus, with "field-driven suggestion lists (such as the launcher and quick switcher)" and a directly integrated
+  agent's slash-command menu keeping Enter on the keyboard highlight while pointer hover only shades a row for clicking,
+  so a resting pointer cannot redirect Enter; those lists already behaved that way, and the rule's earlier wording had
+  read as covering them; source: the triage decision of 2026-12-12 on the slash menu's hover target, with the wording
+  approved in the `direct-agent-slash-menu-origin` plan's planning answers of 2026-12-13. The summary then put
+  "field-driven suggestion lists" as lists whose field or picker button keeps focus, naming the launcher's folder
+  dropdown and Host picker, so that "dropdown" could not be read as taking in those two launcher lists. R-EC8PY already
+  groups their rows with the field-driven ones, and they are launcher lists in the approved detail's sense; the
+  guarantee is unchanged
 
 ## Input that arrives before the screen catches up
 

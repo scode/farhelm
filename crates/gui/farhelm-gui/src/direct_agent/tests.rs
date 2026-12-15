@@ -9400,6 +9400,55 @@ fn the_arrows_move_the_menus_highlight_and_enter_or_a_click_runs_it(cx: &mut Tes
     assert!(h.editor_focused(), "the click left focus in the editor");
 }
 
+/// Why: the slash menu is a field-driven list, not a dropdown, so a pointer resting over it only shades rows for
+/// clicking and never moves the highlight Enter runs (R-9GM3R, R-51AQN). Were hover to move it, a pointer left over
+/// Farhelm's `/clear` would turn an Enter meant for the row the arrows picked into a discard of the waiting prompts.
+///
+/// Spec: `/` highlights `/clear` and Down highlights `/model`. With the pointer then moved onto the `/clear` row (and
+/// no button held), `/model` stays highlighted, and Enter fills the editor with `/model ` and sends nothing.
+#[gpui::test]
+fn pointer_hover_never_moves_the_slash_menus_highlight(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        settings(),
+    ));
+    h.choose();
+    h.type_in("/");
+    use super::slash::{Builtin, Entry};
+    keys(h.cx, "down");
+    assert_eq!(h.highlighted(), Some(Entry::Builtin(Builtin::Model)));
+    let clear = super::slash::row_id(&Entry::Builtin(Builtin::Clear));
+    let over = test_support::frame(h.cx)
+        .into_iter()
+        .find(|node| node.element_id.as_deref() == Some(clear.as_ref()))
+        .unwrap_or_else(|| panic!("{clear} was not drawn"))
+        .bounds;
+    h.rest_on(over.center());
+    // The row's own hover help is the premise that the pointer really hovers it: only the topmost hitbox under the
+    // pointer gets it, so a row covered, clipped or scrolled out of view would fail here rather than pass vacuously.
+    advance(h.cx, crate::layers::HOVER_DELAY);
+    assert_eq!(
+        h.cx.update(|window, cx| crate::layers::shown_tooltip(window, cx))
+            .map(|shown| shown.text.to_string())
+            .as_deref(),
+        Some("Discard queued prompts and start a new conversation if idle"),
+        "the premise: the pointer hovers the `/clear` row"
+    );
+    assert!(h.editor_focused(), "the premise: the keys reach the editor");
+    assert_eq!(
+        h.highlighted(),
+        Some(Entry::Builtin(Builtin::Model)),
+        "hover left the highlight on `/model`"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some("/model ".into()));
+    assert!(
+        h.sent().is_empty(),
+        "Enter ran `/model`, not the hovered `/clear`"
+    );
+}
+
 /// Why: R-Y35VV and R-7Q1B1: plain Tab completes the menu's row only while it is open, and only from the editor; Shift+Tab
 /// is never taken, so the transcript stays reachable backwards with the menu open, and Tab there must not complete the
 /// editor's draft from afar. Once the menu is closed, Tab moves focus as in any text field.

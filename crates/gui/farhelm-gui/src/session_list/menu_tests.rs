@@ -823,10 +823,10 @@ fn down_and_up_on_the_closed_button_open_the_menu_on_its_first_and_last_command(
     assert_eq!(sent(&mut fake), []);
 }
 
-/// R-9GM3R: "A menu has one highlight, set by whichever moved last (pointer or keys), and Enter acts on it." The old
-/// app once painted two fills at once, the first command's for focus and the hovered one's for hover, and Enter then
-/// ran the focused one; `menu-highlight.spec.ts` at reference commit `24bc0580` pinned the fix ("session menu shares
-/// one highlight between hover and arrow keys"). Here a command's fill is drawn from focus alone
+/// R-9GM3R: "A dropdown or context menu has one highlight, set by whichever moved last (pointer or keys), and Enter
+/// acts on it." The old app once painted two fills at once, the first command's for focus and the hovered one's for
+/// hover, and Enter then ran the focused one; `menu-highlight.spec.ts` at reference commit `24bc0580` pinned the fix
+/// ("session menu shares one highlight between hover and arrow keys"). Here a command's fill is drawn from focus alone
 /// ([`crate::components::MenuItem`]), so one focused command is one highlight, and this pins that the pointer and the
 /// keys move that one focus. Specified: with b's menu open on Rename, the pointer entering Clone moves focus to Clone;
 /// with the pointer resting there, Down moves it to Replace with…, Up back to Clone and Up again to Pin to top, and a

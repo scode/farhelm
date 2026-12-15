@@ -194,9 +194,6 @@ consequences.
   — The direct-agent prompt editor reads the clipboard synchronously on paste, breaking file and screenshot attachments
   on Wayland and pasting text labels instead of images on macOS.
 
-- [`trailing-slash-hover-target.md`](trailing-slash-hover-target.md) — Enter can act on a different command from the one
-  under the pointer.
-
 - [`trailing-clear-identical-agent-row.md`](trailing-clear-identical-agent-row.md) — Two identical clear warnings can do
   opposite things. One discards queued work and the other sends the draft’s files.
 

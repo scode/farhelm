@@ -58994,3 +58994,32 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `ntrnkumvkmzlmotnkowpxwzwtqlukmyp`, bookmark
   `plan/direct-agent-slash-menu-origin/02-slash-reappearing-pick`,
   [#5619](https://github.com/scode/farhelm/pull/5619/changes).
+
+## trailing-slash-hover-target.md
+
+- Outcome: `fix spec`.
+- Assessment: Confirmed on main (04a8d5a6) by source inspection; no runtime execution.
+  crates/gui/farhelm-gui/src/direct_agent/slash.rs:703-707,812-826 draws SlashMenu as a Role::ListBox of OptionRow
+  controls (Role::ListBoxOption). crates/gui/farhelm-gui/src/components/option_row.rs:33 explicitly states "Hover only
+  paints: it never moves the selection, as in the old switcher", and option_row.rs:175,197-200,214-216 only changes
+  background on hover and registers on_click without moving selection. Meanwhile direct_agent/view.rs:1508-1512
+  dispatches Enter on self.slash.highlighted (moved only by arrows/Tab) or default index 0 (which is /clear on `/`).
+  Spec tension: CONTRACT/keyboard-focus.md R-9GM3R says "A menu has one highlight, set by whichever moved last (pointer
+  or keys), and Enter acts on it" (and R-ZQNZD says focus wording elsewhere yields to it), while
+  CONTRACT/direct-agents.md R-QHC43 calls it a "non-focusing command menu", layers/CONTRACT.md R-X9JFN groups it with
+  the launcher's floating lists, CONTRACT/keyboard-focus.md R-W4PPP distinguishes "pop-up suggestion lists and menus",
+  and components/CONTRACT.md R-1A6DV describes OptionRow as driven by the owning field's Up/Down and Enter. Neither
+  R-9GM3R nor R-51AQN explicitly states whether field-driven suggestion/command popovers are exempt from
+  pointer-moves-highlight. Not covered by any plan or filter.
+- Decision: Accepted Q1 per-item recommendation (`fix spec`: Field-driven autocomplete popups (like the quick switcher
+  and launcher lists) deliberately keep Enter tied to keyboard navigation so a resting mouse cursor above the editor
+  cannot unexpectedly redirect Enter to a different command; clarifying the menu rule in the spec removes the wording
+  contradiction cleanly.) on the 2026-12-12 triage page (submission 1).
+- Completion criteria: Clarify CONTRACT/keyboard-focus.md (R-9GM3R) and
+  crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md (R-51AQN) to distinguish dropdown/context menus (where pointer
+  movement moves the single highlight Enter acts on) from field-driven suggestion lists and the direct-agent
+  slash-command picker (where pointer hover shades rows for clicking without moving the keyboard highlight). Remove the
+  feedback file and its index entry.
+- Execution: Fixed as decided. Change `mryswlplkvxnmoxvkyzrtrvkwxsryuyy`, bookmark
+  `plan/direct-agent-slash-menu-origin/03-slash-hover-target`,
+  [#5621](https://github.com/scode/farhelm/pull/5621/changes).

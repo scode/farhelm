@@ -111,7 +111,10 @@ the test in R-8E0C9.
 
 **Menus**
 
-- R-9GM3R: A menu has one highlight, set by whichever moved last (pointer or keys), and Enter acts on it.
+- R-9GM3R: A dropdown or context menu has one highlight, set by whichever moved last (pointer or keys), and Enter acts
+  on it; lists whose field or picker button keeps focus (the launcher's, its folder dropdown and Host picker included,
+  and the quick switcher) and the direct-agent slash-command menu keep Enter on the keyboard highlight while pointer
+  hover only shades a row for clicking.
 - R-N1BTB: While a submenu is open its parent item stays highlighted too; the keyboard focus ring is on the focused item
   only.
 - R-G9FHQ: Keys typed before a menu finishes appearing apply in order, as if typed slowly.
@@ -546,9 +549,16 @@ enforced_by: review
 
 ### R-9GM3R: One highlight per menu
 
+Dropdown and context menus keep a single highlight moved by whichever input acted last (pointer hover or keyboard
+arrows), and Enter acts on it. Lists whose rows leave focus on their field or picker button (R-EC8PY), such as the
+launcher's search, model, folder and Host picker lists and the quick switcher, and a directly integrated agent's
+slash-command menu are exempt: pointer hover shades rows for clicking without moving the keyboard highlight that Enter
+runs, so a resting pointer cannot redirect Enter.
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::the_pointer_and_the_arrows_move_one_highlight_and_enter_runs_it,
-test:crates/gui/farhelm-gui/src/layers_tests.rs::arrows_walk_every_menu_item_and_wrap_and_the_pointer_moves_the_same_highlight
+test:crates/gui/farhelm-gui/src/layers_tests.rs::arrows_walk_every_menu_item_and_wrap_and_the_pointer_moves_the_same_highlight,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::pointer_hover_never_moves_the_slash_menus_highlight
 
 ### R-N1BTB: An open submenu's parent stays highlighted
 

@@ -367,5 +367,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   the agent listed it, and the draw GPUI makes before dispatching a key retired the note on the live rows, so a
   relisting that landed just before Enter sent a command the screen had not shown back. Source: the maintainer's triage
   decision of 2026-12-12, carried out in PR 02 of the `direct-agent-slash-menu-origin` plan.
+- 2026-12-14 (R-51AQN, R-9GM3R): R-51AQN now says that the pointer over a slash-command menu row only shades it for
+  clicking and never moves the highlight Enter and Tab act on, which is how the menu already behaved. The maintainer
+  narrowed the one-highlight menu rule to dropdown and context menus, so it no longer reads as covering this menu (root
+  history, R-9GM3R). Source: the maintainer's triage decision of 2026-12-12, with the rule wording approved in the
+  planning answers of 2026-12-13, carried out in PR 03 of the `direct-agent-slash-menu-origin` plan.
 
 retired: R-89Q4W

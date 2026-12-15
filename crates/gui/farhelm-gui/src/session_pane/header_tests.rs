@@ -1750,12 +1750,12 @@ fn a_caret_menu_walks_its_choices_and_escape_or_tab_returns_to_the_caret(cx: &mu
     assert_eq!(pending(&mut fake), []);
 }
 
-/// R-9GM3R: "A menu has one highlight, set by whichever moved last (pointer or keys), and Enter acts on it." The old
-/// `menu-highlight.spec.ts` pinned it for the split menus ("restart and replace menus keep one highlight and Enter uses
-/// the hovered choice", reference commit `24bc0580`): with two choices the arrows wrap at once while the pointer rests
-/// on the variant, which is where a hover fill of its own once lit a second item. Restart's menu stands for Replace's,
-/// which is the same menu type. The fill is read from the painted frame ([`lit`]), so a second fill fails even when
-/// focus is right.
+/// R-9GM3R: "A dropdown or context menu has one highlight, set by whichever moved last (pointer or keys), and Enter
+/// acts on it." The old `menu-highlight.spec.ts` pinned it for the split menus ("restart and replace menus keep one
+/// highlight and Enter uses the hovered choice", reference commit `24bc0580`): with two choices the arrows wrap at once
+/// while the pointer rests on the variant, which is where a hover fill of its own once lit a second item. Restart's
+/// menu stands for Replace's, which is the same menu type. The fill is read from the painted frame ([`lit`]), so a
+/// second fill fails even when focus is right.
 ///
 /// Specified, on a running session under the Linux click rule: a click on Restart's caret opens its menu on Restart,
 /// the only choice filled; the pointer entering Restart with… moves focus and the fill there; with the pointer resting

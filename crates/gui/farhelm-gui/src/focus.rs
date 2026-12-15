@@ -1761,9 +1761,9 @@ fn press_was_taken(
 }
 
 /// The pointer moved onto `item`, a control in a menu: it takes the menu's highlight, which is keyboard focus, so Up,
-/// Down and Enter go on from where the pointer is. R-9GM3R: "A menu has one highlight, set by whichever moved last
-/// (pointer or keys)". A menu item calls this when the pointer moves over it, on every platform (the click
-/// rule in [`track`] is about presses, not this).
+/// Down and Enter go on from where the pointer is. R-9GM3R: "A dropdown or context menu has one highlight, set by
+/// whichever moved last (pointer or keys)". A menu item calls this when the pointer moves over it, on every platform
+/// (the click rule in [`track`] is about presses, not this).
 ///
 /// Only inside the topmost layer: a pointer crossing a menu that is covered, or the page behind an open menu, never
 /// takes focus out of the layer on top. Pointer movement is not a press, so it does not count as the user moving on,

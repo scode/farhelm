@@ -7,7 +7,7 @@
 //!
 //! - **The highlight tracks focus.** Inside a menu, focus paints the accent fill, and the pointer moves focus onto the
 //!   item it moves over ([`focus::highlight`]), so the pointer and the arrow keys share one highlight (R-9GM3R:
-//!   "A menu has one highlight"). There is no separate hover fill: a resting pointer
+//!   "A dropdown or context menu has one highlight"). There is no separate hover fill: a resting pointer
 //!   would otherwise leave a second fill behind after an arrow-key move, which the old sheet suppressed for the same
 //!   reason. The one exception is an expanded submenu trigger, which keeps the accent fill while its submenu is open
 //!   so the user sees which item the submenu belongs to. Only actual focus draws the keyboard ring or receives a key.
