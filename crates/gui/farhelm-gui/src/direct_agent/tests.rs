@@ -6384,6 +6384,70 @@ fn the_status_line_offers_escape_only_while_a_turn_runs(cx: &mut TestAppContext)
     );
 }
 
+/// Why: the triage of `trailing-slash-key-hints`. With nothing advertised for the status line to show, it hints the
+/// editor's keys, and it kept saying "Enter sends" (and, during a turn, "Esc cancels the turn") while the slash-command
+/// menu was open, where Enter runs the highlighted row and Escape only closes the menu (R-P8XKC).
+///
+/// Spec: for an agent that advertises no mode or setting, idle and then with a turn running, `/` opens the menu and
+/// the status line names the menu's keys and neither the send nor the cancel; Escape closes the menu and the editor's
+/// hint for that state is back. A menu that is open with no room to draw a row leaves Enter and Tab to the editor, so
+/// with the pane cut to 20 px above the editor the editor's hint stands while the menu stays open.
+#[gpui::test]
+fn the_status_line_names_the_menus_keys_while_the_menu_is_open(cx: &mut TestAppContext) {
+    use super::view::SLASH_KEYS_TEXT;
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    let status = |h: &mut Harness| test_support::label(h.cx, super::view::STATUS_ID);
+    for (turn, editor_hint) in [
+        (false, "Enter sends · Shift+Enter new line"),
+        (
+            true,
+            "Enter sends · Shift+Enter new line · Esc cancels the turn",
+        ),
+    ] {
+        if turn {
+            h.send(turn_one_started());
+        }
+        assert_eq!(
+            status(&mut h).as_deref(),
+            Some(editor_hint),
+            "the premise: nothing advertised, so the editor's hint shows (turn: {turn})"
+        );
+        h.type_in("/");
+        assert!(h.menu_open(), "the premise: `/` opened the menu");
+        assert_eq!(
+            status(&mut h).as_deref(),
+            Some(SLASH_KEYS_TEXT),
+            "the open menu's keys (turn: {turn})"
+        );
+        keys(h.cx, "escape");
+        assert!(!h.menu_open(), "the premise: Escape closed the menu");
+        assert_eq!(
+            status(&mut h).as_deref(),
+            Some(editor_hint),
+            "the editor's hint is back once the menu closes (turn: {turn})"
+        );
+        keys(h.cx, "backspace");
+    }
+    // Hidden for lack of room: Enter and Tab treat the menu as closed (R-51AQN), so the hint must not name the menu's
+    // keys for them.
+    h.type_in("/");
+    let anchor = test_support::bounds(h.cx, super::slash::ANCHOR_ID);
+    h.resize(PANE.1 - f32::from(anchor.top()) + 20.);
+    assert!(h.menu_open(), "the premise: the menu is still open");
+    assert!(
+        !test_support::drawn(h.cx, super::slash::MENU_ID),
+        "the premise: no room to draw it"
+    );
+    test_support::redraw(h.cx);
+    assert_eq!(
+        status(&mut h).as_deref(),
+        Some("Enter sends · Shift+Enter new line · Esc cancels the turn"),
+        "a hidden menu leaves the editor's hint"
+    );
+}
+
 // ---- The attachment bound ------------------------------------------------------------------------------------------
 
 const ONE_REFUSED: &str = "1 file not uploaded. 0 of 32 slots were free.";
