@@ -287,19 +287,32 @@ def staged_record(record: dict) -> bool:
     return bool(record.get("staging"))
 
 
-def wrapper_script(name: str, fixtures: str) -> str:
+def wrapper_script(name: str, fixtures: str, home: Path) -> str:
     """The wrapper that stands in for the real `name` (a harness's program) in a staged run: it runs the session's
     STAGED_AGENT_SCRIPT when its working directory has one, and the fake agent's basic script otherwise, passing every
-    launch argument on. It never looks for another program of that name. Answer the supervisor's Grok version
-    check here so it doesn't start the session's replay twice or wait for a fake agent that never exits."""
+    launch argument on. It never looks for another program of that name. Answer the supervisor's preflight checks
+    here so they don't start the session's replay twice or wait for a fake agent that never exits."""
     version_check = (
         'if [ "$#" -eq 1 ] && [ "$1" = --version ]; then echo "grok 2.0.0"; exit 0; fi\n'
         if name == "grok" else ""
     )
+    # The supervisor asks Codex where to write its per-session profile before launching the terminal.
+    # Answer initialize from the run's private home even if the caller has its own CODEX_HOME.
+    home_check = ""
+    if name == "codex":
+        reply = json.dumps({"id": 0, "result": {"codexHome": str(home / ".codex")}})
+        home_check = (
+            'if [ "$#" -eq 3 ] && [ "$1" = app-server ] && [ "$2" = --listen ] && [ "$3" = stdio:// ]; then\n'
+            '  IFS= read -r request || exit 1\n'
+            f"  printf '%s\\n' {shlex.quote(reply)}\n"
+            '  exit 0\n'
+            'fi\n'
+        )
     return (
         "#!/bin/sh\n"
         f"# A staged run's stand-in for `{name}` (scripts/gui-agent.py, \"Staged runs\"). It never runs the real one.\n"
         f"{version_check}"
+        f"{home_check}"
         f'if [ -f "$PWD/{STAGED_AGENT_SCRIPT}" ]; then\n'
         f'  exec /bin/sh "$PWD/{STAGED_AGENT_SCRIPT}" "$@"\n'
         "fi\n"
@@ -319,7 +332,7 @@ def prepare_staging(run: Path, fixtures: str) -> dict:
     bin_dir.mkdir(mode=0o700)
     for name in STAGED_AGENTS:
         wrapper = bin_dir / name
-        wrapper.write_text(wrapper_script(name, fixtures))
+        wrapper.write_text(wrapper_script(name, fixtures, home))
         wrapper.chmod(0o700)
     profile = (
         "# A staged run's private login profile (scripts/gui-agent.py, \"Staged runs\"): its wrappers first on PATH.\n"
