@@ -50,7 +50,7 @@
 //! Up and Down walk the commands and wrap (the layer manager's menu context), and Home and End go to Rename and Delete
 //! ([`home_end_keys`]). The pointer entering a command moves focus there ([`MenuItem`]'s one highlight, which is
 //! focus), so the arrows go on from the command the pointer last entered, and the pointer resting on one command while
-//! the arrows move on leaves no second fill behind (R-9GM3R, "A menu has one highlight"; the old
+//! the arrows move on leaves no second fill behind (R-9GM3R, "A dropdown or context menu has one highlight"; the old
 //! `menu-highlight.spec.ts`).
 //!
 //! A menu its button opened names the button ([`focus::ReturnTo::Control`]), and Escape and every command chosen from

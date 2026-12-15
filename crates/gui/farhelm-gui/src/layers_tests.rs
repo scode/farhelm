@@ -3217,10 +3217,10 @@ fn hover_item(id: &'static str, focus: &FocusHandle) -> impl IntoElement + use<>
         .child(button(id, focus))
 }
 
-/// Why this matters: R-W4PPP has menus use their own arrow keys and R-9GM3R says "A menu has one highlight, set by
-/// whichever moved last (pointer or keys)". The old menus walked every item with the arrows and wrapped at both ends
-/// (`sidebar.spec.ts` at reference commit `24bc0580`). Tab is no substitute: on a Mac with Keyboard navigation off it
-/// skips buttons, and every menu item is one.
+/// Why this matters: R-W4PPP has menus use their own arrow keys and R-9GM3R says "A dropdown or context menu has one
+/// highlight, set by whichever moved last (pointer or keys)". The old menus walked every item with the arrows and
+/// wrapped at both ends (`sidebar.spec.ts` at reference commit `24bc0580`). Tab is no substitute: on a Mac with
+/// Keyboard navigation off it skips buttons, and every menu item is one.
 ///
 /// Specification: with Tab reaching text fields only, Down and Up in a menu move through every item and wrap at both
 /// ends, never reaching the page behind. Moving the pointer onto an item moves the highlight there, and the arrows go
