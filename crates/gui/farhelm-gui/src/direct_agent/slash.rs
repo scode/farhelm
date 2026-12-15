@@ -126,7 +126,13 @@ const ANCHOR_KEY: &str = "direct-agent-slash-anchor-state";
 const MENU_LABEL: &str = "Commands";
 
 /// The line a menu shows when nothing matches any more (the agent withdrew what was shown while it was open).
-const EMPTY_TEXT: &str = "No matching command";
+pub(crate) const EMPTY_TEXT: &str = "No matching command";
+
+/// The element id of the [`EMPTY_TEXT`] line, which carries the status role and its words as its name, as the quick
+/// switcher's "No sessions match" does: bare text in a div reaches no accessibility node, so a screen reader would meet
+/// an empty list and nothing saying why (R-R6TZG). Unlike the quick switcher's, this line sits inside the list box (the
+/// menu surface itself), which some screen readers may announce as an empty list before reaching it.
+pub(crate) const EMPTY_ID: &str = "direct-agent-slash-empty";
 
 /// How wide the menu is drawn, in pixels: a computed width rather than one taken from its content, so up to
 /// [`farhelm_proto::direct_agent::DIRECT_AGENT_MAX_LIST`] rows never make layout shape each label to size the list
@@ -1978,7 +1984,15 @@ impl Render for SlashMenu {
         if shown.entries.is_empty() {
             let dim = theme::color(theme::palette(cx).fg_1);
             return list
-                .child(div().px(px(7.)).text_color(dim).child(EMPTY_TEXT))
+                .child(
+                    div()
+                        .id(EMPTY_ID)
+                        .role(Role::Status)
+                        .aria_label(EMPTY_TEXT)
+                        .px(px(7.))
+                        .text_color(dim)
+                        .child(EMPTY_TEXT),
+                )
                 .into_any_element();
         }
         // A press anywhere on the list records the menu, draft and connection it was made over, for the release
