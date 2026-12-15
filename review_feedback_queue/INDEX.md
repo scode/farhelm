@@ -210,10 +210,6 @@ consequences.
 
 ## High priority: material UX degradation
 
-- [`trailing-direct-agent-inert-surface-leaks-focus-and-links.md`](trailing-direct-agent-inert-surface-leaks-focus-and-links.md)
-  — An inert direct-agent view leaves the new-lines pill focusable beneath the scrim, keeps its key context and capture
-  active, and fails to clear floating link disclosures or selection.
-
 - [`trailing-direct-agent-composer-sync-paste-breaks-files.md`](trailing-direct-agent-composer-sync-paste-breaks-files.md)
   — The direct-agent prompt editor reads the clipboard synchronously on paste, breaking file and screenshot attachments
   on Wayland and pasting text labels instead of images on macOS.

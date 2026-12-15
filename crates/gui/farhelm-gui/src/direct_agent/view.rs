@@ -1290,6 +1290,10 @@ impl DirectAgentView {
     /// unavailable card's veil, R-WHJ9X): it keeps its stream and transcript and goes on drawing what arrives, under
     /// the scrim, but sends nothing, holds no focus and draws no editor, so focus it held goes home through the focus
     /// coordinator. Prompts the supervisor holds go on without it.
+    ///
+    /// Like an inert terminal, it draws no control under the veil (no `↓ N new lines` pill, so no Tab stop), sets no
+    /// key context and hears no keys or actions, and going inert ends whatever the pointer had under way: a row
+    /// selection, a link press, and the link hover with its destination display and file check (R-CZFGC, R-99F5K).
     pub fn set_inert(&mut self, inert: bool, cx: &mut Context<Self>) {
         if self.inert == inert {
             return;
@@ -1299,10 +1303,14 @@ impl DirectAgentView {
             self.cancel_on_start = false;
             // An inert surface takes no paste, as an inert terminal takes none: a read still in flight goes nowhere.
             self.paste = None;
-            // Nor a link press still pending, as a terminal drops its own: GPUI dispatches input against the last
-            // frame drawn, so a release can land before the scrim is, and would open a page or a tunnel.
-            self.links.dropped();
-            self.links.lower_refusal();
+            // Nor keeps a selection, as an inert terminal keeps none: rows selected before the veil are not left
+            // highlighted under it.
+            self.selection = None;
+            // Nor any link gesture, as a terminal drops its own. A press still pending goes because GPUI dispatches
+            // input against the last frame drawn, so a release can land before the scrim is, and would open a page or
+            // a tunnel. The hover goes so that the next draw closes its display, which would otherwise float above the
+            // veil and the card, and withdraws its file check, as when the pointer leaves the link.
+            self.links.went_inert();
         } else if self.is_live() {
             self.attachments
                 .update(cx, |attachments, cx| attachments.live(cx));
@@ -4041,6 +4049,13 @@ impl DirectAgentView {
     /// A frame was painted with the pointer at `pointer`: let the links follow what now lies under it
     /// ([`TranscriptLinks::repainted`]), unless a selection drag owns the pointer.
     pub(super) fn transcript_painted(&mut self, pointer: Point<Pixels>, cx: &mut Context<Self>) {
+        // Under the veil the scrim covers the transcript, so a repaint under a still pointer must not find a link again
+        // (`set_inert` dropped the hover). GPUI's own idea of whether the transcript is hovered is left alone: it
+        // reports a change only when its hit test changes, so clearing it here could leave it stuck off if the veil
+        // comes and goes with no frame in between.
+        if self.inert {
+            return;
+        }
         let dragging = self.selection.is_some_and(|selection| selection.dragging);
         self.links.repainted(pointer, dragging, cx);
     }
@@ -4491,17 +4506,20 @@ impl DirectAgentView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |view, event: &MouseDownEvent, _, cx| {
-                    if !view.links.row_drawn(index) {
+                    // The last frame drawn before the scrim can still take a press. An inert surface starts no
+                    // selection and no link press from it, so neither comes back after `set_inert` ended them.
+                    if view.inert || !view.links.row_drawn(index) {
                         return;
                     }
                     view.select_start(index, event, cx);
-                    // The last frame drawn before the scrim can still take a press; an inert surface's links do not.
-                    if !view.inert {
-                        view.links.pressed(index, event.position, cx);
-                    }
+                    view.links.pressed(index, event.position, cx);
                 }),
             )
             .on_mouse_move(cx.listener(move |view, event: &MouseMoveEvent, _, cx| {
+                // Likewise a move dispatched to that frame gives an inert surface no hover and no drag back.
+                if view.inert {
+                    return;
+                }
                 view.select_over(index, event, cx);
                 view.links.moved_over_row(index, event.position, cx);
             }))
@@ -5597,6 +5615,9 @@ impl Render for DirectAgentView {
             None => (Vec::new(), Vec::new()),
         };
         self.links.drawn(row_links, cx);
+        // Under the veil there is no hover to follow or display to place: going inert dropped the hover, and the
+        // scrim keeps the pointer from finding another (see `set_inert`). These calls then only close a display and
+        // withdraw a file check left from before the veil, which is why they are not skipped while inert.
         self.links.follow_hover(cx);
         let pressing = self.selection.is_some_and(|selection| selection.dragging);
         let disclosure_anchor = self.links.place_disclosure(pressing, window, cx);
@@ -5698,7 +5719,9 @@ impl Render for DirectAgentView {
                 cx,
             )
         };
-        let pill = (new_lines > 0).then(|| {
+        // The pill is a button, so drawn under the veil it would be a Tab stop behind the unavailable card (R-40VYY).
+        // The count goes on, and the pill comes back with it when the veil goes.
+        let pill = (!self.inert && new_lines > 0).then(|| {
             let view = cx.weak_entity();
             div()
                 .absolute()
@@ -5914,35 +5937,41 @@ impl Render for DirectAgentView {
         div()
             .id(VIEW_ID)
             .debug_selector(|| VIEW_ID.into())
-            .key_context(actions::DIRECT_AGENT_CONTEXT)
-            .capture_key_down(cx.listener(Self::key_down))
-            // Plain Tab completes the open slash-command menu's highlighted row instead of moving focus (R-Y35VV's
-            // exception for the menu). Caught on its way down, before the root's focus step; Shift+Tab is another
-            // action and goes on untouched, so the transcript stays reachable backwards (R-7Q1B1).
-            .capture_action(cx.listener(|view, _: &actions::FocusNext, window, cx| {
-                if view.complete_slash(window, cx) {
-                    cx.stop_propagation();
-                }
-            }))
-            // On a Mac the copy key, and the Edit menu's Copy, reach the editor as Kit's Copy: with the editor's own
-            // selection empty, a transcript selection is what the user means. Linux's Ctrl+C is the editor's interrupt
-            // there, so its copy chord is the key listener's instead.
-            .when(THIS_PLATFORM == Platform::Mac, |root| {
-                root.capture_action(cx.listener(|view, _: &gpui_component::input::Copy, _, cx| {
-                    let editor_selection = view
-                        .composer
-                        .as_ref()
-                        .is_some_and(|composer| !composer.state.selection_empty(cx));
-                    if !editor_selection && view.selected_rows().is_some() {
-                        cx.stop_propagation();
-                        view.copy_selection(cx);
-                    }
-                }))
-            })
+            // An inert surface takes no keys and no actions, and its key context goes with them, as an inert
+            // terminal's grid does (`AttachedTerminal::set_inert`): focus left anywhere inside the view under the veil
+            // gets none of the view's keys, so Tab and Escape are the window's.
             .when(!self.inert, |root| {
-                root.on_action(cx.listener(|view, _: &actions::PasteViaFileUpload, _, cx| {
-                    view.paste_via_file_upload(cx)
-                }))
+                root.key_context(actions::DIRECT_AGENT_CONTEXT)
+                    .capture_key_down(cx.listener(Self::key_down))
+                    // Plain Tab completes the open slash-command menu's highlighted row instead of moving focus
+                    // (R-Y35VV's exception for the menu). Caught on its way down, before the root's focus step;
+                    // Shift+Tab is another action and goes on untouched, so the transcript stays reachable backwards
+                    // (R-7Q1B1).
+                    .capture_action(cx.listener(|view, _: &actions::FocusNext, window, cx| {
+                        if view.complete_slash(window, cx) {
+                            cx.stop_propagation();
+                        }
+                    }))
+                    // On a Mac the copy key, and the Edit menu's Copy, reach the editor as Kit's Copy: with the
+                    // editor's own selection empty, a transcript selection is what the user means. Linux's Ctrl+C is
+                    // the editor's interrupt there, so its copy chord is the key listener's instead.
+                    .when(THIS_PLATFORM == Platform::Mac, |root| {
+                        root.capture_action(cx.listener(
+                            |view, _: &gpui_component::input::Copy, _, cx| {
+                                let editor_selection = view
+                                    .composer
+                                    .as_ref()
+                                    .is_some_and(|composer| !composer.state.selection_empty(cx));
+                                if !editor_selection && view.selected_rows().is_some() {
+                                    cx.stop_propagation();
+                                    view.copy_selection(cx);
+                                }
+                            },
+                        ))
+                    })
+                    .on_action(cx.listener(|view, _: &actions::PasteViaFileUpload, _, cx| {
+                        view.paste_via_file_upload(cx)
+                    }))
             })
             .on_drop(cx.listener(|view, paths: &ExternalPaths, _, cx| view.dropped(paths, cx)))
             .relative()

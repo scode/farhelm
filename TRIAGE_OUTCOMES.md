@@ -1,44 +1,5 @@
 # Triage outcomes
 
-## trailing-direct-agent-inert-surface-leaks-focus-and-links.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed on main (04a8d5a6) in crates/gui/farhelm-gui/src/direct_agent/view.rs and
-  crates/gui/farhelm-gui/src/direct_agent/links.rs. The previously narrowed link-press bug is fixed (set_inert(true)
-  calls self.links.dropped() at view.rs:876, covered by a_cmd_press_pending_when_the_view_goes_inert_opens_nothing),
-  while the remaining parts still hold: (1) DirectAgentView::render (view.rs:3821-3846) draws the enabled NEW_LINES_ID
-  button whenever new_lines > 0 without gating on !self.inert, leaving a focusable Tab stop behind
-  chrome::inert_scrim(cx) (view.rs:4025); (2) set_inert(true) (view.rs:865-885) does not clear self.selection or
-  self.links hover/disclosure state, and render (view.rs:3731-3733) still calls self.links.follow_hover(cx) and
-  self.links.place_disclosure(pressing, window, cx) while self.inert is true, keeping file or remote loopback
-  disclosures open above the scrim and unavailable card; (3) render (view.rs:3959-3968, 3972-3983) unconditionally
-  attaches key_context(actions::DIRECT_AGENT_CONTEXT), capture_key_down(Self::key_down), and capture_action handlers
-  even while self.inert is true, unlike AttachedTerminal::render
-  (crates/gui/farhelm-gui/src/terminal/attached.rs:2225-2242). Contradicts CONTRACT/session-view.md R-WHJ9X ("keeps its
-  last screen and tabs dimmed and inert under the unreachable card"),
-  crates/gui/farhelm-gui/src/direct_agent/CONTRACT.md R-CZFGC ("the set treats it as it treats an attached terminal: ...
-  the inert veil ... draws dimmed and sends nothing while inert"), crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md
-  R-40VYY ("An inert surface tracks no handle and draws no editor, so it keeps none"), and focus/CONTRACT.md R-8GH0R.
-  Basis: CONTRACT/session-view.md R-WHJ9X requires: "An already-open terminal keeps its last screen and tabs dimmed and
-  inert under the unreachable card"; crates/gui/farhelm-gui/src/direct_agent/CONTRACT.md R-CZFGC requires: "the set
-  treats it as it treats an attached terminal: ... the inert veil ... draws dimmed and sends nothing while inert"; and
-  crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md R-40VYY states: "An inert surface tracks no handle and draws no
-  editor, so it keeps none." None carry open-question lines. Current code on main (04a8d5a6) at view.rs:865-885,
-  3731-3733, 3821-3846, 3959-3983 directly contradicts these rules, and the fix mirrors AttachedTerminal
-  (attached.rs:735-755, 2225-2242) with no design choice or spec change.
-- Decision: Recorded without asking under the clearly settled rule (`review_feedback_queue/.agents/triage.md`,
-  "Preparing each item"). The maintainer subsequently replaced the 100-line size gate with the actual-complexity gate.
-- Completion criteria: Gate the new-lines pill, key context, key capture/action listeners, hover tracking, and link
-  disclosure placement in DirectAgentView::render on !self.inert; clear selection and hover/disclosure state in
-  DirectAgentView::set_inert(true) (closing any open disclosure layer) to match AttachedTerminal under R-WHJ9X, R-CZFGC,
-  R-40VYY, and R-8GH0R. Add focused GPUI regression tests verifying Tab cannot reach NEW_LINES_ID while inert, an open
-  link disclosure closes on set_inert(true), and inert key context/handlers are inactive. Size gate: block and return to
-  the maintainer if the diff (code, tests, and docs, excluding TRIAGE_OUTCOMES.md, queue removal, and changelog
-  fragment) exceeds about 100 lines. If execution reveals significant complexity the plan didn’t anticipate, use
-  `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and
-  its index entry.
-- Execution: planned in `plans/queue/direct-agent-surface-and-composer.md`.
-
 ## trailing-direct-agent-composer-sync-paste-breaks-files.md
 
 - Outcome: `fix code`.
