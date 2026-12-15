@@ -59211,3 +59211,39 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `pnsrmuuokotsrllmtkqmulrpoprzomyt`, bookmark
   `plan/direct-agent-slash-menu-origin/09-slash-completion-undo`,
   [#5632](https://github.com/scode/farhelm/pull/5632/changes).
+
+## trailing-slash-empty-accessibility.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed in source on main (04a8d5a6). In
+  crates/gui/farhelm-gui/src/direct_agent/slash.rs:703-707,725-730, SlashMenu::render sets Role::ListBox and
+  aria_label("Commands") on the list container, then when shown.entries.is_empty() returns
+  list.child(div().px(px(7.)).text_color(dim).child(EMPTY_TEXT)) where EMPTY_TEXT is "No matching command" (&'static
+  str). In vendored vendor/gpui-pre/src/elements/text.rs:256-304, impl Element for &'static str returns id() -> None and
+  implements neither a11y_role nor write_a11y_info, so no accessibility node is emitted for EMPTY_TEXT. Reachable
+  whenever SessionMetaUpdated withdraws the last matching command or choice while the menu stays open. Directly
+  contradicts CONTRACT/keyboard-focus.md R-R6TZG ("All consent, warning and status text shown in the desktop app is
+  exposed to assistive technology (screen readers and similar)."). Compare
+  crates/gui/farhelm-gui/src/session_list/quick_switcher.rs:997, which exposes empty-list status text with an explicit
+  ID, Role::Status, and aria_label. No runtime screen-reader execution was performed. Basis: CONTRACT/keyboard-focus.md
+  R-R6TZG states with no open-question: "All consent, warning and status text shown in the desktop app is exposed to
+  assistive technology (screen readers and similar)." Current code on main (04a8d5a6) at
+  crates/gui/farhelm-gui/src/direct_agent/slash.rs:725-730 renders EMPTY_TEXT ("No matching command") as a bare &'static
+  str inside an unnamed div(), which vendor/gpui-pre/src/elements/text.rs:256-304 excludes from the accessibility tree.
+  The fix follows directly from R-R6TZG using the desktop app's existing Role::Status + aria_label pattern (e.g.,
+  quick_switcher.rs:997), with no design choice, no spec rule change, and no deliberate code choice overturned. Not
+  covered by any queued plan, BUGS.md, or FILTER.md.
+- Decision: Recorded without asking under the clearly settled rule (`review_feedback_queue/.agents/triage.md`,
+  "Preparing each item"). The maintainer subsequently replaced the 100-line size gate with the actual-complexity gate.
+- Completion criteria: Expose EMPTY_TEXT ("No matching command") in SlashMenu::render
+  (crates/gui/farhelm-gui/src/direct_agent/slash.rs:725-730) with an explicit element ID, Role::Status, and
+  aria_label(EMPTY_TEXT) per CONTRACT/keyboard-focus.md R-R6TZG (matching the pattern used for empty list status in
+  quick_switcher.rs). Add a focused regression test in crates/gui/farhelm-gui/src/direct_agent/tests.rs verifying that
+  the accessible status node appears with the expected text when the agent withdraws the last matching choice while the
+  menu is open, and disappears when choices return. Size gate: block and return to the maintainer if the diff exceeds
+  about 100 lines (code, tests, and docs, excluding TRIAGE_OUTCOMES.md, queue removal, and changelog fragment). If
+  execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
+  and continue the drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `ukotpxmyrrzyspoquournwrytqmyupxt`, bookmark
+  `plan/direct-agent-slash-menu-origin/10-slash-empty-accessibility`,
+  [#5634](https://github.com/scode/farhelm/pull/5634/changes).

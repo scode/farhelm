@@ -14225,6 +14225,61 @@ fn a_missing_agent_clear_never_submits_the_partial_draft() {
     });
 }
 
+/// Why: the triage of `trailing-slash-empty-accessibility`. When the agent withdraws the last row the open menu
+/// matched, the menu says "No matching command", but as bare text that reached no accessibility node, so a screen
+/// reader met an empty list with nothing saying why (R-R6TZG).
+///
+/// Spec: `/model car` lists the one `carbon` choice and no empty line. The agent then advertising its models without
+/// `carbon` leaves the menu open with no rows, and a status node named "No matching command" in their place. The
+/// agent advertising `carbon` again brings its row back and the status node goes.
+#[gpui::test]
+fn the_menu_announces_that_nothing_matches_when_the_agent_withdraws_the_last_row(
+    cx: &mut TestAppContext,
+) {
+    use super::slash::{EMPTY_ID, EMPTY_TEXT};
+    let mut h = harness(cx);
+    let meta = settings();
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        meta.clone(),
+    ));
+    h.choose();
+    h.type_in("/model car");
+    assert_eq!(
+        h.menu_rows(),
+        ["Gemini 4 Carbon (carbon)"],
+        "the premise: one choice matches"
+    );
+    let status = |h: &mut Harness| {
+        test_support::frame(h.cx)
+            .into_iter()
+            .find(|node| node.element_id.as_deref() == Some(EMPTY_ID))
+            .map(|node| (node.role, node.label.map(|label| label.to_string())))
+    };
+    assert_eq!(status(&mut h), None, "no empty line while a row matches");
+
+    let mut withdrawn = meta.clone();
+    withdrawn.config_options[0]
+        .choices
+        .retain(|choice| choice.id != "carbon");
+    h.send(DirectAgentOutput::SessionMetaUpdated(withdrawn));
+    assert!(h.menu_open(), "the premise: the menu stays open");
+    assert!(h.menu_rows().is_empty(), "the premise: no row matches");
+    assert_eq!(
+        status(&mut h),
+        Some((Some(gpui::Role::Status), Some(EMPTY_TEXT.to_owned()))),
+        "the empty line is a status named by its words"
+    );
+
+    h.send(DirectAgentOutput::SessionMetaUpdated(meta));
+    assert_eq!(h.menu_rows(), ["Gemini 4 Carbon (carbon)"]);
+    assert_eq!(
+        status(&mut h),
+        None,
+        "the status goes with the row's return"
+    );
+}
+
 /// Why: the triage of `trailing-slash-stale-withdrawal`. After Enter refused a withdrawn agent `/clear` pick, a click
 /// on a row the agent then refused (`/model` with no models offered) left the highlight on the withdrawn row and the
 /// "Choose again" note up with nothing able to retire it, though the user had just chosen. The fix must not fall back
