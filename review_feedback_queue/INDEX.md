@@ -302,9 +302,6 @@ consequences.
 - [`trailing-launch-settings-description.md`](trailing-launch-settings-description.md) — Launch details show requested
   model and effort even if the agent fell back to different settings.
 
-- [`trailing-slash-completion-undo.md`](trailing-slash-completion-undo.md) — Completing a command with Tab can erase
-  Undo history even if the text stays the same.
-
 - [`trailing-slash-empty-accessibility.md`](trailing-slash-empty-accessibility.md) — Screen readers miss the message
   that no command matches.
 

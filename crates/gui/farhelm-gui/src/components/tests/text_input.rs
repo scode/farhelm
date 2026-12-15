@@ -1,7 +1,8 @@
-//! Tests of the text input: the events it reports to its owner, the growing box, the field that keeps line breaks,
-//! whether an Enter was a held repeat, the Up and Down keys it hands to the owner of the list beside it, the Edit menu's
-//! Copy, Paste and Select All reaching each kind of field, a field's Copy and Cut counted as the app's clipboard writes,
-//! and the sequence prefix a launcher field takes with nothing selected, by each platform's rule.
+//! Tests of the text input: the events it reports to its owner (a completion, which joins the undo history, reports
+//! none), the growing box, the field that keeps line breaks, whether an Enter was a held repeat, the Up and Down keys it
+//! hands to the owner of the list beside it, the Edit menu's Copy, Paste and Select All reaching each kind of field, a
+//! field's Copy and Cut counted as the app's clipboard writes, and the sequence prefix a launcher field takes with
+//! nothing selected, by each platform's rule.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -128,6 +129,62 @@ fn a_text_input_reports_edits_and_enter_and_not_a_value_set_by_its_owner(cx: &mu
         "pushed",
         "Enter submitted and inserted nothing"
     );
+}
+
+/// Why this matters: the direct agent's slash-command menu completes the draft with `set_text_at_end`, and Undo after
+/// a completion must step back through it rather than find the history wiped, as `set_text` wipes it (the triage of
+/// `trailing-slash-completion-undo`). The completion is still the owner's text, not the user's: the menu reads a
+/// `Changed` as the user editing, which would drop the pick the completion made (R-51AQN). Kit's undo-keeping
+/// replacement does emit its change event, which the field must not pass on.
+///
+/// Specification: in a single-line field and a growing box, `ab` typed reports two `Changed`; `set_text_at_end("abc")`
+/// then holds `abc` and reports nothing; Undo brings back `ab` and reports one `Changed`, being the user's; and
+/// `set_text_at_end` with the text already held reports nothing and leaves the history alone, so a second Undo still
+/// takes back the typing, to an empty field.
+#[gpui::test]
+fn a_completion_joins_the_undo_history_and_reports_no_edit(cx: &mut TestAppContext) {
+    let (cx, fields) = open_fields(cx, &[("line", TextInputState::new), ("box", growing_box)]);
+    for (selector, field) in [("line", &fields[0]), ("box", &fields[1])] {
+        focus_field(cx, selector, field);
+        keys(cx, "a b");
+        assert_eq!(
+            take(cx, field),
+            ("ab".into(), vec![TextInputEvent::Changed; 2]),
+            "the premise: {selector} took the typing"
+        );
+        let complete = |cx: &mut VisualTestContext, text: &'static str| {
+            cx.update(|window, cx| {
+                let state = field.read(cx).state.clone();
+                state.set_text_at_end(text, window, cx);
+            });
+            redraw(cx);
+        };
+        complete(cx, "abc");
+        assert_eq!(
+            take(cx, field),
+            ("abc".into(), vec![]),
+            "{selector}: a completion is no edit"
+        );
+        from_menu(cx, EditCommand::Undo);
+        assert_eq!(
+            take(cx, field),
+            ("ab".into(), vec![TextInputEvent::Changed]),
+            "{selector}: Undo takes the completion back, and is the user's edit"
+        );
+        complete(cx, "ab");
+        assert_eq!(
+            take(cx, field),
+            ("ab".into(), vec![]),
+            "{selector}: a completion that changes nothing reports nothing"
+        );
+        from_menu(cx, EditCommand::Undo);
+        // Kit groups the run of typing into one step, so the step before the completion is the empty field.
+        assert_eq!(
+            take(cx, field).0,
+            "",
+            "{selector}: the history from before the completion is still there"
+        );
+    }
 }
 
 /// A growing box three rows tall, for the tests below.
