@@ -59450,3 +59450,36 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `kooonssrxwzttmsknszmkytpykqmvzzv`, bookmark
   `plan/direct-agent-slash-menu-origin/16-slash-tab-setting`,
   [#5649](https://github.com/scode/farhelm/pull/5649/changes).
+
+## trailing-slash-old-setting-note.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed in source on main (04a8d5a6). When a ready agent does not yet advertise an effort or model
+  ConfigOption, running /effort or /model sets self.refusal = Some(refusal.sentence(NOTE_ID)) in
+  DirectAgentView::run_slash (crates/gui/farhelm-gui/src/direct_agent/view.rs:2024-2029), storing only a formatted
+  HostSentence ("This agent offers no effort setting, so /effort has nothing to change.") at view.rs:651. When the agent
+  later sends config_option_update -> DirectAgentOutput::SessionMetaUpdated
+  (crates/farhelm-supervisor/src/direct_agent/acp.rs:2074-2081), DirectAgentView::output (view.rs:1155-1175) updates
+  self.transcript's metadata but retires self.refusal only when it equals note(NOT_READY_TEXT) (and view.rs:1273 retires
+  NOT_CONNECTED_TEXT on reconnect). Neither closing/dismissing the slash menu (slash.rs:643-650), editing the draft
+  (composer_changed, view.rs:1909-1918), nor drilling down into /effort (Run::Fill, view.rs:2032-2038) clears
+  self.refusal. Consequently, status_line_element (view.rs:3264-3283,3333-3346) shows the newly advertised value (e.g.,
+  "effort high") at the same time local_rows() (view.rs:3430-3443) continues displaying "This agent offers no effort
+  setting, so /effort has nothing to change." Relates to CONTRACT/global.md R-0GZCQ and CONTRACT/direct-agents.md
+  R-QHC43.
+- Decision: Accepted Q2 per-item recommendation (`fix code`: The view already retires stale "still starting" and "not
+  connected" warnings for the exact same reason—so they don't contradict the live status beside them—and doing the same
+  for a newly advertised setting is a tiny, self-contained fix.) on the 2026-12-12 triage page (submission 1). The
+  maintainer requires an actual-complexity gate.
+- Completion criteria: Track the reason/kind of command refusals stored in DirectAgentView::refusal
+  (crates/gui/farhelm-gui/src/direct_agent/view.rs:651) — or match the specific Refusal variant — so that when
+  SessionMetaUpdated (or a snapshot) advertises the previously missing setting category (or when Run::Fill drills into
+  it), the stale NoOption refusal (and any resolved NoChoice refusal, if desired) is cleared while unrelated warnings
+  remain intact. Add a regression test in crates/gui/farhelm-gui/src/direct_agent/tests.rs checking that after a
+  missing-setting refusal, advertising that setting retires the refusal note with the menu dismissed and the transcript
+  at the bottom, without clearing other warnings. If execution reveals significant complexity the plan didn’t
+  anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the
+  feedback file and its index entry.
+- Execution: Fixed as decided. Change `kymkmmuzpxuxztvzukmtmyswnqqwzxom`, bookmark
+  `plan/direct-agent-slash-menu-origin/17-slash-old-setting-note`,
+  [#5650](https://github.com/scode/farhelm/pull/5650/changes).

@@ -528,6 +528,29 @@ fn refusal_sentence(words: impl Into<SharedString>) -> HostSentence {
     HostSentence::new(REFUSAL_ID).text(words)
 }
 
+/// Why the editor refused the last submission or command, kept as its cause rather than as drawn text so that a later
+/// change can tell which refusal it answers: the agent becoming ready (or its run ending) and the app reconnecting
+/// retire the fixed notes that asked for exactly that, and a setting the agent advertises later retires the command
+/// refusal that said it was missing ([`slash::Refusal::settled`]). Every other refusal stays until a prompt sent, a
+/// command run or another refusal replaces it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ViewRefusal {
+    /// One of the app's fixed sentences: not ready, not connected, the pane closed, too long, or a queue limit.
+    Static(&'static str),
+    /// A value command's refusal (`/model`, `/effort`), which can quote what the user typed.
+    Slash(slash::Refusal),
+}
+
+impl ViewRefusal {
+    /// The sentence drawn in the editor's refusal row.
+    fn sentence(&self) -> HostSentence {
+        match self {
+            ViewRefusal::Static(words) => refusal_sentence(*words),
+            ViewRefusal::Slash(refusal) => refusal.sentence(REFUSAL_ID),
+        }
+    }
+}
+
 /// Whether reading the draft as `typed` would stand in for `picked`, a menu row (by [`slash::row_id`]) the user picked
 /// that Enter cannot run: one the menu no longer draws, the agent withdrew, or a close lost. That is the case for the
 /// agent's `/clear` (the draft could be a fragment such as `/cl`, sent with its chips as a prompt) and, while the draft
@@ -1032,11 +1055,11 @@ pub struct DirectAgentView {
     uncertain_before_clear: Option<HostSentence>,
     /// The rows as last laid out, for the model's generation then.
     cache: Option<RowCache>,
-    /// The editor's refusal of the last submission or command, drawn in its own row beside the editor: a host
+    /// The editor's refusal of the last submission or command, drawn in its own row beside the editor as a host
     /// sentence, since a command's refusal can quote what the user typed (R-67S0N). Independent of
     /// [`Self::unsent`]: a refusal never takes the place of the note about a prompt that may not have gone, and both
     /// show beside the editor (R-A70GF).
-    refusal: Option<HostSentence>,
+    refusal: Option<ViewRefusal>,
     /// A count refusal stays beside the unsent prompt until a later offer or successful submission supersedes it.
     /// An earlier upload can still be finishing.
     attachment_refusal: Option<AttachmentRefusal>,
@@ -1821,13 +1844,15 @@ impl DirectAgentView {
         // failed or lost its session), by a live change or a reattach's snapshot: left up, it would contradict the
         // header and the failure line beside it. Every other refusal still says what is wrong.
         if self.ready() || self.closed().is_some() {
-            if self.refusal.as_ref() == Some(&refusal_sentence(NOT_READY_TEXT)) {
+            if self.refusal == Some(ViewRefusal::Static(NOT_READY_TEXT)) {
                 self.refusal = None;
             }
             if self.clear_refusal == Some(NOT_READY_TEXT) {
                 self.clear_refusal = None;
             }
         }
+        // Settings arrive by a snapshot or a live update, both of which come through here.
+        self.retire_settled_refusal();
         if let Some(pending) = pending {
             self.seen_end = self
                 .appended(self.transcript.rows().len())
@@ -2222,7 +2247,7 @@ impl DirectAgentView {
         // editor's would contradict the live surface beside the note a reattach may have just written.
         self.attachments
             .update(cx, |attachments, cx| attachments.live(cx));
-        if self.refusal.as_ref() == Some(&refusal_sentence(NOT_CONNECTED_TEXT)) {
+        if self.refusal == Some(ViewRefusal::Static(NOT_CONNECTED_TEXT)) {
             self.refusal = None;
         }
         if self.clear_refusal == Some(NOT_CONNECTED_TEXT) {
@@ -2639,14 +2664,14 @@ impl DirectAgentView {
             return;
         }
         if let Some(closed) = self.closed() {
-            self.refusal = Some(refusal_sentence(closed.line()));
+            self.refusal = Some(ViewRefusal::Static(closed.line()));
             cx.notify();
             return;
         }
         let (Some(_), Some(attachment), true) =
             (&self.handle, self.attachment, self.is_live() && !self.inert)
         else {
-            self.refusal = Some(refusal_sentence(NOT_CONNECTED_TEXT));
+            self.refusal = Some(ViewRefusal::Static(NOT_CONNECTED_TEXT));
             cx.notify();
             return;
         };
@@ -2666,7 +2691,7 @@ impl DirectAgentView {
         .encode()
         .is_err();
         if refused {
-            self.refusal = Some(refusal_sentence(TOO_LONG_TEXT));
+            self.refusal = Some(ViewRefusal::Static(TOO_LONG_TEXT));
             cx.notify();
             return;
         }
@@ -2675,7 +2700,7 @@ impl DirectAgentView {
             .then(|| self.queue_would_refuse(&text, &attachments))
             .flatten()
         {
-            self.refusal = Some(refusal_sentence(reason));
+            self.refusal = Some(ViewRefusal::Static(reason));
             cx.notify();
             return;
         }
@@ -3595,6 +3620,17 @@ impl DirectAgentView {
         cx.notify();
     }
 
+    /// Drop a command refusal that what the agent advertises now answers ([`slash::Refusal::settled`]): left up, "This
+    /// agent offers no effort setting" would stand beside a status line naming its effort (R-0GZCQ). Only such a
+    /// refusal goes; every other note beside the editor stays, since each still says what is wrong (R-F20D9, R-1S9PD).
+    fn retire_settled_refusal(&mut self) {
+        if let Some(ViewRefusal::Slash(refusal)) = &self.refusal
+            && refusal.settled(self.transcript.meta())
+        {
+            self.refusal = None;
+        }
+    }
+
     /// Run a command that is not a prompt (see [`slash`]'s "What a command does"). A command reaches the agent only
     /// while the surface is live and connected (not ended, failed or lost, not inert) and the agent is ready; a running
     /// turn still permits the supervisor's discard, even though the conversation stays open (R-BWGME). It is never
@@ -3616,7 +3652,7 @@ impl DirectAgentView {
             // The refusal sits beside the note about a prompt that may not have gone rather than replacing it: that
             // note can be the only trace of the prompt (R-A70GF), and a command that ran nothing settles nothing.
             Run::Refuse(refusal) if self.closed().is_none() && self.ready() => {
-                self.refusal = Some(refusal.sentence(REFUSAL_ID));
+                self.refusal = Some(ViewRefusal::Slash(refusal));
                 cx.notify();
                 return;
             }
@@ -3644,7 +3680,7 @@ impl DirectAgentView {
             if clear {
                 view.clear_refusal = Some(reason);
             } else {
-                view.refusal = Some(refusal_sentence(reason));
+                view.refusal = Some(ViewRefusal::Static(reason));
             }
             cx.notify();
         };
@@ -5301,7 +5337,7 @@ impl DirectAgentView {
         }
         if let Some(refusal) = &self.refusal {
             rows.push(
-                warning(REFUSAL_ROW_ID, refusal.clone())
+                warning(REFUSAL_ROW_ID, refusal.sentence())
                     .line_clamp(2)
                     .text_ellipsis()
                     .into_any_element(),

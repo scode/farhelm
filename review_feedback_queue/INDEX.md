@@ -308,9 +308,6 @@ consequences.
 - [`trailing-startup-completed-upload.md`](trailing-startup-completed-upload.md) — A file can finish uploading after
   setup fails without showing where it went.
 
-- [`trailing-slash-old-setting-note.md`](trailing-slash-old-setting-note.md) — After the agent adds a setting, the
-  editor can still say it is unavailable alongside its current value.
-
 - [`trailing-r-pryfd-summary-omits-warning-fields.md`](trailing-r-pryfd-summary-omits-warning-fields.md) — Spec text:
   `CONTRACT/attachments.md` `R-PRYFD` summary omits the required refused-count and free-slot warning fields from its
   detail and narrows outstanding uploads (queued/checking/uploading) to "in-flight".

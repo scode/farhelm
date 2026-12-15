@@ -10287,6 +10287,54 @@ fn model_and_effort_drill_down_in_place_and_set_the_advertised_option(cx: &mut T
     assert_eq!(h.sent(), [set_config("effort", "high")]);
 }
 
+/// Why: the triage of `trailing-slash-old-setting-note`. A `/effort` refused because the agent offered no effort setting
+/// yet kept its note after the agent advertised one, so the note said there was no effort setting beside a status line
+/// naming the agent's effort (R-0GZCQ). Retiring it must not take the other notes beside the editor with it (R-1S9PD).
+///
+/// Spec: with 32 chips kept, a refused drop's limit note up and no setting advertised, `/effort` and Enter note that the
+/// agent offers no effort setting; with the menu dismissed (the empty transcript at its bottom), the agent advertising
+/// its settings retires that note, while the limit note and the draft stay.
+#[gpui::test]
+fn a_setting_the_agent_advertises_later_retires_the_note_that_it_was_missing(
+    cx: &mut TestAppContext,
+) {
+    let mut h = harness(cx);
+    h.live_draft("", 32);
+    h.drop_file(&real_file());
+    h.assert_uploads_done();
+    h.assert_attachment_note(ONE_REFUSED);
+    h.type_in("/effort");
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty(), "the premise: nothing was sent");
+    assert_eq!(
+        test_support::label(h.cx, REFUSAL_ID).as_deref(),
+        Some("This agent offers no effort setting, so /effort has nothing to change."),
+        "the premise: the missing-setting note"
+    );
+    keys(h.cx, "escape");
+    assert!(!h.menu_open(), "the premise: the menu is dismissed");
+    assert!(
+        h.has_element(REFUSAL_ID),
+        "the premise: dismissing the menu left the note up"
+    );
+    assert!(
+        h.read(|view, _| view.following()),
+        "the premise: the transcript is at its bottom"
+    );
+
+    h.send(DirectAgentOutput::SessionMetaUpdated(settings()));
+    assert!(
+        !h.has_element(REFUSAL_ID),
+        "the agent now offers an effort setting, so the note went"
+    );
+    h.assert_attachment_note(ONE_REFUSED);
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/effort"),
+        "the draft stays"
+    );
+}
+
 /// Why: R-QHC43: a value command reaches only what the agent advertises, so the user must be told when there is nothing
 /// to change or the value they typed is not one of the choices, rather than have the command vanish or go to the agent
 /// as a prompt; the note quotes what they typed, escaped like any text that could carry a hidden character (R-67S0N).
@@ -10432,6 +10480,57 @@ fn a_setting_with_no_choices_refuses_from_its_row_and_when_typed() {
             typed(&format!("/{} {value}", command.name()), &meta),
             refused,
             "{command:?} with a value"
+        );
+    }
+}
+
+/// Why: the triage of `trailing-slash-old-setting-note`. A value command's refusal must go once what the agent
+/// advertises answers it, or its note contradicts the status line beside it (R-0GZCQ); one the agent's settings do not
+/// answer must stay.
+///
+/// Spec: for `/model` and `/effort`, the missing-setting refusal is settled once the agent advertises that setting, with
+/// choices or without, and not before, nor when it advertises only the other setting; the no-choices refusal is settled
+/// once the setting lists a choice, not while it lists none, is not advertised or only the other setting lists choices;
+/// a typed value that matched no choice is never settled, even by a list holding it.
+#[test]
+fn a_setting_refusal_is_settled_once_the_agent_advertises_what_it_lacked() {
+    use super::slash::{Builtin, Refusal};
+    let none = SessionMeta::default();
+    let listed = settings();
+    let mut empty = settings();
+    for option in &mut empty.config_options {
+        option.choices.clear();
+    }
+    // Only the given setting advertised, with its choices: a refusal about the other must not count it.
+    let only = |category: ConfigCategory| {
+        let mut meta = settings();
+        meta.config_options
+            .retain(|option| option.category == category);
+        meta
+    };
+    for (command, other, own_choice) in [
+        (Builtin::Model, ConfigCategory::Effort, "neon"),
+        (Builtin::Effort, ConfigCategory::Model, "low"),
+    ] {
+        let missing = Refusal::NoOption(command);
+        assert!(!missing.settled(&none), "{command:?} still not offered");
+        assert!(
+            !missing.settled(&only(other)),
+            "{command:?} not offered, only the other setting"
+        );
+        assert!(missing.settled(&empty), "{command:?} offered, no choices");
+        assert!(missing.settled(&listed), "{command:?} offered with choices");
+        let no_choices = Refusal::EmptyChoices(command);
+        assert!(!no_choices.settled(&none), "{command:?} gone");
+        assert!(!no_choices.settled(&empty), "{command:?} still no choices");
+        assert!(
+            !no_choices.settled(&only(other)),
+            "{command:?} gone, only the other setting lists choices"
+        );
+        assert!(no_choices.settled(&listed), "{command:?} lists choices");
+        assert!(
+            !Refusal::NoChoice(command, own_choice.into()).settled(&listed),
+            "{command:?}: a typed value is the user's word, even one the list now holds"
         );
     }
 }
