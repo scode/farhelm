@@ -13,9 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-startup-history-upload.md`](trailing-startup-history-upload.md) — A file finishing its upload after setup
-  fails can overwrite your unsent draft with an older prompt from history.
-
 - [`trailing-claude-legacy-cleanup-skips-agent-credentials.md`](trailing-claude-legacy-cleanup-skips-agent-credentials.md)
   — Failed legacy settings cleanup on a recipe host skips clearing Farhelm's own `agent-credentials` file after schema
   107/109 (when Codex matches) or after Take over (when both cleanups fail), leaving retired or previous-helm launch
@@ -369,9 +366,6 @@ consequences.
 
 - [`trailing-startup-completed-upload.md`](trailing-startup-completed-upload.md) — A file can finish uploading after
   setup fails without showing where it went.
-
-- [`trailing-startup-empty-history.md`](trailing-startup-empty-history.md) — After setup fails and empties history, Down
-  can stop restoring your draft. Reopening the view can still recover it.
 
 - [`trailing-slash-empty-name.md`](trailing-slash-empty-name.md) — If the agent supplies a blank label, the status line
   can hide the active model or effort.

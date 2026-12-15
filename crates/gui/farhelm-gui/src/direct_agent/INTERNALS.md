@@ -48,7 +48,8 @@ links are found and followed.
 - R-1S9PD: Drafts share 32 attachment slots across chips and in-flight uploads; refuse over-budget offers whole before
   upload, keep refusals beside prompt notes, send only finished chips' paths, and refuse closed surfaces (detail).
 - R-F8PMQ: The editor's draft and chips are kept per UI session and session key, with the command name Farhelm wrote
-  into the draft and the slash-command menu's pick over it, and a view made again opens on them.
+  into the draft and the slash-command menu's pick over it, and a view made again opens on them; a history walk keeps
+  the draft it set aside, never the entry it shows.
 - R-NZ6AQ: Select whole rows and copy displayed sentences/stats via tracked clipboard write; drop selection on rebuild,
   fold, or edits up to the last selected row (detail).
 
@@ -633,6 +634,7 @@ test:tests.rs::a_refused_drop_and_an_unsent_prompt_stay_visible_as_the_last_uplo
 test:tests.rs::a_closed_surface_shows_both_the_dropped_prompt_and_the_file_refusal,
 test:tests.rs::files_added_meanwhile_keep_a_retraction_out_of_the_editor,
 test:tests.rs::a_prompt_handed_back_during_a_walk_never_joins_the_set_aside_draft,
+test:tests.rs::a_late_upload_after_a_failed_setup_keeps_its_chip_with_the_draft,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_direct_agent_sessions_restored_tab_takes_the_carried_upload_notice
 
 ### R-F8PMQ: The draft outlives the view, not the UI session
@@ -654,7 +656,10 @@ test:tests.rs::ctrl_c_leaves_no_pick_over_the_draft_it_empties,
 test:tests.rs::a_paste_over_a_walked_entry_ends_the_walk_as_an_edit_does,
 test:tests.rs::a_setting_filled_during_a_walk_leaves_the_kept_draft_alone,
 test:tests.rs::an_edit_after_a_fill_during_a_walk_is_the_new_draft,
-test:tests.rs::a_prompt_handed_back_during_a_walk_never_joins_the_set_aside_draft
+test:tests.rs::a_prompt_handed_back_during_a_walk_never_joins_the_set_aside_draft,
+test:tests.rs::a_late_upload_after_a_failed_setup_keeps_the_draft_a_walk_set_aside,
+test:tests.rs::down_after_a_restart_brings_back_the_draft_a_failed_run_left_mid_walk,
+test:tests.rs::down_brings_back_the_draft_when_the_walked_held_prompt_goes
 
 ### R-NZ6AQ: A copy is the drawn text
 

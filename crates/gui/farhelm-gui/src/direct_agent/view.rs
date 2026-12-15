@@ -119,6 +119,8 @@
 //! Up on the editor's first line steps back through the prompt history (the transcript's prompts, the cleared drafts
 //! and the prompts handed back that found the editor taken, then what the supervisor holds and what is still on its
 //! way) and Down on its last line forward again, back to the draft the user left; typing ends the walk where it stands.
+//! A walk whose entries have all gone (a held prompt taken back by another viewer, or dropped by a failed run) ends on
+//! either arrow, back to that draft.
 //! A prompt that went out comes back as a prompt, which Enter sends again until its leading name is edited, even when
 //! it reads as a built-in; a cleared draft comes back as the text it was (`slash::put_back`, R-51AQN). The draft and
 //! its attachments outlive the view for the UI session's lifetime (`drafts::PromptDraft`), never across a reset.
@@ -851,6 +853,15 @@ enum Kept {
 /// While a walk is under way the editor shows an entry, not the user's draft, so the draft set aside here is what the
 /// UI session keeps for the session ([`DirectAgentView::keep_draft`], R-F8PMQ). The chips are not set aside: they stay
 /// on the view, shared by every entry the walk shows, and are kept as they stand.
+///
+/// A walk outlives its editor being hidden: an inert surface, and a run that ended, failed or lost its session
+/// (R-0HQSX), stop drawing the editor without ending the walk, and nothing ends it while no key can reach the editor.
+/// That needs no unwinding, since keeping goes through the walk either way: the view's own changes that still come
+/// while the editor is hidden (an upload finishing after a failed setup) keep the draft set aside here, not the entry
+/// shown. An editor drawn again on this view (the surface shown again, a Restart's run that takes prompts) finds the
+/// walk where it stood, still showing its entry. That entry may be gone from the history by then (a failed run drops
+/// what the host held), so the arrows must still be able to end the walk with no entry left to step to
+/// ([`DirectAgentView::browse`]).
 struct Browse {
     index: usize,
     /// The editor's text when the walk began, in the editor's own spelling.
@@ -3137,6 +3148,11 @@ impl DirectAgentView {
 
     /// Step the history walk one entry `older` or newer, starting one from the draft. Past the newest entry the draft
     /// comes back and the walk ends. `false` when there is nothing to walk, so the arrow moves the caret instead.
+    ///
+    /// The history can empty under a walk: its only entry was a prompt the host held, and another viewer took it back
+    /// or a failed run dropped it. The walk then has no entry to step to, and either arrow ends it, back to the draft
+    /// it set aside. Treating that as nothing to walk would strand the draft: the editor would go on showing the gone
+    /// entry, the arrows would only move the caret, and the next edit would keep the entry over the draft (R-F8PMQ).
     fn browse(
         &mut self,
         older: bool,
@@ -3145,9 +3161,12 @@ impl DirectAgentView {
         cx: &mut Context<Self>,
     ) -> bool {
         let entries = self.history_entries(cx);
-        let Some(newest) = entries.len().checked_sub(1) else {
+        if entries.is_empty() && self.history.is_none() {
             return false;
-        };
+        }
+        // With the history empty under a walk, both arms below land past the end (`entries.get` finds nothing), which
+        // is the way back to the draft.
+        let newest = entries.len().saturating_sub(1);
         let (index, draft, completed, lost) = match (self.history.take(), older) {
             (None, false) => return false,
             (None, true) => (

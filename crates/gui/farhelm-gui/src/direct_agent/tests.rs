@@ -4629,6 +4629,231 @@ fn a_prompt_handed_back_during_a_walk_never_joins_the_set_aside_draft(cx: &mut T
     assert!(h.read(|view, _| view.chips().is_empty()));
 }
 
+impl Harness<'_> {
+    /// With the agent still starting and the host holding the prompt `queued prompt`, type `draft` and drop a file,
+    /// leaving its upload unanswered so the test can finish it after the setup fails.
+    fn starting_draft_with_an_upload_under_way(&mut self, draft: &str) -> FakeAnswer<String> {
+        self.attach(holding_prompts(
+            in_phase(
+                DirectAgentPhase::Starting,
+                snapshot(Vec::new(), None, Vec::new()),
+            ),
+            queue(&["queued prompt"], 1),
+        ));
+        self.choose();
+        self.type_in(draft);
+        self.drop_file(&real_file());
+        self.upload(UploadSource::File(real_file()))
+    }
+
+    /// The draft the UI session keeps for the session, as its text and its chips' host paths: what a view made again
+    /// opens on (R-F8PMQ).
+    fn kept_draft(&mut self) -> Option<(String, Vec<String>)> {
+        self.cx
+            .update(|_, cx| crate::drafts::prompt("s1", cx))
+            .map(|draft| {
+                let paths = draft
+                    .attachments
+                    .into_iter()
+                    .map(|(_, path)| path)
+                    .collect();
+                (draft.text, paths)
+            })
+    }
+}
+
+impl Harness<'_> {
+    /// The reported scenario up to the late upload: with the agent starting and the host holding `queued prompt`,
+    /// `my long draft` typed and a file's upload under way, Up shows `queued prompt`, the setup fails, and the upload
+    /// then finishes as the chip `/srv/up/Cargo.toml`. Each step's premise is asserted, among them that the walk
+    /// still shows the held prompt behind the closed line, so what the upload keeps goes through the walk.
+    fn walk_then_fail_with_a_late_upload(&mut self) {
+        let upload = self.starting_draft_with_an_upload_under_way("my long draft");
+        keys(self.cx, "up");
+        assert_eq!(
+            self.read(|view, cx| view.draft(cx)).as_deref(),
+            Some("queued prompt"),
+            "the premise: Up shows the prompt the host holds"
+        );
+        self.send(phase_changed(DirectAgentPhase::Failed));
+        assert!(
+            !self.has_element(COMPOSER_ID),
+            "the premise: the failed setup replaced the editor"
+        );
+        assert_eq!(
+            self.read(|view, cx| view.draft(cx)).as_deref(),
+            Some("queued prompt"),
+            "the premise: the walk still shows the held prompt behind the closed line"
+        );
+        assert_eq!(
+            self.kept_draft(),
+            Some(("my long draft".into(), Vec::new())),
+            "the premise: the kept draft is the typed one, with no chip yet"
+        );
+        upload.answer(Ok("/srv/up/Cargo.toml".into()));
+        settle(self.cx);
+        assert_eq!(
+            self.read(|view, _| view.chips()),
+            ["/srv/up/Cargo.toml"],
+            "the premise: the late upload became a chip"
+        );
+    }
+}
+
+/// Why: a failed setup replaces the editor with a calm line (R-0HQSX) but leaves a history walk where it was, and an
+/// upload the user started before the failure can still finish afterwards. A trailing review found that the finished
+/// upload then kept the entry the walk showed, a prompt the host held, as the session's draft, with the new chip:
+/// switching to another session and back lost the user's own unsent draft, which had no other copy (R-F8PMQ: a walk
+/// shows entries without touching the kept draft). Nothing can end that walk once the editor is gone, so the draft the
+/// walk set aside is what a late upload must keep.
+///
+/// Spec: with the agent starting, the host holding `queued prompt`, `my long draft` typed and a file's upload under
+/// way, Up shows `queued prompt` and the setup then fails, replacing the editor while the walk still shows `queued
+/// prompt`. The upload finishing afterwards adds its chip, and the UI session keeps `my long draft` with that chip; a
+/// view made again for the session, on the failed run, holds `my long draft` with the chip.
+#[gpui::test]
+fn a_late_upload_after_a_failed_setup_keeps_the_draft_a_walk_set_aside(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.walk_then_fail_with_a_late_upload();
+    assert_eq!(
+        h.kept_draft(),
+        Some(("my long draft".into(), vec!["/srv/up/Cargo.toml".into()])),
+        "the late upload kept the draft the walk set aside, with its chip, not the entry the walk showed"
+    );
+    h.remount();
+    h.attach(in_phase(
+        DirectAgentPhase::Failed,
+        snapshot(Vec::new(), None, Vec::new()),
+    ));
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("my long draft"),
+        "the view made again holds the user's draft"
+    );
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/Cargo.toml"]);
+}
+
+/// Why: a Restart keeps the same view, so its editor comes back still showing the entry a walk showed when the setup
+/// failed. The failure dropped what the host held, which was that entry, leaving the history empty under the walk. A
+/// gate review found that the arrows then treated the walk as having nothing to walk: Down only moved the caret, the
+/// user's draft never came back, and the next edit kept the gone entry over it, its last copy (R-F8PMQ: leaving the
+/// walk restores what the user had typed).
+///
+/// Spec: after the scenario of the test above (a walk onto the held `queued prompt`, a failed setup, a late upload's
+/// chip), a replacement run on the same view starts and becomes ready. The editor shows `queued prompt` with the chip;
+/// Down brings back `my long draft` with the chip, and the UI session keeps `my long draft` with the chip.
+#[gpui::test]
+fn down_after_a_restart_brings_back_the_draft_a_failed_run_left_mid_walk(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.walk_then_fail_with_a_late_upload();
+    // A Restart reaches the view as a reattach whose snapshot names another run, as the replacement-run tests drive it.
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(of_run(
+        FailedRun::Id([8; 16]),
+        in_phase(
+            DirectAgentPhase::Starting,
+            snapshot(Vec::new(), None, Vec::new()),
+        ),
+    ));
+    h.send(phase_changed(DirectAgentPhase::Ready));
+    h.choose();
+    assert!(
+        h.has_element(COMPOSER_ID),
+        "the premise: the replacement run's editor is drawn"
+    );
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("queued prompt"),
+        "the premise: the editor comes back on the entry the walk showed"
+    );
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/Cargo.toml"]);
+    keys(h.cx, "down");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("my long draft"),
+        "Down ended the walk and brought the user's draft back"
+    );
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/Cargo.toml"]);
+    assert_eq!(
+        h.kept_draft(),
+        Some(("my long draft".into(), vec!["/srv/up/Cargo.toml".into()])),
+        "the kept draft is still the user's"
+    );
+}
+
+/// Why: the same stranded walk without a failure. The prompt history lists what the host holds, so a walk can stand
+/// on a held prompt that then leaves the list, taken back by another viewer, while the editor is in plain view. With
+/// that the only entry, the history is empty under the walk, and the arrows must still end it back at the draft
+/// (R-F8PMQ).
+///
+/// Spec: with a turn running and the host holding `queued prompt`, `my long draft` typed and Up showing `queued
+/// prompt`, the host's queue empties (another viewer took the prompt back). Down brings back `my long draft`, which
+/// the UI session keeps.
+#[gpui::test]
+fn down_brings_back_the_draft_when_the_walked_held_prompt_goes(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(holding_prompts(
+        snapshot(Vec::new(), turn_one(), Vec::new()),
+        queue(&["queued prompt"], 1),
+    ));
+    h.choose();
+    h.type_in("my long draft");
+    keys(h.cx, "up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("queued prompt"),
+        "the premise: Up shows the prompt the host holds"
+    );
+    h.send(retracted(&[], 1, 1));
+    assert!(
+        h.read(|view, _| view.transcript().held().is_empty()),
+        "the premise: the host holds nothing now"
+    );
+    keys(h.cx, "down");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("my long draft"),
+        "Down ended the walk and brought the user's draft back"
+    );
+    assert_eq!(h.kept_draft(), Some(("my long draft".into(), Vec::new())));
+}
+
+/// Why: the neighbor of the walk case above. With no walk the editor's own text is the draft, and a late upload after
+/// a failed setup must still keep it with the new chip, so a fix aimed at the walk must leave this path alone; it
+/// passed before that fix too.
+///
+/// Spec: with the agent starting, the host holding `queued prompt`, `my long draft` typed and a file's upload under
+/// way, the setup fails, replacing the editor. The upload finishing afterwards leaves the UI session keeping `my long
+/// draft` with its chip, and a view made again for the session, on the failed run, holds both.
+#[gpui::test]
+fn a_late_upload_after_a_failed_setup_keeps_its_chip_with_the_draft(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let upload = h.starting_draft_with_an_upload_under_way("my long draft");
+    h.send(phase_changed(DirectAgentPhase::Failed));
+    assert!(
+        !h.has_element(COMPOSER_ID),
+        "the premise: the failed setup replaced the editor"
+    );
+    upload.answer(Ok("/srv/up/Cargo.toml".into()));
+    settle(h.cx);
+    assert_eq!(
+        h.kept_draft(),
+        Some(("my long draft".into(), vec!["/srv/up/Cargo.toml".into()])),
+        "the late upload kept the typed draft with its chip"
+    );
+    h.remount();
+    h.attach(in_phase(
+        DirectAgentPhase::Failed,
+        snapshot(Vec::new(), None, Vec::new()),
+    ));
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("my long draft")
+    );
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/Cargo.toml"]);
+}
+
 // ---- Attachments ---------------------------------------------------------------------------------------------------
 
 /// A real file of this checkout, so the attachments' directory check finds a regular file; the fake never reads it.
