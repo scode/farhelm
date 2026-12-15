@@ -609,7 +609,13 @@ pub(crate) enum Run {
 pub(crate) enum Refusal {
     /// The agent advertises no option of the command's category.
     NoOption(Builtin),
-    /// The typed value matches none of the option's choices; it carries what the user typed.
+    /// The agent advertises the option, with its current value, but no choices for it: the supervisor admits an
+    /// option whose choices are empty or all filtered out. There is no list to show and no value to set, so the
+    /// command refuses here rather than drill into an empty list (which would close the menu without a word) or tell
+    /// the user to look at choices that do not exist.
+    EmptyChoices(Builtin),
+    /// The typed value matches none of the option's choices; it carries what the user typed. Only for an option that
+    /// has choices, since its sentence sends the user to them.
     NoChoice(Builtin, String),
 }
 
@@ -620,6 +626,11 @@ impl Refusal {
         match self {
             Refusal::NoOption(command) => HostSentence::new(id).text(format!(
                 "This agent offers no {} setting, so /{} has nothing to change.",
+                command.setting(),
+                command.name()
+            )),
+            Refusal::EmptyChoices(command) => HostSentence::new(id).text(format!(
+                "This agent lists no choices for its {} setting, so /{} has nothing to change.",
                 command.setting(),
                 command.name()
             )),
@@ -640,8 +651,11 @@ impl Entry {
         match self {
             Entry::Builtin(Builtin::Clear) => Run::NewConversation,
             Entry::Builtin(command) => match option_for(*command, meta) {
-                Some(_) => Run::Fill(command.drill_down()),
                 None => Run::Refuse(Refusal::NoOption(*command)),
+                Some(option) if option.choices.is_empty() => {
+                    Run::Refuse(Refusal::EmptyChoices(*command))
+                }
+                Some(_) => Run::Fill(command.drill_down()),
             },
             Entry::Agent { name, .. } => Run::Prompt(format!("/{name}")),
             Entry::Choice { option_id, id, .. } => Run::SetConfig {
@@ -713,6 +727,11 @@ pub(crate) fn typed(text: &str, meta: &SessionMeta) -> Run {
     let Some(option) = option_for(command, meta) else {
         return Run::Refuse(Refusal::NoOption(command));
     };
+    // Before the value: with no choices, a typed value can match none, and the usual "no such choice" sentence
+    // would send the user to a list that is empty.
+    if option.choices.is_empty() {
+        return Run::Refuse(Refusal::EmptyChoices(command));
+    }
     if value.is_empty() {
         return Run::Fill(command.drill_down());
     }

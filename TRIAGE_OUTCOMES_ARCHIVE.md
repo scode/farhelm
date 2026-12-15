@@ -59247,3 +59247,33 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `ukotpxmyrrzyspoquournwrytqmyupxt`, bookmark
   `plan/direct-agent-slash-menu-origin/10-slash-empty-accessibility`,
   [#5634](https://github.com/scode/farhelm/pull/5634/changes).
+
+## trailing-slash-empty-settings.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed in source on main (04a8d5a6). In crates/farhelm-supervisor/src/direct_agent/acp.rs:2774-2833,
+  config_options() produces a ConfigOption with choices: Vec::new() when currentValue is valid and options is empty or
+  every choice ID is filtered by wire_id. crates/farhelm-proto/src/direct_agent.rs:637-647,860-865 validates
+  choices.len() <= DIRECT_AGENT_MAX_LIST and accepts empty choices. In
+  crates/gui/farhelm-gui/src/direct_agent/slash.rs:233-238,440-443,496-508, option_for() returns Some(option) regardless
+  of whether option.choices is empty. Consequently: (1) picking /model or /effort from the menu or pressing Enter on
+  bare /model or /effort returns Run::Fill("/model "), after which DirectAgentView::run_slash (view.rs:2032-2038) calls
+  follow_slash(false) (view.rs:1976-1987), which sees entries().is_empty() and silently closes the menu with no refusal;
+  (2) typing /model <value> hits Refusal::NoChoice (slash.rs:424-431), displaying "This agent offers no model called
+  <value>. Type /model to see its choices." even though /model cannot show any choices. Actual vendor frequency of
+  empty-choices options is unverified. Relates to CONTRACT/global.md R-0GZCQ, CONTRACT/direct-agents.md R-QHC43, and
+  direct_agent/INTERNALS.md R-51AQN.
+- Decision: Accepted Q2 per-item recommendation (`fix code`: It is a small, localized fix that removes a silent no-op
+  and directly contradictory error text for valid metadata Farhelm already accepts.) on the 2026-12-12 triage page
+  (submission 1). The maintainer requires an actual-complexity gate.
+- Completion criteria: In crates/gui/farhelm-gui/src/direct_agent/slash.rs (Entry::run, typed, and Refusal), handle an
+  advertised ConfigOption whose choices list is empty so that selecting or submitting bare /model or /effort refuses
+  with a clear note explaining that the agent offers no choices for that setting instead of silently closing the menu,
+  and submitting a value omits the impossible "Type /<cmd> to see its choices." retry hint. Add regression tests in
+  crates/gui/farhelm-gui/src/direct_agent/tests.rs covering ready sessions with an advertised setting that has zero
+  choices for both bare/menu selection and typed-value submission. If execution reveals significant complexity the plan
+  didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
+  Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `kxskpnyxuvxsroxuuzqonorxvyyvswww`, bookmark
+  `plan/direct-agent-slash-menu-origin/11-slash-empty-settings`,
+  [#5636](https://github.com/scode/farhelm/pull/5636/changes).

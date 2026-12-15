@@ -302,9 +302,6 @@ consequences.
 - [`trailing-launch-settings-description.md`](trailing-launch-settings-description.md) — Launch details show requested
   model and effort even if the agent fell back to different settings.
 
-- [`trailing-slash-empty-settings.md`](trailing-slash-empty-settings.md) — With no choices available, the menu closes
-  and tells you to reopen a list it cannot show.
-
 - [`trailing-clear-discard-covered.md`](trailing-clear-discard-covered.md) — An upload error can cover the last line
   showing how many attachments the host discarded.
 
