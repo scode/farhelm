@@ -304,9 +304,6 @@ consequences.
 
 ## Other: correctness, diagnostics, cleanup, or convenience
 
-- [`trailing-blank-send-notes.md`](trailing-blank-send-notes.md) — A send with only files or a blank first line can
-  leave an empty delivery warning after startup failure or a clear.
-
 - [`trailing-clear-stale-restored-note.md`](trailing-clear-stale-restored-note.md) — After a clear, a notice can claim
   the empty editor still contains a recovered prompt.
 

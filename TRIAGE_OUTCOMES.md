@@ -42,44 +42,6 @@
   its index entry.
 - Execution: planned in `plans/queue/direct-agent-surface-and-composer.md`.
 
-## trailing-blank-send-notes.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed on main (`04a8d5a68`) for both sub-items (`ready/r6` and `queue/q12`). 1. `view.rs:1555-1558`
-  (`send_prompt`) permits empty text when `attachments` is non-empty
-  (`if text.trim().is_empty() && attachments.is_empty() { return; }`), matching `farhelm_proto::direct_agent` validation
-  (`crates/farhelm-proto/src/direct_agent.rs:739-754`). 2. `view.rs:1233-1248` (`drop_unsendable`, invoked when the run
-  exits, fails setup, or loses its connection) keeps only `text` from `restore`, `sending`, or `queued.front()`,
-  dropping attachment paths, and stores `Unsent::Dropped(closed, text)`. `prompt_warnings` (`view.rs:3476-3479`) renders
-  `closed.unsent()` followed by `first_line(text)`. 3. `view.rs:1466-1480` (`flush`) moves `attachments` into
-  `DirectAgentInput::SendPrompt` and retains only `text` in `Sending`. In `settle_stale` (`view.rs:1210-1216`), an
-  unaccounted-for send predating `/clear` formats `"Delivery uncertain for the prompt before /clear — "` +
-  `first_line(&sending.text)`. 4. `first_line` (`view.rs:3655-3657`) returns
-  `layout_lines(text).into_iter().next().unwrap_or_default()`, which is `""` for a file-only prompt (`""`) or a prompt
-  starting with a blank line (`"\nfoo"`). Thus both warning paths (and `Unsent::Named` at `view.rs:3473-3475`, plus
-  `sending`/`queued`/`held` rows at `view.rs:3395, 3409, 3423`) display a trailing blank after the colon or em-dash,
-  failing to name the prompt as `CONTRACT/direct-agents.md` `R-ATSYP` and
-  `crates/gui/farhelm-gui/src/direct_agent/CONTRACT.md` `R-A70GF` require. (Note: the secondary remark in `queue/q12`
-  about two file-only prompts colliding on text equality is already covered by `R-A70GF`'s accepted gap: "a lost prompt
-  whose text equals the last prompt the agent did get reads as delivered", though carrying attachment metadata could
-  optionally tighten that too.) Not covered by `plans/queue/queued-prompt-delivery.md` (PR 04 only separates refusal and
-  recovery notices) or `prompt-history-drafts.md`. Not `clearly_settled` because choosing the fallback label format
-  (first nonblank line, filename vs. attachment count, and whether to cover queued/sending rows too) is a minor UX
-  choice.
-- Decision: Accepted Q2 per-item recommendation (`fix code`: Keeping a short fallback label (first nonblank line or
-  attached filename/count) is a small, clean UI fix that makes the warning notices meaningful for file-only prompts,
-  which the editor explicitly allows.) on the 2026-12-12 triage page (submission 1). The maintainer requires an
-  actual-complexity gate.
-- Completion criteria: Retain attachment summary info (e.g., filenames or count) alongside prompt text on `Sending`,
-  `Unsent`, and `uncertain_before_clear` in `crates/gui/farhelm-gui/src/direct_agent/view.rs`, and use a shared escaped
-  preview helper that picks the first nonblank line or falls back to the escaped attachment name/count (e.g.,
-  `report.pdf` or `2 attachments`). Apply across `drop_unsendable`, `settle_stale` (`/clear` uncertainty and
-  `Unsent::Named`), and queued/sending rows so no warning ends blank. Add regression tests for file-only and
-  leading-blank-line prompts on both startup failure and `/clear` reattach. If execution reveals significant complexity
-  the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count
-  gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/direct-agent-surface-and-composer.md`.
-
 ## trailing-clear-stale-restored-note.md
 
 - Outcome: `fix code`.
