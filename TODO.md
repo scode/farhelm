@@ -31,6 +31,17 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 ## Plan decisions to revisit
 
+- **Revisit accepting that of two quick Wayland pastes into an agent's prompt box the earlier one may land.** On
+  2026-12-15 the landing monitor answered the `direct-agent-surface-and-composer` plan's landing block on your behalf.
+  The prompt box of a directly integrated agent now reads the clipboard files first, then images, then text; on Wayland
+  another program's text arrives a moment later, and your triage asked that it be dropped if you paste again before it
+  arrives. When the plain text has already been handed to the text-input library's own paste (which keeps one line per
+  cursor with several cursors), a second quick paste is dropped and the first lands, so with a clipboard that changed in
+  between you get the older text. Every other text field behaves the same way. The monitor accepted it and asked for the
+  pasting rule (R-5W6NH) to say so. The alternative was making a second paste always win, by bringing back the
+  multi-cursor paste bug or writing paste handling the library does not provide. Plan:
+  `plans/queue/direct-agent-surface-and-composer.md`.
+
 - **Revisit accepting that two kinds of Codex launch silently run without Farhelm's profile.** On 2026-12-13 the landing
   monitor answered the `codex-profile-launches` plan's landing block on your behalf. Farhelm now hands Codex its
   per-launch settings (conversation hooks, effort, trust, custom endpoint, Guarded's settings for later conversations)
