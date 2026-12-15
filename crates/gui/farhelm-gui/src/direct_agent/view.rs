@@ -73,8 +73,9 @@
 //! text, and is named otherwise ([`DirectAgentView::settle_stale`]).
 //!
 //! A prompt handed back (taken back, refused, or cut off as above) goes into the editor only when the editor is empty:
-//! no text, no chips, no upload under way. Otherwise its text goes to the prompt history and a note names it. The
-//! history keeps text alone, so its attachments do not come back, and the note says how many to attach again
+//! no text, no chips, no upload under way, and no history walk, whose shown entry can read empty while the draft it
+//! set aside does not. Otherwise its text goes to the prompt history and a note names it. The history keeps text
+//! alone, so its attachments do not come back, and the note says how many to attach again
 //! ([`DirectAgentView::put_back`]).
 //!
 //! Farhelm's `/clear` discards the supervisor's queue (R-QHC43), which reports one count and empties every viewer's
@@ -846,8 +847,13 @@ enum Kept {
 }
 
 /// A walk through the prompt history: the entry shown, and the draft to put back past the newest one.
+///
+/// While a walk is under way the editor shows an entry, not the user's draft, so the draft set aside here is what the
+/// UI session keeps for the session ([`DirectAgentView::keep_draft`], R-F8PMQ). The chips are not set aside: they stay
+/// on the view, shared by every entry the walk shows, and are kept as they stand.
 struct Browse {
     index: usize,
+    /// The editor's text when the walk began, in the editor's own spelling.
     draft: String,
     /// The draft's completed agent command, set aside while the walk shows other entries: an entry is not what Tab
     /// completed, even when it starts with the same name, and the walk's way back to the draft restores it.
@@ -855,6 +861,24 @@ struct Browse {
     /// A pick the menu lost over the draft ([`slash::Slash::lost`]), set aside the same way: an entry that reads the
     /// same is a prompt of its own, and the way back restores the pick.
     lost: Option<slash::LostPick>,
+}
+
+impl Browse {
+    /// The draft set aside as the UI session keeps it: its text, the completed command it still holds intact, and the
+    /// pick the menu lost over it. No menu is open over a set-aside draft (the walk closed it), so a lost pick is the
+    /// only pick it can carry, and only while it was lost over this very text.
+    fn kept(&self) -> (String, Option<slash::Completed>, Option<SharedString>) {
+        let completed = self
+            .completed
+            .clone()
+            .filter(|completed| completed.intact(&self.draft));
+        let pick = self
+            .lost
+            .as_ref()
+            .filter(|lost| lost.draft == self.draft)
+            .map(|lost| lost.row.clone());
+        (self.draft.clone(), completed, pick)
+    }
 }
 
 /// The transcript rows a press selects, as row indices.
@@ -3204,7 +3228,7 @@ impl DirectAgentView {
         cx.notify();
     }
 
-    /// Keep the editor's draft and chips for the UI session ([`drafts::keep_prompt`]), so a view made again for the
+    /// Keep the user's draft and chips for the UI session ([`drafts::keep_prompt`]), so a view made again for the
     /// session opens on them. Called after every change, the user's and the view's own (`set_text` reports none), and
     /// after every change to the menu's pick (an arrow, a close that lost it).
     ///
@@ -3212,19 +3236,35 @@ impl DirectAgentView {
     /// default it showed), or a pick a close lost. A view made again opens with it as a lost pick, since its menu is
     /// closed and nobody dismissed the old one (R-51AQN). The default can change with the agent's rows after the last
     /// keep; a stale one only ever refuses.
+    ///
+    /// During a history walk the draft kept is the one the walk set aside ([`Browse::kept`]), never the entry the
+    /// editor shows, with the chips as they stand now (R-F8PMQ). The view changes the shown entry without ending the
+    /// walk (Enter filling a recalled `/model` with its choices) and adds or removes chips mid-walk (an upload that
+    /// finishes, a chip's remove button), and each such change keeps the draft. Keeping the shown entry then left a
+    /// view made again opening on that entry, while Down past the newest entry put the user's own draft back on screen
+    /// only. An edit ends the walk before it keeps (`composer_changed`), so the edited entry becomes the draft. A prompt
+    /// handed back mid-walk never joins the set-aside draft: it goes to the prompt history (`put_back`).
     fn keep_draft(&self, cx: &mut App) {
-        let text = self
-            .composer
-            .as_ref()
-            .map(|composer| composer.state.text(cx).to_string())
-            .unwrap_or_default();
+        let (text, completed, pick) = match &self.history {
+            Some(walk) => walk.kept(),
+            None => {
+                let text = self
+                    .composer
+                    .as_ref()
+                    .map(|composer| composer.state.text(cx).to_string())
+                    .unwrap_or_default();
+                let completed = self
+                    .slash
+                    .completed
+                    .clone()
+                    .filter(|completed| completed.intact(&text));
+                let pick = self.kept_pick(&text, cx);
+                (text, completed, pick)
+            }
+        };
         let draft = PromptDraft {
-            completed: self
-                .slash
-                .completed
-                .clone()
-                .filter(|completed| completed.intact(&text)),
-            pick: self.kept_pick(&text, cx),
+            completed,
+            pick,
             text,
             attachments: self
                 .chips
@@ -3425,7 +3465,9 @@ impl DirectAgentView {
                 self.slash.highlighted = None;
                 self.slash.unseen_pick = None;
                 self.follow_slash(false, window, cx);
-                // Kept once the menu followed the new text, so the kept pick is not the row that filled it.
+                // Kept once the menu followed the new text, so the kept pick is not the row that filled it. A fill is
+                // the view's change, not an edit, so a history walk goes on over it, and what is kept then is the draft
+                // the walk set aside, not the filled entry (`keep_draft`, R-F8PMQ).
                 self.keep_draft(cx);
                 return;
             }
@@ -3489,9 +3531,10 @@ impl DirectAgentView {
     /// Hand `restore` back to the editor (see "Prompts and the queue" in the module docs): a prompt the supervisor
     /// confirmed taken back from the queue, one it refused, or one a reattach cut off unconfirmed (R-A70GF, R-ATSYP).
     ///
-    /// It goes into the editor, attachments as chips, only when the editor is empty: no text, no chips and no upload
-    /// under way. Text landing beside files added meanwhile would go out with them on the next Enter, as one prompt the
-    /// user never wrote, and anything the user started is theirs (R-RBT5F). Otherwise the editor is left as the user
+    /// It goes into the editor, attachments as chips, only when the editor is empty: no text, no chips, no upload
+    /// under way and no history walk, whose shown entry may read empty while the draft it set aside does not. Text
+    /// landing beside files added meanwhile would go out with them on the next Enter, as one prompt the user never
+    /// wrote, and anything the user started is theirs (R-RBT5F). Otherwise the editor is left as the user
     /// has it, the prompt's text goes to the prompt history, and a note names it. The prompt history keeps text alone,
     /// so none of its attachments comes back: a prompt sent with only some would silently lose the rest. The note says
     /// how many there were, and the user attaches them again. A prompt handed back with it ([`Restore::more`]) is
@@ -3514,7 +3557,11 @@ impl DirectAgentView {
             why,
             more,
         } = restore;
-        let empty = state.text(cx).is_empty()
+        // A history walk shows an entry, not the user's draft, and an entry can be empty (a prompt of attachments
+        // alone), so the editor reading empty says nothing about the draft the walk set aside. A walk counts as an
+        // occupied editor.
+        let empty = self.history.is_none()
+            && state.text(cx).is_empty()
             && self.chips.is_empty()
             && self.attachments.read(cx).outstanding() == 0;
         // In an empty editor only a prompt over the limit on its own would not fit, which nothing sent should be; it

@@ -4408,6 +4408,227 @@ fn up_and_down_walk_the_prompt_history_back_to_the_draft(cx: &mut TestAppContext
     );
 }
 
+impl Harness<'_> {
+    /// Clear a typed `/model ` with Ctrl+C, so the prompt history holds it as a cleared draft, then attach one file and
+    /// type `draft` beside it, and walk Up onto the cleared `/model `. Leaves the walk on that entry, with the menu
+    /// closed, as a recalled bare setting command reachable without any agent text.
+    fn walk_onto_a_cleared_model_command(&mut self, draft: &str) {
+        self.attach(advertising(
+            snapshot(Vec::new(), None, Vec::new()),
+            settings(),
+        ));
+        self.choose();
+        self.type_in("/model ");
+        keys(self.cx, "ctrl-c");
+        assert_eq!(
+            self.read(|view, cx| view.draft(cx)).as_deref(),
+            Some(""),
+            "the premise: Ctrl+C cleared `/model `"
+        );
+        self.attach_file(real_file(), "/srv/keep");
+        self.type_in(draft);
+        assert_eq!(
+            self.read(|view, _| view.chips()),
+            ["/srv/keep"],
+            "the premise: the draft carries the chip"
+        );
+        keys(self.cx, "up");
+        assert_eq!(
+            self.read(|view, cx| view.draft(cx)).as_deref(),
+            Some("/model "),
+            "the premise: Up recalled the cleared `/model `"
+        );
+        assert!(!self.menu_open(), "the premise: a walk opens no menu");
+    }
+}
+
+/// Why: the user's unsent draft can be a long prompt with no other copy, and a history walk must never replace it. A
+/// trailing review found that Enter on a recalled bare `/model` filled the command's choices and kept the filled
+/// command as the session's draft while the walk went on: Down then put the user's text back on screen only, and
+/// switching to another session and back opened the editor on `/model ` instead (R-F8PMQ: a walk shows entries without
+/// touching the kept draft).
+///
+/// Spec: with `/model ` cleared by Ctrl+C, a chip attached and `my long draft` typed, Up recalls `/model ` and Enter
+/// fills it (nothing is sent); Down brings back `my long draft`, the UI session still keeps `my long draft` with the
+/// chip, and a view made again for the session, without another edit, opens on `my long draft` with the chip.
+#[gpui::test]
+fn a_setting_filled_during_a_walk_leaves_the_kept_draft_alone(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.walk_onto_a_cleared_model_command("my long draft");
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty(), "the premise: filling sends nothing");
+    // The fill leaves the text it found (`/model ` is its own completion), so only the missing refusal tells a fill
+    // from an Enter refused for want of a model setting, which would keep nothing and pass on the old code too.
+    assert!(
+        !h.has_element(REFUSAL_ID),
+        "the premise: Enter filled the command rather than refusing it"
+    );
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/model "),
+        "the premise: Enter filled the recalled command"
+    );
+    let kept = |h: &mut Harness<'_>| {
+        h.cx.update(|_, cx| crate::drafts::prompt("s1", cx))
+            .map(|draft| {
+                let paths: Vec<String> = draft
+                    .attachments
+                    .into_iter()
+                    .map(|(_, path)| path)
+                    .collect();
+                (draft.text, paths)
+            })
+    };
+    assert_eq!(
+        kept(&mut h),
+        Some(("my long draft".into(), vec!["/srv/keep".into()])),
+        "the fill kept the draft the walk set aside, not the filled entry"
+    );
+    keys(h.cx, "down");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("my long draft"),
+        "Down past the newest entry brought the draft back"
+    );
+    assert_eq!(
+        kept(&mut h),
+        Some(("my long draft".into(), vec!["/srv/keep".into()]))
+    );
+    h.remount_advertising(settings());
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("my long draft"),
+        "the view made again opens on the user's draft"
+    );
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
+}
+
+/// Why: keeping the set-aside draft during a walk must not swallow the user's own work on a recalled entry. An edit
+/// ends the walk where it stands, so the edited entry is the user's new draft (R-F8PMQ), also after a fill the view
+/// made over it. This is the neighboring action the fix above must leave alone; it passed before that fix too.
+///
+/// Spec: with `/model ` cleared by Ctrl+C, a chip attached and `my long draft` typed, Up recalls `/model `, Enter fills
+/// it, and typing `x` makes the draft `/model x`; Down then leaves `/model x` in the editor, the UI session keeps
+/// `/model x` with the chip, and a view made again opens on `/model x` with the chip.
+#[gpui::test]
+fn an_edit_after_a_fill_during_a_walk_is_the_new_draft(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.walk_onto_a_cleared_model_command("my long draft");
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty(), "the premise: filling sends nothing");
+    h.type_in("x");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/model x"),
+        "the premise: typing went on after the filled command"
+    );
+    // No model choice matches `x`, so the edit opens no menu, and Down reaches the walk if one is still under way
+    // rather than moving a menu's highlight.
+    assert!(!h.menu_open(), "the premise: no menu takes Down");
+    keys(h.cx, "down");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/model x"),
+        "the edit ended the walk, so Down brought nothing back"
+    );
+    assert_eq!(
+        h.cx.update(|_, cx| crate::drafts::prompt("s1", cx))
+            .map(|draft| draft.text),
+        Some("/model x".into()),
+        "the edited entry is the kept draft"
+    );
+    h.remount_advertising(settings());
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/model x")
+    );
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
+}
+
+/// Why: a prompt of attachments alone is an empty entry in the prompt history, so a walk that shows it leaves the
+/// editor reading empty while the draft the walk set aside is not. A gate review found that a prompt handed back then
+/// went into the editor as if it were empty, its file joining the user's set-aside draft: Down showed the user's text
+/// with a file they never attached to it, a view made again opened on the same mix, and Enter would send the two as
+/// one prompt the user never wrote (R-RBT5F). A walk is an occupied editor, so the prompt goes to the prompt history
+/// with its note, as it does beside any draft.
+///
+/// Spec: with the host holding a prompt of one file and no text during a turn, Escape asks for it back, `my long
+/// draft` is typed, and Up shows the held prompt's empty text. The host's confirmation leaves the editor as it was,
+/// with no chip, and a note says to attach its 1 file again. Down brings back `my long draft` with no chip, the UI
+/// session keeps it without the file, and a view made again opens on it with no chip.
+#[gpui::test]
+fn a_prompt_handed_back_during_a_walk_never_joins_the_set_aside_draft(cx: &mut TestAppContext) {
+    use super::view::{HandedBack, named_text};
+    let mut h = harness(cx);
+    h.attach(holding_prompts(
+        snapshot(Vec::new(), turn_one(), Vec::new()),
+        vec![farhelm_proto::direct_agent::QueuedPrompt {
+            id: 1,
+            text: String::new(),
+            attachments: vec!["/srv/up/f.txt".into()],
+        }],
+    ));
+    h.choose();
+    keys(h.cx, "escape");
+    assert_eq!(
+        h.sent(),
+        [retract(1)],
+        "the premise: Escape asked for it back"
+    );
+    h.type_in("my long draft");
+    keys(h.cx, "up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some(""),
+        "the premise: Up shows the held prompt's empty text"
+    );
+    assert!(
+        h.read(|view, _| view.chips().is_empty()),
+        "the premise: the walk shows no chip"
+    );
+    h.send(retracted(&[], 1, 1));
+    h.present();
+    assert!(
+        h.read(|view, _| view.chips().is_empty()),
+        "the handed-back file stayed out of the editor"
+    );
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID),
+        Some(named_text(HandedBack::Retracted, 0, 1)),
+        "the note names the prompt and says to attach its file again"
+    );
+    keys(h.cx, "down");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("my long draft"),
+        "Down brought the user's draft back"
+    );
+    assert!(h.read(|view, _| view.chips().is_empty()));
+    // The prompt history holds the handed-back prompt's text, as the note says: Up recalls it, and Down returns.
+    keys(h.cx, "up");
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
+    keys(h.cx, "down");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("my long draft")
+    );
+    assert_eq!(
+        h.cx.update(|_, cx| crate::drafts::prompt("s1", cx))
+            .map(|draft| (draft.text, draft.attachments.len())),
+        Some(("my long draft".into(), 0)),
+        "the kept draft is the user's, without the handed-back file"
+    );
+    h.remount();
+    h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+    h.choose();
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("my long draft"),
+        "the view made again opens on the user's draft"
+    );
+    assert!(h.read(|view, _| view.chips().is_empty()));
+}
+
 // ---- Attachments ---------------------------------------------------------------------------------------------------
 
 /// A real file of this checkout, so the attachments' directory check finds a regular file; the fake never reads it.

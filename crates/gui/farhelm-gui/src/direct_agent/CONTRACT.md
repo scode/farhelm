@@ -117,20 +117,20 @@ prompt the supervisor sends on is announced by the update that drops it, and its
 not for a newer one on its way with the same text. When the attachment ends first, a prompt's fate is unknown, and only
 the next attachment's snapshot can settle it: it was delivered if one of the snapshot's newest prompts is that text,
 held if the snapshot's queue lists it; the rest are unsent, and the surface puts the oldest of them back in an empty
-editor with its attachments and a note, or names it in the note when the editor holds text, attachments or an upload
-under way, and keeps the others in the prompt history with a count in the note, so the user decides whether to send each
-again. The prompt history keeps text alone, so the note says how many attached files did not come back. A retraction the
-reattach cut off is settled more strictly, since its prompt may have gone to the agent since: it goes back to the editor
-only when the snapshot holds no such prompt and shows the whole transcript of this conversation with no prompt of its
-text, and is otherwise named, or, when the run is closed, named as dropped. A `/clear` from another viewer during the
-reconnect starts a conversation whose transcript cannot show a prompt sent before it, so such a retraction then comes
-back into the editor under the unconfirmed note though it went: an accepted gap. A prompt still on its way when a later
-one sent on the same attachment settles was refused, since the supervisor handles one attachment's input in order
-(`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-HCKBW): it is handed back the same way, with a note saying
-the host did not take it. A later refusal and the recovery note remain independently readable beside the editor even
-with the transcript scrolled away. An outstanding send predating a dispatched `/clear` could itself have been discarded.
-When neither sent nor held in the snapshot, name it in the uncertainty note even for an empty editor and leave the draft
-alone.
+editor (no text, attachments, upload or history walk under way) with its attachments and a note, or otherwise names it
+in the note, and keeps the others in the prompt history with a count in the note, so the user decides whether to send
+each again. The prompt history keeps text alone, so the note says how many attached files did not come back. A
+retraction the reattach cut off is settled more strictly, since its prompt may have gone to the agent since: it goes
+back to the editor only when the snapshot holds no such prompt and shows the whole transcript of this conversation with
+no prompt of its text, and is otherwise named, or, when the run is closed, named as dropped. A `/clear` from another
+viewer during the reconnect starts a conversation whose transcript cannot show a prompt sent before it, so such a
+retraction then comes back into the editor under the unconfirmed note though it went: an accepted gap. A prompt still on
+its way when a later one sent on the same attachment settles was refused, since the supervisor handles one attachment's
+input in order (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-HCKBW): it is handed back the same way, with
+a note saying the host did not take it. A later refusal and the recovery note remain independently readable beside the
+editor even with the transcript scrolled away. An outstanding send predating a dispatched `/clear` could itself have
+been discarded. When neither sent nor held in the snapshot, name it in the uncertainty note even for an empty editor and
+leave the draft alone.
 
 Prompts on their way belong to one run, the run the first snapshot the surface applies names. A replacement drops them
 with a warning, even if history lacks a Restart separator: a snapshot naming another run, or unable to name its run, is
