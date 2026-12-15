@@ -152,3 +152,113 @@ commands the agent advertises. The findings fell into four groups, each now fixe
   tightening on main had dropped without moving them to the detail; the history of the hover-rule change now quotes what
   you approved word for word and says why the Host picker and folder dropdown were named; and the Enter rule's summary
   now states the key-hint promise its detail makes.
+
+### Landing
+
+#### What else landed, and how it met this plan
+
+Since this plan's stack was started, main gained the v0.47.0 release, records from the trailing code review, a fix to
+two test fixtures on macOS, and two plans that edit the same desktop code as this one: prompt-history-drafts (how a
+prompt recalled from history or put back after a reconnect comes back into the editor, and when it still goes to the
+agent) and direct-agent-clear-recovery (mostly supervisor-side `/clear` recovery, plus a desktop fix that makes a
+slash-menu click do nothing when it was pressed on a menu drawn before a reconnect). This plan was the only one in the
+round. Neither side changed the wire protocol or a database schema.
+
+Every PR in the stack conflicted on the rebase. Most of it was bookkeeping (triage records, the review queue, the spec
+change history), merged keeping both sides. The rest was real overlap in the slash menu's code, the direct-agent view
+and their rules, all of it additive: a click is still refused if it was pressed before a reconnect, and otherwise gets
+this plan's new click handling, and the rules state both main's reconnect cancellation and this plan's hover, origin and
+focus wording. One spot needed a call:
+
+- **The menu staying closed over an agent command named like a choice (PR 16) meets main's recalled prompts.** Main
+  added a fallback for old recalled prompts whose command the app can no longer match to one the agent advertises: if
+  the user edits the arguments, the prompt keeps going to the agent, based on its first word. PR 16 keeps Farhelm's
+  model and effort choices from opening over text that Enter would send to the agent. The merge makes it honor main's
+  fallback too, so the menu never shows rows Enter would not run. In practice the fallback only covers one-word
+  commands, which never look like a model or effort choice, so nothing visible changes. Both reviewers checked this.
+
+**Release notes.** PRs 01 and 02 added their fixes to two release-note drafts that the v0.47.0 release had already
+published and removed. The bugs they fix shipped in v0.47.0, since that release contains the stack's starting point, so
+the landing moved each PR's addition into a release-note draft of its own in the same PR, written as a fix to v0.47.0
+behavior.
+
+Apart from those merges and moves, and the fixes listed below, each PR's own changes were identical before and after the
+rebase.
+
+#### Fixes the landing made
+
+- **A compile error from the merge,** in PR 12 (#5639). That PR wraps the agent's command names as untrusted text from
+  the moment the menu reads them, while prompt-history-drafts added a helper and a test on main that still treated the
+  name as plain text. Both now take the name out of its wrapper only to compare it and to note which agent command a
+  sent prompt went out under, as the PR's own code does; nothing draws it unescaped.
+- **The direct-agent surface's rule summary was 1 byte over its size cap** once both sides' additions met. One word came
+  out of the Enter rule's summary in PR 13 (#5640) ("a hidden pick or an unseen default" became "a hidden pick or unseen
+  default"), with no change of meaning.
+- **A queued review finding that this stack fixes,** in PR 16 (#5649). A review recorded after the plan was written
+  found that Tab on an agent command named like a model or effort choice left Farhelm's choice menu open with nothing
+  highlighted, and could keep a stale menu pick that came back when the session's view was rebuilt (on returning to the
+  session, for example). PR 16 fixes both; the report mentions only the first. The landing removed that finding
+  (`trailing-tab-spaced-choice-command-menu-and-draft.md`) from the review queue.
+- One merged rule paragraph was rewrapped by the formatter, in PR 16 (#5649).
+
+#### Reviews at landing
+
+The spec-compliance review ran on the rebased stack as two reviewers, each checking half of the rules the stack touches,
+and both found nothing to fix. They confirmed that the merged rules keep both main's reconnect cancellation and this
+plan's wording, and that main's recalled-prompt rules agree with the new rule that no menu opens over a command name
+that reads as a model or effort choice. The first three landing fixes above came before that review; the review-queue
+removal came after it and touches nothing it judged, so it was not run again.
+
+The cross-plan review (the monitor's own and an independent reviewer's) found no functional interaction beyond the one
+call above. A slash-menu click pressed before a reconnect is refused before anything this stack added to a click runs
+(focus coming back to the editor, the clicked row becoming the pick), so a refused click changes nothing.
+
+#### Things you should know
+
+- **Farhelm's `/clear` wins a name the user types, not a recalled one.** The report says a name both share "always runs
+  Farhelm's"; that covers names the user types. A prompt recalled from history, or put back after a reconnect, that went
+  to the agent's `/clear` still goes to the agent, as main's recalled-prompt rules already said before this plan. The
+  editor shows the same `/clear` in both cases, so the user cannot tell from the text which one Enter will run. Apart
+  from that, nothing in the report was made untrue by the landing.
+- **Three open review findings near this code are not fixed by it, and two of them grew slightly;** whoever triages them
+  should know:
+  - A click on a menu frame drawn for a key press but not yet shown can still run the row now under the pointer
+    (`trailing-slash-menu-click-on-unshown-frame.md`). PR 04's section headers give rows more ways to shift.
+  - A mouse press that switches sessions can wipe the menu's pick (`trailing-slash-pick-wiped-on-mouse-down-switch.md`).
+    PR 15 makes a press outside a menu hidden for lack of room dismiss its pick too, which the popover rules call for;
+    the fix that finding suggests covers both routes.
+  - A click released after the user switches to another tab, or after the session view stops taking input (the session
+    ended or its connection was lost), can still run a row (`trailing-slash-menu-release-after-tab-inert-park.md`). With
+    PR 05, that click now also moves focus back to the hidden editor.
+- **One more edge, recorded only here:** an agent command named like a built-in (an agent's `clear`), completed with
+  Tab, then undone and redone, comes back without the note that it was the agent's command, so Enter runs Farhelm's
+  `/clear`. Backspace then Undo already does the same on main; PR 09's undo support adds a second way in. It could go
+  into the review queue or the plan follow-ups.
+- **Two optional wording suggestions from the reviewers** for the slash menu's rule. One matches the report's first
+  follow-up: say that a press outside a hidden menu closes it, as Escape does. The other is new: say that focus returns
+  to the editor only for a click that runs a row, which is what the code does.
+
+#### Checks
+
+Checks run now, on the plan's rebased stack:
+
+- On the arm64 Linux test worker: `cargo clippy -p farhelm-gui --all-targets -- -D warnings`. The first run stopped on
+  the merge's compile error; the second, after the compile fix, the summary trim and the rewrap, was clean. Then,
+  through `python3 scripts/record-test-run.py`, the desktop app's tests for every area the stack or the merge touches
+  (`cargo nextest run -p farhelm-gui --lib` filtered to `direct_agent::`, `drafts::`, `layers_tests::`, `focus::`,
+  `session_pane::`, `components::`, `harness::`, `assets::` and `session_list::`, bdd85d01: 1521 passed).
+- Locally: `python3 -B scripts/spec-for check` (0 errors), `cargo fmt --check`, `dprint check` on the changed files,
+  `python3 releasing/check-changelog.py format`, and `python -B scripts/check-test-sleeps.py` (0 unexplained). In the
+  first local run, `spec-for check` found the summary over its size cap and `dprint` found the unwrapped paragraph; all
+  passed after those fixes.
+
+Checks run now, after the last landing fix (the review-queue removal): `python3 -B scripts/spec-for check` (0 errors)
+and `dprint check` on the review queue's index.
+
+Reused for the final head: the worker's clippy and test runs above. They ran after the compile fix, the summary trim and
+the rewrap, and before the review-queue removal, which touches only the review queue.
+
+Skipped: the rest of the Rust workspace and the JavaScript, desktop-bundle, installer and provisioning tests. The stack
+changes only the desktop app's direct-agent surface, its popover layer, text field, assets and specs, whose tests ran;
+the supervisor-side half of direct-agent-clear-recovery shares no code with it. The docs website build was skipped too,
+since the one docs page edit is prose only.

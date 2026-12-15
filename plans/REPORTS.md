@@ -20,3 +20,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`acp-supervisor-prompt-queue`](reports/acp-supervisor-prompt-queue.report.md) landed 2026-12-14 in #5605, #5607, #5608: Move ACP prompt queueing into a single supervisor queue
 - [`prompt-history-drafts`](reports/prompt-history-drafts.report.md) landed 2026-12-15 in #5615, #5617, #5620, #5630: Restore commands, drafts and uploads correctly
 - [`direct-agent-clear-recovery`](reports/direct-agent-clear-recovery.report.md) landed 2026-12-15 in #5612, #5616, #5618, #5626, #5627, #5637, #5638, #5641, #5642, #5645: Fix direct-agent /clear recovery, checkpoints, and setting carry-over
+- [`direct-agent-slash-menu-origin`](reports/direct-agent-slash-menu-origin.report.md) landed 2026-12-15 in #5614, #5619, #5621, #5622, #5624, #5625, #5628, #5631, #5632, #5634, #5636, #5639, #5640, #5643, #5646, #5649, #5650: Add ACP slash-menu origin labels, built-in precedence, and slash-menu polish
