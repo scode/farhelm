@@ -4,28 +4,30 @@ Notable user-facing changes in each stable release of Farhelm. Release candidate
 
 ## v0.47.0 - 2026-12-14
 
-**DRAFT release notes - not yet finalized**
+### 💬 General release commentary
+
+- Progress has been slow since the last release because of some real-life issues, which led to me having very little time or ability to use a computer. Rate of progress should slowly increase over the next few weeks.
 
 ### 💥 Breaking
 
-- **Farhelm no longer stores or sends Claude Code or Codex subscription logins to remote environments.** Saved subscription logins are removed on upgrade and recipes using them switch to None; API endpoints, GitHub tokens, and recipe port forwarding stay as before, and any Codex login file already on a host remains until you sign out in Codex. The motivation for this change is to not take on any risk on behalf of the users with respect to the terms of service. Automatic tunneling is still supported, so if you are using an API endpoint or a load balancer, you can continue to get that set up automatically by Farhelm by configuring the appropriate ports. (#5218, #5221, #5313)
-- **Farhelm no longer offers Cursor for new sessions because [Cursor is part of Grok Build](https://grok.com/news/cursor-is-now-grok-build).** Running sessions stay open, but you’ll need to choose another agent in “Replace with…”, in Cursor templates and in scripts that use `--agent cursor`. (#5297, #5497, #5498, #5499)
-- **Codex sessions now use temporary per-session profiles instead of deprecated command-line overrides.** To pass session settings to Codex without modifying your `config.toml`, Farhelm previously used `-c` overrides; because Codex has deprecated `-c`, Farhelm now uses temporary per-session `--profile` files instead. New launches refuse `-p` or `--profile` in Custom permission flags, and any existing Codex session with those flags saved will fail on Restart or Replace until you remove the flag with "Replace with…". (#5402, #5406)
+- **Farhelm no longer stores or sends Claude Code or Codex subscription logins to remote environments.** The motivation for this change is to not take on any risk on behalf of the users with respect to the terms of service. Automatic tunneling is still supported, so if you are using an API endpoint or a load balancer, you can continue to get that set up automatically by Farhelm by configuring the appropriate ports. If you are using recipes (with Podman container or Tensorlake sandboxes) and those used inference credentials provisioned by Farhelm, sign in directly on the host or switch the recipe to an API endpoint. (#5218, #5221, #5313)
+- **Farhelm no longer supports Cursor for new sessions because [Cursor is part of Grok Build](https://grok.com/news/cursor-is-now-grok-build).** Running sessions stay open, but you’ll need to choose another agent in “Replace with…”, in Cursor templates and in scripts that use `--agent cursor`. (#5297, #5497, #5498, #5499)
+- **Codex sessions are now spawned somewhat differently.** To pass session settings to Codex without modifying your `config.toml`, Farhelm previously used the `-c` command line option.  Codex has deprecated `-c`, so Farhelm now uses temporary per-session `--profile` files instead. If your Custom permission flags include `-p` or `--profile`, remove them with “Replace with…” before restarting. If you launch Codex through a script, make sure it passes `codex app-server` through. Sorry, I did not find a way to do this cleanly that doesn't break some use cases given the limitations of the Codex TUI command-line interface. (#5402, #5406)
 
 ### 🚀 Added
 
-- **Experimental direct integration for Antigravity via ACP.** You can now launch Antigravity using the Agent Client Protocol alongside the existing terminal mode, with a local terminal-styled interface, inline tool-approval prompts, and exact Waiting status. This is experimental and labeled as such in the launcher and session view; raw terminal mode remains unchanged. (#5245, #5246, #5247, #5248)
+- **Experimental direct integration for Antigravity via ACP.** You can now launch Antigravity using the Agent Client Protocol alongside the existing terminal mode, with a local terminal-styled interface, inline tool-approval prompts, and hopefully, very precise detection of when the agent is waiting. This is experimental and labeled as such in the launcher and session view; raw terminal mode remains unchanged. Feel free to try it out and send feedback, but do not expect it to meet your expectations today - I do not yet recommend this for daily driving. (#5245, #5246, #5247, #5248)
 - **You can now export and import your Farhelm configuration to move between laptops.** Open Settings → Export & import to save a configuration file (with an opt-in, unencrypted option to include saved credentials) and import it on another machine, replacing that installation's active configuration while keeping its own identity and local sessions. Currently, importing is only guaranteed between the exact same Farhelm version (cross-version imports warn and let you try anyway), and per-app desktop preferences like automatic updates and window layout are not included yet. (#5568, #5575, #5582)
 - **Ordinary SSH hosts can now use your named credentials.** In any SSH host's settings, you can assign a saved GitHub token or Claude Code and Codex API endpoint from Settings → Credentials, and replacing a token pushes the update to connected hosts automatically. (#5226, #5234, #5329, #5332, #5336, #5339, #5444)
 - **You can now set quiet hours for ntfy alerts.** Choose a local-time hour range in Settings to automatically lower or silence ntfy alert priority during off-hours. (#5179, #5180, #5521)
-- **Cmd+T and Cmd+W now open and close individual terminal tabs like in a typical terminal emulator.** Pressing Cmd+W on the main agent tab still deletes the session, and deleting a session with open terminal tabs now always asks for confirmation. (#5164, #5166, #5205, #5392)
+- **Cmd+T and Cmd+W now open and close individual terminal tabs like in a typical terminal emulator.** Pressing Cmd+W on the main agent tab still deletes the session. (#5164, #5166, #5205, #5392)
 - **Overflowing terminal tabs now stay visible and easy to reach.** Opening or switching to a tab brings it into view automatically, and overflow controls let you navigate all open tabs in a session. (#5176, #5177)
-- **Hovering a file path over 100 MB now explains why it cannot be downloaded, and standalone terminal file paths stay clickable next to dividers or other paths.** Files larger than the 100 MB download limit show their size and the limit on hover instead of staying silent, and a two-line path-joining bug no longer swallows standalone paths. (#5378, #5389)
+- **Hovering a file path over 100 MB now explains why it cannot be downloaded, and standalone terminal file paths stay clickable in some conditions where they previously were not.** (#5378, #5389)
 
 ### 🔄 Changed
 
 - **Blocked-agent alerts now use the red waiting indicator and sound instead of the navigation bell.** A configurable grace period in Settings also gives you a few seconds to switch to or interact with the session before an ntfy alert is sent. (#5172, #5174, #5178)
-- **New Guarded Codex sessions ask Codex to review eligible actions for you.** This overrides a personal setting for manual review and keeps the workspace sandbox in place. (#5293, #5406)
+- **Guarded Codex sessions ask Codex to review eligible actions for you.** In other words it uses the "approve for me" mode, instead of asking every single time. (#5293, #5406)
 
 <details>
 <summary>All changes</summary>
