@@ -10263,6 +10263,115 @@ fn a_value_command_the_agent_does_not_offer_is_refused_with_a_note(cx: &mut Test
     assert!(!h.has_element(REFUSAL_ID));
 }
 
+/// Why: the triage of `trailing-slash-empty-settings`. An agent can advertise its model with a current value but no
+/// choices (the supervisor admits an empty or wholly filtered list). Picking `/model` then drilled into an empty list,
+/// so the menu closed without a word, and a typed value was refused with advice to look at choices that do not exist.
+///
+/// Spec: with the model advertised as `neon` and no choices, in a ready session, `/model` and Enter on its highlighted
+/// menu row send nothing, leave `/model` as typed (drilling in would have made it `/model `) and note that the agent
+/// lists no choices for its model setting. A click on that row, and then Enter with the menu closed, also send nothing
+/// and leave `/model` as typed; the note stays up, since nothing retires it. In a fresh session, `/model pro` and Enter
+/// send nothing and give that same note, never "Type /model to see its choices". Which refusal each path returns, for
+/// both commands, is pinned directly by `a_setting_with_no_choices_refuses_from_its_row_and_when_typed`.
+#[gpui::test]
+fn a_setting_with_no_choices_is_refused_with_a_note_and_no_retry_hint(cx: &mut TestAppContext) {
+    use super::slash::{Builtin, Entry};
+    const NO_CHOICES: &str =
+        "This agent lists no choices for its model setting, so /model has nothing to change.";
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        models_with("neon", &[]),
+    ));
+    h.choose();
+    h.type_in("/model");
+    assert_eq!(
+        h.highlighted(),
+        Some(Entry::Builtin(Builtin::Model)),
+        "the premise: the menu is open with Farhelm's /model highlighted"
+    );
+    let draft = |h: &mut Harness| h.read(|view, cx| view.draft(cx));
+
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty());
+    assert_eq!(draft(&mut h).as_deref(), Some("/model"));
+    assert_eq!(
+        test_support::label(h.cx, REFUSAL_ID).as_deref(),
+        Some(NO_CHOICES),
+        "Enter on the row says why nothing happened"
+    );
+
+    h.click_row(&super::slash::row_id(&Entry::Builtin(Builtin::Model)));
+    assert!(h.sent().is_empty());
+    assert_eq!(
+        draft(&mut h).as_deref(),
+        Some("/model"),
+        "a click on the row refuses too, rather than drill into the empty list"
+    );
+
+    keys(h.cx, "escape");
+    assert!(!h.menu_open(), "the premise: Escape closed the menu");
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty());
+    assert_eq!(
+        draft(&mut h).as_deref(),
+        Some("/model"),
+        "Enter with the menu closed refuses too"
+    );
+
+    // A fresh session, so the note below is this Enter's and not the first one's still showing.
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        models_with("neon", &[]),
+    ));
+    h.choose();
+    h.type_in("/model pro");
+    assert!(!h.has_element(REFUSAL_ID), "the premise: no note yet");
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty());
+    assert_eq!(draft(&mut h).as_deref(), Some("/model pro"));
+    assert_eq!(
+        test_support::label(h.cx, REFUSAL_ID).as_deref(),
+        Some(NO_CHOICES),
+        "a typed value gets the same note, with no hint to look at choices"
+    );
+}
+
+/// Why: the same triage. The view test above sees one note for every path, and a note once shown stays, so it cannot
+/// tell for each path which refusal ran; this pins that the row and the typed command both refuse for the missing
+/// list, for both value commands.
+///
+/// Spec: with the model and effort each advertised with a current value and no choices, running the `/model` or
+/// `/effort` row, and the typed command bare or with a value (`/model pro`, `/effort high`), each refuse because the
+/// agent lists no choices for that setting.
+#[test]
+fn a_setting_with_no_choices_refuses_from_its_row_and_when_typed() {
+    use super::slash::{Builtin, Entry, Refusal, Run, typed};
+    let mut meta = models_with("neon", &[]);
+    for option in &mut meta.config_options {
+        option.choices.clear();
+    }
+    for (command, value) in [(Builtin::Model, "pro"), (Builtin::Effort, "high")] {
+        let refused = Run::Refuse(Refusal::EmptyChoices(command));
+        assert_eq!(
+            Entry::Builtin(command).run(&meta),
+            refused,
+            "the {command:?} row"
+        );
+        assert_eq!(
+            typed(&format!("/{}", command.name()), &meta),
+            refused,
+            "bare {command:?}"
+        );
+        assert_eq!(
+            typed(&format!("/{} {value}", command.name()), &meta),
+            refused,
+            "{command:?} with a value"
+        );
+    }
+}
+
 /// Why: R-A70GF names a prompt a reattach cut off in a note beside the user's new draft, and that note can be the only
 /// trace of the prompt left (history skips it, and the transcript never showed it). A refused `/model` used to replace
 /// the note with its own reason, so the user lost the prompt to a command that changed nothing; and a refusal drawn
