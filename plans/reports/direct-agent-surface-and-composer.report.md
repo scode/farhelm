@@ -1,3 +1,34 @@
+### Since the last delivery
+
+The same twelve PRs as in the first delivery; none was added or dropped. All twelve were rebased twice: by the landing
+monitor onto a main that by then held other plans' changes to the same prompt box (the slash-menu work among them), and
+by me onto the newest main, which had gained only queue bookkeeping and a TODO.md entry since. What changed in them:
+
+- **Pasting files into the prompt box (#5647), by the landing monitor:** one paragraph of the prompt box's slash-command
+  rule, which main had rewritten, was merged by hand so it carries both main's wording and this PR's paste change.
+- **The inert view and the prompt box's stale state (#5644, #5651), by the landing monitor:** the transcript selection
+  rule's summary and detail now say what these PRs made true: going inert drops the selection (#5644), and on a Mac,
+  Copy prefers the prompt box's own selection only while the box is drawn and focused (#5651). A history entry in #5651
+  was rewrapped.
+- **Bookkeeping, by the landing monitor:** three stray blank lines that the rebase left in the review-queue and triage
+  bookkeeping files were removed.
+- **Pasting files into the prompt box (#5647), by me, for the decision below:** the rule for pasting into a text field
+  (R-5W6NH), summary and detail, now says that of two text-field pastes still on their way only one lands, and it may be
+  the earlier one, with the clipboard as it stood then; a history entry records the decision. The code comments on the
+  paste path, one test's description, the changelog entry and the PR description no longer say that pasting again always
+  replaces the earlier paste. No behavior changed.
+
+The landing monitor stopped this plan at landing, before merging anything, over the Wayland double-paste case the first
+delivery already raised as an open question (described under "Things you should know"): the pasting rule promised that a
+second paste drops the first, while the prompt box, like every text field, can land the first of two pastes of another
+program's text and drop the second once the editor library's own clipboard read is waiting. It answered the question on
+your behalf on 2026-12-15: accept the behavior, reword the rule, and change no paste code. That decision is in "Plan
+decisions to revisit" in TODO.md if you want to revisit it. As a result, the "pasted again" part of the triage criterion
+for #5647 ("drop late plain-text insertion if the user edited, moved the cursor, left the field, or pasted again before
+the async read finishes", which triage recorded without asking you because the existing paste rules already required it)
+now holds only while the prompt box's own clipboard read is waiting; once the paste has been handed to the editor
+library, of two quick pastes of another program's text only one lands, possibly the earlier.
+
 ### What this was about
 
 Thirteen review findings from the trailing code review, all about the directly integrated agent's view (the Antigravity
@@ -17,7 +48,7 @@ one stack, except the thirteenth (Down in an empty prompt history not restoring 
   text first, so an image copied with a text label pasted the label. The paste now reads the clipboard the way the
   session terminal does (files, then images, then text), through the view's paste queue as you chose; plain text is then
   handed to the editor's own paste (see "Things you should know"). Text that comes back after you typed, moved the
-  cursor, left the box or pasted again is dropped (one Wayland exception is under "Things you should know").
+  cursor or left the box is dropped, and of two pastes still on their way only one lands.
 - **Status lines were invisible to screen readers** (#5648). The header (connecting, starting, ready, setup failed,
   connection lost, ended), the connecting placeholder and the line that replaces the prompt box after the agent closes
   had no accessibility role. The header is now a label and the other two are status lines.
@@ -69,12 +100,13 @@ one stack, except the thirteenth (Down in an empty prompt history not restoring 
   once files and images are ruled out, the text is handed back to the editor library's own paste, so its per-cursor
   split applies as before. The cost is that on Wayland a text paste from another program reads the clipboard twice, so
   something copied between the two reads wins.
-- **"A second paste replaces the first" is not absolute on Wayland.** Your triage asked that pasted text be dropped if
-  you paste again before it arrives. That holds while the prompt box's own clipboard read is waiting. But once a text
-  paste from another program has been handed to the editor library (above) and the library's own read is waiting, a
-  second quick paste is dropped and the first one lands. That is how the library treats every text field (a doubled
-  Ctrl+V pastes once), and how this prompt box behaved before the plan. Closing it would mean bringing the multi-cursor
-  regression back for exactly that clipboard, so I left it; the final review split on it (see "Review gate").
+- **"A second paste replaces the first" is not absolute on Wayland, and the rule now says so.** Your triage asked that
+  pasted text be dropped if you paste again before it arrives. That holds while the prompt box's own clipboard read is
+  waiting. But once a text paste from another program has been handed to the editor library (above) and the library's
+  own read is waiting, only one of two quick pastes lands, normally the first, with the clipboard as it was then. That
+  is how the library treats every text field (a doubled Ctrl+V pastes once), and how this prompt box behaved before the
+  plan. Closing it would mean bringing the multi-cursor regression back for exactly that clipboard. The landing monitor
+  accepted it on your behalf and the pasting rule (R-5W6NH) was reworded to match (see "Since the last delivery").
 - **On macOS, a clipboard holding text plus an image of that text now attaches the image.** The prompt box now prefers
   an image to text, as the session terminal's paste already did. Copied spreadsheet cells might be such a clipboard;
   that is a guess, not tested, and the changelog fragment asks the curator to check before using it.
@@ -148,12 +180,6 @@ one stack, except the thirteenth (Down in an empty prompt history not restoring 
   spec tidy-up.
 - Possible tests: the new-tab and close-tab shortcuts with a composing agent prompt box (R-M0DN7); Mac Cmd+C from the
   transcript's scroll stop; the strip disappearing while the transcript follows the bottom.
-- As written, the paste-ordering rule for Wayland (R-5W6NH) disagrees with what shipped for a quick double paste of
-  another program's text (see "Things you should know"): it reads as if the earlier paste is dropped, while every text
-  field, the prompt box included, drops the later one. One final reviewer called this a violation; I overruled it.
-  Options: reword the rule to "one of two overlapping pastes is dropped" (recommended, and it matches how every other
-  field already behaves), or change the prompt box at the cost of the multi-cursor paste regression for another
-  program's text on Wayland. Either way it is your call, since the rule states an accepted gap.
 - The docs pages on keyboard shortcuts and on working in a session say Shift+Tab from the prompt box may pass attachment
   and permission buttons on the way to the transcript; they do not mention the upload-error row, which is now also a
   stop on that path. Worth a one-line docs fix.
@@ -184,11 +210,11 @@ toolkit's test platform with its simulated clipboard. Nothing was tried by hand 
 clipboard, or on a Mac. Each PR was checked when it was built, on top of the PRs below it, and again after its review
 fixes.
 
-- **At the stack tip:** run 0596188d, the agent view, upload strip and components tests: 596 passed (the skips are the
-  rest of the crate, outside the selection). Earlier, run 745d83bf covered a wider set (agent view, terminal,
-  components, focus and session pane: 1320 passed) at a tip that already held both late fixes, #5647's paste hand-back
-  and #5659's keyboard rework of the upload strip; after it, only #5659's tests, code comments and rule text changed
-  (its review follow-ups).
+- **At the stack tip as first delivered (before any rebase):** run 0596188d, the agent view, upload strip and components
+  tests: 596 passed (the skips are the rest of the crate, outside the selection). Earlier, run 745d83bf covered a wider
+  set (agent view, terminal, components, focus and session pane: 1320 passed) at a tip that already held both late
+  fixes, #5647's paste hand-back and #5659's keyboard rework of the upload strip; after it, only #5659's tests, code
+  comments and rule text changed (its review follow-ups).
 - **Per PR, with mutation checks** (the fix disabled, the new tests confirmed to fail):
   - #5644: runs 8f7375ff, 57081957 (487 passed), 302feadc (27 passed) and feeaa320 (489 passed); mutation runs 1e238b7e
     and 3a76bb2f.
@@ -226,18 +252,30 @@ fixes.
   (#5655: an existing test expected the old blank label) and 1140b0c2 (#5659: an existing test's setup assumed the
   overlay strip). Run 5e7db88d was started without arguments by mistake and stopped at compile; it is not evidence.
 
-Reused: nothing from outside this session. The stack is not rebased onto current main; the landing monitor's careful
-rebase handles that.
-
 After the tip run, only two code comments (#5651) and one changelog sentence (#5659) changed;
 `cargo fmt --all -- --check`, `releasing/check-changelog.py format` and `scripts/spec-for check` ran again on them, and
 no tests did.
 
-Skipped: the full workspace test battery and the end-to-end suites. Every change is in the desktop app's crate, plus
-comments and one rule's text in the shared protocol crate; nothing touches the helm, the supervisor, the wire format or
-stored data, and the runs above cover the affected modules whole. Also skipped: trying the paste and Copy fixes by hand
-on a Wayland desktop or a Mac, since an unattended run has neither; the tests drive the same code paths with a simulated
-clipboard, so a difference in how a real clipboard answers would not show in them.
+Since the last delivery: the runs above were made before any rebase. The landing monitor's careful rebase onto main
+(which by then held other plans' changes to the same prompt box, among them the slash-menu work) ran its own checks on
+the rebased stack, all passing: `cargo clippy` for the desktop app's crate and the shared protocol crate; the desktop
+app's whole library test suite, run 3f069945 (4404 passed; the 4 skipped are the screenshot comparisons, run separately
+below, and an image writer); the protocol crate's agent tests, run 0bc87f96 (25 passed); the screenshot comparisons, run
+d0faa181; and `cargo fmt`, `releasing/check-changelog.py format`, `scripts/check-test-sleeps.py` and
+`scripts/spec-for check`. Its own fixes after those runs changed only Markdown. My rebase after it brought in only queue
+bookkeeping and a TODO.md entry, so no tests ran for it. The #5647 amendment changed only a rule's text, a history
+entry, code comments, one test's description, the changelog entry and the commit message, so no tests ran for it either;
+`cargo fmt --all -- --check`, `dprint check` on the three changed Markdown files, `releasing/check-changelog.py format`
+and `scripts/spec-for check` (0 errors, no warning on the changed files) did, and
+`cargo clippy -p farhelm-gui --all-targets -- -D warnings` ran clean at the final stack tip, since clippy reads doc
+comments. The landing monitor's runs above are reused for the rebased stack, for the reasons given.
+
+Skipped: the full workspace test battery and the end-to-end suites. Every code change is in the desktop app's crate,
+plus comments and one rule's text in the shared protocol crate, besides spec, docs and changelog text; nothing touches
+the helm, the supervisor, the wire format or stored data, and the runs above cover the affected modules whole. Also
+skipped: trying the paste and Copy fixes by hand on a Wayland desktop or a Mac, since an unattended run has neither; the
+tests drive the same code paths with a simulated clipboard, so a difference in how a real clipboard answers would not
+show in them.
 
 ### Review gate
 
@@ -291,11 +329,20 @@ prompt box did something with it (the box also keeps a stale press that does not
 the changelog fragment for #5659 now names the Up and Down arrows instead of "the arrow keys". One part judged the
 Wayland double-paste case (described under "Things you should know") a violation of the paste-ordering rule (R-5W6NH);
 the other judged it worth recording but not a violation, because the repository already reads that rule as the library
-behaves for every text field. I judged it not a violation and kept the behavior; the rule's wording is listed under the
-follow-ups.
+behaves for every text field. I judged it not a violation and kept the behavior. At landing, both of the landing
+monitor's spec reviewers flagged the rule's wording too, which led to the block and the rewording described under "Since
+the last delivery".
 
-- Whole stack: reviewed, then verified via delta review, then corrected locally (the two comments and the changelog
-  sentence above). One finding, the Wayland double paste against the paste-ordering rule, was disputed between the two
-  final reviewers and overruled by me; see the follow-ups.
+- Whole stack, first delivery: reviewed, then verified via delta review, then corrected locally (the two comments and
+  the changelog sentence above).
+- Since the last delivery (the #5647 amendment): reviewed, then corrected locally. A fresh spec reviewer checked the
+  reworded pasting rule against the code and the decision, over the whole stack. It found it true for every text field,
+  the prompt box and terminals, and found that nothing else in the stack still promised that a second paste wins. It
+  asked for two text fixes: the summary's new clause had to name text fields, since a terminal passes both pastes to the
+  program in order, and two code comments repeated the rule instead of citing it. A fresh Opus 5.5 review at high effort
+  found no blocker. It pointed out that "the earlier paste lands" is only the usual case: once both pastes have reached
+  the editor library, whichever of its clipboard reads answers first lands. That is what the rule already says ("may be
+  the earlier"), so only the comments, one test description and the PR description were corrected. It also tightened the
+  changelog wording. All of these were fixed and checked locally; the fixes brought no further rules into scope.
 
 The reviews also recorded items that need nothing now; they are under "Open questions and possible follow-ups".
