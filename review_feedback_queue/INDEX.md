@@ -317,9 +317,6 @@ consequences.
 - [`trailing-slash-layout-test.md`](trailing-slash-layout-test.md) — Simulated glyph widths leave actual status line fit
   untested.
 
-- [`trailing-clear-reconnected-warning.md`](trailing-clear-reconnected-warning.md) — After reconnecting, an old refusal
-  can say the agent is disconnected beside the Ready cue.
-
 - [`trailing-ready-unread-count.md`](trailing-ready-unread-count.md) — A shorter snapshot on reconnect can reduce the
   unread line count even though you have not read those lines. After Restart it can miss subsequent messages too.
 

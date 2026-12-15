@@ -578,30 +578,6 @@
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
 
-## trailing-clear-reconnected-warning.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed on main (04a8d5a6, including after #5301) in
-  crates/gui/farhelm-gui/src/direct_agent/view.rs:308-309,1168-1175,1268-1289,2056-2060,2837-2846,3351-3368,3895-3902.
-  The prompt editor stays enabled while connecting/reconnecting (composer() hides only when inert or closed). Submitting
-  /clear while !is_live() sets clear_refusal = Some(NOT_CONNECTED_TEXT) (and /model or /effort sets refusal =
-  Some(note(NOT_CONNECTED_TEXT))). On catch-up/going live, output() clears only NOT_READY_TEXT (1168-1175), went_live()
-  clears only attachments' not-connected refusal (1273-1275) without clearing clear_refusal or refusal, and render()
-  clears only PICK_GONE_TEXT (3895-3902). Thus NOT_CONNECTED_TEXT stays rendered beside the 'Agent ready' row and '●
-  ready' header until the user edits the draft or runs another command. Not covered by any queued plan, spec exception,
-  BUGS.md, or FILTER.md.
-- Decision: Accepted Q2 per-item recommendation (`fix code`: Clearing the 'not connected right now' refusal when the
-  attachment goes live is a few lines right alongside the existing attachment reconnect cleanup, and removes an obvious
-  contradiction right next to the ready indicator.) on the 2026-12-12 triage page (submission 1). The maintainer
-  requires an actual-complexity gate.
-- Completion criteria: In crates/gui/farhelm-gui/src/direct_agent/view.rs::went_live, clear NOT_CONNECTED_TEXT from
-  clear_refusal (and from refusal, for /model and /effort) when the attachment goes live, without clearing
-  stale-selection warnings, discard counts, or other notices. Add a GUI regression test covering submitting /clear
-  during initial catch-up followed by a Ready snapshot. If execution reveals significant complexity the plan didn’t
-  anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the
-  feedback file and its index entry.
-- Execution: planned in `plans/queue/direct-agent-clear-recovery.md`.
-
 ## trailing-slash-stale-withdrawal.md
 
 - Outcome: `fix code`.
