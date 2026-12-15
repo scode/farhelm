@@ -148,3 +148,101 @@ Whole stack: a spec-compliance review of the full stack, split in two, found the
 the product rules. Its PR now states it (searchable: R-A6JEC), with a design-history entry for its accepted gap. A fresh
 review of that addition found it compliant and asked only for the history entry. Nothing needed your decision. Only spec
 text changed after the last test runs, so they still cover the tip.
+
+### Landing
+
+#### What else landed, and how it met this plan
+
+Since this plan's stack was started, main gained the plan prompt-history-drafts (the desktop direct-agent editor's
+history recall, command-name escaping and kept drafts), the v0.47.0 release, trailing-review records, and a fix to two
+supervisor test fixtures on macOS. This plan was the only one in the round. Neither side changed the wire protocol or a
+database schema.
+
+The rebase conflicted only in bookkeeping files. The triage archive and the desktop direct-agent design history had
+entries appended at the same spot on both sides; both were kept. The third conflict needed a call:
+
+- **Release notes.** The executor's report says Antigravity (ACP) was only in 0.47.0 release candidates, so each PR
+  added a note for the release curator to that feature's existing release-note draft. Since then v0.47.0 shipped as a
+  stable release with Antigravity (ACP) in it, and that release's changelog absorbed the draft, so it no longer exists.
+  v0.47.0 includes everything this stack was built on, so all nine bugs it fixes reached users in v0.47.0; the fixes
+  themselves ship in the next release. The landing moved each PR's note into a release-note draft of its own, written as
+  a fix to behavior that shipped in v0.47.0, in the same PR. The seventh PR, which only adds a test, has none.
+
+Apart from that move, each PR's own changes were identical before and after the rebase.
+
+The cross-plan review (the monitor's own and an independent reviewer's) found no interaction that needed a fix. The
+desktop PR that ignores a slash-menu click drawn before a reconnect and prompt-history-drafts edit the same click
+handler and slash menu, but different parts of them, and the merged code does both checks. A prompt the editor puts back
+after a reconnect changes the editor's text, so a click pressed before it already does nothing under the existing check
+that the text is unchanged; the two changes cannot let a stale click through.
+
+Several review findings queued after the stack was started sit near code this stack changed and stay open, unfixed by
+it; whoever triages them should know:
+
+- A click on a slash-menu frame that was drawn for a key event but not yet shown can still run the row now under the
+  pointer (`trailing-slash-menu-click-on-unshown-frame.md`). The new comment in the click handler calls that sub-second
+  window acceptable for the reconnect case; that finding argues the opposite for `/clear`.
+- The finding about an overlong agent line being read back in pieces
+  (`trailing-direct-lines-feed-overlong-whole-json.md`) still applies, but its test sketch no longer compiles after the
+  second PR renamed what the line reader reports.
+- The status-ordering PR now publishes a session's status while holding the session's state lock, always taking that
+  lock first. Fixes for the open findings about status publishing (`trailing-deferred-catchup-early-publish.md`,
+  `trailing-direct-close-if-drops-retained-core-status.md`) must keep that order, or they risk the kind of hang the
+  report describes for the status-ordering PR.
+
+#### Reviews at landing
+
+The spec-compliance review ran on the rebased stack as two reviewers, each checking half of the product rules this stack
+touches. One half was clean. The other asked for two wording fixes in this work, both in the supervisor's direct-agent
+rules and neither changing behavior:
+
+- The sixth PR reworded the summary of the rule on unreadable saved agent state and lost one case its detail still
+  covers: state written by a newer supervisor, after a downgrade, is left alone too. The summary names it again (in
+  #5637).
+- The eighth PR added the new warning, when the agent answers a setting change without making it, to the detail of the
+  rule on applying settings, but not to its summary. The summary now says so, the user's own `/model` and `/effort`
+  included (in #5641).
+
+Both only restate, in the rules' summaries, behavior that the rules' details and the code already reviewed in this stack
+establish. Neither brings another rule into scope, and both pass the spec checker, so they were made without another
+review.
+
+The report notes that the fourth PR changed the wording of the YOLO marker's product rule without the plan listing it
+(searchable: R-X3YRS). The landing review judged it as well: the marker is display only, the change only adds a case in
+which the shield shows YOLO, and it extends the promise you approved on 2026-12-08, that a direct agent's switch to an
+unrestricted mode mid-session latches the YOLO shield, rather than contradicting it. It does not need your decision.
+
+#### Things you should know
+
+The report's changelog note is no longer true, as described above: each fix now has its own release-note draft, written
+as a fix to behavior that shipped in v0.47.0. The report's opening line that Antigravity (ACP) is not yet in a stable
+release is also out of date; it shipped in v0.47.0. The release curator may want to fold the saved-state check (which
+only matters for corrupted or hand-edited state) and the Guarded mode-name tightening (no agent is known to offer such a
+mode) into a single line or drop them. Everything else in the report stands, including its follow-ups.
+
+#### Checks
+
+Checks run now, on the plan's rebased stack before the landing's spec fixes:
+
+- On the arm64 Linux test worker: `cargo clippy -p farhelm-supervisor -p farhelm-gui --all-targets -- -D warnings`
+  (clean), and through `python3 scripts/record-test-run.py`: the supervisor's direct-agent tests
+  (`cargo nextest run -p farhelm-supervisor --lib` filtered to `direct_agent::` and `direct_agents::`, aaac62ab: 330
+  passed); the desktop app's direct-agent, drafts, session list and permission tests
+  (`cargo nextest run -p farhelm-gui --lib` filtered to those modules, 4b72a40f: 994 passed); and, after
+  `cargo build -p farhelm --bins`, the end-to-end direct-agent module
+  (`cargo nextest run -p farhelm --test e2e -E 'test(/^direct_agents::/)'`, efbe960f: 27 passed; one test of the login
+  shell protocol under zsh skipped itself because the worker has no zsh). The end-to-end run was added at landing
+  because the stack changes the order in which the supervisor publishes a session's status, and only that module drives
+  it through a real helm and supervisor.
+- Locally: `python3 -B scripts/spec-for check` (0 errors); `cargo fmt --check`; `dprint check` on the changed files; the
+  changelog lint (13 drafts); `python -B scripts/check-test-sleeps.py` (0 unexplained).
+
+Checks run now, after the fixes: every local check in the previous item again, and the spec routing of the fixes against
+the reviewed head (nothing newly routed).
+
+Reused for the final head: the worker's clippy and test runs above, which ran before the spec fixes. The fixes changed
+only spec text, which neither builds.
+
+Skipped: the rest of the Rust workspace and the JavaScript, desktop, installer and provisioning tests. The stack changes
+only the supervisor's direct-agent driver and runtime, the desktop direct-agent view and the session list's marks, whose
+tests ran, and what main gained since its base shares no code with them beyond the desktop editor covered above.
