@@ -51,6 +51,16 @@ cited rule; nothing here is a current rule.
   conversation; the planned wording, recovery from any line dropped while the driver waits on protocol output, was
   narrowed to this because the driver's phase cannot tell an awaited reply from the updates a load replays around it.
   Source: triage outcome `trailing-clear-oversize-reply.md`, plan direct-agent-clear-recovery, PR 02.
+- 2026-12-14 (R-2G0T3): lost output in a ready session now also retires every mode or setting change the user asked for
+  that the agent has not answered, with a warning that whether the agent made it is unknown; a late answer is ignored by
+  its ID. Before, a gap that swallowed such an answer left the change waiting for good, and since a waiting change
+  refuses a conversation clear, every later `/clear` was refused (discarding the held prompts each time) until Restart.
+  Changes not yet written to the agent are retired too: the runtime cannot single them out by kind, and the warning is
+  true of them as well. Since a retired change's answer is ignored even when it does arrive (written after the gap, or
+  replayed after it on a reconnect), a retired switch to a mode that does not ask counts as made, showing that mode and
+  firing the YOLO latch as the switches would have in order (R-3CZP5), rather than leaving an asking mode shown while
+  the agent may run unrestricted; keeping retired IDs to honor late answers was rejected as it would add checkpoint
+  state. Source: triage outcome `trailing-clear-setting-reply-lost.md`, plan direct-agent-clear-recovery, PR 04.
 
 ## The agent's phase
 

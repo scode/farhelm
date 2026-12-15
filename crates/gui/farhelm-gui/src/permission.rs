@@ -107,15 +107,16 @@ fn launched(launch: &SessionLaunch) -> Shield {
 
 /// What the supervisor's run-scoped YOLO latch (`screen_yolo`) rests on, which decides how the row's hover and
 /// screen-reader text name the evidence (R-X3YRS). The supervisor publishes one flag for both kinds of agent, so the
-/// flag alone cannot say whether a status line was read or a protocol reported a switch; the launch's agent type can.
+/// flag alone cannot say whether a status line was read or a protocol gave the evidence; the launch's agent type can.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ObservedYolo {
     /// A terminal agent's status line showed a mode without checks, named in the agent's own words
     /// ([`harness::screen_yolo_mode`]).
     StatusLine(&'static str),
-    /// A directly integrated agent reported over its protocol that it switched to a mode that runs without asking. The
-    /// row has no mode name to quote: the session listing carries only the flag, and the mode itself is in the
-    /// agent's own session stream.
+    /// A directly integrated agent reported over its protocol that it switched to a mode that runs without asking, or
+    /// the user asked it to switch to one and lost output left the switch unanswered, which the supervisor counts as
+    /// made (R-2G0T3). The row has no mode name to quote: the session listing carries only the flag, and the mode
+    /// itself is in the agent's own session stream.
     Protocol,
 }
 

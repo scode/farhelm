@@ -42,7 +42,7 @@ part; each harness's own status reading is in its harness part.
 - R-Q8MNT: The summary card names title, status, agent, host, managed checkout, directory, start and last-activity times
   and the click action, and may clip in a short window (accepted gap in detail).
 - R-XJB4D: The card's agent line keeps the stored launch facts and adds "YOLO observed" on observed evidence (a
-  status-line reading, or a directly integrated agent's reported switch, R-X3YRS); the actions-menu header shows only
+  status-line reading, or a directly integrated agent's protocol evidence, R-X3YRS); the actions-menu header shows only
   the stored launch.
 
 **Permission marks**
@@ -59,7 +59,8 @@ part; each harness's own status reading is in its harness part.
 - R-5TBDD: The launcher's permission choice has a separate ? button with the same help, opening the docs section on
   permission modes.
 - R-X3YRS: For Claude, Grok, Muse, and Cursor, a definite no-checks status reading (or a direct agent's switch to an
-  unrestricted mode) escalates non-YOLO shields to YOLO, with hover and screen-reader text naming the source (detail).
+  unrestricted mode, reported or counted as made after lost output) escalates non-YOLO shields to YOLO, with hover and
+  screen-reader text naming the source (detail).
 - R-P951M: Observed YOLO latches for the rest of the agent run and never makes a shield safer; Restart, Replace, resume
   or a supervisor restart clear it.
 - R-SGT28: Status-line permission reading is advisory and best effort: a missed or late reading is outside the
@@ -297,7 +298,7 @@ test:crates/gui/farhelm-gui/src/session_list/summary_tests.rs::an_exited_session
 ### R-XJB4D: Observed YOLO on the card, not in the menu
 
 "YOLO observed" is added when the permission shield has observed evidence (a status-line reading, or a directly
-integrated agent's reported switch, R-X3YRS), including when the launch was already YOLO. The actions-menu header
+integrated agent's protocol evidence, R-X3YRS), including when the launch was already YOLO. The actions-menu header
 describes only the stored launch, with no observed evidence.
 
 enforced_by:
@@ -363,8 +364,9 @@ the other agents are not read. The supervisor's run-scoped latch (`screen_yolo`)
 field are the supervisor's rules.
 
 A directly integrated agent has no status line to read: its protocol reports the mode, and a switch to an unrestricted
-mode during the run latches the same evidence for the rest of that run. Its hover and screen-reader text say the agent
-reported the switch over its protocol, and keep the launch description.
+mode during the run latches the same evidence for the rest of that run, as does a switch to one the user asked for that
+was still unanswered when output was lost (R-2G0T3). Its hover and screen-reader text say the agent reported such a
+switch over its protocol, or was asked for one and some of its output was lost, and keep the launch description.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/row_marks_tests.rs::status_line_evidence_escalates_the_shield_and_keeps_the_launch_described,

@@ -3707,6 +3707,13 @@ fn restoring_reads_stream_parts_tolerantly_and_frozen_parts_strictly() {
 /// `plan` asks for (Guarded's mode, the model and effort, the initial
 /// prompt's turn) is answered.
 fn idle(plan: LaunchPlan) -> Agent {
+    idle_in(plan, modes())
+}
+
+/// [`idle`], with the agent opening in `modes` instead of [`modes`]: a
+/// test that needs the conversation to start in another mode, which an
+/// opening mode does without latching anything.
+fn idle_in(plan: LaunchPlan, modes: Value) -> Agent {
     let mut agent = Agent::new(plan);
     agent.begin();
     agent.answer(
@@ -3715,7 +3722,7 @@ fn idle(plan: LaunchPlan) -> Agent {
     );
     agent.answer(
         "session/new",
-        json!({ "sessionId": "s1", "modes": modes(), "configOptions": config() }),
+        json!({ "sessionId": "s1", "modes": modes, "configOptions": config() }),
     );
     // Each launch step is sent once the one before it is answered, so the
     // last message is the one waiting; a step answered with nothing sent
@@ -3844,6 +3851,307 @@ fn a_clear_is_refused_unless_the_session_is_idle_and_ready() {
     failed.begin();
     failed.fail("initialize", "no");
     refused(&mut failed, "not open");
+}
+
+/// Why: the triage of `trailing-clear-setting-reply-lost`. A `/clear` is
+/// refused while a mode or setting change waits for its answer, and lost
+/// output can hold that answer; the change then waited for good, and every
+/// `/clear` was refused for the rest of the run (R-2G0T3, R-BWGME).
+///
+/// Spec: idle and ready, with a model change and a mode change sent and
+/// unanswered, lost output shows one warning that their outcome is unknown,
+/// and a `/clear` then opens a new conversation (`session/new` goes out).
+/// The model change's late answer, arriving while the clear opens, changes
+/// nothing the viewers see, and the clear completes on its own answer: an
+/// agent opening `s2` in the mode, model and effort shown leaves nothing
+/// to carry over, so nothing more is sent and the driver is ready again.
+#[test]
+fn a_clear_goes_ahead_after_lost_output_takes_a_setting_answer() {
+    let mut agent = idle(plan());
+    agent
+        .input(DirectAgentInput::SetConfigOption {
+            option_id: "model".to_string(),
+            value: "pro".to_string(),
+        })
+        .expect("a setting change");
+    let late = agent.expect_request("session/set_config_option");
+    agent
+        .input(DirectAgentInput::SetMode {
+            mode_id: "auto".to_string(),
+        })
+        .expect("a mode change");
+    agent.expect_request("session/set_mode");
+    let refusal = agent
+        .input(DirectAgentInput::NewConversation)
+        .expect_err("the premise: a clear waits for the changes' answers");
+    assert!(refusal.contains("earlier changes"), "{refusal}");
+    agent.events.clear();
+    agent.gap();
+    assert_eq!(
+        warnings(&agent),
+        [
+            "some of the agent's output was lost, so whether it made these changes is unknown: \
+             setting model to pro, switching to mode auto"
+        ],
+        "one warning naming both changes"
+    );
+    agent
+        .input(DirectAgentInput::NewConversation)
+        .expect("the clear goes ahead");
+    agent.expect_request("session/new");
+    agent.events.clear();
+    agent.line(json!({ "jsonrpc": "2.0", "id": late, "result": { "configOptions": [] } }));
+    assert!(
+        agent.events.is_empty(),
+        "the late answer is ignored: {:?}",
+        agent.events
+    );
+    let sent = agent.sent.len();
+    agent.answer(
+        "session/new",
+        json!({ "sessionId": "s2", "modes": modes(), "configOptions": config() }),
+    );
+    // `phase()` reports a clear still running as ready too, so the clear's
+    // own phase is what shows it finished.
+    assert_eq!(agent.driver.state.phase, Phase::Ready);
+    assert_eq!(agent.sent.len(), sent, "nothing left to carry over");
+    assert_eq!(agent.driver.view().conversation.as_deref(), Some("s2"));
+}
+
+/// Why: R-3CZP5's YOLO latch fires whether the agent or the user changed
+/// the mode. Lost output retires a waiting switch and its answer is then
+/// ignored, though the agent may well have made it: a switch not yet
+/// written is still written, and a reconnect replays the answer after the
+/// gap. Ignoring a switch to a mode that does not ask would leave the
+/// session showing an asking mode, unlatched, while the agent runs without
+/// asking (R-2G0T3).
+///
+/// Spec: idle in `default`, with a switch to `yolo` (a bypass mode) sent and
+/// unanswered, lost output warns that the switch's outcome is unknown and
+/// that `yolo` is shown as current because it does not ask, shows `yolo` as
+/// the current mode and latches; the agent's late answer adds nothing, and
+/// the latch survives a checkpoint round trip and a supervisor restart,
+/// which keeps it only while the recorded mode does not ask. Opened in
+/// `yolo` (unlatched), retired switches to `default` and back to `yolo`
+/// latch, as their answers would have, with both warnings; a retired
+/// switch to `yolo` alone changes nothing and gets only the first. From
+/// `default`, retired switches to `yolo` and then `default` show `yolo`,
+/// the last switch that does not ask, and latch. A retired switch to the
+/// asking mode `auto`, cut off before it was even written (the gap's
+/// unsent protocol traffic), still gets the one warning, and leaves the
+/// mode and the latch as they were.
+#[test]
+fn a_retired_switch_to_a_mode_that_does_not_ask_counts_as_made() {
+    let mut agent = idle(plan());
+    let view = agent.driver.view();
+    assert_eq!(
+        view.meta.current_mode.as_deref(),
+        Some("default"),
+        "the premise: an asking mode"
+    );
+    assert!(!view.yolo_latched, "the premise: not latched");
+    agent
+        .input(DirectAgentInput::SetMode {
+            mode_id: "yolo".to_string(),
+        })
+        .expect("a mode change");
+    let late = agent.expect_request("session/set_mode");
+    agent.events.clear();
+    agent.gap();
+    assert_eq!(
+        warnings(&agent),
+        [
+            "some of the agent's output was lost, so whether it made this change is unknown: \
+             switching to mode yolo",
+            "mode yolo does not ask before acting, so the session shows it as current in case \
+             the agent switched",
+        ]
+    );
+    let view = agent.driver.view();
+    assert_eq!(view.meta.current_mode.as_deref(), Some("yolo"));
+    assert!(
+        view.yolo_latched,
+        "a switch that may have been made latches"
+    );
+    agent.events.clear();
+    agent.line(json!({ "jsonrpc": "2.0", "id": late, "result": {} }));
+    assert!(
+        agent.events.is_empty(),
+        "the late answer is ignored: {:?}",
+        agent.events
+    );
+    let mut restarted = AcpDriver::restore(
+        &ADAPTER,
+        agent.driver.save(),
+        QueuedPromptIds::starting_at_one(),
+    )
+    .expect("restores");
+    restarted.after_supervisor_restart();
+    assert!(
+        restarted.view().yolo_latched,
+        "the shown mode does not ask, so a supervisor restart keeps the latch"
+    );
+
+    let mut in_yolo = modes();
+    in_yolo["currentModeId"] = json!("yolo");
+    let mut back = idle_in(plan(), in_yolo);
+    let view = back.driver.view();
+    assert_eq!(
+        view.meta.current_mode.as_deref(),
+        Some("yolo"),
+        "the premise: opened in a mode that does not ask"
+    );
+    assert!(
+        !view.yolo_latched,
+        "the premise: an opening mode latches nothing"
+    );
+    for mode_id in ["default", "yolo"] {
+        back.input(DirectAgentInput::SetMode {
+            mode_id: mode_id.to_string(),
+        })
+        .expect("a mode change");
+        back.expect_request("session/set_mode");
+    }
+    back.events.clear();
+    back.gap();
+    assert_eq!(
+        warnings(&back),
+        [
+            "some of the agent's output was lost, so whether it made these changes is unknown: \
+             switching to mode default, switching to mode yolo",
+            "mode yolo does not ask before acting, so the session shows it as current in case \
+             the agent switched",
+        ]
+    );
+    let view = back.driver.view();
+    assert_eq!(view.meta.current_mode.as_deref(), Some("yolo"));
+    assert!(view.yolo_latched, "out of `yolo` and back latches");
+
+    let mut in_yolo = modes();
+    in_yolo["currentModeId"] = json!("yolo");
+    let mut same = idle_in(plan(), in_yolo);
+    same.input(DirectAgentInput::SetMode {
+        mode_id: "yolo".to_string(),
+    })
+    .expect("a mode change");
+    same.expect_request("session/set_mode");
+    same.events.clear();
+    same.gap();
+    assert_eq!(
+        warnings(&same),
+        [
+            "some of the agent's output was lost, so whether it made this change is unknown: \
+          switching to mode yolo"
+        ],
+        "a switch to the mode shown changes nothing to warn about"
+    );
+    let view = same.driver.view();
+    assert_eq!(view.meta.current_mode.as_deref(), Some("yolo"));
+    assert!(
+        !view.yolo_latched,
+        "no switch out of the opening mode, so no latch"
+    );
+
+    let mut there_and_back = idle(plan());
+    for mode_id in ["yolo", "default"] {
+        there_and_back
+            .input(DirectAgentInput::SetMode {
+                mode_id: mode_id.to_string(),
+            })
+            .expect("a mode change");
+        there_and_back.expect_request("session/set_mode");
+    }
+    there_and_back.events.clear();
+    there_and_back.gap();
+    assert_eq!(warnings(&there_and_back).len(), 2, "both warnings");
+    let view = there_and_back.driver.view();
+    assert_eq!(
+        view.meta.current_mode.as_deref(),
+        Some("yolo"),
+        "the last switch that does not ask is shown, in case only it was made"
+    );
+    assert!(view.yolo_latched);
+
+    let mut asking = idle(plan());
+    asking
+        .input(DirectAgentInput::SetMode {
+            mode_id: "auto".to_string(),
+        })
+        .expect("a mode change");
+    asking.expect_request("session/set_mode");
+    asking.events.clear();
+    let mut out = Effects::default();
+    asking.driver.on_gap(
+        &[OutboundKind::Protocol],
+        &asking.plan,
+        asking.now,
+        &mut out,
+    );
+    asking.take(out);
+    assert_eq!(
+        warnings(&asking),
+        [
+            "some of the agent's output was lost, so whether it made this change is unknown: \
+          switching to mode auto"
+        ]
+    );
+    let view = asking.driver.view();
+    assert_eq!(view.meta.current_mode.as_deref(), Some("default"));
+    assert!(!view.yolo_latched);
+}
+
+/// Why: a stdout line dropped past 4 MiB is lost output unless it starts as
+/// a notification (R-2G0T3), and it reaches the driver by its own path
+/// (`on_dropped`), so the retirement must follow it there: a dropped answer
+/// to a setting change would otherwise refuse every later `/clear`. A
+/// dropped notification answers nothing, so a change waiting then must stay.
+///
+/// Spec: idle and ready with a model change sent and unanswered, a dropped
+/// line that starts as a notification leaves the change waiting (a `/clear`
+/// is still refused); a dropped line that starts as a reply retires it with
+/// the warning, and a `/clear` then goes ahead.
+#[test]
+fn a_dropped_reply_retires_a_setting_change_and_a_dropped_notification_does_not() {
+    let mut agent = idle(plan());
+    agent
+        .input(DirectAgentInput::SetConfigOption {
+            option_id: "model".to_string(),
+            value: "pro".to_string(),
+        })
+        .expect("a setting change");
+    agent.expect_request("session/set_config_option");
+    let dropped = |agent: &mut Agent, head: &[u8]| {
+        let mut out = Effects::default();
+        agent
+            .driver
+            .on_dropped(head, &[], &agent.plan, agent.now, &mut out);
+        agent.take(out);
+    };
+    agent.events.clear();
+    dropped(
+        &mut agent,
+        br#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":"#,
+    );
+    assert!(warnings(&agent).is_empty(), "{:?}", warnings(&agent));
+    let refusal = agent
+        .input(DirectAgentInput::NewConversation)
+        .expect_err("a dropped notification leaves the change waiting");
+    assert!(refusal.contains("earlier changes"), "{refusal}");
+    dropped(
+        &mut agent,
+        br#"{"jsonrpc":"2.0","id":7,"result":{"configOptions":["#,
+    );
+    assert_eq!(
+        warnings(&agent),
+        [
+            "some of the agent's output was lost, so whether it made this change is unknown: \
+          setting model to pro"
+        ]
+    );
+    agent
+        .input(DirectAgentInput::NewConversation)
+        .expect("the clear goes ahead");
+    agent.expect_request("session/new");
 }
 
 /// A restore can leave an idle agent with a nonempty queue. In a live

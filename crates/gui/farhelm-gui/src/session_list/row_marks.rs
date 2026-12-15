@@ -183,14 +183,15 @@ impl Description {
                 "YOLO observed on the agent's status line: {mode}. Best effort; allow rules, hooks and managed policy \
                  are not visible."
             ))),
-            // A direct agent's latch is its own report of a mode switch, not a screen reading, so the text says where
-            // the evidence came from instead of claiming a status line it never had (R-X3YRS). It names no mode: the
-            // listing carries only the flag. The status line's best-effort caveat is left out because a protocol
-            // report is not a sampled reading; the launch help that follows still warns that in-session switches can
-            // loosen a launch.
+            // A direct agent's latch comes from its protocol, not a screen reading: a mode switch it reported, or one
+            // the user asked for that was still unanswered when output was lost, which the supervisor counts as made
+            // (R-2G0T3). The text says where the evidence came from instead of claiming a status line it never had
+            // (R-X3YRS), and covers both cases since the listing carries only the flag; for the same reason it names
+            // no mode. The status line's best-effort caveat is left out because a protocol report is not a sampled
+            // reading; the launch help that follows still warns that in-session switches can loosen a launch.
             Some(ObservedYolo::Protocol) => paragraphs.push(said(
-                "YOLO observed: the agent reported over its protocol that it switched to a mode that can act \
-                 without asking."
+                "YOLO observed: over its protocol, the agent reported switching to a mode that can act without \
+                 asking, or was asked to switch to one and some of its output was lost."
                     .to_owned(),
             )),
             None => {}

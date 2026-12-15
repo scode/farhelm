@@ -464,33 +464,6 @@
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/direct-agent-surface-and-composer.md`.
 
-## trailing-clear-setting-reply-lost.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed on main (04a8d5a6) by source inspection. In
-  crates/farhelm-supervisor/src/direct_agent/acp.rs:2351-2379, viewer SetConfigOption and SetMode inputs push a
-  PendingRequest (Call::SetConfig/Call::SetMode with startup: false) into state.requests, removed only when a matching
-  response arrives in on_response (acp.rs:1708-1714) or on_end (acp.rs:2455). In AcpDriver::on_gap (acp.rs:2423-2437),
-  Phase::Ready withdraws permissions and marks any open turn uncertain, but leaves state.requests untouched. Because
-  new_conversation_refusal() (acp.rs:1239-1242) refuses to open a new conversation whenever
-  !self.state.requests.is_empty() ("the agent has not answered earlier changes yet. Try /clear again after it answers"),
-  an output gap that consumes a setting reply permanently disables opening a new conversation via /clear for the rest of
-  the run (persisted across checkpoints in state.requests); subsequent /clear attempts still discard held prompts
-  (acp.rs:1271-1283) and refuse to clear until session Restart. R-BWGME requires refusing while a setting change is
-  unanswered, and R-2G0T3 covers gap recovery for permissions and turns without addressing orphaned setting requests.
-  Not covered by plans/queue/clear-and-restart.md, BUGS.md, or FILTER.md (state persists in checkpoints until Restart,
-  disqualifying the self-correcting glitch filter). Runtime execution not run.
-- Decision: Accepted Q2 per-item recommendation (`fix code`: Mirroring the existing gap recovery for permissions and
-  turns is a tiny, safe fix (late replies are already ignored by ID) that eliminates a permanent stuck state until
-  Restart.) on the 2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
-- Completion criteria: In AcpDriver::on_gap (Phase::Ready), retire pending non-startup SetMode and SetConfig requests
-  whose replies may have been lost in the gap (emitting a warning notice so the user knows the setting change outcome is
-  uncertain), letting subsequent /clear requests proceed while on_response continues to ignore any late reply by ID. Add
-  a unit test verifying /clear succeeds after a gap consumes a setting reply. If execution reveals significant
-  complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No
-  line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/direct-agent-clear-recovery.md`.
-
 ## trailing-clear-stale-capture.md
 
 - Outcome: `fix code`.

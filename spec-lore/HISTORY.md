@@ -897,6 +897,11 @@ retired: R-ZP6WB
   visibly disclosed while the user edits its raw value, and ordinary titles keep the bare field; source: the
   maintainer's planning answers of 2026-12-13 for the `settings-dialogs-and-focus` plan (triage outcome
   `trailing-rename-dialog-no-escaped-title-view.md`).
+- 2026-12-14 (R-X3YRS, R-XJB4D): a directly integrated agent's protocol evidence now also covers a switch to a mode that
+  does not ask that was still unanswered when output was lost, which the supervisor counts as made (R-2G0T3), so the
+  hover and screen-reader text say the agent reported such a switch or was asked for one and lost output, rather than
+  claim a report it may never have made. Source: triage outcome `trailing-clear-setting-reply-lost.md`, plan
+  direct-agent-clear-recovery, PR 04 (an executor decision from its code review).
 
 ## Deleting sessions
 
