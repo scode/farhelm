@@ -58523,3 +58523,19 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `lsumpsms`, bookmark
   `plan/prompt-history-drafts/01-hidden-recall`,
   [#5615](https://github.com/scode/farhelm/pull/5615/changes).
+
+## trailing-slash-literal-escape.md
+
+- Outcome: `fix code`.
+- Assessment: A direct agent can offer both a name containing an invisible character and one containing its literal
+  escape notation. Recalling the literal one and pressing Enter sends the other. Confirmed. The menu distinguishes both,
+  but view.rs mixes raw prompts with already escaped Ctrl+C drafts. To avoid double escaping, slash.rs leaves the
+  literal opener unchanged and then matches the other name. R-51AQN protects already escaped entries only.
+- Decision: Remember which text was original and which was added for display. The maintainer requires “a gate on actual
+  complexity”.
+- Completion criteria: Distinguish raw and displayed history. Escape once and test both names through recall, reconnect
+  and Ctrl+C under R-3K9DF. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on
+  that plan, explain the cause and continue the drain. No line-count gate.
+- Execution: Fixed as decided. Change `rwtwvpwk`, bookmark
+  `plan/prompt-history-drafts/02-literal-escape`,
+  [#5617](https://github.com/scode/farhelm/pull/5617/changes).

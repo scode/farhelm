@@ -215,11 +215,14 @@ command's refusal that quotes a typed value are drawn as host sentences, and Tab
 in its escaped spelling, never raw, so the agent's text is escaped and direction-isolated and the app's own words around
 it stay plain. A prompt the editor gets back (a history walk, a put-back after a reattach, a retraction) shows the
 entire leading command name, including words after spaces, with invisible or direction-changing characters in that
-spelling too, whether or not the agent still advertises the command (R-3K9DF's editor exception), while one that went
-out as the user typed it holds no name Farhelm wrote and comes back exactly as it went; where Farhelm has no record of
-where an older prompt's name ends, it shows in that spelling every such character the name could hold, the user's own
-included (R-51AQN). Agent text is split at its line breaks, and its tabs expanded, before it becomes a row, so a reply's
-paragraphs stay paragraphs and only characters that are not layout show as escapes.
+spelling too, a name's literal escape notation escaped as Tab escapes it, so a command name Farhelm places there by its
+record of the send or by an advertised command never reads as the escaped spelling of another command's name, whether or
+not the agent still advertises the command (R-3K9DF's editor exception), while one that went out as the user typed it
+holds no name Farhelm wrote and comes back exactly as it went; where Farhelm has no record of where an older prompt's
+name ends, it shows in that spelling every such character the name could hold, the user's own included (R-51AQN); an
+older prompt whose name nothing proves and in which nothing is hidden is read by its first word and shown as it went,
+literal notation included. Agent text is split at its line breaks, and its tabs expanded, before it becomes a row, so a
+reply's paragraphs stay paragraphs and only characters that are not layout show as escapes.
 
 enforced_by: test:tests.rs::prompts_prose_and_diffs_are_drawn_escaped,
 test:tests.rs::the_ask_bar_shows_escaped_choices_and_answers_with_the_option_it_showed,
@@ -231,7 +234,9 @@ test:tests.rs::a_recalled_multiword_command_shows_its_whole_name_escaped,
 test:tests.rs::a_put_back_multiword_command_shows_its_whole_name_escaped,
 test:tests.rs::a_recalled_prompt_with_an_unproven_name_shows_every_hidden_character,
 test:tests.rs::old_history_without_a_record_shows_a_joined_emoji_escaped,
-test:tests.rs::a_cleared_draft_holding_a_completed_command_is_recalled_as_it_was
+test:tests.rs::a_cleared_draft_holding_a_completed_command_is_recalled_as_it_was,
+test:tests.rs::look_alike_command_names_recall_and_clear_as_themselves,
+test:tests.rs::look_alike_command_names_come_back_after_a_reattach_as_themselves
 
 ### R-MVNCQ: Experimental marks come from the launch harness
 

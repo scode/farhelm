@@ -10750,6 +10750,396 @@ fn a_recalled_literal_prompt_never_takes_a_lookalikes_raw_name(cx: &mut TestAppC
     );
 }
 
+/// The agent's two look-alike commands for the tests below, and an ordinary one beside them: `evil` U+202E `cmd`, whose
+/// name holds a real direction override, and `evil<U+202E>cmd`, whose name is that character's escape notation in plain
+/// ASCII, the very text the editor shows for the first. The menu filters by raw name, so `/evil` lists both, the hidden
+/// one first, and `/evil<` lists only the literal one.
+fn look_alike_commands() -> SessionMeta {
+    SessionMeta {
+        commands: vec![
+            command("evil\u{202e}cmd", None),
+            command("evil<U+202E>cmd", None),
+            command("review", None),
+        ],
+        ..SessionMeta::default()
+    }
+}
+
+/// Why: an agent can advertise a command whose name holds an invisible or direction-changing character next to one
+/// named with that character's escape notation in plain ASCII. The menu tells them apart, since the escaping gives a
+/// literal `<U+` an escape of its own, but a trailing review found that a prompt coming back to the editor showed the
+/// literal one's name unescaped, so the two read the same there, while the history mixed prompts that went out raw with
+/// cleared drafts already in the editor's spelling (R-3K9DF, R-67S0N, R-51AQN, R-TVR0D). Each name must be escaped
+/// exactly once, as Tab writes it, and each must come back and go out as itself.
+///
+/// Spec: with `evil` U+202E `cmd`, the literal `evil<U+202E>cmd` and `review` advertised, `/evil`, Tab, `x` and Enter
+/// send the raw `/evil` U+202E `cmd x`; `/evil<`, Tab, `x` and Enter send the literal `/evil<U+202E>cmd x`; `/rev`, Tab,
+/// `now` and Enter send `/review now`.
+/// - Recall: Up shows `/review now`, then `/evil<U+003C>U+202E>cmd x`, then `/evil<U+202E>cmd x`, each name as Tab
+///   writes it; Enter on the last sends the raw prompt, Up three times and Enter send the literal prompt, and Up three
+///   times and Enter send `/review now` unchanged.
+/// - Ctrl+C: the recalled literal prompt cleared with Ctrl+C comes back with Up as `/evil<U+003C>U+202E>cmd x` and goes
+///   out literally; so does `/evil<`, Tab, `y` cleared with Ctrl+C, as `/evil<U+003C>U+202E>cmd y`. `/evil`, Tab, `y`
+///   cleared with Ctrl+C comes back as `/evil<U+202E>cmd y`, the literal command's raw prompt byte for byte, and Enter
+///   sends the raw `/evil` U+202E `cmd y`, never the literal command. The text `/evil<U+202E>cmd z` typed and cleared
+///   is the user's own, in the editor's spelling already: Up shows it unchanged, never escaped again, and Enter sends it
+///   as written.
+#[gpui::test]
+fn look_alike_command_names_recall_and_clear_as_themselves(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        look_alike_commands(),
+    ));
+    h.choose();
+    let hidden_raw = "/evil\u{202e}cmd x";
+    let hidden_shown = "/evil<U+202E>cmd x";
+    let literal_raw = "/evil<U+202E>cmd x";
+    let literal_shown = "/evil<U+003C>U+202E>cmd x";
+    // Each prompt is answered by a finished turn, so the next one is sent rather than queued, and its echo puts it in
+    // the transcript's history.
+    let mut turn = 0;
+    let mut enter_sends = |h: &mut Harness<'_>, expected: &str, label: &str| {
+        keys(h.cx, "enter");
+        assert_eq!(h.sent(), [send_prompt(expected)], "{label}");
+        turn += 1;
+        h.send(user_prompt(expected));
+        h.send(DirectAgentOutput::TurnStarted {
+            turn,
+            started_at_ms: 0,
+        });
+        h.send(DirectAgentOutput::TurnFinished {
+            turn,
+            stop_reason: StopReason::EndTurn,
+            finished_at_ms: 1,
+        });
+    };
+    let shows = |h: &mut Harness<'_>, expected: &str, label: &str| {
+        assert_eq!(
+            h.read(|view, cx| view.draft(cx)).as_deref(),
+            Some(expected),
+            "{label}"
+        );
+    };
+
+    h.type_in("/evil");
+    keys(h.cx, "tab");
+    shows(
+        &mut h,
+        "/evil<U+202E>cmd ",
+        "the premise: Tab picked the hidden name",
+    );
+    h.type_in("x");
+    enter_sends(&mut h, hidden_raw, "the hidden name goes out raw");
+    h.type_in("/evil<");
+    keys(h.cx, "tab");
+    shows(
+        &mut h,
+        "/evil<U+003C>U+202E>cmd ",
+        "the premise: Tab picked the literal name, its opener escaped",
+    );
+    h.type_in("x");
+    enter_sends(&mut h, literal_raw, "the literal name goes out raw");
+    h.type_in("/rev");
+    keys(h.cx, "tab");
+    h.type_in("now");
+    enter_sends(&mut h, "/review now", "the ordinary command goes out");
+
+    // Recall. History: hidden, literal, review.
+    keys(h.cx, "up");
+    shows(
+        &mut h,
+        "/review now",
+        "the ordinary command comes back as it went",
+    );
+    keys(h.cx, "up");
+    shows(
+        &mut h,
+        literal_shown,
+        "the literal name shows as Tab writes it",
+    );
+    keys(h.cx, "up");
+    shows(
+        &mut h,
+        hidden_shown,
+        "the hidden name shows as Tab writes it",
+    );
+    enter_sends(&mut h, hidden_raw, "the recalled hidden name goes out raw");
+    // History: hidden, literal, review, hidden.
+    keys(h.cx, "up up up");
+    shows(
+        &mut h,
+        literal_shown,
+        "the premise: Up reached the literal one",
+    );
+    enter_sends(
+        &mut h,
+        literal_raw,
+        "the recalled literal name goes out as itself, never as the hidden one",
+    );
+    // History: hidden, literal, review, hidden, literal.
+    keys(h.cx, "up up up");
+    shows(
+        &mut h,
+        "/review now",
+        "the premise: Up reached the ordinary one",
+    );
+    enter_sends(
+        &mut h,
+        "/review now",
+        "the ordinary command goes out unchanged",
+    );
+
+    // Ctrl+C. History: hidden, literal, review, hidden, literal, review.
+    keys(h.cx, "up up");
+    shows(
+        &mut h,
+        literal_shown,
+        "the premise: Up reached the literal one",
+    );
+    keys(h.cx, "ctrl-c");
+    shows(
+        &mut h,
+        "",
+        "the premise: Ctrl+C cleared the recalled prompt",
+    );
+    keys(h.cx, "up");
+    shows(
+        &mut h,
+        literal_shown,
+        "the cleared prompt comes back as it showed",
+    );
+    enter_sends(
+        &mut h,
+        literal_raw,
+        "the cleared literal prompt goes out as itself",
+    );
+    h.type_in("/evil<");
+    keys(h.cx, "tab");
+    h.type_in("y");
+    keys(h.cx, "ctrl-c");
+    keys(h.cx, "up");
+    shows(
+        &mut h,
+        "/evil<U+003C>U+202E>cmd y",
+        "the cleared completion comes back as Tab wrote it",
+    );
+    enter_sends(
+        &mut h,
+        "/evil<U+202E>cmd y",
+        "the cleared completion goes out as the literal command",
+    );
+    // The hidden name's cleared completion reads byte for byte as the literal command's raw prompt, so only its record
+    // keeps Enter from sending the literal command.
+    h.type_in("/evil");
+    keys(h.cx, "tab");
+    h.type_in("y");
+    keys(h.cx, "ctrl-c");
+    keys(h.cx, "up");
+    shows(
+        &mut h,
+        "/evil<U+202E>cmd y",
+        "the cleared hidden completion comes back as Tab wrote it",
+    );
+    enter_sends(
+        &mut h,
+        "/evil\u{202e}cmd y",
+        "the cleared hidden completion goes out as the hidden command",
+    );
+    h.type_in("/evil<U+202E>cmd z");
+    keys(h.cx, "ctrl-c");
+    keys(h.cx, "up");
+    shows(
+        &mut h,
+        "/evil<U+202E>cmd z",
+        "the user's own text is already in the editor's spelling and is not escaped again",
+    );
+    enter_sends(
+        &mut h,
+        "/evil<U+202E>cmd z",
+        "the typed text goes out as written",
+    );
+}
+
+/// Why: a prompt on its way when the link drops, and missing from the reattach's snapshot, comes back to the editor
+/// (R-A70GF), and so does history from before this UI session, which holds no record of how its prompts went out. A
+/// trailing review found that both showed the literal look-alike name unescaped, the same as the hidden one
+/// (R-3K9DF, R-67S0N, R-51AQN, R-TVR0D).
+///
+/// Spec: with `evil` U+202E `cmd`, the literal `evil<U+202E>cmd` and `review` advertised:
+/// - Put back: `/evil`, Tab, `x` and Enter, then the link dropping and a snapshot without the prompt reattaching, show
+///   `/evil<U+202E>cmd x`, and Enter sends the raw `/evil` U+202E `cmd x` again. `/evil<`, Tab, `x` and Enter, the same
+///   drop and reattach, show `/evil<U+003C>U+202E>cmd x`, and Enter sends the literal `/evil<U+202E>cmd x` again.
+/// - No record: in a new app whose snapshot holds both raw prompts and `/review now`, Up shows `/review now`, then
+///   `/evil<U+003C>U+202E>cmd x`, then `/evil<U+202E>cmd x`; Enter on the last sends the raw prompt, and Up three times
+///   and Enter send the literal one.
+#[gpui::test]
+fn look_alike_command_names_come_back_after_a_reattach_as_themselves(cx: &mut TestAppContext) {
+    let hidden_raw = "/evil\u{202e}cmd x";
+    let literal_raw = "/evil<U+202E>cmd x";
+    let literal_shown = "/evil<U+003C>U+202E>cmd x";
+    for (label, filter, raw, shown) in [
+        ("hidden", "/evil", hidden_raw, "/evil<U+202E>cmd x"),
+        ("literal", "/evil<", literal_raw, literal_shown),
+    ] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.attach(advertising(
+            snapshot(Vec::new(), None, Vec::new()),
+            look_alike_commands(),
+        ));
+        h.choose();
+        h.type_in(filter);
+        keys(h.cx, "tab");
+        h.type_in("x");
+        keys(h.cx, "enter");
+        assert_eq!(h.sent(), [send_prompt(raw)], "{label}: the premise");
+        h.fake().drop_proven_link();
+        settle(h.cx);
+        h.attach(advertising(
+            snapshot(Vec::new(), None, Vec::new()),
+            look_alike_commands(),
+        ));
+        assert_eq!(
+            h.read(|view, cx| view.draft(cx)).as_deref(),
+            Some(shown),
+            "{label}: the put-back prompt shows the name as Tab writes it"
+        );
+        keys(h.cx, "enter");
+        assert_eq!(
+            h.sent(),
+            [send_prompt(raw)],
+            "{label}: the put-back prompt goes out as itself"
+        );
+        app.quit();
+    }
+
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(
+            vec![
+                user_prompt(hidden_raw),
+                user_prompt(literal_raw),
+                user_prompt("/review now"),
+            ],
+            None,
+            Vec::new(),
+        ),
+        look_alike_commands(),
+    ));
+    h.choose();
+    // A record of either prompt would give the same display and send, so the no-record reading is only exercised
+    // while this app's UI session holds none (the records are an app global, and the put-back cases ran in apps of
+    // their own).
+    for raw in [hidden_raw, literal_raw] {
+        assert_eq!(
+            h.cx.update(|_, cx| crate::drafts::sent_command("s1", raw, cx)),
+            None,
+            "the premise: no record of {raw:?}"
+        );
+    }
+    let shows = |h: &mut Harness<'_>, expected: &str, label: &str| {
+        assert_eq!(
+            h.read(|view, cx| view.draft(cx)).as_deref(),
+            Some(expected),
+            "{label}"
+        );
+    };
+    keys(h.cx, "up");
+    shows(
+        &mut h,
+        "/review now",
+        "no record: the ordinary command is unchanged",
+    );
+    keys(h.cx, "up");
+    shows(
+        &mut h,
+        literal_shown,
+        "no record: the literal name is escaped once",
+    );
+    keys(h.cx, "up");
+    shows(
+        &mut h,
+        "/evil<U+202E>cmd x",
+        "no record: the hidden name is escaped",
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt(hidden_raw)]);
+    h.send(user_prompt(hidden_raw));
+    h.send(turn_one_started());
+    h.send(turn_one_done());
+    keys(h.cx, "up up up");
+    shows(
+        &mut h,
+        literal_shown,
+        "the premise: Up reached the literal one",
+    );
+    keys(h.cx, "enter");
+    assert_eq!(
+        h.sent(),
+        [send_prompt(literal_raw)],
+        "the literal name goes out as itself, never as the hidden one"
+    );
+}
+
+/// Why: [`super::slash::put_back`] reads every prompt that went out, and only those, so it must escape a raw command
+/// name exactly once, literal openers included, while text in the editor's spelling already (a cleared draft) must
+/// never be escaped again. The cases here are the ones the view-level tests above cannot reach cheaply: a name the
+/// agent withdrew, and a prompt with no record whose name no advertised command proves (R-3K9DF, R-51AQN).
+///
+/// Spec, for `put_back` and `put_back_draft`, with `L` the literal name `evil<U+202E>cmd`:
+/// - Recorded as `L`, or with no record while `L` is advertised: `/L x` shows `/evil<U+003C>U+202E>cmd x` and reads
+///   back to `/L x`.
+/// - Recorded as `L`, with `L` withdrawn and the hidden name still advertised: it still shows escaped, and goes out as
+///   shown, never as the hidden name's raw prompt.
+/// - No record and `L` withdrawn: nothing proves `/L x` holds a command name and nothing in it is hidden, so it shows and
+///   reads back unchanged, never as the hidden name's raw prompt.
+/// - Recorded as typed: `/L x` comes back byte for byte.
+/// - `put_back_draft`, given the escaped spelling of `L` as a cleared draft holds it, leaves it as it is, with no
+///   record.
+#[test]
+fn put_back_escapes_a_literal_look_alike_name_once() {
+    use super::slash::{Run, Sent, put_back, put_back_draft};
+    let both = look_alike_commands();
+    let hidden_only = SessionMeta {
+        commands: vec![command("evil\u{202e}cmd", None)],
+        ..SessionMeta::default()
+    };
+    let literal = "evil<U+202E>cmd";
+    let raw = "/evil<U+202E>cmd x";
+    let shown = "/evil<U+003C>U+202E>cmd x";
+    let prompt = |text: &str| Some(Run::Prompt(text.to_owned()));
+    let read_back = |text: &str, sent: Sent<'_>, meta: &SessionMeta| {
+        let (shown, record) = put_back(text, sent, meta);
+        let run = record.and_then(|record| record.run(&shown, meta));
+        (shown, run)
+    };
+
+    for sent in [Sent::Command(literal), Sent::Unknown] {
+        assert_eq!(
+            read_back(raw, sent, &both),
+            (shown.to_owned(), prompt(raw)),
+            "{sent:?}: the literal name is escaped once and reads back raw"
+        );
+    }
+    assert_eq!(
+        read_back(raw, Sent::Command(literal), &hidden_only),
+        (shown.to_owned(), prompt(shown)),
+        "a withdrawn literal name still shows escaped and goes out as shown"
+    );
+    assert_eq!(
+        read_back(raw, Sent::Unknown, &hidden_only),
+        (raw.to_owned(), prompt(raw)),
+        "an unproven literal name is the prompt's own text"
+    );
+    assert_eq!(
+        read_back(raw, Sent::Typed, &both),
+        (raw.to_owned(), prompt(raw)),
+        "a typed prompt comes back byte for byte"
+    );
+    assert_eq!(put_back_draft(shown), (shown.to_owned(), None));
+}
+
 /// Why: the agent can change what it advertises while the menu is open. A review found that the highlight was an index,
 /// so withdrawing a row above the one the user picked slid the highlight onto a neighbour, and Enter set a value the
 /// user never chose (R-P2EH0 treats the highlighted row as the user's explicit choice).

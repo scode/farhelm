@@ -402,25 +402,29 @@ the raw name while the agent advertises that command and as shown once it does n
 another built-in. A draft cleared with Ctrl+C was never submitted and comes back as the text it was, so a `/clear` the
 user typed and cleared still runs Farhelm's `/clear`, unless Farhelm wrote its name (Tab, a history walk or a put-back).
 A history walk and a prompt put back after a reattach or a retraction show the whole leading command name, words after a
-space included, escaped when it holds an invisible or direction-changing character, whether or not the agent still
-advertises the command, and that name, kept intact, is read back to the raw value when sent while the agent advertises
-it, as a name Tab inserted is; what the user wrote after the name comes back as it was. An entry already in the editor's
-spelling stays as it is, since escaping is not idempotent, and is read back to the raw value when sent only when it is a
-draft cleared with Ctrl+C whose name Farhelm wrote (Tab, a history walk or a put-back). Two entries that look the same
-but differ in that (a prompt sent with the raw name and one typed as its literal notation) are kept apart, each sent as
-it was. Where the name ends comes from the editor's record, kept with the drafts for the UI session (R-F8PMQ), of the
-agent command name each of a session's 64 most recent sent prompts went out under, or that it went out as typed, in
-which case it comes back exactly as it went. Older history without that record falls back to the commands advertised
-when it comes back: the longest one the prompt starts with is its name, so long as nothing hidden follows it in what a
-name could fill (to the first tab or control line break, at most 256 bytes, through U+2028 and U+2029, which a name may
-hold). Otherwise, with nothing hidden there, the prompt is read by its first word, as it was, and a record of that word
-keeps it a prompt when its arguments are edited away. With something hidden there, no command is assumed: that whole
-stretch goes in escaped, the user's own characters there included, and is sent as shown unless the agent advertises a
-command spelled exactly so; once an edit or a paste inside the stretch ends that, the first-word reading of the text as
-shown takes over, so it stays a prompt while its first word is intact, and that word is sent as shown, never read back
-raw. A cleared draft without a record of its own is the user's text: only its first word is shown escaped, its arguments
-left as they were. Escape records a dismissal that holds until the next edit; the draft is not empty, so it never
-retracts a queued prompt or cancels the turn (R-DBDAA).
+space included, escaped once as Tab writes it, a literal `<U+` included, whether or not the agent still advertises the
+command, so a name read from the editor's record of the send or from an advertised command (below), if spelled in
+literal escape notation, never reads as the escaped name of one holding that character (the first-word readings escape
+nothing); that name, kept intact, is read back to the raw value when sent while the agent advertises it, as a name Tab
+inserted is, and what the user wrote after the name comes back as it was. The history keeps prompts that went out, which
+are raw, apart from drafts cleared with Ctrl+C, which hold the editor's own text and are never escaped again where they
+are already in its spelling, since escaping is not idempotent; such a draft is read back to the raw value when sent only
+when Farhelm wrote its name (Tab, a history walk or a put-back). Two entries that look the same but differ in that (a
+prompt sent with the raw name and one typed as its literal notation) are kept apart, each sent as it was. Where the name
+ends comes from the editor's record, kept with the drafts for the UI session (R-F8PMQ), of the agent command name each
+of a session's 64 most recently sent prompt texts last went out under, or that it last went out as typed, in which case
+it comes back exactly as it went; two sends of the same text share one record, the newer deciding. Older history without
+that record falls back to the commands advertised when it comes back: the longest one the prompt starts with is its
+name, so long as nothing hidden follows it in what a name could fill (to the first tab or control line break, at most
+256 bytes, through U+2028 and U+2029, which a name may hold). Otherwise, with nothing hidden there, the prompt is read
+by its first word, as it was, and a record of that word keeps it a prompt when its arguments are edited away. With
+something hidden there, no command is assumed: that whole stretch goes in escaped, the user's own characters there
+included, and is sent as shown unless the agent advertises a command spelled exactly so; once an edit or a paste inside
+the stretch ends that, the first-word reading of the text as shown takes over, so it stays a prompt while its first word
+is intact, and that word is sent as shown, never read back raw. A cleared draft without a record of its own is the
+user's text: its first word is shown escaped only when it holds an invisible or direction-changing character, its
+arguments left as they were. Escape records a dismissal that holds until the next edit; the draft is not empty, so it
+never retracts a queued prompt or cancels the turn (R-DBDAA).
 
 A built-in (`/clear`, `/model <choice>`, `/effort <choice>`) runs only while the surface is live and connected (not
 ended, failed, lost or inert) and the agent is ready, and is never queued as a prompt is: while it is not, the draft
@@ -511,6 +515,9 @@ test:tests.rs::a_cut_back_old_recalled_prompt_with_a_hidden_argument_stays_a_pro
 test:tests.rs::a_paste_into_an_old_recalled_prompts_hidden_argument_keeps_it_a_prompt,
 test:tests.rs::an_unplaced_stretch_falls_back_to_its_first_word_as_shown,
 test:crates/gui/farhelm-gui/src/drafts.rs::sent_prompt_records_are_bounded_and_the_newest_send_decides,
+test:tests.rs::look_alike_command_names_recall_and_clear_as_themselves,
+test:tests.rs::look_alike_command_names_come_back_after_a_reattach_as_themselves,
+test:tests.rs::put_back_escapes_a_literal_look_alike_name_once,
 test:tests.rs::a_choice_completed_by_tab_stays_the_pick_when_the_agent_withdraws_it,
 test:tests.rs::an_agent_command_named_as_a_built_in_is_listed_and_sent_to_the_agent,
 test:tests.rs::tab_then_enter_on_an_agent_command_does_what_a_click_on_it_does,
