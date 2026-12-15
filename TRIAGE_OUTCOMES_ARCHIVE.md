@@ -59766,3 +59766,28 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `uyzqznnl`, bookmark
   `plan/direct-agent-surface-and-composer/07-blank-send-notes`,
   [#5655](https://github.com/scode/farhelm/pull/5655/changes).
+
+## trailing-clear-stale-restored-note.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on main (04a8d5a6, including after #5301) in
+  crates/gui/farhelm-gui/src/direct_agent/view.rs:312-313,1614-1633,1909-1918,2069-2099,3079-3089,3469-3486. When a
+  reconnect restores an unconfirmed prompt into an empty editor, composer() sets self.unsent = Some(Unsent::Restored).
+  Neither Ctrl+C (interrupt), user edits (composer_changed), nor dispatching /clear (run_slash, clear branch at
+  2069-2090) clears or updates self.unsent, even though run_slash empties the editor (set_text('', ...)).
+  prompt_warnings() (3469-3486) therefore continues displaying UNSENT_TEXT ('The connection dropped before this prompt
+  was confirmed; it is back in the editor.') over the empty editor and into the cleared conversation until a new prompt
+  or /model|/effort runs. Not covered by queued-prompt-delivery.md (PR 04 handles /model|/effort refusal hiding unsent)
+  or clear-and-restart.md.
+- Decision: Accepted Q2 per-item recommendation (`fix code`: Saying a prompt is back in an empty editor right after
+  clearing the conversation is directly contradictory, and retiring that note when the editor is emptied is a tiny, safe
+  UI fix.) on the 2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
+- Completion criteria: In crates/gui/farhelm-gui/src/direct_agent/view.rs, retire Unsent::Restored (or switch it to
+  naming the earlier unconfirmed prompt without claiming it is still in the editor) when the restored draft is cleared
+  by /clear, Ctrl+C, or edited away, while preserving Unsent::Named, Unsent::Dropped, and uncertain_before_clear
+  independently. Add a GUI regression test covering reconnect restoration followed by clearing the draft and dispatching
+  /clear. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
+  explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `ynmrpvys`, bookmark
+  `plan/direct-agent-surface-and-composer/08-clear-stale-restored-note`,
+  [#5656](https://github.com/scode/farhelm/pull/5656/changes).
