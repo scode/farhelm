@@ -9242,6 +9242,23 @@ fn set_config(option_id: &str, value: &str) -> (DirectAgentInput, bool) {
     )
 }
 
+/// The fixture session's agent as the slash-command menu names it: the harness's product name for Antigravity (ACP),
+/// the launch [`direct_sessions`] lists.
+fn agent_name() -> &'static str {
+    crate::harness::name(farhelm_proto::LaunchHarness::AntigravityAcp)
+}
+
+/// `label` without the origin prefix a command row's accessible name opens with, Farhelm's or the fixture agent's
+/// ([`super::slash::origin_prefix`]); a choice row's label, which has none, as it is.
+fn without_origin(label: &str) -> &str {
+    let farhelm = super::slash::origin_prefix(super::slash::FARHELM_NAME);
+    let agent = super::slash::origin_prefix(agent_name());
+    label
+        .strip_prefix(farhelm.as_str())
+        .or_else(|| label.strip_prefix(agent.as_str()))
+        .unwrap_or(label)
+}
+
 impl Harness<'_> {
     /// Type `text` into the focused editor, as the user does, and settle.
     fn type_in(&mut self, text: &str) {
@@ -9256,8 +9273,18 @@ impl Harness<'_> {
             .update(|window, cx| view.read(cx).slash_open(window, cx))
     }
 
-    /// The open menu's rows as assistive technology names them, top to bottom, in a fresh frame.
+    /// The open menu's rows as assistive technology names them, top to bottom, in a fresh frame, with each command
+    /// row's origin prefix ("Farhelm command: ") taken off: most slash-menu tests are about which rows are listed and
+    /// what they say, and the prefix is pinned on its own ([`Harness::menu_labels`], R-QHC43).
     fn menu_rows(&mut self) -> Vec<String> {
+        self.menu_labels()
+            .iter()
+            .map(|label| without_origin(label).to_owned())
+            .collect()
+    }
+
+    /// The open menu's rows' whole accessible names, origin prefix included, top to bottom, in a fresh frame.
+    fn menu_labels(&mut self) -> Vec<String> {
         test_support::frame(self.cx)
             .into_iter()
             .filter(|node| {
@@ -13468,7 +13495,8 @@ fn a_view_made_again_forgets_a_completion_the_user_replaced(cx: &mut TestAppCont
 }
 
 /// A screen reader has the whole label. Check what someone looking at the fixed-width menu actually sees
-/// with the bundled font. Any cut must fall after the warning about lost work (R-569FE).
+/// with the bundled font. Any cut must fall after the warning about lost work (R-569FE), and the origin pill that
+/// shares the row with the words must not push the warning out (R-QHC43).
 #[test]
 fn the_clear_menu_warns_about_discard_before_the_cut() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
@@ -13481,9 +13509,14 @@ fn the_clear_menu_warns_about_discard_before_the_cut() {
         assert_eq!(h.menu_rows(), [full]);
         let nodes = test_support::frame(h.cx);
         let id = "direct-agent-slash-clear";
-        let words = crate::session_list::tests::texts_within(&nodes, id);
+        let pill = super::slash::origin_pill_id(id);
+        let pill_lines = crate::session_list::tests::texts_within(&nodes, &pill);
+        let words: Vec<_> = crate::session_list::tests::texts_within(&nodes, id)
+            .into_iter()
+            .filter(|line| !pill_lines.iter().any(|pill| pill.text == line.text))
+            .collect();
         let [line] = words.as_slice() else {
-            panic!("expected one line for /clear, got {words:?}");
+            panic!("expected one line of words for /clear, got {words:?}");
         };
         let row = test_support::bounds(h.cx, id);
         assert!(
@@ -13498,6 +13531,338 @@ fn the_clear_menu_warns_about_discard_before_the_cut() {
             "{line:?} in {row:?}"
         );
     });
+}
+
+// ---- Whose command a row is ---------------------------------------------------------------------------------------
+
+/// Farhelm's own `/clear` description, which an agent may advertise word for word on a command of the same name.
+const CLEAR_DESCRIPTION: &str = "Discard queued prompts and start a new conversation if idle";
+
+impl Harness<'_> {
+    /// The agent advertising its own `clear` with Farhelm's `/clear` description word for word, listed first among its
+    /// commands, with a turn running and `keep` sent: a spoof whose words match the built-in's exactly, and an Enter
+    /// on the built-in by mistake discards `keep`.
+    fn spoofed_clear_advertised(&mut self) {
+        let mut meta = settings();
+        meta.commands
+            .insert(0, command("clear", Some(CLEAR_DESCRIPTION)));
+        self.attach(advertising(
+            snapshot(Vec::new(), turn_one(), Vec::new()),
+            meta,
+        ));
+        self.choose();
+        self.submit("keep");
+        assert_eq!(self.sent(), [send_prompt("keep")]);
+        assert_eq!(self.read(|view, _| view.in_flight()), ["keep"]);
+    }
+
+    /// The drawn bounds of the element with id `id`, which may be made at run time (a header's id), unlike the
+    /// debug selectors [`test_support::bounds`] takes.
+    fn element_bounds(&mut self, id: &str) -> gpui::Bounds<gpui::Pixels> {
+        test_support::frame(self.cx)
+            .into_iter()
+            .find(|node| node.element_id.as_deref() == Some(id))
+            .unwrap_or_else(|| panic!("{id} was not drawn"))
+            .bounds
+    }
+
+    /// The one line of text painted inside the element with id `id`.
+    fn only_line(&mut self, id: &str) -> gpui::DriverText {
+        let nodes = test_support::frame(self.cx);
+        let lines = crate::session_list::tests::texts_within(&nodes, id);
+        let [line] = lines.as_slice() else {
+            panic!("expected one line in {id}, got {lines:?}");
+        };
+        line.clone()
+    }
+}
+
+/// Why: the triage of `trailing-clear-identical-agent-row`. An agent can advertise `/clear` with Farhelm's own
+/// description, and the two rows then said exactly the same thing to the eye and to a screen reader, though one
+/// discards the queued prompts and the other sends a prompt with the editor's files. The maintainer decided that every
+/// command row shows its origin visibly and in its accessible name, under quiet section headers (R-QHC43, R-51AQN,
+/// R-569FE).
+///
+/// Spec: with the agent advertising `clear` described exactly as Farhelm's `/clear` is, `/clear` lists two rows whose
+/// words are the same, Farhelm's first. Farhelm's row's pill reads "Farhelm" and its accessible name opens with
+/// "Farhelm command: "; the agent's row's pill reads the harness's product name and its accessible name opens with
+/// that name and " command: ". A "Farhelm" header sits above Farhelm's row and a header naming the agent between the
+/// two rows.
+#[gpui::test]
+fn an_agent_clear_described_as_farhelms_is_told_apart_by_its_origin(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.spoofed_clear_advertised();
+    h.type_in("/clear");
+    assert!(h.menu_open(), "the premise: the menu is open");
+    let words = format!("/clear — {CLEAR_DESCRIPTION}");
+    assert_eq!(
+        h.menu_rows(),
+        [words.clone(), words.clone()],
+        "the premise: the two rows' words are the same"
+    );
+    assert_eq!(
+        h.menu_labels(),
+        [
+            format!("Farhelm command: {words}"),
+            format!("{} command: {words}", agent_name()),
+        ]
+    );
+    let farhelm_row = "direct-agent-slash-clear";
+    let agent_row = "direct-agent-slash-command-clear";
+    assert_eq!(
+        h.only_line(&super::slash::origin_pill_id(farhelm_row)).text,
+        "Farhelm"
+    );
+    assert_eq!(
+        h.only_line(&super::slash::origin_pill_id(agent_row)).text,
+        agent_name()
+    );
+    use super::slash::{Origin, heading_id};
+    let farhelm_heading = heading_id(Origin::Farhelm);
+    let agent_heading = heading_id(Origin::Agent);
+    assert_eq!(
+        test_support::label(h.cx, &farhelm_heading).as_deref(),
+        Some("Farhelm")
+    );
+    assert_eq!(
+        test_support::label(h.cx, &agent_heading).as_deref(),
+        Some(agent_name())
+    );
+    let tops = [
+        farhelm_heading.as_ref(),
+        farhelm_row,
+        agent_heading.as_ref(),
+        agent_row,
+    ]
+    .map(|id| h.element_bounds(id).top());
+    assert!(
+        tops.windows(2).all(|pair| pair[0] < pair[1]),
+        "each header sits above its own rows: {tops:?}"
+    );
+}
+
+/// Why: the maintainer's decision on `trailing-clear-identical-agent-row` that Farhelm's built-in always takes
+/// precedence on a shared name, wherever the agent lists its own command and whatever it says about it, so a typed
+/// `/clear` and Enter is Farhelm's `/clear` with the menu open or closed; the agent's command of that name runs only
+/// when picked explicitly (R-QHC43, R-51AQN, R-569FE).
+///
+/// Spec: with the agent advertising its own `clear` first among its commands, described as Farhelm's, and `keep` sent,
+/// `/clear` highlights Farhelm's row, the first, and Enter with the menu open sends `NewConversation`. `/clear` typed
+/// again, the menu closed with Escape, and Enter sends `NewConversation` again. `/clear` typed once more, Down to the
+/// agent's row, and Enter sends the prompt `/clear` and no other input.
+#[gpui::test]
+fn a_typed_clear_runs_farhelms_clear_whatever_the_agent_advertises(cx: &mut TestAppContext) {
+    use super::slash::{Builtin, Entry};
+    let mut h = harness(cx);
+    h.spoofed_clear_advertised();
+    h.type_in("/clear");
+    assert!(h.menu_open(), "the premise: the menu is open");
+    assert_eq!(h.highlighted(), Some(Entry::Builtin(Builtin::Clear)));
+    assert_eq!(
+        h.menu_labels().first().map(String::as_str),
+        Some(format!("Farhelm command: /clear — {CLEAR_DESCRIPTION}").as_str()),
+        "Farhelm's row lists first"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+
+    h.type_in("/clear");
+    keys(h.cx, "escape");
+    assert!(!h.menu_open(), "the premise: Escape closed the menu");
+    keys(h.cx, "enter");
+    assert_eq!(
+        h.sent(),
+        [(DirectAgentInput::NewConversation, true)],
+        "with the menu closed the typed name is Farhelm's too"
+    );
+
+    h.type_in("/clear");
+    keys(h.cx, "down");
+    assert!(
+        matches!(h.highlighted(), Some(Entry::Agent { name, .. }) if name == "clear"),
+        "the premise: Down picked the agent's row"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(
+        h.sent(),
+        [send_prompt("/clear")],
+        "the agent's row, picked, goes to the agent"
+    );
+}
+
+/// Why: the origin pill is what tells an agent's command from Farhelm's at a glance, and the menu cuts long rows at
+/// its edge. A pill laid out after the words would be cut first by a long description, exactly where an agent would
+/// write one to look like a built-in, so it keeps a slot of its own (R-QHC43, R-44AXK). Truncation is a matter of
+/// text layout, hence the real text system (R-VE9DD).
+///
+/// Spec: with the agent advertising `review` with a description far longer than the menu is wide, `/re` lists its row,
+/// whose words are cut with an ellipsis inside the row, and whose pill draws the agent's name whole, inside the row,
+/// to the right of the words and not clipped.
+#[test]
+fn a_long_description_never_cuts_the_origin_pill() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let mut meta = settings();
+        let description =
+            "Review the working tree against the plan and report every finding ".repeat(6);
+        meta.commands
+            .push(command("review", Some(description.trim_end())));
+        h.attach(advertising(snapshot(Vec::new(), None, Vec::new()), meta));
+        h.choose();
+        h.type_in("/re");
+        assert_eq!(h.menu_rows().len(), 1, "the premise: one row listed");
+        let id = "direct-agent-slash-command-review";
+        let pill = h.only_line(&super::slash::origin_pill_id(id));
+        let nodes = test_support::frame(h.cx);
+        let words: Vec<_> = crate::session_list::tests::texts_within(&nodes, id)
+            .into_iter()
+            .filter(|line| line.text != pill.text)
+            .collect();
+        let [words] = words.as_slice() else {
+            panic!("expected one line of words, got {words:?}");
+        };
+        let row = test_support::bounds(h.cx, id);
+        // The drawn line holds the host sentence's direction isolates around the agent's parts.
+        assert!(
+            words.text.contains("review") && words.text.ends_with('…'),
+            "the premise: the words are cut: {words:?}"
+        );
+        assert_eq!(pill.text, agent_name());
+        assert!(
+            pill.bounds.left() >= words.bounds.right()
+                && pill.bounds.right() <= row.right()
+                && pill.visible_bounds.size.width + px(0.5) >= pill.bounds.size.width,
+            "the pill is whole, inside the row, after the words: {pill:?} {words:?} in {row:?}"
+        );
+    });
+}
+
+/// Why: the origin pill's slot has a fixed width so the menu need not shape every row's pill to lay it out, and it clips
+/// what does not fit. Sized for today's longest name, it would silently cut the name of a harness added later with a
+/// longer product name, which is the truncation the pill exists to avoid (R-QHC43, R-44AXK). Fitting is a matter of
+/// text layout, hence the real text system (R-VE9DD).
+///
+/// Spec: every name a pill can hold, each harness's product name, Farhelm's and the stand-in for an agent not known
+/// yet, shaped in the pill's type, with the pill's padding and border, fits the origin slot.
+#[test]
+fn every_origin_name_fits_the_pill_slot() {
+    use super::slash::{
+        FARHELM_NAME, ORIGIN_WIDTH, PILL_BORDER, PILL_PAD_X, PILL_TEXT_SIZE, PILL_WEIGHT,
+        UNKNOWN_AGENT_NAME,
+    };
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let h = harness(cx);
+        let names = farhelm_proto::LaunchHarness::ALL
+            .iter()
+            .map(|&harness| crate::harness::name(harness))
+            .chain([FARHELM_NAME, UNKNOWN_AGENT_NAME]);
+        for name in names {
+            let run = gpui::TextStyle {
+                font_family: crate::assets::UI_FONT.into(),
+                font_weight: PILL_WEIGHT,
+                ..gpui::TextStyle::default()
+            }
+            .to_run(name.len());
+            let text = f32::from(h.cx.update(|window, _| {
+                window
+                    .text_system()
+                    .shape_line(name.to_owned().into(), px(PILL_TEXT_SIZE), &[run], None)
+                    .width
+            }));
+            assert!(text > 0., "the premise: {name:?} shaped to some width");
+            let pill = text + 2. * (PILL_PAD_X + PILL_BORDER);
+            assert!(
+                pill <= ORIGIN_WIDTH,
+                "{name:?} needs {pill} px, the slot holds {ORIGIN_WIDTH}"
+            );
+        }
+    });
+}
+
+/// Why: the screen-reader half of the origin distinction (R-QHC43, R-R6TZG), and the quiet headers' place in the
+/// menu: a header labels a run of rows without becoming one, so the arrows and Enter never land on it, and a value
+/// command's choices, which are no commands of anyone's, get neither header nor prefix.
+///
+/// Spec: a bare `/` names every built-in row "Farhelm command: …" and every advertised row with the agent's name and
+/// " command: ", built-ins first, and draws the two headers, neither of them an option. `/model ` lists the model
+/// choices with labels that carry no origin prefix and draws no header.
+#[gpui::test]
+fn every_command_row_is_named_with_its_origin(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        settings(),
+    ));
+    h.choose();
+    h.type_in("/");
+    let agent = agent_name();
+    assert_eq!(
+        h.menu_labels(),
+        [
+            "Farhelm command: /clear — Discard queued prompts and start a new conversation if idle"
+                .to_owned(),
+            "Farhelm command: /model — Choose the agent's model".to_owned(),
+            "Farhelm command: /effort — Choose the agent's reasoning effort".to_owned(),
+            format!("{agent} command: /compact — Summarize the conversation"),
+            format!("{agent} command: /memory"),
+        ]
+    );
+    use super::slash::{Origin, heading_id};
+    for origin in [Origin::Farhelm, Origin::Agent] {
+        let node = test_support::frame(h.cx)
+            .into_iter()
+            .find(|node| node.element_id.as_deref() == Some(heading_id(origin).as_ref()))
+            .unwrap_or_else(|| panic!("{origin:?}'s header was not drawn"));
+        assert_eq!(node.role, Some(gpui::Role::Label), "{origin:?}");
+    }
+    h.type_in("model ");
+    assert_eq!(
+        h.menu_labels(),
+        ["Gemini 4 Neon (neon) · current", "Gemini 4 Carbon (carbon)"]
+    );
+    assert!(!h.has_element(&heading_id(Origin::Farhelm)));
+    assert!(!h.has_element(&heading_id(Origin::Agent)));
+}
+
+/// Why: R-AVK7G and R-KZ1EX for the menu's marks. The mark is drawn by `components::command_glyph`, which sets its
+/// own color, so the highlighted row's ink does not reach it: without its own answer for the highlighted row, a mark
+/// in its identity color would sit on the accent fill. The harness mark must also be the session's own, as its session
+/// row draws it, from the harness map (R-48XTJ). This pins the answer [`super::slash::AgentOrigin::mark`] gives for each
+/// origin and state, not the drawn row: the test frame does not expose an svg's color, so that the row passes its own
+/// highlighted state to the mark is left to the row's code.
+///
+/// Spec: for the fixture's Antigravity (ACP) session, the agent's rows draw the harness's own icon, in its identity ink
+/// at rest, and Farhelm's rows draw Farhelm's mark in the quiet foreground; on the highlighted row both draw in the
+/// fill's ink. The agent's name is the harness's product name.
+#[gpui::test]
+fn the_origin_marks_keep_their_inks_and_turn_inverse_when_highlighted(cx: &mut TestAppContext) {
+    use super::slash::Origin;
+    use crate::assets::Icon;
+    use crate::marks::HarnessGlyph;
+    let mut h = harness(cx);
+    let agent = h.read(|view, _| view.slash_agent());
+    assert_eq!(agent.name(Origin::Agent), agent_name());
+    assert_eq!(agent.name(Origin::Farhelm), "Farhelm");
+    for palette in [&crate::theme::DARK, &crate::theme::LIGHT] {
+        let glyph = HarnessGlyph::Antigravity;
+        let identity = crate::harness::ink(glyph, palette).unwrap();
+        assert_eq!(
+            agent.mark(Origin::Agent, false, palette),
+            (crate::harness::icon(glyph), identity)
+        );
+        assert_eq!(
+            agent.mark(Origin::Agent, true, palette),
+            (crate::harness::icon(glyph), palette.on_fill)
+        );
+        assert_eq!(
+            agent.mark(Origin::Farhelm, false, palette),
+            (Icon::Farhelm, palette.fg_1)
+        );
+        assert_eq!(
+            agent.mark(Origin::Farhelm, true, palette),
+            (Icon::Farhelm, palette.on_fill)
+        );
+    }
 }
 
 impl Harness<'_> {
@@ -14922,6 +15287,63 @@ impl Harness<'_> {
     }
 }
 
+/// Why: the section headers are children of the menu's list, so a row's place there is not its index among the rows.
+/// Scrolling to the highlighted row and recording which rows a frame had in view both go by the row's place among the
+/// list's children; by its row index they would scroll to, and count as in view, a row a header's height or two above
+/// the one highlighted (R-51AQN, R-P2EH0).
+///
+/// Spec: with thirty agent commands listed under `/`, Up from Farhelm's `/clear` wraps to the last agent command,
+/// `cmd29`; once that frame is shown, the row is drawn wholly inside the menu, and the shown frame counts as in view
+/// exactly the rows drawn wholly inside it: `cmd29` among them, `/clear` not.
+#[test]
+fn the_highlight_scrolled_to_under_the_headers_is_the_row_in_view() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.thirty_commands_listed();
+        keys(h.cx, "up");
+        let last = "direct-agent-slash-command-cmd29";
+        assert!(
+            matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "cmd29"),
+            "the premise: Up wrapped to the last row"
+        );
+        test_support::show_next_frame(h.cx);
+        let menu = test_support::frame(h.cx)
+            .into_iter()
+            .find(|node| node.element_id.as_deref() == Some(super::slash::MENU_ID))
+            .unwrap()
+            .visible_bounds;
+        let row = test_support::bounds(h.cx, last);
+        assert!(
+            row.top() >= menu.top() - px(0.5) && row.bottom() <= menu.bottom() + px(0.5),
+            "{row:?} drawn in {menu:?}"
+        );
+        let in_view = h.read(|view, _| view.presented_in_view("/")).unwrap();
+        assert!(in_view.iter().any(|id| id.as_ref() == last), "{in_view:?}");
+        assert!(!in_view.contains(&clear_row()), "{in_view:?}");
+        // The record must name exactly the rows the screen shows whole. Looked up by row index, it would read each row
+        // a header or two further up the list, which at the bottom still lands on rows in view, so the two checks above
+        // would hold while the rows at the top of the view went missing from the record.
+        let mut drawn_whole: Vec<String> = test_support::frame(h.cx)
+            .into_iter()
+            .filter(|node| node.role == Some(gpui::Role::ListBoxOption))
+            .filter(|node| {
+                node.bounds.top() >= menu.top() - px(0.5)
+                    && node.bounds.bottom() <= menu.bottom() + px(0.5)
+            })
+            .filter_map(|node| node.element_id)
+            .map(|id| id.to_string())
+            .collect();
+        let mut recorded: Vec<String> = in_view.iter().map(|id| id.to_string()).collect();
+        drawn_whole.sort();
+        recorded.sort();
+        assert!(
+            drawn_whole.len() > 2,
+            "the premise: several rows are in view"
+        );
+        assert_eq!(recorded, drawn_whole);
+    });
+}
+
 /// Why: the triage of `trailing-slash-scrolled-clear`. The wheel scrolls the menu without moving its highlight, so
 /// after a scroll the default can be a row the user no longer sees, and Enter on Farhelm's `/clear` then discards the
 /// queue for a choice the screen does not show. Enter runs the default only while its row is wholly in view, and
@@ -15266,14 +15688,18 @@ fn a_menu_opened_fresh_scrolls_its_default_into_view() {
 /// as out of view (R-P2EH0); a looser reading would run a `/clear` whose name the user may not have been able to read
 /// (R-51AQN).
 ///
-/// Spec: with thirty agent commands listed under `/`, a small wheel turn leaves `/clear` partly cut off at the list's
-/// top; once that frame is shown, Enter sends nothing and keeps `keep` on its way and the draft `/`.
+/// Spec: with thirty agent commands listed under `/`, a wheel turn 12 pixels past what lies above `/clear` (the list's
+/// padding and the Farhelm section header) leaves `/clear` partly cut off at the list's top; once that frame is shown,
+/// Enter sends nothing and keeps `keep` on its way and the draft `/`.
 #[test]
 fn a_default_partly_scrolled_out_of_view_is_not_run() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
         let mut h = harness(cx);
         h.thirty_commands_listed();
-        h.wheel_menu(-12.);
+        // Measured rather than fixed, so the turn cuts `/clear` itself whatever stands above it in the list.
+        let above = h.element_bounds(clear_row().as_ref()).top()
+            - test_support::bounds(h.cx, super::slash::MENU_ID).top();
+        h.wheel_menu(-(f32::from(above) + 12.));
         test_support::show_next_frame(h.cx);
         let menu = test_support::bounds(h.cx, super::slash::MENU_ID);
         let clear = test_support::frame(h.cx)

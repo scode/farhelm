@@ -372,5 +372,20 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   narrowed the one-highlight menu rule to dropdown and context menus, so it no longer reads as covering this menu (root
   history, R-9GM3R). Source: the maintainer's triage decision of 2026-12-12, with the rule wording approved in the
   planning answers of 2026-12-13, carried out in PR 03 of the `direct-agent-slash-menu-origin` plan.
+- 2026-12-14 (R-51AQN; product rule R-QHC43): the slash-command menu shows whose each command is. Farhelm's built-ins
+  list first under a quiet "Farhelm" header and the agent's commands below under a header naming the harness; every
+  command row leads with Farhelm's mark or the session's harness mark, carries a neutral pill naming its origin in a
+  slot the cut of a long description never reaches, and has an accessible name that opens with the same name. The
+  built-in's precedence on a shared name, which the menu already had, is now a rule: it lists first, is the default
+  highlight, and runs on its typed name and Enter with the menu open or closed, while the agent's command of that name
+  runs only when picked, completed or recalled. Before, an agent advertising `/clear` with Farhelm's own description
+  gave two rows identical to the eye and to a screen reader, though one discards the queued prompts and the other sends
+  a prompt with the editor's files. Source: the maintainer's triage decision of 2026-12-12 on
+  `trailing-clear-identical-agent-row.md` and planning answers of 2026-12-13 (the approved mockup, a new single-color
+  Farhelm mark in the app's icon set, and the approved R-QHC43 additions, fitted into main's current summary; see the
+  root history), carried out in PR 04 of the `direct-agent-slash-menu-origin` plan. Plain-text section headers with the
+  marks on the rows, the harness's product name ("Antigravity (ACP)") as the agent's name, a fixed slot for the pill,
+  and no origin on a value command's choices, and a plain "Agent" with the Terminal mark until the session's row is
+  listed, are executor decisions within that scope.
 
 retired: R-89Q4W

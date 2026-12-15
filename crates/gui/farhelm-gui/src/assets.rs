@@ -68,6 +68,12 @@
 //! (`docs/harness-marks.md`, "Drawing the marks"). The permission marks (`Permission*`) use the old app's
 //! `PermissionIcon` drawings, with the same 12-unit box, 1.25 stroke, and round caps and joins.
 //!
+//! The Farhelm mark (`Farhelm`) is the app icon's F and block cursor (`packaging/farhelm-desktop/icon.svg`) without its
+//! rounded square, scaled from the icon's 256-unit drawing into the harness marks' 12-unit box with a 10-unit span and
+//! filled in the current color, so it sits beside a harness mark at the same size and turns white with it on a
+//! highlighted row. The icon's green cursor becomes the same single color as the letter. It is Farhelm's own art, so it
+//! needs no third-party notice, and it is not the wordmark: the name as a mark stays the packaging files above.
+//!
 //! The Trash button's two cans are the old app's `TrashIcon`, in its 12-unit box with the 1.2 stroke and round caps and
 //! joins; the open-lid can's body is filled, as the old one's was. The Trash dialog draws the Branch glyph above.
 //!
@@ -299,6 +305,10 @@ pub enum Icon {
     HarnessBash,
     /// Farhelm's shell window with a percent prompt.
     HarnessZsh,
+    /// Farhelm's own mark, the app icon's F and block cursor in one color: what a directly integrated agent's
+    /// slash-command menu draws beside Farhelm's built-in commands, where the session's harness mark marks the agent's
+    /// own commands (R-QHC43). Not a harness mark: [`crate::marks`] has no geometry for it.
+    Farhelm,
     /// A shield struck through: a session whose launch is YOLO, or was seen running without checks.
     PermissionYolo,
     /// A plain shield: an agent launch in guarded or an approval mode, or a command asserted not to be YOLO.
@@ -462,6 +472,7 @@ impl Icon {
         Icon::HarnessTerminal,
         Icon::HarnessBash,
         Icon::HarnessZsh,
+        Icon::Farhelm,
         Icon::PermissionYolo,
         Icon::PermissionShielded,
         Icon::PermissionUnknown,
@@ -573,6 +584,7 @@ impl Icon {
             Icon::HarnessTerminal => "icons/harness-terminal.svg",
             Icon::HarnessBash => "icons/harness-bash.svg",
             Icon::HarnessZsh => "icons/harness-zsh.svg",
+            Icon::Farhelm => "icons/farhelm.svg",
             Icon::PermissionYolo => "icons/permission-yolo.svg",
             Icon::PermissionShielded => "icons/permission-shielded.svg",
             Icon::PermissionUnknown => "icons/permission-unknown.svg",
@@ -698,6 +710,7 @@ impl Assets {
             }
             "icons/harness-bash.svg" => Some(include_bytes!("../assets/icons/harness-bash.svg")),
             "icons/harness-zsh.svg" => Some(include_bytes!("../assets/icons/harness-zsh.svg")),
+            "icons/farhelm.svg" => Some(include_bytes!("../assets/icons/farhelm.svg")),
             "icons/permission-yolo.svg" => {
                 Some(include_bytes!("../assets/icons/permission-yolo.svg"))
             }
