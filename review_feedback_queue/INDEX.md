@@ -296,9 +296,6 @@ consequences.
 - [`trailing-clear-stale-restored-note.md`](trailing-clear-stale-restored-note.md) — After a clear, a notice can claim
   the empty editor still contains a recovered prompt.
 
-- [`trailing-slash-long-options.md`](trailing-slash-long-options.md) — Long model or effort names can hide their
-  distinguishing text and current selection.
-
 - [`trailing-slash-layout-test.md`](trailing-slash-layout-test.md) — Simulated glyph widths leave actual status line fit
   untested.
 

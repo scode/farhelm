@@ -437,33 +437,6 @@
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/direct-agent-surface-and-composer.md`.
 
-## trailing-slash-long-options.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed on main (04a8d5a6) by source inspection; no runtime execution. In
-  crates/gui/farhelm-gui/src/direct_agent/slash.rs:783-822, each Entry::Choice row composes `<name> (<id>) · current`
-  (or `<name> · current`) into a single HostSentence placed inside a fixed-width truncated div (`w(px(TEXT_WIDTH))` =
-  430 px, `.truncate()`), with only generic hover help (`"Switch the agent to this model"` /
-  `"Switch the agent to this effort"`). When names are long enough to exceed 430 px, both the distinguishing suffix /
-  `(id)` and the `· current` badge are clipped off visually and cannot be seen on hover (only the accessible name
-  retains the full string). Similarly, DirectAgentView::status_line_element (view.rs:3264-3318) joins mode, model,
-  effort, and queued count into one truncated span, so a very long model name can clip the effort indicator. R-QHC43
-  (CONTRACT/direct-agents.md:48-51) requires the status line to show active model and effort when advertised, and
-  website/src/content/docs/docs/using/work-in-a-session.mdx:297 promises "the current one marked". R-MH2DV/R-44AXK
-  require a computed width for long lists but do not require placing `· current` inside the truncated span. Not covered
-  by any plan or FILTER.md (truncated text is not reachable by scrolling).
-- Decision: Accepted Q2 per-item recommendation (`fix code`: Keeping the "current" indicator unclipped and showing the
-  full choice name in hover help is a small, clean UI improvement that preserves readability for verbose vendor model
-  names without violating the fixed-width list layout rule.) on the 2026-12-12 triage page (submission 1). The
-  maintainer requires an actual-complexity gate.
-- Completion criteria: In crates/gui/farhelm-gui/src/direct_agent/slash.rs, render the `· current` marker as a
-  non-shrinking badge outside the truncated label span (keeping a computed width for the label per R-44AXK/R-MH2DV), and
-  show the choice's full escaped name and ID in the row's hover help (via HostSentence, R-95RYK). Add a real-text-system
-  layout test (R-VE9DD) verifying that long same-prefix choices keep `· current` visible and expose full details in
-  hover help. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan,
-  explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
-
 ## trailing-slash-stale-withdrawal.md
 
 - Outcome: `fix code`.
