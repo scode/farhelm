@@ -1066,6 +1066,11 @@ impl AcpDriver {
     ///
     /// Every prompt the state holds gets a fresh id from `ids`, oldest
     /// first ([`Self::queued_ids`]).
+    ///
+    /// Parts that contradict each other are refused too
+    /// ([`consistency_refusal`]): no build ever saved them, and a run
+    /// continued from one could send its launch prompt twice or into an
+    /// open turn.
     pub(crate) fn restore(
         adapter: &'static dyn AcpAdapter,
         saved: Value,
@@ -1101,6 +1106,9 @@ impl AcpDriver {
             if len > max {
                 return Err(format!("{len} {what}, over {max}"));
             }
+        }
+        if let Some(why) = consistency_refusal(&state) {
+            return Err(why);
         }
         if state.next_call > MAX_NEXT_CALL {
             return Err(format!(
@@ -4912,6 +4920,112 @@ enum CarriedChoice {
     Set(String, String),
     /// No option of its category offers it.
     NotOffered,
+}
+
+/// Why a saved state's phase, turn, startup steps and pending requests
+/// cannot all be true at once, if they cannot (R-HADPJ). A run continued
+/// from such a state would act on a contradiction, at once or after a
+/// later input: an answer to an opening or setup request sends the launch
+/// prompt into a turn the agent does not take prompts in (a panic in debug
+/// builds, a superseded turn in release ones) or a second time, a failed
+/// run comes back to life, or a clear's late answer replaces the
+/// conversation under a turn.
+///
+/// Each check is a property every build that writes checkpoints keeps
+/// (formats 1 to 3, R-AE47K), so no session a running host holds is
+/// refused by it:
+///
+/// - A turn opens only in a ready session: the launch prompt moves the
+///   phase to ready before it is sent, queued prompts go only to a ready
+///   one, and a clear is refused while a turn runs. A run that failed
+///   keeps whatever turn it had.
+/// - The launch prompt is a step of the launch's own setup, added last and
+///   once, and it exists only while that setup runs: the step that queues
+///   it also enters the configuring phase, and sending it leaves that
+///   phase. A clear's setup never has one. A failed run keeps the steps
+///   `on_end` leaves when the agent ends during setup (it does not clear
+///   them), which nothing ever sends.
+/// - Each request that moves the run through its life (`initialize`, the
+///   launch's opening, a clear's `session/new`, a setup step) is pending
+///   only in the phase that sent it: the phase moves on only in the
+///   handler of its answer, after the request is gone, and every way out
+///   early removes it. They go out one at a time, each after the answer to
+///   the one before.
+/// - A failed run has no pending request: both ways a run fails clear
+///   them, and a failed run takes no input that sends one.
+fn consistency_refusal(state: &AcpState) -> Option<String> {
+    let failed = matches!(state.phase, Phase::Failed { .. });
+    let starting = match &state.phase {
+        Phase::Failed { .. } | Phase::Ready => None,
+        Phase::Clearing => Some("a conversation clear is being set up"),
+        Phase::NotStarted | Phase::Initializing | Phase::Opening | Phase::Configuring => {
+            Some("the session is starting")
+        }
+    };
+    if let Some(when) = starting
+        && state.turn.is_some()
+    {
+        return Some(format!("a turn open while {when}"));
+    }
+    if !failed {
+        let prompts = state
+            .startup
+            .iter()
+            .filter(|step| matches!(step, StartupStep::Prompt { .. }))
+            .count();
+        if prompts > 1 {
+            return Some(format!("{prompts} initial prompts"));
+        }
+        if prompts == 1 {
+            if !matches!(state.startup.back(), Some(StartupStep::Prompt { .. })) {
+                return Some("an initial prompt ahead of other setup steps".to_string());
+            }
+            // Checked against the phase rather than the turn: a clear's
+            // setup has no turn open and a setup request legitimately
+            // pending, and that request's answer would replay the launch
+            // prompt into the new conversation. In a ready session the
+            // request check below already refuses the setup request whose
+            // answer would send it; this check refuses the stray prompt
+            // there too, as defence in depth.
+            if state.phase != Phase::Configuring {
+                return Some("an initial prompt outside the launch's setup".to_string());
+            }
+        }
+    }
+    let mut lifecycle = 0;
+    for request in &state.requests {
+        // The phases a writer can leave each request pending in. A request
+        // the user's own input sent (a prompt, a mode or setting change) is
+        // not tied to one beyond the run being alive.
+        let (what, pending_in): (&str, &[Phase]) = match &request.call {
+            Call::Initialize => ("the protocol's initialize", &[Phase::Initializing]),
+            Call::NewSession | Call::ResumeSession | Call::LoadSession { .. } => {
+                ("the launch's opening", &[Phase::Opening])
+            }
+            Call::NewConversation => ("a conversation clear's request", &[Phase::Clearing]),
+            Call::SetMode { startup: true, .. } | Call::SetConfig { startup: true, .. } => {
+                ("a setup request", &[Phase::Configuring, Phase::Clearing])
+            }
+            Call::Prompt { .. }
+            | Call::SetMode { startup: false, .. }
+            | Call::SetConfig { startup: false, .. } => {
+                if failed {
+                    return Some("a request pending in a failed run".to_string());
+                }
+                continue;
+            }
+        };
+        if !pending_in.contains(&state.phase) {
+            return Some(format!("{what} pending outside its phase"));
+        }
+        lifecycle += 1;
+    }
+    if lifecycle > 1 {
+        return Some(format!(
+            "{lifecycle} startup or clear requests pending at once"
+        ));
+    }
+    None
 }
 
 /// Where carried `value` stands among the options of `category`. Matched

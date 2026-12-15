@@ -464,35 +464,6 @@
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/direct-agent-surface-and-composer.md`.
 
-## trailing-checkpoint-inconsistent-turn.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed in crates/farhelm-supervisor/src/direct_agent/acp.rs:621-715,1080-1088,1580-1583,1805-1835 and
-  runtime.rs:583-591,2165-2186 on main (04a8d5a6). AcpDriver::restore validates list lengths, byte budgets, and
-  output/permission payloads, but not cross-field invariants between phase, turn, requests, and startup. A malformed
-  checkpoint combining Configuring (or Clearing), an active turn with mid_turn_prompts=false, an outstanding startup
-  SetMode/SetConfig RPC, and a StartupStep::Prompt passes restore inside spawn_blocking. A later matching stdout reply
-  executes outside spawn_blocking under the state mutex, reaches send_prompt, and panics on
-  debug_assert!(self.mid_turn_open()) in debug builds (poisoning the lock) or silently supersedes the non-mid-turn turn
-  and sends the startup prompt in release builds. Similarly an inconsistent Clearing checkpoint with StartupStep::Prompt
-  can replay a launch prompt. No legitimate Farhelm writer produces this state, but R-HADPJ
-  (crates/farhelm-supervisor/src/direct_agent/CONTRACT.md:308-310) requires malformed or hostile blobs to be refused
-  without a panic. Not clearly_settled because selecting exact cross-field invariants without risking rejection of valid
-  format-1/format-2 states has multiple reasonable shapes.
-- Decision: Accepted Q2 per-item recommendation (`fix code`: The supervisor's checkpoint contract explicitly treats
-  saved blobs as untrusted and forbids panics; rejecting obviously impossible phase/turn/startup combinations during
-  restore is a small, clean defensive fix.) on the 2026-12-12 triage page (submission 1). The maintainer requires an
-  actual-complexity gate.
-- Completion criteria: Add cross-field invariant validation in AcpDriver::restore
-  (crates/farhelm-supervisor/src/direct_agent/acp.rs) rejecting impossible combinations of phase, active turn, startup
-  steps, and pending startup/clear requests (for example, StartupStep::Prompt in Clearing or an active turn while still
-  Configuring/Initializing/Opening/NotStarted) so malformed checkpoints are refused cleanly as Unusable under R-HADPJ
-  without breaking any valid format-1 or format-2 golden checkpoint (R-AE47K). Add regression tests covering adoption
-  and subsequent stdout replies. If execution reveals significant complexity the plan didn’t anticipate, use
-  `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and
-  its index entry.
-- Execution: planned in `plans/queue/direct-agent-clear-recovery.md`.
-
 ## trailing-blank-send-notes.md
 
 - Outcome: `fix code`.

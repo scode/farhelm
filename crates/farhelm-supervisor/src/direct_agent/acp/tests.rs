@@ -7700,6 +7700,271 @@ fn explicit_nulls_read_as_missing_fields() {
     assert_eq!(modes.current_mode_id.as_deref(), Some("default"));
 }
 
+/// Why: a restored checkpoint is untrusted (R-HADPJ), and restore checked
+/// each part on its own but not whether the parts agree. A saved state
+/// with a turn open while the session was still starting, a setup request
+/// pending and the launch prompt still to send passed; the agent's reply to
+/// that request then sent the launch prompt into the open turn, which
+/// panics in debug builds and quietly replaces the turn in release ones. A
+/// ready state with the launch prompt still queued and no turn reaches the
+/// same place one input later, when the user's prompt opens the turn the
+/// setup reply then sends into, and a clear whose setup held the launch
+/// prompt would replay it into the new conversation. No build saves such a
+/// state, so refusing it strands no session (R-AE47K). Adoption turns the
+/// refusal into an unreadable checkpoint and leaves the host alone, which
+/// the runtime's `an_unreadable_checkpoint_leaves_the_host_alone` covers.
+///
+/// Specified: a launch saved mid-setup (the model's request out, the
+/// effort and the launch prompt to follow) restores, and the agent's
+/// replies then finish its setup and send the launch prompt, once, as its
+/// first turn. Edited, it is refused, each with its own reason, when it
+/// has a turn open while starting, when it is a clear's setup with a turn
+/// open, when it holds the launch prompt twice or ahead of another step,
+/// when the launch prompt sits in a clear's setup or in a ready session
+/// (with a turn open or not), when a clear's request or the launch's
+/// opening request is pending outside the phase that sends it (a ready
+/// session with a turn open, or a failed run), when a failed run still
+/// has a prompt pending, and when two startup or clear requests are
+/// pending at once (two setup requests, or a clear's request beside a
+/// setup request), and when `initialize` or a setup request is pending in
+/// a ready session; adoption's restore reports each as an unreadable
+/// driver state. A run whose agent ended during setup, saved as failed
+/// with its setup steps (the launch prompt included), still restores.
+#[test]
+fn a_restore_refuses_a_state_whose_parts_contradict_each_other() {
+    let launch = LaunchPlan {
+        model: Some("pro".to_string()),
+        effort: Some("high".to_string()),
+        initial_prompt: Some("go".to_string()),
+        ..plan()
+    };
+    let mut configuring = Agent::new(launch.clone());
+    configuring.begin();
+    configuring.answer("initialize", json!({ "agentCapabilities": {} }));
+    configuring.answer(
+        "session/new",
+        json!({ "sessionId": "s1", "modes": modes(), "configOptions": config_at("flash", "low") }),
+    );
+    let saved = configuring.driver.save();
+    assert_eq!(
+        saved["phase"],
+        json!({ "t": "configuring" }),
+        "premise: {saved}"
+    );
+    assert_eq!(saved["startup"][0]["t"], "carry", "premise: {saved}");
+    assert_eq!(saved["startup"][1]["t"], "prompt", "premise: {saved}");
+    assert_eq!(saved["turn"], Value::Null, "premise: no turn yet");
+    let pending = saved["requests"].as_array().expect("requests");
+    assert_eq!(pending.len(), 1, "premise: one request pending: {saved}");
+    assert_eq!(pending[0]["call"]["t"], "set_config", "premise: {saved}");
+    assert_eq!(pending[0]["call"]["startup"], true, "premise: {saved}");
+
+    let mut resumed = Agent::new(launch);
+    resumed.driver =
+        AcpDriver::restore(&ADAPTER, saved.clone(), QueuedPromptIds::starting_at_one())
+            .expect("a launch saved mid-setup restores");
+    // The model's request went out before the save; the restored driver
+    // still waits on it, so the answer must carry that request's id.
+    resumed.sent = configuring.sent.clone();
+    resumed.answer(
+        "session/set_config_option",
+        json!({ "configOptions": config_at("pro", "low") }),
+    );
+    resumed.answer(
+        "session/set_config_option",
+        json!({ "configOptions": config_at("pro", "high") }),
+    );
+    resumed.expect_request("session/prompt");
+    let launch_prompts: Vec<&Value> = resumed
+        .sent
+        .iter()
+        .filter(|message| message["method"] == "session/prompt")
+        .collect();
+    assert_eq!(
+        launch_prompts.len(),
+        1,
+        "one launch prompt: {launch_prompts:?}"
+    );
+    assert_eq!(launch_prompts[0]["params"]["prompt"][0]["text"], "go");
+    assert_eq!(resumed.driver.state.phase, Phase::Ready);
+    assert!(
+        resumed.driver.view().turn.is_some(),
+        "the launch prompt is the first turn"
+    );
+
+    let turn = json!({ "turn": 1, "started_at_ms": 5, "rpc_id": 40, "uncertain": false, "cancel_sent": false });
+    let edited = |edit: &dyn Fn(&mut Value)| {
+        let mut state = saved.clone();
+        edit(&mut state);
+        state
+    };
+    for (what, reason, state) in [
+        (
+            "a turn while starting",
+            "a turn open while the session is starting",
+            edited(&|state| state["turn"] = turn.clone()),
+        ),
+        (
+            "a turn while a clear is set up",
+            "a turn open while a conversation clear is being set up",
+            edited(&|state| {
+                state["phase"] = json!({ "t": "clearing" });
+                state["startup"].as_array_mut().expect("startup").pop();
+                state["turn"] = turn.clone();
+            }),
+        ),
+        (
+            "the launch prompt in a clear's setup",
+            "an initial prompt outside the launch's setup",
+            edited(&|state| state["phase"] = json!({ "t": "clearing" })),
+        ),
+        (
+            "the launch prompt twice",
+            "2 initial prompts",
+            edited(&|state| {
+                let again = state["startup"][1].clone();
+                state["startup"]
+                    .as_array_mut()
+                    .expect("startup")
+                    .push(again);
+            }),
+        ),
+        (
+            "the launch prompt ahead of a step",
+            "an initial prompt ahead of other setup steps",
+            edited(&|state| state["startup"].as_array_mut().expect("startup").swap(0, 1)),
+        ),
+        (
+            "a ready session's launch prompt with a turn open",
+            "an initial prompt outside the launch's setup",
+            edited(&|state| {
+                state["phase"] = json!({ "t": "ready" });
+                state["turn"] = turn.clone();
+            }),
+        ),
+        (
+            "a ready session's launch prompt with no turn yet",
+            "an initial prompt outside the launch's setup",
+            edited(&|state| state["phase"] = json!({ "t": "ready" })),
+        ),
+        (
+            "a clear's request in a ready session",
+            "a conversation clear's request pending outside its phase",
+            edited(&|state| {
+                state["phase"] = json!({ "t": "ready" });
+                state["startup"] = json!([]);
+                state["requests"] = json!([{ "id": 41, "call": { "t": "new_conversation" } }]);
+            }),
+        ),
+        // The opening's answer sends the next startup step, or the launch
+        // prompt, into whatever turn is open, which is the panic the turn
+        // check guards against, one reply later.
+        (
+            "the launch's opening in a ready session with a turn open",
+            "the launch's opening pending outside its phase",
+            edited(&|state| {
+                state["phase"] = json!({ "t": "ready" });
+                state["startup"] = json!([]);
+                state["turn"] = turn.clone();
+                state["requests"] = json!([{ "id": 41, "call": { "t": "new_session" } }]);
+            }),
+        ),
+        // A failed run's pending opening would restart the run when the
+        // agent answered it; nothing a failed run sends is still waited on.
+        (
+            "the launch's opening in a failed run",
+            "the launch's opening pending outside its phase",
+            edited(&|state| {
+                state["phase"] = json!({ "t": "failed", "detail": "the agent ended" });
+                state["requests"] = json!([{ "id": 41, "call": { "t": "new_session" } }]);
+            }),
+        ),
+        // A setup answer in a live session runs the next setup step there:
+        // a Guarded check that can fail the run, or setup requests sent
+        // mid-turn.
+        (
+            "a setup request in a ready session with a turn open",
+            "a setup request pending outside its phase",
+            edited(&|state| {
+                state["phase"] = json!({ "t": "ready" });
+                state["startup"] = json!([]);
+                state["turn"] = turn.clone();
+            }),
+        ),
+        (
+            "initialize in a ready session",
+            "the protocol's initialize pending outside its phase",
+            edited(&|state| {
+                state["phase"] = json!({ "t": "ready" });
+                state["startup"] = json!([]);
+                state["requests"] = json!([{ "id": 41, "call": { "t": "initialize" } }]);
+            }),
+        ),
+        (
+            "a prompt in a failed run",
+            "a request pending in a failed run",
+            edited(&|state| {
+                state["phase"] = json!({ "t": "failed", "detail": "the agent ended" });
+                state["requests"] = json!([{ "id": 41, "call": { "t": "prompt", "turn": 1 } }]);
+            }),
+        ),
+        (
+            "two setup requests",
+            "2 startup or clear requests pending at once",
+            edited(&|state| {
+                state["requests"].as_array_mut().expect("requests").push(
+                    json!({ "id": 41, "call": { "t": "set_mode", "mode_id": "auto", "startup": true } }),
+                );
+            }),
+        ),
+        (
+            "a clear's request beside a setup request",
+            "2 startup or clear requests pending at once",
+            edited(&|state| {
+                state["phase"] = json!({ "t": "clearing" });
+                state["startup"].as_array_mut().expect("startup").pop();
+                state["requests"]
+                    .as_array_mut()
+                    .expect("requests")
+                    .push(json!({ "id": 41, "call": { "t": "new_conversation" } }));
+            }),
+        ),
+    ] {
+        let Err(error) =
+            AcpDriver::restore(&ADAPTER, state.clone(), QueuedPromptIds::starting_at_one())
+        else {
+            panic!("{what} is refused")
+        };
+        assert!(error.contains(reason), "{what}: {error}");
+        let Err(unreadable) = crate::direct_agent::restore_driver(
+            farhelm_proto::AgentKind::AntigravityAcp,
+            crate::direct_agent::PROTOCOL_ACP,
+            state,
+            QueuedPromptIds::starting_at_one(),
+        ) else {
+            panic!("adoption refuses {what}")
+        };
+        assert!(
+            matches!(&unreadable, crate::direct_agent::Unreadable::Body(why) if why.contains(reason)),
+            "{what}: {unreadable:?}"
+        );
+    }
+
+    // Built from the writer itself rather than by hand: an agent that ends
+    // mid-setup leaves its steps behind in the failed state `on_end` saves.
+    configuring.end();
+    let failed = configuring.driver.save();
+    assert_eq!(failed["phase"]["t"], "failed", "premise: {failed}");
+    assert!(
+        failed["startup"]
+            .as_array()
+            .is_some_and(|steps| steps.iter().any(|step| step["t"] == "prompt")),
+        "premise: the setup steps, launch prompt included, are kept: {failed}"
+    );
+    AcpDriver::restore(&ADAPTER, failed, QueuedPromptIds::starting_at_one())
+        .expect("a failed run keeping setup steps still restores");
+}
+
 /// Why: a restored checkpoint is untrusted (R-HADPJ). Counters at the top
 /// of their range overflowed on the next request, turn or permission; a
 /// setting the stream cannot carry went out in a request; and text kept
@@ -7799,12 +8064,16 @@ fn a_restore_refuses_unbounded_counters_and_identifiers() {
         assert!(!kept.conversation_fits(), "{what}: nothing names it");
     }
 
+    // The load is pending in the opening it belongs to, with no setup queued
+    // yet: a restore refuses a launch's opening request pending in any other
+    // phase (`a_restore_refuses_a_state_whose_parts_contradict_each_other`).
     let clamped = edited(&|state: &mut Value| {
         state["unhandled"] = json!(["k".repeat(1_000)]);
-        state["requests"]
-            .as_array_mut()
-            .expect("requests")
-            .push(json!({ "id": 900, "call": { "t": "load_session", "after_resume": "r".repeat(5_000) } }));
+        state["phase"] = json!({ "t": "opening" });
+        state["startup"] = json!([]);
+        state["requests"] = json!([
+            { "id": 900, "call": { "t": "load_session", "after_resume": "r".repeat(5_000) } }
+        ]);
     })
     .expect("text kept only to be shown is clamped");
     assert!(clamped.state.unhandled[0].len() <= MAX_UNHANDLED_KIND_BYTES);
