@@ -221,6 +221,11 @@
 //! never hides the only note naming a prompt that may not have gone (R-A70GF). The ask bar, warnings, notes and editor
 //! share the slash menu's anchor, so the menu opens above all of them and closes when the editor goes.
 //!
+//! Each of these that is status text reaches assistive technology (R-R6TZG). The turn header is a label named by its
+//! words, without its glyph or the ticking elapsed time, so it is read when the user goes to it and never re-read each
+//! second. The catch-up placeholder and the closed line are statuses, announced as they appear, so a screen reader
+//! hears why the editor went.
+//!
 //! ## Following the newest rows
 //!
 //! The transcript follows its newest rows while `following` is set, scrolling to the bottom on every frame, so a row
@@ -348,17 +353,78 @@ pub(crate) const FAILED_TEXT: &str =
 pub(crate) const LOST_TEXT: &str =
     "Farhelm lost its connection to the agent. Its transcript stays here.";
 
-/// The turn header's words for each state that is no turn (see [`DirectAgentView::turn_header`]): each glyph is paired
-/// with words, so the state never rests on its color or its glyph alone (R-R6TZG).
-pub(crate) const HEADER_CONNECTING: &str = "connecting…";
-pub(crate) const HEADER_STARTING: &str = "◐ starting…";
-pub(crate) const HEADER_READY: &str = "● ready";
-pub(crate) const HEADER_FAILED: &str = "✕ setup failed";
-pub(crate) const HEADER_LOST: &str = "✕ agent connection lost";
-pub(crate) const HEADER_ENDED: &str = "ended";
+/// One turn-header state that is no turn (see [`DirectAgentView::turn_header`]): the glyph drawn before its words, if
+/// any, and the words. Each glyph is paired with words, so the state never rests on its color or its glyph alone
+/// (R-R6TZG). The glyph is display only: the header's accessible name is the words, since a screen reader would read
+/// `◐` as "circle with left half black".
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct HeaderState {
+    pub(crate) glyph: Option<&'static str>,
+    pub(crate) words: &'static str,
+}
+
+impl HeaderState {
+    /// The state as the header draws it, the glyph, a space, then the words, for tests to find among what a frame
+    /// painted.
+    #[cfg(test)]
+    pub(crate) fn shown(self) -> String {
+        match self.glyph {
+            Some(glyph) => format!("{glyph} {}", self.words),
+            None => self.words.to_owned(),
+        }
+    }
+}
+
+pub(crate) const HEADER_CONNECTING: HeaderState = HeaderState {
+    glyph: None,
+    words: "connecting…",
+};
+pub(crate) const HEADER_STARTING: HeaderState = HeaderState {
+    glyph: Some("◐"),
+    words: "starting…",
+};
+pub(crate) const HEADER_READY: HeaderState = HeaderState {
+    glyph: Some(HEADER_READY_GLYPH),
+    words: "ready",
+};
+pub(crate) const HEADER_FAILED: HeaderState = HeaderState {
+    glyph: Some("✕"),
+    words: "setup failed",
+};
+pub(crate) const HEADER_LOST: HeaderState = HeaderState {
+    glyph: Some("✕"),
+    words: "agent connection lost",
+};
+pub(crate) const HEADER_ENDED: HeaderState = HeaderState {
+    glyph: None,
+    words: "ended",
+};
 
 /// The ready cue row's gutter glyph, the one `● ready` in the header leads with.
 const HEADER_READY_GLYPH: &str = "●";
+
+/// What the turn header shows now ([`DirectAgentView::header_state`]), in the parts its drawing and its accessible name
+/// take differently: the glyph and the running turn's elapsed time are drawn but left out of the name
+/// ([`DirectAgentView::turn_header`]).
+struct HeaderLine {
+    glyph: Option<&'static str>,
+    words: String,
+    /// The running turn's elapsed time, which ticks every second; `None` in every other state.
+    clock: Option<String>,
+    tone: Tone,
+}
+
+impl HeaderLine {
+    /// A state that is no turn, which has no elapsed time.
+    fn state(state: HeaderState, tone: Tone) -> Self {
+        Self {
+            glyph: state.glyph,
+            words: state.words.to_owned(),
+            clock: None,
+            tone,
+        }
+    }
+}
 
 /// The row under the transcript once the agent is ready and before the current run's first prompt (see "Startup" in
 /// the module docs).
@@ -4657,43 +4723,65 @@ impl DirectAgentView {
     /// The pinned turn header: where the agent stands, or the running turn and its elapsed time, with the plan's
     /// progress (R-P2FZ3). The app's own words only. Its state words take their tone
     /// ([`DirectAgentView::header_state`]), the plan's progress stays dim.
+    ///
+    /// Assistive technology reads the header as a label naming the state and the plan's progress, without the state's
+    /// glyph or the running turn's elapsed time (R-R6TZG). The glyph is display only ([`HeaderState`]). The time ticks
+    /// every second, and a name that changed with it would have a screen reader re-read the header each second, so it
+    /// is left out, as a session's wait line leaves its seconds out of its name. The header is a label rather than a
+    /// status, so its changes are not announced: a header that announced every turn and plan step would talk over the
+    /// transcript, and the three closings it shows are announced by the calm line that replaces the editor.
     fn turn_header(&self, cx: &App) -> AnyElement {
-        let (words, tone) = self.header_state(cx);
+        let HeaderLine {
+            glyph,
+            words,
+            clock,
+            tone,
+        } = self.header_state(cx);
         let plan = self
             .transcript
             .plan_progress()
             .map(|(done, total)| format!(" · plan {done}/{total}"));
+        let name = format!("{words}{}", plan.as_deref().unwrap_or_default());
+        let mut shown = match glyph {
+            Some(glyph) => format!("{glyph} {words}"),
+            None => words,
+        };
+        if let Some(clock) = clock {
+            shown = format!("{shown} {clock}");
+        }
         div()
             .id(TURN_HEADER_ID)
             .debug_selector(|| TURN_HEADER_ID.into())
+            .role(Role::Label)
+            .aria_label(name)
             .flex_none()
             .flex()
             .flex_row()
             .px(px(PANE_PADDING))
             .text_color(tone_color(Tone::Dim))
-            .child(div().text_color(tone_color(tone)).child(words))
+            .child(div().text_color(tone_color(tone)).child(shown))
             .children(plan)
             .into_any_element()
     }
 
-    /// The turn header's state words and their tone, the first that applies (see "Startup" in the module docs):
-    /// `connecting…` until the attachment is live (or before any snapshot said a phase), `ended` once the agent ended
-    /// (ahead of the phase, so a Stop during startup reads as ended), then the phase's own words while it is not ready,
-    /// the running turn, `● ready` while the current run has had no turn, and `turn N done` between turns. The phase
-    /// comes ahead of the turns, so a Restart starting with a carried transcript says it is starting, not that its last
-    /// turn is done. The starting glyph is static, so it needs no ticker and no reduced-motion rule.
-    fn header_state(&self, cx: &App) -> (String, Tone) {
+    /// The turn header's state and its tone, the first that applies (see "Startup" in the module docs): `connecting…`
+    /// until the attachment is live (or before any snapshot said a phase), `ended` once the agent ended (ahead of the
+    /// phase, so a Stop during startup reads as ended), then the phase's own words while it is not ready, the running
+    /// turn, `● ready` while the current run has had no turn, and `turn N done` between turns. The phase comes ahead of
+    /// the turns, so a Restart starting with a carried transcript says it is starting, not that its last turn is done.
+    /// The starting glyph is static, so it needs no ticker and no reduced-motion rule.
+    fn header_state(&self, cx: &App) -> HeaderLine {
         let connecting = !self.live && !self.retired && self.status_line().is_none();
         let Some(phase) = self.transcript.phase().filter(|_| !connecting) else {
-            return (HEADER_CONNECTING.to_owned(), Tone::Dim);
+            return HeaderLine::state(HEADER_CONNECTING, Tone::Dim);
         };
         if self.transcript.exited() {
-            return (HEADER_ENDED.to_owned(), Tone::Dim);
+            return HeaderLine::state(HEADER_ENDED, Tone::Dim);
         }
         match phase {
-            DirectAgentPhase::Starting => return (HEADER_STARTING.to_owned(), Tone::Warning),
-            DirectAgentPhase::Failed => return (HEADER_FAILED.to_owned(), Tone::Error),
-            DirectAgentPhase::SessionLost => return (HEADER_LOST.to_owned(), Tone::Error),
+            DirectAgentPhase::Starting => return HeaderLine::state(HEADER_STARTING, Tone::Warning),
+            DirectAgentPhase::Failed => return HeaderLine::state(HEADER_FAILED, Tone::Error),
+            DirectAgentPhase::SessionLost => return HeaderLine::state(HEADER_LOST, Tone::Error),
             DirectAgentPhase::Ready => {}
         }
         if let Some(turn) = self.transcript.turn() {
@@ -4702,16 +4790,21 @@ impl DirectAgentView {
             } else {
                 "working"
             };
-            let words = format!(
-                "turn {} · {doing} {}",
-                turn.turn,
-                elapsed(turn.started_at_ms, ticker::wall_now(cx))
-            );
-            return (words, Tone::Dim);
+            return HeaderLine {
+                glyph: None,
+                words: format!("turn {} · {doing}", turn.turn),
+                clock: Some(elapsed(turn.started_at_ms, ticker::wall_now(cx))),
+                tone: Tone::Dim,
+            };
         }
         match self.transcript.last_turn() {
-            Some(last) if !self.transcript.fresh_run() => (format!("turn {last} done"), Tone::Dim),
-            _ => (HEADER_READY.to_owned(), Tone::Added),
+            Some(last) if !self.transcript.fresh_run() => HeaderLine {
+                glyph: None,
+                words: format!("turn {last} done"),
+                clock: None,
+                tone: Tone::Dim,
+            },
+            _ => HeaderLine::state(HEADER_READY, Tone::Added),
         }
     }
 
@@ -5792,17 +5885,22 @@ impl Render for DirectAgentView {
                     }),
                 )
         });
-        // The calm line where the editor was, once the agent takes no more prompts (R-0HQSX).
+        // The calm line where the editor was, once the agent takes no more prompts (R-0HQSX). It is a status, so a screen
+        // reader announces why the editor went (R-R6TZG). Its words are the app's own, with nothing from the host in its
+        // name to escape.
         let ended = self.closed().map(|closed| {
             div()
                 .id(ENDED_ID)
                 .debug_selector(|| ENDED_ID.into())
+                .role(Role::Status)
+                .aria_label(closed.line())
                 .flex_none()
                 .px(px(PANE_PADDING))
                 .text_color(tone_color(Tone::Dim))
                 .child(closed.line())
         });
-        // Before any snapshot the pane says it is catching up, unless a notice says why it is not.
+        // Before any snapshot the pane says it is catching up, unless a notice says why it is not. A status, as the
+        // terminal's reconnecting card is, so a screen reader hears the pane is not empty but still loading (R-R6TZG).
         let connecting = (self.status_line().is_none()
             && !self.reconnecting()
             && !self.retired
@@ -5812,6 +5910,8 @@ impl Render for DirectAgentView {
                 div()
                     .id(CONNECTING_ID)
                     .debug_selector(|| CONNECTING_ID.into())
+                    .role(Role::Status)
+                    .aria_label(CONNECTING_TEXT)
                     .absolute()
                     .top_0()
                     .left_0()

@@ -26,8 +26,9 @@ use farhelm_proto::FailedRun;
 use farhelm_proto::direct_agent::{
     ActiveTurn, CommandInfo, ConfigCategory, ConfigChoice, ConfigOption, DirectAgentInput,
     DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot, ModeInfo, NoticeKind,
-    PermissionOption, PermissionOptionKind, PermissionOutcome, PermissionRequest,
-    RESTART_SEPARATOR, SessionMeta, StopReason, ToolBody, ToolKind, ToolLocation, ToolOutcome,
+    PermissionOption, PermissionOptionKind, PermissionOutcome, PermissionRequest, PlanEntry,
+    PlanStatus, RESTART_SEPARATOR, SessionMeta, StopReason, ToolBody, ToolKind, ToolLocation,
+    ToolOutcome,
 };
 use farhelm_proto::ui_channel::CollectionState;
 use gpui::{
@@ -40,10 +41,10 @@ use gpui::{
 use super::transcript::Tone;
 use super::view::{
     ASK_BAR_ID, ASK_DETAILS_ID, ASK_GUARD, ATTACHMENT_NOTE_ID, CLEAR_REFUSAL_ID,
-    CLOSED_UNSENT_TEXT, COMPOSER_ID, ENDED_ID, EXP_ID, FAILED_TEXT, HEADER_CONNECTING,
-    HEADER_FAILED, HEADER_LOST, HEADER_READY, HEADER_STARTING, HandedBack, LOST_TEXT, More,
-    NOT_READY_TEXT, NOTE_ID, READY_TEXT, REFUSAL_ID, REPLACED_UNSENT_TEXT, UNCERTAIN_ID,
-    UNSENT_TEXT, VIEW_ID, elapsed,
+    CLOSED_UNSENT_TEXT, COMPOSER_ID, CONNECTING_ID, CONNECTING_TEXT, ENDED_ID, ENDED_TEXT, EXP_ID,
+    FAILED_TEXT, HEADER_CONNECTING, HEADER_ENDED, HEADER_FAILED, HEADER_LOST, HEADER_READY,
+    HEADER_STARTING, HandedBack, LOST_TEXT, More, NOT_READY_TEXT, NOTE_ID, READY_TEXT, REFUSAL_ID,
+    REPLACED_UNSENT_TEXT, TURN_HEADER_ID, UNCERTAIN_ID, UNSENT_TEXT, VIEW_ID, elapsed,
 };
 use super::{DirectAgentTarget, DirectAgentView, OpenDirectAgent};
 use crate::session::Connection;
@@ -18585,6 +18586,25 @@ impl Harness<'_> {
         self.painted().0.iter().any(|painted| painted == text)
     }
 
+    /// The accessibility role and name a fresh frame gives the element under `id`, as assistive technology sees it, or
+    /// `None` when nothing under `id` was drawn. GPUI exposes an element only when it has an id and a role, so a line
+    /// drawn as a bare string under an id reads as `Some((None, None))` here: drawn, but invisible to a screen reader.
+    fn exposed(&mut self, id: &str) -> Option<(Option<gpui::Role>, Option<String>)> {
+        test_support::frame(self.cx)
+            .into_iter()
+            .find(|node| node.element_id.as_deref() == Some(id))
+            .map(|node| (node.role, node.label.map(|label| label.to_string())))
+    }
+
+    /// Every string a fresh frame paints inside the turn header, joined in draw order: what a sighted user reads there.
+    fn header_painted(&mut self) -> String {
+        let nodes = test_support::frame(self.cx);
+        crate::session_list::tests::texts_within(&nodes, TURN_HEADER_ID)
+            .into_iter()
+            .map(|text| text.text.to_string())
+            .collect()
+    }
+
     /// The first reply row (`line N`) a fresh frame draws wholly inside the transcript, by its name, and its top.
     fn first_line_seen(&mut self) -> (String, gpui::Pixels) {
         let nodes = test_support::frame(self.cx);
@@ -18619,14 +18639,14 @@ impl Harness<'_> {
 fn the_header_and_gutter_show_the_agent_starting_then_ready(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     settle(h.cx);
-    assert!(h.paints(HEADER_CONNECTING), "{:?}", h.painted().0);
+    assert!(h.paints(&HEADER_CONNECTING.shown()), "{:?}", h.painted().0);
     assert_eq!(h.read(|view, _| view.prompt_gutter_tone()), Tone::Dim);
     h.attach(in_phase(
         DirectAgentPhase::Starting,
         snapshot(Vec::new(), None, Vec::new()),
     ));
-    assert!(h.paints(HEADER_STARTING), "{:?}", h.painted().0);
-    assert!(!h.paints(HEADER_CONNECTING));
+    assert!(h.paints(&HEADER_STARTING.shown()), "{:?}", h.painted().0);
+    assert!(!h.paints(&HEADER_CONNECTING.shown()));
     assert_eq!(h.read(|view, _| view.prompt_gutter_tone()), Tone::Dim);
     assert!(!h.shows_ready_cue(), "no ready cue while starting");
     assert!(
@@ -18634,10 +18654,156 @@ fn the_header_and_gutter_show_the_agent_starting_then_ready(cx: &mut TestAppCont
         "the editor takes a draft already"
     );
     h.send(phase_changed(DirectAgentPhase::Ready));
-    assert!(h.paints(HEADER_READY), "{:?}", h.painted().0);
-    assert!(!h.paints(HEADER_STARTING));
+    assert!(h.paints(&HEADER_READY.shown()), "{:?}", h.painted().0);
+    assert!(!h.paints(&HEADER_STARTING.shown()));
     assert_eq!(h.read(|view, _| view.prompt_gutter_tone()), Tone::Prompt);
     assert!(h.shows_ready_cue());
+}
+
+/// Why: R-R6TZG. The header was drawn as bare strings, which GPUI gives no accessibility node, so a screen reader user
+/// could not tell whether the agent was still connecting, starting or ready, or how far its turn and plan had got. The
+/// name leaves out what is display only: the state's glyph, which a screen reader would read out as a shape, and the
+/// running turn's elapsed time, which ticks every second and would have a screen reader re-read the header each second.
+///
+/// Spec: before any snapshot the header is a label named `connecting…` and the catch-up placeholder is a status named
+/// with its drawn words; a snapshot taken while the agent starts draws the header `◐ starting…`, names it `starting…`,
+/// and the placeholder is gone; the agent becoming ready names it `ready`; turn 1 running with a plan one step of two
+/// done names it `turn 1 · working · plan 1/2`, while it draws that turn's elapsed time too; two seconds later the
+/// drawn header has changed and its name has not; turn 1 finishing names it `turn 1 done · plan 1/2`.
+#[gpui::test]
+fn the_startup_header_and_catch_up_line_reach_assistive_technology(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    settle(h.cx);
+    assert_eq!(
+        h.exposed(TURN_HEADER_ID),
+        Some((
+            Some(gpui::Role::Label),
+            Some(HEADER_CONNECTING.words.to_owned())
+        ))
+    );
+    assert_eq!(
+        h.exposed(CONNECTING_ID),
+        Some((Some(gpui::Role::Status), Some(CONNECTING_TEXT.to_owned())))
+    );
+    h.attach(in_phase(
+        DirectAgentPhase::Starting,
+        snapshot(Vec::new(), None, Vec::new()),
+    ));
+    assert_eq!(
+        h.header_painted(),
+        "◐ starting…",
+        "the premise: the glyph is drawn"
+    );
+    assert_eq!(
+        h.exposed(TURN_HEADER_ID),
+        Some((Some(gpui::Role::Label), Some("starting…".to_owned())))
+    );
+    assert_eq!(h.exposed(CONNECTING_ID), None, "caught up");
+    h.send(phase_changed(DirectAgentPhase::Ready));
+    assert_eq!(
+        h.exposed(TURN_HEADER_ID),
+        Some((Some(gpui::Role::Label), Some(HEADER_READY.words.to_owned())))
+    );
+    h.send(turn_one_started());
+    h.send(DirectAgentOutput::PlanUpdated {
+        entries: vec![
+            PlanEntry {
+                content: "read".into(),
+                status: PlanStatus::Completed,
+            },
+            PlanEntry {
+                content: "write".into(),
+                status: PlanStatus::InProgress,
+            },
+        ],
+    });
+    let name = "turn 1 · working · plan 1/2";
+    assert_eq!(
+        h.exposed(TURN_HEADER_ID),
+        Some((Some(gpui::Role::Label), Some(name.to_owned())))
+    );
+    let drawn = h.header_painted();
+    assert!(
+        drawn.starts_with("turn 1 · working ") && drawn.ends_with(" · plan 1/2"),
+        "the premise: the header draws the turn's elapsed time between its words and the plan: {drawn:?}"
+    );
+    advance(h.cx, Duration::from_secs(2));
+    assert_ne!(h.header_painted(), drawn, "the drawn time ticked");
+    assert_eq!(
+        h.exposed(TURN_HEADER_ID),
+        Some((Some(gpui::Role::Label), Some(name.to_owned()))),
+        "the name did not tick with it"
+    );
+    h.send(turn_one_done());
+    assert_eq!(
+        h.exposed(TURN_HEADER_ID),
+        Some((
+            Some(gpui::Role::Label),
+            Some("turn 1 done · plan 1/2".to_owned())
+        ))
+    );
+}
+
+/// Why: R-R6TZG and R-0HQSX. Once the agent ended, failed setup or lost its connection, the editor gives way to a calm
+/// line saying which. Drawn as a bare string it reached no screen reader, so a user relying on one found the editor
+/// gone with no reason given. The line is a status, so it is announced as it appears, and the header names the same
+/// state.
+///
+/// Spec: for each of setup failing, the connection being lost and the agent exiting, the header is a label named
+/// `setup failed`, `agent connection lost` or `ended` (its words without the glyph it draws), and the line where the
+/// editor was is a status named with its drawn words.
+#[gpui::test]
+fn a_closed_surface_names_its_header_and_announces_why_the_editor_went(cx: &mut TestAppContext) {
+    let cases = [
+        (
+            "setup failed",
+            phase_changed(DirectAgentPhase::Failed),
+            HEADER_FAILED.words,
+            FAILED_TEXT,
+        ),
+        (
+            "connection lost",
+            phase_changed(DirectAgentPhase::SessionLost),
+            HEADER_LOST.words,
+            LOST_TEXT,
+        ),
+        (
+            "ended",
+            DirectAgentOutput::Exited {
+                code: Some(0),
+                signal: None,
+            },
+            HEADER_ENDED.words,
+            ENDED_TEXT,
+        ),
+    ];
+    for (state, closing, header, line) in cases {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.attach(snapshot(Vec::new(), None, Vec::new()));
+        assert!(
+            h.has_element(COMPOSER_ID),
+            "{state}: the premise: an editor"
+        );
+        h.send(closing);
+        assert!(!h.has_element(COMPOSER_ID), "{state}: the editor went");
+        assert!(
+            h.paints(line),
+            "{state}: the premise: the line is drawn: {:?}",
+            h.painted().0
+        );
+        assert_eq!(
+            h.exposed(TURN_HEADER_ID),
+            Some((Some(gpui::Role::Label), Some(header.to_owned()))),
+            "{state}"
+        );
+        assert_eq!(
+            h.exposed(ENDED_ID),
+            Some((Some(gpui::Role::Status), Some(line.to_owned()))),
+            "{state}"
+        );
+        app.quit();
+    }
 }
 
 /// Why: R-0STE1's ready cue marks the moment the agent can take its first prompt; left in place afterwards it would
@@ -18652,7 +18818,7 @@ fn the_ready_cue_shows_before_the_first_turn_and_clears_when_it_begins(cx: &mut 
     h.attach(snapshot(Vec::new(), None, Vec::new()));
     h.choose();
     assert!(h.shows_ready_cue(), "the premise: a fresh ready agent");
-    assert!(h.paints(HEADER_READY));
+    assert!(h.paints(&HEADER_READY.shown()));
     h.submit("hello");
     assert_eq!(h.sent(), [send_prompt("hello")]);
     assert!(!h.shows_ready_cue(), "a prompt on its way ends the cue");
@@ -18669,7 +18835,7 @@ fn the_ready_cue_shows_before_the_first_turn_and_clears_when_it_begins(cx: &mut 
     h.send(turn_one_done());
     assert!(!h.shows_ready_cue(), "the cue never comes back in this run");
     assert!(h.paints("turn 1 done"), "{:?}", h.painted().0);
-    assert!(!h.paints(HEADER_READY));
+    assert!(!h.paints(&HEADER_READY.shown()));
 }
 
 /// Why: R-ATSYP. A prompt typed while the agent starts cannot reach it yet, but it must not wait in the app either,
@@ -18835,7 +19001,7 @@ fn a_restart_starts_again_without_the_earlier_runs_startup_notices(cx: &mut Test
     assert!(paints("Updating an earlier checkout"), "{texts:?}");
     assert!(paints(RESTART_SEPARATOR), "{texts:?}");
     assert!(!paints("Cloning into"), "{texts:?}");
-    assert!(h.paints(HEADER_STARTING));
+    assert!(h.paints(&HEADER_STARTING.shown()));
     assert!(!h.shows_ready_cue());
     h.send(phase_changed(DirectAgentPhase::Ready));
     let (texts, _) = h.painted();
@@ -18845,7 +19011,7 @@ fn a_restart_starts_again_without_the_earlier_runs_startup_notices(cx: &mut Test
             .any(|text| text.contains("Updating an earlier")),
         "{texts:?}"
     );
-    assert!(h.paints(HEADER_READY), "{texts:?}");
+    assert!(h.paints(&HEADER_READY.shown()), "{texts:?}");
     assert!(h.shows_ready_cue());
     assert!(
         h.has_element(COMPOSER_ID),
@@ -18892,7 +19058,10 @@ fn a_failed_setup_replaces_the_editor_and_drops_the_waiting_prompts(cx: &mut Tes
     assert!(!h.has_element(COMPOSER_ID));
     let (texts, labels) = h.painted();
     assert!(texts.iter().any(|text| text == FAILED_TEXT), "{texts:?}");
-    assert!(texts.iter().any(|text| text == HEADER_FAILED), "{texts:?}");
+    assert!(
+        texts.iter().any(|text| *text == HEADER_FAILED.shown()),
+        "{texts:?}"
+    );
     assert!(
         labels
             .iter()
@@ -18945,7 +19114,10 @@ fn a_lost_connection_drops_a_prompt_on_its_way_instead_of_handing_it_back(cx: &m
     assert!(!h.has_element(COMPOSER_ID));
     let (texts, labels) = h.painted();
     assert!(texts.iter().any(|text| text == LOST_TEXT), "{texts:?}");
-    assert!(texts.iter().any(|text| text == HEADER_LOST), "{texts:?}");
+    assert!(
+        texts.iter().any(|text| *text == HEADER_LOST.shown()),
+        "{texts:?}"
+    );
     assert!(
         labels
             .iter()
@@ -19322,7 +19494,7 @@ fn the_ready_cue_shows_after_a_loads_replay(cx: &mut TestAppContext) {
     ));
     assert!(!h.shows_ready_cue(), "no cue while starting");
     h.send(phase_changed(DirectAgentPhase::Ready));
-    assert!(h.paints(HEADER_READY), "{:?}", h.painted().0);
+    assert!(h.paints(&HEADER_READY.shown()), "{:?}", h.painted().0);
     assert!(
         h.shows_ready_cue(),
         "a load's replay is no turn of this run"
@@ -19348,7 +19520,7 @@ fn a_finished_turn_whose_start_was_cut_away_ends_the_ready_cue(cx: &mut TestAppC
     ));
     assert!(!h.shows_ready_cue(), "a turn whose start was cut away");
     assert!(h.paints("turn 3 done"), "{:?}", h.painted().0);
-    assert!(!h.paints(HEADER_READY));
+    assert!(!h.paints(&HEADER_READY.shown()));
 }
 
 /// Why: R-6A50T and R-A70GF. While the agent starts, a `UserPrompt` is either a `session/load` replaying history or a
@@ -19625,7 +19797,7 @@ fn a_trim_past_the_runs_turns_does_not_bring_the_ready_cue_back(cx: &mut TestApp
     );
     assert!(!h.shows_ready_cue(), "the cue stays gone");
     assert!(h.paints("turn 1 done"), "{:?}", h.painted().0);
-    assert!(!h.paints(HEADER_READY));
+    assert!(!h.paints(&HEADER_READY.shown()));
 }
 
 /// Why: R-51AQN and R-0STE1. A starting agent may not have advertised its settings yet, so `/model` or `/effort` with
