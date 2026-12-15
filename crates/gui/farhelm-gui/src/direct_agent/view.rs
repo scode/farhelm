@@ -64,13 +64,15 @@
 //!
 //! Nothing is ever resent (R-PXT0D). A reattach's catch-up is a snapshot and then live events, with no replayed tail,
 //! so prompts in flight across a reattach are settled once the new attachment is live, from the snapshot alone: each is
-//! delivered if one of the rebuilt transcript's newest prompts has its text, held if the snapshot's queue does, and
-//! otherwise of unknown fate. The oldest of those goes back into an empty editor, attachments included, and the rest
-//! go to the prompt history with a count in the note, and the user decides. A send outstanding at `/clear` is an
-//! exception. The supervisor could have discarded it. Name it as uncertain even when the editor is empty (R-A70GF). A
-//! retraction whose answer the reattach cut off is settled more strictly, since its prompt may have gone to the agent
-//! since and been followed by others: it goes back to the editor only when the whole transcript shows no prompt of its
-//! text, and is named otherwise ([`DirectAgentView::settle_stale`]).
+//! delivered if one of the rebuilt transcript's newest prompts has its text and attachments, held if the snapshot's
+//! queue does, and otherwise of unknown fate. The attachments count as much as the text: a prompt of attachments alone
+//! has empty text, as an earlier prompt of other attachments alone does. The oldest of those goes back into an empty
+//! editor, its chips included under the names they showed, and the rest go to the prompt history with a count in the
+//! note, and the user decides. A send outstanding at `/clear` is an exception. The supervisor could have discarded it.
+//! Name it as uncertain even when the editor is empty (R-A70GF). A retraction whose answer the reattach cut off is
+//! settled more strictly, since its prompt may have gone to the agent since and been followed by others: it goes back
+//! to the editor only when the whole transcript shows no prompt of its text, and is named otherwise
+//! ([`DirectAgentView::settle_stale`]).
 //!
 //! A prompt handed back (taken back, refused, or cut off as above) goes into the editor only when the editor is empty:
 //! no text, no chips, no upload under way, and no history walk, whose shown entry can read empty while the draft it
@@ -726,6 +728,10 @@ struct InFlight {
     /// The host paths it was sent with: what a matching echo or queue entry must carry too, and what goes back into
     /// the editor as chips if a reattach cannot account for it.
     attachments: Vec<String>,
+    /// The name each of those chips showed, in the same order. The wire carries paths alone, and an upload's host
+    /// name can differ from the file the user offered (the supervisor makes it shell-safe and picks a free name,
+    /// R-YWXPG), so a chip handed back keeps the name the user saw only because the view kept it here.
+    names: Vec<HostText>,
     /// Sent under an attachment that has since ended, so only the next snapshot can say whether it arrived.
     stale: bool,
     /// A dispatched clear could have discarded this send at the supervisor. The next send, even of the same text,
@@ -736,6 +742,32 @@ struct InFlight {
     /// one, with no id yet), an interrupt (one bound for the agent is a turn about to start) and the full-queue check
     /// read it; nothing waits on it.
     queued: bool,
+}
+
+impl InFlight {
+    /// This prompt as handed back to the user, its chips under the names they showed when it was sent.
+    fn handed(self) -> Handed {
+        // `names` and `attachments` are parallel, both built from the same chips in `send_prompt`; a length mismatch
+        // would make the zip drop attachments silently.
+        debug_assert_eq!(self.names.len(), self.attachments.len());
+        let chips = self.names.into_iter().zip(self.attachments).collect();
+        (self.text, chips)
+    }
+}
+
+/// A prompt handed back to the user (R-A70GF, R-ATSYP): its text, and its attachments as the chips they would go back
+/// into the editor as, each a name and a host path. A prompt this view sent keeps the names its chips showed
+/// ([`InFlight::handed`]); one known only as the supervisor listed it has paths alone, and its chips are named after
+/// them ([`named_by_path`]).
+type Handed = (String, Vec<(HostText, String)>);
+
+/// Chips for attachments known by host path alone, as the supervisor's queue lists a prompt: each is named after its
+/// path's last part ([`chip_name`]).
+fn named_by_path(paths: Vec<String>) -> Vec<(HostText, String)> {
+    paths
+        .into_iter()
+        .map(|path| (HostText::from_host(chip_name(&path)), path))
+        .collect()
 }
 
 /// A retraction this view asked for and the supervisor has not answered yet: the prompt as the queue listed it, so its
@@ -752,7 +784,8 @@ struct Retracting {
 /// A prompt to hand back to the editor at the next draw, which has the window the editor needs.
 struct Restore {
     text: String,
-    attachments: Vec<String>,
+    /// Its attachments as the chips they go back as: each one's name and host path ([`Handed`]).
+    attachments: Vec<(HostText, String)>,
     /// Why it came back, which the note says.
     why: HandedBack,
     /// The prompts handed back with it, which went to the prompt history; the note counts them.
@@ -2003,9 +2036,7 @@ impl DirectAgentView {
         }
         self.in_flight = kept;
         self.hand_back_all(
-            refused
-                .into_iter()
-                .map(|in_flight| (in_flight.text, in_flight.attachments)),
+            refused.into_iter().map(InFlight::handed),
             HandedBack::Refused,
         );
     }
@@ -2013,11 +2044,7 @@ impl DirectAgentView {
     /// Hand `prompts` back to the user, oldest first, all for the same reason: the oldest to the editor
     /// ([`Self::hand_back`]), the rest to the prompt history with their count in its note. Nothing if `prompts` is
     /// empty.
-    fn hand_back_all(
-        &mut self,
-        prompts: impl IntoIterator<Item = (String, Vec<String>)>,
-        why: HandedBack,
-    ) {
+    fn hand_back_all(&mut self, prompts: impl IntoIterator<Item = Handed>, why: HandedBack) {
         let mut prompts = prompts.into_iter();
         let Some((text, attachments)) = prompts.next() else {
             return;
@@ -2078,7 +2105,7 @@ impl DirectAgentView {
                     text, attachments, ..
                 }) = self.retracting.take()
                 {
-                    self.hand_back_all([(text, attachments)], HandedBack::Retracted);
+                    self.hand_back_all([(text, named_by_path(attachments))], HandedBack::Retracted);
                 }
             }
             Some((_, false)) => self.retracting = None,
@@ -2137,7 +2164,7 @@ impl DirectAgentView {
                         .transcript
                         .prompts()
                         .any(|prompt| prompt == retracting.text);
-                let prompt = (retracting.text, retracting.attachments);
+                let prompt = (retracting.text, named_by_path(retracting.attachments));
                 if shown {
                     maybe_sent = Some(prompt);
                 } else {
@@ -2155,11 +2182,9 @@ impl DirectAgentView {
             self.in_flight.extend(unknown);
         } else {
             self.hand_back_all(
-                never_sent.into_iter().chain(
-                    unknown
-                        .into_iter()
-                        .map(|in_flight| (in_flight.text, in_flight.attachments)),
-                ),
+                never_sent
+                    .into_iter()
+                    .chain(unknown.into_iter().map(InFlight::handed)),
                 HandedBack::CutOff,
             );
         }
@@ -2192,16 +2217,19 @@ impl DirectAgentView {
         if cut_off == 0 {
             return Vec::new();
         }
-        let prompts: Vec<&str> = self.transcript.prompts().collect();
-        let mut seen: Vec<String> = self
+        // Matched by text and attachments together, as a live answer is ([`Self::settle_in_flight`]): a prompt of
+        // attachments alone has empty text, which an earlier prompt of other attachments alone shares, and taking one
+        // for the other would read a lost prompt, files and all, as delivered.
+        let prompts: Vec<(&str, &[String])> = self.transcript.sent_prompts().collect();
+        let mut seen: Vec<(String, Vec<String>)> = self
             .transcript
             .held()
             .iter()
-            .map(|prompt| prompt.text.clone())
+            .map(|prompt| (prompt.text.clone(), prompt.attachments.clone()))
             .chain(
                 prompts[prompts.len().saturating_sub(cut_off)..]
                     .iter()
-                    .map(|text| (*text).to_owned()),
+                    .map(|(text, attachments)| ((*text).to_owned(), attachments.to_vec())),
             )
             .collect();
         let mut unknown = Vec::new();
@@ -2209,7 +2237,9 @@ impl DirectAgentView {
         for in_flight in std::mem::take(&mut self.in_flight) {
             if !in_flight.stale {
                 kept.push_back(in_flight);
-            } else if let Some(index) = seen.iter().position(|text| *text == in_flight.text) {
+            } else if let Some(index) = seen.iter().position(|(text, attachments)| {
+                *text == in_flight.text && *attachments == in_flight.attachments
+            }) {
                 seen.remove(index);
             } else {
                 unknown.push(in_flight);
@@ -2229,11 +2259,16 @@ impl DirectAgentView {
         unknown
     }
 
-    /// Whether the live snapshot shows a cut-off prompt with this text delivered (the rebuilt transcript's last prompt)
-    /// or held by the supervisor, either of which settles it.
-    fn reached_the_supervisor(&self, text: &str) -> bool {
-        self.transcript.last_prompt() == Some(text)
-            || self.transcript.held().iter().any(|held| held.text == text)
+    /// Whether the live snapshot shows a cut-off prompt with this text and these attachments delivered (the rebuilt
+    /// transcript's last prompt) or held by the supervisor, either of which settles it. The attachments count for the
+    /// reason [`Self::settle_cut_off`] gives.
+    fn reached_the_supervisor(&self, text: &str, attachments: &[String]) -> bool {
+        self.transcript.last_prompt() == Some((text, attachments))
+            || self
+                .transcript
+                .held()
+                .iter()
+                .any(|held| held.text == text && held.attachments == attachments)
     }
 
     /// The live attachment's snapshot named its run: bind the prompts on their way to it, and if it is not the run
@@ -2267,7 +2302,7 @@ impl DirectAgentView {
         for in_flight in std::mem::take(&mut self.in_flight) {
             if in_flight.stale
                 && !in_flight.before_clear
-                && !self.reached_the_supervisor(&in_flight.text)
+                && !self.reached_the_supervisor(&in_flight.text, &in_flight.attachments)
             {
                 dropped.get_or_insert(in_flight.text);
             } else {
@@ -2749,6 +2784,7 @@ impl DirectAgentView {
         cx: &mut Context<Self>,
     ) {
         let attachments: Vec<String> = self.chips.iter().map(|chip| chip.path.clone()).collect();
+        let names: Vec<HostText> = self.chips.iter().map(|chip| chip.name.clone()).collect();
         if text.trim().is_empty() && attachments.is_empty() {
             return;
         }
@@ -2820,6 +2856,7 @@ impl DirectAgentView {
         self.in_flight.push_back(InFlight {
             text,
             attachments,
+            names,
             stale: false,
             before_clear: false,
             queued,
@@ -3877,8 +3914,8 @@ impl DirectAgentView {
             let (shown, completed) = self.read_back(&text, cx);
             self.slash.completed = completed;
             state.set_text(shown, window, cx);
-            for path in attachments {
-                self.add_chip(HostText::from_host(chip_name(&path)), path);
+            for (name, path) in attachments {
+                self.add_chip(name, path);
             }
             self.keep_draft(cx);
             if why != HandedBack::Retracted || more.count > 0 {
@@ -4996,12 +5033,16 @@ impl DirectAgentView {
             }
         };
         let options = ask.options.iter().enumerate().map(|(index, option)| {
-            // The key that answers with this option now: its digit with no draft, Alt with it past one.
-            let key = if draft {
-                alt_digit(index + 1)
-            } else {
-                (index + 1).to_string()
-            };
+            // The key that answers with this option now: its digit with no draft, Alt with it past one. Only the digits
+            // 1 to 9 answer (`ask_key`), so an option past the ninth gets no hint rather than a `10` no key types, as
+            // the bar's line of keys stops at 9 too (`ask_hint`, R-N40W8, R-K1HWE).
+            let key = (index < 9).then(|| {
+                if draft {
+                    alt_digit(index + 1)
+                } else {
+                    (index + 1).to_string()
+                }
+            });
             let sentence =
                 HostSentence::new(ElementId::named_usize("direct-agent-ask-label", index))
                     .host(&HostText::from_host(option.label.as_str()));
@@ -5018,7 +5059,7 @@ impl DirectAgentView {
                     .flex()
                     .flex_row()
                     .gap(px(6.))
-                    .child(div().text_color(tone_color(Tone::Dim)).child(key))
+                    .children(key.map(|key| div().text_color(tone_color(Tone::Dim)).child(key)))
                     .child(sentence.named_by_parent()),
             )
             .tier(if index == pick && !draft {
@@ -5716,10 +5757,12 @@ fn first_line(text: &str) -> String {
     layout_lines(text).into_iter().next().unwrap_or_default()
 }
 
-/// The name a chip shows for an attachment handed back to the editor: its host path's last part. A prompt's
-/// attachments are host paths alone (`SendPrompt.attachments`), and an upload names its host file after the file the
-/// user offered (or a name made for a pasted image or text), so this is the name the chip had when the prompt was sent.
-/// A path with no last part shows whole.
+/// The name a chip shows for an attachment handed back to the editor that this view knows by host path alone (a
+/// prompt as the supervisor's queue lists it, taken back): its host path's last part. A prompt's attachments are host
+/// paths alone (`SendPrompt.attachments`). The host names an upload's file after the file the user offered (or a name
+/// made for a pasted image or text), made shell-safe and given a free name (R-YWXPG), so this is recognizably,
+/// though not always exactly, the name the chip had when the prompt was sent; a prompt this view sent keeps the
+/// exact names ([`InFlight::names`]). A path with no last part shows whole.
 fn chip_name(path: &str) -> String {
     std::path::Path::new(path).file_name().map_or_else(
         || path.to_owned(),

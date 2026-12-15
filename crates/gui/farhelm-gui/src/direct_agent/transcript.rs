@@ -787,10 +787,18 @@ impl Transcript {
         self.settling
     }
 
-    /// The newest prompt the transcript holds: what a prompt cut off by a reattach is settled against.
-    pub(crate) fn last_prompt(&self) -> Option<&str> {
-        self.items.iter().rev().find_map(|item| match item {
-            Item::Prompt { text, .. } => Some(text.as_str()),
+    /// The newest prompt the transcript holds, with the attachments it carried: what a prompt cut off by a reattach is
+    /// settled against when the run it was typed for is replaced (R-A70GF).
+    pub(crate) fn last_prompt(&self) -> Option<(&str, &[String])> {
+        self.sent_prompts().next_back()
+    }
+
+    /// Every prompt the transcript holds with the attachments it carried, oldest first: what prompts cut off by a
+    /// reattach are settled against (R-A70GF). The attachments count as much as the text: a prompt of attachments
+    /// alone has empty text, which an earlier prompt of other attachments alone shares.
+    pub(crate) fn sent_prompts(&self) -> impl DoubleEndedIterator<Item = (&str, &[String])> {
+        self.items.iter().filter_map(|item| match item {
+            Item::Prompt { text, attachments } => Some((text.as_str(), attachments.as_slice())),
             _ => None,
         })
     }
@@ -2573,7 +2581,7 @@ mod tests {
             started_at_ms: 1,
         });
         assert_eq!(transcript.held(), queue(&["b", "c"], 2));
-        assert_eq!(transcript.last_prompt(), Some("a"));
+        assert_eq!(transcript.last_prompt(), Some(("a", &[][..])));
         transcript.apply(prompt("c"));
         assert_eq!(held_texts(&transcript), ["b", "c"]);
         transcript.apply(DirectAgentOutput::QueueUpdated {
@@ -2622,7 +2630,7 @@ mod tests {
             (MAX_ITEMS + 1 - TRIM_ITEMS) * rows_per_prompt
         );
         assert_eq!(
-            transcript.last_prompt(),
+            transcript.last_prompt().map(|(text, _)| text),
             Some(format!("p{MAX_ITEMS}").as_str())
         );
         assert_eq!(
@@ -2643,7 +2651,7 @@ mod tests {
         assert_eq!(transcript.items().len(), 2, "within the byte bound");
         transcript.apply(prompt(&big));
         assert_eq!(
-            transcript.last_prompt(),
+            transcript.last_prompt().map(|(text, _)| text),
             Some(big.as_str()),
             "the newest stays"
         );

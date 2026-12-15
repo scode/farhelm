@@ -59637,3 +59637,46 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `zsyxzqrz`, bookmark
   `plan/direct-agent-surface-and-composer/04-direct-agent-ime-and`,
   [#5651](https://github.com/scode/farhelm/pull/5651/changes).
+
+## trailing-direct-agent-composer-attachments-and-refusals.md
+
+- Outcome: `fix code`.
+- Assessment: All 4 remaining open sub-items in this file are confirmed on main (04a8d5a6) in
+  crates/gui/farhelm-gui/src/direct_agent/view.rs (the two earlier parts narrowed out of this file — positional chip
+  removal and attachment-cap refusal shadowing — remain fixed since bcc99b7af #5301): (1) Ask bar shortcuts past 9
+  options (g20/f11 #2): ask_bar (view.rs:2957-2963) formats key hints as (index + 1) or alt_digit(index + 1) without
+  capping at 9, displaying 10 / ⌥10 even though ask_key (view.rs:1735-1741) only accepts 1..=9 and ask_hint
+  (view.rs:2583) caps at .min(9). (2) Stale self.unsent shadows non-attachment self.refusal (g20/f16): local_rows
+  (view.rs:3430-3443) still gates rendering self.refusal on self.unsent.is_none(), while send_prompt (view.rs:1559-1583)
+  and run_slash (view.rs:2045-2064) set self.refusal (TOO_LONG_TEXT, closed.line(), NOT_CONNECTED_TEXT, NOT_READY_TEXT)
+  without clearing self.unsent, violating CONTRACT/global.md R-0GZCQ. (3) Dropped-prompt note hides /model or /effort
+  not-ready retry guidance after Restart (ready/r43): same root cause in local_rows (view.rs:3430) when Unsent::Dropped
+  persists across a same-pane Restart with and run_slash sets self.refusal = Some(note(NOT_READY_TEXT)) (view.rs:2049,
+  2063), violating R-51AQN ("while it starts the note asks the user to try again once it is ready"). Note partial
+  overlap: plans/queue/queued-prompt-delivery.md PR 04 (trailing-slash-recovery-notice.md) plans to render refusal and
+  recovery notices independently beside the editor, which may subsume (2) and (3) if implemented for all self.refusal
+  values, though its acceptance criteria only name slash refusals with a draft/scrolled transcript and it does not touch
+  (1) or (4). (4) Unconfirmed prompt restoration drops attachment chips and mishandles attachments-only prompts
+  (g20/l3): struct Sending (view.rs:428-435) stores only text (dropping attachments/chips when flush() pops Queued at
+  view.rs:1466-1480), settle_stale (view.rs:1197-1223) matches only sending.text (so attachments-only text == "" can
+  falsely match a previous empty prompt), and composer() (view.rs:3079-3089) checks only state.text(cx).is_empty()
+  without self.chips.is_empty(), restoring no chips and showing UNSENT_TEXT over an empty editor for attachments-only
+  prompts.
+- Decision: Accepted Q2 per-item recommendation (`fix code`: Restoring a prompt without its attached files can easily
+  make a user resend an incomplete prompt, hiding "too long" or "still starting" refusals makes Enter look broken, and
+  omitting shortcut badges past 9 is a one-line cleanup.) on the 2026-12-12 triage page (submission 1). The maintainer
+  requires an actual-complexity gate.
+- Completion criteria: Fix the 4 remaining open sub-issues in crates/gui/farhelm-gui/src/direct_agent/view.rs: (1) omit
+  the digit key hint on ask-bar option buttons when index >= 9 to match ask_key and ask_hint; (2) preserve attachment
+  chips (display name + host path) on Queued, Sending, and restore, check state.text(cx).is_empty() &&
+  self.chips.is_empty() before restoring into the editor, handle attachments-only prompts cleanly in settlement and
+  Unsent::Named/Dropped/sending/queued rows; (3) ensure self.refusal (prompt too long, closed, not connected, not ready
+  for /model or /effort) is never hidden by self.unsent (coordinating with plans/queue/queued-prompt-delivery.md PR 04
+  if it has already separated refusal and recovery notices beside the editor). Add regression tests for each case. If
+  execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
+  and continue the drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `oszsytrw`, bookmark
+  `plan/direct-agent-surface-and-composer/05-direct-agent-composer-attachments`,
+  [#5652](https://github.com/scode/farhelm/pull/5652/changes). Sub-issues 2 and 3 were already fixed on the base
+  and gained regression tests only; blank labels for attachments-only prompts in the note rows are left to
+  `trailing-blank-send-notes.md` (stack PR 07).

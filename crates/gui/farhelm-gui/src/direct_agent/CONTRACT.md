@@ -115,22 +115,24 @@ supervisor holds it, and it shows as queued until a later update leaves it out: 
 it (R-BWGME), or it was taken back). Several prompts can be on their way at once, and none holds up another. A held
 prompt the supervisor sends on is announced by the update that drops it, and its `UserPrompt` is taken for that prompt,
 not for a newer one on its way with the same text. When the attachment ends first, a prompt's fate is unknown, and only
-the next attachment's snapshot can settle it: it was delivered if one of the snapshot's newest prompts is that text,
-held if the snapshot's queue lists it; the rest are unsent, and the surface puts the oldest of them back in an empty
-editor (no text, attachments, upload or history walk under way) with its attachments and a note, or otherwise names it
-in the note, and keeps the others in the prompt history with a count in the note, so the user decides whether to send
-each again. The prompt history keeps text alone, so the note says how many attached files did not come back. A
-retraction the reattach cut off is settled more strictly, since its prompt may have gone to the agent since: it goes
-back to the editor only when the snapshot holds no such prompt and shows the whole transcript of this conversation with
-no prompt of its text, and is otherwise named, or, when the run is closed, named as dropped. A `/clear` from another
-viewer during the reconnect starts a conversation whose transcript cannot show a prompt sent before it, so such a
-retraction then comes back into the editor under the unconfirmed note though it went: an accepted gap. A prompt still on
-its way when a later one sent on the same attachment settles was refused, since the supervisor handles one attachment's
-input in order (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-HCKBW): it is handed back the same way, with
-a note saying the host did not take it. A later refusal and the recovery note remain independently readable beside the
-editor even with the transcript scrolled away. An outstanding send predating a dispatched `/clear` could itself have
-been discarded. When neither sent nor held in the snapshot, name it in the uncertainty note even for an empty editor and
-leave the draft alone.
+the next attachment's snapshot can settle it: it was delivered if one of the snapshot's newest prompts has its text and
+attachments, held if the snapshot's queue lists it; the rest are unsent, and the surface puts the oldest of them back in
+an empty editor (no text, attachment chips, upload or history walk under way: chips alone are a draft it never
+overwrites) with its attachment chips, each under the name it showed when sent, and a note, or otherwise names it in the
+note, and keeps the others in the prompt history with a count in the note, so the user decides whether to send each
+again. The prompt history keeps text alone, so the note says how many attached files did not come back. A retraction the
+reattach cut off is settled more strictly, since its prompt may have gone to the agent since: it goes back to the editor
+(its chips named after their host files, since the host's queue lists paths alone) only when the snapshot holds no such
+prompt and shows the whole transcript of this conversation with no prompt of its text, and is otherwise named, or, when
+the run is closed, named as dropped. A `/clear` from another viewer during the reconnect starts a conversation whose
+transcript cannot show a prompt sent before it, so such a retraction then comes back into the editor under the
+unconfirmed note though it went: an accepted gap. A prompt still on its way when a later one sent on the same attachment
+settles was refused, since the supervisor handles one attachment's input in order
+(`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-HCKBW): it is handed back the same way, with a note saying
+the host did not take it. A later refusal and the recovery note remain independently readable beside the editor even
+with the transcript scrolled away. An outstanding send predating a dispatched `/clear` could itself have been discarded.
+When neither sent nor held in the snapshot, name it in the uncertainty note even for an empty editor and leave the draft
+alone.
 
 Prompts on their way belong to one run, the run the first snapshot the surface applies names. A replacement drops them
 with a warning, even if history lacks a Restart separator: a snapshot naming another run, or unable to name its run, is
@@ -154,7 +156,8 @@ prompt is then still on its way, does nothing meanwhile; Ctrl+C still cancels. I
 resent (R-PXT0D). Another viewer's prompt with the same text and attachments as a later one of ours can settle that one
 first, and an earlier one of ours still on its way is then handed back as refused.
 
-Accepted gap: a lost prompt whose text equals the last prompt the agent did get reads as delivered.
+Accepted gap: a lost prompt whose text and attachments equal one of the snapshot's newest prompts it is settled against
+(as many as were cut off) reads as delivered.
 
 Accepted gap: the supervisor's answers name no prompt the app sent, so they are matched by content. Of two prompts on
 their way with the same text and attachments, the first answer settles the older; when the answers differ (one sent to
@@ -190,6 +193,11 @@ test:tests.rs::a_queue_update_listing_a_prompt_settles_its_sending_row,
 test:tests.rs::an_older_held_prompts_dispatch_does_not_settle_a_newer_send_with_its_text,
 test:tests.rs::several_prompts_cut_off_by_a_reconnect_settle_against_the_snapshot,
 test:tests.rs::a_replayed_prompt_does_not_settle_a_held_prompt_with_its_text,
+test:tests.rs::a_cut_off_prompt_comes_back_with_its_chips_under_the_names_they_showed,
+test:tests.rs::an_attachment_only_prompt_cut_off_is_never_taken_for_an_earlier_one,
+test:tests.rs::an_attachment_only_prompt_cut_off_is_never_taken_for_a_held_one,
+test:tests.rs::a_restart_names_an_attachment_only_prompt_rather_than_taking_it_for_an_earlier_one,
+test:tests.rs::the_editors_refusals_show_beside_the_note_about_a_prompt_put_back,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_names_each_prompt_its_run_still_held,
 test:crates/farhelm-helm-client/src/terminal/tests/direct_agent.rs::a_prompt_reaches_only_the_attachment_it_was_stamped_for
 
