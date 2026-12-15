@@ -88,6 +88,10 @@
 //! the snapshot first, and is dropped rather than put back in an editor that is no longer drawn. What the supervisor
 //! held, it drops with a warning of its own.
 //!
+//! Every note and row that names a prompt names it the same way ([`with_prompt`]): by the first line of its text that
+//! is not blank, or, when its text has none (a prompt of attachments alone), by its attachment's name or count. So each
+//! of those notes keeps the prompt's attachments, not its text alone.
+//!
 //! Prompts in flight belong to one run of the agent (R-A70GF): the run the first snapshot this view applies names.
 //! Every later snapshot names its run too, and one that names another run (a Restart's replacement, whatever its
 //! transcript still shows) or cannot name one ends them as the attachment goes live: a cut-off prompt neither
@@ -857,6 +861,10 @@ enum EscTarget {
 
 /// What happened to the first prompt the agent never confirmed, or one handed back that could not go into the editor
 /// (R-A70GF, R-ATSYP).
+///
+/// Each variant that names a prompt keeps it whole ([`Handed`]), attachments included, only to name it: a prompt of
+/// attachments alone, or of blank lines and attachments, is named by its attachments ([`with_prompt`]). Nothing here
+/// goes back to the editor or the prompt history.
 enum Unsent {
     /// A handed-back prompt put back in the editor, attachments included; `more` others went to the prompt history
     /// without their attachments. Never left for a lone taken-back prompt, which the user asked for.
@@ -866,15 +874,15 @@ enum Unsent {
     /// them got back, its own and theirs.
     Named {
         why: HandedBack,
-        text: String,
+        prompt: Handed,
         more: More,
         files: usize,
     },
     /// The first prompt that the agent's exit, or its failed or lost session, left unsent; the rest of those on their
     /// way went with it.
-    Dropped(Closed, String),
+    Dropped(Closed, Handed),
     /// The first prompt typed for a run that another run replaced; the rest of those on their way went with it.
-    Replaced(String),
+    Replaced(Handed),
 }
 
 /// Why the agent will take no more prompts in this run, so the editor gives way to a calm line (R-0HQSX). Every place
@@ -2196,9 +2204,9 @@ impl DirectAgentView {
                 None => {
                     self.unsent = Some(Unsent::Named {
                         why: HandedBack::CutOff,
-                        text,
-                        more: More::default(),
                         files: attachments.len(),
+                        prompt: (text, attachments),
+                        more: More::default(),
                     });
                 }
             }
@@ -2250,11 +2258,12 @@ impl DirectAgentView {
             .into_iter()
             .partition(|in_flight| in_flight.before_clear);
         if let Some(first) = before_clear.first() {
-            self.uncertain_before_clear = Some(
+            self.uncertain_before_clear = Some(with_prompt(
                 HostSentence::new(UNCERTAIN_ID)
-                    .text("Delivery uncertain for the prompt before /clear — ")
-                    .host(&HostText::from_host(first_line(&first.text))),
-            );
+                    .text("Delivery uncertain for the prompt before /clear — "),
+                &first.text,
+                first.names.iter().cloned(),
+            ));
         }
         unknown
     }
@@ -2296,7 +2305,10 @@ impl DirectAgentView {
             return;
         }
         self.retracting = None;
-        let restore = self.restore.take().map(|restore| restore.text);
+        let restore = self
+            .restore
+            .take()
+            .map(|restore| (restore.text, restore.attachments));
         let mut dropped = None;
         let mut kept = VecDeque::new();
         for in_flight in std::mem::take(&mut self.in_flight) {
@@ -2304,14 +2316,16 @@ impl DirectAgentView {
                 && !in_flight.before_clear
                 && !self.reached_the_supervisor(&in_flight.text, &in_flight.attachments)
             {
-                dropped.get_or_insert(in_flight.text);
+                if dropped.is_none() {
+                    dropped = Some(in_flight.handed());
+                }
             } else {
                 kept.push_back(in_flight);
             }
         }
         self.in_flight = kept;
-        if let Some(text) = restore.or(dropped) {
-            self.unsent = Some(Unsent::Replaced(text));
+        if let Some(prompt) = restore.or(dropped) {
+            self.unsent = Some(Unsent::Replaced(prompt));
         }
     }
 
@@ -2331,15 +2345,14 @@ impl DirectAgentView {
         self.expected_dispatch = None;
         // A prompt waiting to be put back (the next draw does that) is the oldest of them: the agent closing before
         // that draw leaves no editor to put it in.
-        let restore = self.restore.take().map(|restore| restore.text);
-        let first = restore.or_else(|| {
-            self.in_flight
-                .front()
-                .map(|in_flight| in_flight.text.clone())
-        });
+        let restore = self
+            .restore
+            .take()
+            .map(|restore| (restore.text, restore.attachments));
+        let first = restore.or_else(|| self.in_flight.pop_front().map(InFlight::handed));
         self.in_flight.clear();
-        if let Some(text) = first {
-            self.unsent = Some(Unsent::Dropped(closed, text));
+        if let Some(prompt) = first {
+            self.unsent = Some(Unsent::Dropped(closed, prompt));
         }
     }
 
@@ -3936,9 +3949,9 @@ impl DirectAgentView {
         self.cleared.push(Kept::Prompt(text.clone()));
         self.unsent = Some(Unsent::Named {
             why,
-            text,
-            more,
             files: attachments.len() + more.files,
+            prompt: (text, attachments),
+            more,
         });
     }
 
@@ -5495,9 +5508,16 @@ impl DirectAgentView {
                     "◌",
                     false,
                     dim,
-                    HostSentence::new(ElementId::named_usize(HELD_ID, index))
-                        .host(&HostText::from_host(first_line(&held.text)))
-                        .text(HELD_SUFFIX),
+                    // The supervisor lists a held prompt's attachments by host path alone, so a prompt of
+                    // attachments alone is named after its file's last part, as a chip taken back would be.
+                    with_prompt(
+                        HostSentence::new(ElementId::named_usize(HELD_ID, index)),
+                        &held.text,
+                        held.attachments
+                            .iter()
+                            .map(|path| HostText::from_host(chip_name(path))),
+                    )
+                    .text(HELD_SUFFIX),
                     None,
                 )
                 .into_any_element(),
@@ -5509,9 +5529,12 @@ impl DirectAgentView {
                     Mark::Prompt.glyph(),
                     false,
                     dim,
-                    HostSentence::new(ElementId::named_usize(SENDING_ID, index))
-                        .host(&HostText::from_host(first_line(&in_flight.text)))
-                        .text("  sending…"),
+                    with_prompt(
+                        HostSentence::new(ElementId::named_usize(SENDING_ID, index)),
+                        &in_flight.text,
+                        in_flight.names.iter().cloned(),
+                    )
+                    .text("  sending…"),
                     None,
                 )
                 .into_any_element(),
@@ -5523,8 +5546,8 @@ impl DirectAgentView {
     /// No warning can replace another or scroll away with the transcript (R-1S9PD, R-A70GF): the note about a prompt
     /// that may not have gone, the editor's refusal of a submission or command, and an attachment refusal each get a
     /// row of their own, in that order above the editor. A quoted prompt or typed value can fill the pane, so limit
-    /// those previews to two wrapped lines while keeping the whole first line in the sentence's escaped accessible
-    /// name. The attachment count always gets its full row.
+    /// those previews to two wrapped lines while keeping the whole line that names the prompt ([`with_prompt`]) in the
+    /// sentence's escaped accessible name. The attachment count always gets its full row.
     fn prompt_warnings(&self) -> Vec<AnyElement> {
         let warning = |id: &'static str, sentence| {
             self.line(
@@ -5561,25 +5584,24 @@ impl DirectAgentView {
                 }
                 Unsent::Named {
                     why,
-                    text,
+                    prompt,
                     more,
                     files,
                 } => {
-                    let sentence = sentence
-                        .text(named_text(*why, more.count, *files))
-                        .host(&HostText::from_host(first_line(text)));
+                    let sentence =
+                        named_prompt(sentence.text(named_text(*why, more.count, *files)), prompt);
                     if more.count == 0 {
                         sentence
                     } else {
                         sentence.text(more_unsent_text(*why, *more, false))
                     }
                 }
-                Unsent::Dropped(closed, text) => sentence
-                    .text(closed.unsent())
-                    .host(&HostText::from_host(first_line(text))),
-                Unsent::Replaced(text) => sentence
-                    .text(REPLACED_UNSENT_TEXT)
-                    .host(&HostText::from_host(first_line(text))),
+                Unsent::Dropped(closed, prompt) => {
+                    named_prompt(sentence.text(closed.unsent()), prompt)
+                }
+                Unsent::Replaced(prompt) => {
+                    named_prompt(sentence.text(REPLACED_UNSENT_TEXT), prompt)
+                }
             };
             rows.push(
                 warning(NOTE_ROW_ID, sentence)
@@ -5763,9 +5785,45 @@ impl DirectAgentView {
     }
 }
 
-/// The first line of a local prompt, for its one-row queue or `sending…` entry.
-fn first_line(text: &str) -> String {
-    layout_lines(text).into_iter().next().unwrap_or_default()
+/// End `sentence` with what names a prompt in a note or in its one-row queue or `sending…` entry: the first line of its
+/// text that holds more than whitespace, or, when no line does (a prompt of attachments alone, or of blank lines and
+/// attachments), its one attachment's name or how many attachments it has (`2 attachments`). The first line alone
+/// named nothing for a prompt of attachments alone or one starting with a blank line, and its note ended blank after
+/// the colon or the dash, though R-A70GF and R-ATSYP want the prompt named. The line and an attachment's name are host
+/// text and go in as host parts, escaped and isolated (R-67S0N, R-07RYQ); the count is the app's own words. A prompt
+/// with neither, which Enter never sends, adds nothing.
+///
+/// `names` are the attachments' names as their chips showed them, in order. They are read only when the text names
+/// nothing, and then only their count and the first, so a caller that knows attachments by host path alone can name
+/// them lazily.
+pub(super) fn with_prompt(
+    sentence: HostSentence,
+    text: &str,
+    mut names: impl ExactSizeIterator<Item = HostText>,
+) -> HostSentence {
+    if let Some(line) = layout_lines(text)
+        .into_iter()
+        .find(|line| !line.trim().is_empty())
+    {
+        return sentence.host(&HostText::from_host(line));
+    }
+    match names.len() {
+        0 => sentence,
+        1 => match names.next() {
+            Some(name) => sentence.host(&name),
+            None => sentence,
+        },
+        count => sentence.text(format!("{count} attachments")),
+    }
+}
+
+/// [`with_prompt`] for a prompt handed back or dropped ([`Handed`]), named by the names its chips showed.
+fn named_prompt(sentence: HostSentence, (text, attachments): &Handed) -> HostSentence {
+    with_prompt(
+        sentence,
+        text,
+        attachments.iter().map(|(name, _)| name.clone()),
+    )
 }
 
 /// The name a chip shows for an attachment handed back to the editor that this view knows by host path alone (a

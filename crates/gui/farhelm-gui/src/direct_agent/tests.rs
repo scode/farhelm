@@ -2949,11 +2949,13 @@ fn an_attachment_only_prompt_cut_off_is_never_taken_for_a_held_one(cx: &mut Test
 /// names it, rather than handing it back under a note that would not say a different run would take it (R-A70GF). It
 /// first asks whether the snapshot shows the prompt delivered or held; asked by text alone, an empty earlier prompt of
 /// other files in the new run's transcript made a prompt of files alone look accounted for, and it was settled as
-/// delivered instead of named.
+/// delivered instead of named. The note named such a prompt by its empty first line, so it ended blank and named
+/// nothing; it names the prompt by its file now (`with_prompt`).
 ///
-/// Spec: with `/srv/up/Cargo-2.toml` attached and no text, Enter sends a prompt of the file alone. A reattach to another
-/// run, starting, whose transcript ends with an empty prompt carrying `/srv/up/Cargo.toml`, drops it: the note says the
-/// agent restarted, the editor holds no chip, and nothing is resent.
+/// Spec: with `Cargo.toml` uploaded to host path `/srv/up/Cargo-2.toml` and no text, Enter sends a prompt of the file
+/// alone. A reattach to another run, starting, whose transcript ends with an empty prompt carrying
+/// `/srv/up/Cargo.toml`, drops it: the note says the agent restarted and names the prompt by its chip's name,
+/// `Cargo.toml` (not the host's `Cargo-2.toml`), the editor holds no chip, and nothing is resent.
 #[gpui::test]
 fn a_restart_names_an_attachment_only_prompt_rather_than_taking_it_for_an_earlier_one(
     cx: &mut TestAppContext,
@@ -2981,10 +2983,10 @@ fn a_restart_names_an_attachment_only_prompt_rather_than_taking_it_for_an_earlie
         ),
     ));
 
-    let note = test_support::label(h.cx, NOTE_ID).unwrap_or_default();
-    assert!(
-        note.starts_with(REPLACED_UNSENT_TEXT),
-        "the note names the prompt the restart left unsent: {note:?}"
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID),
+        Some(format!("{REPLACED_UNSENT_TEXT}Cargo.toml")),
+        "the note names the prompt the restart left unsent by its file"
     );
     assert!(h.read(|view, _| view.chips().is_empty()));
     assert!(h.sent().is_empty(), "nothing is resent");
@@ -4990,8 +4992,9 @@ fn an_edit_after_a_fill_during_a_walk_is_the_new_draft(cx: &mut TestAppContext) 
 ///
 /// Spec: with the host holding a prompt of one file and no text during a turn, Escape asks for it back, `my long
 /// draft` is typed, and Up shows the held prompt's empty text. The host's confirmation leaves the editor as it was,
-/// with no chip, and a note says to attach its 1 file again. Down brings back `my long draft` with no chip, the UI
-/// session keeps it without the file, and a view made again opens on it with no chip.
+/// with no chip, and a note names the prompt by its file, `f.txt`, and says to attach its 1 file again. Down brings
+/// back `my long draft` with no chip, the UI session keeps it without the file, and a view made again opens on it with
+/// no chip.
 #[gpui::test]
 fn a_prompt_handed_back_during_a_walk_never_joins_the_set_aside_draft(cx: &mut TestAppContext) {
     use super::view::{HandedBack, named_text};
@@ -5030,7 +5033,7 @@ fn a_prompt_handed_back_during_a_walk_never_joins_the_set_aside_draft(cx: &mut T
     );
     assert_eq!(
         test_support::label(h.cx, NOTE_ID),
-        Some(named_text(HandedBack::Retracted, 0, 1)),
+        Some(format!("{}f.txt", named_text(HandedBack::Retracted, 0, 1))),
         "the note names the prompt and says to attach its file again"
     );
     keys(h.cx, "down");
@@ -11202,6 +11205,63 @@ fn clear_leaves_a_missing_send_out_of_an_empty_editor(cx: &mut TestAppContext) {
     assert_eq!(
         test_support::label(h.cx, NOTE_ID).as_deref(),
         Some(UNSENT_TEXT)
+    );
+    assert!(h.sent().is_empty());
+}
+
+/// Why: the uncertainty note is the only trace of a send before `/clear` that a reconnect cannot account for, since the
+/// clear keeps it out of the editor (R-ATSYP, R-A70GF), so it must say which prompt it means. A review found it naming
+/// the prompt by its first line alone: a prompt of attachments alone, or one starting with a blank line, left the note
+/// ending in a bare dash. This test and the next pin the two shapes.
+///
+/// Spec: with `Cargo.toml` uploaded to host path `/srv/up/Cargo-2.toml` and no text, Enter sends a prompt of the file
+/// alone; `/clear` is dispatched and the link drops before either is answered. A reattach to a snapshot without the
+/// prompt names it as uncertain by the file's name as its chip showed it, `Delivery uncertain for the prompt before
+/// /clear — Cargo.toml`, leaves the editor empty and sends nothing.
+#[gpui::test]
+fn an_uncertain_send_of_attachments_alone_is_named_by_its_file(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.attach_file(real_file(), "/srv/up/Cargo-2.toml");
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt_with("", &["/srv/up/Cargo-2.toml"])]);
+    h.submit("/clear");
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    assert_eq!(
+        test_support::label(h.cx, UNCERTAIN_ID).as_deref(),
+        Some("Delivery uncertain for the prompt before /clear — Cargo.toml")
+    );
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
+    assert!(h.read(|view, _| view.chips().is_empty()));
+    assert!(h.sent().is_empty());
+}
+
+/// Why: the companion of the test above for a prompt whose text starts with a blank line (Shift+Enter first): its first
+/// line is empty, so the note named nothing though the prompt has words.
+///
+/// Spec: Shift+Enter, then `deploy it` and Enter, sends `\ndeploy it`; `/clear` is dispatched and the link drops before
+/// either is answered. A reattach to a snapshot without the prompt names it as uncertain by its first line that is not
+/// blank, `Delivery uncertain for the prompt before /clear — deploy it`, and sends nothing.
+#[gpui::test]
+fn an_uncertain_send_starting_with_a_blank_line_is_named_by_its_words(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    keys(h.cx, "shift-enter");
+    h.submit("deploy it");
+    assert_eq!(h.sent(), [send_prompt("\ndeploy it")]);
+    h.submit("/clear");
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    assert_eq!(
+        test_support::label(h.cx, UNCERTAIN_ID).as_deref(),
+        Some("Delivery uncertain for the prompt before /clear — deploy it")
     );
     assert!(h.sent().is_empty());
 }
@@ -19833,6 +19893,135 @@ fn a_failed_setup_replaces_the_editor_and_drops_the_waiting_prompts(cx: &mut Tes
     assert_eq!(offset, -max, "the premise: it is at its bottom");
     keys(h.cx, "home");
     assert_eq!(h.scroll().0, px(0.), "Home scrolled the transcript");
+}
+
+/// Why: a failed setup drops the prompts still on its way and its note is the only place that says which one never went
+/// (R-A70GF). A review found the note naming the prompt by its first line alone, so a prompt of attachments alone left
+/// it ending in a bare colon. The `sending…` row before the failure names the prompt the same way, so it is checked
+/// too. The next test covers a prompt starting with a blank line.
+///
+/// Spec: with the agent starting, `Cargo.toml` uploaded to host path `/srv/up/Cargo-2.toml` and no text, Enter sends a
+/// prompt of the file alone, drawn as `Cargo.toml  sending…`. The agent failing drops it, sends nothing and names it
+/// in the note by the file's name as its chip showed it.
+#[gpui::test]
+fn a_failed_setup_names_a_dropped_prompt_of_attachments_alone_by_its_file(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(in_phase(
+        DirectAgentPhase::Starting,
+        snapshot(Vec::new(), None, Vec::new()),
+    ));
+    h.choose();
+    h.attach_file(real_file(), "/srv/up/Cargo-2.toml");
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt_with("", &["/srv/up/Cargo-2.toml"])]);
+    let (_, labels) = h.painted();
+    assert!(
+        labels.iter().any(|label| label == "Cargo.toml  sending…"),
+        "{labels:?}"
+    );
+    h.send(phase_changed(DirectAgentPhase::Failed));
+    assert!(h.read(|view, _| view.in_flight().is_empty()));
+    assert!(h.sent().is_empty());
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID),
+        Some(format!("{CLOSED_UNSENT_TEXT}Cargo.toml"))
+    );
+}
+
+/// Why: the companion of the test above for a prompt whose text starts with a blank line: its first line is empty, so
+/// the note named nothing though the prompt has words.
+///
+/// Spec: with the agent starting, Shift+Enter, then `deploy it` and Enter, sends `\ndeploy it`, drawn as
+/// `deploy it  sending…`. The agent failing drops it, sends nothing and names `deploy it` in the note.
+#[gpui::test]
+fn a_failed_setup_names_a_dropped_prompt_starting_with_a_blank_line_by_its_words(
+    cx: &mut TestAppContext,
+) {
+    let mut h = harness(cx);
+    h.attach(in_phase(
+        DirectAgentPhase::Starting,
+        snapshot(Vec::new(), None, Vec::new()),
+    ));
+    h.choose();
+    keys(h.cx, "shift-enter");
+    h.submit("deploy it");
+    assert_eq!(h.sent(), [send_prompt("\ndeploy it")]);
+    let (_, labels) = h.painted();
+    assert!(
+        labels.iter().any(|label| label == "deploy it  sending…"),
+        "{labels:?}"
+    );
+    h.send(phase_changed(DirectAgentPhase::Failed));
+    assert!(h.read(|view, _| view.in_flight().is_empty()));
+    assert!(h.sent().is_empty());
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID),
+        Some(format!("{CLOSED_UNSENT_TEXT}deploy it"))
+    );
+}
+
+/// Why: the host holds prompts any viewer sent, and lists their attachments by host path alone. A prompt of
+/// attachments alone drew as a bare `queued` row that named nothing, like the notes the tests above cover.
+///
+/// Spec: a snapshot holding a prompt with no text and the one attachment `/srv/up/report.pdf`, and another with blank
+/// text and two attachments, draws them as `report.pdf  queued` (named after the path's last part) and
+/// `2 attachments  queued`.
+#[gpui::test]
+fn a_held_prompt_of_attachments_alone_is_named_by_its_files(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(holding_prompts(
+        snapshot(Vec::new(), turn_one(), Vec::new()),
+        vec![
+            farhelm_proto::direct_agent::QueuedPrompt {
+                id: 1,
+                text: String::new(),
+                attachments: vec!["/srv/up/report.pdf".into()],
+            },
+            farhelm_proto::direct_agent::QueuedPrompt {
+                id: 2,
+                text: " \n".into(),
+                attachments: vec!["/srv/up/a.png".into(), "/srv/up/b.png".into()],
+            },
+        ],
+    ));
+    let (_, labels) = h.painted();
+    for row in ["report.pdf", "2 attachments"] {
+        let row = format!("{row}{}", super::view::HELD_SUFFIX);
+        assert!(labels.contains(&row), "{row:?} in {labels:?}");
+    }
+}
+
+/// Why: every note and row naming a prompt goes through this one helper, so its fallbacks are pinned here directly
+/// (R-A70GF, R-ATSYP): what a prompt with no words is named by, and that whatever names it is escaped, since prompt
+/// text and attachment names can hold invisible or direction-changing characters (R-67S0N, R-07RYQ).
+///
+/// Spec: a prompt is named by its first line holding more than whitespace (blank and whitespace-only lines skipped,
+/// later lines dropped, attachments ignored); with no such line, by its one attachment's name, by `N attachments` for
+/// two or more, and by nothing with none. A right-to-left override in the line or the name shows as `<U+202E>`.
+#[test]
+fn a_prompt_is_named_by_its_first_words_or_else_its_attachments() {
+    use super::view::with_prompt;
+    use crate::host_text::{HostSentence, HostText};
+
+    let named = |text: &str, names: &[&str]| {
+        with_prompt(
+            HostSentence::new("t").text("Lead: "),
+            text,
+            names.iter().map(|name| HostText::from_host(*name)),
+        )
+        .accessible_name()
+        .to_string()
+    };
+    assert_eq!(named("deploy it\nand more", &["a.png"]), "Lead: deploy it");
+    assert_eq!(named("\n  \n\tdeploy it\n", &[]), "Lead:         deploy it");
+    assert_eq!(named("", &["report.pdf"]), "Lead: report.pdf");
+    assert_eq!(named(" \n", &["a.png", "b.png"]), "Lead: 2 attachments");
+    assert_eq!(named("", &[]), "Lead: ");
+    assert_eq!(
+        named("", &["evil\u{202e}fdp.exe"]),
+        "Lead: evil<U+202E>fdp.exe"
+    );
+    assert_eq!(named("\nrm \u{202e}x", &[]), "Lead: rm <U+202E>x");
 }
 
 /// Why: R-A70GF. A prompt cut off by a reattach is normally handed back to the editor for the user to send again; when
