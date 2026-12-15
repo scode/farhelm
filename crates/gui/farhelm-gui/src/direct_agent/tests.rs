@@ -13511,8 +13511,9 @@ impl Harness<'_> {
 }
 
 /// Enter on a missing agent `/clear` pick must never submit the partial filter as a prompt, even with chips
-/// attached. Restoring the menu dismisses the warning but keeps the pick, so withdrawing the row must
-/// bring the warning back on Enter. An explicit edit ends the pick (R-51AQN).
+/// attached. Restoring the menu dismisses the warning once a frame drawn after the refusal and shown draws the pick
+/// (the frame from before the menu hid does not count, R-TS3VJ), but keeps the pick, so withdrawing the row must bring
+/// the warning back on Enter. An explicit edit ends the pick (R-51AQN).
 #[test]
 fn a_missing_agent_clear_never_submits_the_partial_draft() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
@@ -13528,7 +13529,27 @@ fn a_missing_agent_clear_never_submits_the_partial_draft() {
         assert!(
             matches!(h.highlighted(), Some(super::slash::Entry::Agent {name, ..}) if name == "clear")
         );
-        assert!(!h.has_element(CLEAR_REFUSAL_ID));
+        // The refusal came while the menu was hidden, so only a frame drawn since then and shown shows the pick
+        // back; the last frame drawn, not a fresh one, shows that its going up redrew the view by itself.
+        assert!(
+            !h.read(|view, _| view.shown_since_refusal("/cl", &agent_row("clear"))),
+            "the premise: no frame drawn since the refusal has been shown yet"
+        );
+        assert_eq!(
+            test_support::last_label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
+            Some("That command is no longer shown. Choose again."),
+            "the frame from before the menu hid does not end the warning"
+        );
+        test_support::show_next_frame(h.cx);
+        assert!(
+            h.read(|view, _| view.shown_since_refusal("/cl", &agent_row("clear"))),
+            "the premise: a frame drawn since the refusal, and shown, drew the pick highlighted"
+        );
+        assert_eq!(
+            test_support::last_label(h.cx, CLEAR_REFUSAL_ID),
+            None,
+            "the menu shown again ended the warning"
+        );
         h.send(DirectAgentOutput::SessionMetaUpdated(settings()));
         assert_eq!(h.menu_rows().len(), 1);
         assert_eq!(h.highlighted(), None);
@@ -13541,6 +13562,175 @@ fn a_missing_agent_clear_never_submits_the_partial_draft() {
         assert_eq!(h.read(|view, _| view.in_flight()), ["keep"]);
         assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
     });
+}
+
+/// Why: the second gate review of PR 02 (finding 1). A frame's shown callback runs a frame after it is drawn, so a
+/// frame drawn with the pick highlighted just before a resize hid the menu can be admitted as shown after Enter refused
+/// the hidden pick. When the refusal was dated by admissions, that admission counted as "shown after the refusal": the
+/// menu coming back unchanged was then taken for a repeat, its draw retired the note at once, and an Enter before that
+/// frame went up ran the agent's command while the screen still showed the hidden menu and the note. A frame now
+/// carries the refusal count at its draw, so only one drawn after the refusal can show the pick back (R-51AQN,
+/// R-TS3VJ).
+///
+/// Spec: with `keep` sent, a chip attached and the agent's `clear` picked over `/cl` with Down, the frame drawing that
+/// pick is not yet shown when a resize hides the menu, and Enter refuses with the note. That older frame is then
+/// shown and admitted, with the pick highlighted, but it does not show the pick back. Room returns and the menu is
+/// drawn again: an Enter before that frame goes up sends nothing and keeps the note, the draft `/cl`, its chip and
+/// `keep` on its way. Once that frame goes up the note goes, and Enter sends the prompt `/clear` with the chip.
+#[test]
+fn a_frame_drawn_before_a_hidden_refusal_never_shows_the_pick_back() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.pick_agent_command("clear", "/cl");
+        let anchor = test_support::bounds(h.cx, super::slash::ANCHOR_ID);
+        h.resize(PANE.1 - f32::from(anchor.top()) + 40.);
+        assert!(!test_support::drawn(h.cx, super::slash::MENU_ID));
+        assert_ne!(
+            h.read(|view, _| view.presented_highlight("/cl")),
+            Some(agent_row("clear")),
+            "the premise: the frame that drew the pick highlighted has not been shown yet"
+        );
+        assert!(h.editor_focused(), "the premise: the keys reach the editor");
+        // Raw keys throughout: `keys` would show a frame first, and each step here must beat it.
+        h.cx.simulate_keystrokes("enter");
+        settle(h.cx);
+        assert!(
+            h.sent().is_empty(),
+            "the premise: Enter refused the hidden pick"
+        );
+        assert_eq!(
+            test_support::last_label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
+            Some("That command is no longer shown. Choose again."),
+            "the premise: the note is drawn"
+        );
+
+        test_support::show_next_frame(h.cx);
+        assert_eq!(
+            h.read(|view, _| view.presented_highlight("/cl")),
+            Some(agent_row("clear")),
+            "the premise: the frame drawn before the refusal was admitted after it, with the pick highlighted"
+        );
+        assert!(
+            !h.read(|view, _| view.shown_since_refusal("/cl", &agent_row("clear"))),
+            "a frame drawn before the refusal does not show the pick back"
+        );
+
+        h.resize(PANE.1);
+        assert!(test_support::drawn(h.cx, super::slash::MENU_ID));
+        assert_eq!(
+            test_support::last_label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
+            Some("That command is no longer shown. Choose again."),
+            "the draw that brings the menu back keeps the note"
+        );
+        h.cx.simulate_keystrokes("enter");
+        settle(h.cx);
+        assert!(
+            h.sent().is_empty(),
+            "nothing sent before a frame drawn after the refusal goes up"
+        );
+        assert_eq!(
+            test_support::last_label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
+            Some("That command is no longer shown. Choose again."),
+            "the note stays"
+        );
+        assert_eq!(h.read(|view, _| view.in_flight()), ["keep"]);
+        assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/cl"));
+        assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
+
+        test_support::show_next_frame(h.cx);
+        assert_eq!(
+            test_support::last_label(h.cx, CLEAR_REFUSAL_ID),
+            None,
+            "the note went"
+        );
+        keys(h.cx, "enter");
+        assert_eq!(
+            h.sent(),
+            [send_prompt_with("/clear", &["/srv/keep"])],
+            "the agent's `/clear`, as a prompt"
+        );
+    });
+}
+
+/// Why: a completed agent command's refusal normally ends as soon as the agent advertises the command again, since
+/// with the menu closed there is no row to show back. With a menu drawn over the intact name, the same wait as for an
+/// open menu's pick applies: the relisted row must be shown highlighted in a frame drawn after the refusal before
+/// Enter sends it, or a relisting that lands just before Enter would send a command the screen had not shown back
+/// (R-51AQN, R-TS3VJ).
+///
+/// Spec: with `keep` sent, a chip attached and the agent's `clear` completed by Tab, a space and a Backspace leave
+/// `/clear` with the menu open again on the agent's row. The agent withdraws `clear` and Enter sends nothing and puts
+/// up the note. The agent advertises `clear` again, and an Enter that beats the next shown frame still sends nothing:
+/// the note, the draft `/clear`, its chip and `keep` on its way stay. Once a frame drawing `clear` highlighted goes up,
+/// the note goes and Enter sends the prompt `/clear` with the chip, never Farhelm's new conversation.
+#[gpui::test]
+fn a_menu_over_a_refused_completed_command_waits_for_a_frame_showing_it(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.complete_agent_clear();
+    h.type_in(" ");
+    keys(h.cx, "backspace");
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
+    assert!(
+        h.menu_open(),
+        "the premise: the Backspace opened the menu again"
+    );
+    assert!(
+        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "clear"),
+        "the premise: the reopened menu has the agent's row picked"
+    );
+    h.send(DirectAgentOutput::SessionMetaUpdated(settings()));
+    assert!(h.editor_focused(), "the premise: the keys reach the editor");
+    // Raw keys throughout: `keys` would show a frame first, and each Enter here beats it.
+    h.cx.simulate_keystrokes("enter");
+    settle(h.cx);
+    assert!(
+        h.sent().is_empty(),
+        "the premise: Enter refused the withdrawn command"
+    );
+    assert_eq!(
+        test_support::last_label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
+        Some("That command is no longer shown. Choose again."),
+        "the premise: the note is drawn"
+    );
+
+    let mut meta = settings();
+    meta.commands.push(command("clear", None));
+    h.send(DirectAgentOutput::SessionMetaUpdated(meta));
+    assert!(
+        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "clear"),
+        "the premise: the live rows list the command again"
+    );
+    assert!(
+        !h.read(|view, _| view.shown_since_refusal("/clear", &agent_row("clear"))),
+        "the premise: no frame drawn since the refusal has been shown yet"
+    );
+    h.cx.simulate_keystrokes("enter");
+    settle(h.cx);
+    assert!(
+        h.sent().is_empty(),
+        "nothing sent before a frame shows the row back"
+    );
+    assert_eq!(
+        test_support::last_label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
+        Some("That command is no longer shown. Choose again."),
+        "the note stays"
+    );
+    assert_eq!(h.read(|view, _| view.in_flight()), ["keep"]);
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
+
+    test_support::show_next_frame(h.cx);
+    assert_eq!(
+        test_support::last_label(h.cx, CLEAR_REFUSAL_ID),
+        None,
+        "the note went"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(
+        h.sent(),
+        [send_prompt_with("/clear", &["/srv/keep"])],
+        "the agent's `/clear`, as a prompt"
+    );
 }
 
 /// The filter can spell Farhelm's destructive command even when the user picked a longer name. Withdrawing
@@ -13862,14 +14052,16 @@ fn after_refusing_an_arrow_onto_a_withdrawn_row_another_arrow_chooses_again(
     assert_eq!(h.read(|view, _| view.in_flight()), ["keep", "/clean"]);
 }
 
-/// Why: the gate review of this change. The refusal of an unseen pick the agent withdrew lasts only while the row is
-/// gone: once the agent lists it again, the command the user aimed at exists, and Enter runs it even before a frame
-/// shows it back (R-51AQN).
+/// Why: the maintainer's triage decision of 2026-12-12, which replaced an earlier gate-review choice that Enter ran the
+/// pick as soon as the agent listed it again. GPUI draws a dirty frame before it dispatches a key (R-TS3VJ), so a
+/// relisting that lands just before Enter is drawn but never seen: the screen still asks the user to choose again over
+/// a menu without the row, and running it then would send a command the user was not shown back (R-51AQN, R-DT3YT).
 ///
-/// Spec: after that refusal, the agent advertises `cleanup` again and, with no frame shown since, Enter sends
-/// `/cleanup` as a prompt, with no new conversation.
+/// Spec: after the refusal of an unseen withdrawn `cleanup`, the agent advertises `cleanup` again; with no frame shown
+/// since, Enter sends nothing and keeps the note, the draft `/cl` and its chip. Once a frame drawing `cleanup`
+/// highlighted goes up, the note goes and Enter sends `/cleanup` as a prompt with the chip, no new conversation.
 #[gpui::test]
-fn a_refused_pick_the_agent_lists_again_runs_before_it_is_shown(cx: &mut TestAppContext) {
+fn a_refused_pick_the_agent_lists_again_waits_until_it_is_shown(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.clean_picked_over_three_shown_rows();
     h.withdraw_cleanup_unseen();
@@ -13882,15 +14074,360 @@ fn a_refused_pick_the_agent_lists_again_runs_before_it_is_shown(cx: &mut TestApp
     meta.commands.push(command("clean", None));
     meta.commands.push(command("cleanup", None));
     h.send(DirectAgentOutput::SessionMetaUpdated(meta));
+    assert!(
+        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "cleanup"),
+        "the premise: the live rows list the pick again"
+    );
+    assert_eq!(
+        h.read(|view, _| view.presented_highlight("/cl")),
+        Some(agent_row("clean")),
+        "the premise: no frame drawing `cleanup` highlighted went up"
+    );
     assert!(h.editor_focused(), "the premise: the keys reach the editor");
     h.cx.simulate_keystrokes("enter");
     settle(h.cx);
+    assert!(h.sent().is_empty(), "nothing sent before the row is shown");
+    assert_eq!(h.read(|view, _| view.in_flight()), ["keep"]);
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/cl"));
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
+    assert_eq!(
+        test_support::label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
+        Some("That command is no longer shown. Choose again."),
+        "the note stays"
+    );
+
+    test_support::show_next_frame(h.cx);
+    assert_eq!(
+        h.read(|view, _| view.presented_highlight("/cl")),
+        Some(agent_row("cleanup")),
+        "the premise: a shown frame drew `cleanup` highlighted"
+    );
+    // The last frame the app drew, not a fresh one, which any draw would have cleared the note in: the note must go
+    // because a frame showing the row went up.
+    assert_eq!(
+        test_support::last_label(h.cx, CLEAR_REFUSAL_ID),
+        None,
+        "the note went"
+    );
+    keys(h.cx, "enter");
     assert_eq!(
         h.sent(),
         [send_prompt_with("/cleanup", &["/srv/keep"])],
         "the agent's command, as a prompt"
     );
     assert_eq!(h.read(|view, _| view.in_flight()), ["keep", "/cleanup"]);
+}
+
+/// Why: the regression the maintainer's triage decision of 2026-12-12 asked for. The agent's own `/clear`, picked and
+/// seen highlighted, then withdrawn, is refused under R-51AQN's `/clear` exception; when the agent advertised it again
+/// just before the next Enter, the draw GPUI makes for that key (R-TS3VJ) retired the note on the live rows and Enter
+/// sent `/clear` and the chip, though no frame on screen had shown the row back.
+///
+/// Spec: with `keep` sent, a chip attached and the agent's `clear` picked over `/cl` with Down and shown highlighted,
+/// the agent withdraws it, and Enter (after a frame showing the shorter list) sends nothing and shows the note. With
+/// that note on screen the agent advertises `clear` again and an Enter that beats the next shown frame still sends
+/// nothing: the note, the draft `/cl`, its chip and `keep` on its way stay. Once a frame drawing the agent's `clear`
+/// highlighted goes up, the note goes and Enter sends the prompt `/clear` with the chip, never Farhelm's new
+/// conversation.
+#[gpui::test]
+fn a_refused_agent_clear_listed_again_waits_for_a_frame_showing_it(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.pick_agent_command("clear", "/cl");
+    test_support::show_next_frame(h.cx);
+    assert_eq!(
+        h.read(|view, _| view.presented_highlight("/cl")),
+        Some(agent_row("clear")),
+        "the premise: a shown frame drew the agent's `clear` highlighted"
+    );
+    h.send(DirectAgentOutput::SessionMetaUpdated(settings()));
+    assert_eq!(h.highlighted(), None, "the premise: the agent withdrew it");
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty(), "the premise: Enter refused");
+    assert!(
+        h.has_element(CLEAR_REFUSAL_ID),
+        "the premise: the note is drawn"
+    );
+    test_support::show_next_frame(h.cx);
+    assert_eq!(
+        h.read(|view, _| view.presented_highlight("/cl")),
+        None,
+        "the premise: the frame on screen has the note and no highlight"
+    );
+
+    let mut meta = settings();
+    meta.commands.push(command("clear", None));
+    h.send(DirectAgentOutput::SessionMetaUpdated(meta));
+    assert!(
+        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "clear"),
+        "the premise: the live rows list the pick again"
+    );
+    assert_eq!(
+        h.read(|view, _| view.presented_highlight("/cl")),
+        None,
+        "the premise: no frame drawing the agent's `clear` highlighted went up since"
+    );
+    assert!(h.editor_focused(), "the premise: the keys reach the editor");
+    // Raw keys: `keys` would show a frame first, and this Enter is one that beats it.
+    h.cx.simulate_keystrokes("enter");
+    settle(h.cx);
+    assert!(h.sent().is_empty(), "nothing sent before the row is shown");
+    assert_eq!(h.read(|view, _| view.in_flight()), ["keep"]);
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/cl"));
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
+    assert_eq!(
+        test_support::label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
+        Some("That command is no longer shown. Choose again."),
+        "the note stays"
+    );
+
+    test_support::show_next_frame(h.cx);
+    assert_eq!(
+        h.read(|view, _| view.presented_highlight("/cl")),
+        Some(agent_row("clear")),
+        "the premise: a shown frame drew the agent's `clear` highlighted again"
+    );
+    // The last frame the app drew, not a fresh one, which any draw would have cleared the note in: the note must go
+    // because a frame showing the row went up.
+    assert_eq!(
+        test_support::last_label(h.cx, CLEAR_REFUSAL_ID),
+        None,
+        "the note went"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(
+        h.sent(),
+        [send_prompt_with("/clear", &["/srv/keep"])],
+        "the agent's `/clear`, as a prompt"
+    );
+    assert_eq!(h.read(|view, _| view.in_flight()), ["keep", "/clear"]);
+    assert!(
+        h.read(|view, _| view.chips()).is_empty(),
+        "the chip went with the prompt"
+    );
+}
+
+impl Harness<'_> {
+    /// Enter refused the unseen withdrawn `cleanup` (as [`Harness::down_then_enter_unseen`] leaves it), a frame showing
+    /// the note over the menu without the row went up, and then the agent advertises `cleanup` again, which the view
+    /// draws without that frame going up: the note still in the last frame drawn, the live rows highlighting
+    /// `cleanup`, and no shown frame drawing it highlighted. The start of the tests of a relisted pick's note.
+    fn relist_cleanup_after_its_note_went_up(&mut self) {
+        assert!(
+            self.has_element(CLEAR_REFUSAL_ID),
+            "the premise: Enter refused"
+        );
+        test_support::show_next_frame(self.cx);
+        assert_eq!(
+            self.read(|view, _| view.presented_highlight("/cl")),
+            None,
+            "the premise: the frame on screen has the note and no highlight"
+        );
+        let mut meta = settings();
+        meta.commands.push(command("clean", None));
+        meta.commands.push(command("cleanup", None));
+        self.send(DirectAgentOutput::SessionMetaUpdated(meta));
+        assert!(
+            matches!(self.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "cleanup"),
+            "the premise: the live rows list the pick again"
+        );
+        assert_eq!(
+            self.read(|view, _| view.presented_highlight("/cl")),
+            None,
+            "the premise: no frame drawing `cleanup` highlighted went up"
+        );
+        // The frame the relisting drew, not a fresh one: what the screen gets next with no further input.
+        assert_eq!(
+            test_support::last_label(self.cx, CLEAR_REFUSAL_ID).as_deref(),
+            Some("That command is no longer shown. Choose again."),
+            "the premise: the draw for the relisting keeps the note"
+        );
+        assert!(
+            self.editor_focused(),
+            "the premise: the keys reach the editor"
+        );
+    }
+}
+
+/// Why: the gate review of PR 02 (finding 1). The note for a relisted pick goes only once a frame showing the row
+/// highlighted is on screen, and nothing the user does asks for the draw that drops it: GPUI draws only a window that
+/// changed, and a frame going up is no such change. Without the menu asking for that draw, an idle session kept
+/// "Choose again" beside the row it had shown back, while Enter would already run it. The checks read the last frame
+/// the app drew by itself, never a fresh one, since drawing one would hide exactly that.
+///
+/// Spec: after Enter refused the unseen withdrawn `cleanup`, a frame showing the note went up and the agent advertised
+/// `cleanup` again (the note still drawn), the next frame goes up with no key pressed: it draws `cleanup` highlighted,
+/// and the app then draws again by itself, without the note. Enter sends `/cleanup` with the chip.
+#[gpui::test]
+fn a_relisted_picks_note_ends_once_a_frame_shows_it_with_no_key(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.clean_picked_over_three_shown_rows();
+    h.withdraw_cleanup_unseen();
+    h.down_then_enter_unseen();
+    h.relist_cleanup_after_its_note_went_up();
+    test_support::show_next_frame(h.cx);
+    assert_eq!(
+        h.read(|view, _| view.presented_highlight("/cl")),
+        Some(agent_row("cleanup")),
+        "the premise: a shown frame drew `cleanup` highlighted"
+    );
+    assert_eq!(
+        test_support::last_label(h.cx, CLEAR_REFUSAL_ID),
+        None,
+        "the app drew again by itself once the row was on screen, and the note went"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(
+        h.sent(),
+        [send_prompt_with("/cleanup", &["/srv/keep"])],
+        "the agent's command, as a prompt"
+    );
+}
+
+/// Why: the gate review of PR 02 (finding 2). Enter's refusal of a relisted pick the screen has not shown back acts on
+/// the open menu's highlight, but Tab completed that highlight on the live rows. An agent command's completion closes
+/// the menu and drops the highlight, so an Enter in the same frame sent the completed command, with the chips, through
+/// the completion record, which Enter's check never saw: the pick went out though no frame had shown it back (R-51AQN,
+/// R-DT3YT). Tab must wait on the same condition as Enter.
+///
+/// Spec: after Enter refused the unseen withdrawn `cleanup`, a frame showing the note went up and the agent advertised
+/// `cleanup` again, a Tab and an Enter that beat the next shown frame change and send nothing: the draft stays `/cl`
+/// with its chip, only `keep` is on its way, the note stays and the editor keeps focus. Once a frame drawing `cleanup`
+/// highlighted goes up, the note goes; Tab then completes `/cleanup ` and Enter sends `/cleanup` with the chip.
+#[gpui::test]
+fn tab_then_enter_on_a_relisted_pick_waits_for_a_frame_showing_it(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.clean_picked_over_three_shown_rows();
+    h.withdraw_cleanup_unseen();
+    h.down_then_enter_unseen();
+    h.relist_cleanup_after_its_note_went_up();
+    // Raw keys: `keys` would show a frame first, and these are keys that beat it.
+    h.cx.simulate_keystrokes("tab enter");
+    settle(h.cx);
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/cl"),
+        "Tab completed nothing"
+    );
+    assert!(h.sent().is_empty(), "nothing sent before the row is shown");
+    assert_eq!(h.read(|view, _| view.in_flight()), ["keep"]);
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
+    assert!(h.editor_focused(), "Tab took the key without moving focus");
+    assert_eq!(
+        test_support::label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
+        Some("That command is no longer shown. Choose again."),
+        "the note stays"
+    );
+
+    test_support::show_next_frame(h.cx);
+    assert_eq!(
+        h.read(|view, _| view.presented_highlight("/cl")),
+        Some(agent_row("cleanup")),
+        "the premise: a shown frame drew `cleanup` highlighted"
+    );
+    assert_eq!(
+        test_support::last_label(h.cx, CLEAR_REFUSAL_ID),
+        None,
+        "the note went"
+    );
+    keys(h.cx, "tab");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/cleanup ")
+    );
+    keys(h.cx, "enter");
+    assert_eq!(
+        h.sent(),
+        [send_prompt_with("/cleanup", &["/srv/keep"])],
+        "the agent's command, as a prompt"
+    );
+}
+
+/// Why: the gate review of PR 02 (finding 3). A refused pick counts as shown again on the frame last admitted as
+/// shown, and that frame can be one from before the refusal that drew the pick highlighted: a frame that did go up
+/// since, showing the note over a menu without the row, is not admitted when the agent lists the row again before its
+/// callback, and a menu hidden for want of room records nothing. Enter then ran the relisted pick while the screen
+/// showed the note. So only a frame drawn after the refusal, once shown, counts. A test cannot tell whether the frame
+/// with the note went up before the relisting; this one leaves it unadmitted, which covers both, and asks one more
+/// Enter where the older frame was in fact still on screen.
+///
+/// Spec: with `keep` sent, a chip attached and the agent's `clear` picked over `/cl` with Down and shown highlighted,
+/// the agent withdraws it and an Enter that beats the next shown frame sends nothing and puts up the note; the frame
+/// last shown still draws `clear` highlighted. The agent advertises `clear` again, and another Enter that beats the
+/// next shown frame still sends nothing: the note, the draft `/cl`, its chip and `keep` on its way stay. Once a frame
+/// drawing `clear` highlighted goes up, the note goes and Enter sends the prompt `/clear` with the chip, never
+/// Farhelm's new conversation.
+#[gpui::test]
+fn a_relisted_pick_shown_only_before_its_refusal_waits_for_a_frame_after_it(
+    cx: &mut TestAppContext,
+) {
+    let mut h = harness(cx);
+    h.pick_agent_command("clear", "/cl");
+    test_support::show_next_frame(h.cx);
+    assert_eq!(
+        h.read(|view, _| view.presented_highlight("/cl")),
+        Some(agent_row("clear")),
+        "the premise: a shown frame drew the agent's `clear` highlighted"
+    );
+    h.send(DirectAgentOutput::SessionMetaUpdated(settings()));
+    assert_eq!(h.highlighted(), None, "the premise: the agent withdrew it");
+    assert!(h.editor_focused(), "the premise: the keys reach the editor");
+    // Raw keys throughout: `keys` would show a frame first, and each Enter here beats it.
+    h.cx.simulate_keystrokes("enter");
+    settle(h.cx);
+    assert!(h.sent().is_empty(), "the premise: Enter refused");
+    assert_eq!(
+        test_support::last_label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
+        Some("That command is no longer shown. Choose again."),
+        "the premise: the note is drawn"
+    );
+    assert_eq!(
+        h.read(|view, _| view.presented_highlight("/cl")),
+        Some(agent_row("clear")),
+        "the premise: the frame last shown is from before the refusal, and draws `clear` highlighted"
+    );
+
+    let mut meta = settings();
+    meta.commands.push(command("clear", None));
+    h.send(DirectAgentOutput::SessionMetaUpdated(meta));
+    assert!(
+        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "clear"),
+        "the premise: the live rows list the pick again"
+    );
+    assert_eq!(
+        test_support::last_label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
+        Some("That command is no longer shown. Choose again."),
+        "the draw for the relisting keeps the note"
+    );
+    h.cx.simulate_keystrokes("enter");
+    settle(h.cx);
+    assert!(
+        h.sent().is_empty(),
+        "nothing sent before a frame shows the row back"
+    );
+    assert_eq!(h.read(|view, _| view.in_flight()), ["keep"]);
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/cl"));
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
+
+    assert!(
+        !h.read(|view, _| view.shown_since_refusal("/cl", &agent_row("clear"))),
+        "the premise: no frame drawn since the refusal has been shown yet"
+    );
+    test_support::show_next_frame(h.cx);
+    assert!(
+        h.read(|view, _| view.shown_since_refusal("/cl", &agent_row("clear"))),
+        "the premise: a frame drawn after the refusal, and shown, drew `clear` highlighted"
+    );
+    assert_eq!(
+        test_support::last_label(h.cx, CLEAR_REFUSAL_ID),
+        None,
+        "the note went"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(
+        h.sent(),
+        [send_prompt_with("/clear", &["/srv/keep"])],
+        "the agent's `/clear`, as a prompt"
+    );
 }
 
 /// Why: the gate review of this change. Escape is the user setting the menu aside, so it also ends the refusal of an

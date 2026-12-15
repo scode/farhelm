@@ -58963,3 +58963,34 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `oqlxltpqlstumsqouowwuqlvwmkqtoun`, bookmark
   `plan/direct-agent-slash-menu-origin/01-slash-default-live`,
   [#5614](https://github.com/scode/farhelm/pull/5614/changes).
+
+## trailing-slash-reappearing-pick.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed on main (04a8d5a6) by source inspection; no runtime execution. In
+  crates/gui/farhelm-gui/src/direct_agent/view.rs:1519-1535, pressing Enter on a withdrawn agent /clear sets
+  self.clear_refusal = Some(PICK_GONE_TEXT). When SessionMetaUpdated re-advertises that command before the next Enter,
+  GPUI's dispatch_key_event (vendor/gpui-pre/src/window.rs:6509-6512) draws the dirty frame before dispatching the key
+  without presenting it. During render() (view.rs:3895-3902), self.clear_refusal is cleared because slash_shown_open()
+  finds the re-advertised row in live self.transcript.meta(). submit() (view.rs:1508-1512) then dispatches Entry::run on
+  the re-advertised agent /clear and sends it with attached chips (view.rs:1548-1596) before the screen ever showed the
+  row again. R-51AQN (crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md:316-317) states "The refusal ends when the
+  pick is shown again or the user edits, chooses another row or dismisses the menu", and R-TS3VJ
+  (crates/gui/farhelm-gui/src/prompt/CONTRACT.md:162-170) distinguishes shown (presented via prompt::when_shown) from
+  drawn. Not covered by plans/queue/slash-command-selection.md or FILTER.md (sending a prompt + chips is not recoverable
+  through ordinary use). Not clearly_settled because reading R-51AQN's "shown again" as requiring a when_shown
+  presentation gate against R-5NHH8 is an interpretation of the rules rather than a direct mandate with no design
+  choice.
+- Decision: Accepted Q1 per-item recommendation (`fix code`: Requiring the restored row to be presented on screen honors
+  the existing rule that the refusal ends only once the pick is shown again, and is inexpensive if combined with
+  presented-row tracking for the slash menu; discarding is a close alternative if treated standalone.) on the 2026-12-12
+  triage page (submission 1). The maintainer requires an actual-complexity gate.
+- Completion criteria: Gate retirement of PICK_GONE_TEXT and acceptance of a reappearing slash pick in
+  crates/gui/farhelm-gui/src/direct_agent/view.rs on presentation (prompt::when_shown, R-TS3VJ) rather than draw alone,
+  so Enter still refuses until a frame showing the restored row is presented on screen. Add a regression test delivering
+  SessionMetaUpdated and Enter before frame presentation. If execution reveals significant complexity the plan didn’t
+  anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the
+  feedback file and its index entry.
+- Execution: Fixed as decided. Change `ntrnkumvkmzlmotnkowpxwzwtqlukmyp`, bookmark
+  `plan/direct-agent-slash-menu-origin/02-slash-reappearing-pick`,
+  [#5619](https://github.com/scode/farhelm/pull/5619/changes).

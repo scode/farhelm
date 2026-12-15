@@ -1529,6 +1529,14 @@ impl DirectAgentView {
             .and_then(|rows| rows.highlighted)
     }
 
+    /// Whether a frame drawn after the latest choose-again refusal, and shown, drew `row` highlighted for `draft`, for
+    /// tests: the condition a refused pick waits on ([`slash::Slash::shown_again`]). [`Self::presented_highlight`]
+    /// cannot tell this apart, since a frame from before the refusal can draw the same highlight.
+    #[cfg(test)]
+    pub(crate) fn shown_since_refusal(&self, draft: &str, row: &SharedString) -> bool {
+        self.slash.shown_again(draft, row)
+    }
+
     /// The rows the open menu's latest shown frame for `draft` had wholly in view, for tests: what lets Enter run the
     /// default highlight ([`slash::Slash::in_view`]); `None` when no frame for that draft has gone up.
     #[cfg(test)]
@@ -2452,12 +2460,13 @@ impl DirectAgentView {
     /// ([`slash::Completed`]), as a click on its row would; failing that, reads the draft as a command or prompt. Never
     /// substitute Farhelm's `/clear` for a different pick or submit the draft for a hidden, withdrawn or lost agent
     /// `/clear`, or for any arrow pick the agent withdrew before a shown frame drew it highlighted (R-51AQN), whether
-    /// gone when the arrow reached it or just after. A pick the menu lost when it closed with the editor
-    /// ([`slash::Slash::lost`]) counts as a hidden one until the user edits the draft. A recalled or put-back prompt
-    /// goes out as that prompt whatever its own row's state. A default highlight runs only once a shown frame drew it
-    /// highlighted and in view: one that moved since that frame is refused with the choose-again note, one merely out
-    /// of view is scrolled back without one. With no draft
-    /// ([`Self::has_draft`]: neither text nor chips) Enter answers a waiting request with the option Up and Down
+    /// gone when the arrow reached it or just after. A pick in the open menu that Enter refused as gone stays refused,
+    /// even once the agent lists it again, until a frame drawn after the refusal and shown draws it highlighted
+    /// (R-TS3VJ). A pick the menu lost when it closed with the editor ([`slash::Slash::lost`]) counts as a hidden one
+    /// until the user edits the draft. A recalled or put-back prompt goes out as that prompt whatever its own row's
+    /// state. A default highlight runs only once a shown frame drew it highlighted and in view: one that moved since
+    /// that frame is refused with the choose-again note, one merely out of view is scrolled back without one. With no
+    /// draft ([`Self::has_draft`]: neither text nor chips) Enter answers a waiting request with the option Up and Down
     /// picked. Chips alone are a prompt, sent like any other (R-P8XKC).
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(composer) = &self.composer else {
@@ -2496,11 +2505,20 @@ impl DirectAgentView {
         {
             if let Some(moved) = self.slash.moved_default_over(&text, &slash::row_id(entry)) {
                 self.slash.moved_default = Some(moved);
-                self.clear_refusal = Some(PICK_GONE_TEXT);
+                self.refuse_pick_gone();
             }
             if let Some(index) = shown_open.and_then(|shown| shown.highlighted) {
                 self.slash.bring_into_view(index);
             }
+            cx.notify();
+            return;
+        }
+        // A pick in the open menu that Enter refused as gone and the agent has since listed again is not back until a
+        // frame drawn after the refusal and shown draws it highlighted ([`Self::refused_pick_unshown`]): refuse again,
+        // keeping the note, the draft and the chips. A pick still withdrawn, a hidden menu, a completed command with
+        // the menu closed and a lost pick all go on to the rules below, which already refuse or read the draft as
+        // R-51AQN says.
+        if self.refused_pick_unshown(&text, selected.is_some()) {
             cx.notify();
             return;
         }
@@ -2568,7 +2586,7 @@ impl DirectAgentView {
                 let completion_gone =
                     completed.is_some() && by_completion.is_none() && typed == Run::NewConversation;
                 if open_pick_gone || lost_pick_gone || completion_gone {
-                    self.clear_refusal = Some(PICK_GONE_TEXT);
+                    self.refuse_pick_gone();
                     cx.notify();
                     return;
                 }
@@ -3669,6 +3687,33 @@ impl DirectAgentView {
         });
     }
 
+    /// Put up the note asking the user to choose again, after Enter refused a pick as no longer shown, and date it
+    /// against the shown frames ([`slash::Slash::note_refusal`]) so that only a frame shown after it can count as
+    /// showing that pick back ([`Self::refused_pick_unshown`]).
+    fn refuse_pick_gone(&mut self) {
+        self.clear_refusal = Some(PICK_GONE_TEXT);
+        self.slash.note_refusal();
+    }
+
+    /// Whether Enter and Tab must leave the open menu's pick alone over `draft` because Enter refused it as gone (the
+    /// note is up over the user's highlight) and, though the agent has listed it again (`selected`: the live rows
+    /// highlight it in a drawn menu), no shown frame drawn since the refusal has drawn it highlighted
+    /// ([`slash::Slash::shown_again`]). GPUI draws a dirty frame before it dispatches a key (R-TS3VJ), so a relisting
+    /// that lands just before the key is drawn but never seen, and the screen still says "Choose again" over a menu
+    /// without the row. Acting then would send the command, and the editor's chips with it, on the strength of a row
+    /// the user was not shown back (R-DT3YT; the maintainer's triage decision of 2026-12-12, R-51AQN). One helper for
+    /// both keys, since Tab followed by Enter inside one frame otherwise sends the completed command around Enter's
+    /// check.
+    fn refused_pick_unshown(&self, draft: &str, selected: bool) -> bool {
+        self.clear_refusal == Some(PICK_GONE_TEXT)
+            && selected
+            && self
+                .slash
+                .highlighted
+                .as_ref()
+                .is_some_and(|picked| !self.slash.shown_again(draft, picked))
+    }
+
     /// Plain Tab in the editor while the menu is open: put the highlighted row's completion in the editor (R-Y35VV's
     /// exception for the menu). `false` with the menu closed, or with focus elsewhere in the surface (the transcript's
     /// stop, which the menu does not follow), so Tab moves focus as usual. Shift+Tab never comes here.
@@ -3687,6 +3732,14 @@ impl DirectAgentView {
         let Some(entry) = shown.selected() else {
             return false;
         };
+        // Enter's gate for a relisted pick the screen has not shown back holds for Tab too: a completion closes most
+        // agent commands' menus and drops the highlight, and Enter then sends what Tab wrote through the completion
+        // record, which the gate never sees. Tab takes the key and does nothing, rather than moving focus, so the
+        // user's next key still lands in the editor beside the note.
+        if self.refused_pick_unshown(&shown.draft, true) {
+            cx.notify();
+            return true;
+        }
         state.set_text_at_end(entry.completion(), window, cx);
         // A completed choice stays the user's pick until they edit or move the highlight: were it dropped, the agent
         // withdrawing it would let the default highlight settle on another choice the completed text still matches
@@ -5627,9 +5680,18 @@ impl Render for DirectAgentView {
             if !moved_held {
                 self.slash.moved_default = None;
             }
+            // The user's pick is back only once the live rows list it again and a frame drawn after the refusal and
+            // shown has drawn it highlighted: until then `submit` refuses it again (the maintainer's triage decision of
+            // 2026-12-12, R-51AQN, R-TS3VJ), and retiring the note on the live rows alone would leave Enter refusing
+            // beside no note. The frame that first draws the row back still carries the note; the draw after it goes up
+            // drops it, which the menu asks for when it admits that frame ([`slash::SlashMenu::recorder`]).
             let open_pick_back = !moved_held
-                && (self.slash.highlighted.is_none()
-                    || shown_open.is_some_and(|shown| shown.selected().is_some()));
+                && self.slash.highlighted.as_ref().is_none_or(|picked| {
+                    shown_open
+                        .as_ref()
+                        .is_some_and(|shown| shown.selected().is_some())
+                        && self.slash.shown_again(&text, picked)
+                });
             let completion_back = self.slash.completed.as_ref().is_none_or(|completed| {
                 !completed.intact(&text) || completed.run(&text, self.transcript.meta()).is_some()
             });
