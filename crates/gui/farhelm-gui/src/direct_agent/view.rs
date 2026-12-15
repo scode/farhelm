@@ -492,6 +492,13 @@ pub(crate) fn named_text(why: HandedBack, more: usize, files: usize) -> String {
 /// run (R-51AQN).
 const PICK_GONE_TEXT: &str = "That command is no longer shown. Choose again.";
 
+/// The status line's key hint while the slash-command menu is open and drawn, in place of "Enter sends": Enter then
+/// runs the highlighted command or choice, Tab completes it into the draft, and Escape closes the menu, never the turn
+/// (R-P8XKC, R-QHC43). Shift+Enter still breaks the line, which ends the one-line `/` draft the menu reads, so the hint
+/// leaves it out.
+pub(super) const SLASH_KEYS_TEXT: &str =
+    "Enter runs the highlighted row · Tab completes it · Esc closes the menu";
+
 /// The note naming the first prompt the agent's exit left unsent (see "Prompts and the queue").
 pub(crate) const ENDED_UNSENT_TEXT: &str = "The agent ended before this prompt was sent: ";
 
@@ -5028,8 +5035,10 @@ impl DirectAgentView {
 
     /// The status line: the agent's mode, model and effort as it advertises them, and the queue, on the left, on one
     /// line cut at the edge, and `· exp` on the right for an experimental integration (R-X7A0R, R-QHC43). Every
-    /// advertised name is the agent's text, drawn escaped (R-67S0N).
-    fn status_line_element(&self) -> AnyElement {
+    /// advertised name is the agent's text, drawn escaped (R-67S0N). With none of those to show it gives the editor's
+    /// key hints instead, which follow the slash-command menu: while it is open and drawn, Enter, Tab and Escape are
+    /// the menu's, so the hint names those rather than promising a send or a cancelled turn (R-P8XKC).
+    fn status_line_element(&self, window: &Window, cx: &App) -> AnyElement {
         let mut sentence = HostSentence::new(STATUS_ID);
         let mut said = false;
         let settings = [
@@ -5061,8 +5070,15 @@ impl DirectAgentView {
         }
         // The key hints describe the editor, so a closed pane, which draws none, shows none.
         if !said && self.closed().is_none() {
+            // The menu's own test of "open": a menu with no room to draw a row leaves Enter and Tab to the editor, so
+            // the editor's hint stands then (`slash_shown_open`). The room is the one the last frame measured, so when it
+            // crosses the menu's least height with nothing else changing, the hint follows on the next frame drawn,
+            // as the "Choose again" note does.
+            let menu = self.slash_shown_open(window, cx).is_some();
             // The hint offers Escape only for a turn the transcript shows. The key can interrupt earlier (R-DBDAA).
-            sentence = sentence.text(if self.transcript.turn().is_some() {
+            sentence = sentence.text(if menu {
+                SLASH_KEYS_TEXT
+            } else if self.transcript.turn().is_some() {
                 "Enter sends · Shift+Enter new line · Esc cancels the turn"
             } else {
                 "Enter sends · Shift+Enter new line"
@@ -5882,7 +5898,7 @@ impl Render for DirectAgentView {
             )
             .child(prompt_area)
             .children(ended)
-            .child(self.status_line_element())
+            .child(self.status_line_element(window, cx))
             .children(card)
             .children(self.inert.then(|| chrome::inert_scrim(cx)))
             .child(measure)

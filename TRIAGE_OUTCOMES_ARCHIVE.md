@@ -59307,3 +59307,35 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `nxssquoxtuxmvrmpssqqtsoyploxnyms`, bookmark
   `plan/direct-agent-slash-menu-origin/12-slash-label-handling`,
   [#5639](https://github.com/scode/farhelm/pull/5639/changes).
+
+## trailing-slash-key-hints.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed in source on main (04a8d5a6). In crates/gui/farhelm-gui/src/direct_agent/view.rs:3264-3301,
+  DirectAgentView::status_line_element() emits fallback key hints ("Enter sends · Shift+Enter new line · Esc cancels the
+  turn" during a turn, or "Enter sends · Shift+Enter new line" when idle) whenever mode, model, effort, and local queue
+  are all empty and the surface is not closed. It does not check whether the slash menu is open and drawn
+  (self.slash_shown_open(window, cx)). Similarly, the prompt editor's HoverHelp tooltip at view.rs:3102-3104
+  unconditionally says "Type a prompt for the agent: Enter sends it, Shift+Enter starts a new line". An unguarded launch
+  with no advertised modes or config options can reach ready
+  (crates/farhelm-supervisor/src/direct_agent/acp.rs:893-925,1059-1074), and the menu still offers built-ins (/clear,
+  /model, /effort) even with empty metadata (slash.rs:250-258) or while starting. While the menu is open, Enter runs the
+  highlighted row (view.rs:1508-1512) and Escape closes the menu without cancelling the turn (R-QHC43, R-51AQN). R-P8XKC
+  (direct_agent/CONTRACT.md:171-183) mentions "The hint under the editor says Enter sends, which holds either way"
+  (referring to immediate send vs queueing) and describes the alternate Enter meanings, but neither requires nor exempts
+  keeping the prompt hint while the slash menu is open.
+- Decision: Accepted Q2 per-item recommendation (`fix code`: Switching the fallback hint while the menu is open is a
+  tiny change and avoids telling the user that Escape cancels a turn or Enter sends a prompt when those keys actually
+  close the menu or run a built-in command.) on the 2026-12-12 triage page (submission 1). The maintainer requires an
+  actual-complexity gate.
+- Completion criteria: Update DirectAgentView::status_line_element
+  (crates/gui/farhelm-gui/src/direct_agent/view.rs:3264-3301) so that when the fallback key hint is shown while the
+  slash-command menu is open and drawn (slash_shown_open), it shows hints matching the open menu's keys (e.g., Enter
+  runs the highlighted command/choice, Tab completes, Esc closes the menu) instead of claiming Enter sends and Esc
+  cancels the turn. Add regression tests in crates/gui/farhelm-gui/src/direct_agent/tests.rs covering both idle and
+  active turns with empty advertised metadata while the menu is open and after it closes. If execution reveals
+  significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
+  drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `zplosotklrsvrtpxlsmuyxzlvslvprsy`, bookmark
+  `plan/direct-agent-slash-menu-origin/13-slash-key-hints`,
+  [#5640](https://github.com/scode/farhelm/pull/5640/changes).
