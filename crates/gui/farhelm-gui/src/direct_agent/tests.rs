@@ -10489,39 +10489,55 @@ fn an_unknown_slash_command_and_an_agent_command_go_out_as_prompts(cx: &mut Test
 
 /// Why: R-QHC43 and R-X7A0R: the status line is where the user sees what the agent runs with, so it shows the model and
 /// effort in force beside the mode, and it stays one line however long the agent's names are, with `· exp` still at its
-/// right.
+/// right. Whether a long name is cut or wraps is a matter of text layout, so the test draws with the real text system
+/// (R-VE9DD); under the test text system's made-up glyph widths it could pass with a layout that wraps for real.
 ///
 /// Spec: with Guarded, `Gemini 4 Neon` and `Low` advertised, the status line reads `mode Guarded · model Gemini 4 Neon ·
-/// effort Low`; with a 300-character model name it is still one line, level with `· exp`.
-#[gpui::test]
-fn the_status_line_shows_the_model_and_effort_beside_the_mode(cx: &mut TestAppContext) {
-    let mut h = harness(cx);
-    h.attach(advertising(
-        snapshot(Vec::new(), None, Vec::new()),
-        settings(),
-    ));
-    assert_eq!(
-        test_support::label(h.cx, super::view::STATUS_ID).as_deref(),
-        Some("mode Guarded · model Gemini 4 Neon · effort Low")
-    );
-    let mut long = settings();
-    long.config_options[0].choices[0].name = "very long model ".repeat(20);
-    h.send(DirectAgentOutput::SessionMetaUpdated(long));
-    let status = test_support::frame(h.cx)
-        .into_iter()
-        .find(|node| node.element_id.as_deref() == Some(super::view::STATUS_ID))
-        .expect("the status line is drawn");
-    let exp = test_support::bounds(h.cx, EXP_ID);
-    let pane = test_support::bounds(h.cx, VIEW_ID);
-    assert!(
-        status.bounds.size.height <= exp.size.height,
-        "the status line {:?} stays one line, as `· exp` {exp:?} is",
-        status.bounds
-    );
-    assert!(
-        exp.right() <= pane.right(),
-        "`· exp` stays inside the pane {pane:?}: {exp:?}"
-    );
+/// effort Low`; with a 300-character model name its words are cut with an ellipsis that ends before `· exp`, it is
+/// still one line (no taller than `· exp`), and `· exp` stays inside the pane.
+#[test]
+fn the_status_line_shows_the_model_and_effort_beside_the_mode() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(advertising(
+            snapshot(Vec::new(), None, Vec::new()),
+            settings(),
+        ));
+        assert_eq!(
+            test_support::label(h.cx, super::view::STATUS_ID).as_deref(),
+            Some("mode Guarded · model Gemini 4 Neon · effort Low")
+        );
+        let mut long = settings();
+        long.config_options[0].choices[0].name = "very long model ".repeat(20);
+        h.send(DirectAgentOutput::SessionMetaUpdated(long));
+        let nodes = test_support::frame(h.cx);
+        // The cut is what keeps the line to one line: without it a name this long wraps, and with real glyph widths
+        // a name that merely fit would make the one-line check pass without testing anything.
+        let lines = crate::session_list::tests::texts_within(&nodes, super::view::STATUS_ID);
+        let cut = lines
+            .iter()
+            .find(|line| line.text.ends_with('…'))
+            .unwrap_or_else(|| panic!("the status line's words are cut: {lines:?}"));
+        let status = nodes
+            .into_iter()
+            .find(|node| node.element_id.as_deref() == Some(super::view::STATUS_ID))
+            .expect("the status line is drawn");
+        let exp = test_support::bounds(h.cx, EXP_ID);
+        let pane = test_support::bounds(h.cx, VIEW_ID);
+        assert!(
+            status.bounds.size.height <= exp.size.height,
+            "the status line {:?} stays one line, as `· exp` {exp:?} is",
+            status.bounds
+        );
+        assert!(
+            exp.right() <= pane.right(),
+            "`· exp` stays inside the pane {pane:?}: {exp:?}"
+        );
+        assert!(
+            cut.visible_bounds.right() <= exp.left(),
+            "the cut words {cut:?} end before `· exp` {exp:?}"
+        );
+    });
 }
 
 /// Why: R-67S0N and R-07RYQ: command names and descriptions and the configuration's names and IDs are the agent's

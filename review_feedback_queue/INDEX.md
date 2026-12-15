@@ -296,9 +296,6 @@ consequences.
 - [`trailing-clear-stale-restored-note.md`](trailing-clear-stale-restored-note.md) — After a clear, a notice can claim
   the empty editor still contains a recovered prompt.
 
-- [`trailing-slash-layout-test.md`](trailing-slash-layout-test.md) — Simulated glyph widths leave actual status line fit
-  untested.
-
 - [`trailing-ready-unread-count.md`](trailing-ready-unread-count.md) — A shorter snapshot on reconnect can reduce the
   unread line count even though you have not read those lines. After Restart it can miss subsequent messages too.
 

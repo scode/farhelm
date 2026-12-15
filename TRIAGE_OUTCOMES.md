@@ -108,37 +108,6 @@
   and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/direct-agent-surface-and-composer.md`.
 
-## trailing-slash-layout-test.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed on main (04a8d5a6) by source inspection; no runtime execution. In
-  crates/gui/farhelm-gui/src/direct_agent/tests.rs:5261-5290, the_status_line_shows_the_model_and_effort_beside_the_mode
-  runs under #[gpui::test] with harness(cx) (TestAppContext, which uses GPUI's fake 0.6em text system) and asserts that
-  a 300-character model name keeps the status line to one line (status.bounds.size.height <= exp.size.height) and keeps
-  `· exp` inside the pane (exp.right() <= pane.right()). This directly contradicts R-VE9DD
-  (crates/gui/farhelm-gui/INTERNALS.md:52-53, 253-259): "Tests whose outcome depends on text layout (wrapping,
-  truncation, the terminal cell grid) use the real text system (`HeadlessAppContext` with a real text system)." No
-  open-question exists on R-VE9DD, the helper crate::launcher::view_tests::with_real_text_system already exists and is
-  used in the same file (tests.rs:1384-1411, the_prompt_caret_and_text_start_two_cells_after_the_mark), and switching
-  the test requires no design choice or spec change. Clearly settled per review_feedback_queue/.agents/triage.md. Basis:
-  All three clearly_settled conditions hold: (a) R-VE9DD in crates/gui/farhelm-gui/INTERNALS.md:253-258 states with no
-  open-question: "Tests whose outcome depends on text layout (wrapping, truncation, the terminal cell grid) use the real
-  text system (`HeadlessAppContext` with a real text system)"; (b) current code on main (04a8d5a6) contradicts it at
-  crates/gui/farhelm-gui/src/direct_agent/tests.rs:5261-5290 by using #[gpui::test] (fake text system) to assert
-  single-line truncation and `· exp` fit; (c) the fix follows directly with no design choice, spec change, or deliberate
-  code choice overturned (wrap the test in crate::launcher::view_tests::with_real_text_system as
-  direct_agent/tests.rs:1384-1411 already does).
-- Decision: Recorded without asking under the clearly settled rule (`review_feedback_queue/.agents/triage.md`,
-  "Preparing each item"). The maintainer subsequently replaced the 100-line size gate with the actual-complexity gate.
-- Completion criteria: Update the_status_line_shows_the_model_and_effort_beside_the_mode in
-  crates/gui/farhelm-gui/src/direct_agent/tests.rs to run under crate::launcher::view_tests::with_real_text_system
-  (matching R-VE9DD and the_prompt_caret_and_text_start_two_cells_after_the_mark), preserving all existing assertions.
-  Size gate: block and return to the maintainer if the change exceeds about 100 lines of diff (code, tests, and docs,
-  excluding TRIAGE_OUTCOMES.md, queue removal, and changelog fragment). If execution reveals significant complexity the
-  plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-  Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
-
 ## trailing-ready-unread-count.md
 
 - Outcome: `fix code`.
