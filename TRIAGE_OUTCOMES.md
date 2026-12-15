@@ -1,35 +1,5 @@
 # Triage outcomes
 
-## trailing-launch-settings-description.md
-
-- Outcome: `fix spec+code`.
-- Assessment: Confirmed on main (`04a8d5a68`). `CONTRACT/session-status-row.md` `R-SEM24` (lines 28-29, 235-236) and
-  `R-X68AF` (lines 53-54, 330-331) say the agent mark, permission hovers, and details-bar command field name the model,
-  effort, and mode "Farhelm applied at launch" / "that Farhelm applied through the agent's protocol at launch". In the
-  GUI, `crates/gui/farhelm-gui/src/permission.rs:49-61` (`ProtocolSettings::of`) reads only the requested launch
-  `selection` from `SessionLaunch::Agent`, and `crates/gui/farhelm-gui/src/session_list/row_marks.rs:226` ("Set through
-  the agent's protocol: model ...") and `crates/gui/farhelm-gui/src/session_pane/details.rs:507` ("Set through the
-  agent's protocol, not this command: model ...") present those requested choices as set. However, in
-  `crates/farhelm-supervisor/src/direct_agent/acp.rs:921-943`, if the agent does not offer the requested model or effort
-  (or refuses it), Farhelm emits a warning ("the agent does not offer {what} ...; it keeps its own") and continues to
-  `Ready` per `crates/farhelm-supervisor/src/direct_agent/CONTRACT.md` `R-ZE9PQ` (lines 591-592). (Note: Guarded
-  permission mode DOES fail the run if not applied per `R-3CZP5`, so the inaccuracy is specifically for model and
-  effort.) Not covered by queued plans, `BUGS.md`, or `review_feedback_queue/FILTER.md`. Note `TODO.md` "Plan decisions
-  to revisit" has an unrelated entry about `/model` and `/effort` slash changes not updating these launch hovers; this
-  finding is about launch-time fallback before any slash command.
-- Decision: Accepted Q2 per-item recommendation (`fix spec+code`: Changing the spec and two hover phrases from
-  "applied"/"Set" to "requested" is tiny, truthful, and avoids adding new protocol/storage state just to echo what the
-  live status line already displays.) on the 2026-12-12 triage page (submission 1). The maintainer requires an
-  actual-complexity gate.
-- Completion criteria: Reword `CONTRACT/session-status-row.md` (`R-SEM24` and `R-X68AF`) and the corresponding GUI hover
-  text in `crates/gui/farhelm-gui/src/session_list/row_marks.rs` and
-  `crates/gui/farhelm-gui/src/session_pane/details.rs` so they describe the stored launch choices as
-  requested/configured at launch (e.g., "Requested through the agent's protocol" / "Launch settings sent through the
-  agent's protocol") rather than promising they were applied, and update the associated unit tests. If execution reveals
-  significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
-  drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/direct-agent-surface-and-composer.md`.
-
 ## trailing-clear-discard-covered.md
 
 - Outcome: `fix code`.

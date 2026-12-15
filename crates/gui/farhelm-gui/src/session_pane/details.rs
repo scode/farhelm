@@ -186,8 +186,9 @@ pub(crate) struct CopyValue {
     pub(crate) raw: HostText,
     /// What the field draws and is named when `shown` would be blank ([`blank_placeholder`]).
     pub(crate) placeholder: Option<SharedString>,
-    /// The launch choices a directly integrated agent takes through its protocol rather than its command line, for the
-    /// command field's hover help ([`crate::permission::ProtocolSettings`]); `None` for every other field and launch.
+    /// The launch choices a directly integrated agent is asked for through its protocol rather than its command line,
+    /// for the command field's hover help ([`crate::permission::ProtocolSettings`]); `None` for every other field and
+    /// launch.
     pub(crate) protocol: Option<crate::permission::ProtocolSettings>,
 }
 
@@ -504,7 +505,9 @@ fn copy_field(id: &'static str, value: CopyValue, feedback: &Entity<CopyFeedback
         .host(&value.raw)
         .text(" — click to copy");
     if let Some(protocol) = &value.protocol {
-        help = help.text(". Set through the agent's protocol, not this command: model ");
+        // Worded as requested, as the row's permission hover is: the agent may keep its own model or effort
+        // (`ProtocolSettings`).
+        help = help.text(". Requested through the agent's protocol, not this command: model ");
         help = match &protocol.model {
             Some(model) => help.host(model),
             None => help.text("default"),

@@ -25,11 +25,15 @@ use crate::host_text::HostText;
 use crate::theme::{Palette, Token};
 
 /// A directly integrated agent's launch choices that its command line does not carry (R-X68AF, R-SEM24): Farhelm
-/// applies the model, the effort and the permission mode through the agent's protocol once it starts (Antigravity
+/// requests the model, the effort and the permission mode through the agent's protocol once it starts (Antigravity
 /// (ACP) runs as a bare `agy acp`), so the recorded command alone would under-describe the launch. The session
 /// details bar's command field names them in its hover help, which costs the bar no width, and the row's
 /// permission hover names them after its stored command. It lives here because both surfaces read it, as both read
 /// the shield.
+///
+/// These are the launch's stored requests, not what the agent ended up using: an unavailable model or effort leaves
+/// the agent on its own model or effort, with a warning (R-A6JEC, R-ZE9PQ), and a later `/model` or `/effort` shows
+/// only in the session's status line. So both surfaces word them as requested, never as set or applied.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ProtocolSettings {
     /// The model as the launch chose it, host text (a custom model is whatever the user typed); `None` for the agent's
@@ -42,7 +46,7 @@ pub(crate) struct ProtocolSettings {
 }
 
 impl ProtocolSettings {
-    /// The protocol-applied choices of `launch`, or `None` when its agent is not directly integrated
+    /// The choices `launch` requested through the agent's protocol, or `None` when its agent is not directly integrated
     /// (`AgentKind::stream_kind`, the one answer to whether a session's main surface is a stream of the agent's
     /// protocol) or the session was not an agent launch. The details bar's command field and the row's permission
     /// hover both name them (R-X68AF).
