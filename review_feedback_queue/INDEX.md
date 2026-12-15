@@ -302,9 +302,6 @@ consequences.
   — Direct-agent view leaks paste/timer tasks on retire, grows `seen_asks`/thoughts unbounded, normalizes away
   whitespace/CRLF in diffs, overwrites plan/meta on rebuild, and mis-toggles reused tool-call drawers.
 
-- [`trailing-clear-stale-capture.md`](trailing-clear-stale-capture.md) — A late status update can temporarily restore an
-  obsolete Restart target and cause a refusal.
-
 - [`trailing-checkpoint-inconsistent-turn.md`](trailing-checkpoint-inconsistent-turn.md) — An inconsistent saved session
   can interrupt recovery in debug builds or replace a turn unexpectedly in release builds.
 

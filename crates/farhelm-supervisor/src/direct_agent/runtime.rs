@@ -2926,7 +2926,7 @@ impl DirectAgentHandle {
     /// lock can give, since input never takes one.
     ///
     /// The reading's core status is computed from the core itself, not the
-    /// published status, which follows it only after the lock is released.
+    /// published status, which catches up only at the core's next publish.
     /// Work the core starts on its own is covered the same way: a prompt
     /// held behind a `/clear` is released while the task feeds the core the
     /// agent's last reply under this lock, so it is either in the reading
@@ -3012,12 +3012,19 @@ impl DirectAgentHandle {
     /// orderly stop leaves the host running with its write-ahead intents in
     /// the checkpoint, for the next runtime to settle, and Delete and
     /// Restart end the agent whatever it was still to be sent.
+    ///
+    /// The watch's borrow ends before the state lock is taken: the `Ref`
+    /// that `wait_for` returns holds the watch for as long as it lives, and
+    /// [`publish_status`] sends on this watch with the state lock held, so
+    /// keeping it across [`with_core`] can deadlock the two.
     #[cfg(test)]
     pub(crate) async fn delivered(&self, deadline: Duration) -> bool {
         let mut unwritten = self.shared.unwritten.subscribe();
-        let waited = tokio::time::timeout(deadline, unwritten.wait_for(|count| *count == 0)).await;
-        matches!(waited, Ok(Ok(_)))
-            && with_core(&self.shared, |core| core.delivered()).unwrap_or(true)
+        let written = matches!(
+            tokio::time::timeout(deadline, unwritten.wait_for(|count| *count == 0)).await,
+            Ok(Ok(_))
+        );
+        written && with_core(&self.shared, |core| core.delivered()).unwrap_or(true)
     }
 
     /// Whether the agent answered its handshake advertising no way to
@@ -3402,6 +3409,21 @@ fn set_link(shared: &Shared, link: Link) {
     });
 }
 
+/// What a test runs inside a publish, given the runtime's shared state
+/// ([`PUBLISH_PROBE`]).
+#[cfg(test)]
+type PublishProbe = Box<dyn FnOnce(&Shared)>;
+
+#[cfg(test)]
+thread_local! {
+    /// A test's look at a publish between reading the core and sending what
+    /// it read ([`publish_status`]): the one moment at which a second
+    /// publisher could overtake the first. Per thread, and taken when it
+    /// runs, so a publish the probe itself starts runs without it.
+    static PUBLISH_PROBE: std::cell::RefCell<Option<PublishProbe>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// Publish the core's fresh events and status.
 fn refresh(shared: &Shared) {
     publish_status(shared, false);
@@ -3410,19 +3432,37 @@ fn refresh(shared: &Shared) {
 /// On adoption, publish Connected and the restored core in one watch
 /// update. Otherwise a reader could mistake the previous core's failure
 /// for evidence about the host that just answered.
+///
+/// Everything is published under the state lock. Events are, so an attach
+/// (which takes the lock too) pairs its snapshot with exactly the events
+/// after it. The status and the unwritten count are, so publishes land in
+/// the order the core reached those states: the input handle and the host
+/// task both publish, and one that read the core and then published after
+/// releasing the lock could overwrite a newer status with its older one.
+/// A conversation a `/clear` had just opened would then be replaced in the
+/// status by the one it left, and the store, which commits the captured
+/// conversation from that status, could write the old one back
+/// (`INTERNALS.md`, R-K32D7). A send waits only while something holds a
+/// borrow of the watch, and the lock order is the one readers of the
+/// status already follow: the state lock first, then the watch, never a
+/// watch borrow held while taking the state lock. That includes the `Ref`
+/// a `wait_for` returns, which borrows the watch for as long as it lives:
+/// a waiter that goes on to take the state lock drops it first, as
+/// [`DirectAgentHandle::delivered`] does.
 fn publish_status(shared: &Shared, adopted: bool) {
-    // Events are published under the lock, so an attach (which takes it
-    // too) pairs its snapshot with exactly the events after it; status is
-    // sent after it is released.
-    let (status, unwritten) = {
-        let mut guard = shared.state.lock().expect("direct agent state lock");
-        let state = &mut *guard;
-        sync_viewers(state);
-        let Some(core) = state.core.as_ref() else {
-            return;
-        };
-        (core.status(), core.intents.len())
+    let mut guard = shared.state.lock().expect("direct agent state lock");
+    let state = &mut *guard;
+    sync_viewers(state);
+    let Some(core) = state.core.as_ref() else {
+        return;
     };
+    let (status, unwritten) = (core.status(), core.intents.len());
+    // The probe sits directly before the sends: its test can see whether
+    // the lock is held here, not whether it stays held until they are done.
+    #[cfg(test)]
+    if let Some(probe) = PUBLISH_PROBE.with(|probe| probe.borrow_mut().take()) {
+        probe(shared);
+    }
     shared.unwritten.send_if_modified(|count| {
         let changed = *count != unwritten;
         *count = unwritten;
