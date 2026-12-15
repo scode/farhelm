@@ -1274,3 +1274,55 @@ text (`plans/.agents/executing.md`, step 10).
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked while landing on 2026-12-15 (claim be01d1).
+
+The landing monitor blocked this plan at landing, before merging anything: none of its twelve PRs (#5644 to #5660) has
+merged, and main holds nothing of it. The stack is rebased onto main and pushed, with the landing's fixes in it (see the
+end), and its checks pass there. The whole stack waits for this answer.
+
+### What is at stake
+
+The finding behind PR #5647 was that pasting a copied file or screenshot into a directly integrated agent's prompt box
+did not attach it: on Wayland the paste saw nothing of another program's clipboard, and on a Mac an image copied with a
+text label pasted the label. The prompt box now reads the clipboard the way the session terminal does, files first, then
+images, then text. On Wayland that read takes a moment (normally a fraction of a second, longer if the other program is
+slow to answer), and your triage asked that text still on its way be dropped if you type, move the cursor, leave the box
+or paste again before it arrives. The pasting rule (R-5W6NH) now says so in its summary line too.
+
+It is not an absolute guarantee: on Wayland, if you paste another program's text and then paste again before the first
+text arrives, the first paste can land and the second is dropped. One text always lands, never both. You would notice
+only if the clipboard changed between the two pastes: you then get the older text. Pressing Ctrl+V twice on the same
+content pastes once, as in every other text field in Farhelm. Relatedly, because plain text is read from the clipboard
+twice (once by the prompt box to rule out files and images, once more by the text-input library that inserts it),
+something copied in that short gap is what lands, even for a single paste; that case does not break the pasting rule and
+needs no decision.
+
+The second read is why: the prompt box hands plain text to the text-input library's own paste, which is what puts one
+line at each cursor when you paste with several cursors, and while the library's read waits a new paste does not cancel
+it. Every other text field in the app behaves the same way, and so did the prompt box before this plan. Both spec
+reviewers at landing flagged that the rule as now worded promises more than the box does; the executor's own final
+reviewers split on it, and the executor's report already asks you about it.
+
+### The question
+
+Is it acceptable that, on Wayland, of two quick pastes of another program's text only one lands and it may be the
+earlier one?
+
+- Accept it and reword the rule (recommended): the pasting rule's summary and detail say that of two pastes still on
+  their way only one lands, and it may be the earlier one, as for every text field today. No code changes. Cost: the
+  "paste again" part of your triage is not fully met: a second quick paste of another program's text does not reliably
+  replace the first.
+- Change the prompt box so a second paste always wins: either go back to inserting the pasted text in the prompt box's
+  own code, which brings back the bug the plan's final review caught (with several cursors, every cursor got the whole
+  text instead of one line each), or write paste handling the text-input library does not provide, which is enough new
+  work to be a follow-up plan of its own.
+
+### What the landing already fixed
+
+The rebase merged one spec paragraph by hand: the slash-menu rule that main rewrote since this plan started now also
+carries this plan's paste change. The landing also made the transcript selection rule say what PRs #5644 and #5651 made
+true: going inert drops the selection, and on a Mac Copy prefers the prompt box's own selection only while the box is
+drawn and focused.
