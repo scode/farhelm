@@ -80,8 +80,8 @@ host text (`crates/gui/farhelm-gui/src/host_text.rs`), and the ticker with local
 - R-0X2W3: A pointer control whose action its owner offers by keyboard may take no focus (today `MarkToggle` and
   `Scrollbar`).
 - R-KNSJK: A region with nothing focusable gets its named tab stop from the component layer's one scroll stop.
-- R-2ZY9Q: Scroll stops take the region role, the inset ring and the scroll keys, and count as text fields for macOS Tab
-  reach.
+- R-2ZY9Q: Scroll stops take the region role (the status role for a direct agent's upload strip), the inset ring and the
+  scroll keys, and count as text fields for macOS Tab reach.
 - R-PQ114: Scroll stops are built on `components::focus_stop`, on a focus handle the caller passes.
 - R-Q56DY: A place where focus rests uses `focus_stop` (or `scroll_stop_on` if it scrolls) on a handle it owns.
 - R-N004A: A stop's keys are its own only while the stop itself holds focus.
@@ -299,9 +299,11 @@ test:crates/gui/farhelm-gui/src/components/tests/scroll_box.rs::a_labelled_box_i
 ### R-2ZY9Q: What a scroll stop is
 
 Scroll stops take the region role, the inset focus ring and the scroll keys (unmodified Up, Down, Page Up, Page Down,
-Space, Home and End). A stop that scrolls sideways (`scroll_stop_on_axis`, for a line too wide to show) also takes Left
-and Right, and its other scroll keys move it sideways. They count as text fields for macOS's Tab reach, so plain Tab
-reaches them whatever the Keyboard navigation setting.
+Space, Home and End). The one exception to the role is a direct agent's upload strip (R-7Q1B1), which takes the status
+role: it is a live status, so a screen reader announces a failure as it arrives (R-R6TZG, R-EDBS2), and as a region it
+would be read only when the user went to it. A stop that scrolls sideways (`scroll_stop_on_axis`, for a line too wide to
+show) also takes Left and Right, and its other scroll keys move it sideways. They count as text fields for macOS's Tab
+reach, so plain Tab reaches them whatever the Keyboard navigation setting.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::the_scroll_keys_scroll_a_dialog_body_through_its_stop,

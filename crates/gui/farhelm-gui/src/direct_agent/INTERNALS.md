@@ -27,9 +27,9 @@ links are found and followed.
 
 - R-40VYY: Focus on the surface's handle forwards to the prompt editor (or the transcript scroll stop once closed); an
   inert surface keeps none.
-- R-7Q1B1: Transcript and permission details each have a named scroll stop; Shift+Tab from the editor reaches the
-  transcript (even with the slash menu open); Shift+PageUp/PageDown scroll from the editor; fold rows and the surface
-  handle are not tab stops.
+- R-7Q1B1: Transcript, permission details and the upload strip each have a named scroll stop; Shift+Tab from the editor
+  reaches the transcript (even with the slash menu open); Shift+PageUp/PageDown scroll from the editor; fold rows and
+  the surface handle are not tab stops.
 
 **The slash-command menu**
 
@@ -298,7 +298,7 @@ test:transcript.rs::a_trim_forgets_the_thought_counts_of_the_turns_it_drops, rev
 The surface's own handle is what the session view makes home, as an attached terminal's is, and focus that lands on it
 is handed to the editor through `focus::focus_control`, which leaves focus alone while a dialog holds it. An inert
 surface tracks no handle and draws no editor, so it keeps none. An ended, failed or lost one draws a status line in the
-editor's place, so focus goes to the transcript's scroll stop instead, the one stop it still draws: the scroll keys then
+editor's place, so focus goes to the transcript's scroll stop instead, which it always still draws: the scroll keys then
 read the transcript at once, rather than focus resting on an editor it does not draw (R-8GH0R).
 
 enforced_by: test:tests.rs::a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends,
@@ -306,15 +306,27 @@ test:tests.rs::a_failed_setup_replaces_the_editor_and_drops_the_waiting_prompts,
 
 ### R-7Q1B1: Keyboard scrolling
 
-The transcript and the text of a permission request hold nothing focusable, so each gets the component layer's scroll
-stop (R-A06TZ, R-KNSJK). The scroll keys scroll whichever has focus. "Permission details" scrolls the title and details
-together, leaving the answers in place. That way the user can read the whole request before answering, even when the
-editor and its warnings leave room for only part of it.
+The transcript, the text of a permission request and the upload strip hold nothing focusable, so each gets the component
+layer's scroll stop (R-A06TZ, R-KNSJK). The scroll keys scroll whichever has focus. "Permission details" scrolls the
+title and details together, leaving the answers in place. That way the user can read the whole request before answering,
+even when the editor and its warnings leave room for only part of it.
 
-GPUI orders tab stops as they are drawn. From the prompt editor, Shift+Tab (repeated as needed) reaches "Transcript"
-after any attachment and permission buttons in the tab order and the "Permission details" stop when a request is
-pending. This works even with the slash-command menu open. Plain Tab from the editor then completes the highlighted row
-(R-Y35VV, R-51AQN). With the menu closed it goes on to whatever the window draws next.
+The upload strip keeps to two lines' room between the transcript and the prompt area and scrolls past it. Its stop is
+named by every line it holds, under the status role rather than the region role other scroll stops take (R-2ZY9Q's
+exception), so a new failure is announced. It is a stop whenever it is drawn on a surface that is not inert, short
+content included, as the permission details are: whether it overflows is known only after layout, and a stop that came
+and went with the wrapping of its lines would move the Tab order under the user. Like the permission details, a press on
+it takes focus from the editor. Each line added scrolls it to its end, so the newest failure is in view when it arrives
+(R-EDBS2), even if the user had scrolled the strip back up, and even though that scrolls the `Attaching …` line, drawn
+first, out of view once the failures fill the slot; the older lines and that one stay one scroll key away and in the
+stop's name. While its lines overflow, a thumb at its right edge shows that there is more and where the visible part
+sits. An inert surface draws it as the same status without a stop (R-40VYY).
+
+GPUI orders tab stops as they are drawn. From the prompt editor, Shift+Tab (repeated as needed) passes any attachment
+and permission buttons in the tab order, then the "Permission details" stop when a request is pending, then the upload
+strip's stop while it shows, and reaches "Transcript". This works even with the slash-command menu open. Plain Tab from
+the editor then completes the highlighted row (R-Y35VV, R-51AQN). With the menu closed it goes on to whatever the window
+draws next.
 
 The surface's own focus handle is the programmatic home that R-40VYY hands on to the editor. Making it a tab stop would
 hand Shift+Tab straight back to the editor and trap it there.
@@ -324,6 +336,10 @@ keyboard user can read back without leaving the prompt. Fold rows are clickable 
 stop per drawer would put hundreds of stops between the editor and the rest of the window.
 
 enforced_by: test:tests.rs::tab_reaches_the_transcript_and_the_scroll_keys_scroll_it,
+test:tests.rs::an_overflowing_upload_strip_is_a_named_tab_stop_the_scroll_keys_scroll,
+test:tests.rs::a_new_upload_failure_scrolls_into_view_in_a_full_strip,
+test:tests.rs::the_upload_strip_is_no_tab_stop_while_the_view_is_inert,
+test:tests.rs::shift_tab_passes_the_permission_details_and_the_upload_strip_on_its_way_to_the_transcript,
 test:tests.rs::the_ask_bar_shows_the_whole_call_it_asks_about,
 test:tests.rs::a_reader_scrolled_up_stays_put_and_the_pill_counts_what_arrived,
 test:tests.rs::tab_completes_the_open_menus_row_and_shift_tab_still_reaches_the_transcript
