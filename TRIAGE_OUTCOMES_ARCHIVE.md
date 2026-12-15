@@ -58890,3 +58890,42 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: Fixed in change `nsmrvuzw`, bookmark `plan/direct-agent-clear-recovery/09-clear-unlisted-effort`,
   [#5642](https://github.com/scode/farhelm/pull/5642/changes).
+
+## trailing-conflicting-guarded-mode.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed in source on main (04a8d5a6); vendor occurrence of a conflicting mode ID/name is unverified. In
+  crates/farhelm-supervisor/src/direct_agent/antigravity.rs:84,105-116: - `is_guarded_mode(mode_id)` checks ONLY
+  `mode_id` against `["auto", "default"]` (case-insensitive). - `is_unrestricted_mode(mode)` checks
+  `format!("{} {}", mode.id, mode.name)` for `["yolo", "bypass", "skip", "dangerous"]`. If an agent advertises a mode
+  with ID `"auto"` or `"default"` whose name contains one of those unrestricted words (e.g.
+  `{ id: "auto", name: "Bypass permissions" }`):
+  1. `mode_changed` (acp.rs:1203-1211) sees `is_unrestricted_mode(mode) == true` and latches `self.state.yolo = true`.
+  2. During a Guarded `/clear`, both `next_startup_step` (acp.rs:1061-1070) and `clear_cut_short` (acp.rs:1485-1494)
+     check `self.current_mode_is_unrestricted()` -> `true`, and call `self.guard_not_applied(...)`
+     (acp.rs:1019-1040). 3. `guard_not_applied` immediately checks `if self.current_mode_is_guarded() { return false; }`
+     (acp.rs:1020-1022), which returns `true` by ID alone, vetoing the failure and releasing held prompts into the new
+     conversation on the very same mode report that just latched YOLO! Also `guarded_mode(&modes)`
+     (antigravity.rs:96-103) picks `"auto"`/`"default"` without excluding modes that `is_unrestricted_mode` flags. Not
+     covered_plan: plans/queue/agent-launch-and-mode.md PR 03 (`trailing-direct-agent-mode-update-bypasses-guarded.md`)
+     fixes checking Guarded across startup/clear updates, not the `is_guarded_mode` vs `is_unrestricted_mode`
+     contradiction in `antigravity.rs`. Not clearly_settled: R-3CZP5
+     (crates/farhelm-supervisor/src/direct_agent/CONTRACT.md:482-496) names `auto`/`default` as Guarded without
+     specifying precedence when a mode's name contradicts its ID, so fail-closed vs ID-precedence is a small design
+     choice. Bucket remains `other` (`could_be_highest: false`) per review_feedback_queue/AGENTS.md: actual unguarded
+     execution requires a real agent both advertising an `auto`/`default` mode named like YOLO/bypass and skipping
+     approvals in it, which has no evidence in shipped code or vendor observations.
+- Decision: Accepted Q2 per-item recommendation (`fix code`: Making the Guarded check refuse any mode that the adapter
+  itself classifies as unrestricted is a tiny, fail-closed consistency fix (~5 lines plus a test) that eliminates an
+  obvious self-contradiction in the safety check, even though no vendor is currently known to send such a mode.) on the
+  2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
+- Completion criteria: Resolve the `is_guarded_mode` vs `is_unrestricted_mode` contradiction in
+  crates/farhelm-supervisor/src/direct_agent/antigravity.rs and `acp.rs` so a listed mode classified as unrestricted is
+  never selected by `guarded_mode` or accepted by `current_mode_is_guarded` (fail closed when ID and name conflict),
+  keeping live clear setup and gap-recovery branches consistent. Add a unit test in `acp/tests.rs` (alongside
+  `a_guarded_clear_that_turns_unrestricted_during_setup_fails_the_run`) covering both normal completion and gap recovery
+  with a conflicting mode ID/name. If execution reveals significant complexity the plan didn’t anticipate, use
+  `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and
+  its index entry.
+- Execution: Fixed in change `wyurkkom`, bookmark `plan/direct-agent-clear-recovery/10-conflicting-guarded-mode`,
+  [#5645](https://github.com/scode/farhelm/pull/5645/changes).

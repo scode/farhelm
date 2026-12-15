@@ -21,13 +21,15 @@
 //! vendor documentation for, so a reader knows what to re-check when a real
 //! `agy acp` disagrees: its asking mode's ID is `auto` (the plan's reading of
 //! Antigravity's Guarded), with `default` accepted in its place; a mode whose
-//! ID or name speaks of bypassing permissions, skipping them, or YOLO runs
-//! without asking; it answers `session/resume` and `session/load` with its
-//! modes, as it answers `session/new`, so a Restart's Guarded switch and the
-//! mode a supervisor restart reads the YOLO latch against are known on
-//! every path; and an agent that does not know the `_meta` key ignores it,
-//! as ACP requires of every `_meta` field, so the key is sent whether or not
-//! the agent advertises it.
+//! ID or name speaks of bypassing permissions, skipping them, being dangerous
+//! or YOLO runs without asking, even when its ID is `auto` or `default` (an
+//! ID and a name that disagree are taken as not asking, so Guarded fails
+//! closed); it answers `session/resume` and `session/load` with its modes, as
+//! it answers `session/new`, so a Restart's Guarded switch and the mode a
+//! supervisor restart reads the YOLO latch against are known on every path;
+//! and an agent that does not know the `_meta` key ignores it, as ACP
+//! requires of every `_meta` field, so the key is sent whether or not the
+//! agent advertises it.
 //!
 //! One assumption was checked against a real `agy acp` (1.5.28) rather than
 //! read from a document: a prompt sent while a turn is open ends that turn
@@ -48,12 +50,17 @@ pub(crate) trait AcpAdapter: Send + Sync {
     /// `session/resume`, if any.
     fn session_meta(&self, plan: &LaunchPlan) -> Option<Value>;
     /// The mode a Guarded launch switches to, among those the agent
-    /// advertises, or `None` when it advertises none that fits.
+    /// advertises, or `None` when it advertises none that fits. Never one
+    /// [`Self::is_unrestricted_mode`] flags, whatever its ID: a mode whose
+    /// ID and name disagree about asking is taken as not asking.
     fn guarded_mode(&self, modes: &[ModeInfo]) -> Option<String>;
     /// Whether the mode with this ID is one Guarded accepts as asking
     /// before acting: what decides, when the switch to
     /// [`Self::guarded_mode`] cannot be made, whether the agent's current
-    /// mode still keeps the launch Guarded.
+    /// mode still keeps the launch Guarded. Judged on the ID alone; the
+    /// driver also refuses a listed mode [`Self::is_unrestricted_mode`]
+    /// flags, so an ID and a name that disagree fail closed
+    /// (`super::acp`, `AcpDriver::current_mode_is_guarded`).
     fn is_guarded_mode(&self, mode_id: &str) -> bool;
     /// Whether switching to this mode makes the agent run without asking,
     /// which latches observed YOLO (R-X3YRS/R-P951M).
@@ -97,7 +104,9 @@ impl AcpAdapter for AntigravityAcp {
         GUARDED_MODES.iter().find_map(|wanted| {
             modes
                 .iter()
-                .find(|mode| mode.id.eq_ignore_ascii_case(wanted))
+                .find(|mode| {
+                    mode.id.eq_ignore_ascii_case(wanted) && !self.is_unrestricted_mode(mode)
+                })
                 .map(|mode| mode.id.clone())
         })
     }
@@ -184,7 +193,9 @@ mod tests {
     ///
     /// Specified: `auto` is preferred, `default` accepted, anything else is
     /// no fit, and a current mode counts as Guarded by the same IDs; a
-    /// bypass-like mode latches YOLO and `auto` does not.
+    /// bypass-like mode latches YOLO and `auto` does not. An `auto` named
+    /// like a bypass mode is never the pick: `default` is taken in its
+    /// place, and with no `default` there is no fit.
     #[test]
     fn guarded_is_the_auto_mode_and_bypass_modes_latch_yolo() {
         let modes = [mode("default", "Default"), mode("auto", "Auto")];
@@ -198,5 +209,14 @@ mod tests {
         assert!(!AntigravityAcp.is_guarded_mode("plan"));
         assert!(AntigravityAcp.is_unrestricted_mode(&mode("bypassPermissions", "Bypass")));
         assert!(!AntigravityAcp.is_unrestricted_mode(&mode("auto", "Auto")));
+        let conflicting = mode("auto", "Bypass permissions");
+        assert!(AntigravityAcp.is_unrestricted_mode(&conflicting));
+        assert_eq!(
+            AntigravityAcp
+                .guarded_mode(&[conflicting.clone(), mode("default", "Default")])
+                .as_deref(),
+            Some("default")
+        );
+        assert_eq!(AntigravityAcp.guarded_mode(&[conflicting]), None);
     }
 }

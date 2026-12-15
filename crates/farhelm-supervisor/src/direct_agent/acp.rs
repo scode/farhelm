@@ -1903,13 +1903,27 @@ impl AcpDriver {
     }
 
     /// Whether the agent's current mode is one Guarded accepts, as far as
-    /// this driver knows: `false` when the agent named no current mode.
+    /// this driver knows: `false` when the agent named no current mode, and
+    /// when the mode is listed as one that runs without asking even though
+    /// its ID is one Guarded accepts (`CONTRACT.md`, R-3CZP5). Such a mode
+    /// also latches YOLO on a switch ([`Self::mode_changed`]); accepted
+    /// here, the same report that latched would keep a Guarded clear going
+    /// and release its held prompts into that mode.
+    ///
+    /// The listed mode is matched ignoring ASCII case, as the adapter
+    /// matches Guarded's IDs: a current mode `Auto` next to a listed `auto`
+    /// named like a bypass mode is refused too. The YOLO latch keeps its
+    /// exact match ([`Self::current_mode_is_unrestricted`]): whether a report
+    /// that differs from a listed ID only in case should latch was not part
+    /// of this change, and only the guard was made to err toward refusing.
     fn current_mode_is_guarded(&self) -> bool {
-        self.state
-            .meta
-            .current_mode
-            .as_deref()
-            .is_some_and(|mode| self.adapter.is_guarded_mode(mode))
+        let Some(current) = self.state.meta.current_mode.as_deref() else {
+            return false;
+        };
+        self.adapter.is_guarded_mode(current)
+            && !self.state.meta.modes.iter().any(|mode| {
+                mode.id.eq_ignore_ascii_case(current) && self.adapter.is_unrestricted_mode(mode)
+            })
     }
 
     /// Fail a Guarded launch unless the current mode asks before acting
