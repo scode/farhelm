@@ -1,6 +1,6 @@
 # Trailing code review checkpoint
 
-Last reviewed commit: `fd420b4433d26e7b688db05d842c1979532731c4`
+Last reviewed commit: `847c8a9bd7b5b2deb3766e8dfa6d66dd9a8b5f90`
 
 This is the exclusive starting point for the next trailing code review of `main`. Advance it only after completing the
 procedure in `review_feedback_queue/.agents/trailing-review.md`, together with any resulting queue updates. A proposed
@@ -9,53 +9,56 @@ checkpoint reaches `main` only when its review-result PR is merged.
 This file holds only the checkpoint and the latest run's completion record. Earlier runs' records are in
 `review_feedback_queue/TRAILING_REVIEW_HISTORY.md`.
 
-## Review through fd420b44
+## Review through 847c8a9b
 
-The review covers `eb65f30ac97ace103892d916d4adaabb1ef9858b..fd420b4433d26e7b688db05d842c1979532731c4`. Of 13 commits (0
-merge commits), 4 touched product code, tests or the spec tree (`#5605`, `#5607`, `#5608`, `#5611`). The other 9 touched
-only excluded material. The inventory classifies all 286 per-commit paths. The 62 in scope (40 product code and tests,
-22 spec tree, 0 maintainer tooling) are preserved as per-commit patches (15,220 raw diff lines; 15,280 lines / 876,052
-bytes with commit headers; 0 binary patches). The 224 excluded paths are release prose (117), review bookkeeping (86),
-plans and reports (9), history (5), ordinary documentation (4), triage ledgers (2) and TODO and flake records (1).
+The review covers `fd420b4433d26e7b688db05d842c1979532731c4..847c8a9bd7b5b2deb3766e8dfa6d66dd9a8b5f90`. Of 43 commits (0
+merge commits), 32 touched product code, tests, executable maintainer tooling or the spec tree. The other 11 touched
+only excluded material. The inventory classifies all 337 per-commit paths. The 128 in scope (92 product code and tests,
+32 spec tree, 4 maintainer tooling) are preserved as per-commit patches (14,405 raw diff lines / 813,907 bytes; 15,299
+lines / 853,495 bytes with commit headers; 0 binary patches). The 209 excluded paths are review bookkeeping (80), triage
+ledgers (62), release prose (28), plans and reports (19), history (19) and ordinary documentation (1).
 
-All 15,280 mandatory patch lines (876,052 bytes) matched the delivery audits with zero missing ranges, zero rejected
-packets and zero unfinished calls. One group (`supervisor-queue-proto-core`) reported two harmless `unrecognized` audit
-records (`step_update:checkpoint` and one non-evidence `agy_envelope:run_command`) that were inspected and carried no
-missed reads. Each Antigravity CLI (`agy -p`) session used `gemini-4-neon` at high effort. All 15 turns completed across
-5 functional groups. Every group synthesized on turn 2 with cross-group inputs, then ran discovery on turn 3 returning
-an explicit empty pass after its last cross-group input. The search counts list newly verified findings per discovery
-pass. No open leads, unread ranges or pending cross-group inputs remained, and the run ended quiescent. These are source
-and contract checks only.
+All 15,299 mandatory patch lines (853,495 bytes) matched the delivery audits with zero missing ranges, zero rejected
+packets and zero unfinished calls. One group (`slash-menu-origin-ui-and-tooling`) reported one harmless `unrecognized`
+audit record (`agy_envelope:run_command` on turn 1) that was inspected and carried no missed reads. Each Antigravity CLI
+(`agy -p`) session used `gemini-4-neon` at high effort. All 13 turns completed across 4 functional groups. Every group
+synthesized on turn 2 with cross-group inputs, then ran discovery passes until an explicit empty pass after its last
+cross-group input (`clear-recovery-and-status` found `f3` on turn 3 and returned an explicit empty pass on turn 4). The
+search counts list newly verified findings per discovery pass. No open leads, unread ranges or pending cross-group
+inputs remained, and the run ended quiescent. These are source and contract checks only.
 
-| Group                                                                                                       | Patch lines | `agy` session                        | Turns | New per search |
-| ----------------------------------------------------------------------------------------------------------- | ----------: | ------------------------------------ | ----: | -------------- |
-| supervisor-queue-proto-core — Supervisor prompt queue core, protocol, helm attention, service wiring, specs |        3278 | cd95200f-ad02-49ab-b2a6-ac46a2f303fd |     3 | 0              |
-| supervisor-queue-unit-tests — Proto, helm-client, supervisor unit/checkpoint/service tests & macOS fixtures |        2784 | 9d0473a2-7ae7-443d-bea0-47a4278cb101 |     3 | 0              |
-| gui-direct-agent-view — GUI direct-agent prompt submission, transcript rendering, session pane, GUI specs   |        3270 | cf79209a-737e-482d-a36e-c334754116a0 |     3 | 0              |
-| gui-direct-agent-tests — GUI direct-agent unit test suite updates for host-side prompt queue                |        4437 | 89f3ed63-0b19-449e-b04e-7c5270048ccd |     3 | 0              |
-| cross-layer-integration-tests — GUI terminal-set tests and end-to-end direct-agent prompt queue tests       |        1511 | 188d555e-20f6-401b-93fb-011e14cb891e |     3 | 0              |
+| Group                                                                                                                          | Patch lines | `agy` session                        | Turns | New per search |
+| ------------------------------------------------------------------------------------------------------------------------------ | ----------: | ------------------------------------ | ----: | -------------- |
+| prompt-history-and-editor — Prompt history recall, draft preservation, and editor undo across slash completion                 |        3380 | 7841248e-2089-4d98-abd9-d8a5ccda5198 |     3 | 0              |
+| clear-recovery-and-status — Supervisor direct-agent `/clear` recovery, oversize replies, checkpoints, settings & status row    |        3951 | 60fe9b26-d791-4b6b-8280-ca05fd2c2cfb |     4 | 1, 0           |
+| slash-menu-guards-and-focus — Slash-menu presentation/reconnect guards, click/focus/layer dismissal, hover & choice commands   |        3991 | e3eab538-68bb-4946-9c00-e2e9ba0767dd |     3 | 0              |
+| slash-menu-origin-ui-and-tooling — Slash-menu origin badges, host-text typing, layout/a11y/status-line UI & docs-shots scripts |        3977 | fdf6bd1f-0c3f-4cf8-ab96-3855ce3d79d3 |     3 | 0              |
 
-Reviewers logged 17 active findings and 29 set-aside candidates (zero withdrawn, zero open leads). Consolidation yielded
-11 deduplicated verified finding groups, zero unverified-after-investigation groups and 29 excluded candidate groups,
-with zero undispositioned, stale or conflicting records.
+Reviewers logged 14 active findings and 23 set-aside candidates (zero withdrawn, zero open leads). Consolidation yielded
+13 deduplicated verified finding groups (combining `slash-menu-origin-ui-and-tooling/f2` and
+`slash-menu-guards-and-focus/f4` on the `PlacedPopover` missing-redraw root cause), zero unverified-after-investigation
+groups and 23 excluded candidate groups, with zero undispositioned, stale or conflicting records.
 
-The independent drop-check register (`register.json`) had 0 entries (zero withdrawals, zero `proposed_drop` records,
-zero lowered consequences and zero commissioner drops), so no drop-check consultation was required.
+The independent drop-check register (`register.json`) had 1 entry: `DR1` (`slash-menu-guards-and-focus/f3`, `highest`,
+proposed drop under `R-5NHH8`). Fresh-context consultation (`2dc2169b-ecfc-4e73-a48b-f664589a74c5`) returned `DISAGREE`
+because `R-51AQN` names the reconnect click guard under `R-G9KB0` without citing `R-5NHH8` or stating a drawn-only
+accepted gap (unlike `R-51AQN:381` elsewhere in the same rule), so `f3` was retained as
+`trailing-slash-click-reconnect-guard-unpresented.md`.
 
-The queue extends 0 existing items and adds 11 new items (0 `highest`, 2 `high`, 9 `other`). During rebase onto `main`
-before merge, `#5620` (`27185613`) fixed the `put_back()` half of `gui-direct-agent-view/f3` and removed
-`trailing-direct-restore-overwrites-history-browse-draft.md`; the remaining unfixed `DirectAgentView::escape()` half is
-recorded as `trailing-escape-retracts-during-empty-history-walk.md`. Per the unattended bucketing rule, uncertain
-buckets were placed in the higher bucket with the uncertainty recorded in each feedback file: `high`/`other` for
-`trailing-bind-run-single-prompt-reached-supervisor.md` (`gui-direct-agent-view/f1` + `gui-direct-agent-tests/f3`) and
-`trailing-escape-frame-reuse-across-reconnect-and-overlays.md` (`gui-direct-agent-view/f6` +
-`gui-direct-agent-tests/f1`, scoped to the uncovered remainder beyond
-`trailing-parked-direct-agent-keeps-armed-state.md`'s `tab_hidden()` / `SessionPane::park` coverage).
+The queue extends 1 existing item (`trailing-escape-retracts-during-empty-history-walk.md`, adding the `R-DBDAA` wording
+gap left after `#5620` from `prompt-history-and-editor/f4`) and adds 12 new items (5 `highest`, 3 `high`, 4 `other`).
+Per the unattended bucketing rule, uncertain buckets were placed in the higher bucket with the uncertainty recorded in
+each feedback file: `highest`/`high` for `trailing-tab-completes-unseen-moved-slash-default.md`
+(`slash-menu-guards-and-focus/l1`) and `trailing-moved-default-refusal-retires-on-pre-refusal-frame.md`
+(`slash-menu-guards-and-focus/f2`), `highest`/`high`/`other` for
+`trailing-put-back-leading-space-lookalike-unescaped.md` (`prompt-history-and-editor/f1`), and `high`/`other` for
+`trailing-reopened-choice-menu-unhighlighted.md` (`slash-menu-guards-and-focus/l2`).
 
-Private run `eb3a347b-f6e7-4660-8130-28db9ff8cef3` holds `inventory.tsv`, `in-scope-commits.json`, `commits-all.txt`,
-`groups-plan.json`, `current.json`, `dispositions.jsonl`, `consolidated.json`, `consolidated.md`, `register.json` (0
-entries) and `metrics-summary.json`. Each group directory holds `source.patch`, `manifest.json`, `brief.md`,
-`findings.jsonl`, `record.json`, `progress.md`, `conversation_id` and the turn prompts, streams, replies and
-`turnN.audit.json` reports (turn 3 is the final audit and empty discovery pass). Cumulative primary reviewer usage
-across the 5 sessions (latest `result.usage` per session) was 5,589,502 uncached input tokens, 92,353,859 cache-read
-tokens and 427,628 output tokens (274,557 thinking).
+Private run `e1bf850f-3543-4a79-93dd-fee336dbfec0` holds `inventory.tsv`, `in-scope-commits.json`, `commits-all.txt`,
+`groups-plan.json`, `current.json`, `dispositions.jsonl`, `consolidated.json`, `consolidated.md`, `register.json` (1
+entry), `drop-check-verdict.md` and `metrics-summary.json`. Each group directory holds `source.patch`, `manifest.json`,
+`brief.md`, `findings.jsonl`, `record.json`, `progress.md`, `conversation_id` and the turn prompts, streams, replies and
+`turnN.audit.json` reports (turn 3 is the final audit and empty discovery pass for the three GUI/tooling groups; turn 4
+is the final audit and empty discovery pass for `clear-recovery-and-status`). Cumulative primary reviewer usage across
+the 4 sessions (latest `result.usage` per session) was 4,058,130 uncached input tokens, 82,307,737 cache-read tokens and
+394,443 output tokens (250,305 thinking).

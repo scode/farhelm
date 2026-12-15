@@ -184,6 +184,30 @@ consequences.
   another session or shell tab wipes the kept slash pick before the switch occurs, letting Enter run Farhelm's `/clear`
   on return.
 
+- [`trailing-history-walk-hidden-slash-drops-pick.md`](trailing-history-walk-hidden-slash-drops-pick.md) — Starting a
+  history walk (`DirectAgentView::browse`) while the slash menu is open-but-hidden (`lacks_room`) drops the live pick
+  from `Browse` and `PromptDraft`, letting Enter run Farhelm's `/clear` and discard host-queued prompts.
+
+- [`trailing-tab-completes-unseen-moved-slash-default.md`](trailing-tab-completes-unseen-moved-slash-default.md) —
+  `DirectAgentView::complete_slash` skips `in_view` and `moved_default` when `highlighted` is `None`, letting Tab+Enter
+  bypass the default guard and run an unseen swapped command or scrolled-out-of-view `/clear` (borderline
+  `highest`/`high`).
+
+- [`trailing-moved-default-refusal-retires-on-pre-refusal-frame.md`](trailing-moved-default-refusal-retires-on-pre-refusal-frame.md)
+  — `Slash::moved_default_held` and `in_view` ignore `Frame::refusals`, retiring `"Choose again"` and letting Enter send
+  on a pre-refusal shown frame when the agent restores the seen default before the refusal frame is admitted (borderline
+  `highest`/`high`).
+
+- [`trailing-put-back-leading-space-lookalike-unescaped.md`](trailing-put-back-leading-space-lookalike-unescaped.md) —
+  `slash::put_back` returns early on leading whitespace when `!hidden(possible)` before running `advertised_name`,
+  displaying a leading-space literal-escape command identically to a hidden-character look-alike on `Sent::Unknown`
+  recall (borderline `highest`/`high`/`other`).
+
+- [`trailing-slash-click-reconnect-guard-unpresented.md`](trailing-slash-click-reconnect-guard-unpresented.md) —
+  `#5618`'s reconnect click guard (`DrawnIn::connection`) checks the drawn frame rather than a presented frame, so a
+  key-triggered dirty draw after a reconnect snapshot admits a `/clear` click before the new transcript is presented
+  (retained after `DR1` `DISAGREE`; related to `trailing-slash-menu-click-on-unshown-frame.md`).
+
 ## High priority: material UX degradation
 
 - [`trailing-direct-agent-inert-surface-leaks-focus-and-links.md`](trailing-direct-agent-inert-surface-leaks-focus-and-links.md)
@@ -274,6 +298,20 @@ consequences.
   — `escape_frame` omits `self.connection` and clears on `stream_changed()` / `reconnecting()` / `inert`, letting Escape
   retract an unseen prompt after supervisor-restart ID reuse or cancel an unseen turn behind covering overlays
   (borderline `high`/`other`; `tab_hidden()`/`park` overlap `trailing-parked-direct-agent-keeps-armed-state.md`).
+
+- [`trailing-dropped-line-info-end-off-by-one.md`](trailing-dropped-line-info-end-off-by-one.md) — Off-by-one in
+  `Core::dropped_line` passes inclusive `line_start` to `unsent_through` (`<= Info::end`), misclassifying an overlong
+  (>4 MiB) reply starting at `Info::end` as predating an adopted unwritten `/clear` and leaving `/clear` wedged.
+
+- [`trailing-post-gap-overlong-stdout-silently-dropped.md`](trailing-post-gap-overlong-stdout-silently-dropped.md) — An
+  overlong (>4 MiB) stdout reply arriving as the first line after a journal gap (`stdout.skipping == true`) bypasses
+  `Lines::overflows` and `Lines::feed` dropping, dropping silently with no warning or recovery and wedging startup or
+  `/clear`.
+
+- [`trailing-reopened-choice-menu-unhighlighted.md`](trailing-reopened-choice-menu-unhighlighted.md) — When the choice
+  menu reopens over a withdrawn Tab-completed choice-named agent command (`#5649`), `composer_changed` assigns the agent
+  row ID to `highlighted`, leaving no choice highlighted and breaking Tab and non-exact-filter Enter (borderline
+  `high`/`other`).
 
 ## Other: correctness, diagnostics, cleanup, or convenience
 
@@ -797,4 +835,25 @@ consequences.
 
 - [`trailing-escape-retracts-during-empty-history-walk.md`](trailing-escape-retracts-during-empty-history-walk.md) —
   `DirectAgentView::escape` omits `self.history.is_none()`, so pressing Escape on an empty attachment-only history entry
-  still retracts a queued prompt into prompt history and drops its attachments (`put_back` half fixed in `#5620`).
+  still retracts a queued prompt into prompt history and drops its attachments (`put_back` half fixed in `#5620`;
+  `R-DBDAA` still omits active history walks).
+
+- [`trailing-resent-typed-prompt-upgraded-to-command.md`](trailing-resent-typed-prompt-upgraded-to-command.md) —
+  `Completed::sent_name` does not distinguish `first_word`/`fallback` prompt guards from actual command completions,
+  upgrading resent recalled typed prompts matching an advertised literal `<U+` command to `Sent::Command` and escaping
+  `<U+` on next recall.
+
+- [`trailing-is-notification-head-null-method-and-result.md`](trailing-is-notification-head-null-method-and-result.md) —
+  `is_notification_head` marks `"result"`/`"error"` as notification payload and accepts `"method": null`, misclassifying
+  an overlong JSON-RPC response with explicit null `method` ahead of `result`/`error`/`params` and trailing `id` as a
+  notification and skipping lost-output recovery.
+
+- [`trailing-status-line-hints-highlighted-row-when-none.md`](trailing-status-line-hints-highlighted-row-when-none.md) —
+  `status_line_element` displays `"Enter runs the highlighted row · Tab completes it · Esc closes the menu"` whenever
+  the slash menu is open, even when no row is highlighted (empty menu, withdrawn pick, or `#5641` omitting the sole
+  advertised setting).
+
+- [`trailing-slash-menu-hide-missing-redraw.md`](trailing-slash-menu-hide-missing-redraw.md) — Hiding an open slash menu
+  below `MENU_MIN_ROOM` during `PlacedPopover::prepaint` schedules no follow-up `DirectAgentView` redraw, leaving
+  status-line key hints (`R-P8XKC`) and `#5614`'s moved-default `"Choose again"` note (`R-51AQN`) stuck on screen
+  indefinitely in an idle session.
