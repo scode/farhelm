@@ -346,3 +346,70 @@ the last delivery".
   changelog wording. All of these were fixed and checked locally; the fixes brought no further rules into scope.
 
 The reviews also recorded items that need nothing now; they are under "Open questions and possible follow-ups".
+
+### Landing
+
+#### What else landed, and how it met this plan
+
+This is the plan's second landing attempt. The first one rebased the stack onto a main that had gained other plans'
+changes to the same prompt box (the slash-menu work, `/clear` recovery and the last part of the prompt-history work),
+reviewed it, and then blocked over the Wayland double-paste wording before merging anything; the report's "Since the
+last delivery" section describes those merges and the first attempt's fixes. The executor then rebuilt the stack on that
+rebased version, reworded the pasting rule as the answer asked, and moved it onto the newest main.
+
+Since the executor's final rebase, main gained only queue bookkeeping (this plan's own delivery). This plan was the only
+one in the round. The rebase applied with no conflict, and each PR's own changes were identical before and after it.
+Neither side changed the wire protocol or a database schema.
+
+#### Fixes the landing made
+
+None in this landing. The fixes from the first attempt (the hand-merged slash-command paragraph, three stray blank lines
+in bookkeeping files, and the transcript-copy rule's summary and detail) are in the stack as delivered and are listed in
+the report.
+
+#### Reviews at landing
+
+The landing's spec-compliance review was skipped, because all four conditions for skipping it on a clean rebase held:
+the executor's whole-stack review before this delivery covered the reworded pasting rule and left nothing unresolved
+(two wording fixes, corrected locally); this plan was the only one in the round; main gained only queue bookkeeping
+since the stack's base; and the rebase changed nothing in the stack's own diff, checked by comparing the diffs before
+and after it. The first attempt's spec review had covered everything else in the stack, and its only open finding was
+the double-paste wording the answer settled. I also read the rewording against the answer: the rule's summary and
+detail, the history entry, the code comments, one test's description and the release-note draft all match it, and
+nothing in the stack still promises that a second paste always replaces the first.
+
+The check for interactions with other plans' changes on main (the cross-plan review) had nothing new to compare: nothing
+outside queue bookkeeping reached main since the stack's base. In the first attempt, I and an independent reviewer had
+checked the stack against everything main gained up to then, and found no functional interaction.
+
+#### Things you should know
+
+- **One follow-up in the report is already done.** Its list of small spec tidy-ups says the transcript-copy rule's
+  summary omits going inert (R-NZ6AQ); the first landing attempt added that, as the report's "Since the last delivery"
+  says. Nothing else in the report was made untrue by the landing.
+- **Two small items from the first attempt's cross-plan reviewer, recorded only here:**
+  - Pasting over a prompt recalled from history, while still walking the history, can leave the "back in the editor"
+    note showing after the put-back prompt it names is gone. It is another edge of the note's lifetime, which the
+    report's "Things you should know" already lists.
+  - A code comment that another plan added on main still says Shift+Tab from the prompt box goes to the transcript; with
+    this plan, Shift+Tab can now stop on the upload-error row before reaching the transcript. That is the same gap as
+    the report's docs follow-up for the keyboard shortcut pages, and could be fixed with it.
+
+#### Checks
+
+Checks run now, on the plan's rebased stack: on the arm64 Linux test worker,
+`cargo clippy -p farhelm-gui -p farhelm-proto --all-targets -- -D warnings` (clean); locally,
+`python3 -B scripts/spec-for check` (0 errors), `scripts/spec-for --diff <base>..<tip> --since <last reviewed tip>` (no
+further spec rules came into scope), `cargo fmt --check`, `dprint check` on the changed files,
+`python3 releasing/check-changelog.py format`, and `python -B scripts/check-test-sleeps.py` (0 unexplained).
+
+Reused: the first landing attempt's runs on its rebased stack, through `python3 scripts/record-test-run.py`: the desktop
+app's whole library test binary on the arm64 Linux test worker (`cargo nextest run -p farhelm-gui --lib`, 3f069945: 4404
+passed), the protocol crate's direct-agent tests (`cargo nextest run -p farhelm-proto --lib` filtered to
+`direct_agent::`, 0bc87f96: 25 passed), and the screenshot comparisons, locally (`python3 scripts/check-gui-goldens.py`,
+d0faa181). Since those runs, the stack changed only rule and history text, the release-note draft, and code comments and
+one test's description, so they still cover its behavior.
+
+Skipped: the rest of the Rust workspace and the JavaScript, desktop-bundle, installer and provisioning tests. The stack
+changes only the desktop app, and only comments and one rule's text in the shared protocol crate, whose tests ran; the
+docs website build was skipped too, since the two docs page edits are prose only.
