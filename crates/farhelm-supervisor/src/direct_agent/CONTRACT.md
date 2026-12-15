@@ -253,9 +253,10 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 
 **The protocol**
 
-- R-A6JEC: Apply mode, model and effort before the first turn and after `/clear`; named starts continue by resume or
-  load or fail (uncontinuable runs capture nothing new and withdraw Restart of that launch; unusable or >128 B opening
-  IDs fail; load replay rules in detail).
+- R-A6JEC: Apply mode, model and effort before the first turn and after `/clear`, and warn when the answer to any
+  setting change, the user's own included, reports the option at another value or does not offer the value asked for;
+  named starts continue by resume or load or fail (uncontinuable runs capture nothing new and withdraw Restart of that
+  launch; unusable or >128 B opening IDs fail; load replay, superseded changes and answer order in detail).
 - R-GB1W8: Unhandled agent updates show once as a dim notice, unhandled agent requests are refused, and non-protocol
   output is noticed a few times then skipped (detail).
 - R-3CZP5: Switching to an unrestricted mode latches YOLO for the run (kept across `/clear`); a Guarded launch that
@@ -720,10 +721,14 @@ current only while the agent has not yet reported the new conversation's options
 old conversation reported, matched by ID alone, never by a choice's label as a launch's selector may be. A launch's own
 effort waits the same way behind a model it changes: it is judged when its turn comes, against the configuration the
 model's answer reports, its selector matched by choice ID or label as at launch, and is sent although it looks current
-until that answer reports the options; one not offered then is a warning, leaving the agent's own. The launch's other
-modes are not set again: the new conversation starts in the agent's own. The runtime reports the new conversation for
-capture by the rule above, so Restart continues it, and a run whose agent can continue no conversation still captures
-nothing.
+until that answer reports the options; one not offered then is a warning, leaving the agent's own. An answer to any
+setting change (a launch's or a clear's setup step, or the user's own) that reports the option at another value, or
+omits the option or the value, is a warning saying what the agent reports, and the session keeps what it reported; one
+that lists the option without a current value but still offers the value asked for is taken as having made it. A change
+superseded by a later pending change of the same option is not judged. Answers are assumed to come in request order
+(accepted gap): one answered after a later change can warn about the later value. The launch's other modes are not set
+again: the new conversation starts in the agent's own. The runtime reports the new conversation for capture by the rule
+above, so Restart continues it, and a run whose agent can continue no conversation still captures nothing.
 
 Every prompt, setting and cancel names the conversation, so its ID must be non-empty, free of control characters and at
 most 128 bytes, the size a conversation clear already requires of a new conversation (the capture's bound); the
@@ -750,6 +755,7 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_carried_effort_i
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_clear_opens_a_fresh_conversation_on_the_running_agent,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::launch_settings_apply_one_at_a_time_before_the_initial_prompt,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_launch_effort_is_chosen_after_its_model,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_setting_answer_that_reports_another_value_warns,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_opening_without_a_usable_conversation_fails_the_start,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::no_instructions_means_no_meta,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_named_start_continues_by_resume_or_load_and_fails_when_it_cannot,

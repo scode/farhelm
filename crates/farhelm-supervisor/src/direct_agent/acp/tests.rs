@@ -5257,6 +5257,234 @@ fn a_carried_setting_matches_choice_ids_only() {
     }
 }
 
+/// Why: the triage of `trailing-clear-setting-fallback`. An agent can answer
+/// a setting change without an error and still report the option at
+/// another value. The driver took the reported value silently, so a
+/// `/model` that did not take showed the old model with no word why
+/// (R-0GZCQ, R-QHC43), and a setting a `/clear` carried could fall back
+/// without the warning R-BWGME promises.
+///
+/// Specified: a model change answered with the old model reported warns
+/// that the agent did not set it, naming the value it reports, and the
+/// session shows the agent's value; answered with the asked-for model it
+/// warns nothing; answered with the model option listed but no current
+/// value stated, it warns nothing and shows the asked-for model while the
+/// option still lists it, and warns that the agent no longer offers that
+/// choice when it does not; a current value that is not a string is named
+/// as its JSON text; answered with a configuration that no longer has the
+/// option, it warns that the agent no longer offers it. Of
+/// two model changes in flight, the first's answer reporting the second's
+/// value warns nothing, and the second's answer reporting another value
+/// warns about the second and shows that value. A launch's own model step
+/// answered with the old model warns that the agent did not set it, shows
+/// the old model, and the launch still gets ready. A `/clear` whose new
+/// conversation reports no configuration carries the model and effort; the
+/// model's answer taking it warns nothing, the effort's answer with the
+/// agent's own value warns that the new conversation did not take the
+/// effort and shows the agent's effort, and the clear still completes.
+#[test]
+fn a_setting_answer_that_reports_another_value_warns() {
+    let answer_id = |agent: &mut Agent, id: &Value, options: Value| {
+        agent.line(json!({ "jsonrpc": "2.0", "id": id, "result": { "configOptions": options } }));
+    };
+    let set_model = |agent: &mut Agent, value: &str| {
+        agent
+            .input(DirectAgentInput::SetConfigOption {
+                option_id: "model".to_string(),
+                value: value.to_string(),
+            })
+            .expect("a model change");
+        agent.expect_request("session/set_config_option")
+    };
+    let model_shown = |agent: &Agent| {
+        agent
+            .driver
+            .view()
+            .meta
+            .config_options
+            .iter()
+            .find(|option| option.id == "model")
+            .map(|option| option.current.clone())
+    };
+
+    let unstated = {
+        let mut config = config_at("flash", "low");
+        config[0]
+            .as_object_mut()
+            .expect("an option")
+            .remove("currentValue");
+        config
+    };
+    let unstated_without_pro = {
+        let mut config = unstated.clone();
+        config[0]["options"] = json!([ { "value": "flash", "name": "Flash" } ]);
+        config
+    };
+    let numeric = {
+        let mut config = config_at("flash", "low");
+        config[0]["currentValue"] = json!(3);
+        config
+    };
+    // Each case: the configuration the answer carries, the warning it should
+    // give, and the model the session shows afterwards (none when the answer
+    // drops the option). An unstated value still listed is taken as the one
+    // asked for; one no longer listed shows the first choice, which the
+    // driver fills in and the warning must not name.
+    for (what, reported, warned, shown) in [
+        (
+            "the old model",
+            config_at("flash", "low"),
+            Some("the agent did not set model to pro; it reports flash"),
+            Some("flash"),
+        ),
+        (
+            "the asked-for model",
+            config_at("pro", "low"),
+            None,
+            Some("pro"),
+        ),
+        ("no current value stated", unstated, None, Some("pro")),
+        (
+            "no current value, and the model no longer listed",
+            unstated_without_pro,
+            Some("the agent did not set model to pro; it no longer offers that choice"),
+            Some("flash"),
+        ),
+        (
+            "a current value that is not a string",
+            numeric,
+            Some("the agent did not set model to pro; it reports 3"),
+            Some("3"),
+        ),
+        (
+            "no model option",
+            json!([]),
+            Some("the agent did not set model to pro; it no longer offers that setting"),
+            None,
+        ),
+    ] {
+        let mut agent = idle(plan());
+        assert_eq!(
+            model_shown(&agent),
+            Some("flash".to_string()),
+            "{what}: the premise"
+        );
+        let id = set_model(&mut agent, "pro");
+        agent.events.clear();
+        answer_id(&mut agent, &id, reported);
+        let expected: Vec<String> = warned.into_iter().map(str::to_string).collect();
+        assert_eq!(warnings(&agent), expected, "{what}");
+        assert_eq!(
+            model_shown(&agent),
+            shown.map(str::to_string),
+            "{what}: the shown model"
+        );
+    }
+
+    let mut agent = idle(plan());
+    let first = set_model(&mut agent, "pro");
+    let second = set_model(&mut agent, "flash");
+    agent.events.clear();
+    answer_id(&mut agent, &first, config_at("flash", "low"));
+    assert_eq!(
+        warnings(&agent),
+        Vec::<String>::new(),
+        "superseded: the later change's value is no fallback"
+    );
+    answer_id(&mut agent, &second, config_at("pro", "low"));
+    assert_eq!(
+        warnings(&agent),
+        ["the agent did not set model to flash; it reports pro"],
+        "the latest change is judged on its own"
+    );
+    assert_eq!(
+        model_shown(&agent),
+        Some("pro".to_string()),
+        "the agent's reported model"
+    );
+
+    let mut launch = Agent::new(LaunchPlan {
+        model: Some("pro".to_string()),
+        ..plan()
+    });
+    launch.begin();
+    launch.answer("initialize", json!({ "agentCapabilities": {} }));
+    launch.answer(
+        "session/new",
+        json!({ "sessionId": "s1", "modes": modes(), "configOptions": config() }),
+    );
+    let step = launch.expect_request("session/set_config_option");
+    assert_eq!(
+        launch.sent.last().expect("sent")["params"]["value"],
+        "pro",
+        "the premise: the launch sets its model"
+    );
+    launch.events.clear();
+    answer_id(&mut launch, &step, config_at("flash", "low"));
+    assert_eq!(
+        warnings(&launch),
+        ["the agent did not set model to pro; it reports flash"],
+        "a launch's own step names the agent"
+    );
+    assert_eq!(model_shown(&launch), Some("flash".to_string()));
+    assert_eq!(launch.driver.view().phase, DriverPhase::Ready);
+
+    let mut agent = idle(plan());
+    agent
+        .input(DirectAgentInput::SetConfigOption {
+            option_id: "thinking".to_string(),
+            value: "high".to_string(),
+        })
+        .expect("the user's effort change");
+    agent.answer("session/set_config_option", json!({}));
+    agent
+        .input(DirectAgentInput::NewConversation)
+        .expect("an idle session clears");
+    agent.answer(
+        "session/new",
+        json!({ "sessionId": "s2", "modes": modes() }),
+    );
+    let model = agent.expect_request("session/set_config_option");
+    assert_eq!(
+        agent.sent.last().expect("sent")["params"]["configId"],
+        "model",
+        "the premise: the model is carried first"
+    );
+    agent.events.clear();
+    answer_id(&mut agent, &model, config_at("flash", "low"));
+    assert_eq!(
+        warnings(&agent),
+        Vec::<String>::new(),
+        "the carried model was taken"
+    );
+    assert_eq!(model_shown(&agent), Some("flash".to_string()));
+    let effort = agent.expect_request("session/set_config_option");
+    assert_eq!(
+        agent.sent.last().expect("sent")["params"]["value"],
+        "high",
+        "the premise: the effort is carried next"
+    );
+    agent.events.clear();
+    answer_id(&mut agent, &effort, config_at("flash", "low"));
+    assert_eq!(
+        warnings(&agent),
+        ["the new conversation did not take effort high; it reports low"]
+    );
+    assert_eq!(
+        agent
+            .driver
+            .view()
+            .meta
+            .config_options
+            .iter()
+            .find(|option| option.id == "thinking")
+            .map(|option| option.current.clone()),
+        Some("low".to_string()),
+        "the new conversation's own effort is shown"
+    );
+    assert_eq!(agent.driver.view().phase, DriverPhase::Ready);
+}
+
 /// Why: an ID the session cannot capture would become the run's
 /// conversation without ever being the one Restart resumes, so a Restart
 /// would go back to the conversation the user cleared (R-BWGME, R-K32D7);
