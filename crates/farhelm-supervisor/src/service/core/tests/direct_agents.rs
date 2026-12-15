@@ -1358,7 +1358,8 @@ struct StoredDirect {
 /// `generation`, as a create commits it before anything starts: an
 /// `agent_host` row, still `Launching`, with no address (R-M8Q1Y). A test
 /// that wants a confirmed launch fills in the address and outcome.
-#[cfg(target_os = "linux")]
+/// The Restart refusal test also uses the launch on macOS, where the
+/// Linux scope fixtures above and below are unavailable.
 fn direct_row(id: &str, generation: i64) -> crate::store::StoredSession {
     crate::store::StoredSession {
         id: id.to_string(),

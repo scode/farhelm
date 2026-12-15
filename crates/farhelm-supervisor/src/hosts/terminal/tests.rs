@@ -2281,8 +2281,13 @@ async fn a_paste_goes_out_whole_and_is_closed_after_a_loss() {
     assert_eq!(first, paste[..MAX_INPUT]);
     assert_eq!(receipt.0.len(), 3, "one receipt per paste piece");
     server.ack((data.len() + MAX_INPUT) as u64).await;
-    // Reading another piece can happen before the runtime handles the ack.
-    // Only the opening piece's own receipt establishes it was applied.
+    // The runtime can be writing the rest of the paste before it reads
+    // the ack. Drain those writes so a small socket buffer on macOS
+    // can't leave each side waiting on the other. Neither piece gets
+    // an ack, so both are still in flight when the connection drops.
+    assert_eq!(server.input().await, paste[MAX_INPUT..2 * MAX_INPUT]);
+    assert_eq!(server.input().await, paste[2 * MAX_INPUT..]);
+    // Only the opening piece's own receipt proves the ack was applied.
     let opening = within("the opening piece's acknowledgement", receipt.0.remove(0))
         .await
         .unwrap();
@@ -2291,7 +2296,6 @@ async fn a_paste_goes_out_whole_and_is_closed_after_a_loss() {
     let (observed, ready) = oneshot::channel();
     observed.send(opening).unwrap();
     receipt.0.insert(0, ready);
-    assert_eq!(server.input().await, paste[MAX_INPUT..2 * MAX_INPUT]);
     drop(server);
     let mut resumed = info;
     resumed.end = b"ack fence".len() as u64;
