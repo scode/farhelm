@@ -692,15 +692,16 @@ fn the_copy_fields_show_name_help_and_copy_their_values(cx: &mut TestAppContext)
 }
 
 /// R-X68AF: a directly integrated agent's stored command is the bare protocol command (`agy acp`), which leaves out the
-/// model, effort and mode Farhelm applied through the agent's protocol at launch; the command field's help must name
-/// them, or the one place that shows the launch in full would under-describe it. A terminal agent's help names nothing
-/// more, as [`the_copy_fields_show_name_help_and_copy_their_values`] pins.
+/// model, effort and mode Farhelm requested through the agent's protocol at launch; the command field's help must name
+/// them, or the one place that shows the launch in full would under-describe it. It words them as requested, matching
+/// the row's permission hover, because an unavailable model or effort falls back to the agent's own with a warning. A
+/// terminal agent's help names nothing more, as [`the_copy_fields_show_name_help_and_copy_their_values`] pins.
 ///
 /// Specified, for an `antigravity-acp` session launched Guarded with model `gemini-3-pro` and effort `high`, stored as
-/// `agy acp`: the command paints `agy acp`, and its help is `agy acp — click to copy. Set through the agent's protocol,
-/// not this command: model gemini-3-pro, effort High, permissions Guarded`.
+/// `agy acp`: the command paints `agy acp`, and its help is `agy acp — click to copy. Requested through the agent's
+/// protocol, not this command: model gemini-3-pro, effort High, permissions Guarded`.
 #[gpui::test]
-fn the_command_fields_help_names_what_a_direct_agents_protocol_applies(cx: &mut TestAppContext) {
+fn the_command_help_names_a_direct_agents_launch_requests(cx: &mut TestAppContext) {
     let launch = json!({
         "kind": "agent",
         "selection": {
@@ -721,8 +722,8 @@ fn the_command_fields_help_names_what_a_direct_agents_protocol_applies(cx: &mut 
     assert_eq!(
         hover(cx, COMMAND_ID).as_deref(),
         Some(
-            "agy acp — click to copy. Set through the agent's protocol, not this command: model gemini-3-pro, \
-             effort High, permissions Guarded"
+            "agy acp — click to copy. Requested through the agent's protocol, not this command: model \
+             gemini-3-pro, effort High, permissions Guarded"
         )
     );
 }

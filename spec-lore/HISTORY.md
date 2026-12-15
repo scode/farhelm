@@ -927,6 +927,13 @@ retired: R-ZP6WB
   hover and screen-reader text say the agent reported such a switch or was asked for one and lost output, rather than
   claim a report it may never have made. Source: triage outcome `trailing-clear-setting-reply-lost.md`, plan
   direct-agent-clear-recovery, PR 04 (an executor decision from its code review).
+- 2026-12-13 (R-X68AF, R-SEM24): the maintainer approved, word for word, describing the model, effort and mode that a
+  directly integrated agent's row marks and details bar name as the ones Farhelm requested at launch rather than
+  applied, because a model or effort the agent does not offer falls back to the agent's own with a warning (R-A6JEC,
+  R-ZE9PQ), so the stored launch choices can name a model the agent never used; R-X68AF's detail now says so. Rejected:
+  recording and showing the settings the agent actually took at launch, which would add state only to repeat what the
+  session's status line already shows; source: the maintainer's planning answers of 2026-12-13 for the
+  `direct-agent-surface-and-composer` plan (triage outcome `trailing-launch-settings-description.md`).
 
 ## Deleting sessions
 

@@ -539,13 +539,15 @@ fn an_agent_launch_description_gives_the_mode_its_help_and_the_stored_command() 
 
 /// Why: R-X68AF shows the stored command under Launched with, and a directly integrated agent's stored command is the
 /// bare `agy acp`: its model, effort and mode go through the agent's protocol, so a hover that stopped at the command
-/// would under-describe the launch, a Guarded one in particular.
+/// would under-describe the launch, a Guarded one in particular. The paragraph says "Requested", not "Set": an
+/// unavailable model or effort falls back to the agent's own with a warning, so the stored choice may not be the one in
+/// use, and the hover must not claim otherwise.
 ///
-/// Spec: a Guarded Antigravity (ACP) launch with a model and an effort ends its description with "Set through the
-/// agent's protocol: model gemini-3-pro, effort High, permissions Guarded", after Launched with; a model-less one names
-/// the model as the default. A terminal agent's description has no such paragraph (the exact Codex text above).
+/// Spec: a Guarded Antigravity (ACP) launch with a model and an effort ends its description with "Requested through
+/// the agent's protocol: model gemini-3-pro, effort High, permissions Guarded", after Launched with; a model-less one
+/// names the model as the default. A terminal agent's description has no such paragraph (the exact Codex text above).
 #[test]
-fn a_direct_agents_description_names_what_its_protocol_applies() {
+fn direct_agent_hovers_name_the_launch_requests() {
     let mut launch = agent("antigravity-acp", json!("guarded"), &["agy", "acp"]);
     launch["selection"]["model"] = json!("gemini-3-pro");
     launch["selection"]["effort"] = json!("high");
@@ -553,7 +555,7 @@ fn a_direct_agents_description_names_what_its_protocol_applies() {
     assert_eq!(
         paragraphs.last().map(String::as_str),
         Some(
-            "Set through the agent's protocol: model gemini-3-pro, effort High, permissions Guarded"
+            "Requested through the agent's protocol: model gemini-3-pro, effort High, permissions Guarded"
         ),
         "{paragraphs:?}"
     );
@@ -565,7 +567,7 @@ fn a_direct_agents_description_names_what_its_protocol_applies() {
     let paragraphs = hovered(launch, false);
     assert!(
         paragraphs.last().is_some_and(
-            |last| last.starts_with("Set through the agent's protocol: model default, ")
+            |last| last.starts_with("Requested through the agent's protocol: model default, ")
         ),
         "{paragraphs:?}"
     );

@@ -154,8 +154,8 @@ enum Piece {
 ///
 /// - An agent launch: `<agent> — <the launcher's permission help for its stored permission>`, then
 ///   `Custom permission flags: <flags>` when it has custom flags, then `Launched with: <the stored command>`, then
-///   for a directly integrated agent the model, effort and mode Farhelm applied through the agent's protocol at launch
-///   (see [`Description::of`]).
+///   for a directly integrated agent the model, effort and mode Farhelm requested through the agent's protocol at
+///   launch (see [`Description::of`]).
 ///   Guarded's help names the agent's mode and its flags, and every help ends with the caveat that the agent's own
 ///   rules can loosen it.
 /// - A command launch: `<its declared agent, or Command> — <its assertion> — <the command>`; a legacy session:
@@ -232,11 +232,12 @@ impl Description {
                 }
                 paragraphs.push(vec![Piece::Words("Launched with: ".to_owned()), command]);
                 // A directly integrated agent's stored command is bare (`agy acp`): the launch's model, effort and
-                // mode reach it through its protocol, so the hover names them rather than let the command
-                // under-describe the launch (R-X68AF).
+                // mode are requested through its protocol, so the hover names them rather than let the command
+                // under-describe the launch (R-X68AF). They are worded as requested because the agent may keep its
+                // own model or effort when it does not offer the one asked for (`ProtocolSettings`).
                 if let Some(protocol) = crate::permission::ProtocolSettings::of(launch) {
                     let mut paragraph =
-                        vec![Piece::Words("Set through the agent's protocol: model ".to_owned())];
+                        vec![Piece::Words("Requested through the agent's protocol: model ".to_owned())];
                     paragraph.push(match protocol.model {
                         Some(model) => Piece::Value(model),
                         None => Piece::Words("default".to_owned()),
