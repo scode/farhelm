@@ -401,5 +401,16 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   the maintainer's triage decision of 2026-12-12 on `trailing-slash-stale-withdrawal.md`, carried out in PR 08 of the
   `direct-agent-slash-menu-origin` plan. That a click also ends a completed pick is an executor decision within that
   scope, matching what an arrow onto another row does.
+- 2026-12-15 (R-51AQN, R-P8XKC): an agent command whose own name reads as one of Farhelm's choice queries (an agent's
+  `model pro` beside a `pro` model) keeps the slash-command menu closed while the name Farhelm wrote stays intact and
+  Enter sends the command by it, whether Tab completed it or a history walk or put-back brought it back, also after an
+  edit such as Backspace over Tab's space or another space; Enter sends what a click on its row sends. Before, Tab left
+  `/model pro ` with the menu open listing Farhelm's matching models and nothing highlighted, rows Enter would not run,
+  and those edits brought the same menu back, so a menu reopened over the intact name no longer has that command's row
+  picked for such a name. Once the agent withdraws a command Tab completed, Enter reads the draft as typed and sets
+  Farhelm's choice, so the menu lists that choice again. Source: the maintainer's triage decision of 2026-12-12 on
+  `trailing-slash-tab-setting.md`, carried out in PR 16 of the `direct-agent-slash-menu-origin` plan; keeping the menu
+  closed after edits and over a recalled prompt, and opening it once Enter would run Farhelm's choice, are executor
+  decisions within that scope.
 
 retired: R-89Q4W

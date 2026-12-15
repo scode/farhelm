@@ -38,9 +38,9 @@ links are found and followed.
   Farhelm-first precedence on duplicate names, holds highlight by row identity, which the arrows move over the rows last
   shown for the draft (else those drawn now) and pointer hover never moves, only shading a row for clicking (R-9GM3R);
   it closes on Escape until next edit; built-ins never queue and `/clear` keeps chips (withdrawn, hidden, lost or unseen
-  default pick refusals and a click cancelled before its release, or by a reconnect, in detail). A recalled, put-back or
-  retracted submitted prompt stays a prompt until its leading name is edited or what is typed after it brings up
-  Farhelm's `model` or `effort` choices.
+  default pick refusals, an agent command whose completion reads as a choice query, and a click cancelled before its
+  release, or by a reconnect, in detail). A recalled, put-back or retracted submitted prompt stays a prompt until its
+  leading name is edited or what is typed after it brings up Farhelm's `model` or `effort` choices.
 
 **Keys, attachments, drafts and copy**
 
@@ -396,27 +396,31 @@ active one, by the precedence Enter with the menu closed also uses, so the choic
 highlight is held by the row's identity, never its index: the agent changing its rows never moves it to another; a
 completed choice stays the pick until the next edit, arrow or click on another row. A completed agent command keeps its
 identity across Tab and Enter until its name is edited or another row is completed, chosen with the arrows or clicked,
-also after the menu closes (most such completions close it, and Escape closes the rest): arguments typed after the name
-keep it, and with only whitespace after the name Enter sends what a click on that command sends (save for the `model`
-and `effort` case below). For a name the escaping changed, a paste that lands in the name, or whose text the editor
-reads in time and repeats the name's escaped spelling anywhere in the draft, also ends the identity, even one that
-leaves the text as it was, since the editor reports only its active selection and pasted text must go out as written
-(R-3K9DF); a paste after the name that does not repeat it keeps it, as typing does. A name the escaping leaves as it is
-reads back to itself, so a paste never ends its identity unless it edits the name. It is kept with the draft when the
-view is made again (R-F8PMQ), and a menu that a later edit opens again over the intact name (Backspace over the space
-Tab added) has that command's row picked. A space or value typed after an agent command named `model` or `effort` ends
-the identity, since the draft is then one of Farhelm's own choice queries, whose menu owns it whether or not it is
-drawn; a command whose own name is already such a query (`model x`) keeps it. Once the picked row is withdrawn nothing
-is highlighted, and Enter reads the typed text as with the menu closed (an arrow's pick withdrawn before a shown frame
-drew it highlighted aside, above). Two exceptions apply to both withdrawn and hidden picks. Enter refuses the agent's
-`/clear` even if the draft is still a partial filter like `/cl`. It also refuses to run Farhelm's `/clear` in place of
-any other pick (for example, `/clear` typed and the agent's `/clearer` picked, or the agent's `clear ` completed as
-`/clear  ` and then withdrawn). Keep the draft and chips intact and ask the user to choose again. The refusal ends when
-the pick is shown again (listed and drawn highlighted in a frame drawn after the refusal and presented on screen,
-R-TS3VJ, not merely listed or drawn; Tab meanwhile completes nothing) or the user edits, chooses another row or
-dismisses the menu, except that for a completed agent command it lasts until the agent advertises it again (and, while a
-menu is drawn over it, until it is shown again as above), its name is edited or another row is chosen, and for a pick
-automatic closure lost it lasts until the user edits the draft.
+also after the menu closes (Tab closes it over every agent command not named as a built-in, and Escape closes the rest;
+a name that reads as one of Farhelm's choice queries, such as `model pro` beside a `pro` model, keeps it closed while
+the name is intact and Enter sends the command by it, even after an edit, since it would list Farhelm's choices and
+never the command's row, and Enter sends what a click on it sends; once the agent withdraws a command Tab completed,
+Enter reads the draft as typed, and the menu lists those choices again): arguments typed after the name keep it, and
+with only whitespace after the name Enter sends what a click on that command sends (save for the `model` and `effort`
+case below). For a name the escaping changed, a paste that lands in the name, or whose text the editor reads in time and
+repeats the name's escaped spelling anywhere in the draft, also ends the identity, even one that leaves the text as it
+was, since the editor reports only its active selection and pasted text must go out as written (R-3K9DF); a paste after
+the name that does not repeat it keeps it, as typing does. A name the escaping leaves as it is reads back to itself, so
+a paste never ends its identity unless it edits the name. It is kept with the draft when the view is made again
+(R-F8PMQ), and a menu that a later edit opens again over the intact name (Backspace over the space Tab added) has that
+command's row picked, save for a name that reads as a choice query, over which it stays closed as above. A space or
+value typed after an agent command named `model` or `effort` ends the identity, since the draft is then one of Farhelm's
+own choice queries, whose menu owns it whether or not it is drawn; a command whose own name is already such a query
+(`model x`) keeps it. Once the picked row is withdrawn nothing is highlighted, and Enter reads the typed text as with
+the menu closed (an arrow's pick withdrawn before a shown frame drew it highlighted aside, above). Two exceptions apply
+to both withdrawn and hidden picks. Enter refuses the agent's `/clear` even if the draft is still a partial filter like
+`/cl`. It also refuses to run Farhelm's `/clear` in place of any other pick (for example, `/clear` typed and the agent's
+`/clearer` picked, or the agent's `clear ` completed as `/clear  ` and then withdrawn). Keep the draft and chips intact
+and ask the user to choose again. The refusal ends when the pick is shown again (listed and drawn highlighted in a frame
+drawn after the refusal and presented on screen, R-TS3VJ, not merely listed or drawn; Tab meanwhile completes nothing)
+or the user edits, chooses another row or dismisses the menu, except that for a completed agent command it lasts until
+the agent advertises it again (and, while a menu is drawn over it, until it is shown again as above), its name is edited
+or another row is chosen, and for a pick automatic closure lost it lasts until the user edits the draft.
 
 A submitted prompt (sent, on its way or queued) that comes back, through a history walk, put back after a reattach or
 retracted, keeps its intent as a prompt until its leading name is edited or, as after Tab, what is typed after it brings
@@ -424,34 +428,35 @@ up Farhelm's own choices, even when its text names a built-in. The arrows do not
 Enter on a drawn row runs that row, and once the menu is dismissed Enter sends the prompt, as it does once the menu is
 hidden unless the arrows left the highlight on a pick the hidden-menu refusal above covers (the agent's `/clear`, or any
 row but Farhelm's own while the draft reads as Farhelm's `/clear`). A menu an edit opens over its intact name, drawn or
-not, highlights that name's row, and Enter never refuses it as a missing pick: Enter sends it to the agent again, with
-the raw name while the agent advertises that command and as shown once it does not, never as Farhelm's `/clear` or
-another built-in. A draft cleared with Ctrl+C was never submitted and comes back as the text it was, so a `/clear` the
-user typed and cleared still runs Farhelm's `/clear`, unless Farhelm wrote its name (Tab, a history walk or a put-back).
-A history walk and a prompt put back after a reattach or a retraction show the whole leading command name, words after a
-space included, escaped once as Tab writes it, a literal `<U+` included, whether or not the agent still advertises the
-command, so a name read from the editor's record of the send or from an advertised command (below), if spelled in
-literal escape notation, never reads as the escaped name of one holding that character (the first-word readings escape
-nothing); that name, kept intact, is read back to the raw value when sent while the agent advertises it, as a name Tab
-inserted is, and what the user wrote after the name comes back as it was. The history keeps prompts that went out, which
-are raw, apart from drafts cleared with Ctrl+C, which hold the editor's own text and are never escaped again where they
-are already in its spelling, since escaping is not idempotent; such a draft is read back to the raw value when sent only
-when Farhelm wrote its name (Tab, a history walk or a put-back). Two entries that look the same but differ in that (a
-prompt sent with the raw name and one typed as its literal notation) are kept apart, each sent as it was. Where the name
-ends comes from the editor's record, kept with the drafts for the UI session (R-F8PMQ), of the agent command name each
-of a session's 64 most recently sent prompt texts last went out under, or that it last went out as typed, in which case
-it comes back exactly as it went; two sends of the same text share one record, the newer deciding. Older history without
-that record falls back to the commands advertised when it comes back: the longest one the prompt starts with is its
-name, so long as nothing hidden follows it in what a name could fill (to the first tab or control line break, at most
-256 bytes, through U+2028 and U+2029, which a name may hold). Otherwise, with nothing hidden there, the prompt is read
-by its first word, as it was, and a record of that word keeps it a prompt when its arguments are edited away. With
-something hidden there, no command is assumed: that whole stretch goes in escaped, the user's own characters there
-included, and is sent as shown unless the agent advertises a command spelled exactly so; once an edit or a paste inside
-the stretch ends that, the first-word reading of the text as shown takes over, so it stays a prompt while its first word
-is intact, and that word is sent as shown, never read back raw. A cleared draft without a record of its own is the
-user's text: its first word is shown escaped only when it holds an invisible or direction-changing character, its
-arguments left as they were. Escape records a dismissal that holds until the next edit; the draft is not empty, so it
-never retracts a queued prompt or cancels the turn (R-DBDAA).
+not, highlights that name's row (none opens over a name that reads as a choice query, as after Tab), and Enter never
+refuses it as a missing pick: Enter sends it to the agent again, with the raw name while the agent advertises that
+command and as shown once it does not, never as Farhelm's `/clear` or another built-in. A draft cleared with Ctrl+C was
+never submitted and comes back as the text it was, so a `/clear` the user typed and cleared still runs Farhelm's
+`/clear`, unless Farhelm wrote its name (Tab, a history walk or a put-back). A history walk and a prompt put back after
+a reattach or a retraction show the whole leading command name, words after a space included, escaped once as Tab writes
+it, a literal `<U+` included, whether or not the agent still advertises the command, so a name read from the editor's
+record of the send or from an advertised command (below), if spelled in literal escape notation, never reads as the
+escaped name of one holding that character (the first-word readings escape nothing); that name, kept intact, is read
+back to the raw value when sent while the agent advertises it, as a name Tab inserted is, and what the user wrote after
+the name comes back as it was. The history keeps prompts that went out, which are raw, apart from drafts cleared with
+Ctrl+C, which hold the editor's own text and are never escaped again where they are already in its spelling, since
+escaping is not idempotent; such a draft is read back to the raw value when sent only when Farhelm wrote its name (Tab,
+a history walk or a put-back). Two entries that look the same but differ in that (a prompt sent with the raw name and
+one typed as its literal notation) are kept apart, each sent as it was. Where the name ends comes from the editor's
+record, kept with the drafts for the UI session (R-F8PMQ), of the agent command name each of a session's 64 most
+recently sent prompt texts last went out under, or that it last went out as typed, in which case it comes back exactly
+as it went; two sends of the same text share one record, the newer deciding. Older history without that record falls
+back to the commands advertised when it comes back: the longest one the prompt starts with is its name, so long as
+nothing hidden follows it in what a name could fill (to the first tab or control line break, at most 256 bytes, through
+U+2028 and U+2029, which a name may hold). Otherwise, with nothing hidden there, the prompt is read by its first word,
+as it was, and a record of that word keeps it a prompt when its arguments are edited away. With something hidden there,
+no command is assumed: that whole stretch goes in escaped, the user's own characters there included, and is sent as
+shown unless the agent advertises a command spelled exactly so; once an edit or a paste inside the stretch ends that,
+the first-word reading of the text as shown takes over, so it stays a prompt while its first word is intact, and that
+word is sent as shown, never read back raw. A cleared draft without a record of its own is the user's text: its first
+word is shown escaped only when it holds an invisible or direction-changing character, its arguments left as they were.
+Escape records a dismissal that holds until the next edit; the draft is not empty, so it never retracts a queued prompt
+or cancels the turn (R-DBDAA).
 
 A built-in (`/clear`, `/model <choice>`, `/effort <choice>`) runs only while the surface is live and connected (not
 ended, failed, lost or inert) and the agent is ready, and is never queued as a prompt is: while it is not, the draft
@@ -577,6 +582,8 @@ test:tests.rs::a_hidden_menu_reopened_over_a_completed_agent_clear_refuses_until
 test:tests.rs::a_pasted_argument_never_ends_the_pick_of_a_plainly_named_agent_command,
 test:tests.rs::an_unreadable_paste_over_a_plain_agent_command_keeps_the_pick,
 test:tests.rs::an_agent_command_named_like_a_choice_keeps_what_tab_completed,
+test:tests.rs::tab_then_enter_on_an_agent_command_named_like_a_choice_sends_what_a_click_sends,
+test:tests.rs::a_withdrawn_agent_command_named_like_a_choice_lets_the_menu_show_the_choice,
 test:tests.rs::a_view_made_again_forgets_a_completion_the_user_replaced,
 test:tests.rs::typed_or_pasted_text_naming_an_agent_command_goes_out_as_written,
 test:tests.rs::a_recalled_literal_prompt_never_takes_a_lookalikes_raw_name,

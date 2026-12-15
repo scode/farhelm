@@ -13853,6 +13853,202 @@ fn an_agent_command_named_like_a_choice_keeps_what_tab_completed(cx: &mut TestAp
     assert_eq!(h.sent(), [send_prompt("/model x")]);
 }
 
+/// Why: the triage of `trailing-slash-tab-setting`. An agent command named like one of Farhelm's value commands and a
+/// choice it offers (`model pro`, with `pro` a model) completes to `/model pro `, which reads as Farhelm's query for that
+/// choice: the menu stayed open listing Farhelm's matching model, with nothing highlighted since the agent's row was not
+/// among them, showing rows Enter would not run. Tab then Enter must do what a click on the row does (R-KJ5VF, R-51AQN,
+/// R-P8XKC).
+///
+/// Spec: for `model pro` beside the model choices `flash` and `pro`, and for `effort high` beside the effort choices
+/// `low` and `high`, with metadata unchanged throughout: a click on the agent's row (filtered by `/mo` or `/ef`) sends
+/// the prompt `/model pro` (`/effort high`); `/mo` (`/ef`), Down onto the agent's row and Tab leave `/model pro `
+/// (`/effort high `), a draft that reads as Farhelm's query for one choice, with the menu closed and no setting
+/// changed; Backspace over Tab's space and then two typed spaces keep the menu closed; and Enter sends the same prompt
+/// the click sent. Afterwards Up recalls `/effort high`, and a space typed after it keeps the menu closed.
+#[gpui::test]
+fn tab_then_enter_on_an_agent_command_named_like_a_choice_sends_what_a_click_sends(
+    cx: &mut TestAppContext,
+) {
+    let mut h = harness(cx);
+    let mut meta = SessionMeta {
+        config_options: vec![
+            option(
+                "model",
+                ConfigCategory::Model,
+                "flash",
+                &[("flash", "Flash"), ("pro", "Pro")],
+            ),
+            option(
+                "effort",
+                ConfigCategory::Effort,
+                "low",
+                &[("low", "Low"), ("high", "High")],
+            ),
+        ],
+        ..SessionMeta::default()
+    };
+    meta.commands.push(command("model pro", None));
+    meta.commands.push(command("effort high", None));
+    h.attach(advertising(snapshot(Vec::new(), None, Vec::new()), meta));
+    h.choose();
+    for (filter, name) in [("/mo", "model pro"), ("/ef", "effort high")] {
+        let prompt = format!("/{name}");
+        h.type_in(filter);
+        h.click_row(&agent_row(name));
+        let clicked = h.sent();
+        assert_eq!(clicked, [send_prompt(&prompt)], "a click sends the prompt");
+
+        h.type_in(filter);
+        keys(h.cx, "down");
+        assert!(
+            matches!(h.highlighted(), Some(super::slash::Entry::Agent { name: picked, .. }) if picked.raw() == name),
+            "the premise: the agent's row is picked: {:?}",
+            h.highlighted()
+        );
+        keys(h.cx, "tab");
+        let completed = format!("{prompt} ");
+        assert_eq!(
+            h.read(|view, cx| view.draft(cx)).as_deref(),
+            Some(completed.as_str())
+        );
+        // The premise that makes this case: the completed draft reads as Farhelm's query for exactly one of its
+        // choices, so the menu would list it, not the agent's row, were it open.
+        let rows = h.read(|view, cx| view.slash_shown(cx).map(|shown| shown.entries));
+        assert!(
+            matches!(rows.as_deref(), Some([super::slash::Entry::Choice { .. }])),
+            "the premise: the draft reads as Farhelm's query for one choice: {rows:?}"
+        );
+        assert!(
+            !h.menu_open(),
+            "the completion closed the menu rather than listing Farhelm's choices with none highlighted"
+        );
+        assert!(h.sent().is_empty(), "Tab sent and set nothing");
+
+        // Edits that leave the name intact are user edits, which open a menu that has rows, but this one could only
+        // list Farhelm's choices: Backspace over Tab's space, then a space back and one more.
+        keys(h.cx, "backspace");
+        assert_eq!(
+            h.read(|view, cx| view.draft(cx)).as_deref(),
+            Some(prompt.as_str())
+        );
+        assert!(
+            !h.menu_open(),
+            "Backspace over Tab's space keeps the menu closed"
+        );
+        h.type_in(" ");
+        h.type_in(" ");
+        assert_eq!(
+            h.read(|view, cx| view.draft(cx)),
+            Some(format!("{prompt}  "))
+        );
+        assert!(!h.menu_open(), "spaces after the name keep the menu closed");
+        assert!(h.sent().is_empty(), "the edits sent and set nothing");
+        keys(h.cx, "enter");
+        assert_eq!(
+            h.sent(),
+            clicked,
+            "Tab then Enter sends what the click sent"
+        );
+    }
+
+    // A prompt a history walk brings back carries the same kind of record, so an edit after its intact name opens no
+    // menu either.
+    keys(h.cx, "up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/effort high"),
+        "the premise: Up recalled the last prompt sent"
+    );
+    assert!(!h.menu_open(), "the premise: a history walk opens no menu");
+    // The walk leaves the caret at the start of the recalled text.
+    keys(h.cx, "end");
+    h.type_in(" ");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/effort high "),
+        "the premise: the space went after the recalled name"
+    );
+    assert!(
+        !h.menu_open(),
+        "a space after a recalled name keeps the menu closed"
+    );
+    assert!(h.sent().is_empty(), "the edit sent and set nothing");
+}
+
+/// Why: the menu stays closed over an agent command named like a choice only because Enter sends that command, not the
+/// choice the menu would list (R-51AQN). Once the agent withdraws the command Tab completed, Enter reads the draft as
+/// typed and sets Farhelm's choice, so the menu must show that choice again rather than hide what Enter will do.
+///
+/// The reverse holds too: the agent advertising the command again while that menu is open makes Enter send the
+/// command once more, so the menu must close rather than list a choice Enter would not run.
+///
+/// Spec: with the agent's `model pro` beside the model choices `flash` and `pro`, `/mo`, Down onto the agent's row and
+/// Tab leave `/model pro ` with the menu closed; the agent then withdraws the command, and a typed space opens the menu
+/// listing Farhelm's `pro` choice; the agent advertising the command again closes the menu with nothing sent; once it
+/// withdraws the command again, a typed space opens the menu listing that choice again, and Enter sets the model to
+/// `pro`.
+#[gpui::test]
+fn a_withdrawn_agent_command_named_like_a_choice_lets_the_menu_show_the_choice(
+    cx: &mut TestAppContext,
+) {
+    let mut h = harness(cx);
+    let mut meta = SessionMeta {
+        config_options: vec![option(
+            "model",
+            ConfigCategory::Model,
+            "flash",
+            &[("flash", "Flash"), ("pro", "Pro")],
+        )],
+        ..SessionMeta::default()
+    };
+    let withdrawn = meta.clone();
+    meta.commands.push(command("model pro", None));
+    let advertised = meta.clone();
+    h.attach(advertising(snapshot(Vec::new(), None, Vec::new()), meta));
+    h.choose();
+    h.type_in("/mo");
+    keys(h.cx, "down");
+    assert!(
+        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "model pro"),
+        "the premise: the agent's row is picked: {:?}",
+        h.highlighted()
+    );
+    keys(h.cx, "tab");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/model pro ")
+    );
+    assert!(
+        !h.menu_open(),
+        "the premise: the record keeps the menu closed"
+    );
+
+    h.send(DirectAgentOutput::SessionMetaUpdated(withdrawn.clone()));
+    h.type_in(" ");
+    let rows = h.read(|view, cx| view.slash_shown(cx).map(|shown| shown.entries));
+    assert!(
+        h.menu_open() && matches!(rows.as_deref(), Some([super::slash::Entry::Choice { .. }])),
+        "the menu shows Farhelm's choice Enter now runs: {rows:?}"
+    );
+
+    h.send(DirectAgentOutput::SessionMetaUpdated(advertised));
+    assert!(
+        !h.menu_open(),
+        "the command advertised again closes the menu, since Enter sends it rather than the choice"
+    );
+    assert!(h.sent().is_empty(), "the update sent and set nothing");
+
+    h.send(DirectAgentOutput::SessionMetaUpdated(withdrawn));
+    h.type_in(" ");
+    let rows = h.read(|view, cx| view.slash_shown(cx).map(|shown| shown.entries));
+    assert!(
+        h.menu_open() && matches!(rows.as_deref(), Some([super::slash::Entry::Choice { .. }])),
+        "withdrawn again, the menu shows Farhelm's choice once more: {rows:?}"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [set_config("model", "pro")]);
+}
+
 /// Why: the record of what Tab completed is kept with the draft so a view made again sends what the user picked
 /// (R-F8PMQ), and the kept copy must end where the live one does. A kept record that outlived an edit of the name, or
 /// an arrow choice of another row, would bring back a pick the user replaced, and a view made again would send the
