@@ -3462,6 +3462,7 @@ impl DirectAgentView {
     /// ([`slash::put_back`]). So a name edited away never counts again, even if the same text is typed later or a sent
     /// prompt leaves the editor empty first.
     fn follow_slash(&mut self, edit: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let mut choices_over_agent = false;
         if let Some(completed) = &self.slash.completed {
             let text = self
                 .composer
@@ -3476,10 +3477,18 @@ impl DirectAgentView {
                     .and_then(slash::Completed::fallback)
                     .filter(|fallback| fallback.intact(&text));
             }
+            // An intact record whose name reads as Farhelm's choice query (an agent's `model pro`) owns the draft
+            // while Enter sends the agent's command by it: the menu would list Farhelm's matching choices, never
+            // the agent's row, so it would show rows Enter does not run (R-51AQN). A fallback that has just taken
+            // over from an edited record answers the same question.
+            if let Some(completed) = &self.slash.completed {
+                choices_over_agent = completed.keeps_menu_closed(&text, self.transcript.meta());
+            }
         }
-        let wanted = self
-            .slash_shown(cx)
-            .is_some_and(|shown| !shown.entries.is_empty());
+        let wanted = !choices_over_agent
+            && self
+                .slash_shown(cx)
+                .is_some_and(|shown| !shown.entries.is_empty());
         if !wanted {
             self.slash.close(window, cx);
         } else if edit && !self.slash.dismissed && !self.slash.is_open(window, cx) {
@@ -3801,9 +3810,9 @@ impl DirectAgentView {
         // (`/model pro` and `pro-preview`), and Enter would set that one. So does an agent's command, which leaves the
         // menu open only when it is named as a built-in ([`Entry::completion`]): the default highlight would be the
         // built-in, and Enter would run that instead of what the user completed. Any other agent command's completion
-        // closes the menu, which drops the highlight; the completion record keeps it the pick ([`slash::Completed`]).
-        // A built-in's completion lists other rows (a value command's choices), so its pick goes and the default
-        // highlight decides.
+        // closes the menu below, which drops the highlight; the completion record keeps it the pick
+        // ([`slash::Completed`]). A built-in's completion lists other rows (a value command's choices), so its pick
+        // goes and the default highlight decides.
         self.slash.highlighted = match entry {
             Entry::Choice { .. } | Entry::Agent { .. } => Some(slash::row_id(entry)),
             Entry::Builtin(_) => None,
@@ -3811,9 +3820,13 @@ impl DirectAgentView {
         self.slash.unseen_pick = None;
         self.slash.moved_default = None;
         self.slash.completed = slash::Completed::of(entry);
+        // The menu follows the completed draft before the draft is kept, so the kept pick is the one the live menu
+        // still has. Most agent commands' completions match no row and close it; one whose name reads as Farhelm's
+        // choice query (`model pro`) would match Farhelm's choices, and the record keeps it closed instead
+        // ([`slash::Completed::keeps_menu_closed`]).
+        self.follow_slash(false, window, cx);
         // Kept only now, with the record, so a view made again on this draft still sends what Tab completed.
         self.keep_draft(cx);
-        self.follow_slash(false, window, cx);
         true
     }
 
@@ -5749,6 +5762,21 @@ impl Render for DirectAgentView {
             .map(|composer| composer.state.text(cx).to_string())
             .unwrap_or_default();
         self.slash.note_seen(&text);
+        // The agent advertising again a command Tab completed, named like one of Farhelm's choice queries, makes Enter
+        // send it once more while the menu (opened by an edit after the agent withdrew it) lists Farhelm's choices: close
+        // the menu as an edit would have kept it closed ([`slash::Completed::keeps_menu_closed`]). No edit comes through
+        // `follow_slash` for a change to the agent's rows, so it is noticed here, and the close waits for the window
+        // after this draw.
+        if self.slash.opened()
+            && self.slash.completed.as_ref().is_some_and(|completed| {
+                completed.intact(&text)
+                    && completed.keeps_menu_closed(&text, self.transcript.meta())
+            })
+        {
+            cx.defer_in(window, |view, window, cx| {
+                view.follow_slash(false, window, cx)
+            });
+        }
         // A resize or a change to the advertised rows can bring the pick back without an edit. Retire
         // the warning as soon as Enter would run that row again: the menu's pick shown again, and a
         // completed agent command advertised again, and a lost pick no longer in conflict (the agent

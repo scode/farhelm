@@ -1041,9 +1041,10 @@ pub(crate) fn put_back_draft(text: &str) -> (String, Option<Completed>) {
 /// Backspace over the space after it) highlights the command's row ([`Completed::row_id`]), and an arrow that leaves
 /// the highlight on that row (in a menu of that one row) keeps it. Otherwise the reopened menu's default highlight
 /// could be Farhelm's own `/clear`, and Enter would run that while the menu is drawn and send the agent's prompt when
-/// it is hidden or dismissed. A record that came back with a prompt survives any arrow: it is the prompt the user sent,
-/// not a pick, and only an edit or a Tab completion (which leaves the completed agent row's own record, or none for
-/// Farhelm's rows) ends it.
+/// it is hidden or dismissed. A name that itself reads as one of Farhelm's choice queries keeps the menu closed instead
+/// ([`Completed::keeps_menu_closed`]), since that menu could not list its row. A record that came back with a prompt
+/// survives any arrow: it is the prompt the user sent, not a pick, and only an edit or a Tab completion (which leaves
+/// the completed agent row's own record, or none for Farhelm's rows) ends it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Completed {
     /// The command's raw name, as the agent advertised it: what a click on its row sends. For a restored prompt whose
@@ -1101,6 +1102,16 @@ impl Completed {
     /// Whether `draft` still holds the completed name as Tab wrote it.
     pub(crate) fn intact(&self, draft: &str) -> bool {
         self.tail(draft).is_some()
+    }
+
+    /// Whether the menu must stay closed over `draft`: the name as Farhelm wrote it already reads as one of Farhelm's
+    /// choice queries (an agent's `model pro`, written `/model pro`), and Enter sends the agent's command on the
+    /// strength of this record ([`Completed::run`]). The menu would list Farhelm's choices, never the agent's row, so
+    /// it would show rows Enter does not run (R-51AQN). Once Enter would read the draft as typed instead (Tab's pick
+    /// of a command the agent withdrew), the menu shows those choices again, since Enter then runs them.
+    pub(crate) fn keeps_menu_closed(&self, draft: &str, meta: &SessionMeta) -> bool {
+        matches!(query(&self.spelled), Some(Query::Choices { .. }))
+            && self.run(draft, meta).is_some()
     }
 
     /// Whether pasting `pasted` over `selection` (the active selection, a byte range of the draft, empty at the caret)

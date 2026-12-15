@@ -264,16 +264,18 @@ break (U+2028 and U+2029 included) or with spaces before its slash, is sent as a
 command Tab completed is not typed text: until its name is edited (for a name the escaping changed, a paste into it or
 one repeating its spelling counts, as R-51AQN says) or another row is picked, Enter sends it, with anything typed after
 it, as a click on its row would, even when the draft would otherwise read as a built-in (an agent's `clear ` completes
-to `/clear  `) and after the view is made again, and R-51AQN governs while a menu is open over that command, once the
-agent withdraws it, or once what is typed after it brings up Farhelm's own choices. A submitted prompt (sent, on its way
-or queued) that a history walk, a reattach or Escape's retraction put back is no typed text either: until its leading
-name is edited or what is typed after it brings up Farhelm's own choices, Enter sends it to the agent again as a prompt
-unless a drawn menu's highlighted row is run instead or Enter refuses the menu's pick as R-51AQN says (a hidden menu's
-arrow pick, a withdrawn pick Farhelm's `/clear` would stand in for, or an arrow's pick the agent withdrew before a shown
-frame drew it highlighted), even when its text is exactly `/clear` or names another built-in, with a command name it
-escaped read back as R-51AQN says; a draft cleared with Ctrl+C comes back as the text it was, typed unless Farhelm wrote
-its name (R-51AQN). Only with neither draft text nor completed attachments does Enter answer a waiting permission
-request with the option Up and Down picked (R-N40W8). A completed attachment alone is a prompt for Enter, sent as above.
+to `/clear  `) or as a value command with one of its choices (an agent's `model pro` completes to `/model pro `, with
+the menu closed rather than listing Farhelm's models) and after the view is made again, and R-51AQN governs while a menu
+is open over that command, once the agent withdraws it, or once what is typed after it brings up Farhelm's own choices.
+A submitted prompt (sent, on its way or queued) that a history walk, a reattach or Escape's retraction put back is no
+typed text either: until its leading name is edited or what is typed after it brings up Farhelm's own choices, Enter
+sends it to the agent again as a prompt unless a drawn menu's highlighted row is run instead or Enter refuses the menu's
+pick as R-51AQN says (a hidden menu's arrow pick, a withdrawn pick Farhelm's `/clear` would stand in for, or an arrow's
+pick the agent withdrew before a shown frame drew it highlighted), even when its text is exactly `/clear` or names
+another built-in, with a command name it escaped read back as R-51AQN says; a draft cleared with Ctrl+C comes back as
+the text it was, typed unless Farhelm wrote its name (R-51AQN). Only with neither draft text nor completed attachments
+does Enter answer a waiting permission request with the option Up and Down picked (R-N40W8). A completed attachment
+alone is a prompt for Enter, sent as above.
 
 enforced_by: test:tests.rs::enter_sends_and_shift_enter_breaks_the_line,
 test:tests.rs::a_hidden_agent_clear_never_runs_the_builtin,
@@ -298,6 +300,7 @@ test:tests.rs::a_hidden_menu_reopened_over_a_completed_agent_clear_refuses_until
 test:tests.rs::a_pasted_argument_never_ends_the_pick_of_a_plainly_named_agent_command,
 test:tests.rs::an_unreadable_paste_over_a_plain_agent_command_keeps_the_pick,
 test:tests.rs::an_agent_command_named_like_a_choice_keeps_what_tab_completed,
+test:tests.rs::tab_then_enter_on_an_agent_command_named_like_a_choice_sends_what_a_click_sends,
 test:tests.rs::a_view_made_again_forgets_a_completion_the_user_replaced,
 test:tests.rs::the_arrows_move_the_menus_highlight_and_enter_or_a_click_runs_it,
 test:tests.rs::the_arrows_never_end_a_recalled_prompt,

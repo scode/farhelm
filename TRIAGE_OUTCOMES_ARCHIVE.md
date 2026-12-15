@@ -59412,3 +59412,41 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `mssnzzoqkpnnvnzolunoqwwtqxyqonxv`, bookmark
   `plan/direct-agent-slash-menu-origin/15-hidden-slash-dismissal`,
   [#5646](https://github.com/scode/farhelm/pull/5646/changes).
+
+## trailing-slash-tab-setting.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed in source on main (04a8d5a6).
+  crates/farhelm-supervisor/src/direct_agent/acp.rs:2054-2062,2753-2768 and
+  crates/farhelm-proto/src/direct_agent.rs:648-654,818-832 admit agent command names containing spaces (e.g. "model
+  pro"). When the user selects that Entry::Agent row and presses Tab: (1) Entry::completion (slash.rs:459-467) checks
+  Builtin::named(name) which is None for "model pro", so it inserts "/model pro "; (2) complete_slash
+  (view.rs:2124-2137) records self.slash.highlighted = Some("direct-agent-slash-command-model pro") and calls
+  follow_slash(false); (3) slash::query("/model pro ") (slash.rs:186-198) splits on the first space into ("model",
+  "pro") and returns Query::Choices { command: Model, filter: "pro" }; (4) if "pro" matches an offered model choice,
+  slash::entries returns non-empty Choice rows, so follow_slash keeps the menu open showing model choices, while
+  slash_shown (view.rs:1949-1954) finds no row matching the stored agent row ID, leaving highlighted = None; (5)
+  pressing Enter hits DirectAgentView::submit (view.rs:1508-1538) with selected = None, falls through to
+  slash::typed("/model pro ", meta) -> Run::SetConfig, and the guard at view.rs:1519-1535 protects only Builtin::Clear,
+  so DirectAgentInput::SetConfigOption is sent instead of a prompt. Partial overlap with unlanded plan
+  plans/queue/slash-command-selection.md PR 01 (trailing-slash-tab-clear.md): PR 01 updates R-51AQN to keep a completed
+  agent command's identity across Tab and Enter until edited or another row is explicitly chosen, which may prevent the
+  wrong SetConfig dispatch if implemented generally, but PR 01's R-P8XKC wording and tests target only closed-menu
+  trailing-whitespace "/clear " and do not cover slash::query flipping the open menu into Query::Choices with no
+  highlight for "/model <choice>" or "/effort <choice>". Actual vendor use of such multiword command names is
+  unverified.
+- Decision: Accepted Q2 per-item recommendation (`fix code`: Because a queued plan is already adding completion identity
+  tracking for a closely related Tab-then-Enter bug, covering multiword model/effort collisions alongside or right after
+  it is straightforward and keeps Tab-then-Enter consistent with clicking the row.) on the 2026-12-12 triage page
+  (submission 1). The maintainer requires an actual-complexity gate.
+- Completion criteria: Build on (or coordinate with) plans/queue/slash-command-selection.md PR 01 so that Tab-completing
+  an Entry::Agent command whose name starts with "model " or "effort " (matching a built-in value command and choice)
+  preserves its completed agent-command identity across Tab and Enter until edited or another row is explicitly chosen,
+  does not leave a spurious Query::Choices menu open with no highlighted row, and sends the same prompt on Tab then
+  Enter as clicking that row does. Add a regression test in crates/gui/farhelm-gui/src/direct_agent/tests.rs comparing
+  Tab+Enter against clicking a multiword agent command colliding with /model <choice> or /effort <choice> under
+  unchanged metadata. If execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that
+  plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `kooonssrxwzttmsknszmkytpykqmvzzv`, bookmark
+  `plan/direct-agent-slash-menu-origin/16-slash-tab-setting`,
+  [#5649](https://github.com/scode/farhelm/pull/5649/changes).

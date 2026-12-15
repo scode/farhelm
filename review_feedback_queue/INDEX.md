@@ -308,9 +308,6 @@ consequences.
 - [`trailing-startup-completed-upload.md`](trailing-startup-completed-upload.md) — A file can finish uploading after
   setup fails without showing where it went.
 
-- [`trailing-slash-tab-setting.md`](trailing-slash-tab-setting.md) — If an agent command includes a model or effort
-  choice in its name, Tab then Enter can change the setting instead of sending the command.
-
 - [`trailing-slash-old-setting-note.md`](trailing-slash-old-setting-note.md) — After the agent adds a setting, the
   editor can still say it is unavailable alongside its current value.
 
@@ -738,11 +735,6 @@ consequences.
 
 - [`trailing-supervisor-transcript-push-pins-past-overbudget.md`](trailing-supervisor-transcript-push-pins-past-overbudget.md)
   — Transcript::push pins later small startup notices past an over-budget notice, punching a hole during trim.
-
-- [`trailing-tab-spaced-choice-command-menu-and-draft.md`](trailing-tab-spaced-choice-command-menu-and-draft.md) —
-  Tab-completing or editing a spaced /model or /effort agent command leaves Farhelm's choice menu open unhighlighted and
-  saves a stale lost pick (uncovered remainder beyond `trailing-slash-tab-setting.md` /
-  `direct-agent-slash-menu-origin.md` PR 16).
 
 - [`trailing-templates-close-macos-add-menu-focus.md`](trailing-templates-close-macos-add-menu-focus.md) — Clicking
   Templates Close on macOS while focus is in the inline "+ Add field" menu returns focus to the dialog container on Keep
