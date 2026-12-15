@@ -148,8 +148,8 @@ const MENU_MAX_HEIGHT: f32 = 260.;
 /// row (a 13 px line in 5 px of padding each way, and its border). With less, a waiting request and the editor take
 /// the pane's height, and the menu stays out of the way. Even hidden, an explicit pick still prevents Enter
 /// from substituting the destructive built-in (R-51AQN). The layer manager does the hiding, against the frame being drawn
-/// ([`Anchor::capped_to_room_above`]); Escape still closes the hidden layer, and the menu then stays closed until the
-/// next edit, as any dismissal does.
+/// ([`Anchor::capped_to_room_above`]); Escape and a press outside still close the hidden layer (R-RWZ0K), and the
+/// menu then stays closed until the next edit, as any dismissal does, its pick dismissed with it.
 pub(crate) const MENU_MIN_ROOM: f32 = 44.;
 
 /// The list's padding and the gap between rows, the launcher's floating lists'.

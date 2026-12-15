@@ -150,47 +150,6 @@
   its index entry.
 - Execution: planned in `plans/queue/direct-agent-surface-and-composer.md`.
 
-## trailing-hidden-slash-dismissal.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed in source on main (04a8d5a6). In crates/gui/farhelm-gui/src/layers.rs:2571-2599,
-  non-pass-through popovers attach .occlude().on_mouse_down_out(...) to their content wrapper (PlacedPopover.child). For
-  a popover capped to the room above its anchor (Anchor::capped_to_room_above, used by the slash menu at slash.rs:597
-  with MENU_MIN_ROOM = 44.), PlacedPopover::prepaint (layers.rs:2884-2890) sets self.hidden = true, clears self.surface,
-  and returns early without laying out or prepainting self.child whenever room_above_in(anchor, area) < least.
-  PlacedPopover::paint (layers.rs:2942-2944) then skips self.child.paint(window, cx). In
-  vendor/gpui-pre/src/elements/div.rs:2677-2682,2877-2882, on_mouse_down_out registers its window mouse-down listener
-  only during paint_mouse_listeners in Div::paint; floating (never-focus) popovers also have no focus-exit listener.
-  Thus, while hidden for lack of room, an outside mouse press does not close the layer, so when room later returns the
-  popover reappears still open with its old highlight. Directly contradicts
-  crates/gui/farhelm-gui/src/layers/CONTRACT.md R-JARBF ("where that room is less than the least height the opener
-  names, the popover is not drawn at all, though it stays open") combined with R-RWZ0K ("Escape, an outside press and
-  its anchor going close it as any popover, but it closes alone.") and R-X9JFN (which explicitly names the slash-command
-  menu). Reachability caveat: confirmed unconditionally for the layers API; in the shipped desktop window (560 px
-  minimum height, and view.rs:3158,3907-3911,4007 reserving MENU_MIN_ROOM above prompt_area when pane height >= 320 px
-  and an ask bar is up), hitting room_above < 44 px in the slash view requires tight vertical geometry or tall non-ask
-  prompt content. Basis: crates/gui/farhelm-gui/src/layers/CONTRACT.md R-JARBF states (no open-question:) "where that
-  room is less than the least height the opener names, the popover is not drawn at all, though it stays open", R-RWZ0K
-  states "Escape, an outside press and its anchor going close it as any popover, but it closes alone", and R-X9JFN
-  explicitly includes the slash-command menu. Current code on main (04a8d5a6) at
-  crates/gui/farhelm-gui/src/layers.rs:2586-2599,2884-2890,2942-2944 skips painting self.child when self.hidden is true,
-  so vendor/gpui-pre/src/elements/div.rs:2677-2682,2877-2882 never installs the outside-press listener. Registering the
-  same outside-press check without a surface hitbox when hidden follows directly with no design choice, no spec rule
-  change, and no deliberate code choice overturned. Not covered by any queued plan, BUGS.md, or FILTER.md.
-- Decision: Recorded without asking under the clearly settled rule (`review_feedback_queue/.agents/triage.md`,
-  "Preparing each item"). The maintainer subsequently replaced the 100-line size gate with the actual-complexity gate.
-- Completion criteria: In crates/gui/farhelm-gui/src/layers.rs (PlacedPopover::paint), when self.hidden is true for a
-  non-pass-through popover, register a window mouse-down listener (without painting a surface hitbox) that checks
-  !on_anchor && !on_descendant_popover and closes the layer via close_as(id, why, window, cx), matching the visible
-  outside-press path at layers.rs:2588-2598 and honoring R-JARBF, R-RWZ0K, and R-X9JFN. Extend layers_tests.rs (around
-  a_capped_popover_without_its_least_room_is_not_drawn) to verify that pressing outside the anchor while hidden closes
-  the layer so restoring room does not bring it back, while no press preserves reopening on resize. Size gate: block and
-  return to the maintainer if the diff exceeds about 100 lines (code, tests, and docs, excluding TRIAGE_OUTCOMES.md,
-  queue removal, and changelog fragment). If execution reveals significant complexity the plan didn’t anticipate, use
-  `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the feedback file and
-  its index entry.
-- Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
-
 ## trailing-direct-agent-ime-and-escape-focus-bugs.md
 
 - Outcome: `fix spec+code`.
