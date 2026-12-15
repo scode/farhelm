@@ -2544,6 +2544,79 @@ fn a_dropped_core_still_says_its_agent_continues_no_conversation() {
     assert!(handle.continues_no_conversation());
 }
 
+/// A core whose agent opened conversation `id` and is ready, for tests
+/// that only need the conversation the runtime's status reports.
+fn opened_in(id: &str) -> Core {
+    let mut core = core();
+    core.begin(1);
+    let opening = format!(
+        "{{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{{\"agentCapabilities\":{{\"sessionCapabilities\":{{\"resume\":{{}}}}}}}}}}\n\
+         {{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{{\"sessionId\":\"{id}\"}}}}\n"
+    );
+    stdout(&mut core, opening.as_bytes(), 2);
+    assert_eq!(
+        core.status().conversation.as_deref(),
+        Some(id),
+        "premise: the core reports the conversation it opened"
+    );
+    core
+}
+
+/// Why: the triage of `trailing-clear-stale-capture`. Both the input handle
+/// and the host task publish the core's status. A publish that read the
+/// core and sent what it read only after releasing the state lock could
+/// land after a newer one: a conversation a `/clear` had just opened was
+/// replaced in the status by the one it left, and the store, which commits
+/// the captured conversation from that status, could write the old one
+/// back (`INTERNALS.md`, R-K32D7).
+///
+/// Specified: with the runtime's core in conversation `s1`, a publish that
+/// has read `s1` is not overtaken. A second publisher swaps in a core in
+/// `s2` and publishes it, at that moment if it can take the state lock and
+/// after the first publish otherwise; either way the status ends on `s2`,
+/// the conversation the core reached last.
+#[test]
+fn a_publish_that_read_an_older_core_never_lands_after_a_newer_one() {
+    let handle = DirectAgentHandle::reporting(DirectStatus {
+        link: Link::Connected,
+        core: None,
+    });
+    handle.shared.state.lock().expect("state").core = Some(opened_in("s1"));
+    let probed = std::rc::Rc::new(std::cell::Cell::new(false));
+    let overtook = std::rc::Rc::new(std::cell::Cell::new(false));
+    PUBLISH_PROBE.with(|probe| {
+        let (probed, overtook) = (probed.clone(), overtook.clone());
+        *probe.borrow_mut() = Some(Box::new(move |shared: &Shared| {
+            probed.set(true);
+            // The second publisher, run here if the lock that read `s1` is
+            // free: the interleaving a preempted publisher would meet.
+            let Ok(mut state) = shared.state.try_lock() else {
+                return;
+            };
+            state.core = Some(opened_in("s2"));
+            drop(state);
+            refresh(shared);
+            overtook.set(true);
+        }));
+    });
+    refresh(&handle.shared);
+    assert!(probed.get(), "premise: the publish reached the probe");
+    // It could not get in above, so it runs now, after the first publish.
+    if !overtook.get() {
+        handle.shared.state.lock().expect("state").core = Some(opened_in("s2"));
+        refresh(&handle.shared);
+    }
+    assert_eq!(
+        handle
+            .status()
+            .core
+            .and_then(|core| core.conversation)
+            .as_deref(),
+        Some("s2"),
+        "the status ends on the conversation the core reached last"
+    );
+}
+
 /// Why: a core a runtime keeps while it cannot talk to its host (a lost
 /// connection, a reconnect catching up, a host refused for good) is not
 /// kept current; an attach handed its snapshot would show a session that

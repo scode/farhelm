@@ -464,37 +464,6 @@
   explain the cause and continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/direct-agent-surface-and-composer.md`.
 
-## trailing-clear-stale-capture.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed on main (04a8d5a6) by source inspection. In
-  crates/farhelm-supervisor/src/direct_agent/runtime.rs:2019-2042, refresh() reads (core.status(), core.intents.len())
-  under shared.state.lock(), drops the guard, and then publishes to shared.unwritten and shared.status watch channels
-  outside the lock. DirectAgentHandle::input() (runtime.rs:1802) and the host task serve()
-  (runtime.rs:2210,2227,2258,2268,2280) both call refresh() concurrently. If an input call reads an older status
-  (conversation = old_id) while /clear is pending, gets preempted after releasing the lock, serve() applies session/new
-  (conversation = new_id) and publishes it, and commit_direct_conversation() (service/core/direct_agents.rs:1550-1587)
-  commits new_id to the store, then the preempted input thread can resume and overwrite shared.status back to old_id.
-  Because first_commit_attempt() (runtime.rs:1722-1732) tracks only the single most recent string, a ticker round before
-  serve() refreshes again will persist old_id back to the store and in-memory capture mirror. Mitigations verified in
-  code: DirectAgentHandle::input immediately calls shared.wake.notify_one() (runtime.rs:1803), waking serve() to call
-  refresh() again (runtime.rs:2258,2270) and heal shared.status; and while the core is live, restart_carry()
-  (service/core/direct_agents.rs:389-399,1756-1761) checks carried_run() under the state lock and refuses an unnamed
-  Restart with a retryable error rather than silently resuming old_id. Not covered_spec by R-BPTZ2 (which covers brief
-  windows before Farhelm learns of a replacement, not regressing an already-committed capture) or FILTER.md (briefly
-  writes stale ID durably to SQLite). Fix is trivial: call send_if_modified for shared.unwritten and shared.status
-  before dropping guard in refresh() (both are synchronous non-blocking calls). Runtime execution not run.
-- Decision: Accepted Q2 per-item recommendation (`fix code`: Publishing the status channel inside the lock that already
-  read the status is a trivial, zero-risk fix that permanently closes an entire class of out-of-order status updates.)
-  on the 2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
-- Completion criteria: In crates/farhelm-supervisor/src/direct_agent/runtime.rs, publish shared.unwritten and
-  shared.status inside the shared.state lock in refresh() (or reject stale publishes by monotonic sequence number) so
-  concurrent callers can never publish an older CoreStatus over a newer one. Add a unit test verifying status
-  publication cannot regress a newer conversation ID. If execution reveals significant complexity the plan didn’t
-  anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate. Remove the
-  feedback file and its index entry.
-- Execution: planned in `plans/queue/direct-agent-clear-recovery.md`.
-
 ## trailing-checkpoint-inconsistent-turn.md
 
 - Outcome: `fix code`.
