@@ -824,7 +824,8 @@ fn escape_retracts_the_newest_queued_prompt_before_it_cancels_the_turn(cx: &mut 
 /// Spec: with turn 1 running and the host holding `queued`, with a frame showing it on screen, the supervisor sends it
 /// on (the emptied queue, turn 1's end, its echo and turn 2's start, in one delivery). An Escape before the next frame
 /// is shown sends nothing. Once a frame showing no queue is on screen, agent text arrives and an Escape that beats the
-/// frame drawing it sends `CancelTurn`.
+/// frame drawing it sends `CancelTurn`. The stale press is still the editor's: a tooltip showing before it stays open
+/// (R-DBDAA).
 #[gpui::test]
 fn escape_aimed_at_a_queued_prompt_that_went_meanwhile_does_not_interrupt(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -847,11 +848,16 @@ fn escape_aimed_at_a_queued_prompt_that_went_meanwhile_does_not_interrupt(cx: &m
         started_at_ms: 0,
     });
     assert!(h.held().is_empty(), "the premise: the prompt went on");
+    let _tip = h.show_tooltip();
     // Raw input: the press beats the frame that shows `queued` gone.
     h.cx.simulate_keystrokes("escape");
     settle(h.cx);
     assert!(h.sent().is_empty(), "a stale take-back is no interrupt");
     assert_eq!(h.read(|view, _| view.retracting()), None);
+    assert!(
+        h.tooltip_shown(),
+        "a stale take-back is still the editor's, not the tooltip's"
+    );
     test_support::show_next_frame(h.cx);
     assert_eq!(
         h.read(|view, _| view.escape_shows_a_queued_prompt()),
@@ -865,6 +871,72 @@ fn escape_aimed_at_a_queued_prompt_that_went_meanwhile_does_not_interrupt(cx: &m
     h.cx.simulate_keystrokes("escape");
     settle(h.cx);
     assert_eq!(h.sent(), [(DirectAgentInput::CancelTurn, true)]);
+}
+
+impl Harness<'_> {
+    /// Show a tooltip, as a hovered control would, and assert it shows. An empty editor's Escape that the view claims
+    /// stops at the editor; one it leaves goes on to the window's Dismiss, which closes the tooltip (R-X7RG1). So
+    /// whether the tooltip survives a press tells the tests which answer the press got.
+    ///
+    /// The owner token handed back stands for a control the test does not draw; the caller keeps it (bound to a named
+    /// variable, not `_`) for as long as it reads the tooltip, because its release takes the tooltip down by itself.
+    fn show_tooltip(&mut self) -> Entity<crate::layers::TooltipOwner> {
+        let owner = self
+            .cx
+            .update(|_, cx| cx.new(|_| crate::layers::TooltipOwner::default()));
+        self.cx.update(|window, cx| {
+            crate::layers::show_tooltip_at(
+                &owner,
+                "help".into(),
+                gpui::point(px(5.), px(5.)),
+                window,
+                cx,
+            )
+        });
+        settle(self.cx);
+        assert!(self.tooltip_shown(), "the premise: the tooltip shows");
+        owner
+    }
+
+    /// Whether a tooltip shows now ([`Self::show_tooltip`]).
+    fn tooltip_shown(&mut self) -> bool {
+        self.cx
+            .update(|window, cx| crate::layers::shown_tooltip(window, cx).is_some())
+    }
+}
+
+/// Why: R-X7RG1, R-MJM9P. With no layer open, Escape closes a showing tooltip or puts focus help away. An empty
+/// editor's Escape belongs to the agent (R-DBDAA), but an idle agent has nothing for it to take back or stop, and an
+/// editor that took the key anyway left the tooltip, and the focus help shown on tabbing into it, with no key to put
+/// them away. Only a press that does something may stop at the editor.
+///
+/// Spec: with the agent ready, no turn running and nothing queued, and the empty editor focused, Escape closes a
+/// showing tooltip and sends nothing. With turn 1 running, Escape sends `CancelTurn` and leaves a tooltip shown before
+/// it open.
+#[gpui::test]
+fn an_idle_escape_in_an_empty_editor_still_closes_a_tooltip(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    assert!(h.editor_focused(), "the premise: the editor has focus");
+    assert_eq!(
+        h.read(|view, _| view.escape_shows_a_queued_prompt()),
+        Some(false),
+        "the premise: the frame on screen shows nothing queued"
+    );
+    let _tip = h.show_tooltip();
+    keys(h.cx, "escape");
+    assert!(!h.tooltip_shown(), "an idle Escape closed the tooltip");
+    assert!(h.sent().is_empty(), "and sent nothing");
+
+    h.send(turn_one_started());
+    let _tip = h.show_tooltip();
+    keys(h.cx, "escape");
+    assert_eq!(h.sent(), [(DirectAgentInput::CancelTurn, true)]);
+    assert!(
+        h.tooltip_shown(),
+        "the interrupt kept the key from the tooltip"
+    );
 }
 
 /// Why: R-ATSYP, R-TS3VJ. The prompt Escape takes back is the newest one the user was shown. A press that lands after
@@ -941,8 +1013,8 @@ fn press_shown(cx: &mut VisualTestContext, chord: &'static str, held: bool) {
 ///
 /// Spec: during a turn with the host holding two prompts, a fresh Escape asks to take back the second; held repeats
 /// after it send nothing more. With the second confirmed, put back and cleared from the editor, held repeats still take
-/// nothing back. A fresh press takes back the first; with it put back and cleared, held repeats cancel nothing, and a
-/// further fresh press sends `CancelTurn`.
+/// nothing back. A fresh press takes back the first; with it put back and cleared, held repeats cancel nothing and
+/// leave a showing tooltip open (a repeat stops at the editor), and a further fresh press sends `CancelTurn`.
 #[gpui::test]
 fn a_held_escape_takes_back_one_prompt_per_press(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -976,9 +1048,11 @@ fn a_held_escape_takes_back_one_prompt_per_press(cx: &mut TestAppContext) {
     h.send(retracted(&[], 1, 1));
     test_support::release(h.cx, "escape");
     keys(h.cx, "ctrl-c");
+    let _tip = h.show_tooltip();
     press_shown(h.cx, "escape", true);
     press_shown(h.cx, "escape", true);
     assert!(h.sent().is_empty(), "repeats cancelled nothing");
+    assert!(h.tooltip_shown(), "and went nowhere else either");
     test_support::release(h.cx, "escape");
 
     press_shown(h.cx, "escape", false);
@@ -2249,13 +2323,19 @@ fn starting_agent(cx: &mut TestAppContext) -> Harness<'_> {
 }
 
 /// A single Escape in the gap must be enough. Repeating it still asks only once, and a press after the
-/// start needs no confirmation even if the agent still reads as starting.
+/// start needs no confirmation even if the agent still reads as starting. A press that arms the interrupt is the
+/// editor's: a tooltip showing before it stays open (R-DBDAA).
 #[gpui::test]
 fn a_launch_prompt_needs_its_turn_start_to_confirm_one_interrupt(cx: &mut TestAppContext) {
     for presses in ["escape", "ctrl-c", "escape escape"] {
         let mut app = cx.new_app();
         let mut h = starting_agent(&mut app);
+        let _tip = h.show_tooltip();
         h.interrupt_startup_prompt("launch", presses);
+        assert!(
+            h.tooltip_shown(),
+            "{presses}: an armed interrupt is the editor's key, not the tooltip's"
+        );
         h.send(turn_one_started());
         assert_eq!(h.sent(), [(DirectAgentInput::CancelTurn, true)]);
         assert_eq!(h.read(|view, _| view.transcript().turn()), turn_one());
@@ -5071,8 +5151,9 @@ impl Harness<'_> {
             .bounds
     }
 
-    /// Press the platform's copy key for transcript rows: Cmd+C on a Mac, which reaches the view as the editor's Copy,
-    /// and Ctrl+Shift+C elsewhere, which the view's key listener reads.
+    /// Press the platform's copy key for transcript rows: Cmd+C on a Mac, which GPUI Kit's window root binds to its Copy
+    /// wherever focus is, so it reaches the view as Kit's Copy, and Ctrl+Shift+C elsewhere, which the view's key
+    /// listener reads.
     fn copy_key(&mut self) {
         keys(
             self.cx,
@@ -5137,6 +5218,183 @@ fn a_selection_goes_when_the_rows_above_it_change(cx: &mut TestAppContext) {
         count(&mut h),
         copied,
         "the selection went with the rows above it"
+    );
+}
+
+impl Harness<'_> {
+    /// Drag across the transcript rows drawn as `from` and `to`, which selects them (and copies them on release).
+    fn drag_rows(&mut self, from: &str, to: &str) {
+        let (from, to) = (self.row_bounds(from).center(), self.row_bounds(to).center());
+        self.cx
+            .simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        self.cx
+            .simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+        self.cx
+            .simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        settle(self.cx);
+    }
+
+    /// The Mac Edit menu's Copy, as the menu sends it to whatever holds focus: the terminal's copy action
+    /// ([`crate::components::EditCommand`]). Answers whether GPUI would enable the menu item, read before the action is
+    /// sent: whether something on the focused path handles the action (R-C65ZF). It says nothing about what the
+    /// action then did; the caller checks the clipboard for that.
+    fn edit_menu_copy(&mut self) -> bool {
+        let enabled = self.cx.update(|window, cx| {
+            window.is_action_available(&crate::actions::CopyTerminalSelection, cx)
+        });
+        self.cx
+            .dispatch_action(crate::actions::CopyTerminalSelection);
+        settle(self.cx);
+        enabled
+    }
+
+    /// The clipboard's text, if it holds any.
+    fn clipboard_text(&mut self) -> Option<String> {
+        self.cx.read_from_clipboard().and_then(|item| item.text())
+    }
+}
+
+/// Why: R-C65ZF, R-BKMZE, R-KJ5VF. On a Mac the Edit menu's Copy sends the terminal's copy action, and GPUI enables a
+/// menu item only while something on the focused path handles its action. The editor's field turns that action into
+/// its own Copy, which copies selected rows, but focus also rests on the transcript's stop (a keyboard user who tabbed
+/// there to scroll), and there nothing handled it: the menu item stayed disabled over selected rows. It must copy them
+/// from there as the copy key does from the editor.
+///
+/// Spec: with a two-line reply on a live surface, a drag across both rows selects them; with the clipboard then
+/// holding other text and focus moved to the transcript's stop by Shift+Tab, the Edit menu's Copy is enabled and copies
+/// the two rows.
+#[gpui::test]
+fn the_edit_menus_copy_copies_selected_rows_from_the_transcripts_stop(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        vec![DirectAgentOutput::AssistantTextDelta {
+            text: "one\ntwo".into(),
+        }],
+        None,
+        Vec::new(),
+    ));
+    h.choose();
+    h.drag_rows("one", "two");
+    assert_eq!(
+        h.clipboard_text().as_deref(),
+        Some("one\ntwo"),
+        "the premise: the drag selected and copied both rows"
+    );
+    h.cx.write_to_clipboard(ClipboardItem::new_string("other".into()));
+    if test_support::focused_id(h.cx).as_deref() != Some(super::view::TRANSCRIPT_STOP_ID) {
+        keys(h.cx, "shift-tab");
+    }
+    assert_eq!(
+        test_support::focused_id(h.cx).as_deref(),
+        Some(super::view::TRANSCRIPT_STOP_ID),
+        "the premise: the transcript's stop has focus"
+    );
+    assert!(h.edit_menu_copy(), "the Edit menu's Copy is enabled");
+    assert_eq!(
+        h.clipboard_text().as_deref(),
+        Some("one\ntwo"),
+        "and copies the selected rows"
+    );
+}
+
+/// Why: R-NZ6AQ, R-Z6HX9 (copying copies what the surface shows). A copy goes to the editor's own selection first, but
+/// Kit keeps a selection through blur and the editor's state outlives its drawing, so text selected in the draft
+/// before a run ended, its editor no longer on screen, still came first and kept the Edit menu's Copy from copying
+/// the rows the user selected after. Only an editor that is drawn and holds focus may claim a copy.
+///
+/// Spec: with a two-line reply and the draft `keep me` selected in the editor, the agent exits, which hides the editor
+/// with its selection still in it and puts focus on the transcript's stop. A drag across both rows selects them; with
+/// the clipboard then holding other text, the Edit menu's Copy is enabled and copies the two rows.
+#[gpui::test]
+fn a_selection_left_in_a_hidden_editor_does_not_block_copying_the_rows(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        vec![DirectAgentOutput::AssistantTextDelta {
+            text: "one\ntwo".into(),
+        }],
+        None,
+        Vec::new(),
+    ));
+    h.choose();
+    h.type_in("keep me");
+    let editor = h.read(|view, _| view.composer_state()).unwrap();
+    test_support::select_all_text(h.cx);
+    h.send(DirectAgentOutput::Exited {
+        code: Some(0),
+        signal: None,
+    });
+    h.present();
+    assert!(
+        h.read(|view, _| view.closed().is_some()),
+        "the premise: the run ended"
+    );
+    assert!(!h.has_element(COMPOSER_ID), "the premise: no editor drawn");
+    assert!(
+        !h.read(|_, cx| editor.selection_empty(cx)),
+        "the premise: the hidden editor kept its selection"
+    );
+    assert_eq!(
+        test_support::focused_id(h.cx).as_deref(),
+        Some(super::view::TRANSCRIPT_STOP_ID),
+        "the premise: the transcript's stop has focus"
+    );
+    h.drag_rows("one", "two");
+    h.cx.write_to_clipboard(ClipboardItem::new_string("other".into()));
+    assert!(h.edit_menu_copy(), "the Edit menu's Copy is enabled");
+    assert_eq!(
+        h.clipboard_text().as_deref(),
+        Some("one\ntwo"),
+        "and copies the rows, not the hidden draft"
+    );
+}
+
+/// Why: R-NZ6AQ. The editor's selection comes first only while the editor holds focus, not merely while it is drawn:
+/// Kit keeps a selection through blur, so draft text selected before the user tabbed to the transcript's stop would
+/// otherwise keep the Edit menu's Copy from copying the rows they selected there.
+///
+/// Spec: with a two-line reply on a live surface and the draft `keep me` selected in the editor, a drag across both
+/// rows selects them. With focus then moved to the transcript's stop by Shift+Tab, the editor still drawn and its
+/// selection kept, and the clipboard holding other text, the Edit menu's Copy copies the two rows.
+#[gpui::test]
+fn a_selection_left_in_an_unfocused_editor_does_not_block_copying_the_rows(
+    cx: &mut TestAppContext,
+) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        vec![DirectAgentOutput::AssistantTextDelta {
+            text: "one\ntwo".into(),
+        }],
+        None,
+        Vec::new(),
+    ));
+    h.choose();
+    h.type_in("keep me");
+    let editor = h.read(|view, _| view.composer_state()).unwrap();
+    test_support::select_all_text(h.cx);
+    h.drag_rows("one", "two");
+    // A press on the rows hands focus on through the surface's handle, which lands in the live editor.
+    if test_support::focused_id(h.cx).as_deref() != Some(super::view::TRANSCRIPT_STOP_ID) {
+        keys(h.cx, "shift-tab");
+    }
+    assert_eq!(
+        test_support::focused_id(h.cx).as_deref(),
+        Some(super::view::TRANSCRIPT_STOP_ID),
+        "the premise: the transcript's stop has focus"
+    );
+    assert!(
+        h.has_element(COMPOSER_ID),
+        "the premise: the editor is drawn"
+    );
+    assert!(
+        !h.read(|_, cx| editor.selection_empty(cx)),
+        "the premise: the unfocused editor kept its selection"
+    );
+    h.cx.write_to_clipboard(ClipboardItem::new_string("other".into()));
+    assert!(h.edit_menu_copy(), "the Edit menu's Copy is enabled");
+    assert_eq!(
+        h.clipboard_text().as_deref(),
+        Some("one\ntwo"),
+        "and copies the rows, not the unfocused draft"
     );
 }
 

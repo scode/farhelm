@@ -59597,3 +59597,43 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `nxsyrxvo`, bookmark
   `plan/direct-agent-surface-and-composer/03-startup-screen-reader`,
   [#5648](https://github.com/scode/farhelm/pull/5648/changes).
+
+## trailing-direct-agent-ime-and-escape-focus-bugs.md
+
+- Outcome: `fix spec+code`.
+- Assessment: Partly correct on main (04a8d5a6) — 4 of 5 bundled sub-issues still hold, while 1 of 5 is already fixed:
+  (1) Stale IME composition blocks shortcuts (g20/f13, g22/f2, g23/f4) — CONFIRMED: DirectAgentView::composer_state()
+  (view.rs:837-841) still returns Some even when self.inert || self.closed().is_some() hides the composer
+  (view.rs:3075-3077), TextInputState::is_composing (components/text_input.rs:396-404) checks marked_text_range without
+  checking focus (unlike AttachedTerminal::is_composing at attached.rs:795-797), and SessionPane::surface_is_composing
+  (session_pane.rs:620-644) checks neither focus nor mounted state; focus/CONTRACT.md R-VDCN9 (lines 343-345) also omits
+  "holds focus" for direct-agent editors. (2) Ended surface focus & dead scroll-stop keys (g20/f10 #1) — ALREADY FIXED
+  in commit 9b2ddc5f8 (#5287): DirectAgentView::forward_focus (view.rs:2414-2430) now forwards focus to
+  self.transcript_stop whenever self.closed().is_some(), and direct_agent/INTERNALS.md R-40VYY (lines 38-39, 258-260)
+  was updated to match. (3) Mac Edit > Copy disabled outside composer (g20/f10 #2) — CONFIRMED: DirectAgentView::render
+  (view.rs:3972-3983) only handles gpui_component::input::Copy and never actions::CopyTerminalSelection (dispatched by
+  Mac Edit > Copy per text_input.rs:762), violating R-C65ZF and R-BKMZE when focus is on the Transcript scroll stop or a
+  closed surface. (4) Idle Escape swallows tooltip/focus-help dismissal (g22/l1) — CONFIRMED: text_input.rs:1066-1077
+  calls cx.stop_propagation() unconditionally when state.text(cx).is_empty(), so DirectAgentView::escape
+  (view.rs:1605-1610) swallows Escape even when idle/disconnected, blocking actions::Dismiss and violating
+  layers/CONTRACT.md R-MJM9P and R-X7RG1. (5) Invisible editor selection blocks Mac Copy after setup fails/exits
+  (ready/r22) — CONFIRMED: view.rs:3974-3978 checks !composer.state.selection_empty(cx) even when the composer is hidden
+  (self.closed().is_some()), blocking recopying selected transcript rows under R-NZ6AQ / R-Z6HX9.
+- Decision: Accepted Q2 per-item recommendation (`fix spec+code`: All four remaining bugs are straightforward, low-risk
+  fixes with clear user-facing annoyance (especially stuck session shortcuts after an IME composition and dead macOS
+  Copy on transcripts), and aligning the composition rule makes direct-agent editors consistent with terminals.) on the
+  2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
+- Completion criteria: Address the 4 remaining sub-issues (ended-surface focus forwarding is already fixed in
+  9b2ddc5f8): (1) return None from DirectAgentView::composer_state() when inert or closed, require focus in
+  SessionPane::surface_is_composing / TextInputState::is_composing, and align focus/CONTRACT.md R-VDCN9 so direct-agent
+  editors require focus plus marked text just like terminals; (2) handle actions::CopyTerminalSelection on
+  DirectAgentView on macOS when focus is outside the composer so Edit > Copy works on selected transcript rows (R-C65ZF,
+  R-BKMZE); (3) gate editor_selection precedence in Mac Copy on the composer actually being drawn and focused so a
+  hidden editor selection cannot block transcript Copy; (4) make TextInput::on_escape_when_empty return bool and call
+  cx.stop_propagation() only when DirectAgentView::escape actually drops a queued prompt or sends/arms an interrupt,
+  letting idle Escape dismiss tooltips and focus help (R-MJM9P, R-X7RG1). Add regression tests for all 4 cases. If
+  execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
+  and continue the drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed as decided. Change `zsyxzqrz`, bookmark
+  `plan/direct-agent-surface-and-composer/04-direct-agent-ime-and`,
+  [#5651](https://github.com/scode/farhelm/pull/5651/changes).

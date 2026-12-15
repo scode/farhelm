@@ -542,6 +542,13 @@ retired: R-976QA
   dropdown and Host picker, so that "dropdown" could not be read as taking in those two launcher lists. R-EC8PY already
   groups their rows with the field-driven ones, and they are launcher lists in the approved detail's sense; the
   guarantee is unchanged
+- 2026-12-15 (R-DKAHM, R-M0DN7): narrowed R-DKAHM's IME case to marked text in the focused direct-agent prompt editor,
+  as for a terminal: marked text an input method left in an editor that lost focus, or that an inert or closed surface
+  no longer draws, is no composition and no longer holds the tab chords back. This refines, and does not reverse, the
+  2026-12-09 naming of the editor's composition under approval 18; R-M0DN7's list of states where the new-tab and close
+  chords do nothing names the focused editor beside the focused terminal to match the code, an alignment not separately
+  confirmed by the maintainer; source: maintainer decision on the 2026-12-12 triage page (submission 1), review finding
+  `trailing-direct-agent-ime-and-escape-focus-bugs.md`, executed by plan direct-agent-surface-and-composer, PR 4.
 
 ## Input that arrives before the screen catches up
 

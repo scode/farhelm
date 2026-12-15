@@ -72,6 +72,11 @@
 //! Copy on Linux, which with nothing selected writes nothing, so taking it there loses nothing; on a Mac Kit binds
 //! nothing to Ctrl+C, so the key-down is taken instead. With a selection, Ctrl+C keeps copying on Linux.
 //!
+//! Ctrl+C with nothing selected is always taken. An empty field's Escape is taken only when the owner's handler claims
+//! the key: one that leaves it unclaimed (an idle agent, with nothing queued and no turn to stop) lets the key go on as
+//! Kit's own handler would, so it still closes a tooltip or puts focus help away (R-X7RG1, R-MJM9P), as it does from a
+//! field with text in it.
+//!
 //! Each runs its owner's handler once per press. GPUI dispatches a binding's action again on every auto-repeat of a
 //! held key, and both keys act on what the previous press left: a held Escape would take back one queued prompt per
 //! repeat and then cancel the turn, and a held Ctrl+C would clear the draft and then interrupt. So a held repeat of
@@ -515,10 +520,23 @@ impl TextInputState {
         }
     }
 
-    /// Whether an input method is composing in the field: it holds marked text the user has not committed yet. GPUI's
-    /// key events do not say so, and a key that acts on an empty field (an agent composer's single-key answers) must
-    /// not act on keys the input method is still turning into text.
+    /// Whether an input method is composing in the field: the field holds focus and marked text the user has not
+    /// committed yet. GPUI's key events do not say so, and a key that acts on an empty field (an agent composer's
+    /// single-key answers) must not act on keys the input method is still turning into text.
+    ///
+    /// Focus is part of the answer, as it is for a terminal (`AttachedTerminal::is_composing`): an input method talks
+    /// only to the focused field, and neither Kit's blur nor a field that stops being drawn unmarks the text, so marked
+    /// text left in a field that lost focus mid-composition is a leftover no key can be part of. Read without focus,
+    /// it would hold back the session shortcuts and a direct agent's answer keys for as long as the field lived
+    /// (R-VDCN9).
     pub(crate) fn is_composing(&self, window: &mut Window, cx: &mut App) -> bool {
+        self.focus_handle(cx).is_focused(window) && self.holds_marked_text(window, cx)
+    }
+
+    /// Whether the field holds marked text, focused or not: the half of [`Self::is_composing`] that Kit stores, which
+    /// stays behind when the field loses focus or stops being drawn mid-composition. Tests read it to show that such a
+    /// leftover is really there before they check that it no longer counts.
+    pub(crate) fn holds_marked_text(&self, window: &mut Window, cx: &mut App) -> bool {
         let marked = match &self.0 {
             Field::Line(input) => input.update(cx, |state, cx| state.marked_text_range(window, cx)),
             Field::Row(area) | Field::Area(area) | Field::Composer(area) => {
@@ -839,7 +857,7 @@ pub struct TextInput {
     /// ([`TextInput::on_unselected_prefix`]).
     on_unselected_prefix: Option<(Platform, PrefixHandler)>,
     /// What Escape does in this field while it is empty, if anything ([`TextInput::on_escape_when_empty`]).
-    on_escape_when_empty: Option<PrefixHandler>,
+    on_escape_when_empty: Option<EscapeHandler>,
     /// What Ctrl+C does in this field with nothing selected, and by which platform's rule, if anything
     /// ([`TextInput::on_interrupt`]).
     on_interrupt: Option<(Platform, PrefixHandler)>,
@@ -869,9 +887,12 @@ fn focus_editor_on_press(editor: &FocusHandle, window: &mut Window, cx: &mut App
 }
 
 /// What a field runs for a key its owner takes from Kit: the sequence prefix with nothing selected
-/// ([`TextInput::on_unselected_prefix`]), and the composer's Escape and interrupt ([`TextInput::on_escape_when_empty`],
-/// [`TextInput::on_interrupt`]).
+/// ([`TextInput::on_unselected_prefix`]), and the composer's interrupt ([`TextInput::on_interrupt`]).
 type PrefixHandler = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// What an empty field offers Escape to, which answers whether it did something with the key
+/// ([`TextInput::on_escape_when_empty`]).
+type EscapeHandler = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
 
 /// What a field hands Up and Down to ([`TextInput::on_vertical`]).
 type VerticalHandler = Rc<dyn Fn(Vertical, &mut Window, &mut App)>;
@@ -1046,12 +1067,15 @@ impl TextInput {
         self
     }
 
-    /// Run `handler` when Escape is pressed while the field holds no text, and stop the key there (the module docs,
-    /// "The composer"); with text in the field Escape does what Kit does. For a composer whose empty Escape cancels
-    /// what its owner is doing (an agent's turn). Once per press: a held repeat is stopped without running it.
+    /// Offer Escape to `handler` when it is pressed while the field holds no text (the module docs, "The composer"): a
+    /// press it claims by answering `true` stops there (even one it acts on by doing nothing, such as a stale take-back),
+    /// and one it answers `false` for goes on as if nothing had looked, as Escape with text in the field does. For a
+    /// composer whose empty Escape takes back or cancels what its owner is doing (an agent's queued prompt or turn), and
+    /// should leave the key to the window when there is nothing to take back. Once per press: a held repeat is stopped
+    /// without running it.
     pub(crate) fn on_escape_when_empty(
         mut self,
-        handler: impl Fn(&mut Window, &mut App) + 'static,
+        handler: impl Fn(&mut Window, &mut App) -> bool + 'static,
     ) -> Self {
         self.on_escape_when_empty = Some(Rc::new(handler));
         self
@@ -1235,16 +1259,16 @@ impl RenderOnce for TextInput {
             None => wrapper,
         };
         // The composer's two keys (the module docs, "The composer"), caught on their way down to the field. A held
-        // repeat is taken and dropped: each one runs the owner's handler only on a fresh press.
+        // repeat is taken and dropped: each one runs the owner's handler only on a fresh press. A fresh Escape the
+        // owner does not claim is left to go on, so the window's Dismiss still sees it (R-X7RG1, R-MJM9P).
         let wrapper = match self.on_escape_when_empty {
             Some(handler) => {
                 let state = self.state.clone();
                 wrapper.capture_action(move |_: &input::Escape, window, cx| {
-                    if state.text(cx).is_empty() {
+                    if state.text(cx).is_empty()
+                        && (crate::focus::key_held(cx) || handler(window, cx))
+                    {
                         cx.stop_propagation();
-                        if !crate::focus::key_held(cx) {
-                            handler(window, cx);
-                        }
                     }
                 })
             }

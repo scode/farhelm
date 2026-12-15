@@ -167,7 +167,8 @@ bell, the host rail's notices panel, status sounds).
 - R-FJ226: A costly card help view is made when the tooltip shows and dropped when it hides.
 - R-KYSGE: A re-render refreshes a hovered control's help but never makes the view or changes a showing tooltip.
 - R-AXZPT: Hover help also shows when the keyboard moves focus onto a control, after the same delay.
-- R-MJM9P: Escape with no layer open, or a press, puts focus help away until focus next lands.
+- R-MJM9P: Escape with no layer open, or a press, puts focus help away until focus next lands (except an Escape a
+  direct-agent prompt editor keeps, R-X7RG1).
 - R-42WBP: Pointer and focus share one tooltip and the latest call wins.
 - R-GXHZE: Focus and hover help use the same placement; keyboard help uses the control's own stop.
 - R-8JZA6: Every keyboard focus landing shows help; a quiet landing (ring without help) is not built (known gap).
@@ -249,12 +250,17 @@ Beyond R-Y35VV (a focused terminal keeps Escape and its other keys): otherwise E
 
 Exceptions: while a mode the product says captures the keyboard (the quick-launch sequence) is armed, or while the
 topmost dialog's dismissal hook keeps it open, Escape closes nothing, not even a tooltip. Escape also passes over the
-pointer-through popover (R-G5V54).
+pointer-through popover (R-G5V54). A direct-agent prompt editor with no text keeps every Escape aimed at a prompt it
+shows waiting, whether the press takes it back, is held back by chips or an upload, or finds it gone or not yet the
+host's (a stale press), every Escape that sends or arms an interrupt, and every held repeat, so such a press neither
+closes a tooltip nor puts focus help away; only an idle press, with nothing queued shown or waiting and no turn to
+interrupt, goes on (R-DBDAA).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/actions_tests.rs::escape_in_a_terminal_goes_to_the_program_and_leaves_a_tooltip_open,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::escape_closes_a_menu_over_a_dialog_and_leaves_the_dialog,
-test:crates/gui/farhelm-gui/src/layers_tests.rs::a_dialog_that_may_not_be_dismissed_ignores_escape
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_dialog_that_may_not_be_dismissed_ignores_escape,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_idle_escape_in_an_empty_editor_still_closes_a_tooltip
 
 ### R-DBKX9: The dismissal hook
 
@@ -751,7 +757,8 @@ test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::keyboard_focus_s
 ### R-MJM9P: Putting focus help away
 
 Escape with no layer open, or a press, puts focus help away until focus next lands on a control, the same one included.
-With a layer open, Escape closes the layer instead.
+With a layer open, Escape closes the layer instead. Exception: an Escape that a direct-agent prompt editor keeps for
+itself (R-X7RG1, R-DBDAA) leaves focus help up.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::focus_help_goes_with_focus_and_escape_keeps_it_down_until_focus_moves

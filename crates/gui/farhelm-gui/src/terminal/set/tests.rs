@@ -5061,6 +5061,126 @@ fn session_shortcuts_ignore_a_composing_direct_agent_editor(cx: &mut TestAppCont
     }
 }
 
+/// R-VDCN9, R-DKAHM (with R-SSWX3): the session shortcuts and the tab chords wait out a composition only while it can
+/// still be one. Neither Kit's blur nor an editor that stops being drawn unmarks an input method's text, so marked text
+/// left in a direct agent's prompt editor the user tabbed away from, or one an ended run took off the screen, stays in
+/// the editor's state. Counted as a composition, it held back Rename, Delete and the tab chords for as long as the
+/// surface lived, and a hidden editor gives the user no way to commit or cancel it. A terminal already counted only
+/// marked text it holds with focus.
+///
+/// Specified: with session a's direct-agent surface live beside live tab t1, and its editor focused and composing
+/// `日本`, the next-tab chord switches nothing. With Shift+Tab moving focus to the transcript's stop and the marked text
+/// still in the editor, the same chord shows t1. Back on the agent, with the editor focused and its marked text a
+/// composition again, the agent exits, which hides the editor and sends focus to the transcript's stop. The marked text
+/// is still there, and the next-tab chord shows t1; back on the agent, the Rename chord opens Rename.
+#[gpui::test]
+fn marked_text_left_in_an_unfocused_or_hidden_direct_agent_editor_blocks_no_shortcut(
+    cx: &mut TestAppContext,
+) {
+    let (previous, next) = tab_chords();
+    let (mut window, agents) = open_direct(cx, &["t1"]);
+    attach_direct(&mut window, &agents, 0);
+    let shell = window.stream_of(Some("t1"));
+    window.go_live(shell, "shell");
+    let set = window.set();
+    let view = window.cx.update(|_, cx| {
+        set.read(cx)
+            .main()
+            .direct_agent()
+            .cloned()
+            .expect("the premise: the main surface is the direct-agent view")
+    });
+    choose_direct(&mut window, &view);
+    let editor = window.cx.update(|_, cx| {
+        view.read(cx)
+            .composer_state()
+            .expect("the premise: the direct-agent surface drew its editor")
+    });
+    window.cx.update(|window, cx| {
+        assert!(
+            editor.focus_handle(cx).is_focused(window),
+            "the premise: the editor has focus"
+        );
+        editor.compose_for_test(Some("日本"), window, cx);
+        assert!(editor.is_composing(window, cx), "the premise: composing");
+    });
+    keys(window.cx, next);
+    assert_eq!(
+        window.chosen(),
+        None,
+        "the premise: a focused composition holds the chord back"
+    );
+    let on_transcript_stop = |window: &mut Window<'_>| {
+        test_support::focused_id(window.cx).as_deref()
+            == Some(crate::direct_agent::view::TRANSCRIPT_STOP_ID)
+    };
+    let left_marked = |window: &mut Window<'_>| {
+        window
+            .cx
+            .update(|window, cx| editor.holds_marked_text(window, cx))
+    };
+
+    keys(window.cx, "shift-tab");
+    assert!(
+        on_transcript_stop(&mut window),
+        "the premise: Shift+Tab moved focus to the transcript's stop"
+    );
+    assert!(
+        left_marked(&mut window),
+        "the premise: the marked text stayed in the unfocused editor"
+    );
+    keys(window.cx, next);
+    assert_eq!(
+        window.chosen().as_deref(),
+        Some("t1"),
+        "marked text in an unfocused editor does not hold the chord back"
+    );
+
+    keys(window.cx, previous);
+    assert_eq!(window.chosen(), None, "the premise: back on the agent");
+    window.cx.update(|window, cx| {
+        assert!(
+            editor.is_composing(window, cx),
+            "the premise: refocused, the editor's marked text is a composition again"
+        );
+    });
+    agent_says(
+        &mut window,
+        &agents,
+        0,
+        vec![farhelm_proto::direct_agent::DirectAgentOutput::Exited {
+            code: Some(0),
+            signal: None,
+        }],
+    );
+    test_support::redraw(window.cx);
+    assert!(
+        window.cx.update(|_, cx| view.read(cx).closed().is_some()),
+        "the premise: the run ended"
+    );
+    assert!(
+        on_transcript_stop(&mut window),
+        "the premise: focus left the hidden editor for the transcript's stop"
+    );
+    assert!(
+        left_marked(&mut window),
+        "the premise: the marked text stayed in the hidden editor"
+    );
+    keys(window.cx, next);
+    assert_eq!(
+        window.chosen().as_deref(),
+        Some("t1"),
+        "marked text in a hidden editor does not hold the chord back"
+    );
+    keys(window.cx, previous);
+    assert_eq!(window.chosen(), None, "the premise: back on the agent");
+    keys(window.cx, crate::actions::RENAME_SESSION_CHORD);
+    assert!(
+        test_support::any_open(window.cx),
+        "nor does it hold back the Rename chord"
+    );
+}
+
 /// Direct-agent stream `index` attaches, catches up on an empty transcript with no turn running, and goes live.
 fn attach_direct(window: &mut Window<'_>, agents: &OpenedAgents, index: usize) {
     attach_direct_in(

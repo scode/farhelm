@@ -84,8 +84,8 @@ stack's trap and restore, and the record of who opened what. Actions and keymap
   repeat only for one owner in some states (an agent editor's Escape and Ctrl+C) is checked in that owner's hook
   instead.
 - R-R94TA: A repeat-ignoring action's handler takes every key that reaches it.
-- R-VDCN9: Session Delete and Rename check the shown surface's marked text (a terminal's, or a directly integrated
-  agent's prompt editor's) before acting.
+- R-VDCN9: Session Delete and Rename check whether the shown surface holds focus with marked text (a terminal, or a
+  directly integrated agent's drawn prompt editor) before acting.
 - R-XQ00Q: Shortcuts matched by key position are rows of one physical-key table.
 - R-54985: A mode that takes every key without taking focus arms the one key capture slot.
 - R-ZTWH0: An armed capture slot gets every key-down first, held repeats included.
@@ -351,12 +351,14 @@ test:crates/gui/farhelm-gui/src/actions_tests.rs::a_held_session_shortcut_in_a_t
 
 Beyond R-SSWX3 (the session shortcuts ignore composition): GPUI's key events do not say whether an input method is
 composing, so the session Delete and Rename handlers ask the shown surface whether it is composing, and do not act while
-it is: a terminal when it holds focus and has marked text, a directly integrated agent's surface when its prompt editor
-has marked text. The editor's marked text is read with the window and app taken mutably, which the handlers have.
+it is: a terminal when it holds focus and has marked text, or a directly integrated agent's surface when its prompt
+editor is drawn, holds focus, and has marked text. The editor's marked text is read with the window and app taken
+mutably, which the handlers have.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::session_shortcuts_ignore_a_focused_terminal_composition,
-test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::session_shortcuts_ignore_a_composing_direct_agent_editor
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::session_shortcuts_ignore_a_composing_direct_agent_editor,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::marked_text_left_in_an_unfocused_or_hidden_direct_agent_editor_blocks_no_shortcut
 
 ### R-XQ00Q: One physical-key table
 
