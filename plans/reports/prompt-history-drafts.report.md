@@ -170,3 +170,67 @@ Spec-compliance review, per PR and on the whole stack:
   fixed in the first PR with tests, and the over-broad "look-alikes never look the same" promise, narrowed as described
   under look-alike names above. A fresh delta review of those fixes came back clean, with record-only notes that are in
   the follow-ups above. After it, only one code comment changed.
+
+### Landing
+
+#### What else landed, and how it met this plan
+
+Since this plan's stack was based, main gained no other plan. Besides bookkeeping it took the v0.47.0 release notes and
+a fix to two supervisor test fixtures on macOS. This plan was the only one in the round, and the stack rebased without a
+conflict; each PR's own changes were identical before and after.
+
+The cross-plan review, the monitor's and an independent one, found two interactions, both fixed in the landing:
+
+- **The release.** v0.47.0 contains this stack's base, so all four bugs shipped in it. Three of the stack's release-note
+  drafts told the release curator the bug never shipped in a stable release (and could be folded into the slash-command
+  menu's entry), and the fourth said it was not verified. The landing replaced those sentences in each PR's draft with
+  "shipped in v0.47.0", so the curator writes each as a fix of released behavior.
+- **Two review findings queued after the stack was based.** A trailing code review recorded two problems this stack
+  fixes: a recalled or put-back prompt whose agent command name has a space leaving hidden characters unescaped (fixed
+  by the first PR's whole-name reading), and a prompt put back after a reconnect replacing your draft while you look
+  back through the history (fixed by the third PR, which counts a history walk as an occupied editor). The landing
+  removed both from the review queue in the PRs that fix them (#5615 and #5620), so they do not reach triage.
+
+#### Reviews at landing
+
+The spec-compliance review ran on the rebased stack as one reviewer. It found the stack's rule edits as planned and
+asked for two wording fixes in this work, neither changing behavior:
+
+- The desktop app's rule on reading a recalled prompt's command name said the editor keeps a record for each of the 64
+  most recent prompts. It keeps one per distinct prompt text, the newest send deciding, so the rule now says that (in
+  #5617). The difference shows only when the same text was sent twice, once under an agent command and once typed: the
+  recalled earlier prompt then reads as typed. What is sent stays the same either way.
+- The desktop app's rule on prompts cut off by a reconnect still said such a prompt comes back into any empty editor.
+  Since #5620 a history walk counts as an occupied editor, so the prompt is named in the note and kept in the history
+  instead; the rule now says so (in #5620).
+
+Both fixes follow from code and rule detail already reviewed in this stack, routed no new rules and pass the spec
+checker, so they were corrected locally without another review: reviewed, then corrected locally. The review also
+recorded, for the record only, the old gap the report already raises (leaving a history walk other than with Down drops
+the draft you had), and that the claim reason for the drafts store's file predates this stack.
+
+#### Things you should know
+
+Nothing in the executor's report became untrue at landing, apart from the release-note drafts' claim above. The report's
+follow-ups stand as written, including the recommendation to drop the empty-history step from the pending plan
+direct-agent-surface-and-composer before it is picked.
+
+#### Checks
+
+Checks run now, on the plan's rebased stack before the landing's fixes:
+
+- On the arm64 Linux test worker: `cargo clippy -p farhelm-gui --all-targets -- -D warnings` (clean), and through
+  `python3 scripts/record-test-run.py`, the desktop app's direct-agent and drafts tests
+  (`cargo nextest run -p farhelm-gui --lib` filtered to those two modules, a0839f37: 350 passed).
+- Locally: `python3 -B scripts/spec-for check` (0 errors); `cargo fmt --check`; `dprint check` on the changed files; the
+  changelog lint; `python -B scripts/check-test-sleeps.py` (0 unexplained).
+
+Checks run now, after the fixes: every local check in the previous item again, and the spec routing of the fixes against
+the reviewed head (nothing newly routed).
+
+Reused: the worker's clippy and test runs above. The fixes changed only spec text, release-note drafts and the review
+queue, which neither builds.
+
+Skipped: the rest of the Rust workspace and the JavaScript, desktop, installer and provisioning tests. The stack changes
+only the desktop app's direct-agent editor and its in-memory drafts, and what main gained since its base (release notes
+and two supervisor test fixtures) shares no code with it.
