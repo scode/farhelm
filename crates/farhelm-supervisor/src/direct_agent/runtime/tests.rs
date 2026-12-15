@@ -4243,6 +4243,166 @@ fn a_gap_before_the_clear_reaches_the_agent_keeps_the_clear() {
     assert_eq!(sent.status().conversation.as_deref(), Some("s1"));
 }
 
+/// The adopting `Info` of a host that accepted the message at `start..end`
+/// and has written `written` bytes of input, with its output ending at
+/// `output_end`: what [`Core::reconcile`] settles the record against.
+fn info_with_output(end: u64, written: u64, output_end: u64) -> Info {
+    Info {
+        end: output_end,
+        ..crate::direct_agent::checkpoint::tests::info(end, written, StdinState::Open)
+    }
+}
+
+/// Why: a supervisor that adopts a host mid-clear inherits the clear's
+/// request when the host accepted it but had not written it yet. If the
+/// adoption then replays a gap the host's journal left, the clear must
+/// not give up when the host's own positions prove the request had not
+/// reached the agent when the lost output was produced: giving up would
+/// send held prompts to the old conversation while the host still writes
+/// the request, and the agent's answer, naming a conversation the session
+/// no longer expects, would be ignored (R-650Q4, R-BWGME; the positions'
+/// meaning is the agent host's R-BEYC2). Where that proof is missing (part
+/// of the request written, or output lost past the point `Info` vouched
+/// for), the answer may have been lost, and the clear gives up as before.
+///
+/// Specified: with a clear's `session/new` accepted and unwritten at
+/// adoption (`input_written` at its start), a gap ending at or before
+/// `Info`'s output end leaves no "not cleared" warning, and the agent's
+/// later answer naming `s2` switches the session to `s2`. With one byte of
+/// it written, or with the gap ending past `Info`'s output end, the same
+/// gap warns that the conversation was not cleared and the later answer
+/// leaves the session in `s1`.
+#[test]
+fn an_adopted_clear_unwritten_through_a_gap_keeps_waiting() {
+    let answer = b"{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"sessionId\":\"s2\"}}\n";
+    // `written_past_start` bytes of the request written by the time of
+    // `Info`, whose output ends `output_past_gap` bytes past the gap's end
+    // (negative: before it).
+    let adopted_then_gap = |written_past_start: u64, output_past_gap: i64| {
+        let mut core = idle_with_history();
+        core.on_input(DirectAgentInput::NewConversation, 5)
+            .expect("an idle session clears");
+        core.assign(1_000);
+        let (start, bytes) = core.next_unsent().expect("the clear's session/new");
+        let end = start + bytes.len() as u64;
+        let at = core.offset();
+        let gap_end = at + 10;
+        core.reconcile(&info_with_output(
+            end,
+            start + written_past_start,
+            gap_end.saturating_add_signed(output_past_gap),
+        ));
+        assert!(core.has_inherited(), "premise: the request is inherited");
+        core.take_fresh();
+        core.on_gap(at, gap_end, 6);
+        stdout(&mut core, b"cut off\n", 7);
+        stdout(&mut core, answer, 8);
+        core
+    };
+
+    for (what, output_past_gap) in [("at the gap's end", 0), ("past the gap", 5)] {
+        let mut kept = adopted_then_gap(0, output_past_gap);
+        assert!(
+            !warnings(&kept.take_fresh())
+                .iter()
+                .any(|text| text.contains("not cleared")),
+            "still waiting, Info's output end {what}"
+        );
+        assert_eq!(
+            saved_conversation(&mut kept).as_deref(),
+            Some("s2"),
+            "Info's output end {what}"
+        );
+    }
+
+    for (what, written, output_past_gap) in [
+        ("part of the request written", 1, 0),
+        ("output lost past Info", 0, -5),
+    ] {
+        let mut given_up = adopted_then_gap(written, output_past_gap);
+        assert!(
+            warnings(&given_up.take_fresh())
+                .iter()
+                .any(|text| text.contains("not cleared")),
+            "given up: {what}"
+        );
+        assert_eq!(
+            given_up.status().conversation.as_deref(),
+            Some("s1"),
+            "{what}"
+        );
+    }
+}
+
+/// Why: a clear's setup steps (the Guarded mode switch, the carried model
+/// and effort) wait on the agent's answer just as its `session/new` does,
+/// so an adopted setup step the host had not written yet must survive a
+/// replayed gap the same way; otherwise the clear ends with a warning that
+/// its setup was lost while the host goes on to write the step anyway
+/// (R-650Q4, R-BWGME). Output lost past what `Info` vouched for may have
+/// held the answer, so that still ends the wait.
+///
+/// Specified: with a Guarded clear's mode switch accepted and unwritten at
+/// adoption, a gap ending before `Info`'s output end leaves no warning that
+/// output was lost while the new conversation was set up, and once the
+/// agent answers the switch, the carried model goes out as the clear's
+/// next setup step. The same gap ending past `Info`'s output end gives that
+/// warning.
+#[test]
+fn an_adopted_clear_setup_unwritten_through_a_gap_keeps_waiting() {
+    use crate::direct_agent::checkpoint::tests::clearing_core;
+    let lost_during_setup = |events: &[DirectAgentOutput]| {
+        warnings(events)
+            .iter()
+            .any(|text| text.contains("lost while the new conversation was set up"))
+    };
+    // `Info`'s output ends `output_past_gap` bytes past the gap's end
+    // (negative: before it).
+    let adopted_then_gap = |output_past_gap: i64| {
+        let mut core = clearing_core(true);
+        let (start, bytes) = core.next_unsent().expect("the clear's mode switch");
+        assert_eq!(
+            core.intents.front().map(|intent| intent.kind),
+            Some(OutboundKind::ClearSetup),
+            "premise: the first unsent message is the clear's setup step"
+        );
+        let at = core.offset();
+        let gap_end = at + 10;
+        core.reconcile(&info_with_output(
+            start + bytes.len() as u64,
+            start,
+            gap_end.saturating_add_signed(output_past_gap),
+        ));
+        assert!(core.has_inherited(), "premise: the setup step is inherited");
+        core.take_fresh();
+        core.on_gap(at, gap_end, 1_021);
+        stdout(&mut core, b"cut off\n", 1_022);
+        core
+    };
+
+    let mut kept = adopted_then_gap(10);
+    assert!(
+        !lost_during_setup(&kept.take_fresh()),
+        "the clear keeps waiting for its setup answer"
+    );
+    stdout(
+        &mut kept,
+        b"{\"jsonrpc\":\"2.0\",\"id\":6,\"result\":{}}\n",
+        1_023,
+    );
+    let carry = kept.intents.back().expect("the carried model goes out");
+    assert_eq!(carry.kind, OutboundKind::ClearSetup);
+    let request: serde_json::Value =
+        serde_json::from_slice(&carry.bytes).expect("a JSON-RPC request");
+    assert_eq!(request["method"], "session/set_config_option");
+
+    let mut given_up = adopted_then_gap(-5);
+    assert!(
+        lost_during_setup(&given_up.take_fresh()),
+        "output lost past Info may have held the answer"
+    );
+}
+
 /// Why: a gap need not cut a line: it can end between two of the agent's
 /// lines, or cover only stderr (the host's offsets span both pipes). A
 /// whole message that is the first line after it may be the answer a clear

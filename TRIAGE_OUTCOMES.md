@@ -256,36 +256,6 @@
   its index entry.
 - Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
 
-## trailing-clear-unwritten-gap.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed on main (04a8d5a6) by source inspection. In
-  crates/farhelm-supervisor/src/direct_agent/runtime.rs:1134-1164, Core::reconcile classifies an accepted-but-unwritten
-  intent (start < input_accepted, end <= input_accepted, end > input_written, stdin open) as intent.inherited = true. In
-  Core::on_gap (runtime.rs:636-641), unsent is built with .filter(|intent| !intent.sent && !intent.inherited), excluding
-  inherited intents. Consequently, when an adoption Info proves both input_written <= intent.start and an existing
-  journal gap ends at gap.to <= info.end (so no byte of the clear request had been written to stdin when the lost output
-  occurred, per crates/agent-host/CONTRACT.md R-2EFTN and R-BEYC2), AcpDriver::on_gap (acp.rs:2407-2413) sees
-  clear_request_unsent(unsent) == false, calls clear_cut_short, returns to Phase::Ready, sends held prompts to the old
-  conversation, and later ignores the agent's session/new reply (acp.rs:1708-1713) even though the host remains
-  committed to writing the original request. Direct-agent CONTRACT.md R-BWGME explicitly exempts a request "not yet
-  handed to the agent, whose answer the lost output cannot have held", and R-650Q4 requires waiting on
-  accepted-but-unwritten messages. Neither plans/queue/clear-and-restart.md nor any other queued plan covers this path.
-  Live unacknowledged writes (before Info proves non-delivery) remain ambiguous and out of scope; runtime execution not
-  run.
-- Decision: Accepted Q1 per-item recommendation (`fix code`: The host already reports the exact input and output
-  positions needed at reconnect to prove the clear request had not reached the agent yet, so keeping the clear alive is
-  a small, localized fix that avoids sending prompts to the wrong conversation.) on the 2026-12-12 triage page
-  (submission 1). The maintainer requires an actual-complexity gate.
-- Completion criteria: Record the adoption Info watermarks (input_written and output end) when reconciling inherited
-  intents so Core::on_gap treats an inherited clear request (OutboundKind::NewConversation or OutboundKind::ClearSetup)
-  as unsent whenever adoption Info proves input_written <= intent.start and gap.to <= adoption_end (without resending
-  the inherited message, per R-650Q4 and R-BWGME). Add regression tests covering adopted unwritten clear/setup requests
-  with a pre-existing journal gap while keeping ambiguous live writes and post-Info gaps giving up as before. If
-  execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
-  and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/direct-agent-clear-recovery.md`.
-
 ## trailing-clear-oversize-reply.md
 
 - Outcome: `fix code`.
