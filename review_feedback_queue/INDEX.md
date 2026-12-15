@@ -286,6 +286,16 @@ consequences.
   refuses a signal-ended tab whose aborted runtime reads unavailable because SessionHosts::sweep_roots misses
   !tab.host_ended (borderline `high`/`other`).
 
+- [`trailing-bind-run-single-prompt-reached-supervisor.md`](trailing-bind-run-single-prompt-reached-supervisor.md) —
+  `DirectAgentView::bind_run` still calls single-prompt `reached_the_supervisor` (`last_prompt()` / new-run `held()`),
+  leaking duplicate old-run prompts into the replacement run's editor (`R-A70GF`) and falsely dropping earlier delivered
+  prompts (borderline `high`/`other`).
+
+- [`trailing-escape-frame-reuse-across-reconnect-and-overlays.md`](trailing-escape-frame-reuse-across-reconnect-and-overlays.md)
+  — `escape_frame` omits `self.connection` and clears on `stream_changed()` / `reconnecting()` / `inert`, letting Escape
+  retract an unseen prompt after supervisor-restart ID reuse or cancel an unseen turn behind covering overlays
+  (borderline `high`/`other`; `tab_hidden()`/`park` overlap `trailing-parked-direct-agent-keeps-armed-state.md`).
+
 ## Other: correctness, diagnostics, cleanup, or convenience
 
 - [`trailing-direct-agent-ime-and-escape-focus-bugs.md`](trailing-direct-agent-ime-and-escape-focus-bugs.md) — Stale IME
@@ -838,3 +848,39 @@ consequences.
 - [`trailing-wayland-multicursor-paste-escaped-command.md`](trailing-wayland-multicursor-paste-escaped-command.md) —
   Wayland multi-cursor paste from another app over an escaped command name at a non-active cursor keeps Completed intact
   (retained after `DR3` `DISAGREE`).
+
+- [`trailing-clear-undelivered-arms-expected-dispatch.md`](trailing-clear-undelivered-arms-expected-dispatch.md) —
+  `AcpDriver::drop_queued` emits `QueueUpdated` after warnings, leaving `expected_dispatch` armed after
+  `clear_undelivered` so retrying the dropped prompt stays stuck in `in_flight` and later returns falsely as `Refused`.
+
+- [`trailing-rehydrate-failed-discards-recovery-warnings.md`](trailing-rehydrate-failed-discards-recovery-warnings.md) —
+  `Rehydrate::Failed` in `Core::apply` restores `set_aside` over `transcript` without re-emitting
+  `repeat_recovery_warnings`, wiping lost-input warnings added during a mid-`session/load` reconnect (`R-650Q4`).
+
+- [`trailing-restart-fallback-stale-queued-warnings.md`](trailing-restart-fallback-stale-queued-warnings.md) —
+  `restart_direct_agent`'s `.unwrap_or(decided)` fallback when `/clear` finishes during settle drops close-time
+  `old.carried_run().queued` warnings and reuses stale decision-time warnings (`R-ATSYP`/`R-ACCKR`).
+
+- [`trailing-closed-run-cutoff-retraction-maybe-sent.md`](trailing-closed-run-cutoff-retraction-maybe-sent.md) —
+  `DirectAgentView::settle_stale` routes closed-run `maybe_sent` cut-off retractions into open-run `Unsent::Named`
+  (asking to attach files again with no editor, and overwritten by `drop_unsendable` when `unknown` is non-empty).
+
+- [`trailing-retracting-missing-before-clear.md`](trailing-retracting-missing-before-clear.md) — `Retracting` lacks
+  `before_clear` tracking in `run_slash`, so this viewer's own `/clear` after Escape retraction followed by reconnect
+  can put a pre-`/clear` prompt back into the empty editor with `UNSENT_TEXT`.
+
+- [`trailing-r-a70gf-summary-dropped-setting-changes.md`](trailing-r-a70gf-summary-dropped-setting-changes.md) — Spec
+  text: `R-A70GF` summary (`gui/farhelm-gui/src/direct_agent/CONTRACT.md:40-42`) dropped the detail obligation that
+  `/model` and `/effort` setting changes leave unsent, dropped, and uncertain notes intact.
+
+- [`trailing-multiple-before-clear-in-flight-dropped.md`](trailing-multiple-before-clear-in-flight-dropped.md) —
+  Multiple prompts in flight before `/clear` drop `before_clear[1..]` from `UNCERTAIN_ID` and `self.cleared`, and
+  `direct_agent/tests.rs:9441` enshrines that omission.
+
+- [`trailing-bind-run-clears-retracting-on-replacement.md`](trailing-bind-run-clears-retracting-on-replacement.md) —
+  `DirectAgentView::bind_run` unconditionally clears `self.retracting = None` on replacement runs, silently losing a
+  prompt if the host retracted it before Restart (so Restart emits no dropped-prompt warning).
+
+- [`trailing-escape-retracts-during-empty-history-walk.md`](trailing-escape-retracts-during-empty-history-walk.md) —
+  `DirectAgentView::escape` omits `self.history.is_none()`, so pressing Escape on an empty attachment-only history entry
+  still retracts a queued prompt into prompt history and drops its attachments (`put_back` half fixed in `#5620`).
