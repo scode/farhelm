@@ -341,13 +341,14 @@ pub(crate) trait DirectAgentDriver: Send {
         now_ms: u64,
         out: &mut Effects,
     ) -> Result<(), String>;
-    /// Output was lost (`OutputGap`): whatever the driver was waiting for
-    /// may have gone with it, unless the request it waits for has not
-    /// reached the agent yet. `unsent` lists the kinds of the messages that
-    /// wait to be handed to this connection, oldest first, together with
-    /// any an earlier connection handed over that the host's `Info` at the
-    /// latest reconnect proved unwritten through all of the lost output:
-    /// the agent never saw those
+    /// Output was lost (an `OutputGap`): whatever the driver was waiting
+    /// for may have gone with it, unless the request it waits for has not
+    /// reached the agent yet. A driver may also run this for a dropped
+    /// stdout line it cannot rule out ([`Self::on_dropped`]). `unsent`
+    /// lists the kinds of the messages that wait to be handed to this
+    /// connection, oldest first, together with any an earlier connection
+    /// handed over that the host's `Info` at the latest reconnect proved
+    /// unwritten through all of the lost output: the agent never saw those
     /// before the lost output was produced, so no answer to them can have
     /// been in it.
     /// `plan` is the run's launch plan, as for [`Self::on_input`]: a gap
@@ -355,6 +356,26 @@ pub(crate) trait DirectAgentDriver: Send {
     /// conversation to Guarded (R-3CZP5).
     fn on_gap(
         &mut self,
+        unsent: &[OutboundKind],
+        plan: &LaunchPlan,
+        now_ms: u64,
+        out: &mut Effects,
+    );
+    /// The runtime dropped a stdout line for running past its bound, and
+    /// has warned viewers that it ignored a message; `head` is the line's
+    /// first bytes (`runtime::DROPPED_HEAD`), cut wherever the bound fell.
+    /// Whether that line was lost output the driver waits on is the
+    /// protocol's to judge from the head: one it could have waited on (an
+    /// answer, a request it must answer, or a head it cannot read) is
+    /// handled as [`Self::on_gap`] handles lost output, with `unsent`
+    /// counted from where the line began (as near as the runtime can place
+    /// it, never earlier); one that cannot be (a message
+    /// nothing waits on, which a large update is) changes nothing. Without
+    /// that distinction an agent's large update, replayed by every
+    /// `session/load`, would fail every Restart of its conversation.
+    fn on_dropped(
+        &mut self,
+        head: &[u8],
         unsent: &[OutboundKind],
         plan: &LaunchPlan,
         now_ms: u64,
@@ -375,8 +396,9 @@ pub(crate) trait DirectAgentDriver: Send {
     /// admitted against [`Self::step_bound`] (`CONTRACT.md`, R-PS4ZX).
     fn on_undelivered(&mut self, kind: OutboundKind, out: &mut Effects);
     /// The most any one step of this driver adds to the write-ahead record:
-    /// [`Self::begin`], [`Self::on_line`], [`Self::on_input`] or
-    /// [`Self::on_gap`], whatever state the driver is in ([`StepBound`]).
+    /// [`Self::begin`], [`Self::on_line`], [`Self::on_input`],
+    /// [`Self::on_gap`] or [`Self::on_dropped`], whatever state the driver
+    /// is in ([`StepBound`]).
     /// A protocol's own figure, since only the driver knows how many
     /// messages one step of its protocol can send (held prompts let go at
     /// once, requests answered, the launch's opening).

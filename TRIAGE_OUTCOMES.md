@@ -256,33 +256,6 @@
   its index entry.
 - Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
 
-## trailing-clear-oversize-reply.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed on main (04a8d5a6) by source inspection. In
-  crates/farhelm-supervisor/src/direct_agent/runtime.rs:242-244,256-259,555-569, stdout lines exceeding MAX_PARTIAL (4
-  MiB, checkpoint.rs:85) are dropped and Core::on_output only emits a warning NoticeKind::Warning ("ignored a message
-  from the agent longer than 4 MiB") without notifying the driver. When the dropped line was the agent's reply to a
-  clear's session/new or setup step (Call::NewConversation, Call::SetMode/SetConfig with startup: true), AcpDriver stays
-  in Phase::Clearing (acp.rs:1230,1301,2496) with that pending request in state.requests. Phase::Clearing maps to
-  DriverPhase::Ready (session shows Idle), takes_prompt_now() requires Phase::Ready so all subsequent prompts queue
-  indefinitely (acp.rs:1634,2266), and further /clear attempts hit new_conversation_refusal() ("a fresh conversation is
-  already being started", acp.rs:1230), discarding held prompts without unblocking new conversations. Neither on_gap nor
-  broken-stdin recovery triggers. R-BWGME (direct_agent/CONTRACT.md:543-548) specifies lost-output recovery by citing
-  R-2G0T3 (journal gaps), not explicitly overlong dropped lines. No evidence real ACP clear replies approach 4 MiB; not
-  covered by queued plans, BUGS.md, or FILTER.md (persists in checkpoints until Restart). Runtime execution not run.
-- Decision: Accepted Q1 per-item recommendation (`fix code`: A dropped protocol message is genuinely lost output, and
-  routing it through the existing lost-output recovery path is a small fix that prevents a permanent silent wedge while
-  keeping Guarded fail-closed.) on the 2026-12-12 triage page (submission 1). The maintainer requires an
-  actual-complexity gate.
-- Completion criteria: When Core::on_output drops an overlong stdout line while the driver is waiting on protocol
-  output, route that loss through the driver's lost-output recovery (preserving Guarded fail-closed semantics under
-  R-3CZP5 and message ordering) so an oversized reply to /clear (or startup/setup) cannot leave the session wedged in
-  Phase::Clearing. Add regression tests for an oversized session/new and clear-setup reply. If execution reveals
-  significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and continue the
-  drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/direct-agent-clear-recovery.md`.
-
 ## trailing-clear-stale-click.md
 
 - Outcome: `fix code`.

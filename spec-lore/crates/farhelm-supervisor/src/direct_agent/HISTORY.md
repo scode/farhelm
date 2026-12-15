@@ -42,6 +42,15 @@ cited rule; nothing here is a current rule.
   event to remove its row. The counts survive an immediate switch in the same runtime. A discard alone requests a
   checkpoint. Until the host accepts it a replacement can bring the prompts back, so a live replacement warns the user
   to check the queue before clearing again. Source is the `acp-clear-queue` plan.
+- 2026-12-14 (R-2G0T3, R-BWGME): a stdout line the runtime drops for running past its 4 MiB bound became lost output,
+  recovered like a journal gap at that point in the stream (without a gap in the transcript), unless its first bytes
+  show a JSON-RPC notification, which still only warns. Before, every such line only warned that a message was ignored,
+  so a dropped answer to a clear's `session/new` or setup step left the clear waiting for good, the session Idle with
+  every prompt held and every later `/clear` refused as already being started. Notifications stay warn-only because an
+  agent's large update is replayed by every `session/load`, and recovering from it would fail every Restart of that
+  conversation; the planned wording, recovery from any line dropped while the driver waits on protocol output, was
+  narrowed to this because the driver's phase cannot tell an awaited reply from the updates a load replays around it.
+  Source: triage outcome `trailing-clear-oversize-reply.md`, plan direct-agent-clear-recovery, PR 02.
 
 ## The agent's phase
 

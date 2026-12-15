@@ -48,8 +48,8 @@ fn core() -> Core {
 /// after output was lost.
 ///
 /// Specified: a message split across records is one line; CRLF endings
-/// are accepted; a line past the bound is dropped with a notice; after a
-/// gap the rest of the interrupted line is skipped up to its newline.
+/// are accepted; after a gap the rest of the interrupted line is skipped
+/// up to its newline; a line past the bound is dropped with a notice.
 #[test]
 fn output_is_reassembled_into_whole_lines() {
     let mut core = core();
@@ -62,14 +62,6 @@ fn output_is_reassembled_into_whole_lines() {
     let body = core.checkpoint_body();
     assert_eq!(body.runtime.intents.len(), 2);
 
-    let mut overlong = vec![b'x'; MAX_PARTIAL + 1];
-    overlong.push(b'\n');
-    stdout(&mut core, &overlong, 4);
-    assert!(core.take_fresh().iter().any(|event| matches!(
-        event,
-        DirectAgentOutput::Notice { kind: NoticeKind::Warning, text } if text.contains("longer than")
-    )));
-
     stdout(&mut core, b"{\"jsonrpc\":\"2.0\",\"id\":1,\"res", 5);
     let at = core.offset();
     core.on_gap(at, at + 100, 6);
@@ -78,6 +70,60 @@ fn output_is_reassembled_into_whole_lines() {
             .contains(&DirectAgentOutput::OutputGap { omitted: None })
     );
     stdout(&mut core, b"ult\":{\"sessionId\":\"s1\"}}\n", 7);
+    assert_eq!(
+        core.status().phase,
+        DriverPhase::Failed(
+            "the agent's output was lost while its session was starting".to_string()
+        )
+    );
+
+    let mut overlong = vec![b'x'; MAX_PARTIAL + 1];
+    overlong.push(b'\n');
+    stdout(&mut core, &overlong, 8);
+    assert!(core.take_fresh().iter().any(|event| matches!(
+        event,
+        DirectAgentOutput::Notice { kind: NoticeKind::Warning, text } if text.contains("longer than")
+    )));
+}
+
+/// Why: a reply the runtime drops for running past its bound is lost
+/// output; a start waiting on it would otherwise wait for an answer that
+/// never comes, showing the session as starting for good (R-2G0T3).
+///
+/// Specified: with the start waiting on its `session/new` answer, that
+/// answer arriving past the bound warns that a message was ignored and
+/// fails the start as lost output, without an `OutputGap` in the
+/// transcript.
+#[test]
+fn an_overlong_reply_during_startup_fails_the_start() {
+    let mut core = core();
+    core.begin(1);
+    stdout(
+        &mut core,
+        b"{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"agentCapabilities\":{}}}\n",
+        2,
+    );
+    assert_eq!(
+        core.status().phase,
+        DriverPhase::Starting,
+        "premise: still starting"
+    );
+    let session_new = core
+        .intents
+        .iter()
+        .map(|intent| serde_json::from_slice::<serde_json::Value>(&intent.bytes))
+        .find_map(|message| message.ok().filter(|m| m["method"] == "session/new"))
+        .expect("premise: the session/new is out");
+    assert_eq!(session_new["id"], 1, "premise: the answer below is to it");
+    core.take_fresh();
+    stdout(&mut core, &overlong_reply(1, "\"sessionId\":\"s1\""), 3);
+    let events = core.take_fresh();
+    assert!(
+        warnings(&events)
+            .iter()
+            .any(|text| text.contains("longer than"))
+    );
+    assert!(!events.contains(&DirectAgentOutput::OutputGap { omitted: None }));
     assert_eq!(
         core.status().phase,
         DriverPhase::Failed(
@@ -4401,6 +4447,304 @@ fn an_adopted_clear_setup_unwritten_through_a_gap_keeps_waiting() {
         lost_during_setup(&given_up.take_fresh()),
         "output lost past Info may have held the answer"
     );
+}
+
+/// A JSON-RPC reply to request `id` padded past the runtime's line bound,
+/// ending in its newline.
+fn overlong_reply(id: u64, result: &str) -> Vec<u8> {
+    let pad = "x".repeat(MAX_PARTIAL);
+    format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{{result},\"pad\":\"{pad}\"}}}}\n")
+        .into_bytes()
+}
+
+/// Why: an agent's answer to a clear's `session/new` that runs past the
+/// runtime's 4 MiB line bound is dropped; before this was treated as lost
+/// output, the clear waited for it for good, the session read Idle while
+/// every prompt queued, and every later `/clear` was refused as one
+/// already being started (R-2G0T3, R-BWGME). The bound can be crossed
+/// before the line's newline arrives, so the recovery must not wait for
+/// the newline either.
+///
+/// Specified: with a clear's `session/new` handed to the agent and a
+/// prompt held behind it, an answer past the bound, arriving in two
+/// records the first of which already crosses the bound, warns that a
+/// message was ignored and that the conversation was not cleared, adds no
+/// `OutputGap` to the transcript, warns of nothing more when the line's
+/// tail arrives, leaves the session in `s1`, sends the held prompt there,
+/// and no longer refuses a further `/clear` as one already being started.
+#[test]
+fn an_overlong_answer_to_a_clear_ends_the_clear() {
+    let mut core = idle_with_history();
+    core.on_input(DirectAgentInput::NewConversation, 5)
+        .expect("an idle session clears");
+    core.on_input(
+        DirectAgentInput::SendPrompt {
+            text: "after the clear".to_string(),
+            attachments: Vec::new(),
+        },
+        6,
+    )
+    .expect("held for the clear");
+    core.assign(1_000);
+    assert_eq!(
+        core.intents.front().map(|intent| intent.kind),
+        Some(OutboundKind::NewConversation),
+        "premise: the first unsent message is the clear's session/new"
+    );
+    let (start, _) = core.next_unsent().expect("the clear's session/new");
+    core.mark_sent(start);
+    core.take_fresh();
+
+    let reply = overlong_reply(3, "\"sessionId\":\"s2\"");
+    let (first, rest) = reply.split_at(MAX_PARTIAL + 1);
+    assert!(
+        !first.contains(&b'\n'),
+        "premise: the bound is crossed mid-line"
+    );
+    stdout(&mut core, first, 7);
+    let events = core.take_fresh();
+    let said = warnings(&events);
+    assert!(
+        said.iter().any(|text| text.contains("longer than")),
+        "{said:?}"
+    );
+    assert!(
+        said.iter().any(|text| text.contains("not cleared")),
+        "{said:?}"
+    );
+    assert!(!events.contains(&DirectAgentOutput::OutputGap { omitted: None }));
+    stdout(&mut core, rest, 8);
+    let tail = warnings(&core.take_fresh());
+    assert!(
+        tail.is_empty(),
+        "the dropped line's tail is skipped, not counted again: {tail:?}"
+    );
+
+    assert_eq!(core.status().conversation.as_deref(), Some("s1"));
+    let prompt = core
+        .intents
+        .iter()
+        .find(|intent| intent.kind == OutboundKind::Prompt)
+        .expect("the held prompt goes out");
+    let request: serde_json::Value =
+        serde_json::from_slice(&prompt.bytes).expect("a JSON-RPC request");
+    assert_eq!(request["params"]["sessionId"], "s1");
+    // The released prompt's turn may refuse a clear for its own reasons;
+    // what must be gone is the clear that was waiting.
+    if let Err(refusal) = core.on_input(DirectAgentInput::NewConversation, 9) {
+        assert!(
+            !refusal.contains("already being started"),
+            "no clear is left running: {refusal}"
+        );
+    }
+}
+
+/// Why: a clear's setup steps wait on the agent's answer too; one dropped
+/// for running past the bound must end the wait the way a journal gap
+/// does (R-2G0T3), rather than leave the clear setting up for good. The
+/// new conversation here is already in an asking mode, so this covers the
+/// routing to the driver's recovery, not Guarded's fail-closed branch,
+/// which the gap tests cover through the same recovery.
+///
+/// Specified: with a Guarded clear's mode switch handed to the agent, an
+/// answer to it past the bound warns that a message was ignored and that
+/// output was lost while the new conversation was set up, with no
+/// `OutputGap` in the transcript.
+#[test]
+fn an_overlong_answer_to_a_clears_setup_ends_the_wait() {
+    use crate::direct_agent::checkpoint::tests::clearing_core;
+    let mut core = clearing_core(true);
+    let (start, _) = core.next_unsent().expect("the clear's mode switch");
+    assert_eq!(
+        core.intents.front().map(|intent| intent.kind),
+        Some(OutboundKind::ClearSetup),
+        "premise: the first unsent message is the clear's setup step"
+    );
+    core.mark_sent(start);
+    core.take_fresh();
+    stdout(&mut core, &overlong_reply(6, "\"ok\":true"), 1_021);
+    let events = core.take_fresh();
+    let said = warnings(&events);
+    assert!(
+        said.iter().any(|text| text.contains("longer than")),
+        "{said:?}"
+    );
+    assert!(
+        said.iter()
+            .any(|text| text.contains("lost while the new conversation was set up")),
+        "{said:?}"
+    );
+    assert!(!events.contains(&DirectAgentOutput::OutputGap { omitted: None }));
+}
+
+/// A `session/update` notification in conversation `s1` padded past the
+/// runtime's line bound, ending in its newline: the shape of an agent's
+/// update carrying a whole-file diff.
+fn overlong_update() -> Vec<u8> {
+    let mut line = agent_says(&"x".repeat(MAX_PARTIAL));
+    line.push(b'\n');
+    line
+}
+
+/// Why: review of the overlong-reply fix. An agent's update can run past
+/// the bound (a whole-file diff of a file of a few MiB), and a
+/// `session/load` replays a conversation's updates on every Restart. A
+/// notification is nothing the driver waits on, so treating its drop as
+/// lost output would fail every Restart of that conversation at the same
+/// place, where before it only warned (R-2G0T3).
+///
+/// Specified: a Restart's core whose `session/load` is out, given an
+/// overlong `session/update`, warns that a message was ignored and nothing
+/// else, and goes on starting; the load's answer then makes it ready.
+#[test]
+fn an_overlong_update_during_a_load_only_warns() {
+    let (driver, protocol) = new_driver(
+        AgentKind::AntigravityAcp,
+        crate::direct_agent::TEST_RUN_TAG,
+        QueuedPromptIds::starting_at_one(),
+    )
+    .expect("direct");
+    let mut core = Core::fresh(
+        LaunchPlan {
+            initial_prompt: None,
+            model: None,
+            effort: None,
+            guarded: false,
+            conversation: Some("c-1".to_string()),
+            restart: true,
+            ..fixture_plan()
+        },
+        protocol,
+        driver,
+        Vec::new(),
+    );
+    core.begin(1);
+    stdout(
+        &mut core,
+        b"{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"agentCapabilities\":{\"loadSession\":true}}}\n",
+        2,
+    );
+    assert_eq!(
+        core.status().phase,
+        DriverPhase::Starting,
+        "premise: the load is out"
+    );
+    core.take_fresh();
+    stdout(&mut core, &overlong_update(), 3);
+    let said = warnings(&core.take_fresh());
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("longer than"), "{said:?}");
+    assert_eq!(core.status().phase, DriverPhase::Starting);
+    stdout(
+        &mut core,
+        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n",
+        4,
+    );
+    assert_eq!(core.status().phase, DriverPhase::Ready);
+}
+
+/// Why: review of the overlong-reply fix. Mid-turn, lost output withdraws
+/// pending permission requests and makes the turn uncertain; an agent's
+/// overlong update is not lost output the driver waits on, and must not
+/// cancel a question the user is about to answer. An overlong request is
+/// one the agent waits on, though, and must still count as lost (R-2G0T3).
+///
+/// Specified: ready, with a turn running and a permission request waiting,
+/// an overlong `session/update` warns that a message was ignored and
+/// nothing else, and the request still waits unanswered; an overlong
+/// request from the agent then withdraws it, answering it cancelled, and
+/// warns that output was lost.
+#[test]
+fn an_overlong_update_mid_turn_keeps_the_waiting_question() {
+    let mut core = ready_core();
+    core.on_input(
+        DirectAgentInput::SendPrompt {
+            text: "go".to_string(),
+            attachments: Vec::new(),
+        },
+        3,
+    )
+    .expect("a ready session takes a prompt");
+    stdout(&mut core, PERMISSION_REQUEST, 4);
+    assert!(core.status().waiting, "premise: the question waits");
+    core.take_fresh();
+    let before = core.intents.len();
+
+    stdout(&mut core, &overlong_update(), 5);
+    let said = warnings(&core.take_fresh());
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("longer than"), "{said:?}");
+    assert!(core.status().waiting, "the question still waits");
+    assert_eq!(core.intents.len(), before, "nothing was answered");
+
+    let mut request = serde_json::to_vec(&serde_json::json!({
+        "jsonrpc": "2.0", "id": "ask-2", "method": "session/request_permission",
+        "params": { "sessionId": "s1", "pad": "x".repeat(MAX_PARTIAL) },
+    }))
+    .expect("encodes");
+    request.push(b'\n');
+    stdout(&mut core, &request, 6);
+    let said = warnings(&core.take_fresh());
+    assert!(
+        said.iter().any(|text| text.contains("output was lost")),
+        "{said:?}"
+    );
+    assert!(!core.status().waiting, "the question was withdrawn");
+    assert!(
+        core.intents.len() > before,
+        "the agent is told it was cancelled"
+    );
+}
+
+/// Why: review of the overlong-reply fix. A piece of stdout that crosses
+/// the line bound before its newline is a driver step (the drop), so it
+/// must wait for room like a line does: admitted without room, the step
+/// could take the write-ahead record past what the next runtime can read
+/// (R-PS4ZX). And the drop must be handled once, when the deferred output
+/// is read again, not when it was first seen.
+///
+/// Specified: ready, with the record filled until a step no longer fits,
+/// half a bound's worth of a line is taken in (no step), and a record that
+/// then crosses the bound is deferred at its first byte with no warning
+/// yet. Once the record drains and the stream is read again from there,
+/// the drop warns exactly once and the output is no longer deferred.
+#[test]
+fn a_piece_crossing_the_bound_waits_for_room() {
+    let mut core = ready_core();
+    let frame = flood("r", 4200);
+    for line in frame.split_inclusive(|byte| *byte == b'\n') {
+        if !core.step_room() {
+            break;
+        }
+        stdout(&mut core, line, 3);
+    }
+    assert!(
+        !core.step_room() && !core.deferred(),
+        "premise: the record is full, nothing deferred yet"
+    );
+    core.take_fresh();
+    stdout(&mut core, &vec![b'x'; MAX_PARTIAL / 2], 4);
+    assert!(!core.deferred(), "a piece that only waits needs no room");
+    let crossing = vec![b'x'; MAX_PARTIAL / 2 + 2];
+    let at = core.offset();
+    stdout(&mut core, &crossing, 5);
+    assert!(core.deferred(), "the crossing piece waits for room");
+    assert_eq!(core.offset(), at, "deferred at the piece's first byte");
+    assert!(
+        warnings(&core.take_fresh()).is_empty(),
+        "nothing dropped yet"
+    );
+
+    all_written(&mut core);
+    assert!(core.deferral_can_end());
+    core.resume_output();
+    core.on_output(at, Stream::Stdout, &crossing, 6);
+    assert!(!core.deferred());
+    let said: Vec<String> = warnings(&core.take_fresh())
+        .into_iter()
+        .filter(|text| text.contains("longer than"))
+        .collect();
+    assert_eq!(said.len(), 1, "{said:?}");
 }
 
 /// Why: a gap need not cut a line: it can end between two of the agent's

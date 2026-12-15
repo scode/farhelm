@@ -3614,6 +3614,55 @@ impl AcpDriver {
     }
 }
 
+/// Whether `head`, the start of a stdout line dropped for its length
+/// (cut anywhere, so never whole JSON), shows a JSON-RPC notification: an
+/// object whose members ahead of its first `params`, `result` or `error`
+/// include `method` and not `id`. Those members are the envelope, and ACP's
+/// SDKs write it ahead of the payload, so the head holds it; a head that
+/// does not reach the payload, or is not an object, is not one.
+///
+/// Members after the payload are never seen, so a request that put its `id`
+/// last would read as a notification and only be warned about, which is
+/// how every dropped line was handled before; an answer has no `method` and
+/// never reads as one.
+fn is_notification_head(head: &[u8]) -> bool {
+    /// The envelope members seen so far, filled in by walking the object's
+    /// members until the payload: serde reports the cut-off input as an
+    /// error, which is expected and ignored, since what was read before it
+    /// is all this needs.
+    #[derive(Default)]
+    struct Envelope {
+        method: bool,
+        id: bool,
+        payload: bool,
+    }
+    impl<'de> serde::de::Visitor<'de> for &mut Envelope {
+        type Value = ();
+        fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+            formatter.write_str("a JSON-RPC message")
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+            while let Some(key) = map.next_key::<String>()? {
+                match key.as_str() {
+                    "params" | "result" | "error" => {
+                        self.payload = true;
+                        return Ok(());
+                    }
+                    "method" => self.method = true,
+                    "id" => self.id = true,
+                    _ => {}
+                }
+                map.next_value::<serde::de::IgnoredAny>()?;
+            }
+            Ok(())
+        }
+    }
+    let mut envelope = Envelope::default();
+    let mut reader = serde_json::Deserializer::from_slice(head);
+    let _ = reader.deserialize_map(&mut envelope);
+    envelope.payload && envelope.method && !envelope.id
+}
+
 impl DirectAgentDriver for AcpDriver {
     fn begin(&mut self, _plan: &LaunchPlan, out: &mut Effects) {
         if self.state.phase != Phase::NotStarted {
@@ -3899,7 +3948,7 @@ impl DirectAgentDriver for AcpDriver {
         // host's journal is shared with stderr under one cap, which a
         // noisy checkout preparation can overflow before the agent says
         // anything (`crates/agent-host/CONTRACT.md`, R-02TNB, R-G7KCV).
-        // The runtime has already noted the gap in the transcript.
+        // The runtime has already told viewers what was lost.
         //
         // Returning before the stride is deliberate too: outbound messages
         // are write-ahead (`runtime.rs` module docs, "Delivery of outbound
@@ -3959,6 +4008,24 @@ impl DirectAgentDriver for AcpDriver {
         // With the requests withdrawn, prompts they held go now to an agent
         // that takes them mid-turn.
         self.send_queued(now_ms, out);
+    }
+
+    fn on_dropped(
+        &mut self,
+        head: &[u8],
+        unsent: &[OutboundKind],
+        plan: &LaunchPlan,
+        now_ms: u64,
+        out: &mut Effects,
+    ) {
+        // A notification answers nothing and asks nothing, so whatever this
+        // driver waits on is still to come; the runtime's warning is all a
+        // dropped one gets, as before lost-output recovery covered dropped
+        // lines. Everything else, an unreadable head included, may have been
+        // an answer or a request and is lost output (R-2G0T3).
+        if !is_notification_head(head) {
+            self.on_gap(unsent, plan, now_ms, out);
+        }
     }
 
     fn on_end(&mut self, now_ms: u64, out: &mut Effects) {

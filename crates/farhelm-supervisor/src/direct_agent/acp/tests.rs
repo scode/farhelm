@@ -7602,3 +7602,54 @@ fn a_queue_entry_measures_as_the_protocol_measures_it() {
         assert_eq!(entry.bytes(), encoded.len(), "{text:?}");
     }
 }
+
+/// Why: a stdout line dropped for its length is lost output only if it
+/// could be something the driver waits on; a notification never is, and
+/// treating an agent's large update as lost would fail a Restart that
+/// replays it or cancel a question mid-turn (R-2G0T3). The driver only
+/// has the line's first bytes, cut anywhere, so the envelope ahead of the
+/// payload is all it can read, and anything it cannot read must count as
+/// possibly awaited, which keeps a dropped answer from wedging a clear.
+///
+/// Specified: a head with `method` and no `id` ahead of `params` is a
+/// notification, whatever follows; a request (`id` before or after
+/// `method`), an answer (`result` or `error`, before or after its `id`), a
+/// head cut before the payload, and a head that is not a JSON object are
+/// not.
+#[test]
+fn only_a_heads_notification_envelope_rules_out_lost_output() {
+    let notification = br#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","content":"xxxx"#;
+    assert!(is_notification_head(notification));
+    let reordered = br#"{"method":"session/update","jsonrpc":"2.0","params":{"x":"#;
+    assert!(is_notification_head(reordered));
+    for (what, head) in [
+        (
+            "request, id first",
+            &br#"{"jsonrpc":"2.0","id":5,"method":"session/request_permission","params":{"x":"#[..],
+        ),
+        (
+            "request, id after method",
+            br#"{"jsonrpc":"2.0","method":"session/request_permission","id":"ask","params":{"#,
+        ),
+        (
+            "answer",
+            br#"{"jsonrpc":"2.0","id":3,"result":{"sessionId":"#,
+        ),
+        (
+            "answer, result first",
+            br#"{"jsonrpc":"2.0","result":{"method":"x"},"id":3"#,
+        ),
+        (
+            "error answer",
+            br#"{"jsonrpc":"2.0","id":3,"error":{"code":-1"#,
+        ),
+        (
+            "cut before the payload",
+            br#"{"jsonrpc":"2.0","method":"session/upd"#,
+        ),
+        ("not an object", b"xxxxxxxxxxxxxxxx"),
+        ("empty", b""),
+    ] {
+        assert!(!is_notification_head(head), "{what}");
+    }
+}
