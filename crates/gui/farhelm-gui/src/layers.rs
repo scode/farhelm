@@ -177,10 +177,10 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, AnyView, AnyWindowHandle, App, AppContext as _, AvailableSpace, Bounds, BoxShadow,
-    Context, Element, ElementId, Entity, EntityId, FocusHandle, Global, GlobalElementId, HitboxId,
-    InspectorElementId, InteractiveElement, IntoElement, LayoutId, ParentElement, Pixels, Point,
-    Size, Style, Styled, Subscription, WeakEntity, WeakFocusHandle, Window, WindowId, canvas, div,
-    point, prelude::FluentBuilder as _, px,
+    Context, DispatchPhase, Element, ElementId, Entity, EntityId, FocusHandle, Global,
+    GlobalElementId, HitboxId, InspectorElementId, InteractiveElement, IntoElement, LayoutId,
+    MouseDownEvent, ParentElement, Pixels, Point, Size, Style, Styled, Subscription, WeakEntity,
+    WeakFocusHandle, Window, WindowId, canvas, div, point, prelude::FluentBuilder as _, px,
 };
 
 use crate::actions;
@@ -1609,6 +1609,26 @@ fn close_as(id: LayerId, why: CloseCause, window: &mut Window, cx: &mut App) {
     });
 }
 
+/// Close popover `id` with `why` for a press at `position` outside its surface, unless the press is on its anchor or
+/// on a drawn descendant popover. The anchor toggles its own popover: closing here first would let the same click
+/// reopen it. Shared by a drawn surface's outside-press listener and a hidden capped layer's ([`PlacedPopover`]), so
+/// a press closes the layer the same way whether or not it is drawn.
+fn close_on_outside_press(
+    id: LayerId,
+    why: CloseCause,
+    anchor: &AnchorBounds,
+    position: Point<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let on_anchor = anchor
+        .get()
+        .is_some_and(|bounds| bounds.contains(&position));
+    if !on_anchor && !on_descendant_popover(id, position, window, cx) {
+        close_as(id, why, window, cx);
+    }
+}
+
 /// The layer and its descendants in stack order. A parent always sits
 /// below the layers it opened, so one pass finds the whole branch.
 fn layer_branch(layers: &[Layer], id: LayerId) -> Option<Vec<LayerId>> {
@@ -2608,15 +2628,15 @@ pub fn overlay(window: &Window, cx: &App) -> Option<AnyElement> {
                 // A popover that lets the pointer through gets neither part: its wrapper registers no hit area, so
                 // every press, hover and wheel turn reaches what it covers, except on a control inside that occludes
                 // itself, and a press outside it is not the user answering it ([`Popover::passes_pointer`]).
+                // A popover that lets Tab through closes on an outside press as when focus leaves it, returning none:
+                // the press puts focus where it lands ([`CloseCause::Left`]).
+                let why = if layer.takes_focus && !layer.traps_tab {
+                    CloseCause::Left
+                } else {
+                    CloseCause::Closed
+                };
                 let content = content.when(!passes, |content| {
                     let pressed = anchor.clone();
-                    // A popover that lets Tab through closes on an outside press as when focus leaves it, returning
-                    // none: the press puts focus where it lands ([`CloseCause::Left`]).
-                    let why = if layer.takes_focus && !layer.traps_tab {
-                        CloseCause::Left
-                    } else {
-                        CloseCause::Closed
-                    };
                     // The card takes the pointer from whatever it covers, as the old app's cards did (a web page hands
                     // a press to the topmost element only). A popover has no veil, and GPUI hands a press, a click and
                     // a wheel to every element under the pointer up to the first that blocks them, so without this a
@@ -2626,15 +2646,7 @@ pub fn overlay(window: &Window, cx: &App) -> Option<AnyElement> {
                     content
                         .occlude()
                         .on_mouse_down_out(move |event, window, cx| {
-                            // A press on the anchor itself is left to the anchor, which toggles its popover: closing
-                            // here first would let the same click reopen it.
-                            let on_anchor = pressed
-                                .get()
-                                .is_some_and(|bounds| bounds.contains(&event.position));
-                            if !on_anchor && !on_descendant_popover(id, event.position, window, cx)
-                            {
-                                close_as(id, why, window, cx);
-                            }
+                            close_on_outside_press(id, why, &pressed, event.position, window, cx);
                         })
                 });
                 // A capped layer's height is set at prepaint ([`Anchor::capped_to_room_above`]); the layer's own
@@ -2650,6 +2662,7 @@ pub fn overlay(window: &Window, cx: &App) -> Option<AnyElement> {
                     matches_width: *matches_width,
                     cap_above: *cap_above,
                     hidden: false,
+                    outside_press: (!passes).then_some((id, why)),
                     child: content.into_any_element(),
                 }
                 .into_any_element()
@@ -2767,8 +2780,14 @@ struct PlacedPopover {
     matches_width: bool,
     /// The least room above the anchor in which a capped layer is drawn ([`Anchor::capped_to_room_above`]).
     cap_above: Option<Pixels>,
-    /// Set at prepaint when a capped layer has less than its least room: then nothing is laid out or painted.
+    /// Set at prepaint when a capped layer has less than its least room: then nothing is laid out or painted, and
+    /// paint registers only the outside-press listener ([`Self::outside_press`]).
     hidden: bool,
+    /// The layer and the cause an outside press closes it with, for a popover that takes the pointer; `None` for one
+    /// that lets it through ([`Popover::passes_pointer`]), which an outside press never closes. The drawn surface's
+    /// own outside-press listener does this while it is painted; this carries it to [`Self::paint`] for the frames a
+    /// capped layer is hidden, when no surface is painted to listen.
+    outside_press: Option<(LayerId, CloseCause)>,
     child: AnyElement,
 }
 
@@ -2984,6 +3003,21 @@ impl Element for PlacedPopover {
     ) {
         if !self.hidden {
             self.child.paint(window, cx);
+            return;
+        }
+        // Hidden for lack of room, the layer is still open (R-JARBF), and an outside press still closes it (R-RWZ0K).
+        // With no surface painted, GPUI installs no outside-press listener for it, so without this a press while it was
+        // hidden left it open, and it came back with its old highlight once room returned. Every press is outside a
+        // surface that is not drawn, so the listener needs no hit area of its own, and it registers none: nothing
+        // here takes a press from what lies under the hidden layer (the same check as the drawn surface's
+        // `on_mouse_down_out`, which also stands aside while a native prompt is up).
+        if let Some((id, why)) = self.outside_press {
+            let anchor = self.anchor.clone();
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture && !window.has_active_prompt() {
+                    close_on_outside_press(id, why, &anchor, event.position, window, cx);
+                }
+            });
         }
     }
 }

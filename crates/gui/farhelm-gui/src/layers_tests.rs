@@ -1507,18 +1507,31 @@ fn a_popover_above_an_anchor_without_room_falls_back_below_it(cx: &mut TestAppCo
 /// the anchor's bounds in that frame, so the owner needs no frame of its own to notice the anchor moving (a GUI lint
 /// bans owners scheduling one, R-6ZC3N); and the owner asks the same question for its keys.
 ///
+/// Hidden, the layer is still open, so an outside press must still close it (R-RWZ0K): a review found that with no
+/// surface painted GPUI installed no outside-press listener, so a press while it was hidden left it open and it came
+/// back once room returned.
+///
 /// Specified: a list opened on [`Anchor::capped_to_room_above`] with a least room of 30 px, over a field 10 px below
 /// the top of the page, is not drawn and the anchor reports that it lacks room; with the field 100 px down it is drawn
-/// above the field and the anchor reports room.
+/// above the field and the anchor reports room. With the field back at 10 px, a press on the field (the anchor) leaves
+/// the hidden list open and a press beside it closes it, both presses reaching the page under the hidden list, so
+/// moving the field down again draws nothing.
 #[gpui::test]
 fn a_capped_popover_without_its_least_room_is_not_drawn(cx: &mut TestAppContext) {
     let anchor_out: Rc<RefCell<Option<Anchor>>> = Rc::new(RefCell::new(None));
     let top = Rc::new(Cell::new(10.));
-    let (out, drawn_top) = (anchor_out.clone(), top.clone());
+    // Presses the page itself receives: the hidden layer paints no hit area, so it must take none of them.
+    let presses = Rc::new(Cell::new(0));
+    let (out, drawn_top, pressed) = (anchor_out.clone(), top.clone(), presses.clone());
     let cx = open(cx, move |window, cx| {
         let anchor = Anchor::for_element("capped-anchor", window, cx).capped_to_room_above(px(30.));
         out.replace(Some(anchor.clone()));
+        let pressed = pressed.clone();
         div()
+            .size_full()
+            .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                pressed.set(pressed.get() + 1);
+            })
             .pt(px(drawn_top.get()))
             .child(
                 div()
@@ -1531,7 +1544,7 @@ fn a_capped_popover_without_its_least_room_is_not_drawn(cx: &mut TestAppContext)
             .into_any_element()
     });
     let anchor = anchor_out.borrow().clone().unwrap();
-    open_floating_list(cx, anchor.clone());
+    let id = open_floating_list(cx, anchor.clone());
     redraw(cx);
     assert!(
         !crate::test_support::drawn(cx, "list"),
@@ -1547,6 +1560,43 @@ fn a_capped_popover_without_its_least_room_is_not_drawn(cx: &mut TestAppContext)
         "with room the list {list:?} is drawn above the field {field:?}"
     );
     assert!(!cx.update(|window, _| anchor.lacks_room_above(window)));
+
+    // Hidden again: a press on the anchor is the anchor's to handle, a press anywhere else closes the layer.
+    top.set(10.);
+    redraw(cx);
+    assert!(
+        !crate::test_support::drawn(cx, "list"),
+        "the premise: hidden again for lack of room"
+    );
+    assert!(
+        is_open(cx, id),
+        "the premise: hidden, the list is still open"
+    );
+    let field = bounds(cx, "field");
+    cx.simulate_click(field.center(), Modifiers::none());
+    check(cx);
+    assert!(
+        is_open(cx, id),
+        "a press on the anchor left the hidden list open"
+    );
+    assert_eq!(presses.get(), 1, "the press on the field reached the page");
+    cx.simulate_click(
+        point(field.right() + px(40.), field.center().y),
+        Modifiers::none(),
+    );
+    check(cx);
+    assert!(!is_open(cx, id), "a press outside closed the hidden list");
+    assert_eq!(
+        presses.get(),
+        2,
+        "both presses reached the page: the hidden list took neither"
+    );
+    top.set(100.);
+    redraw(cx);
+    assert!(
+        !crate::test_support::drawn(cx, "list"),
+        "with room again nothing comes back: the list was closed"
+    );
 }
 
 /// Why this matters: the old launcher's floating lists kept focus in the field the user was typing in (their options at

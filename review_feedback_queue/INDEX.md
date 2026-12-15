@@ -308,9 +308,6 @@ consequences.
 - [`trailing-startup-completed-upload.md`](trailing-startup-completed-upload.md) — A file can finish uploading after
   setup fails without showing where it went.
 
-- [`trailing-hidden-slash-dismissal.md`](trailing-hidden-slash-dismissal.md) — Clicking elsewhere while the command menu
-  has too little space leaves it open with the old selection when the pane grows.
-
 - [`trailing-slash-tab-setting.md`](trailing-slash-tab-setting.md) — If an agent command includes a model or effort
   choice in its name, Tab then Enter can change the setting instead of sending the command.
 
