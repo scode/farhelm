@@ -577,9 +577,10 @@ pub(crate) enum Sent<'a> {
 ///
 /// A command name can hold spaces, so the first word is not the name: an agent command named `review`, a space, U+202E
 /// and `all` sends that whole name after the slash, and escaping only `review` would leave the direction override raw
-/// in the editor (a trailing review found exactly that). The whole name is written in its escaped spelling when it
-/// holds an invisible or direction-changing character, as Tab writes an advertised command's name, so no such
-/// character the agent chose sits in the editor unseen (R-TVR0D, R-67S0N). What follows the name is the user's and
+/// in the editor (a trailing review found exactly that). The whole name is written in its escaped spelling, as Tab
+/// writes an advertised command's name, so no invisible or direction-changing character the agent chose sits in the
+/// editor unseen (R-TVR0D, R-67S0N), and a name spelled with literal escape notation keeps the escape the escaping
+/// gives its `<U+`, so it never reads as another command's escaped name. What follows the name is the user's and
 /// stays as it was: a joined emoji or a right-to-left mark in the arguments is text, not a spoof, and goes out again
 /// byte for byte. Both come from one reading of the prompt, because the record holds only while the editor's text
 /// starts with exactly the spelling written here ([`Completed::intact`]).
@@ -619,10 +620,21 @@ pub(crate) enum Sent<'a> {
 /// intact, since text runs on from it, and the draft would then read as typed (`/model x` U+202E and a long value would
 /// set the model).
 ///
-/// Only a name with such a character is escaped, never one merely spelled differently by the escaping: the escaping is
-/// not idempotent (a literal `<U+` gains an escape of its own), and some entries are already in the editor's spelling,
-/// such as a draft cleared with Ctrl+C after Tab completed a command, or a withdrawn command's escaped name sent
-/// earlier. Escaping those again would show, and send, a name no command has.
+/// ## Escaped exactly once
+///
+/// The escaping is not idempotent (a literal `<U+` gains an escape of its own), so it must meet each name exactly once.
+/// `prompt` is always the raw text of a prompt that went out: entries already in the editor's spelling, such as a draft
+/// cleared with Ctrl+C after Tab completed a command, never come here, but keep the record they were cleared with or go
+/// through [`put_back_draft`], which escapes a first word only when it holds a hidden character. So a name this reading
+/// places, from a record or an advertised command, is escaped in full, literal openers included: an agent may advertise
+/// both `evil` U+202E `cmd` and the literal `evil<U+202E>cmd`, and only that keeps the second from showing as the
+/// first's escaped spelling (R-3K9DF). A prompt sent as shown once its command was withdrawn (`/evil<U+202E>cmd x`) is
+/// raw text too, and is recorded as typed, so within the UI session that sent it it comes back as it went; only as
+/// older history without that record, while the agent advertises a command spelled exactly so, is it read as that
+/// command's prompt and shown as Tab writes that command. The
+/// first-word reading escapes nothing, for [`Sent::Typed`] and for a prompt with no record whose name nothing proves
+/// and nothing in which is hidden: that text is the user's own, or at least not shown to be the agent's, and it goes
+/// out again as it went.
 pub(crate) fn put_back(
     prompt: &str,
     sent: Sent<'_>,
@@ -669,13 +681,12 @@ pub(crate) fn put_back(
 
 /// A prompt as the editor shows it with its leading name the first `name_len` bytes of `rest` (the prompt without its
 /// slash), and the record over that name: [`put_back`]'s reading once it knows where the name ends.
+///
+/// The name is written exactly as Tab writes it, [`escaped`] in full, literal `<U+` openers included; `rest` is always
+/// raw, so that escapes it exactly once ([`put_back`], "Escaped exactly once").
 fn reading(rest: &str, name_len: usize) -> (String, Option<Completed>) {
     let (name, tail) = rest.split_at(name_len);
-    let spelled = if hidden(name) {
-        format!("/{}", escaped(name))
-    } else {
-        format!("/{name}")
-    };
+    let spelled = format!("/{}", escaped(name));
     let shown = format!("{spelled}{tail}");
     let choices = |text: &str| matches!(query(text), Some(Query::Choices { .. }));
     let record = if (choices(&shown) && !choices(&spelled)) || !ends_name(tail) {
@@ -697,9 +708,11 @@ fn reading(rest: &str, name_len: usize) -> (String, Option<Completed>) {
 }
 
 /// The reading by the prompt's first whitespace-delimited word, for text the user wrote: a prompt sent as typed
-/// ([`Sent::Typed`], `escape` false, so it comes back byte for byte) and a draft cleared with Ctrl+C
-/// ([`put_back_draft`], `escape` true, as before multiword names were read). A prompt that reads as one of Farhelm's
-/// choice queries is recorded whole and left as it is.
+/// ([`Sent::Typed`], `escape` false, so it comes back byte for byte), an old prompt with nothing hidden whose name
+/// nothing proves (also `escape` false), and a draft cleared with Ctrl+C ([`put_back_draft`], `escape` true, as before
+/// multiword names were read). With `escape`, only a first word holding a hidden character is escaped: a cleared draft
+/// is already in the editor's spelling, and escaping a literal `<U+` the user sees there would change their text. A
+/// prompt that reads as one of Farhelm's choice queries is recorded whole and left as it is.
 fn first_word(prompt: &str, rest: &str, escape: bool) -> (String, Option<Completed>) {
     let word_end = rest.find(char::is_whitespace).unwrap_or(rest.len());
     let (word, tail) = rest.split_at(word_end);

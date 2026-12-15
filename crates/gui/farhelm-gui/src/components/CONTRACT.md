@@ -189,6 +189,8 @@ test:crates/gui/farhelm-gui/src/host_text.rs::every_spoofing_string_is_shown_esc
 test:crates/gui/farhelm-gui/src/host_text.rs::plain_stretches_are_unescaped_host_text_clear_of_every_escape,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::typed_or_pasted_text_naming_an_agent_command_goes_out_as_written,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_recalled_literal_prompt_never_takes_a_lookalikes_raw_name,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::look_alike_command_names_recall_and_clear_as_themselves,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::look_alike_command_names_come_back_after_a_reattach_as_themselves,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_recalled_prompt_with_an_unproven_name_shows_every_hidden_character,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_unplaced_stretch_falls_back_to_its_first_word_as_shown,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_cleared_draft_keeps_the_users_joined_emoji,

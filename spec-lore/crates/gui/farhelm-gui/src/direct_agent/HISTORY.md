@@ -335,5 +335,14 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   Reading every prompt by the advertised commands alone was rejected: it escapes and resends a user's own joined emoji
   or right-to-left mark after a plain command. Keeping the record of the view's own sends, its size, and the
   advertised-command and stretch fallback for older history are executor decisions within that scope.
+- 2026-12-14 (R-67S0N, R-51AQN): the command name a prompt the editor gets back is read under (by the record of the
+  view's sends, or by an advertised command) is escaped exactly as Tab writes it, a literal `<U+` included. Before, it
+  was escaped only when it held an invisible or direction-changing character, so an agent command named in literal
+  escape notation (`evil<U+202E>cmd`) came back looking exactly like the escaped name of one holding that character,
+  though the menu and Tab tell the two apart. Escaping it once is safe because the history keeps prompts that went out,
+  which are raw, apart from drafts cleared with Ctrl+C, which are already in the editor's spelling and are never escaped
+  again. The first-word readings (a prompt sent as typed, and an older prompt whose name nothing proves and in which
+  nothing is hidden) still escape nothing. Source: PR 02 of the `prompt-history-drafts` plan, executing the triage
+  decision on `trailing-slash-literal-escape.md`; keeping raw prompts apart from cleared drafts came with PR 01.
 
 retired: R-89Q4W
