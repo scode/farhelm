@@ -401,14 +401,26 @@ not, highlights that name's row, and Enter never refuses it as a missing pick: E
 the raw name while the agent advertises that command and as shown once it does not, never as Farhelm's `/clear` or
 another built-in. A draft cleared with Ctrl+C was never submitted and comes back as the text it was, so a `/clear` the
 user typed and cleared still runs Farhelm's `/clear`, unless Farhelm wrote its name (Tab, a history walk or a put-back).
-A history walk and a prompt put back after a reattach or a retraction show a leading `/word` that holds an invisible or
-direction-changing character escaped, as Tab writes a command's name, whether or not the agent still advertises it, and
-that name, kept intact, is read back to the raw value when sent while the agent advertises it, as a name Tab inserted
-is; an entry already in that spelling stays as it is, since escaping is not idempotent, and is read back to the raw
-value when sent only when it is a draft cleared with Ctrl+C whose name Farhelm wrote (Tab, a history walk or a
-put-back). Two entries that look the same but differ in that (a prompt sent with the raw name and one typed as its
-literal notation) are kept apart, each sent as it was. Escape records a dismissal that holds until the next edit; the
-draft is not empty, so it never retracts a queued prompt or cancels the turn (R-DBDAA).
+A history walk and a prompt put back after a reattach or a retraction show the whole leading command name, words after a
+space included, escaped when it holds an invisible or direction-changing character, whether or not the agent still
+advertises the command, and that name, kept intact, is read back to the raw value when sent while the agent advertises
+it, as a name Tab inserted is; what the user wrote after the name comes back as it was. An entry already in the editor's
+spelling stays as it is, since escaping is not idempotent, and is read back to the raw value when sent only when it is a
+draft cleared with Ctrl+C whose name Farhelm wrote (Tab, a history walk or a put-back). Two entries that look the same
+but differ in that (a prompt sent with the raw name and one typed as its literal notation) are kept apart, each sent as
+it was. Where the name ends comes from the editor's record, kept with the drafts for the UI session (R-F8PMQ), of the
+agent command name each of a session's 64 most recent sent prompts went out under, or that it went out as typed, in
+which case it comes back exactly as it went. Older history without that record falls back to the commands advertised
+when it comes back: the longest one the prompt starts with is its name, so long as nothing hidden follows it in what a
+name could fill (to the first tab or control line break, at most 256 bytes, through U+2028 and U+2029, which a name may
+hold). Otherwise, with nothing hidden there, the prompt is read by its first word, as it was, and a record of that word
+keeps it a prompt when its arguments are edited away. With something hidden there, no command is assumed: that whole
+stretch goes in escaped, the user's own characters there included, and is sent as shown unless the agent advertises a
+command spelled exactly so; once an edit or a paste inside the stretch ends that, the first-word reading of the text as
+shown takes over, so it stays a prompt while its first word is intact, and that word is sent as shown, never read back
+raw. A cleared draft without a record of its own is the user's text: only its first word is shown escaped, its arguments
+left as they were. Escape records a dismissal that holds until the next edit; the draft is not empty, so it never
+retracts a queued prompt or cancels the turn (R-DBDAA).
 
 A built-in (`/clear`, `/model <choice>`, `/effort <choice>`) runs only while the surface is live and connected (not
 ended, failed, lost or inert) and the agent is ready, and is never queued as a prompt is: while it is not, the draft
@@ -487,6 +499,18 @@ test:tests.rs::a_withdrawn_row_never_moves_the_users_pick_onto_another,
 test:tests.rs::a_menu_left_empty_by_the_agent_reads_the_draft_as_typed,
 test:tests.rs::the_choice_tab_completes_is_the_one_enter_sends,
 test:tests.rs::a_recalled_or_put_back_command_prompt_shows_the_agents_name_escaped,
+test:tests.rs::a_recalled_multiword_command_shows_its_whole_name_escaped,
+test:tests.rs::a_put_back_multiword_command_shows_its_whole_name_escaped,
+test:tests.rs::a_recalled_prompt_with_an_unproven_name_shows_every_hidden_character,
+test:tests.rs::put_back_escapes_the_whole_command_name_and_leaves_what_follows,
+test:tests.rs::a_recalled_prompt_keeps_the_users_joined_emoji_after_the_command,
+test:tests.rs::a_put_back_prompt_keeps_the_users_joined_emoji_after_the_command,
+test:tests.rs::a_cleared_draft_keeps_the_users_joined_emoji,
+test:tests.rs::old_history_without_a_record_shows_a_joined_emoji_escaped,
+test:tests.rs::a_cut_back_old_recalled_prompt_with_a_hidden_argument_stays_a_prompt,
+test:tests.rs::a_paste_into_an_old_recalled_prompts_hidden_argument_keeps_it_a_prompt,
+test:tests.rs::an_unplaced_stretch_falls_back_to_its_first_word_as_shown,
+test:crates/gui/farhelm-gui/src/drafts.rs::sent_prompt_records_are_bounded_and_the_newest_send_decides,
 test:tests.rs::a_choice_completed_by_tab_stays_the_pick_when_the_agent_withdraws_it,
 test:tests.rs::an_agent_command_named_as_a_built_in_is_listed_and_sent_to_the_agent,
 test:tests.rs::tab_then_enter_on_an_agent_command_does_what_a_click_on_it_does,

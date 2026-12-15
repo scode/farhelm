@@ -52,8 +52,15 @@
 //! ([`PromptDrafts`]), so a view the session pane makes again (a session reopened, a surface rebuilt) opens on the
 //! draft where the user left it. A reset drops them with the UI session (R-PFA82), because the store remembers which UI
 //! session its drafts belong to and forgets them all when another one asks.
+//!
+//! The same store keeps, per session, the agent command name each recent prompt the editor sent went out under, or that
+//! it went out as typed ([`note_sent`]). A prompt that comes back to the editor (a history walk, a put-back) is read
+//! by it, so the editor knows where the command name ends without guessing from the text, and what follows the name,
+//! the user's own text, comes back as it was (R-51AQN). Only the most recent [`SENT_KEPT`] are kept, and none longer
+//! than [`SENT_MAX_BYTES`]: an older or longer prompt falls back to the reading for prompts with no record, which errs
+//! toward escaping.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use farhelm_helm_client::PathError;
 use gpui::{AnyWindowHandle, App, Context, EntityId, Global, Subscription, Window};
@@ -403,23 +410,72 @@ impl PromptDraft {
 pub(crate) struct PromptDrafts {
     ui: Option<EntityId>,
     drafts: HashMap<String, PromptDraft>,
+    /// Per session, the prompts the editor sent, oldest first, each with the raw agent command name it went out under
+    /// (`None`: sent as typed); at most [`SENT_KEPT`] each, one entry per text.
+    sent: HashMap<String, VecDeque<(String, Option<String>)>>,
 }
 
 impl Global for PromptDrafts {}
 
-/// Keep `draft` as session `session`'s prompt draft for the current UI session, or forget it when it is empty.
-pub(crate) fn keep_prompt(session: &str, draft: PromptDraft, cx: &mut App) {
+/// How many of a session's most recent sent prompts keep their record ([`note_sent`]). A walk back through more than
+/// this reaches prompts read as having no record, which shows their hidden characters escaped; it costs nothing worse.
+pub(crate) const SENT_KEPT: usize = 64;
+
+/// The longest sent prompt that keeps a record ([`note_sent`]), in bytes. Each record holds the prompt's whole text, so
+/// with [`SENT_KEPT`] records per session this bounds what the store holds for a session to about 4 MiB however large
+/// the prompts are. A longer prompt reads back as having no record, the same fallback as one past [`SENT_KEPT`].
+pub(crate) const SENT_MAX_BYTES: usize = 64 * 1024;
+
+/// The current UI session's prompt drafts, forgotten first if another UI session wrote them.
+fn current(cx: &mut App) -> &mut PromptDrafts {
     let ui = session::current_ui_session(cx);
     let drafts = cx.default_global::<PromptDrafts>();
     if drafts.ui != ui {
         drafts.ui = ui;
         drafts.drafts.clear();
+        drafts.sent.clear();
     }
+    drafts
+}
+
+/// Keep `draft` as session `session`'s prompt draft for the current UI session, or forget it when it is empty.
+pub(crate) fn keep_prompt(session: &str, draft: PromptDraft, cx: &mut App) {
+    let drafts = current(cx);
     if draft.is_empty() {
         drafts.drafts.remove(session);
     } else {
         drafts.drafts.insert(session.to_owned(), draft);
     }
+}
+
+/// Record that the editor sent `text` to session `session`'s agent under the raw agent command name `command`, or as
+/// typed with `None` (`slash::Sent`). A text sent again replaces its earlier record, so the newest send decides; a text
+/// longer than [`SENT_MAX_BYTES`] keeps none and leaves the other records as they are.
+pub(crate) fn note_sent(session: &str, text: &str, command: Option<&str>, cx: &mut App) {
+    if text.len() > SENT_MAX_BYTES {
+        return;
+    }
+    let sent = current(cx).sent.entry(session.to_owned()).or_default();
+    sent.retain(|(kept, _)| kept != text);
+    if sent.len() == SENT_KEPT {
+        sent.pop_front();
+    }
+    sent.push_back((text.to_owned(), command.map(str::to_owned)));
+}
+
+/// What [`note_sent`] recorded for `text` sent to session `session`'s agent in the current UI session: `Some(name)`
+/// for the raw command name it went out under, `Some(None)` for sent as typed, `None` for no record.
+pub(crate) fn sent_command(session: &str, text: &str, cx: &App) -> Option<Option<String>> {
+    let drafts = cx.try_global::<PromptDrafts>()?;
+    if drafts.ui != session::current_ui_session(cx) {
+        return None;
+    }
+    drafts
+        .sent
+        .get(session)?
+        .iter()
+        .find(|(kept, _)| kept == text)
+        .map(|(_, command)| command.clone())
 }
 
 /// Session `session`'s kept prompt draft, if the current UI session kept one.
@@ -509,5 +565,59 @@ mod tests {
 
         draft.settle(&Outcome::Done(None));
         assert!(!draft.is_touched(), "done is saved");
+    }
+
+    /// Why: the sent-prompt records hold whole prompt texts for the life of the UI session, so their bounds are what
+    /// keeps a long session from holding every prompt it ever sent (R-51AQN). A prompt past either bound must read as
+    /// having no record, never as a stale one.
+    ///
+    /// Spec: a text sent again replaces its record; after [`SENT_KEPT`] newer texts the oldest has none; a text longer
+    /// than [`SENT_MAX_BYTES`] keeps none and evicts nothing, while one of exactly that length keeps its record; records
+    /// are per session.
+    #[gpui::test]
+    fn sent_prompt_records_are_bounded_and_the_newest_send_decides(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            note_sent("s", "/review a", Some("review"), cx);
+            note_sent("s", "/review a", None, cx);
+            assert_eq!(
+                sent_command("s", "/review a", cx),
+                Some(None),
+                "the newest send decides"
+            );
+            assert_eq!(
+                sent_command("t", "/review a", cx),
+                None,
+                "records are per session"
+            );
+
+            for n in 0..SENT_KEPT {
+                note_sent("s", &format!("prompt {n}"), None, cx);
+            }
+            assert_eq!(
+                sent_command("s", "/review a", cx),
+                None,
+                "the oldest is dropped"
+            );
+            assert_eq!(sent_command("s", "prompt 0", cx), Some(None));
+
+            let long = format!("/review {}", "x".repeat(SENT_MAX_BYTES));
+            note_sent("s", &long, Some("review"), cx);
+            assert_eq!(
+                sent_command("s", &long, cx),
+                None,
+                "a long prompt keeps no record"
+            );
+            assert_eq!(
+                sent_command("s", "prompt 0", cx),
+                Some(None),
+                "and evicts nothing"
+            );
+            let fits = "x".repeat(SENT_MAX_BYTES);
+            note_sent("s", &fits, Some("review"), cx);
+            assert_eq!(
+                sent_command("s", &fits, cx),
+                Some(Some("review".to_owned()))
+            );
+        });
     }
 }

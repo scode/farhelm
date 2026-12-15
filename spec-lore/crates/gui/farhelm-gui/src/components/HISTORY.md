@@ -48,3 +48,8 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   and dialog body sound like the only uses of the shared scroll stop. A direct agent's permission details use
   `components::scroll_stop` directly. The same keyboard rules apply, as `the_ask_bar_shows_the_whole_call_it_asks_about`
   checks with End.
+- 2026-12-14 (R-3K9DF): the summary says a direct agent's prompt editor shows completed and restored command names
+  escaped and sends them under the detail's exception; the detail says a restored name is the whole command name, words
+  after a space included, and that where Farhelm has no record of where an older prompt's name ends, every such
+  character the name could hold goes in escaped, the user's own included (R-67S0N, R-51AQN); source: PR 01 of the
+  `prompt-history-drafts` plan.

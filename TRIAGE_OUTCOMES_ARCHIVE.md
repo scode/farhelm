@@ -58507,3 +58507,19 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Superseded by the single supervisor prompt queue (plan acp-supervisor-prompt-queue). Change `qnkrpqpu`,
   bookmark `plan/acp-supervisor-prompt-queue/03-e2e-docs-and-todo`,
   [#5608](https://github.com/scode/farhelm/pull/5608/changes).
+
+## trailing-slash-hidden-recall.md
+
+- Outcome: `fix code`.
+- Assessment: Direct agents can offer multiword commands. After a click, recalling the prompt or recovering it on
+  reconnect can put invisible or direction-changing characters in the editor. Confirmed. ACP accepts spaces and Unicode
+  formatting characters. The menu sends the whole name, but slash.rs escapes only the first word on both return paths,
+  even after withdrawal. R-07RYQ and R-3K9DF cover the whole name.
+- Decision: Show hidden characters throughout the whole command when it returns to the editor. The maintainer requires
+  “a gate on actual complexity”.
+- Completion criteria: Keep the full command name separate from arguments. Test both return paths after withdrawal and
+  handle older history safely when the boundary is unknown. If execution reveals significant complexity the plan didn’t
+  anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
+- Execution: Fixed as decided. Change `lsumpsms`, bookmark
+  `plan/prompt-history-drafts/01-hidden-recall`,
+  [#5615](https://github.com/scode/farhelm/pull/5615/changes).

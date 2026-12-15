@@ -832,6 +832,19 @@ struct RenderedAsk {
     pick: usize,
 }
 
+/// An entry the prompt history holds besides the transcript's prompts and the queues ([`DirectAgentView::cleared`]).
+enum Kept {
+    /// A draft the user cleared with Ctrl+C, in the editor's spelling, with the record of a command name Farhelm wrote
+    /// into it ([`slash::Completed`]: Tab's, or a recalled or put-back prompt's), if that name was still intact. The
+    /// text is already escaped where Farhelm wrote a name, so without the record a recalled entry could only go out as
+    /// shown, never as the command or prompt it was.
+    Draft(String, Option<slash::Completed>),
+    /// A prompt that went out and was handed back while the editor held a draft, as its raw text. It is read for the
+    /// editor at each walk ([`DirectAgentView::read_back`]), like the transcript's prompts, so it meets what the view
+    /// knows then, not what it knew when the prompt came back.
+    Prompt(String),
+}
+
 /// A walk through the prompt history: the entry shown, and the draft to put back past the newest one.
 struct Browse {
     index: usize,
@@ -932,11 +945,8 @@ pub struct DirectAgentView {
     /// prompt, or the queue emptying, starts a new one.
     escape_frame: ActionFrame<Option<EscTarget>>,
     /// Drafts the user cleared with Ctrl+C, and prompts handed back that found the editor holding a draft, oldest
-    /// first, for the prompt history, each with the record of a command name Farhelm wrote into it
-    /// ([`slash::Completed`]: Tab's, or a recalled or put-back prompt's), if that name was still intact: the text is in
-    /// the editor's escaped spelling, so without the record a recalled entry could only go out as shown, never as the
-    /// command or prompt it was.
-    cleared: Vec<(String, Option<slash::Completed>)>,
+    /// first, for the prompt history ([`Kept`]).
+    cleared: Vec<Kept>,
     /// The prompt history walk under way, if any.
     history: Option<Browse>,
     /// The waiting request as the ask bar drew it, which the answer keys and the option buttons act on. Released as
@@ -1820,7 +1830,7 @@ impl DirectAgentView {
         };
         let mut more = More::default();
         for (text, attachments) in prompts {
-            self.cleared.push(slash::put_back(&text));
+            self.cleared.push(Kept::Prompt(text));
             more.add(why, attachments.len());
         }
         self.hand_back(Restore {
@@ -1895,7 +1905,7 @@ impl DirectAgentView {
             self.restore = Some(restore);
             return;
         };
-        self.cleared.push(slash::put_back(&restore.text));
+        self.cleared.push(Kept::Prompt(restore.text));
         waiting.more.add(restore.why, restore.attachments.len());
         waiting.more.join(restore.more);
     }
@@ -1960,7 +1970,7 @@ impl DirectAgentView {
             );
         }
         if let Some((text, attachments)) = maybe_sent {
-            self.cleared.push(slash::put_back(&text));
+            self.cleared.push(Kept::Prompt(text.clone()));
             match self.restore.as_mut() {
                 // The note a waiting prompt will leave counts this one too.
                 Some(waiting) => waiting.more.add(HandedBack::CutOff, attachments.len()),
@@ -2427,8 +2437,13 @@ impl DirectAgentView {
             .completed
             .as_ref()
             .filter(|completed| completed.intact(&text));
-        let run = match selected {
-            Some(entry) => entry.run(self.transcript.meta()),
+        // The prompt's command name, if it goes out as an agent's command: the record the view keeps of what it sent
+        // (`drafts::note_sent`) is how a recalled or put-back prompt later knows where that name ends (R-51AQN).
+        let (run, command) = match selected {
+            Some(entry) => (
+                entry.run(self.transcript.meta()),
+                entry.command_name().map(str::to_owned),
+            ),
             None => {
                 let meta = self.transcript.meta();
                 let typed = slash::typed(&text, meta);
@@ -2475,11 +2490,19 @@ impl DirectAgentView {
                     cx.notify();
                     return;
                 }
-                by_completion.unwrap_or(typed)
+                match by_completion {
+                    Some(run) => {
+                        let command = completed
+                            .and_then(|completed| completed.sent_name(meta))
+                            .map(str::to_owned);
+                        (run, command)
+                    }
+                    None => (typed, None),
+                }
             }
         };
         match run {
-            Run::Prompt(text) => self.send_prompt(text, &state, window, cx),
+            Run::Prompt(text) => self.send_prompt(text, command, &state, window, cx),
             run => self.run_slash(run, &state, window, cx),
         }
     }
@@ -2490,9 +2513,15 @@ impl DirectAgentView {
     /// that cannot go now stays in the editor, chips included, with the reason: one for an agent that ended, one while
     /// the surface is not connected (nothing here holds it to go later), one the stream or the supervisor's queue would
     /// refuse.
+    ///
+    /// `command` is the raw agent command name the prompt goes out under (a row clicked or run, Tab's completion, a
+    /// recalled prompt read back to the raw name), `None` for text sent as typed. A prompt that goes is recorded with
+    /// it for the UI session (`drafts::note_sent`), so that when it comes back to the editor its whole command name
+    /// shows escaped and what the user wrote after it comes back as it was ([`slash::put_back`]).
     fn send_prompt(
         &mut self,
         text: String,
+        command: Option<String>,
         state: &TextInputState,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -2565,6 +2594,7 @@ impl DirectAgentView {
         self.clear_refusal = None;
         self.uncertain_before_clear = None;
         self.cancel_on_start = false;
+        drafts::note_sent(&self.target.session, &text, command.as_deref(), cx);
         self.in_flight.push_back(InFlight {
             text,
             attachments,
@@ -2673,7 +2703,7 @@ impl DirectAgentView {
                     .completed
                     .clone()
                     .filter(|completed| completed.intact(&text));
-                self.cleared.push((text, completed));
+                self.cleared.push(Kept::Draft(text, completed));
                 state.set_text("", window, cx);
                 self.slash.lost = None;
                 self.history = None;
@@ -3029,42 +3059,56 @@ impl DirectAgentView {
     /// back that found the editor taken, then the prompts the supervisor holds and those on their way, with a repeat
     /// right after itself shown once. Each entry is as the editor shows it, with the record of a command name Farhelm
     /// wrote into it ([`slash::Completed`]), so that sending it again sends what it meant: a cleared draft brings the
-    /// record it had when cleared, a prompt that went out one that keeps it a prompt ([`slash::put_back`]), and a
-    /// cleared draft without a record stays typed text, recorded only where its leading name had to be escaped
+    /// record it had when cleared, a prompt that went out one that keeps it a prompt ([`Self::read_back`]), and a
+    /// cleared draft without a record stays typed text, recorded only where its first word had to be escaped
     /// ([`slash::put_back_draft`]). A repeat is one that matches in both: a raw name and the user's literal notation
     /// for it look the same in the editor, and a sent `/clear` and a typed one too, and only the record says which of
     /// the two to send or run. So the same text can show twice in a row when the two differ that way, or only in their
     /// record's origin (a cleared draft Tab completed after the same prompt sent).
-    fn history_entries(&self) -> Vec<(String, Option<slash::Completed>)> {
-        let mut entries: Vec<(String, Option<slash::Completed>)> =
-            self.transcript.prompts().map(slash::put_back).collect();
+    fn history_entries(&self, cx: &App) -> Vec<(String, Option<slash::Completed>)> {
+        let mut entries: Vec<(String, Option<slash::Completed>)> = self
+            .transcript
+            .prompts()
+            .map(|prompt| self.read_back(prompt, cx))
+            .collect();
         // A cleared draft is already in the editor's spelling where Farhelm wrote a name, and escaping it again would
         // change it (the escaping is not idempotent); any other cleared draft is shown as a prompt would be, so a raw
         // invisible character pasted into it still comes back escaped, but stays typed text, since it never went out.
-        entries.extend(
-            self.cleared
-                .iter()
-                .map(|(text, completed)| match completed {
-                    Some(completed) => (text.clone(), Some(completed.clone())),
-                    None => slash::put_back_draft(text),
-                }),
-        );
+        entries.extend(self.cleared.iter().map(|kept| match kept {
+            Kept::Draft(text, Some(completed)) => (text.clone(), Some(completed.clone())),
+            Kept::Draft(text, None) => slash::put_back_draft(text),
+            Kept::Prompt(text) => self.read_back(text, cx),
+        }));
         entries.extend(
             self.transcript
                 .held()
                 .iter()
-                .map(|held| slash::put_back(&held.text)),
+                .map(|held| self.read_back(&held.text, cx)),
         );
         entries.extend(
             self.in_flight
                 .iter()
-                .map(|in_flight| slash::put_back(&in_flight.text)),
+                .map(|in_flight| self.read_back(&in_flight.text, cx)),
         );
         // Text alone would merge a prompt sent with an agent's raw name into the user's literal notation for it right
         // after it (or before it), and recalling one would then send the other's text: the hidden character for text
         // the user typed as visible notation, or the reverse.
         entries.dedup();
         entries
+    }
+
+    /// `prompt`, a prompt that went out, as the editor shows it when it comes back, with its record
+    /// ([`slash::put_back`]). Where its leading command name ends comes from what this UI session recorded when it
+    /// sent that exact text (`drafts::note_sent`), else from the commands the agent advertises now: read at the moment
+    /// it comes back, never frozen earlier, so a walk meets the commands as they are then.
+    fn read_back(&self, prompt: &str, cx: &App) -> (String, Option<slash::Completed>) {
+        let recorded = drafts::sent_command(&self.target.session, prompt, cx);
+        let sent = match &recorded {
+            Some(Some(name)) => slash::Sent::Command(name),
+            Some(None) => slash::Sent::Typed,
+            None => slash::Sent::Unknown,
+        };
+        slash::put_back(prompt, sent, self.transcript.meta())
     }
 
     /// Step the history walk one entry `older` or newer, starting one from the draft. Past the newest entry the draft
@@ -3076,7 +3120,7 @@ impl DirectAgentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let entries = self.history_entries();
+        let entries = self.history_entries(cx);
         let Some(newest) = entries.len().checked_sub(1) else {
             return false;
         };
@@ -3270,12 +3314,14 @@ impl DirectAgentView {
     /// edit's mark (R-35JH4). Changes the view makes itself (a completion, a sent prompt) pass `edit` false: they may
     /// close the menu or leave it open, never open it.
     ///
-    /// It also forgets a completed agent command ([`slash::Completed`]) the draft no longer holds intact. Every change to
-    /// the draft comes through here except three, none of which can leave a stale record: a history walk sets the
-    /// record aside itself, and the draft a view made again opens on and a prompt put back after a reattach each go
-    /// into an empty editor with their own record, the first checked against its text and the second made from the
-    /// very text it puts there ([`slash::put_back`]). So a name edited away never counts again, even if the same text
-    /// is typed later or a sent prompt leaves the editor empty first.
+    /// It also forgets a completed agent command ([`slash::Completed`]) the draft no longer holds intact, handing over
+    /// to the record's fallback where it has one the draft does hold (an old prompt's first word, as shown, once an edit
+    /// ends the record of the stretch [`slash::put_back`] could not place, R-51AQN). Every change to the draft comes
+    /// through here except three, none of which can leave a stale record: a history walk sets the record aside itself,
+    /// and the draft a view made again opens on and a prompt put back after a reattach each go into an empty editor
+    /// with their own record, the first checked against its text and the second made from the very text it puts there
+    /// ([`slash::put_back`]). So a name edited away never counts again, even if the same text is typed later or a sent
+    /// prompt leaves the editor empty first.
     fn follow_slash(&mut self, edit: bool, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(completed) = &self.slash.completed {
             let text = self
@@ -3284,7 +3330,12 @@ impl DirectAgentView {
                 .map(|composer| composer.state.text(cx).to_string())
                 .unwrap_or_default();
             if !completed.intact(&text) {
-                self.slash.completed = None;
+                self.slash.completed = self
+                    .slash
+                    .completed
+                    .take()
+                    .and_then(slash::Completed::fallback)
+                    .filter(|fallback| fallback.intact(&text));
             }
         }
         let wanted = self
@@ -3334,7 +3385,10 @@ impl DirectAgentView {
             return;
         }
         match entry.run(self.transcript.meta()) {
-            Run::Prompt(text) => self.send_prompt(text, &state, window, cx),
+            Run::Prompt(text) => {
+                let command = entry.command_name().map(str::to_owned);
+                self.send_prompt(text, command, &state, window, cx);
+            }
             run => self.run_slash(run, &state, window, cx),
         }
     }
@@ -3356,7 +3410,7 @@ impl DirectAgentView {
         cx: &mut Context<Self>,
     ) {
         let input = match run {
-            Run::Prompt(text) => return self.send_prompt(text, state, window, cx),
+            Run::Prompt(text) => return self.send_prompt(text, None, state, window, cx),
             // The refusal sits beside the note about a prompt that may not have gone rather than replacing it: that
             // note can be the only trace of the prompt (R-A70GF), and a command that ran nothing settles nothing.
             Run::Refuse(refusal) if self.closed().is_none() && self.ready() => {
@@ -3466,7 +3520,7 @@ impl DirectAgentView {
         // In an empty editor only a prompt over the limit on its own would not fit, which nothing sent should be; it
         // goes to the prompt history like any other prompt that cannot come back whole.
         if empty && attachments.len() <= DIRECT_AGENT_MAX_ATTACHMENTS {
-            let (shown, completed) = slash::put_back(&text);
+            let (shown, completed) = self.read_back(&text, cx);
             self.slash.completed = completed;
             state.set_text(shown, window, cx);
             for path in attachments {
@@ -3478,7 +3532,7 @@ impl DirectAgentView {
             }
             return;
         }
-        self.cleared.push(slash::put_back(&text));
+        self.cleared.push(Kept::Prompt(text.clone()));
         self.unsent = Some(Unsent::Named {
             why,
             text,
@@ -3602,8 +3656,9 @@ impl DirectAgentView {
     /// this, pasting the name's escaped spelling over it (with arguments, or even unchanged) would leave a draft that
     /// still starts with it, and Enter would send the raw name for text the user pasted (R-3K9DF, R-51AQN). A paste
     /// after the name that does not spell it, such as an argument after Tab, keeps it, and a name the escaping left as
-    /// it was keeps its record unless the paste edits it ([`slash::Completed::pasted_over`]). Ending the record also
-    /// ends a history walk, as an edit does.
+    /// it was keeps its record unless the paste edits it ([`slash::Completed::pasted_over`]). An old prompt's record
+    /// of a stretch [`slash::put_back`] could not place hands over to its fallback instead of ending, as an edit's end
+    /// of it does ([`Self::follow_slash`]). Ending the record also ends a history walk, as an edit does.
     ///
     /// A paste whose clipboard the field could not read in time (`None`: on Wayland, another application's clipboard,
     /// which Kit then reads and inserts later) is judged by where it lands alone, as its text is not known yet, and
@@ -3625,7 +3680,13 @@ impl DirectAgentView {
             })
         });
         if touched {
-            self.slash.completed = None;
+            // A fallback's name reads back to itself, so this paste cannot have made it the user's own text; it keeps
+            // an old prompt a prompt as long as its first word stands (`slash::Completed::fallback`).
+            self.slash.completed = self
+                .slash
+                .completed
+                .take()
+                .and_then(slash::Completed::fallback);
             // A paste is an edit, so a history walk ends where it stands, the shown entry becoming the draft, as
             // `composer_changed` would have it. A paste that leaves the text as it was raises no change, so this
             // cannot wait for that, or a walked entry would be kept as the draft while the walk went on and later

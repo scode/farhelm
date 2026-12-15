@@ -319,5 +319,21 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   hold Escape's retraction back but not its interrupt. A startup interrupt is dropped when held prompts, or one of the
   user's on its way, take the turn over at once, erring toward interrupting nothing. Source: PR 02 of the
   `acp-supervisor-prompt-queue` plan.
+- 2026-12-14 (R-67S0N, R-51AQN, R-3K9DF): a prompt the editor gets back (a history walk, a put-back after a reattach or
+  a retraction) shows its entire leading command name escaped, words after a space included. Before, only its first
+  whitespace-delimited word was, so a direction override after a space in an agent command's name sat raw in the editor
+  whether or not the agent still advertised the command. Where the name ends comes from the record the editor keeps,
+  with the drafts for the UI session, of the command name each of a session's 64 most recent sent prompts went out
+  under, or that it went out as typed; what follows the name, and a typed prompt as a whole, come back byte for byte.
+  Older history without that record falls back to the advertised commands (the longest the prompt starts with, while
+  nothing hidden follows it in what a name could fill: to the first tab or control line break, at most 256 bytes), then
+  to the first-word reading when nothing there is hidden, and otherwise escapes that whole stretch, the user's own
+  characters such as a joined emoji's U+200D included, sending it as shown; once an edit or a paste inside that stretch
+  ends its record, the first-word reading of the text as shown takes over, so it stays a prompt while its first word
+  stands (otherwise an old `/clear` followed by a joined emoji, its argument deleted, would run Farhelm's `/clear`).
+  Source: PR 01 of the `prompt-history-drafts` plan, executing the triage decision on `trailing-slash-hidden-recall.md`.
+  Reading every prompt by the advertised commands alone was rejected: it escapes and resends a user's own joined emoji
+  or right-to-left mark after a plain command. Keeping the record of the view's own sends, its size, and the
+  advertised-command and stretch fallback for older history are executor decisions within that scope.
 
 retired: R-89Q4W

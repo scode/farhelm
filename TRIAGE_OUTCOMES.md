@@ -1,19 +1,5 @@
 # Triage outcomes
 
-## trailing-slash-hidden-recall.md
-
-- Outcome: `fix code`.
-- Assessment: Direct agents can offer multiword commands. After a click, recalling the prompt or recovering it on
-  reconnect can put invisible or direction-changing characters in the editor. Confirmed. ACP accepts spaces and Unicode
-  formatting characters. The menu sends the whole name, but slash.rs escapes only the first word on both return paths,
-  even after withdrawal. R-07RYQ and R-3K9DF cover the whole name.
-- Decision: Show hidden characters throughout the whole command when it returns to the editor. The maintainer requires
-  “a gate on actual complexity”.
-- Completion criteria: Keep the full command name separate from arguments. Test both return paths after withdrawal and
-  handle older history safely when the boundary is unknown. If execution reveals significant complexity the plan didn’t
-  anticipate, use `queue block` on that plan, explain the cause and continue the drain. No line-count gate.
-- Execution: planned in `plans/queue/prompt-history-drafts.md`.
-
 ## trailing-slash-literal-escape.md
 
 - Outcome: `fix code`.

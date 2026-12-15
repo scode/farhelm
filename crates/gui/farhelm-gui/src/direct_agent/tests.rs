@@ -10968,6 +10968,643 @@ fn a_recalled_prompt_shows_a_withdrawn_commands_name_escaped(cx: &mut TestAppCon
     assert_eq!(h.sent(), [send_prompt("/evil<U+202E>cmd old")]);
 }
 
+/// Why: a command name can hold spaces, and an agent can put a direction override after one of them. A trailing
+/// review found that a history walk escaped only the first word of such a name, so the override sat raw in the editor
+/// and reordered what the draft showed, while the agent still advertised the command and after it withdrew it alike
+/// (R-67S0N, R-3K9DF, R-07RYQ). An ordinary command beside it must still come back and go out as it went.
+///
+/// Spec: with the commands `review <U+202E>all` and `review` advertised, and `/review` U+202E `all now` then
+/// `/review now` in the transcript, Up shows `/review now` unchanged and Enter sends it as it went. Up twice then shows
+/// `/review <U+202E>all now`, and Enter sends the raw prompt again. Once the agent advertises nothing, Up shows that
+/// prompt as `/review <U+202E>all now` too, and Enter sends it as shown, since no command claims it any more.
+#[gpui::test]
+fn a_recalled_multiword_command_shows_its_whole_name_escaped(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let raw = "/review \u{202e}all now";
+    let shown = "/review <U+202E>all now";
+    h.attach(advertising(
+        snapshot(
+            vec![user_prompt(raw), user_prompt("/review now")],
+            None,
+            Vec::new(),
+        ),
+        SessionMeta {
+            commands: vec![command("review \u{202e}all", None), command("review", None)],
+            ..SessionMeta::default()
+        },
+    ));
+    h.choose();
+    keys(h.cx, "up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/review now"),
+        "the ordinary command comes back as it went"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt("/review now")]);
+    h.send(user_prompt("/review now"));
+    h.send(turn_one_started());
+    h.send(turn_one_done());
+    keys(h.cx, "up up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some(shown),
+        "the whole advertised name shows escaped, the words after it as they were"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(
+        h.sent(),
+        [send_prompt(raw)],
+        "the recalled prompt goes out as it went the first time"
+    );
+    h.send(DirectAgentOutput::SessionMetaUpdated(SessionMeta::default()));
+    keys(h.cx, "up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some(shown),
+        "the withdrawn command's whole name still shows escaped"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt(shown)]);
+}
+
+/// Why: a prompt on its way when the link drops, and missing from the reattach's snapshot, comes back to the editor
+/// (R-A70GF). A trailing review found that this put-back escaped only the first word of a command name holding spaces,
+/// leaving a direction override after a space raw in the editor, even when the agent had withdrawn the command
+/// meanwhile (R-67S0N, R-3K9DF, R-07RYQ).
+///
+/// Spec: with the command `review <U+202E>all` advertised, `/rev`, Tab, `now` and Enter send the raw `/review` U+202E
+/// `all now`; the link drops and a snapshot without it reattaches. Whether that snapshot still advertises the command
+/// or advertises nothing, the editor shows `/review <U+202E>all now`. Enter then sends the raw prompt while the command
+/// is advertised, and the prompt as shown once it is not.
+#[gpui::test]
+fn a_put_back_multiword_command_shows_its_whole_name_escaped(cx: &mut TestAppContext) {
+    let raw = "/review \u{202e}all now";
+    let shown = "/review <U+202E>all now";
+    let meta = SessionMeta {
+        commands: vec![command("review \u{202e}all", None)],
+        ..SessionMeta::default()
+    };
+    for (label, after, resent) in [
+        ("still advertised", meta.clone(), raw),
+        ("withdrawn", SessionMeta::default(), shown),
+    ] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.attach(advertising(
+            snapshot(Vec::new(), None, Vec::new()),
+            meta.clone(),
+        ));
+        h.choose();
+        h.type_in("/rev");
+        keys(h.cx, "tab");
+        h.type_in("now");
+        keys(h.cx, "enter");
+        assert_eq!(h.sent(), [send_prompt(raw)], "{label}: the premise");
+        h.fake().drop_proven_link();
+        settle(h.cx);
+        h.attach(advertising(snapshot(Vec::new(), None, Vec::new()), after));
+        assert_eq!(
+            h.read(|view, cx| view.draft(cx)).as_deref(),
+            Some(shown),
+            "{label}: the put-back prompt shows the whole name escaped"
+        );
+        keys(h.cx, "enter");
+        assert_eq!(h.sent(), [send_prompt(resent)], "{label}");
+        app.quit();
+    }
+}
+
+/// Why: the prompt alone does not say where a command name ends, and the commands advertised now may not either. An
+/// agent can withdraw `review <U+202E>all` and keep `review`: taking `review` as the name would leave the override that
+/// follows it raw in the editor, and reading the name back raw would credit the prompt to a command it never ran. With
+/// the boundary unproven, every hidden character a name could hold shows escaped, and no command is assumed
+/// (R-67S0N, R-3K9DF).
+///
+/// Spec: with only the command `review` advertised and `/review` U+202E `all now` in the transcript, Up shows
+/// `/review <U+202E>all now`, and Enter sends it as shown, never as `/review` with the raw override after it.
+#[gpui::test]
+fn a_recalled_prompt_with_an_unproven_name_shows_every_hidden_character(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(
+            vec![user_prompt("/review \u{202e}all now")],
+            None,
+            Vec::new(),
+        ),
+        SessionMeta {
+            commands: vec![command("review", None)],
+            ..SessionMeta::default()
+        },
+    ));
+    h.choose();
+    keys(h.cx, "up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/review <U+202E>all now")
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt("/review <U+202E>all now")]);
+}
+
+/// Why: where a restored command name ends decides both what the editor escapes and what Enter may read back raw. The
+/// gate review of the first version found that reading every prompt by the advertised commands alone escaped the
+/// user's own joined emoji after a plain command and sent it back as notation; the record the view keeps of what it
+/// sent must decide where it has one (R-67S0N, R-3K9DF, R-51AQN).
+///
+/// Spec, for `put_back`:
+/// - Recorded as the command `review <U+202E>all`: `/review` U+202E `all now` shows the whole name escaped and reads
+///   back to the raw prompt, with the command advertised or not (then as shown).
+/// - Recorded as the command `review`, or as typed: `/review make the` 👩 U+200D 💻 comes back byte for byte and
+///   reads back to the same bytes.
+/// - No record, with `review` and `review <U+202E>all` advertised: the longer name is escaped and read back raw, and
+///   `/review now` stays as it is.
+/// - No record, only `review` advertised: `/review` U+202E `all now` and the emoji prompt both show every hidden
+///   character on their first line escaped and read back as shown.
+/// - No record and nothing advertised: a name stops at a line break, the hidden character in the line after it stays
+///   as it was, and the escaped stretch stops after 256 bytes; a choice query holding a hidden character
+///   (`/model` U+202E `x`) shows it escaped with a record intact over that spelling; a name that starts with a space
+///   and hides a character shows it escaped too; `/model x` U+202E and 300 more bytes, its stretch cut inside a word,
+///   keeps a record intact over the whole prompt and goes out as shown, never as Farhelm's /model; `/clear the cache`,
+///   with nothing hidden, keeps a record of its first word, so cut back to `/clear` it still goes out as a prompt
+///   rather than as Farhelm's /clear.
+/// - `put_back_draft` reads a cleared draft by its first word: the emoji prompt stays as it was with no record, and
+///   `/model` U+202E `x` stays as it was with no record, so the user's own `/model` stays Farhelm's.
+#[test]
+fn put_back_escapes_the_whole_command_name_and_leaves_what_follows() {
+    use super::slash::{Run, Sent, put_back, put_back_draft};
+    let both = SessionMeta {
+        commands: vec![command("review", None), command("review \u{202e}all", None)],
+        ..SessionMeta::default()
+    };
+    let review = SessionMeta {
+        commands: vec![command("review", None)],
+        ..SessionMeta::default()
+    };
+    let none = SessionMeta::default();
+    let prompt = |text: &str| Some(Run::Prompt(text.to_owned()));
+    let read_back = |text: &str, sent: Sent<'_>, meta: &SessionMeta| {
+        let (shown, record) = put_back(text, sent, meta);
+        let run = record.and_then(|record| record.run(&shown, meta));
+        (shown, run)
+    };
+    let multiword = "/review \u{202e}all now";
+    let escaped = "/review <U+202E>all now";
+    let emoji = "/review make the \u{1f469}\u{200d}\u{1f4bb} icon";
+    let emoji_escaped = "/review make the \u{1f469}<U+200D>\u{1f4bb} icon";
+
+    let longer = Sent::Command("review \u{202e}all");
+    assert_eq!(
+        read_back(multiword, longer, &both),
+        (escaped.to_owned(), prompt(multiword))
+    );
+    assert_eq!(
+        read_back(multiword, longer, &none),
+        (escaped.to_owned(), prompt(escaped)),
+        "a recorded name withdrawn since still shows whole, and goes out as shown"
+    );
+    for sent in [Sent::Command("review"), Sent::Typed] {
+        assert_eq!(
+            read_back(emoji, sent, &review),
+            (emoji.to_owned(), prompt(emoji)),
+            "{sent:?}: the user's arguments come back and go out byte for byte"
+        );
+    }
+
+    assert_eq!(
+        read_back(multiword, Sent::Unknown, &both),
+        (escaped.to_owned(), prompt(multiword))
+    );
+    assert_eq!(
+        read_back("/review now", Sent::Unknown, &both),
+        ("/review now".to_owned(), prompt("/review now"))
+    );
+    assert_eq!(
+        read_back(multiword, Sent::Unknown, &review),
+        (escaped.to_owned(), prompt(escaped)),
+        "an unproven boundary reads back as shown, never as `review` with a raw tail"
+    );
+    assert_eq!(
+        read_back(emoji, Sent::Unknown, &review),
+        (emoji_escaped.to_owned(), prompt(emoji_escaped)),
+        "with no record, a hidden character after the advertised name is shown"
+    );
+
+    assert_eq!(
+        put_back("/review \u{202e}all\nmore \u{202e}x", Sent::Unknown, &none).0,
+        "/review <U+202E>all\nmore \u{202e}x",
+        "no name runs past a line break"
+    );
+    let tail = format!("{}\u{202e}", "b".repeat(300));
+    assert_eq!(
+        put_back(&format!("/a\u{202e}{tail}"), Sent::Unknown, &none).0,
+        format!("/a<U+202E>{tail}"),
+        "nothing past a name's longest length (256 bytes) is escaped"
+    );
+    let (shown, record) = put_back("/model \u{202e}x", Sent::Unknown, &none);
+    assert_eq!(shown, "/model <U+202E>x");
+    assert!(record.is_some_and(|record| record.intact("/model <U+202E>x")));
+    assert_eq!(
+        put_back("/ \u{202e}x", Sent::Unknown, &none).0,
+        "/ <U+202E>x"
+    );
+    let long_query = format!("/model x\u{202e}{}", "y".repeat(300));
+    let (shown, record) = put_back(&long_query, Sent::Unknown, &none);
+    let record = record.expect("a record for a stretch cut inside a word");
+    assert!(
+        record.intact(&shown),
+        "a stretch cut at a name's longest length is recorded with the whole prompt"
+    );
+    assert_eq!(
+        record.run(&shown, &none),
+        prompt(&shown),
+        "it stays a prompt, never Farhelm's /model"
+    );
+    let (shown, record) = put_back("/clear the cache", Sent::Unknown, &none);
+    assert_eq!(shown, "/clear the cache");
+    let record = record.expect("a record for an old prompt with nothing hidden");
+    assert!(
+        record.intact("/clear"),
+        "the record survives the arguments being edited away"
+    );
+    assert_eq!(record.run("/clear", &none), prompt("/clear"));
+
+    assert_eq!(put_back_draft(emoji), (emoji.to_owned(), None));
+    assert_eq!(
+        put_back_draft("/model \u{202e}x"),
+        ("/model \u{202e}x".to_owned(), None),
+        "a typed `/model` query stays Farhelm's"
+    );
+}
+
+/// A prompt with a joined emoji (👩 U+200D 💻) in what the user typed after the agent's `review`.
+const EMOJI_PROMPT: &str = "/review make the \u{1f469}\u{200d}\u{1f4bb} icon";
+
+/// Why: the joiner inside an emoji, like a right-to-left mark in Hebrew text, is a character the escaping shows, but in
+/// what the user typed after a command it is their text, not the agent's. The gate review of this change's first
+/// version found the history walk escaping it once a hidden character followed an advertised name, and sending the
+/// notation back in place of the emoji. A prompt this UI session sent keeps the record of where its command name ended,
+/// also in a view made again for the session, so what follows the name comes back byte for byte (R-3K9DF, R-51AQN,
+/// R-F8PMQ).
+///
+/// Spec: with the command `review` advertised, `/rev`, Tab, `make the` 👩 U+200D 💻 ` icon` and Enter send that prompt
+/// raw. Up shows it unchanged and Enter sends it byte for byte. After the view is made again over a snapshot holding the
+/// prompt, Up still shows it unchanged and Enter still sends it byte for byte, so the record of where the agent's name
+/// ended outlived the first view. The same text then typed in full goes out raw, and after the view is made again once
+/// more, Up shows it unchanged and Enter sends it byte for byte.
+#[gpui::test]
+fn a_recalled_prompt_keeps_the_users_joined_emoji_after_the_command(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let meta = SessionMeta {
+        commands: vec![command("review", None)],
+        ..SessionMeta::default()
+    };
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        meta.clone(),
+    ));
+    h.choose();
+    h.type_in("/rev");
+    keys(h.cx, "tab");
+    h.type_in("make the \u{1f469}\u{200d}\u{1f4bb} icon");
+    keys(h.cx, "enter");
+    assert_eq!(
+        h.sent(),
+        [send_prompt(EMOJI_PROMPT)],
+        "the premise: Tab's prompt went out raw"
+    );
+    h.send(user_prompt(EMOJI_PROMPT));
+    h.send(turn_one_started());
+    h.send(turn_one_done());
+    keys(h.cx, "up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some(EMOJI_PROMPT),
+        "the user's emoji comes back as typed"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt(EMOJI_PROMPT)]);
+
+    // Made again before anything else is sent, so the record read back here is still the one the Tab completion left.
+    h.remount();
+    h.attach(advertising(
+        snapshot(vec![user_prompt(EMOJI_PROMPT)], None, Vec::new()),
+        meta.clone(),
+    ));
+    h.choose();
+    keys(h.cx, "up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some(EMOJI_PROMPT),
+        "a view made again still knows where the agent's name ended"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt(EMOJI_PROMPT)]);
+
+    h.type_in(EMOJI_PROMPT);
+    keys(h.cx, "enter");
+    assert_eq!(
+        h.sent(),
+        [send_prompt(EMOJI_PROMPT)],
+        "the premise: the typed prompt went out as written"
+    );
+    h.remount();
+    h.attach(advertising(
+        snapshot(vec![user_prompt(EMOJI_PROMPT)], None, Vec::new()),
+        meta,
+    ));
+    h.choose();
+    keys(h.cx, "up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some(EMOJI_PROMPT),
+        "a typed prompt comes back as typed"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt(EMOJI_PROMPT)]);
+}
+
+/// Why: a prompt put back after a reattach is one this UI session sent, and must come back as it went: the gate review
+/// of this change's first version found the put-back rewriting a joined emoji after the agent's command into notation
+/// and sending that (R-A70GF, R-3K9DF, R-51AQN).
+///
+/// Spec: with the command `review` advertised, `/rev`, Tab, `make the` 👩 U+200D 💻 ` icon` and Enter send that prompt;
+/// the link drops and a snapshot without it reattaches. The editor shows the prompt unchanged, and Enter sends it byte
+/// for byte.
+#[gpui::test]
+fn a_put_back_prompt_keeps_the_users_joined_emoji_after_the_command(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let meta = SessionMeta {
+        commands: vec![command("review", None)],
+        ..SessionMeta::default()
+    };
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        meta.clone(),
+    ));
+    h.choose();
+    h.type_in("/rev");
+    keys(h.cx, "tab");
+    h.type_in("make the \u{1f469}\u{200d}\u{1f4bb} icon");
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt(EMOJI_PROMPT)], "the premise");
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(advertising(snapshot(Vec::new(), None, Vec::new()), meta));
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some(EMOJI_PROMPT),
+        "the put-back prompt keeps the user's emoji"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt(EMOJI_PROMPT)]);
+}
+
+/// Why: a draft cleared with Ctrl+C is the user's own text and never went out (R-3K9DF: typed and pasted text stays
+/// literal). The gate review of this change's first version found such a draft rewritten into notation on recall.
+///
+/// Spec: with the command `review` advertised, `/review make the` 👩 U+200D 💻 ` icon` typed and cleared with Ctrl+C
+/// comes back with Up unchanged, and Enter sends it byte for byte.
+#[gpui::test]
+fn a_cleared_draft_keeps_the_users_joined_emoji(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        SessionMeta {
+            commands: vec![command("review", None)],
+            ..SessionMeta::default()
+        },
+    ));
+    h.choose();
+    h.type_in(EMOJI_PROMPT);
+    keys(h.cx, "ctrl-c");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some(""),
+        "the premise: Ctrl+C cleared the draft"
+    );
+    keys(h.cx, "up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some(EMOJI_PROMPT)
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt(EMOJI_PROMPT)]);
+}
+
+/// Why: a prompt this UI session holds no record of (sent before it, by another viewer, or too long ago) has no proof
+/// of where its command name ends, and a hidden character after an advertised name may belong to a longer command the
+/// agent withdrew. Such old history shows every hidden character a name could hold escaped, the user's own joiner
+/// included, and goes out as shown: the accepted cost of never leaving the agent's text unseen (R-67S0N, R-51AQN).
+///
+/// Spec: with the command `review` advertised and `/review make the` 👩 U+200D 💻 ` icon` in the snapshot's transcript,
+/// Up shows `/review make the 👩<U+200D>💻 icon`, and Enter sends that text.
+#[gpui::test]
+fn old_history_without_a_record_shows_a_joined_emoji_escaped(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(vec![user_prompt(EMOJI_PROMPT)], None, Vec::new()),
+        SessionMeta {
+            commands: vec![command("review", None)],
+            ..SessionMeta::default()
+        },
+    ));
+    h.choose();
+    keys(h.cx, "up");
+    let shown = "/review make the \u{1f469}<U+200D>\u{1f4bb} icon";
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(shown));
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt(shown)]);
+}
+
+/// A prompt the agent's `clear` could have sent, with a joined emoji (👩 U+200D 💻) after it.
+const CLEAR_EMOJI_PROMPT: &str = "/clear \u{1f469}\u{200d}\u{1f4bb}";
+
+/// How the editor shows [`CLEAR_EMOJI_PROMPT`] when it comes back with no record of where its name ends.
+const CLEAR_EMOJI_SHOWN: &str = "/clear \u{1f469}<U+200D>\u{1f4bb}";
+
+/// Why: old history with something hidden after its first word is recorded over the whole stretch a name could fill,
+/// the user's arguments included, so that nothing hidden sits unseen. The whole-stack spec review found that deleting
+/// such an argument ended that record, and Enter then read the draft as typed and ran Farhelm's `/clear`, discarding
+/// the queued prompt, where the first-word reading this replaced had kept it a prompt (R-P8XKC, R-51AQN).
+///
+/// Spec: with the agent's `clear` advertised, `/clear` 👩 U+200D 💻 in the snapshot's transcript (no record of it in
+/// this UI session), a turn running and `keep` sent, Up twice shows `/clear 👩<U+200D>💻`. End and Backspace over the
+/// escaped emoji and the space leave `/clear`, and the menu that edit opens highlights the agent's `clear`, not
+/// Farhelm's. Enter sends `/clear` as a prompt: nothing discarded.
+#[gpui::test]
+fn a_cut_back_old_recalled_prompt_with_a_hidden_argument_stays_a_prompt(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let mut meta = settings();
+    meta.commands.push(command("clear", None));
+    h.attach(advertising(
+        snapshot(
+            vec![user_prompt(CLEAR_EMOJI_PROMPT)],
+            turn_one(),
+            Vec::new(),
+        ),
+        meta,
+    ));
+    h.choose();
+    h.submit("keep");
+    assert_eq!(h.sent(), [send_prompt("keep")]);
+    keys(h.cx, "up up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some(CLEAR_EMOJI_SHOWN),
+        "the premise: Up walked past `keep` to the old prompt, its hidden joiner escaped"
+    );
+    // The escaped emoji is ten characters (👩, the eight of `<U+200D>`, 💻); the eleventh Backspace takes the space.
+    keys(h.cx, "end");
+    keys(h.cx, &["backspace"; 11].join(" "));
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/clear"),
+        "the premise: the argument is gone and the first word is intact"
+    );
+    assert!(
+        matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name == "clear"),
+        "the reopened menu highlights the agent's row, the prompt's own"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt("/clear")], "it goes as a prompt");
+    assert_eq!(h.read(|view, _| view.in_flight()), ["keep", "/clear"]);
+}
+
+/// Why: a paste inside a recorded stretch ends its record as an edit does, since the stretch's spelling was changed by
+/// the escaping and a paste could otherwise smuggle in the raw name (R-3K9DF). For an old prompt whose name was never
+/// placed, the paste must hand over to the first word's record as the edit does, or cutting the pasted argument away
+/// again would leave a typed `/clear` that runs Farhelm's (R-P8XKC, R-51AQN).
+///
+/// Spec: with the agent's `clear` advertised and `/clear` 👩 U+200D 💻 in the snapshot's transcript, Up shows
+/// `/clear 👩<U+200D>💻`; `x` pasted before the escaped emoji gives `/clear x👩<U+200D>💻`; End and Backspace over all
+/// of the argument and the space leave `/clear`, and after Escape closes the menu Enter sends `/clear` as a prompt.
+#[gpui::test]
+fn a_paste_into_an_old_recalled_prompts_hidden_argument_keeps_it_a_prompt(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let mut meta = settings();
+    meta.commands.push(command("clear", None));
+    h.attach(advertising(
+        snapshot(vec![user_prompt(CLEAR_EMOJI_PROMPT)], None, Vec::new()),
+        meta,
+    ));
+    h.choose();
+    keys(h.cx, "up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some(CLEAR_EMOJI_SHOWN),
+        "the premise: Up recalled the old prompt, its hidden joiner escaped"
+    );
+    keys(h.cx, "end");
+    keys(h.cx, &["left"; 10].join(" "));
+    h.cx.write_to_clipboard(ClipboardItem::new_string("x".into()));
+    h.cx.dispatch_action(crate::actions::Paste);
+    settle(h.cx);
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/clear x\u{1f469}<U+200D>\u{1f4bb}"),
+        "the premise: the paste landed inside the recorded stretch"
+    );
+    keys(h.cx, "end");
+    keys(h.cx, &["backspace"; 12].join(" "));
+    keys(h.cx, "escape");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/clear"),
+        "the premise: the argument is gone and the first word is intact"
+    );
+    assert!(!h.menu_open(), "the premise: Escape closed the menu");
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt("/clear")], "it goes as a prompt");
+}
+
+/// Why: the fallback that keeps an old prompt a prompt once its unplaced stretch is edited must not change anything
+/// else: the stretch itself, still intact, reads back exactly as before, and the fallback must never read an escaped
+/// spelling back to a raw name the agent advertises (R-3K9DF), nor outlast an edit that brings up Farhelm's own
+/// choices, which own the draft from then on, as with nothing hidden (R-51AQN).
+///
+/// Spec, for `put_back` with no record:
+/// - `/clear` 👩 U+200D 💻, `clear` advertised: the record holds over `/clear 👩<U+200D>💻` and reads back as shown;
+///   cut back to `/clear` it no longer holds, and its fallback does, reading back as the prompt `/clear`.
+/// - `/review` U+202E `all now`, only `review` advertised: the stretch record, still intact, reads back to the raw
+///   prompt once the agent advertises a command spelled as the whole stretch.
+/// - `/a` U+202E `b c` U+200D `d`, `a` U+202E `b` advertised: cut back to `/a<U+202E>b`, the fallback reads back as
+///   shown, never as the raw `/a` U+202E `b`.
+/// - `/clear x` U+202E and 300 bytes, its stretch cut inside a word and recorded whole: cut back to `/clear`, the
+///   fallback reads back as the prompt `/clear`.
+/// - `/model x` U+202E `y`: cut back to `/model x`, neither the record nor its fallback holds, so the draft is Farhelm's
+///   `/model` query, as `/model x y` with nothing hidden is.
+#[test]
+fn an_unplaced_stretch_falls_back_to_its_first_word_as_shown() {
+    use super::slash::{Run, Sent, put_back};
+    let prompt = |text: &str| Some(Run::Prompt(text.to_owned()));
+    let advertised = |names: &[&str]| SessionMeta {
+        commands: names.iter().map(|name| command(name, None)).collect(),
+        ..SessionMeta::default()
+    };
+
+    let clear = advertised(&["clear"]);
+    let (shown, record) = put_back(CLEAR_EMOJI_PROMPT, Sent::Unknown, &clear);
+    assert_eq!(shown, CLEAR_EMOJI_SHOWN);
+    let record = record.expect("a record for an old prompt with a hidden argument");
+    assert_eq!(
+        record.run(&shown, &clear),
+        prompt(CLEAR_EMOJI_SHOWN),
+        "the intact stretch reads back as shown, as before"
+    );
+    assert!(
+        !record.intact("/clear"),
+        "the premise: the stretch's record ends with its argument"
+    );
+    let fallback = record
+        .fallback()
+        .expect("an unplaced stretch carries a fallback");
+    assert!(fallback.intact("/clear"));
+    assert_eq!(fallback.run("/clear", &clear), prompt("/clear"));
+
+    let multiword = "/review \u{202e}all now";
+    let (shown, record) = put_back(multiword, Sent::Unknown, &advertised(&["review"]));
+    let record = record.expect("a record for the unplaced stretch");
+    assert_eq!(
+        record.run(&shown, &advertised(&["review \u{202e}all now"])),
+        prompt(multiword),
+        "an intact stretch the agent now advertises whole still reads back raw"
+    );
+
+    let lookalike = advertised(&["a\u{202e}b"]);
+    let (shown, record) = put_back("/a\u{202e}b c\u{200d}d", Sent::Unknown, &lookalike);
+    assert_eq!(shown, "/a<U+202E>b c<U+200D>d");
+    let fallback = record
+        .and_then(super::slash::Completed::fallback)
+        .expect("a fallback for the unplaced stretch");
+    assert!(fallback.intact("/a<U+202E>b"));
+    assert_eq!(
+        fallback.run("/a<U+202E>b", &lookalike),
+        prompt("/a<U+202E>b"),
+        "the fallback sends its word as shown, never the advertised raw name"
+    );
+
+    let long = format!("/clear x\u{202e}{}", "y".repeat(300));
+    let (shown, record) = put_back(&long, Sent::Unknown, &clear);
+    let record = record.expect("a record for a stretch cut inside a word");
+    assert!(record.intact(&shown), "the premise: recorded whole");
+    let fallback = record
+        .fallback()
+        .expect("a stretch recorded whole carries a fallback too");
+    assert_eq!(fallback.run("/clear", &clear), prompt("/clear"));
+
+    let none = SessionMeta::default();
+    let (_, record) = put_back("/model x\u{202e}y", Sent::Unknown, &none);
+    let record = record.expect("a record for the unplaced stretch");
+    assert!(!record.intact("/model x"));
+    assert!(
+        record
+            .fallback()
+            .is_none_or(|fallback| !fallback.intact("/model x")),
+        "Farhelm's choices own a draft the edit left reading as their query"
+    );
+}
+
 /// Why: an agent can advertise its own `clear`, and the prompt it ran comes back through the history as the plain text
 /// `/clear`. A trailing review found that Enter then read it as typed and ran Farhelm's `/clear`, discarding the prompt
 /// queued behind a running turn, where the user meant to send the agent's prompt again (R-P8XKC, R-51AQN).
@@ -11116,7 +11753,9 @@ fn an_agent_clear_put_back_after_a_reattach_stays_a_prompt(cx: &mut TestAppConte
 /// `/model pro`, and with no command advertised Enter's reading of it is the prompt `/model pro`.
 #[test]
 fn a_prompt_that_went_out_comes_back_with_a_record_a_cleared_draft_without() {
-    use super::slash::{Run, put_back, put_back_draft};
+    use super::slash::{Run, Sent, put_back, put_back_draft};
+    let none = SessionMeta::default();
+    let put_back = |prompt: &str| put_back(prompt, Sent::Unknown, &none);
     let (shown, record) = put_back("/clear");
     assert_eq!(shown, "/clear");
     assert!(record.is_some_and(|record| record.intact("/clear")));
