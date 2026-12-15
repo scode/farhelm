@@ -10859,6 +10859,50 @@ fn the_status_line_shows_the_model_and_effort_beside_the_mode() {
     });
 }
 
+/// Why: the triage of `trailing-slash-empty-name`. The protocol bounds a choice's name by length only, so an agent can
+/// name its active model `""` or `"   "`; the status line then read `model ` with nothing after it, on screen and to a
+/// screen reader, while the slash menu still showed the choice's ID (R-QHC43). The fallback must test the escaped
+/// spelling, not the raw text, so a name of escaped characters (whitespace among them) still shows as its escapes
+/// (R-67S0N).
+///
+/// Spec: with the mode named `""`, the active model `m1` named `""` and the active effort `low` named `"   "`, the
+/// status line's painted words and its accessible name both read `mode auto · model m1 · effort low`. With the model
+/// renamed to a line separator (U+2028, whitespace that is escaped), both read `model <U+2028>` instead of the ID: a
+/// test on the raw text would have taken it for blank.
+#[gpui::test]
+fn the_status_line_names_a_setting_by_its_id_when_its_name_is_blank(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let mut meta = models_with("m1", &[("m1", ""), ("m2", "Model 2")]);
+    meta.modes[0].name = String::new();
+    meta.config_options[1] = option(
+        "effort",
+        ConfigCategory::Effort,
+        "low",
+        &[("low", "   "), ("high", "High")],
+    );
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        meta.clone(),
+    ));
+    // The words the status line paints, joined, beside the name it gives assistive technology. The painted text
+    // carries the host-text element's direction isolates around each agent value (R-V21EK), which draw as nothing.
+    let status = |h: &mut Harness| {
+        let nodes = test_support::frame(h.cx);
+        let painted: String =
+            crate::session_list::tests::texts_within(&nodes, super::view::STATUS_ID)
+                .iter()
+                .map(|text| text.text.replace(['\u{2066}', '\u{2069}'], ""))
+                .collect();
+        (painted, test_support::label(h.cx, super::view::STATUS_ID))
+    };
+    let shown = "mode auto · model m1 · effort low";
+    assert_eq!(status(&mut h), (shown.to_owned(), Some(shown.to_owned())));
+    meta.config_options[0].choices[0].name = "\u{2028}".into();
+    h.send(DirectAgentOutput::SessionMetaUpdated(meta));
+    let shown = "mode auto · model <U+2028> · effort low";
+    assert_eq!(status(&mut h), (shown.to_owned(), Some(shown.to_owned())));
+}
+
 /// Why: R-67S0N and R-07RYQ: command names and descriptions and the configuration's names and IDs are the agent's
 /// text, so in the menu, in its accessible names and in the status line a direction override or a zero-width character
 /// must show as an escape, or a command could pass for another.

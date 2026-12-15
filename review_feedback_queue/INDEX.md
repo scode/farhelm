@@ -308,9 +308,6 @@ consequences.
 - [`trailing-startup-completed-upload.md`](trailing-startup-completed-upload.md) — A file can finish uploading after
   setup fails without showing where it went.
 
-- [`trailing-slash-empty-name.md`](trailing-slash-empty-name.md) — If the agent supplies a blank label, the status line
-  can hide the active model or effort.
-
 - [`trailing-hidden-slash-dismissal.md`](trailing-hidden-slash-dismissal.md) — Clicking elsewhere while the command menu
   has too little space leaves it open with the old selection when the pane grows.
 

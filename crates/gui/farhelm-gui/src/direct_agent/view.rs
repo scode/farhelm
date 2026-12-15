@@ -289,6 +289,7 @@ use farhelm_proto::direct_agent::{
 };
 use farhelm_proto::host_appearance::HostColor;
 use farhelm_proto::launch::LaunchHarness;
+use farhelm_proto::text::blank_placeholder;
 use farhelm_proto::ui_channel::SessionRow;
 use gpui::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, ElementId, Entity, ExternalPaths,
@@ -4268,6 +4269,19 @@ fn tone_color(tone: Tone) -> Hsla {
     })
 }
 
+/// What the status line names an advertised mode or setting value by: its `name`, unless that would draw as nothing
+/// (empty, or only ordinary blanks), in which case its `id`. The protocol bounds a name's length but not its content,
+/// so an agent can name a choice `""`, and the status line would then read `model ` with nothing after it. The test
+/// is on the escaped spelling ([`blank_placeholder`]), so a name made of invisible or control characters, which draw
+/// as their escapes, still shows as itself (R-67S0N).
+fn shown_name<'a>(name: &'a str, id: &'a str) -> &'a str {
+    if blank_placeholder(name).is_some() {
+        id
+    } else {
+        name
+    }
+}
+
 /// The color a markdown code span is drawn in: the palette's bright yellow, apart from both the prose and the tones.
 const CODE_SPAN: theme::Token = theme::TERMINAL.ansi[11];
 
@@ -5103,18 +5117,18 @@ impl DirectAgentView {
             .into_any_element()
     }
 
-    /// The current mode's name, as the agent advertised it.
+    /// The current mode's name, as the agent advertised it, or its ID when that name would show as nothing.
     fn current_mode(&self) -> Option<HostText> {
         let meta = self.transcript.meta();
         let current = meta.current_mode.as_deref()?;
         meta.modes
             .iter()
             .find(|mode| mode.id == current)
-            .map(|mode| HostText::from_host(mode.name.as_str()))
+            .map(|mode| HostText::from_host(shown_name(&mode.name, current)))
     }
 
     /// The current value's name of the first option the agent advertises in `category` (its model, its effort), or
-    /// the value's ID when no advertised choice carries it.
+    /// the value's ID when no advertised choice carries it or its name would show as nothing.
     fn current_setting(&self, category: ConfigCategory) -> Option<HostText> {
         let option = self
             .transcript
@@ -5126,7 +5140,9 @@ impl DirectAgentView {
             .choices
             .iter()
             .find(|choice| choice.id == option.current)
-            .map_or(option.current.as_str(), |choice| choice.name.as_str());
+            .map_or(option.current.as_str(), |choice| {
+                shown_name(&choice.name, &option.current)
+            });
         Some(HostText::from_host(name))
     }
 
