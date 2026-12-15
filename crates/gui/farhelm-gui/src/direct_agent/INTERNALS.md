@@ -53,7 +53,7 @@ links are found and followed.
   into the draft and the slash-command menu's pick over it, and a view made again opens on them; a history walk keeps
   the draft it set aside, never the entry it shows.
 - R-NZ6AQ: Select whole rows and copy displayed sentences/stats via tracked clipboard write; drop selection on rebuild,
-  fold, or edits up to the last selected row (detail).
+  fold, going inert, or edits up to the last selected row (detail).
 
 **Links**
 
@@ -718,10 +718,10 @@ test:tests.rs::down_brings_back_the_draft_when_the_walked_held_prompt_goes
 ### R-NZ6AQ: A copy is the drawn text
 
 Beyond R-Z6HX9: selection is by whole rows, by index into the view's cached rows, and is dropped when a snapshot
-rebuilds the rows, a fold opens or closes, or the rows it covers change (R-9AFFA). The copy joins each selected row's
-sentence as `HostSentence::shown_text` gives it (the same builder the row draws with, so markdown markers are gone and
-host values are escaped), plus its stat, and writes it with `components::write_clipboard`, which counts the write
-(R-1JGRX).
+rebuilds the rows, a fold opens or closes, the surface goes inert (R-NFHM0), or the rows it covers change (R-9AFFA). The
+copy joins each selected row's sentence as `HostSentence::shown_text` gives it (the same builder the row draws with, so
+markdown markers are gone and host values are escaped), plus its stat, and writes it with `components::write_clipboard`,
+which counts the write (R-1JGRX).
 
 enforced_by: test:tests.rs::a_drag_across_rows_copies_what_they_show,
 test:tests.rs::a_selection_goes_when_the_rows_above_it_change
@@ -749,23 +749,26 @@ Another press or a release of a different button anywhere in the window cancels 
 unfinished selection. So does the set choosing a shell tab, which also withdraws the row probes until the next draw, so
 a press dispatched to the old frame starts nothing. A completed selection survives the switch while its rows stay the
 same. A drag past the selection threshold, movement past the click jitter anywhere in the window or going inert cancels
-the click.
+the click. Going inert also ends the selection and the link's hover, which closes its display and withdraws its check;
+while inert, a press or move that reaches the rows of the frame drawn before the veil starts no click, selection or
+hover, and a repaint looks no hover up.
 
 The terminal's file links take the row, byte range in the row's shown text and path as printed. They handle the check,
 display, click, refusals, save, copy and status line. The display opens by the pointer.
 
 A refused click holds its link back, web or file: no display opens for it and no new check starts until the pointer
-reaches another link or leaves, or a redraw draws another link, or none, at its place (a row rebuilt with other text
-ends the hold with the hover, so a different link drawn there is never held back), so a second click with the pointer
-still in place is refused again rather than borrowing a display that reopened under it. A display drawn over a pointer
-that has not moved (taller than the room above and below it, so the layer manager's clamp pushed it back over the
-pointer) holds its link back the same way, as a terminal's does (R-8CCXS, R-5V0FF), and a click on the link then gets
-the "not visible" refusal, except on a file over the download limit, whose click stays silent. A refusal takes the file
-status line's place, and a newer file status (a save or copy starting or finishing) replaces the refusal and ends the
-hold. While the hold lasts the explanation is raised above the approval cards through the layer manager's refusal slot
-(R-FV5SS), sharing the terminal's handoff between the ordinary line and the raised copy, both set in the transcript's
-terminal font and line height so raising it changes neither its look nor its wrapping; the hold also keeps the display
-closed, so the raised line never covers it (R-2B4KQ). A new press in the transcript takes the explanation down.
+reaches another link or leaves, the surface goes inert, or a redraw draws another link, or none, at its place (a row
+rebuilt with other text ends the hold with the hover, so a different link drawn there is never held back), so a second
+click with the pointer still in place is refused again rather than borrowing a display that reopened under it. A display
+drawn over a pointer that has not moved (taller than the room above and below it, so the layer manager's clamp pushed it
+back over the pointer) holds its link back the same way, as a terminal's does (R-8CCXS, R-5V0FF), and a click on the
+link then gets the "not visible" refusal, except on a file over the download limit, whose click stays silent. A refusal
+takes the file status line's place, and a newer file status (a save or copy starting or finishing) replaces the refusal
+and ends the hold. While the hold lasts the explanation is raised above the approval cards through the layer manager's
+refusal slot (R-FV5SS), sharing the terminal's handoff between the ordinary line and the raised copy, both set in the
+transcript's terminal font and line height so raising it changes neither its look nor its wrapping; the hold also keeps
+the display closed, so the raised line never covers it (R-2B4KQ). A new press in the transcript takes the explanation
+down.
 
 A web address opens as printed except for the disclosure and tunnel rules in R-99F5K. In the Mac app, hovering over a
 loopback address (R-RN9SB's set) reads the session's tunnels through the terminal's code. For a remote session the
@@ -787,6 +790,9 @@ test:tests.rs::changing_control_mid_click_cannot_join_two_clicks_into_a_tunnel,
 test:tests.rs::another_press_anywhere_ends_the_transcript_click_and_drag,
 test:tests.rs::an_open_display_takes_the_new_hint_when_the_tunnels_are_read_again,
 test:tests.rs::the_tunnel_notice_is_not_drawn_while_the_view_is_inert,
+test:tests.rs::an_open_link_display_closes_when_the_view_goes_inert,
+test:tests.rs::a_selection_goes_when_the_view_goes_inert,
+test:tests.rs::a_drag_on_the_frame_before_the_veil_selects_nothing,
 test:tests.rs::a_local_sessions_loopback_address_gets_no_hover_and_no_tunnel,
 test:tests.rs::a_hovered_path_shows_the_file_display_once_the_host_vouches_for_it,
 test:tests.rs::a_click_on_a_checked_path_saves_the_disclosed_file,

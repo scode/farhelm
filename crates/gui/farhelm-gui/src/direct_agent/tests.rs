@@ -9023,6 +9023,287 @@ fn a_cmd_press_pending_when_the_view_goes_inert_opens_nothing(cx: &mut TestAppCo
     assert_eq!(h.cx.opened_url(), None, "and opens nothing");
 }
 
+/// Whether the focused element's key context path, in the last drawn frame, includes the view's own context
+/// ([`crate::actions::DIRECT_AGENT_CONTEXT`]): whether the view's key bindings, and its key listeners on the same
+/// element, would hear a key now. Asked of the keymap's constant rather than an element id, as
+/// [`test_support::terminal_focused`] is, so a renamed id cannot make an absence assertion pass vacuously.
+fn direct_agent_keys(cx: &mut gpui::VisualTestContext) -> bool {
+    cx.update(|window, _| {
+        window
+            .context_stack()
+            .iter()
+            .any(|context| context.contains(crate::actions::DIRECT_AGENT_CONTEXT))
+    })
+}
+
+/// Why: R-WHJ9X, R-CZFGC and R-40VYY: an inert surface stands dimmed under the unavailable card and holds no focus,
+/// as an inert terminal holds none. The `↓ N new lines` pill is a button; drawn under the veil it stayed a Tab stop,
+/// so the keyboard could land behind the card on a control nobody may use, and with it inside the view's key context.
+///
+/// Spec: with a reader scrolled up and three new lines arrived, Tab from the editor reaches the pill while the view is
+/// live (the premise that it is a Tab stop); made inert, no Tab press of as many puts focus on it or leaves the view's
+/// key context on the focused path; made live again, the pill is drawn with its count kept.
+#[gpui::test]
+fn the_new_lines_pill_is_no_tab_stop_while_the_view_is_inert(cx: &mut TestAppContext) {
+    // More Tab presses than the live view has stops, so a stop under the veil would be met.
+    const TABS: usize = 8;
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![long_reply(100)], None, Vec::new()));
+    h.choose();
+    keys(h.cx, "shift-pageup");
+    h.send(DirectAgentOutput::Notice {
+        kind: farhelm_proto::direct_agent::NoticeKind::Info,
+        text: "one\ntwo\nthree".into(),
+    });
+    assert!(
+        test_support::drawn(h.cx, super::view::NEW_LINES_ID),
+        "the premise: the pill is drawn"
+    );
+    let reached = (0..TABS).any(|_| {
+        keys(h.cx, "tab");
+        test_support::focused_id(h.cx).as_deref() == Some(super::view::NEW_LINES_ID)
+    });
+    assert!(reached, "the premise: Tab reaches the pill while live");
+    h.choose();
+    let view = h.view.clone();
+    h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(true, cx)));
+    settle(h.cx);
+    test_support::redraw(h.cx);
+    for step in 0..TABS {
+        keys(h.cx, "tab");
+        assert_ne!(
+            test_support::focused_id(h.cx).as_deref(),
+            Some(super::view::NEW_LINES_ID),
+            "Tab {step} reached the pill under the veil"
+        );
+        assert!(
+            !direct_agent_keys(h.cx),
+            "Tab {step} put focus inside the inert view's key context"
+        );
+    }
+    h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(false, cx)));
+    settle(h.cx);
+    let (_, labels) = h.painted();
+    assert!(
+        labels.iter().any(|label| label == "↓ 3 new lines"),
+        "the pill is back with its count: {labels:?}"
+    );
+}
+
+/// Why: R-CZFGC, R-99F5K and R-EAST9, under R-WHJ9X's veil: an inert surface draws no link or tunnel control over the
+/// unavailable card, as an inert terminal draws none. A destination display is a popover above the scrim and the card,
+/// so one left open when the host dropped away offers a tunnel on a session the card says is unreachable. Going inert
+/// ends the hover itself, as a terminal's `set_inert` ends its link gestures: today GPUI also clears the hover at the
+/// veil's paint, since the scrim now covers the transcript, but that is the hover listener's timing, not the surface's
+/// contract, and the display, the hover's file check and the pointing hand all hang off that hover.
+///
+/// Spec: on a Mac, with a remote loopback address's display open under a resting pointer, making the view inert drops
+/// the hover at once, before any frame; once the veil's frame is drawn no popover is left open, and a further frame
+/// draws no display and no pointing hand, with the pointer unmoved. Made live again, a move onto the address opens its
+/// display again.
+#[gpui::test]
+fn an_open_link_display_closes_when_the_view_goes_inert(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let on = h.draw_tunnel_offer();
+    assert!(
+        test_support::drawn(h.cx, "terminal-link-disclosure"),
+        "the premise: the display is open"
+    );
+    assert!(h.points_at(0), "the premise: the link is hovered");
+    let view = h.view.clone();
+    let hovered = h.cx.update(|_, cx| {
+        view.update(cx, |view, cx| view.set_inert(true, cx));
+        view.read(cx).links.points_at(0, cx)
+    });
+    assert!(!hovered, "going inert ends the hover itself");
+    settle(h.cx);
+    assert!(
+        !test_support::any_open(h.cx),
+        "no display is left open over the veil"
+    );
+    test_support::redraw(h.cx);
+    assert!(
+        !test_support::drawn(h.cx, "terminal-link-disclosure"),
+        "no display over the veil"
+    );
+    assert!(!h.points_at(0), "nor after a further frame");
+    h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(false, cx)));
+    settle(h.cx);
+    h.rest_on(on);
+    assert_eq!(
+        h.hint().as_deref(),
+        Some(LOOPBACK_HINT),
+        "a live surface's hover opens the display again"
+    );
+}
+
+/// Why: R-CZFGC and R-WHJ9X: an inert surface takes no keys, as an inert terminal takes none. Focus resting inside the
+/// view when the veil went up (on the `↓ N new lines` pill, the one control drawn there) kept the view's key context and
+/// key listener on the focused path, so Shift+PageUp paged a transcript the user was just told is unreachable.
+///
+/// Spec: with a reader scrolled up, three new lines arrived and focus moved to the pill with Tab, making the view inert
+/// takes focus off the view (its key context is no longer on the focused path), and Shift+PageUp then leaves the
+/// transcript's scroll offset where it was.
+///
+/// GPUI draws a dirty window before it dispatches a key (`Window::dispatch_key_event`), so a key cannot race the veil's
+/// frame the way a mouse release can ([`a_cmd_press_pending_when_the_view_goes_inert_opens_nothing`]); what matters is
+/// what that frame leaves on the focused path. The pill is gone from it as well, so this passes with either the pill
+/// or the key context withheld under the veil, and fails only with neither.
+#[gpui::test]
+fn a_key_pressed_after_the_view_goes_inert_does_nothing(cx: &mut TestAppContext) {
+    // More Tab presses than the live view has stops, so the pill is met.
+    const TABS: usize = 8;
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![long_reply(100)], None, Vec::new()));
+    h.choose();
+    keys(h.cx, "shift-pageup");
+    h.send(DirectAgentOutput::Notice {
+        kind: farhelm_proto::direct_agent::NoticeKind::Info,
+        text: "one\ntwo\nthree".into(),
+    });
+    let reached = (0..TABS).any(|_| {
+        keys(h.cx, "tab");
+        test_support::focused_id(h.cx).as_deref() == Some(super::view::NEW_LINES_ID)
+    });
+    assert!(reached, "the premise: focus is on the pill");
+    assert!(direct_agent_keys(h.cx), "the premise: the view hears keys");
+    let view = h.view.clone();
+    h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(true, cx)));
+    settle(h.cx);
+    let (before, _) = h.scroll();
+    assert!(
+        !direct_agent_keys(h.cx),
+        "the inert view's key context is off the focused path"
+    );
+    keys(h.cx, "shift-pageup");
+    let (after, _) = h.scroll();
+    assert_eq!(after, before, "Shift+PageUp paged the inert transcript");
+}
+
+/// Drag `from` to `to` over the transcript's rows and let the drag end, then return how many clipboard writes the app
+/// has made, so a caller can tell whether the drag (and a copy after it) wrote anything.
+fn drag_rows(
+    h: &mut Harness<'_>,
+    from: gpui::Point<gpui::Pixels>,
+    to: gpui::Point<gpui::Pixels>,
+) -> u64 {
+    h.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    h.cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+    h.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    h.cx.update(|_, cx| crate::components::clipboard_writes(cx))
+}
+
+/// Why: R-CZFGC and R-WHJ9X: going inert ends whatever the pointer had under way, as an inert terminal keeps no
+/// selection. Rows selected before the host dropped away would otherwise stay highlighted under the veil, and the copy
+/// key would still copy them once the veil went, long after the user moved on.
+///
+/// Spec: with a two-line reply selected by a drag (the copy key copies it), making the view inert and live again and
+/// giving it focus back leaves the copy key writing nothing; a fresh drag then selects and copies again.
+#[gpui::test]
+fn a_selection_goes_when_the_view_goes_inert(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        vec![DirectAgentOutput::AssistantTextDelta {
+            text: "one\ntwo".into(),
+        }],
+        None,
+        Vec::new(),
+    ));
+    h.choose();
+    let from = h.row_bounds("one").center();
+    let to = h.row_bounds("two").center();
+    let count = |h: &mut Harness<'_>| h.cx.update(|_, cx| crate::components::clipboard_writes(cx));
+    let before = count(&mut h);
+    let dragged = drag_rows(&mut h, from, to);
+    assert_ne!(dragged, before, "the premise: the drag copied");
+    h.copy_key();
+    let copied = count(&mut h);
+    assert_ne!(
+        copied, dragged,
+        "the premise: the copy key copies the selection"
+    );
+    let view = h.view.clone();
+    h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(true, cx)));
+    settle(h.cx);
+    h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(false, cx)));
+    settle(h.cx);
+    h.choose();
+    h.copy_key();
+    assert_eq!(count(&mut h), copied, "the selection went with the veil");
+    let again = drag_rows(&mut h, from, to);
+    h.copy_key();
+    assert_ne!(count(&mut h), again, "a live view selects and copies again");
+}
+
+/// Why: R-CZFGC: GPUI dispatches input against the last frame drawn, so a press and drag can reach the rows in the
+/// frame before the scrim. A selection started there would bring back what going inert just ended, and the drag's
+/// release would copy rows from a session the user was just told is unreachable.
+///
+/// Spec: a press, a drag and a release over a two-line reply, dispatched in the same update that makes the view inert,
+/// start no selection, copy nothing, and leave nothing for the copy key once the view is live again and focused.
+///
+/// The events go in the same update as `set_inert` for the reason
+/// [`a_cmd_press_pending_when_the_view_goes_inert_opens_nothing`] gives: every update ends by drawing the window, so
+/// events simulated afterwards would meet the scrim and pass whether or not the rows refused them.
+#[gpui::test]
+fn a_drag_on_the_frame_before_the_veil_selects_nothing(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        vec![DirectAgentOutput::AssistantTextDelta {
+            text: "one\ntwo".into(),
+        }],
+        None,
+        Vec::new(),
+    ));
+    h.choose();
+    let from = h.row_bounds("one").center();
+    let to = h.row_bounds("two").center();
+    let count = |h: &mut Harness<'_>| h.cx.update(|_, cx| crate::components::clipboard_writes(cx));
+    let before = count(&mut h);
+    let view = h.view.clone();
+    let dragging = h.cx.update(|window, cx| {
+        view.update(cx, |view, cx| view.set_inert(true, cx));
+        window.dispatch_event(
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                button: MouseButton::Left,
+                position: from,
+                modifiers: Modifiers::none(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            cx,
+        );
+        window.dispatch_event(
+            gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                position: to,
+                pressed_button: Some(MouseButton::Left),
+                modifiers: Modifiers::none(),
+            }),
+            cx,
+        );
+        let dragging = view.read(cx).pending_gestures().1;
+        window.dispatch_event(
+            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                position: to,
+                modifiers: Modifiers::none(),
+                button: MouseButton::Left,
+                click_count: 1,
+            }),
+            cx,
+        );
+        dragging
+    });
+    settle(h.cx);
+    assert!(!dragging, "the press started no selection");
+    assert_eq!(count(&mut h), before, "the release copied nothing");
+    h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(false, cx)));
+    settle(h.cx);
+    h.choose();
+    h.copy_key();
+    assert_eq!(count(&mut h), before, "nor is anything left to copy");
+}
+
 /// GPUI on macOS turns Control-left into Right and clears Control on each event separately. Pressing
 /// Control during one click and trading it for Cmd during the next must never pair the first press's
 /// visible offer with the second release's Cmd. A fresh Cmd-click on the same link still works.

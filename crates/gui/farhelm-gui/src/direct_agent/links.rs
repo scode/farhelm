@@ -72,7 +72,7 @@ use crate::terminal::tunnels::{self, Tunnels};
 pub(super) const REFUSAL_ID: &str = "direct-agent-link-refusal";
 
 /// The transcript's refused-click explanation for [`RefusalLine`]: its ids, and when a raised copy may still go up
-/// after the frame. An inert surface lowers the copy for good ([`TranscriptLinks::lower_refusal`]), so the check needs
+/// after the frame. An inert surface lowers the copy for good ([`TranscriptLinks::went_inert`]), so the check needs
 /// no word from the view about the veil.
 const TRANSCRIPT_REFUSAL: RefusalOwner<DirectAgentView> = RefusalOwner {
     line: REFUSAL_ID,
@@ -661,10 +661,21 @@ impl TranscriptLinks {
         self.raise_refusal && self.refused.is_some() && self.refusal.is_some()
     }
 
-    /// The surface went inert: its explanation is not drawn under the veil, and when the veil goes the hover it was
-    /// raised for is stale, as a terminal's is (`AttachedTerminal::set_inert`).
-    pub(super) fn lower_refusal(&mut self) {
-        self.raise_refusal = false;
+    /// The surface went inert (`DirectAgentView::set_inert`): end every link gesture, as a terminal's `set_inert` ends
+    /// its own. A pending press is dropped, so a release that reaches the last frame drawn before the scrim opens
+    /// nothing. The hover is dropped, so the next draw closes its display ([`TranscriptLinks::place_disclosure`]) and
+    /// withdraws its file check ([`TranscriptLinks::follow_hover`]) as if the pointer had left the link. A hold ends
+    /// with the hover, and the raised explanation comes down with it; the explanation itself stays, undrawn while the
+    /// view is inert.
+    ///
+    /// Whether the transcript is hovered is left as GPUI last reported it; the view stops asking for a repaint's link
+    /// while inert instead (`DirectAgentView::transcript_painted`), so a still pointer cannot find the link again under
+    /// the veil.
+    pub(super) fn went_inert(&mut self) {
+        self.press = None;
+        self.press_visibility = None;
+        self.hover = None;
+        self.end_hold();
     }
 
     /// The file status line shows something new (a save or copy started or finished): it replaces a refused click's
