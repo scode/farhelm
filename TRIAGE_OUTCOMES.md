@@ -436,32 +436,6 @@
   drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: planned in `plans/queue/direct-agent-surface-and-composer.md`.
 
-## trailing-slash-completion-undo.md
-
-- Outcome: `fix code`.
-- Assessment: Confirmed on main (04a8d5a6) by source inspection (including pinned gpui-base 0.9.1 source); no runtime
-  execution. In crates/gui/farhelm-gui/src/direct_agent/view.rs:2124 (complete_slash) and view.rs:2033 (run_slash
-  Run::Fill), completion calls state.set_text_at_end(...). crates/gui/farhelm-gui/src/components/text_input.rs:433-464
-  calls state.set_value(...) unconditionally. In gpui-base 0.9.1 (src/input/base/state.rs:1281-1303),
-  InputState::set_value unconditionally calls self.undo_manager.clear() at line 1301, erasing all prior undo history
-  even when the replacement text is identical to the current text (e.g. typing `/clear` and pressing Tab). gpui-base
-  0.9.1 offers InputState::replace_all (state.rs:1314-1326) which preserves undo history (though it emits Change, so an
-  undo-preserving completion helper in text_input.rs must suppress or distinguish programmatic Change events to preserve
-  R-51AQN's rule that completion is not a user edit). R-51AQN (direct_agent/INTERNALS.md:307-309) specifies completion
-  and caret placement without mentioning undo. Not covered by any plan or filter.
-- Decision: Accepted Q2 per-item recommendation (`fix code`: If a user replaces a longer draft with a slash prefix,
-  presses Tab, and then hits Undo to get their earlier text back, losing the entire undo history is surprising;
-  preserving it (including short-circuiting identical text) is a small, localized improvement in the text-input
-  wrapper.) on the 2026-12-12 triage page (submission 1). The maintainer requires an actual-complexity gate.
-- Completion criteria: Add an undo-preserving text replacement path on TextInputState (short-circuiting identical text
-  while still moving the caret to the end, and preserving undo history without firing a spurious user-edit
-  TextInputEvent::Changed when completion modifies text) and use it for slash completion (complete_slash and Run::Fill).
-  Add a regression test verifying Cmd+Z/Ctrl+Z works after Tab completion (both when text is unchanged and when Tab
-  expands a prefix) while keeping R-51AQN's rule that completion never reopens a dismissed menu as a user edit. If
-  execution reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause
-  and continue the drain. No line-count gate. Remove the feedback file and its index entry.
-- Execution: planned in `plans/queue/direct-agent-slash-menu-origin.md`.
-
 ## trailing-slash-empty-settings.md
 
 - Outcome: `fix code`.

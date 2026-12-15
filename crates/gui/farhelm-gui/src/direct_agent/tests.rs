@@ -9521,6 +9521,88 @@ fn a_click_on_a_slash_row_brings_focus_back_to_the_editor(cx: &mut TestAppContex
     assert_eq!(h.sent(), [set_config("model", "carbon")]);
 }
 
+impl Harness<'_> {
+    /// Undo in the prompt editor, as its key would: the edit command's action dispatched to the editor itself, so the
+    /// test needs no platform's binding for it.
+    fn undo(&mut self) {
+        let editor = self
+            .read(|view, cx| view.composer_focus(cx))
+            .expect("the prompt editor is drawn");
+        self.cx.update(|window, cx| {
+            let undo = crate::components::EditCommand::Undo.action();
+            editor.dispatch_action(&*undo, window, cx);
+        });
+        settle(self.cx);
+    }
+}
+
+/// Why: the triage of `trailing-slash-completion-undo`. Tab completion replaced the draft through Kit's `set_value`,
+/// which clears the editor's whole undo history, so Undo after a completion did nothing.
+///
+/// Spec: `/comp` and Tab complete the agent's `/compact ` and close the menu; Undo then brings back `/comp`. That the
+/// completion raises no change event (it is no edit of the user's, R-51AQN) cannot be told apart here, since the view
+/// would derive the same closed menu either way; the component test
+/// `a_completion_joins_the_undo_history_and_reports_no_edit` checks it.
+#[gpui::test]
+fn undo_takes_back_a_slash_completion(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        settings(),
+    ));
+    h.choose();
+    h.type_in("/comp");
+    assert_eq!(
+        h.menu_rows(),
+        ["/compact — Summarize the conversation"],
+        "the premise: the agent's `compact` is the only row"
+    );
+    keys(h.cx, "tab");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/compact ")
+    );
+    assert!(
+        !h.menu_open(),
+        "the agent command's completion closed the menu"
+    );
+    h.undo();
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/comp"),
+        "Undo takes back the completion"
+    );
+}
+
+/// Why: the same triage. A completion that leaves the text as it was (`/clear` and Tab) still went through
+/// `set_value` and cleared the undo history, so the user's next Undo did nothing at all.
+///
+/// Spec: `/clear` and Tab leave the text `/clear`; Undo then still steps back through the typing, to a shorter start
+/// of `/clear`.
+#[gpui::test]
+fn undo_after_a_completion_that_changed_nothing_still_steps_back(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        settings(),
+    ));
+    h.choose();
+    h.type_in("/clear");
+    assert!(h.menu_open(), "the premise: the menu is open over `/clear`");
+    keys(h.cx, "tab");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/clear"),
+        "the premise: Tab left the text as it was"
+    );
+    h.undo();
+    let draft = h.read(|view, cx| view.draft(cx)).unwrap_or_default();
+    assert!(
+        draft.len() < "/clear".len() && "/clear".starts_with(draft.as_str()),
+        "Undo stepped back through the typing: {draft:?}"
+    );
+}
+
 /// Why: R-Y35VV and R-7Q1B1: plain Tab completes the menu's row only while it is open, and only from the editor; Shift+Tab
 /// is never taken, so the transcript stays reachable backwards with the menu open, and Tab there must not complete the
 /// editor's draft from afar. Once the menu is closed, Tab moves focus as in any text field.

@@ -461,17 +461,40 @@ impl TextInputState {
         self.1.replace(self.text(cx));
     }
 
-    /// [`Self::set_text`], with the caret after the new text instead of where Kit leaves it: for text the user goes on
-    /// typing after, as a completion is (the direct agent's slash-command menu). Kit's multi-line fields put the caret
-    /// at the start on `set_value`, which suits a restored draft but would send the next keystroke in front of a
-    /// completed command. Like `set_text`, not an edit.
+    /// Replace the text as one undoable step and put the caret after it, without counting as the user's edit: for text
+    /// the user goes on typing after, as a completion is (the direct agent's slash-command menu).
+    ///
+    /// Undo after the replacement brings back the text before it, and the history from before stays reachable. Text
+    /// equal to what the field holds is not replaced, so it adds no undo step; only the caret moves. It raises no
+    /// [`TextInputEvent::Changed`], since its owner (the slash-command menu) treats a change event as the user editing,
+    /// which would drop the very pick the completion made (R-51AQN).
+    ///
+    /// Not [`Self::set_text`], which suits a restored draft: that goes through Kit's `set_value`, which clears the
+    /// whole undo history (even when the text did not change, as for `/clear` and Tab, so the user's next Undo did
+    /// nothing at all), and Kit's multi-line fields put the caret at the start there, which would send the next
+    /// keystroke in front of a completed command.
     pub(crate) fn set_text_at_end(
         &self,
         text: impl Into<SharedString>,
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.set_text(text, window, cx);
+        let text: SharedString = text.into();
+        if self.text(cx) != text {
+            // Kit's `replace_all` records an undo step but emits its change event. GPUI delivers the event once the
+            // update in progress finishes, and the subscription drops it there because it reports the text recorded as
+            // last seen. That record is taken from the field after the replacement, not from `text`: a single-line
+            // field strips line breaks, so the two can differ.
+            match &self.0 {
+                Field::Line(input) => {
+                    input.update(cx, |state, cx| state.replace_all(text, window, cx))
+                }
+                Field::Row(area) | Field::Area(area) | Field::Composer(area) => {
+                    area.update(cx, |state, cx| state.replace_all(text, window, cx))
+                }
+            }
+            self.1.replace(self.text(cx));
+        }
         let end = self.text(cx).len();
         match &self.0 {
             Field::Line(input) => {
