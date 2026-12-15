@@ -58814,3 +58814,41 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: The `went_live` fix itself landed on main with #5360 before this plan ran; the regression test is in
   change `kypkuqkp`, bookmark `plan/direct-agent-clear-recovery/07-clear-reconnected-warning`,
   [#5638](https://github.com/scode/farhelm/pull/5638/changes).
+
+## trailing-clear-setting-fallback.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed in source on main (04a8d5a6) for 2/2 sub-items; vendor occurrence of non-error fallback replies
+  is unverified. 1. clear/l30: When `session/new` omits `configOptions` (acp.rs:1405-1408,1424-1434),
+  `new_conversation_opened` queues `StartupStep::Carry { setting, value, unknown: true }` and `next_startup_step` sends
+  `session/set_config_option` (`Call::SetConfig { option_id, value, startup: true }`, acp.rs:1089-1097,1140-1157). In
+  `on_response` (acp.rs:1837-1880), an `Ok(result)` carrying `Some(options)` calls
+  `self.reported_config_options(config_options(&options))`, emits `SessionMetaUpdated`, and advances to
+  `next_startup_step` without checking whether `option_id` actually took `value` (or even offers it). If the agent
+  silently fell back in a non-error reply, no warning is emitted despite R-BWGME
+  (crates/farhelm-supervisor/src/direct_agent/CONTRACT.md:532-533: "a model or effort the new conversation does not
+  offer is a warning, leaving the agent's own"). 2. slash/l44: For a user-initiated `/model` or `/effort` command
+  (`view.rs:2040-2104` -> `acp.rs:2351-2365`, `startup: false`), `view.rs` clears the draft on dispatch, and
+  `acp.rs:1844-1876` shares the same `Call::SetConfig` response handler: it warns only on JSON-RPC `Err`, silently
+  accepting a non-error `Ok` reply whose `configOptions` explicitly report `option_id` still at its previous value. The
+  status line updates to the reported value with no explanation that the requested change was not applied (R-QHC43,
+  CONTRACT/global.md R-0GZCQ). Not covered_plan (none of the queued plans touch `Call::SetConfig` response validation)
+  and not clearly_settled (handling concurrent/superseding in-flight `SetConfig` requests and distinguishing
+  partial/omitted metadata from explicit refusal is a small design choice, and whether any real agent returns `Ok`
+  instead of an RPC error on a rejected setting is unverified).
+- Decision: Accepted Q2 per-item recommendation (`fix code`: Checking the returned setting value in the single shared
+  reply handler is a small, self-contained fix (~15–20 lines plus tests) that closes both `/clear` and manual
+  `/model`/`/effort` silent fallbacks cleanly, though discarding is also reasonable if you expect agents to report
+  rejections as protocol errors.) on the 2026-12-12 triage page (submission 1). The maintainer requires an
+  actual-complexity gate.
+- Completion criteria: In crates/farhelm-supervisor/src/direct_agent/acp.rs (`on_response` for `Call::SetConfig`), when
+  an `Ok` reply includes `configOptions` and no later `Call::SetConfig` for the same `option_id` is still in flight,
+  check whether the returned option reflects the requested `value`; if the returned `configOptions` explicitly show a
+  different active value (or no longer offer `value`), emit a `NoticeKind::Warning` (distinguishing carried-setting
+  fallback during `/clear` per R-BWGME from a manual `/model`/`/effort` mismatch per R-0GZCQ/R-QHC43) while keeping the
+  agent's actual reported metadata. Add unit tests in `acp/tests.rs` covering both carried clear fallback and manual
+  setting mismatch (plus a superseded-request test so an earlier superseded change does not falsely warn). If execution
+  reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and
+  continue the drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed in change `ksmxmpqn`, bookmark `plan/direct-agent-clear-recovery/08-clear-setting-fallback`,
+  [#5641](https://github.com/scode/farhelm/pull/5641/changes).

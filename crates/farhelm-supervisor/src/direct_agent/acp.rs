@@ -2145,6 +2145,120 @@ impl AcpDriver {
         }
     }
 
+    /// The warning for a setting change the agent answered without an error
+    /// but did not make: the configuration it sent with the answer
+    /// (`reported`, as the agent wrote it) states the option at another
+    /// value, or no longer lists it. Without the warning the status line
+    /// would quietly show the agent's value as if the change had gone
+    /// through (R-0GZCQ, R-QHC43), and a setting a clear carries could fall
+    /// back silently, where R-BWGME warns only about one the new
+    /// conversation does not offer. `label` names the setting as the
+    /// configuration before the answer did ([`Self::setting_label`]), so an
+    /// option the answer drops is still named in words.
+    ///
+    /// Judged on the raw reply rather than the driver's kept configuration,
+    /// which fills in a missing current value with the first choice and
+    /// drops options it cannot keep: a warning names only a value the agent
+    /// stated. An option listed without a current value that still offers
+    /// the value has had it filled in already ([`fill_unstated_current`]),
+    /// so it is taken at its word, as is a reply with no configuration at
+    /// all (which never reaches here); one that no longer offers the value
+    /// warns that it does not.
+    ///
+    /// `None` when the stated value is the one asked for, and also while a
+    /// later change of the same option waits for its answer
+    /// ([`Self::setting_superseded`]). Answers are
+    /// assumed to come in request order: an earlier change answered after a
+    /// later one is judged on its own and may warn about the later value.
+    /// Telling those apart would take a checkpointed record of the last
+    /// change sent per option, which nothing else needs.
+    fn setting_not_taken(
+        &self,
+        id: u64,
+        call: (&str, &str, bool),
+        label: &str,
+        reported: &[Value],
+    ) -> Option<String> {
+        let (option_id, value, startup) = call;
+        if self.setting_superseded(id, option_id) {
+            return None;
+        }
+        let listed = reported
+            .iter()
+            .find(|option| option.get("id").and_then(Value::as_str) == Some(option_id));
+        let stated = match listed {
+            None => "it no longer offers that setting".to_string(),
+            Some(option) => {
+                // Read as `config_options` reads it, so a non-string value
+                // compares as the same text.
+                let current = match option.get("currentValue") {
+                    Some(Value::String(current)) => Some(current.clone()),
+                    Some(other) if !other.is_null() => Some(other.to_string()),
+                    _ => None,
+                };
+                match current {
+                    Some(current) if current == value => return None,
+                    Some(current) => format!("it reports {}", clamp_label(&current)),
+                    // `fill_unstated_current` fills in the value asked for
+                    // wherever the option still lists it among the choices
+                    // the driver keeps (the first `MAX_KEPT_LIST`), so an
+                    // option left without one here does not offer it as far
+                    // as the driver can tell.
+                    None => "it no longer offers that choice".to_string(),
+                }
+            }
+        };
+        // A clear's setup sets what the conversation it replaced had, so the
+        // warning names the new conversation and the setting's noun, as the
+        // clear's other carry warning does; a launch's setup and the user's
+        // own change name the agent.
+        Some(if startup && self.state.phase == Phase::Clearing {
+            format!(
+                "the new conversation did not take {label} {}; {stated}",
+                clamp_label(value)
+            )
+        } else {
+            format!(
+                "the agent did not set {label} to {}; {stated}",
+                clamp_label(value)
+            )
+        })
+    }
+
+    /// Whether a change of `option_id` sent after request `id` still waits for
+    /// its answer. The agent may already report that later value when it
+    /// answers the earlier change, which is no fallback; the later answer
+    /// is judged, and fills in what it reports, on its own. Request IDs only
+    /// grow, across restarts too (they are checkpointed), so a higher ID is
+    /// a change sent later.
+    fn setting_superseded(&self, id: u64, option_id: &str) -> bool {
+        self.state.requests.iter().any(|request| {
+            request.id > id
+                && matches!(&request.call, Call::SetConfig { option_id: later, .. } if later == option_id)
+        })
+    }
+
+    /// How a warning names the setting `option_id`: "model" or "effort" for
+    /// those categories, as the clear's carry warnings say them, another
+    /// option by the name the agent gave it (already clamped), and the
+    /// option ID when the configuration does not list it.
+    fn setting_label(&self, option_id: &str) -> String {
+        match self
+            .state
+            .meta
+            .config_options
+            .iter()
+            .find(|option| option.id == option_id)
+        {
+            Some(option) => match option.category {
+                ConfigCategory::Model => Carried::Model.noun().to_string(),
+                ConfigCategory::Effort => Carried::Effort.noun().to_string(),
+                ConfigCategory::Other => option.name.clone(),
+            },
+            None => clamp_label(option_id),
+        }
+    }
+
     /// Once a Guarded conversation has an asking mode, it must stay in
     /// one through the last setting. Fail on the report itself.
     /// Waiting for a setting's answer would let a second report erase a
@@ -2990,8 +3104,20 @@ impl AcpDriver {
                     Ok(result) => {
                         let result: SessionResult = parse(result);
                         match result.config_options {
-                            Some(options) => {
+                            Some(mut options) => {
+                                let label = self.setting_label(&option_id);
+                                if !self.setting_superseded(id, &option_id) {
+                                    fill_unstated_current(&mut options, &option_id, &value);
+                                }
                                 self.reported_config_options(config_options(&options));
+                                if let Some(warning) = self.setting_not_taken(
+                                    id,
+                                    (&option_id, &value, startup),
+                                    &label,
+                                    &options,
+                                ) {
+                                    out.notice(NoticeKind::Warning, warning);
+                                }
                             }
                             None => {
                                 if let Some(option) = self
@@ -4884,6 +5010,39 @@ fn config_options(options: &[Value]) -> Vec<ConfigOption> {
         })
         .take(MAX_KEPT_LIST)
         .collect()
+}
+
+/// Take an agent at its word that a setting change went through when its
+/// answer lists the option (`reported`, as the agent wrote it) with no
+/// current value but still offers `value` among its choices: the value
+/// asked for is filled in as the option's current one. Left alone, the
+/// driver's reading of the answer ([`config_options`]) would fill in the
+/// first choice, and the session would show a value neither the user
+/// asked for nor the agent stated, unlike an answer that sends no
+/// configuration, which keeps the value asked for. An option that does
+/// not list `value` is left as it is, for [`AcpDriver::setting_not_taken`]
+/// to warn about.
+fn fill_unstated_current(reported: &mut [Value], option_id: &str, value: &str) {
+    let Some(option) = reported
+        .iter_mut()
+        .find(|option| option.get("id").and_then(Value::as_str) == Some(option_id))
+    else {
+        return;
+    };
+    if option
+        .get("currentValue")
+        .is_some_and(|current| !current.is_null())
+    {
+        return;
+    }
+    let mut choices = Vec::new();
+    collect_choices(option.get("options"), &mut choices);
+    if !choices.iter().any(|choice| choice.id == value) {
+        return;
+    }
+    if let Some(fields) = option.as_object_mut() {
+        fields.insert("currentValue".to_string(), Value::String(value.to_string()));
+    }
 }
 
 fn collect_choices(options: Option<&Value>, choices: &mut Vec<ConfigChoice>) {

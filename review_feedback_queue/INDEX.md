@@ -329,9 +329,6 @@ consequences.
 - [`trailing-slash-completion-undo.md`](trailing-slash-completion-undo.md) — Completing a command with Tab can erase
   Undo history even if the text stays the same.
 
-- [`trailing-clear-setting-fallback.md`](trailing-clear-setting-fallback.md) — After a clear, a switched model or effort
-  can go unannounced even when the agent reports the change. An ordinary setting change can fail silently too.
-
 - [`trailing-slash-empty-accessibility.md`](trailing-slash-empty-accessibility.md) — Screen readers miss the message
   that no command matches.
 

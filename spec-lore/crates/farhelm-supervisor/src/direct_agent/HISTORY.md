@@ -61,6 +61,17 @@ cited rule; nothing here is a current rule.
   firing the YOLO latch as the switches would have in order (R-3CZP5), rather than leaving an asking mode shown while
   the agent may run unrestricted; keeping retired IDs to honor late answers was rejected as it would add checkpoint
   state. Source: triage outcome `trailing-clear-setting-reply-lost.md`, plan direct-agent-clear-recovery, PR 04.
+- 2026-12-14 (R-A6JEC, R-BWGME): an answer to a setting change (a launch's or a clear's setup step, or the user's own
+  `/model` or `/effort`) that reports the option at another value, or omits the option or the value, now warns, naming
+  what the agent reports, and the session keeps the agent's value; one that lists the option with no current value but
+  still offers the value asked for is taken as having made it. Before, the driver adopted whatever the answer reported
+  without a word, so a change that did not take only showed the old value, and a carried setting could fall back
+  silently where a clear warns about one the new conversation does not offer. A change that a later pending change of
+  the same option supersedes is not judged, since the agent may already report the later value. Answers are assumed to
+  come in request order (accepted gap); telling an out-of-order answer apart was rejected because it would need a
+  checkpointed record of the last change sent per option. Whether any real agent refuses a setting this way rather than
+  with an error is unverified. Source: triage outcome `trailing-clear-setting-fallback.md`, plan
+  direct-agent-clear-recovery, PR 08.
 
 ## The agent's phase
 
