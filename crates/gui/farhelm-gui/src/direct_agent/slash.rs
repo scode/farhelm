@@ -2070,7 +2070,8 @@ fn origin_pill(
 /// ([`Origin`]): its mark before the words, its pill in a slot of its own after them, and its accessible name opening
 /// with the same name ("Farhelm command: /clear — …"), the app's words put before the sentence and never into it
 /// (R-N9C6S). A click runs it if the menu and draft it was pressed in, and the connection it was drawn over, still
-/// stand ([`Slash::release`]); the floating popover leaves focus in the editor (R-RWZ0K).
+/// stand ([`Slash::release`]). The floating popover never takes focus (R-RWZ0K), and a click that runs a row brings
+/// focus back to the editor if it was elsewhere ([`DirectAgentView::click_slash_entry`]).
 fn row(
     entry: Entry,
     selected: bool,

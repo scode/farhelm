@@ -387,5 +387,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   marks on the rows, the harness's product name ("Antigravity (ACP)") as the agent's name, a fixed slot for the pill,
   and no origin on a value command's choices, and a plain "Agent" with the Terminal mark until the session's row is
   listed, are executor decisions within that scope.
+- 2026-12-14 (R-51AQN): a click on a slash-command menu row now brings focus back to the editor when it is elsewhere.
+  Shift+Tab moves focus to the transcript and leaves the menu open, and a click on a row filled the draft but left focus
+  on the transcript, so the arrows, typing and Enter that should drive the choices went to the transcript instead. The
+  rule had said a click "leaves focus in the editor", assuming the never-focus popover meant focus was already there.
+  Source: the maintainer's triage decision of 2026-12-12 on `trailing-slash-editor-focus.md`, carried out in PR 05 of
+  the `direct-agent-slash-menu-origin` plan.
 
 retired: R-89Q4W

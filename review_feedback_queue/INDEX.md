@@ -296,9 +296,6 @@ consequences.
 - [`trailing-clear-stale-restored-note.md`](trailing-clear-stale-restored-note.md) — After a clear, a notice can claim
   the empty editor still contains a recovered prompt.
 
-- [`trailing-slash-editor-focus.md`](trailing-slash-editor-focus.md) — Choosing a command from the transcript can leave
-  keyboard focus outside the editor.
-
 - [`trailing-slash-long-options.md`](trailing-slash-long-options.md) — Long model or effort names can hide their
   distinguishing text and current selection.
 
