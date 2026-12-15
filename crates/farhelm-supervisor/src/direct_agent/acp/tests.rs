@@ -5213,11 +5213,20 @@ fn a_restored_clear_cannot_forget_a_saved_loss_of_guarded() {
 /// could set a different choice that is merely called the same, where
 /// R-BWGME promises a warning and the agent's own value.
 ///
+/// A second clear from there is the triage of
+/// `trailing-clear-unlisted-effort`: with no configuration reported by its
+/// new conversation, the driver holds the first new conversation's, whose
+/// choice list lacks `high`, and used to warn that `high` was not offered
+/// instead of setting it.
+///
 /// Specified: when the old conversation ran effort `high` and the new one
 /// offers only a choice `hi` named "High", nothing is set and a warning
 /// says the new conversation does not offer effort `high`. When the new
 /// conversation reports `high` as its current effort without listing it
-/// among the choices, nothing is set and nothing is warned.
+/// among the choices, nothing is set and nothing is warned; a second clear
+/// whose new conversation reports no configuration then sets `thinking`
+/// to `high`, warns nothing, and stays clearing until the agent answers
+/// it, then is ready.
 #[test]
 fn a_carried_setting_matches_choice_ids_only() {
     let renamed = |current: &str| {
@@ -5254,6 +5263,42 @@ fn a_carried_setting_matches_choice_ids_only() {
             .iter()
             .any(|(_, text)| text.contains("does not offer effort high"));
         assert_eq!(warning, warned, "{what}: {:?}", agent.notices());
+        if warned {
+            continue;
+        }
+
+        // The held configuration is now the first new conversation's:
+        // `high` current, not among the choices.
+        let effort = &agent.driver.view().meta.config_options[0];
+        assert_eq!(effort.current, "high", "the premise");
+        assert!(
+            effort.choices.iter().all(|choice| choice.id != "high"),
+            "the premise: `high` is not listed"
+        );
+        agent.events.clear();
+        agent
+            .input(DirectAgentInput::NewConversation)
+            .expect("an idle session clears again");
+        agent.answer(
+            "session/new",
+            json!({ "sessionId": "s3", "modes": modes() }),
+        );
+        assert_eq!(
+            methods_from_new(&agent, 2),
+            vec!["session/new", "session/set_config_option"],
+            "the carried effort is set"
+        );
+        let set = agent.sent.last().expect("sent");
+        assert_eq!(set["params"]["configId"], "thinking");
+        assert_eq!(set["params"]["value"], "high");
+        assert_eq!(
+            agent.driver.state.phase,
+            Phase::Clearing,
+            "the clear waits on the carried setting's answer"
+        );
+        agent.answer("session/set_config_option", json!({}));
+        assert_eq!(agent.driver.state.phase, Phase::Ready);
+        assert_eq!(warnings(&agent), Vec::<String>::new());
     }
 }
 

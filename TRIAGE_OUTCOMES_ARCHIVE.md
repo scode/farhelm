@@ -58852,3 +58852,41 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   continue the drain. No line-count gate. Remove the feedback file and its index entry.
 - Execution: Fixed in change `ksmxmpqn`, bookmark `plan/direct-agent-clear-recovery/08-clear-setting-fallback`,
   [#5641](https://github.com/scode/farhelm/pull/5641/changes).
+
+## trailing-clear-unlisted-effort.md
+
+- Outcome: `fix code`.
+- Assessment: Confirmed in source on main (04a8d5a6). `acp/tests.rs:3195-3237`
+  (`a_carried_setting_matches_choice_ids_only`) explicitly tests and supports an agent advertising a `ConfigOption`
+  whose `currentValue` (`"high"`) is not listed in its `options` array (`["hi", "lo"]`); `config_options`
+  (acp.rs:2774-2807) and wire validation (crates/farhelm-proto/src/direct_agent.rs:638-647) retain that state. If the
+  user then runs a SECOND `/clear` and the agent's `session/new` reply omits `configOptions`
+  (`result.config_options == None`): - `new_conversation_opened` (acp.rs:1387-1408,1424-1434) keeps the old
+  `meta.config_options` (where `option.current == "high"`, `choices == [hi, lo]`) and queues
+  `StartupStep::Carry { setting: Effort, value: "high", unknown: true }`. - `next_startup_step` calls
+  `carried_choice(&self.state.meta, ConfigCategory::Effort, "high", true)` (acp.rs:1093,2857-2875). - Because
+  `unknown == true`, `carried_choice` skips the `if !unknown && ...` branch and runs
+  `options.find(|option| option.choices.iter().any(|choice| choice.id == value))` against the OLD options' `choices`
+  list. Since `"high"` was only in `option.current` and not in `option.choices`, it returns `CarriedChoice::NotOffered`.
+  - `acp.rs:1098-1107` then skips sending `session/set_config_option` and emits a false warning:
+    `"the new conversation does not offer effort high; it keeps the agent's own"`—even though the new conversation
+    reported no options at all. Governing rules: R-A6JEC
+    (crates/farhelm-supervisor/src/direct_agent/CONTRACT.md:425-430) and R-BWGME:532-533. Not clearly_settled because
+    there are two implementation shapes (matching `option.current == value` in `carried_choice` when `unknown == true`
+    without changing checkpoint format v2, vs carrying `option_id` in `StartupStep::Carry` which would touch frozen
+    format v2 under R-AE47K) and it is a narrow edge case the maintainer may choose to discard. Not covered_plan or
+    covered_filter.
+- Decision: Accepted Q2 per-item recommendation (`fix code`: Fixing this in the setting lookup is a tiny (~3-line)
+  change that requires no checkpoint format change and eliminates a clear logic bug and misleading warning, though
+  discarding is also reasonable given the unusual sequence of agent replies required.) on the 2026-12-12 triage page
+  (submission 1). The maintainer requires an actual-complexity gate.
+- Completion criteria: In crates/farhelm-supervisor/src/direct_agent/acp.rs (`carried_choice`), when `unknown` is true
+  (the new conversation reported no `configOptions` yet so `meta.config_options` holds the previous conversation's
+  options), match an option of the category if `option.current == value` as well as if `value` appears in
+  `option.choices`, without changing the frozen checkpoint format 2 (`StartupStep::Carry`, R-AE47K). Extend the test
+  coverage in `acp/tests.rs` (alongside `a_carried_setting_matches_choice_ids_only`) to run a second `/clear` whose
+  `session/new` omits `configOptions` and verify `session/set_config_option` is sent with no false warning. If execution
+  reveals significant complexity the plan didn’t anticipate, use `queue block` on that plan, explain the cause and
+  continue the drain. No line-count gate. Remove the feedback file and its index entry.
+- Execution: Fixed in change `nsmrvuzw`, bookmark `plan/direct-agent-clear-recovery/09-clear-unlisted-effort`,
+  [#5642](https://github.com/scode/farhelm/pull/5642/changes).
