@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`settings-dialogs-and-focus`](reports/settings-dialogs-and-focus.report.md) landed 2026-12-14 in #5453, #5470, #5476, #5478, #5483, #5486, #5507, #5510, #5514, #5521, #5550: Fix Settings closing, dialogs, Wayland paste spec, and focus-return loose ends
 - [`direct-agent-runtime-stability`](reports/direct-agent-runtime-stability.report.md) landed 2026-12-14 in #5526, #5530, #5542, #5543, #5545, #5547, #5549, #5551, #5556, #5558: Fix direct-agent ACP protocol parsing, stream sizing, link loss, and startup failures
 - [`tunnels-and-transcript-links`](reports/tunnels-and-transcript-links.report.md) landed 2026-12-14 in #5520, #5529, #5531, #5537, #5555, #5561, #5570, #5573, #5580: Fix direct-agent link parity and tunnel error, overlay, hover, and consent handling
 - [`core-regression-tests`](reports/core-regression-tests.report.md) landed 2026-12-14 in #5546, #5552, #5554, #5559, #5562, #5564, #5566, #5567, #5569, #5572, #5576, #5577, #5578, #5583: Close helm, supervisor, and desktop Settings/UI regression test gaps
