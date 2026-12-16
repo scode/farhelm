@@ -3,7 +3,6 @@
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
 - [`core-regression-tests`](reports/core-regression-tests.report.md) landed 2026-12-14 in #5546, #5552, #5554, #5559, #5562, #5564, #5566, #5567, #5569, #5572, #5576, #5577, #5578, #5583: Close helm, supervisor, and desktop Settings/UI regression test gaps
-- [`prompt-history-drafts`](reports/prompt-history-drafts.report.md) landed 2026-12-15 in #5615, #5617, #5620, #5630: Restore commands, drafts and uploads correctly
 - [`direct-agent-clear-recovery`](reports/direct-agent-clear-recovery.report.md) landed 2026-12-15 in #5612, #5616, #5618, #5626, #5627, #5637, #5638, #5641, #5642, #5645: Fix direct-agent /clear recovery, checkpoints, and setting carry-over
 - [`direct-agent-slash-menu-origin`](reports/direct-agent-slash-menu-origin.report.md) landed 2026-12-15 in #5614, #5619, #5621, #5622, #5624, #5625, #5628, #5631, #5632, #5634, #5636, #5639, #5640, #5643, #5646, #5649, #5650: Add ACP slash-menu origin labels, built-in precedence, and slash-menu polish
 - [`direct-agent-surface-and-composer`](reports/direct-agent-surface-and-composer.report.md) landed 2026-12-15 in #5644, #5647, #5648, #5651, #5652, #5654, #5655, #5656, #5657, #5658, #5659, #5660: Fix direct-agent inert veil, async paste, IME, and composer notices
