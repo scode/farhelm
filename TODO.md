@@ -310,6 +310,14 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 ## Plan follow-ups
 
+- **Retire a direct-agent prompt box's put-back banner when `/model` or `/effort` empties it.** When a returned prompt
+  is showing its `"…; it is back in the editor."` banner and you select all, replace it with `/model` or `/effort`, and
+  press Enter (leaving the prompt box empty), the banner stays on screen claiming a prompt the prompt box no longer
+  holds because `R-A70GF` currently keeps unsent-prompt notes across setting changes. Retire the put-back banner when a
+  `/model` or `/effort` change empties the prompt box (and check the related select-all-and-type-over and
+  paste-over-recalled-prompt paths that can also leave the banner behind after the returned prompt is gone). (From
+  `direct-agent-surface-and-composer` review, 2026-12-15.)
+
 - **Return focus on cancel for Checkout Trash's "Delete all" confirmation.** Cancelling the global "Delete all"
   confirmation in Checkout Trash currently always moves focus to the "Delete all" button (even after a macOS click that
   never focused it), instead of returning focus to where it was before like every other confirmation (R-DK175, R-SD38R).
