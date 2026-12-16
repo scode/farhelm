@@ -529,6 +529,16 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   Claude Code, which differ in whether they accept a command template or only a single executable path — invoke
   Farhelm's remote `BROWSER` opener.
 
+- **Address why a wrapped long link gets the "differs from where it goes" warning.** An agent printed a bullet of the
+  form `Unsubscribe from <list> (<https URL>) — 16 emails`, where "Unsubscribe from <list>" is a link and the URL in
+  parentheses (a mailing list's unsubscribe link, about 600 characters with a long `unsubscribedata=` query) is also
+  shown as underlined link text, wrapped across five rows of the terminal. Hovering the first rows shows the red warning
+  "The link text mentions an address that differs from where it goes". Under "Text mentions:" it shows only the URL up
+  to the end of the second wrapped row; under "Actually goes to:" it shows the host in bold and then the full URL, with
+  the part after the end of the second row (rows three to five) highlighted as the difference. The host is the same in
+  both. Hovering the third row instead shows the normal link tooltip (host in bold, full URL) with no warning. The
+  status bar shows "5 warnings · f2 to view". In full, the link text and the target are the same address.
+
 ## Linux support
 
 - **Tunnels from remote sessions on Linux.** The desktop app opens Cmd/Ctrl-click tunnels (and approval cards' Tunnel
