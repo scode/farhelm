@@ -3,7 +3,6 @@
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
 - [`core-regression-tests`](reports/core-regression-tests.report.md) landed 2026-12-14 in #5546, #5552, #5554, #5559, #5562, #5564, #5566, #5567, #5569, #5572, #5576, #5577, #5578, #5583: Close helm, supervisor, and desktop Settings/UI regression test gaps
-- [`config-export-import`](reports/config-export-import.report.md) landed 2026-12-14 in #5568, #5575, #5582: Export and import Farhelm configuration between laptops
 - [`codex-profile-launches`](reports/codex-profile-launches.report.md) landed 2026-12-14 in #5402, #5406, #5411: Move Codex launches off the deprecated `-c` flag
 - [`delete-leftover-agent-runs`](reports/delete-leftover-agent-runs.report.md) landed 2026-12-14 in #5586: Let Delete and Replace stop verified unreachable leftover earlier agent runs automatically
 - [`direct-agent-test-gaps`](reports/direct-agent-test-gaps.report.md) landed 2026-12-14 in #5587, #5588, #5589, #5591, #5596, #5597, #5598: Close direct-agent, agent-host, and /clear test and fixture gaps
