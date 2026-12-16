@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`terminal-tabs-menus-and-streams`](reports/terminal-tabs-menus-and-streams.report.md) landed 2026-12-14 in #5488, #5489, #5490, #5502, #5505, #5509, #5515, #5519, #5527: Fix terminal tab close state, session menus, file copy notices, and stream decode errors
 - [`direct-agent-startup-and-replay`](reports/direct-agent-startup-and-replay.report.md) landed 2026-12-14 in #5532, #5533, #5534, #5535, #5536, #5538, #5539, #5540, #5541: Fix direct-agent Restart transcript carry, startup ordering, and replay notices
 - [`settings-dialogs-and-focus`](reports/settings-dialogs-and-focus.report.md) landed 2026-12-14 in #5453, #5470, #5476, #5478, #5483, #5486, #5507, #5510, #5514, #5521, #5550: Fix Settings closing, dialogs, Wayland paste spec, and focus-return loose ends
 - [`direct-agent-runtime-stability`](reports/direct-agent-runtime-stability.report.md) landed 2026-12-14 in #5526, #5530, #5542, #5543, #5545, #5547, #5549, #5551, #5556, #5558: Fix direct-agent ACP protocol parsing, stream sizing, link loss, and startup failures
