@@ -811,3 +811,31 @@ consequences.
   below `MENU_MIN_ROOM` during `PlacedPopover::prepaint` schedules no follow-up `DirectAgentView` redraw, leaving
   status-line key hints (`R-P8XKC`) and `#5614`'s moved-default `"Choose again"` note (`R-51AQN`) stuck on screen
   indefinitely in an idle session.
+
+- [`trailing-direct-agent-pre-veil-inert-clicks.md`](trailing-direct-agent-pre-veil-inert-clicks.md) — Pre-veil click
+  handlers in `DirectAgentView` (drawer fold toggle, `remove_chip` including `#5660`'s `closed_chips()`, new-lines pill,
+  and reconnect banner/card clicks) omit `view.inert`, letting clicks on the last pre-scrim frame mutate draft state,
+  drawer folds, scroll jump, or trigger reconnect while inert.
+
+- [`trailing-direct-agent-async-text-paste-closed.md`](trailing-direct-agent-async-text-paste-closed.md) —
+  `DirectAgentView::composer_pasted` calls `target.paste_via_kit` without checking `self.closed().is_some()` (or
+  `self.inert`/`self.retired`), letting an async text paste arriving after closure and before the next redraw mutate and
+  persist the hidden closed draft against `R-5W6NH`.
+
+- [`trailing-cutoff-retraction-text-only-collision.md`](trailing-cutoff-retraction-text-only-collision.md) —
+  `DirectAgentView::settle_stale` still checks cut-off retractions against `self.transcript.prompts()` (text only)
+  instead of `sent_prompts()`, so an earlier attachment-only prompt causes a retracted attachment-only prompt to route
+  to `maybe_sent` and drop its chips into prompt history (`R-A70GF`/`R-DBDAA` also still say "of its text").
+
+- [`trailing-setting-command-leaves-put-back-note.md`](trailing-setting-command-leaves-put-back-note.md) —
+  `DirectAgentView::run_slash` clears the editor on `/model` or `/effort` without calling `retire_put_back_if_emptied`,
+  leaving `Unsent::Restored` claiming the prompt is back in the editor over an empty editor, and `#5656` left `R-A70GF`
+  unupdated/stale.
+
+- [`trailing-closed-agent-leaves-put-back-note.md`](trailing-closed-agent-leaves-put-back-note.md) —
+  `DirectAgentView::drop_unsendable` omits `put_back_gone()` when `self.restore` and `self.in_flight` are empty, leaving
+  `Unsent::Restored` ("it is back in the editor") stuck above a closed surface with no editor and no way to dismiss it.
+
+- [`trailing-composer-pasted-walk-leaves-put-back-note.md`](trailing-composer-pasted-walk-leaves-put-back-note.md) —
+  `DirectAgentView::composer_pasted`'s `touched` branch clears `self.history = None` (discarding the set-aside put-back
+  draft on identical-text paste over an escaped command name) without calling `put_back_gone()` or `cx.notify()`.
