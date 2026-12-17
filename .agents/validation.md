@@ -961,7 +961,7 @@ systemd or SSH substrate ran.
   own, open and idle, Running takes its row out of the list while the details bar still names it, and the Rename
   shortcut renames it in the helm's listing; the Help menu opens on Send feedback, has no SSH command item, and Escape
   returns focus where it was before the click; from the Help menu, Send feedback opens its dialog, a typed contact
-  brings up Re-use for future feedback, and Cancel closes it with focus back where it was before the click on ?, never
+  brings up Reuse for future feedback, and Cancel closes it with focus back where it was before the click on ?, never
   pressing Send; and a click on the session list header's Trash opens its dialog with focus on Close and, once the helm
   has read the local host's trash, says the trash is empty, and Escape closes it with focus back where it was before the
   click; and on a session of its own, the list heading's New opens the launcher, and the quick switcher's

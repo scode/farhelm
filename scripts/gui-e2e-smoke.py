@@ -107,7 +107,7 @@ EFFECT_TIMEOUT_SECONDS = 60
 
 # The Delete menu item's description: visible text only the open row menu draws, so waiting for it (or for it to go)
 # tells the menu's state apart from the list's.
-MENU_DESCRIPTION = "Removes the session and its state"
+MENU_DESCRIPTION = "Remove this session"
 
 # The quick switcher's footer: visible text only the open switcher draws, so its going tells that the switcher closed.
 SWITCHER_KEYS = "↑ ↓"
@@ -129,11 +129,11 @@ HOSTS_PANEL = '"Host management"'
 
 # The Add host dialog's header summary: text only the open dialog draws, so waiting for it (or for it to go) tells
 # whether the dialog is open.
-ADD_HOST_SUMMARY = "An SSH destination this helm can reach"
+ADD_HOST_SUMMARY = "Connect to a machine reachable over SSH"
 
 # The removal confirmation's explanation: text only the open question draws, so waiting for it (or for it to go) tells
 # whether the question is open.
-REMOVE_EXPLANATION = "Farhelm will forget this host."
+REMOVE_EXPLANATION = "Farhelm will remove this host from your list."
 
 # The Help menu's summary under its "Help" header, drawn only while the menu is open (step 45).
 HELP_MENU_SUMMARY = "Farhelm guides and feedback"
@@ -142,11 +142,11 @@ HELP_MENU_SUMMARY = "Farhelm guides and feedback"
 FEEDBACK_NOTE = "Nothing is sent until you press Send"
 
 # The feedback dialog's contact reuse choice, drawn only while the contact field is not blank (step 48).
-FEEDBACK_REUSE = "Re-use for future feedback"
+FEEDBACK_REUSE = "Reuse for future feedback"
 
 # The Trash dialog's opening words: drawn whatever the hosts' trash holds, so the oracle for the dialog open and closed
 # (step 49).
-TRASH_INTRO = "Folders of managed checkouts whose last session was deleted."
+TRASH_INTRO = "Managed checkouts move here when their last session is deleted."
 
 # The YOLO question's one-off answer: drawn only while the question is up (step 54).
 YOLO_ONE_OFF = "Start YOLO session anyway"
@@ -161,7 +161,7 @@ LAUNCHER_CLONE = "Clone session: type an agent, host, folder, model or name…"
 NOTICES_SUMMARY = "About your hosts and Farhelm"
 
 # The launcher's summary in its Replace with mode, what step 69 waits on to know Replace with… opened it.
-REPLACE_WITH_SUMMARY = "Start a new session, then delete the source"
+REPLACE_WITH_SUMMARY = "Start a new session, then delete the current one"
 
 # A row only the open Keyboard shortcuts overview draws: the oracle for it open and closed (step 65).
 SHORTCUTS_ROW = "Begin launch sequence"
@@ -565,8 +565,8 @@ class Smoke(unittest.TestCase):
         client (R-X848T, R-JM5AR), through a request of the operation store to the helm's seen route. Specified, on a
         basic fake-agent session this step creates under a title of its own and leaves unopened, once the supervisor
         reads it idle (so its activity stamp no longer moves): the helm lists it with no seen stamp, so its menu offers
-        Mark read ("Treat the latest output as seen"), which makes the helm list a stamp; the menu then offers Mark
-        unread ("Show new output again"), which makes the helm list none again, and Mark read once more brings the
+        Mark read ("Clear the unread indicator"), which makes the helm list a stamp; the menu then offers Mark
+        unread ("Mark as having unread output"), which makes the helm list none again, and Mark read once more brings the
         stamp back. The helm's listing is the oracle. The item is clicked by its label, which no row's status dot shares
         (a dot's name carries its session's title)."""
         fixtures = json.loads((RUN / "run.json").read_text())["binaries"]["fixtures"]
@@ -586,9 +586,9 @@ class Smoke(unittest.TestCase):
         # Each choice: the item's label, its description (which only the open menu draws), and whether the helm then
         # lists a seen stamp.
         for label, description, stamped in (
-            ("Mark read", "Treat the latest output as seen", True),
-            ("Mark unread", "Show new output again", False),
-            ("Mark read", "Treat the latest output as seen", True),
+            ("Mark read", "Clear the unread indicator", True),
+            ("Mark unread", "Mark as having unread output", False),
+            ("Mark read", "Clear the unread indicator", True),
         ):
             self.ok("click", f"text:Session actions for {title}")
             self.ok("wait", "--text", description)
@@ -804,7 +804,7 @@ class Smoke(unittest.TestCase):
         binary, then reruns it from the row's menu with the backend succeeding. Specified: with Hosts shown and "Set up
         new hosts without asking" off, Add host for a fresh `.example` destination asks "Set up host · <destination>",
         and Set up starts a run whose row reads "Setting up: 0 of ..." with "Create directories: Running"; released, the
-        run fails, and the row shows "Setup provisioning Failed", a step marked Failed and the backend's reason "disk
+        run fails, and the row shows "Host setup Failed", a step marked Failed and the backend's reason "disk
         full"; the row's menu offers Re-run, which asks again, and Set up starts a second run that completes. The fake
         host is removed again once its last run has ended, the backend's script is emptied and Hosts is hidden, whatever
         happened; the snapshot's names of the question, the status and the steps are the oracles."""
@@ -852,7 +852,7 @@ class Smoke(unittest.TestCase):
             )
 
             gui_agent.script_hosts(RUN, {"targets": {f"ssh:{destination}": {**held, "hold_actions": False}}})
-            failed = eventually(showing("Setup provisioning Failed"), "the row showing the failed run")
+            failed = eventually(showing("Host setup Failed"), "the row showing the failed run")
             self.assertRegex(failed, r": Failed", "a step is marked Failed")
             self.assertIn("disk full", failed, "the backend's reason shows")
 
@@ -873,7 +873,7 @@ class Smoke(unittest.TestCase):
             def folded() -> bool:
                 """Whether the row shows neither the inline status nor the run's steps any more."""
                 shot = self.ok("snapshot")
-                return "Setting up" not in shot and "Setup provisioning" not in shot
+                return "Setting up" not in shot and "Host setup" not in shot
 
             eventually(folded, "the row folding back to its phase words after the rerun")
         finally:
@@ -1156,9 +1156,9 @@ class Smoke(unittest.TestCase):
         ):
             before = self.focused()
             self.ok("click", "id:session-order")
-            self.ok("wait", "--text", "Order and density, shared by every client")
+            self.ok("wait", "--text", "Order and density (synced across windows)")
             self.ok("click", item)
-            self.ok("wait", "--gone", "Order and density, shared by every client")
+            self.ok("wait", "--gone", "Order and density (synced across windows)")
             eventually(lambda: stored() == word, f"the helm storing {word}")
             self.assertIn(f'button "Sort: {label}"', self.ok("snapshot", "-i"), "the title names it")
             self.assert_focus_returned(before, rf'button "Sort: {label}" \[focused\]', f"choosing {label}")
@@ -1179,7 +1179,7 @@ class Smoke(unittest.TestCase):
         its row's menu with the scripted backend holding the first step, then lets the Update fail at installing the
         binary, then reruns it from the menu with the backend succeeding. Specified: with Hosts shown and Details off,
         the menu's Update opens no question and the row reads "Updating: 0 of ..." with no step list; released, the run
-        fails, and the row shows "Update provisioning Failed", a step marked Failed and the backend's reason "disk
+        fails, and the row shows "Host update Failed", a step marked Failed and the backend's reason "disk
         full"; the menu's Re-run starts a second Update run that completes, after which the row shows neither the
         inline status nor the step list. The fake host is removed again once its last run has ended, the backend's
         script is emptied and Hosts is hidden, whatever happened; the snapshot's names of the status and the steps are
@@ -1217,11 +1217,11 @@ class Smoke(unittest.TestCase):
             self.ok("click", f"id:host-menu-toggle-{host}")
             self.ok("click", "id:host-menu-update")
             running = eventually(showing("Updating: 0 of"), "the row showing the held Update's progress")
-            self.assertNotIn("Update provisioning", running, "the row stays folded while the Update runs")
+            self.assertNotIn("Host update", running, "the row stays folded while the Update runs")
             self.assertNotEqual(run_view()["run_id"], setup, "the Update started a run of its own")
 
             gui_agent.script_hosts(RUN, {"targets": {f"ssh:{destination}": {**held, "hold_actions": False}}})
-            failed = eventually(showing("Update provisioning Failed"), "the row opening on the failed Update")
+            failed = eventually(showing("Host update Failed"), "the row opening on the failed Update")
             self.assertRegex(failed, r": Failed", "a step is marked Failed")
             self.assertIn("disk full", failed, "the backend's reason shows")
 
@@ -1244,7 +1244,7 @@ class Smoke(unittest.TestCase):
             def folded() -> bool:
                 """Whether the row shows neither the inline status nor the run's steps any more."""
                 shot = self.ok("snapshot")
-                return "Updating" not in shot and "Update provisioning" not in shot
+                return "Updating" not in shot and "Host update" not in shot
 
             eventually(folded, "the row folding back to its phase words after the rerun")
         finally:
@@ -1273,8 +1273,8 @@ class Smoke(unittest.TestCase):
         "?" button (R-DK175): to that button on Linux, whose click focused it, and to whatever held focus before the
         click on a Mac, whose click focuses no button. The step seeds and
         touches no session, never presses Send and opens no link, so nothing leaves the machine. Specified: choosing
-        Send feedback from the menu opens the dialog without "Re-use for future feedback"; once a message and a
-        contact are typed, the contact no longer blank, it appears (the snapshot shows no field's text, so Re-use is
+        Send feedback from the menu opens the dialog without "Reuse for future feedback"; once a message and a
+        contact are typed, the contact no longer blank, it appears (the snapshot shows no field's text, so Reuse is
         the oracle that the contact took the typing); Cancel closes the dialog with focus back where it was before the
         click on "?". The footer's note is the oracle for open and closed, since only the open dialog draws it."""
         self.assertNotIn(FEEDBACK_NOTE, self.ok("snapshot"), "premise: the feedback dialog is not open")
@@ -1284,7 +1284,7 @@ class Smoke(unittest.TestCase):
         self.ok("click", "id:help-menu-send-feedback")
         self.ok("wait", "--gone", HELP_MENU_SUMMARY)
         self.ok("wait", "--text", FEEDBACK_NOTE)
-        self.assertNotIn(FEEDBACK_REUSE, self.ok("snapshot"), "premise: no contact is remembered, so no Re-use")
+        self.assertNotIn(FEEDBACK_REUSE, self.ok("snapshot"), "premise: no contact is remembered, so no Reuse")
         self.ok("fill", "id:feedback-message", "Smoke test feedback, never sent")
         self.ok("fill", "id:feedback-contact", "smoke@example.invalid")
         self.ok("wait", "--text", FEEDBACK_REUSE)
@@ -1501,9 +1501,9 @@ class Smoke(unittest.TestCase):
         )
         self.assertEqual(probe["result"], "provisionable", probe)
         host = gui_agent.helm_request(RUN, "POST", "/api/hosts/provision", {"probe_id": probe["probe_id"]})["host_id"]
-        refused = "Farhelm refused this action"
+        refused = "Couldn't complete this action"
         plan = f"Farhelm will uninstall from {destination}"
-        notice = f"Farhelm was removed from {destination}; its data remains in"
+        notice = f"Farhelm was removed from {destination}. Its data is still in"
 
         def listed() -> bool:
             """Whether the helm still lists the fake host."""
@@ -1542,7 +1542,7 @@ class Smoke(unittest.TestCase):
             eventually(showing(plan), "the confirmation showing the helm's plan")
             self.ok("click", "id:prompt-confirm")
             self.ok("wait", "--gone", plan)
-            eventually(showing("Uninstalling: 0 of", "Uninstall provisioning Running"), "the row showing the run")
+            eventually(showing("Uninstalling: 0 of", "Host uninstall Running"), "the row showing the run")
 
             gui_agent.script_hosts(RUN, {"targets": {target: {"unit_removed": True}}})
             eventually(lambda: not listed(), "the helm forgetting the uninstalled host")
@@ -1590,12 +1590,12 @@ class Smoke(unittest.TestCase):
         request = self.spawn_waits_on_a_card(title, folder)
         self.ok("wait", "--text", "Agent request")
         self.answer(request, "allow")
-        # The Allow button went with its card, and focus recovery sent focus back to the spawner's terminal, which
-        # `terminal-text` reads; a click on its row makes that explicit rather than relying on recovery.
+        # The child can move the spawner's row between finding it and clicking it. Wait for the list to include
+        # the child before focusing the spawner to read its reply. The card's dismissal alone can precede the push.
+        self.ok("wait", f"text:{folder.name}")
         self.ok("click", f"text:{title}")
         child = re.search(r"SPAWNED:(\S+)", self.ok("terminal-text", "--wait", "SPAWNED:"))
         self.assertIsNotNone(child, "the agent reports the child's id")
-        self.ok("wait", f"text:{folder.name}")
         # By title, not by the reported id: the reference `farhelm spawn` prints is not spelled the way the helm's
         # listing keys its sessions (a lookup by it found nothing on a run where the child was listed).
         self.assertIn(folder.name, listed_titles().values(), "the helm lists the child")
@@ -1622,9 +1622,10 @@ class Smoke(unittest.TestCase):
         request = self.spawn_waits_on_a_card(title, first)
         self.assertTrue(request["own_host_session_action"], "premise: the helm offers the host-only grant here")
         self.answer(request, "always-allow-own-host")
+        # As in the one-off Allow case, let the child take its place before clicking the spawner.
+        self.ok("wait", f"text:{first.name}")
         self.ok("click", f"text:{title}")
         self.ok("terminal-text", "--wait", "SPAWNED:")
-        self.ok("wait", f"text:{first.name}")
         granted = local_host()
         self.assertTrue(granted["own_sessions_without_asking"], "the answer turns the host-only grant on")
         self.assertFalse(granted["commands_without_asking"], "and leaves the wider commands setting off")
@@ -1998,9 +1999,9 @@ class Smoke(unittest.TestCase):
         self.assertNotEqual(stored(), True, "premise: compact is off")
         for compact in (True, False):
             self.ok("click", "id:session-order")
-            self.ok("wait", "--text", "Order and density, shared by every client")
+            self.ok("wait", "--text", "Order and density (synced across windows)")
             self.ok("click", "id:session-order-compact")
-            self.ok("wait", "--gone", "Order and density, shared by every client")
+            self.ok("wait", "--gone", "Order and density (synced across windows)")
             eventually(lambda: stored() is compact, f"the helm storing compact {compact}")
             self.ok("wait", "--gone" if compact else "--text", folder.name)
             self.ok("wait", "--text", title)
@@ -2045,7 +2046,7 @@ class Smoke(unittest.TestCase):
         opens from the helm's live row of that session. Neither may start or replace a session by being opened.
         Specified, with this step's own session open (titled with a per-run stamp): a click on Replace's caret opens its
         menu (its "Start a fresh conversation" header), and a click on its Replace with… opens the launcher in its
-        Replace with mode ("Start a new session, then delete the source"); Escape closes it; a click on the header's
+        Replace with mode ("Start a new session, then delete the current one"); Escape closes it; a click on the header's
         Clone opens the launcher with the session's title in its Name field; Escape closes it, and the helm lists the
         same sessions as before."""
         stamp = uuid.uuid4().hex[:8]
