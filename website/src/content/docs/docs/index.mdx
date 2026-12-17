@@ -22,8 +22,8 @@ import pillarsLight from '../../../assets/intro/pillars-light.svg';
   alt="farhelm: take the helm of your agents, far away and local"
 />
 
-One window for every coding agent you run, on your Mac and on any Linux box or Apple-silicon Mac you can ssh to. Each
-agent keeps running on its machine when you close the lid, and you pick it up where it was.
+One window for every coding agent you run, whether locally on your Mac or on remote Linux machines and Macs over SSH.
+Agents keep running on their host when you close your laptop or quit Farhelm, ready whenever you come back.
 
 {/* The screenshot is the README's hero capture, hosted on the readme-assets branch rather than committed on main (see
     docs/readme-hero/SPEC.md). scripts/publish-readme-hero.sh rewrites the URL between the two markers below along with
@@ -36,25 +36,25 @@ open](https://raw.githubusercontent.com/scode/farhelm/6a62abbefb318bde48f8534536
 
 {/* /readme-hero-url */}
 
-<p class="farhelm-intro-caption">Seven sessions across three hosts. The mark on each row says what that agent is doing: working, waiting for you, or finished since you last looked.</p>
+<p class="farhelm-intro-caption">Seven sessions across three hosts. The status icon on each row shows whether an agent is running, waiting on you, or finished since you last looked.</p>
 
 <ThemedImage
   light={pillarsLight}
   dark={pillarsDark}
-  alt="What Farhelm gives you: durable sessions, every host on one screen, the agent's own TUI, nothing but ssh, blocked agents that stand out, any agent"
+  alt="What Farhelm gives you: sessions that survive restarts, every host in one window, each agent's real terminal, setup over plain SSH, blocked agents that stand out, and support for any agent"
 />
 
 ## Why should I use it?
 
 <dl class="farhelm-why">
-<div><dt>The agent's own TUI</dt><dd>You drive the real Claude Code, Codex, or whatever you run, keystroke for keystroke, not a wrapper around it.</dd></div>
-<div><dt>Screenshots and files</dt><dd>Paste or drop one into the terminal and the agent has it, even when the agent runs on a machine across the network.</dd></div>
-<div><dt>Downloads</dt><dd>When the agent mentions a file it made, hover over the path and click to download it.</dd></div>
-<div><dt>Nothing loses its place</dt><dd>Close the laptop, restart Farhelm, reboot the remote host: every session is still in the list, and restarting it picks the agent's conversation back up.</dd></div>
-<div><dt>Templates</dt><dd>Often start Codex in YOLO mode on a checkout of <code>acme/web</code> on <code>build-box</code>? Save that as a <a href="/docs/using/launch-templates/">launch template</a>, then in the Mac app press Cmd+N, type <code>tl:web</code>, and press Enter twice: once to apply it, once to launch.</dd></div>
-<div><dt>Change one thing</dt><dd>Want this session again, but with Codex instead of Claude? <strong>Clone</strong> opens the launcher with everything already filled in, so you change just the agent and launch. <strong>Replace with…</strong> does the same, and swaps the new session in for this one.</dd></div>
-<div><dt>Agents start sessions</dt><dd>Tell your agent <code>$farhelm for each of the TODO items above, start a session in a new managed checkout of acme/web, named after the item</code>, and it will. Farhelm <a href="/docs/using/approve-agent-requests/">asks you</a> before each one starts, unless you have told it to trust that host.</dd></div>
-<div><dt>Version control</dt><dd>Farhelm works in any directory, whatever it uses for version control. It can also <a href="/docs/using/start-a-session/#start-from-a-managed-checkout">manage checkouts</a> of your GitHub repositories. Each session gets a fresh clone, moved to the trash when you are done with it on an ordinary host. In a disposable container or sandbox, Delete removes the clone permanently, and deleting the last session there removes the whole environment.</dd></div>
+<div><dt>The agent's own TUI</dt><dd>You interact directly with Claude Code, Codex, or whichever agent you run inside a real terminal, instead of through a custom wrapper.</dd></div>
+<div><dt>Screenshots and files</dt><dd>Paste a screenshot or drag a file into the terminal and Farhelm transfers it to the host for the agent, even on remote machines.</dd></div>
+<div><dt>Downloads</dt><dd>When an agent prints a file path in the terminal, hover over it and click to download it (or <code>Cmd</code>-click to open it), even from a remote host.</dd></div>
+<div><dt>Nothing loses its place</dt><dd>Close your laptop or quit Farhelm and your agents keep running on their host. Even after a host reboots, your sessions stay in the list and restarting one resumes the agent's conversation.</dd></div>
+<div><dt>Templates</dt><dd>Save setups you repeat (for example, Codex in YOLO mode on a checkout of <code>acme/web</code> on <code>build-box</code>) as a <a href="/docs/using/launch-templates/">launch template</a>. Press <code>Cmd+N</code>, type <code>tl:web</code>, and press Enter twice to apply it and launch.</dd></div>
+<div><dt>Change one thing</dt><dd>To rerun a session with a different agent or setting, <strong>Clone</strong> opens the session launcher pre-filled with its choices so you can tweak one thing and start a new session. <strong>Replace with…</strong> does the same and swaps the new session in place of the current one.</dd></div>
+<div><dt>Agents start sessions</dt><dd>Ask an agent something like <code>$farhelm for each of the TODO items above, start a session in a new managed checkout of acme/web, named after the item</code> and it can spin up those sessions through Farhelm. Every request shows an <a href="/docs/using/approve-agent-requests/">approval dialog</a> first unless you allow that host to act without asking.</dd></div>
+<div><dt>Version control</dt><dd>Farhelm works in any folder regardless of version control, and can also create <a href="/docs/using/start-a-session/#start-from-a-managed-checkout">managed checkouts</a> of your GitHub repositories. Each managed session gets a fresh clone, moved to the trash when you delete the session on a local or remote host (or deleted with the environment in a sandbox or container session).</dd></div>
 </dl>
 
 ## How it works
@@ -62,16 +62,18 @@ open](https://raw.githubusercontent.com/scode/farhelm/6a62abbefb318bde48f8534536
 <ThemedImage
   light={howItWorksLight}
   dark={howItWorksDark}
-  alt="How Farhelm works: the helm on your laptop lists every session from every host and reaches a supervisor on each remote box over ssh; the selected session's real terminal fills the pane"
+  alt="How Farhelm works: the helm on your Mac lists every session from every host and reaches a supervisor on each remote machine over SSH; the selected session's real terminal opens in the main view"
 />
 
-Farhelm has two parts. The **helm** is what you look at, the Farhelm app on your Mac: it keeps your list of hosts
-and shows every session. A **supervisor** runs on each machine, your Mac included, and keeps that machine's agents and
-their terminals running ([the pieces](/docs/how-it-works/the-pieces/)). The helm reaches remote hosts over SSH.
-Experimental [container sessions](/docs/agents/containerized-sessions/) run their own supervisor and checkout inside
-rootless Podman on a Linux host, reached through that host.
-Nothing listens beyond your own machine, nothing goes through a relay ([security model](/docs/how-it-works/security-model/)),
-and every box in the diagram can restart without losing a session
+Farhelm splits into two parts ([the pieces](/docs/how-it-works/the-pieces/)). The **helm** runs inside the Farhelm app
+on your Mac, keeping your list of hosts and showing all your sessions in one window. A **supervisor** runs on each host
+(your Mac as well as any remote machine) and keeps that host's agents and their terminals running in the background.
+
+Remote hosts connect directly over SSH: nothing listens on the network, and traffic never passes through a relay
+([security model](/docs/how-it-works/security-model/)). Experimental
+[container sessions](/docs/agents/containerized-sessions/) follow the same model, running a supervisor and checkout
+inside rootless Podman on a Linux host. Because the helm and supervisors run independently, quitting Farhelm or
+restarting a supervisor does not interrupt running sessions
 ([what survives what](/docs/how-it-works/what-survives-what/)).
 
 ## Is this thing vibe coded?
@@ -87,5 +89,5 @@ AI is involved, I am optimizing for solving the problem with an acceptable quali
 
 ## Community
 
-Questions, ideas, or something that broke? Come talk on [Discord](https://discord.gg/G3bukxTjXR). The source and issue
+For questions, feedback, or bug reports, join the [Discord](https://discord.gg/G3bukxTjXR). The source code and issue
 tracker are on [GitHub](https://github.com/scode/farhelm).
