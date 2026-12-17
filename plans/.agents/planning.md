@@ -105,6 +105,13 @@ with these overrides on top of the skill's own rules:
   earlier run built.
 - The plan never edits `plans/`: its state moves only through the script, as `plans/.agents/executing.md`, "Executing
   one plan", describes.
+- Regular code and spec plans never include steps to edit user-facing docs pages under `website/src/content/docs/` or
+  `scripts/docs-shots/`, even if a TODO entry casually mentions docs or spec-compliance notes a page will go stale
+  (`website/AGENTS.md`, "Regular changes do not edit docs pages"); the sole docs-page exception is
+  `custom-agent-contract.md` for public custom-agent CLI contract changes (plus `website/CONTRACT.md` `[[docs]]`
+  mappings when product parts change). Where a change introduces a subtle gotcha or non-obvious nuance a docs refresh
+  could miss from the diff and `CONTRACT/`, the plan may include an optional pointer note in `website/docs-notes.d/`
+  (facts and pointers only, never draft copy).
 - The goal file has a `## Release note` section holding the maintainer's answer to the plan's release note question
   (`plans/.agents/planning.md`, "Asking the up-front questions on a local page"), in exactly the form
   `releasing/.agents/changelog.md`, "Plans' release notes", gives: the entry, word for word as the maintainer settled

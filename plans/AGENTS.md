@@ -97,6 +97,11 @@ The rules that follow from `plans/.agents/queue.md`, "States, and the script tha
   is a state change, made only by `queue hold` and `queue unhold`. `queue check --base main` enforces all of that before
   a planning PR lands.
 - Code PRs never touch `plans/`.
+- Code and spec plans never edit user-facing docs pages under `website/src/content/docs/` (except
+  `custom-agent-contract.md` when the public custom-agent CLI contract changes) or screenshot specs under
+  `scripts/docs-shots/` (`website/AGENTS.md`, "Regular changes do not edit docs pages"). Leave an optional factual
+  pointer note in `website/docs-notes.d/` only for non-obvious gotchas a docs writer could miss from the diff and
+  `CONTRACT/`.
 - `## Decisions` entries are part of the plan's goal: an entry wins over anything in the plan body it contradicts.
 
 ## Public-repo hygiene

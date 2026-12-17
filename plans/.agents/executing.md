@@ -40,13 +40,13 @@ careful rebase absorbs overlap of those kinds, and skipping plans over it left e
 
 Touching the same crate or the same file is not enough on its own either, and these shared bookkeeping files never
 count: `TODO.md`, `TRIAGE_OUTCOMES.md`, `TRIAGE_OUTCOMES_ARCHIVE.md`, `review_feedback_queue/` (its index and the
-feedback files PRs delete), `releasing/changelog.d/`, and `plans/`. Adding a schema version to the helm's or the
-supervisor's database never counts either: two plans that each append the next migration step (with its fresh-schema
-statements, version stamp and historical-schema fixtures) only collide at the end of the ladder, and whichever lands
-second renumbers its step at rebase (`.agents/careful-rebase.md`). Two plans that change the same table or column still
-conflict on that ground. Bumping the wire protocol version (`PROTOCOL_VERSION` in `farhelm-proto`) never counts for the
-same reason: two plans that each take the next number only collide on the constant, the test that pins it and the
-comments and spec sentences that cite the number, and whichever lands second moves past main's number at rebase
+feedback files PRs delete), `releasing/changelog.d/`, `website/docs-notes.d/`, and `plans/`. Adding a schema version to
+the helm's or the supervisor's database never counts either: two plans that each append the next migration step (with
+its fresh-schema statements, version stamp and historical-schema fixtures) only collide at the end of the ladder, and
+whichever lands second renumbers its step at rebase (`.agents/careful-rebase.md`). Two plans that change the same table
+or column still conflict on that ground. Bumping the wire protocol version (`PROTOCOL_VERSION` in `farhelm-proto`) never
+counts for the same reason: two plans that each take the next number only collide on the constant, the test that pins it
+and the comments and spec sentences that cite the number, and whichever lands second moves past main's number at rebase
 (`.agents/careful-rebase.md`). Two plans that change the same message variant, struct or field still conflict on that
 ground.
 
@@ -143,30 +143,34 @@ that changes GitHub. A failed `path` or `push` stops the flow before that step, 
    `AGENTS.md`, "Changelog fragments", asks for, describing what that PR built. Where what got built departs from the
    plan's entry (a renamed control, a part left out, a limitation the entry does not mention), the fragment's context
    paragraphs say how, so the release agent can flag the entry (`releasing/.agents/changelog.md`, "Plans' release
-   notes"). Never edit the section itself. On any qualifying PR, finish its ordinary code-review gate and resolve its
-   code-review findings before launching the spec-compliance review, so code fixes do not invalidate an already
-   completed spec review and force a repeat. Every PR that edits a spec file (a module's CONTRACT or INTERNALS, a
-   product part, a `SHARED/` contract, a manifest, or a `spec-lore/` HISTORY change that alters a maintainer
-   confirmation or retired ID) gets one complete spec-compliance review (`.agents/spec-compliance-review.md`, one per
-   shard when the routing is split, each told whether it is the lead, as its "Fan-out over shards" says) before the push
-   that first carries the edit, given the diff inputs that file's "Inputs" section names: the PR's base and head as git
-   commit ids, the goal file with its `## Decisions`, and its `## Spec compliance` section. On a PR that edits no spec
-   file, screen its actual effects against the plan's `## Spec compliance` `### Must change` list and
-   `.agents/spec-compliance-review.md`, "Checks beyond the verdicts" ("Co-change prompt": public interfaces, wire
-   messages, database schema, CLI surface, installer/updater): if a planned spec edit is missing, add it in this PR; if
-   an unplanned boundary or concern changed, or you are unsure whether an obligation changed, run this review even
-   without a spec edit. Ordinary code-only PRs need no step-8 spec review (normal code review and step 11 cover them).
-   That holds for every plan, including one whose goal file predates the review or does not mention it. Resolve findings
-   and decide the follow-up tier under `.agents/spec-compliance-review.md`, "Repeating a review": close purely local
-   wording, comment and history fixes without a review (Tier 0, without restarting ordinary code review, scope
-   reassessment or unaffected runtime checks); on an intermediate PR of a multi-PR plan, defer non-behavior spec or
-   `HISTORY.md` fixes with no newly routed paths (`--since <prev>` reports `newly_routed` empty) to step 11 (Tier 1a);
-   run a fresh blind delta review via `scripts/spec-for --diff <base>..<head> --since <prev>` when routing expanded or a
-   localized spec or code fix requires verification (Tier 1b); and run a full all-shard rerun only on root or category
-   1/2 rule changes, broad redesigns or broken coverage (Tier 2) — or block under step 10 when a finding needs the
-   maintainer or cannot be resolved within the plan. For a genuine one-PR plan, one spec review commissioned for both
-   step 8 and step 11 scopes (exact base, final candidate, full plan reconciliation, current `## Decisions` and complete
-   coverage) satisfies both steps.
+   notes"). Never edit the section itself. Do not edit user-facing docs pages under `website/src/content/docs/` (other
+   than `custom-agent-contract.md` for CLI custom-agent contract changes) or `scripts/docs-shots/` while executing a
+   code/spec plan (`website/AGENTS.md`, "Regular changes do not edit docs pages"); if a subtle gotcha would otherwise be
+   easy to miss from the diff and `CONTRACT/`, drop a brief pointer note in `website/docs-notes.d/` instead. On any
+   qualifying PR, finish its ordinary code-review gate and resolve its code-review findings before launching the
+   spec-compliance review, so code fixes do not invalidate an already completed spec review and force a repeat. Every PR
+   that edits a spec file (a module's CONTRACT or INTERNALS, a product part, a `SHARED/` contract, a manifest, or a
+   `spec-lore/` HISTORY change that alters a maintainer confirmation or retired ID) gets one complete spec-compliance
+   review (`.agents/spec-compliance-review.md`, one per shard when the routing is split, each told whether it is the
+   lead, as its "Fan-out over shards" says) before the push that first carries the edit, given the diff inputs that
+   file's "Inputs" section names: the PR's base and head as git commit ids, the goal file with its `## Decisions`, and
+   its `## Spec compliance` section. On a PR that edits no spec file, screen its actual effects against the plan's
+   `## Spec compliance` `### Must change` list and `.agents/spec-compliance-review.md`, "Checks beyond the verdicts"
+   ("Co-change prompt": public interfaces, wire messages, database schema, CLI surface, installer/updater): if a planned
+   spec edit is missing, add it in this PR; if an unplanned boundary or concern changed, or you are unsure whether an
+   obligation changed, run this review even without a spec edit. Ordinary code-only PRs need no step-8 spec review
+   (normal code review and step 11 cover them). That holds for every plan, including one whose goal file predates the
+   review or does not mention it. Resolve findings and decide the follow-up tier under
+   `.agents/spec-compliance-review.md`, "Repeating a review": close purely local wording, comment and history fixes
+   without a review (Tier 0, without restarting ordinary code review, scope reassessment or unaffected runtime checks);
+   on an intermediate PR of a multi-PR plan, defer non-behavior spec or `HISTORY.md` fixes with no newly routed paths
+   (`--since <prev>` reports `newly_routed` empty) to step 11 (Tier 1a); run a fresh blind delta review via
+   `scripts/spec-for --diff <base>..<head> --since <prev>` when routing expanded or a localized spec or code fix
+   requires verification (Tier 1b); and run a full all-shard rerun only on root or category 1/2 rule changes, broad
+   redesigns or broken coverage (Tier 2) — or block under step 10 when a finding needs the maintainer or cannot be
+   resolved within the plan. For a genuine one-PR plan, one spec review commissioned for both step 8 and step 11 scopes
+   (exact base, final candidate, full plan reconciliation, current `## Decisions` and complete coverage) satisfies both
+   steps.
 9. Before every push of a plan bookmark, confirm step 8's spec-review trigger and code-only screen still hold for the PR
    as amended (and, for a PR that already had a spec-compliance review, check any amendment since the last reviewed
    revision against `.agents/spec-compliance-review.md`, "Repeating a review", using Tier 0, Tier 1a, Tier 1b `--since`

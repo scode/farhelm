@@ -1,8 +1,9 @@
 # Editorial rules for the docs website
 
 How the pages on this site should read: who they are written for, which words they may use, and how they hand the reader
-from one page to the next. Reading this file is required before any change under `website/`; `AGENTS.md` says so too.
-The site's mechanics (link syntax, the sidebar, stub pages, formatting traps) are in `AGENTS.md` beside this file.
+from one page to the next. Reading this file is required before any change under `website/` (except dropping an internal
+pointer note in `website/docs-notes.d/`); `AGENTS.md` says so too. The site's mechanics (link syntax, the sidebar, stub
+pages, formatting traps) are in `AGENTS.md` beside this file.
 
 The goal is documentation that agents can mostly write and that still reads as if someone who cared wrote it. That only
 works if the maintainer's corrections stick, so this file is not a finished style guide. It grows from feedback on

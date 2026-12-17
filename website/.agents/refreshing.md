@@ -17,7 +17,10 @@ On a checkout of the latest main:
 
 1. Read `refreshed_through` and list what landed since: `git log <refreshed_through>..origin/main`. Read the diffs of
    everything a reader could notice, not just the titles: `feat`, `fix`, `perf` and `style` commits, changes to the
-   product parts of the spec tree, CLI changes, and the changelog sections and fragments.
+   product parts of the spec tree, CLI changes, and the changelog sections and fragments. Also read every note under
+   `website/docs-notes.d/` (other than `README.md`): treat those notes strictly as leads to investigate against the code
+   and `CONTRACT/`, and **never copy wording from a note** into the docs — understand what happened and author the
+   documentation fresh under `website/EDITORIAL_RULES.md`.
    `scripts/spec-for --diff <refreshed_through>..<the main commit you read up to>` lists the changed parts, with the
    docs pages mapped to each under its blast radius. Subagents split by commit range or by area do this reading well;
    check their headline claims against the code before acting on them.
@@ -34,10 +37,10 @@ On a checkout of the latest main:
    screenshots" in `docs/docs-shots/SPEC.md`, "Refreshing", which updates the shot specs, captures, and publishes. If
    nothing visible changed, say so and skip it.
 6. Set `refreshed_through` to the main commit step 1 read up to (not whatever main has become since) and `refreshed_at`
-   to today, in the same change as the page edits. Commits that landed on main during the refresh belong to the next
-   one; say which they are. Check with `dprint check` and `bun run build`, hand over preview links as
-   `website/AGENTS.md`, "Previews and reports", and `website/.agents/previewing.md` describe, and open the change as a
-   draft PR per the `jjstack` skill.
+   to today, and delete the consumed note files under `website/docs-notes.d/` (keeping `README.md`), in the same change
+   as the page edits. Commits that landed on main during the refresh belong to the next one; say which they are. Check
+   with `dprint check` and `bun run build`, hand over preview links as `website/AGENTS.md`, "Previews and reports", and
+   `website/.agents/previewing.md` describe, and open the change as a draft PR per the `jjstack` skill.
 
 ## With N boats
 

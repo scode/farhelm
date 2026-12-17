@@ -267,7 +267,15 @@ declarations themselves. The tool lists each path once, with its first reason in
 its own `also:` line (JSON `also_reasons`); in a diff, reasons only the base mapping gave are marked "(base mapping)".
 The labels say why a file was routed, not that every affected boundary was, so do not infer from a listing label that an
 edge disappeared or survived. Check that each affected boundary, including consumers outside the changed paths, still
-complies with the edited text, and list docs pages the change makes untrue.
+complies with the edited text.
+
+For user-facing docs pages under `website/src/content/docs/`, regular code and spec changes do **not** edit them
+(`website/AGENTS.md`, "Regular changes do not edit docs pages") — the sole docs-page exception that must co-change with
+code is `website/src/content/docs/docs/agents/custom-agent-contract.md` when the public custom-agent contract changes.
+Still check **Manifest honesty** above so `website/CONTRACT.md` maps changed product parts to the right docs pages for
+the next docs refresh. If a change makes a user-facing docs page untrue in a non-obvious way, report that as
+`record only` (and optionally suggest a brief pointer note in `website/docs-notes.d/`); never tag stale user-facing docs
+prose as `fix in this work`.
 
 **Co-change prompt.** If the diff changes a crate's `pub` items, protocol types or messages in `farhelm-proto`, a
 database schema or migration, the CLI surface (commands, flags, output agents parse), or an installer or updater layout,
@@ -409,11 +417,13 @@ Open the findings with one outcome, and tag every finding with the one it needs:
   product-part updates, mechanical checklist or internal-tooling updates, and wording alignments that obviously reflect
   settled or approved behavior), ambiguous intent the author can settle within the decisions already made, rule defects
   in wording or stale mechanism in rules the change edits, relies on or makes false, not-routed flags (fixed in the
-  manifest), manifest-honesty, blast-radius, spec-edit (on rules the change edits, relies on or makes false) and
-  comment-scope findings. They are fixed in the plan or the stack before delivery or landing.
+  manifest), manifest-honesty, blast-radius (excluding user-facing docs prose under `website/src/content/docs/` other
+  than `custom-agent-contract.md`), spec-edit (on rules the change edits, relies on or makes false) and comment-scope
+  findings. They are fixed in the plan or the stack before delivery or landing.
 - **record only**: complies verdicts, pre-existing disagreements the change does not depend on, rule defects in
-  unrelated pre-existing rules (including in a file whose manifest or another rule was edited), optional wording
-  suggestions, and proposed tests or lints. Nothing has to happen before the work goes on.
+  unrelated pre-existing rules (including in a file whose manifest or another rule was edited), user-facing docs pages
+  made stale by a code or spec change (for a dedicated docs refresh, or an optional `website/docs-notes.d/` note),
+  optional wording suggestions, and proposed tests or lints. Nothing has to happen before the work goes on.
 - **incomplete**: coverage the reviewer could not establish (see Inputs). The caller supplies what is missing and reruns
   the missing coverage per "Repeating a review".
 

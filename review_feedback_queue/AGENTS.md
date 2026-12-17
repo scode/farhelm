@@ -52,7 +52,8 @@ number, may name entries that now live in the archive; look them up there by hea
 Exception: when triage verifies that a finding is fully covered by behavior a rule of the module spec tree explicitly
 accepts (`review_feedback_queue/.agents/triage.md`, "Preparing each item", says when a rule accepts it), an existing
 `Planned` item in TODO.md, a plan in `plans/queue/` that has not landed and whose work fixes it, a known bug recorded in
-root `BUGS.md`, or a filter in `FILTER.md`, record the basis in the ledger and remove the feedback file and index entry
+root `BUGS.md`, a filter in `FILTER.md`, or out-of-scope user-facing docs staleness (`website/AGENTS.md`, "Regular
+changes do not edit docs pages"), record the basis in the ledger and remove the feedback file and index entry
 immediately. These items must not remain in the queue to be skipped repeatedly. Completing this queue cleanup does not
 mean the planned implementation is complete. A filter match likewise says nothing about whether the behavior is
 acceptable in code; it only means the finding is not worth triage.
