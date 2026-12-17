@@ -328,6 +328,10 @@ Each entry: trigger phrases, the file to read in full before the first action, a
   plans never edit `website/src/content/docs/` (except `custom-agent-contract.md`) or `scripts/docs-shots/`; leave
   optional gotcha notes in `website/docs-notes.d/` instead. Main docs work hands over preview links unasked; unattended
   runs and non-docs co-changes start none.
+- **User-facing text review** (any regular PR adding or changing user-visible in-app wording, and once at the end of a
+  plan before delivery): `.agents/user-facing-text-review.md`. Fence: hard-coded to `gemini-4-neon` (`high`) via
+  Antigravity (never substitute another model); runs once holistically at plan step 11 rather than per-PR; checks
+  in-application copy only against `website/EDITORIAL_RULES.md`.
 - **Screenshots, demo video, brand marks** ("refresh the README screenshot", "refresh the demo video", "refresh the docs
   screenshots", anything showing Farhelm's icon or name as a mark): `.agents/docs-media.md`. Fence: only the publish
   scripts push the screenshot refs; never commit captured media on main; never hand-edit the wordmark SVGs.

@@ -2,8 +2,10 @@
 
 How the pages on this site should read: who they are written for, which words they may use, and how they hand the reader
 from one page to the next. Reading this file is required before any change under `website/` (except dropping an internal
-pointer note in `website/docs-notes.d/`); `AGENTS.md` says so too. The site's mechanics (link syntax, the sidebar, stub
-pages, formatting traps) are in `AGENTS.md` beside this file.
+pointer note in `website/docs-notes.d/`); `AGENTS.md` says so too. Its "Every page is user facing", "Vocabulary", and
+"Rules from feedback" sections are also the authoritative vocabulary source for in-application UI copy
+(`.agents/user-facing-text-review.md`). The site's mechanics (link syntax, the sidebar, stub pages, formatting traps)
+are in `AGENTS.md` beside this file.
 
 The goal is documentation that agents can mostly write and that still reads as if someone who cared wrote it. That only
 works if the maintainer's corrections stick, so this file is not a finished style guide. It grows from feedback on
@@ -112,7 +114,11 @@ on while reviewing a draft are recorded the same way, per [Learning from feedbac
 - **managed checkout**: a fresh clone of a GitHub repository that Farhelm creates and manages for a session. (Confirmed
   by the maintainer, 2026-12-16.)
 - **trash**: where Farhelm moves a managed checkout when you delete its last session on a local or remote host, so you
-  can clean it up from the session list. (Confirmed by the maintainer, 2026-12-16.)
+  can clean it up from the session list. Say **trash** / **trashed**, never **archive** / **archived**. (Confirmed by
+  the maintainer, 2026-12-16.)
+- **folder trust**: letting an agent automatically trust a folder (running its repository hooks, settings, and commands)
+  without prompting. Say **folder trust** consistently rather than mixing "workspace trust" and "folder trust". (Settled
+  by the maintainer during the in-app wording pass, 2026-12-16.)
 - **approval dialog**: the prompt Farhelm shows when an agent asks to create, change, or delete sessions, edit launch
   templates, manage hosts, or open a link. Say "approval dialog", never "approval card" or "card". (Stated by the
   maintainer, 2026-12-16.)
@@ -144,6 +150,13 @@ on while reviewing a draft are recorded the same way, per [Learning from feedbac
   **session-owned sandbox**, **session-owned environment**: use the specific user-facing name instead (**your Mac** /
   **local host**, **remote host** / **SSH host**, **Tensorlake sandbox** / **sandbox session**, **container host** /
   **container session**). (Agreed by the maintainer, 2026-12-16.)
+- **archive**, **archived** (for Trash): say **trash** / **trashed**. (Settled by the maintainer, 2026-12-16.)
+- **workspace trust**: say **folder trust** consistently (except for Pi, which approves project settings and
+  extensions). (Settled by the maintainer, 2026-12-16.)
+- **before launch kinds**, **connection actor**, **host installation**, **in this helm's state**, **conversation
+  reporting**, **recorded permission**: internal implementation/spec terms; describe what happened for the user in plain
+  words (e.g. "created with an older version of Farhelm", "disconnected", "saved in Farhelm", "can't resume
+  conversations"). (Established during the in-app wording pass, 2026-12-16.)
 
 ## Cross-reference liberally
 
