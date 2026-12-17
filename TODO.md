@@ -308,6 +308,13 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 ## Immediate
 
+- **Fix session restarts with OMP.** Seen on 0.47.0 with an OMP session (running DeepSeek V4.1 Flash) that had already
+  answered several prompts, each turn ending with its time, token and cost summary: Restart stays greyed out, and
+  hovering it shows "Restart unavailable — for OMP sessions, Restart becomes available after the agent's first reply,
+  once the conversation is saved; until then, Replace starts the session over. (If Restart doesn't become available,
+  please send feedback from the Help (?) menu.)" Replace is the only option offered, even though the agent has replied
+  many times.
+
 ## Plan follow-ups
 
 - **Retire a direct-agent prompt box's put-back banner when `/model` or `/effort` empties it.** When a returned prompt
