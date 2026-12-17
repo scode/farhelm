@@ -1,311 +1,206 @@
 ---
 title: Launch templates
-description: Save launcher choices under a name, and apply them when you start a session.
+description: Save reusable session launcher setups, stack them together, and start them from the keyboard.
 sidebar:
   order: 2
 ---
 
 import Screenshot from '../../../../components/Screenshot.astro';
 
-A launch template is a set of [session launcher](/docs/using/start-a-session/) choices saved under a name. It holds
-only the choices you put in it, so templates combine: one can pick your usual agent and model, another the host and
-directory of a project, and applying both sets up the whole launch.
+A launch template is a named set of choices for the [session launcher](/docs/using/start-a-session/) — an agent and
+model, a host and folder, a GitHub repository, an initial prompt, or any subset of those. Applying a template does the
+same thing as making those choices by hand, and it only touches the fields the template defines. Anything a template
+leaves out keeps whatever is already in the launcher.
 
-## Make a template
+That makes partial templates the most useful way to organize them. Keep one template for how you like to run an agent
+(for example, Codex with a specific model and effort) and another for where a project lives (host and folder or
+repository), then stack them when you launch.
 
-<Screenshot
-  name="launch-templates/templates-button"
-  alt="The Templates button beside + (New session) above the session list, which opens Templates."
-/>
+Templates are shared across every host you manage, and Farhelm ships with none built in. Once a session starts, it keeps
+its own settings — editing or deleting a template later never changes existing sessions.
 
-<Screenshot
-  name="launch-templates/panel"
-  alt="The Templates list: choose a template to edit it, or use + New template to start another."
-/>
+## Save a setup as a template
 
-Choose **+ New template**, give it a unique name without spaces or other whitespace, then choose **Switches launcher to**: **Agent**, **Command**, or
-**Don't switch**. An agent or command template opens that tab when you apply it. **Don't switch** keeps the current tab
-and offers only the host, destination, and session name.
-
-Use **+ Add field** for each choice the template should make, then **Save**. Only the fields shown under **Sets** are
-applied; a field you remove with **✕** is left alone. A **Default** value resets that choice to the agent's default,
-which is different from leaving it out. An empty model input means the default model; otherwise you can type any model,
-with suggestions when the template sets an **Agent type**, earlier versions under **Older models**. Approvals and other offered choices follow that agent type.
-Without an agent type, every approval choice is offered, and applying the template is refused if the chosen agent does
-not offer that choice.
-
-An **Agent** template can also choose Bash or Zsh as its **Agent type** for a [shell session](/docs/agents/shells/).
-
-An agent template can also set a **Wrapper prefix**. Type the words that go before Farhelm's agent command, or leave
-the field empty to explicitly run without a wrapper. Removing the field with **✕** leaves the launcher's current prefix
-alone, including its remembered value. See [Agent wrappers](/docs/agents/agent-wrappers/) for the pass-through rules and
-why a prefix should not contain secrets.
-
-To reuse a first message, add **Initial prompt** and type it into the multiline box. Each new session started from the
-template receives that message; you can edit it in the launcher before starting. The field is offered for agents that
-accept an initial prompt, or while the template leaves the agent type unset. It is not offered for command templates.
-
-The destination can be a directory or a [managed checkout](/docs/using/start-a-session/#start-from-a-managed-checkout),
-chosen with the same **Folder** and **Managed checkout** control as the launcher. On an ordinary host, its directory
-moves to the trash when its last session is deleted. A model or a destination can stand on its own. Another template can
-supply the agent or host.
-
-The editor's **Host** field begins with a **Runs on** switch: **Existing host** with a host to choose,
-**New container** with a **Recipe** and a **Container host**, or **New sandbox** with a **Recipe**. Applying the
-template sets the destination in the launcher. The editor offers recipes that are not built yet and container
-hosts that cannot run containers right now, since those are checked when you launch; a removed container host or deleted
-recipe stays selected, marked unavailable, and the launcher refuses the template until you change it. In a new container or sandbox the folder
-is its home, and a managed checkout is cloned inside. Deleting its session removes the checkout permanently, without
-trash, unless another session still uses it; deleting the container or sandbox removes every checkout in it the same
-way. See [Container sessions](/docs/agents/containerized-sessions/) and
-[Give each session its own sandbox](/docs/using/tensorlake-sandboxes/#give-each-session-its-own-sandbox), which also
-covers the question Farhelm asks before creating a sandbox.
-
-A **Session name** can be a **Base name** or a **Fixed name**. When you apply a base name in the session launcher or a
-quick launch, or an agent starts a session from the template, a managed checkout uses it as-is when free, then adds `-2`, `-3`, and so on up to `-50` when taken. The
-session and its checkout directory get the same number, so you can launch the same setup repeatedly. A fixed name
-reports a clash instead. Names in existing templates are base names; a launch into an ordinary directory uses either
-kind as-is.
-
-Workspace trust comes from [agent trust settings](/docs/using/start-a-session/#workspace-trust). A trust
-choice saved in an older template is ignored and is removed when you save that template again.
-
-Templates belong to the helm, the program that shows you every host's sessions
-([The pieces](/docs/how-it-works/the-pieces/)), so you see the same ones whichever host you launch on. A template that sets a command still
-needs that command to exist on the host you launch on.
-
-## Quick launch
-
-The [keyboard shortcuts overview](/docs/using/keyboard-shortcuts/#launching) puts the launch keys in one place.
-In Farhelm, **? → Keyboard shortcuts** also shows which templates currently hold **⚡** and number keys.
-
-Mark a template with **⚡** to start it with Cmd+P on a Mac, or Ctrl+Shift+P on Linux. The session starts and is selected
-without opening the session launcher. Only one template is marked, and in the Templates list its bolt is filled amber
-while the others are outlines: selecting another template's bolt moves the mark, and selecting the filled one clears it.
-To mark an **Agent** template, set **Agent type** to an agent, Bash, or Zsh. A **Command** template needs a nonblank
-command. With **Don't switch**, it is judged as an agent launch.
-
-Choices the template leaves out use the defaults of **+** (New session), including the open session's destination and
-the [directory it starts in](/docs/using/start-a-session/#choose-where-it-runs), except that an open sandbox or container
-session does not make the quick launch start a new one like it: without a host from the template, it starts on the
-machine you are using. A template can start a fresh
-[managed checkout](/docs/using/start-a-session/#start-from-a-managed-checkout) this way too: marking it means you choose
-to create its new directory without first seeing the path. If Farhelm asks about YOLO or the launch
-[fails](/docs/using/start-a-session/#when-a-launch-fails), the session launcher opens with that setup and the question
-or error. A template that starts a new sandbox
-opens the launcher on [Create a sandbox for this session?](/docs/using/tensorlake-sandboxes/#give-each-session-its-own-sandbox)
-the same way, unless you have turned that question off. Marking it, or giving it a number key, does not skip the
-question. With no marked template, the shortcut opens
-Templates to help you choose one. Renaming keeps the mark; deleting clears it, and **Undo** restores only the template.
-
-The quick switcher's **Quick launch** row does the same thing. While the session launcher is open, the shortcut
-applies the marked template to the draft and leaves **Launch** to you. Other dialogs keep their keyboard shortcuts.
-
-To start any template by name, press Cmd+J on a Mac or Ctrl+Shift+J on Linux. This opens a template-only list: type part
-of a name, use ↑ and ↓ to choose, then press Enter. If you type the exact name, that template is highlighted. Each row
-shows its saved choices and any **⚡** or number shortcut. A row marked **opens New** opens the session launcher
-so you can finish the template's choices. The launcher also explains what's missing if your marked template no
-longer has what it needs to launch. Escape closes the list and returns focus to where you were. The shortcut does
-nothing while another dialog is open, including the session launcher.
-
-After a quick launch, Rename opens with the session's name selected while the agent is already starting. Enter keeps
-the name; typing replaces it, and Enter saves it. Escape or **Cancel** keeps the name too. Closing Rename takes you to
-the new terminal. This also happens for number shortcuts, combined launch sequences and the Cmd+J list, even when a template supplied
-the name. If the session launcher opened first, it already offered the name field and Rename does not open again.
-If you have clicked or typed elsewhere before the session starts, Farhelm leaves you where you are and skips Rename;
-rename the session from its row instead.
-
-In Settings under **Sessions**, **Name sessions on quick launch** turns this off. It is on by default. Naming a
-session this way leaves its managed checkout's directory unchanged: a directory created as `repo-N` keeps that name.
-
-## Number shortcuts
-
-Give a template a number key with the key button beside its **⚡**. Cmd+0–9 on a Mac, or Ctrl+Shift+0–9 on Linux,
-starts that template directly, with the same defaults and YOLO questions as [quick launch](#quick-launch). The key is the number's position on your keyboard; it does not use the numeric keypad.
-
-Each key belongs to one template, and a template has one key at most. Picking an occupied key moves it to this template;
-**No shortcut** removes it. Number keys and **⚡** are independent. Rename keeps the key; delete frees it, and
-**Undo** restores only the template. Pressing an unbound key from the session list opens Templates to help you set one. With the session launcher open, a bound key applies its template to your draft; an
-unbound key shows a message there. Other dialogs keep the keyboard.
-
-Any template can hold a number key, even one that only changes a model or directory. Pressed alone, a partial template
-opens the session launcher with its choices applied and a brief banner explaining how to combine it with other
-templates. Complete the setup there, or close it and use a [launch sequence](#combine-templates-from-the-keyboard).
-The **⚡** mark still needs a template that can launch on its own.
-
-Giving a template a number key also chooses to create any managed checkout it names without showing the path first,
-just as marking it with **⚡** does.
-
-## Combine templates from the keyboard
-
-Press Cmd+X on a Mac, or Ctrl+Shift+X on Linux, type template names separated by spaces, then press Enter.
-For example, Cmd+X, `myproject codex`, Enter starts `myproject`'s setup with `codex`'s choices applied on top. You can
-mix names with number keys: Cmd+X, Cmd+1, Cmd+5, Enter still combines keys 1 and 5, and bare number keys work too. The
-usual quick-launch chord adds your **⚡** template. Later templates win where their
-choices overlap, just as when you [apply templates in the launcher](#apply-templates-in-the-launcher).
-
-A full name with the same capitalization wins first, then a full name ignoring capitalization, then a unique name
-starting with what you typed. If several names match, or none do, Enter shows an explanation and leaves the whole
-sequence unapplied. Matching names appear beneath the amber pill as you type. Tab completes and queues a unique match;
-an exact name wins over longer names that start the same way. Backspace edits only the unfinished word, leaving queued
-templates alone. Inside a word, a number key adds its character to the word; with no word started, it queues that
-key's template. On keyboards where Shift types digits, Shift and a number key can start a name with a digit.
-
-New or renamed templates cannot contain whitespace. Older names with spaces keep working, including editing and delete
-Undo. Tab can queue one of them when the text before its first space identifies it uniquely. With both `my project` and
-`myproject` saved, reach `my project` by its number key or the launcher instead.
-
-A larger amber pill in the middle of the terminal shows your queued templates and the word you are typing, with a brief entrance and a soft glow.
-With no session open it sits in the middle of the main area; while the launcher is open it stays at the bottom so you
-can keep editing. There is no timeout. Escape cancels; clicking,
-leaving the Farhelm window or opening a dialog cancels too. Arrows and other shortcuts cancel and go to their usual target.
-While the sequence is active, typing stays out of the terminal. Enter with no templates queued cancels. Outside the session launcher, text fields keep the chord for themselves: Cmd+X still cuts on a Mac, and Ctrl+Shift+X starts no sequence there on Linux. In the
-launcher's own fields, a selection keeps that normal action; without selected text, the prefix starts a sequence.
-
-The combined setup starts directly, with the same defaults and YOLO questions as [quick launch](#quick-launch). If a
-template does not fit, the session launcher opens and names the template and choice that need attention. If the combined
-choices still do not make a complete setup, a banner says to complete it there. An unbound
-number opens Templates when you press Enter. With New, Clone, Replace with or Restart with open, Enter applies the queued templates
-to that draft instead of starting a session. The pill says **apply** there; an unbound key or template that does not fit
-shows a message below the command field and leaves that press's edits unapplied. Single number shortcuts and **⚡** still start
-immediately from the session list without the prefix.
-
-## Save a setup from the launcher
-
-When you have set up a launch in **New**, **Clone** or **Restart with**, choose **Save as template**, beside **Reset
-choices**.
+The fastest way to create a template is from a setup you already put together in the session launcher. Click **Save as
+template** at the bottom of the launcher when starting a session from **+** (New session), **Clone**, or **Restart
+with** (**Replace with** does not offer it).
 
 <Screenshot
   name="launch-templates/save-as-template"
-  alt="The save as template panel with a name typed and the agent and effort checked, with the name, checkboxes, and Save explained."
+  alt="The Save as template panel inside the session launcher, showing the template name field, a checklist of the current launch choices, and the Save button."
 />
 
-Agent, model and effort choices are checked when set, as are an initial prompt you typed and command choices. Approvals
-and a wrapper prefix are checked when you chose them; a host and directory only when you picked or typed them. A session
-name is checked after you type it or apply a template that sets it.
-A selected managed checkout's repository is checked too; unselected repository text is left out. Remembered defaults and
-a cloned session's host and directory stay available, but unchecked.
+Farhelm pre-checks the choices you explicitly set for this launch (and any chosen GitHub repository), while leaving
+remembered defaults unchecked so they do not slip into the template by accident. Template names must be unique and
+cannot contain spaces. Press `Enter` in the name field to save; saving opens the new template in **Templates** without
+starting a session.
 
-The session-name row offers **Base name** and **Fixed name** too. A name you typed starts on base; a name supplied by
-a template keeps that template's choice. Saving a numbered base keeps the original name: `app-review-2` is saved as
-`app-review`, ready to find the next free checkout when you use it again.
+To create a template from scratch or manage the ones you have, click **Templates** beside **+** (New session) above the
+session list.
 
-The template keeps the current **Agent** or **Command** tab and only the choices you check. **Cancel** or Escape
-returns to the setup without saving. **Save as template** is not offered in **Replace with**, for a session in a
-container or sandbox, or when the launcher is set to **New container** or **New sandbox**.
+<Screenshot
+  name="launch-templates/templates-button"
+  alt="The Templates button next to the + (New session) button above the session list."
+/>
 
 ## Edit a template
 
+The **Templates** dialog lists your saved templates on the left and opens the selected template's editor on the right.
+
 <Screenshot
-  name="launch-templates/edit-form"
-  alt="codex-deep selected for editing, with its agent switch, Codex, model, effort, add and remove controls, and Save button."
+  name="launch-templates/panel"
+  alt="The Templates dialog showing the + New template button above the list of saved templates on the left and the editor on the right."
 />
 
-Choose a template's row to open its editor. **Duplicate** opens an unsaved copy with a new name. Changes are saved only
-when you choose **Save**, which is greyed out until there is something to save; leaving an edited template asks
-whether to save, discard, or keep editing. Hidden formatting characters in a template's fields show as visible codes, and such a field cannot be edited in place: remove it with **✕** and add it again. A template name
-with hidden characters shows them the same way and stays unchanged until you choose **Replace name**, which clears it
-so you can type a new one. A template whose session name
-or command contains hidden or control characters still launches, but Farhelm refuses to save changes to it until you
-replace those fields. This includes joined emoji in a session name.
+Click **+ New template** to start from a blank editor, or pick any template in the list to change its fields.
 
-Changing **Switches launcher to** or the **Agent type** can make a field that is already set no longer fit. It stays
-visible with a message: change or remove it before saving. A stored template that sets agent or command choices
-but has no saved tab choice opens with that tab chosen and marked as **Unsaved changes**. Saving stores that choice;
-leaving without saving does not ask, and the template keeps applying as before.
+<Screenshot
+  name="launch-templates/edit-form"
+  alt="A saved template open in the Templates editor, showing its launcher tab choice, its configured agent, model, and effort fields, and the Add field button."
+/>
 
-If **Agent type** shows [Cursor](/docs/agents/cursor/#start-another-session) or
-[Grok (old)](/docs/agents/grok/#existing-grok-sessions) as **(not offered)**, choose another agent or remove the
-field with **✕** before saving. Check any commands, permissions and wrapper prefix too. You can't apply the template,
-even with [quick launch](#quick-launch), until you fix it. A sequence that includes it applies nothing, even if a
-later template picks another agent. The template keeps its shortcuts. In **Templates** you can still clear the filled **⚡** or
-choose [**No shortcut**](#number-shortcuts) to free its number key.
+- **Switches launcher to** decides what applying the template does to the launcher's tab: **Agent**, **Command**, or
+  **Don't switch**. Pick **Don't switch** for location-only templates (host, folder or repository, session name) that
+  should work with either tab.
+- **Fields**: a template can include any launcher choice — agent, model, effort, approvals (including custom flags),
+  wrapper prefix, initial prompt, command and resume command, host or sandbox/container destination, folder or GitHub
+  repository, and session name. Only add the fields you want the template to set.
+- **Wrapper prefix**: leaving the field out keeps whatever prefix is already in the launcher; setting a value replaces
+  it; adding the field and leaving it blank clears any remembered prefix.
+- **Initial prompt**: sent automatically on every launch from the template. When you apply the template in the session
+  launcher, you can still edit or clear the prompt before starting.
+- **Base name vs. fixed name**: a template's session name defaults to a **base name**. When you start a session in a
+  [managed checkout](/docs/using/start-a-session/#start-from-a-managed-checkout) and a folder with that name already
+  exists, Farhelm numbers both the session and its checkout folder (`-2`, `-3`, and so on, up to `-50`). Switch to
+  **fixed name** if you want Farhelm to insist on the exact name and report a conflict instead. In a regular folder, the
+  name is always used as written.
 
-**Delete** removes a template immediately. The **Undo** notice lasts about ten seconds while Templates stays open;
-choose it to restore the template, provided another template has not taken its name. An older template that no longer
-meets today's rules for saving, including one that still selects or declares Cursor or Grok (old), shows
-**Delete permanently** instead, and cannot be restored.
+Changes are only saved when you click **Save** (there is no autosave); leaving with unsaved changes asks whether to keep
+editing, discard, or save. **Duplicate** opens an unsaved copy (`<name>-copy`). **Delete** removes the template
+immediately and gives you about ten seconds to undo it before you close the dialog.
 
-A session remembers the choices it was launched with, not which templates supplied them, so editing or deleting a
-template never changes a session that already started from it.
+A template that targets a local or remote host stays tied to that specific machine's Farhelm setup — if you later
+replace that host with a different machine, applying the template warns that the host field no longer matches rather
+than silently launching on the wrong machine. Any command stored in a template still has to exist on the host where the
+session runs.
 
-## Apply templates in the launcher
+## Apply templates in the session launcher
+
+Open the [session launcher](/docs/using/start-a-session/) (`Cmd+N` or **+** (New session)) and type `tl:` in the search
+box to list your templates, followed by part of a name to filter them.
 
 <Screenshot
   name="launch-templates/apply"
-  alt="The launcher with tl: typed in the command field and three matching templates beside the form."
+  alt="The session launcher search box with tl: typed, listing matching saved templates below it."
 />
+
+You can also search templates with `tl:` in the quick switcher (`Cmd+K`); picking one there opens the session launcher
+with that template applied so you can review or tweak it first.
+
+Applying a second template stacks on top of the first, with the later template winning on any field both define. If a
+template supplies a base name for a managed checkout, the launcher shows the resolved name with a **From template ·
+numbered if taken** pill; typing your own name turns numbering off.
 
 <Screenshot
   name="launch-templates/applied"
-  alt="The form filled in by codex-deep and api-repo, ready to launch Codex on build-box in ~/src/api."
+  alt="The session launcher after applying two templates in sequence, showing the host and folder from one template and the agent, model, and effort from the other."
 />
 
-Click a template in the list beside the form to apply it. You can also type `tl:` in the command field and choose a
-match. This works in a narrow window too. The form shows the name of the last template you applied.
+If a template tries to set a field that does not fit the current launcher state — for example, a model while the
+launcher is on the **Command** tab, or a host or folder locked by **Replace with** or **Restart with** — Farhelm refuses
+the template, names the conflicting field, and leaves your current draft untouched.
 
-Templates apply in the order you choose them, and where two set the same choice, the later one wins. A template only fills in what it holds, so anything the launch still needs, such as the agent when no template picked one, you choose
-by hand as usual.
+## Quick launch
 
-You can also press the **⚡** shortcut, a bound number key, or a completed launch sequence while New, Clone, Replace
-with or Restart with is open. Several presses stack in order, and **Launch** remains your action. Your current field and search text
-stay in place unless a template switches tabs and removes that field. Focus then returns to the command field.
+Once you have templates you reach for constantly, you can launch them straight from the keyboard without opening the
+session launcher first.
 
-A template whose choices do not fit what the launcher holds is refused as a whole, with a message saying which choice
-did not fit: a model the chosen agent does not offer, for example, or an older template with a model and no saved tab
-choice while the launcher is on its **Command** tab. In **Replace with**, a template can name the session's own host
-and directory, but a different host or directory, or any repository, is refused. In **Restart with**, a template can repeat the current launcher tab, agent, host,
-directory or session name; changing one is refused. A first message is always refused when restarting.
+### The quick-launch mark (`Cmd+P`)
 
-## Templates and your agents
+In the **Templates** list, click the lightning bolt on a template to mark it as your default quick-launch template.
+Click another template's bolt to move the mark, or click the lit bolt to clear it. Only one template can hold the mark,
+and it must have enough information to launch on its own (an agent — with a registration selected for a custom agent —
+or a command).
 
-Agents on ordinary hosts can apply templates too, when they start sessions of their own with the `farhelm` command.
-This command combines two templates.
+Outside a dialog, press `Cmd+P` to start the marked template immediately without showing the session launcher (you can
+also run it from the **Quick launch** row in the quick switcher, `Cmd+K`). If no template is marked, `Cmd+P` opens
+**Templates** so you can pick one. While the session launcher is open, pressing `Cmd+P` applies the marked template to
+your current draft without launching.
 
-```sh
-farhelm agent create --template codex-deep --template api-repo
-```
+### The template list (`Cmd+J`)
 
-Here `api-repo` supplies the host and directory, so the command needs neither `--host` nor `--cwd`. Other options such
-as `--model` act as further changes after the templates, and `farhelm agent templates` lists the templates and what each
-sets.
+Press `Cmd+J` when no dialog is open to bring up a searchable list of all your templates (no `tl:` prefix needed). Each
+row shows any quick-launch bolt or assigned number shortcut, and partial templates carry an **opens New** tag. Press
+`Enter` or click a row to launch it directly — or, for a partial template, to open the session launcher with its choices
+filled in.
 
-An agent on an ordinary host can also use a template whose **Runs on** is a recipe. That starts a session in a new
-sandbox or container, and Farhelm
-[always asks you first](/docs/using/approve-agent-requests/#new-sandboxes-and-containers). An agent inside a sandbox or
-container can use only templates that set no host and no recipe, and cannot list or change templates
-([Agents in sandboxes and containers](/docs/using/approve-agent-requests/#agents-in-sandboxes-and-containers)).
+### What a direct launch fills in
 
-An agent on an ordinary host can start a fresh managed checkout with a template too, or give `farhelm agent create --gh acme/web` directly
-(`--github` is an alias). `--title "Fix parser"` names its directory `web-fix-parser`; without a title Farhelm picks
-the next free `web-N`. The approval card shows the repository and exact directory before starting it.
+If a quick-launched template omits a host or folder, Farhelm uses the same defaults as **+** (New session): the host of
+the session you are currently viewing (falling back to your Mac when you are viewing a sandbox or container session) and
+that host's last-used folder. If the launch needs [YOLO confirmation](/docs/using/start-a-session/#confirm-a-yolo-launch),
+is missing a required choice, or [fails to start](/docs/using/start-a-session/#when-a-launch-fails), Farhelm opens the
+session launcher with the template's choices already applied so you can finish or fix it.
 
-`farhelm spawn` always starts on the agent's own host and never makes a fresh checkout, so it refuses a template that
-sets a host or a managed checkout. `farhelm agent clone` of a session on an ordinary host copies its existing
-directory and takes no repository option; cloning a sandbox or container session starts a new one from the same recipe
-instead. On a host that asks before YOLO launches, an agent cannot use a template that makes the launch YOLO or a custom
-command ([Approve what agents do](/docs/using/approve-agent-requests/#yolo-sessions-and-custom-commands)).
+### Naming after a quick launch
 
-Agents on ordinary hosts can also create, edit, and delete templates with `farhelm agent template create`, `edit`, and `delete`.
-Create and edit accept `--gh`/`--github` for a managed checkout, or `--cwd` for an existing directory, and
-`--title-kind base` or `fixed` to choose the kind of session name.
-They can assign **⚡** with `--quick-launch` or a number with `--key 1` (using any digit from 1–9 or 0). An edit can
-remove the mark or key with `--no-quick-launch` or `--no-key`. Even a shortcut-only edit saves the whole template.
-If it still selects or declares Cursor or Grok (old), the agent must choose an available agent with `--agent` in the
-same edit. To clear the shortcut without changing the template, [use **Templates** yourself](#edit-a-template).
-Assigning a mark or key that belongs to another template moves it; the card tells you which template loses it.
-The **⚡** mark needs an agent, Bash or Zsh for an **Agent** template, or a nonblank command for a **Command** template.
-Without a saved launch kind, it is judged as an agent launch. A number key can select a partial template.
-`farhelm agent templates` shows these assignments alongside each template's choices.
-Each change shows you the whole template on a card first, command line included, and happens only if you allow it,
-unless you have told Farhelm not to ask for that agent's host ([Approve what agents
-do](/docs/using/approve-agent-requests/)). A change that leaves a wrapper prefix in a template always asks, on every
-host, because later launches from it treat the prefix as yours. An agent's edit cannot remove a choice from a template, so it never drops a
-command line the agent could not see.
+By default, when a direct launch starts a session without showing the launcher, Farhelm opens a brief naming prompt over
+the new session while the agent starts in the background. Type a new name and press `Enter`, or press `Enter` or
+`Escape` right away to keep the generated name and go straight into the terminal.
 
-NOTE: Templates are not a place for secrets. Every host your helm manages can read every template, command lines
-included.
+To skip this prompt altogether, turn off **Name sessions on quick launch** under **Sessions** in
+[Settings](/docs/using/settings/).
+
+## Number shortcuts
+
+You can bind up to ten templates to `Cmd+1` through `Cmd+9` and `Cmd+0`. In the **Templates** list, click a template's
+shortcut button and choose a digit (or **No shortcut** to clear it). Choosing a digit already held by another template
+moves the shortcut to the new one. Number shortcuts match the physical digit keys across the top row of your keyboard,
+not the numeric keypad.
+
+Each number shortcut works like `Cmd+P`: outside a dialog it launches the bound template directly (or opens
+**Templates** if that digit has no template assigned), and inside an open session launcher it applies the template to
+your draft.
+
+Unlike the quick-launch bolt, you can assign a number shortcut to a *partial* template — for instance, a template that
+only picks a host and folder. Pressing that shortcut on its own opens the session launcher with the template applied so
+you can pick an agent, or you can combine it with other templates using a sequence below.
+
+Renaming a template keeps both its quick-launch mark and its number shortcut. Deleting a template clears them, and
+undoing a delete does not restore either shortcut.
+
+## Combine templates from the keyboard
+
+To stack multiple templates without opening the launcher, press `Cmd+X` to start a template sequence. An amber pill
+appears showing the templates queued so far.
+
+Queue templates in the order you want them applied (later templates win on any overlapping field):
+
+- Press a bare number key (`1`–`9`, `0`) or its `Cmd+digit` shortcut, or press `Cmd+P` to queue your quick-launch
+  template.
+- Type a template name (or a unique prefix of one) and press `Space` to queue it, or press `Tab` to complete a unique
+  match. Matching template names appear below the pill as you type. While typing a word, number keys add digits to the
+  word rather than queueing a shortcut, and `Backspace` edits the word in progress.
+
+Press `Enter` to apply the queued templates in order and launch immediately. If the combined setup is still incomplete,
+hits a conflict, or requires YOLO confirmation, Farhelm opens the session launcher with the merged choices already
+filled in.
+
+Inside an open session launcher, `Cmd+X` works the same way except `Enter` applies the sequence to your current draft
+without launching. In a text field outside the launcher — or when text is selected in a launcher field — `Cmd+X` keeps
+its normal Cut behavior; in a focused session terminal it starts a sequence. While a sequence is active, typed keys
+never reach the session's terminal. Press `Escape`, click anywhere, or switch windows to cancel it.
+
+## Managing templates from an agent
+
+Agents can also create, edit, or delete launch templates and update their quick-launch mark or number shortcuts through
+the `farhelm agent` CLI. Every change goes through an [approval dialog](/docs/using/approve-agent-requests/) where you
+review and approve it before it takes effect.
 
 ## Next
 
-[Read the session list](/docs/using/session-list/) covers keeping track of the sessions you start.
+- [Start a session](/docs/using/start-a-session/) for every choice the session launcher offers, including
+  [choosing where a session runs](/docs/using/start-a-session/#choose-where-it-runs) and
+  [managed checkouts](/docs/using/start-a-session/#start-from-a-managed-checkout).
+- [Keyboard shortcuts](/docs/using/keyboard-shortcuts/) for a full summary of Farhelm's shortcuts.
+- [Agents](/docs/agents/) for agent-specific models, effort levels, and approval modes.

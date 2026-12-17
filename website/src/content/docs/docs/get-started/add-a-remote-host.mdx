@@ -1,124 +1,87 @@
 ---
 title: Add a remote host
-description: Add a Linux machine or Apple-silicon Mac over SSH, or create a Tensorlake sandbox host.
+description: Connect a Linux machine or remote Apple-silicon Mac to Farhelm over SSH.
 sidebar:
   order: 4
 ---
 
 import Screenshot from '../../../../components/Screenshot.astro';
 
-A remote host is a Linux machine or another Mac your Mac reaches over ssh. Once it is added, sessions can run there
-just as they do on your Mac, and they keep running on the host while your Mac sleeps or Farhelm is closed.
+Farhelm can run and monitor agent sessions on remote machines you reach over SSH. You add a host from the app on your Mac, and Farhelm installs and starts its [supervisor](/docs/how-it-works/the-pieces/) on that machine for you — no separate host-side install step, no root permissions, and no inbound ports to open beyond SSH.
 
-**Add host** offers **SSH** for a machine you already have, and **Tensorlake sandbox** to create a cloud host from a
-saved recipe. For the latter, follow [Tensorlake sandboxes](/docs/using/tensorlake-sandboxes/), which covers account
-setup, billing and suspension. The rest of this page covers **SSH**.
+If you want cloud sandboxes instead of your own SSH machines, see [Tensorlake sandboxes](/docs/using/tensorlake-sandboxes/).
 
-## What the host needs
+## What remote hosts are supported
 
-- Linux on an x86_64 or ARM (aarch64) machine, with systemd's services for your user account, which most distributions
-  have; or an Apple-silicon Mac without the Farhelm desktop app installed. Intel Macs are not supported. Farhelm needs no
-  root or sudo on either: everything it installs goes in your home directory.
-- SSH access from your Mac. For a regular SSH host, Farhelm uses your keys, agent, and the Host names in
-  `~/.ssh/config`. Check that destination by running `ssh <destination> true` in a terminal and completing any sign-in
-  it asks for.
-- Not BusyBox: hosts whose basic command-line tools come from BusyBox are not supported.
-- Your Mac downloads Farhelm for the host and copies it over ssh. The download starts at get.farhelm.io, which hands
-  the release files themselves over from GitHub, so your Mac needs to reach both. The host does not: it never needs
-  access to get.farhelm.io or GitHub.
+- **Linux** (`x86_64` or `aarch64`) with a working user-level `systemd` manager. Any mainstream distribution works; minimal BusyBox-only environments are not supported.
+- **Apple-silicon Macs** reachable over SSH. Intel Macs are not supported.
 
-## Add it
+If a remote Mac already has the Farhelm desktop app installed, Farhelm will not set up a second background supervisor on it, though it will connect to the desktop app's supervisor if one is already running.
 
-Choose **+** (Add host) on the navigation rail, the column of icons down the left edge of the sidebar.
+## Before you start
+
+Make sure you can already connect to the host with `ssh` from a terminal on your Mac, using whatever `user@host`, `~/.ssh/config` entry, keys, or agent setup you normally use. Farhelm uses your Mac's own OpenSSH client and connects directly to each host over your network — nothing relays your sessions through a third-party server (see [Security model](/docs/how-it-works/security-model/)).
+
+Have at least one coding agent installed on the remote host so you have something to launch there. See [Agents](/docs/agents/) for supported agents.
+
+## Add the host
+
+Down the left edge of the sidebar sits the **navigation rail**, the column of icons for your hosts, **Add host**, notifications, **Hosts**, and settings. Click **Add host** (`+`) to open the dialog.
 
 <Screenshot
   name="add-a-remote-host/add-button"
-  alt="The Add host button on the navigation rail."
+  alt="The navigation rail on the left edge of the sidebar with a callout pointing to the Add host plus button"
 />
+
+Enter the host's **SSH destination** and press **Add**.
 
 <Screenshot
   name="add-a-remote-host/add-dialog"
-  alt="The add host dialog with dev@new-box typed as the ssh destination, and what that field and the add button do."
+  alt="The Add host dialog with an SSH destination filled in, optional Tailscale host checkbox, optional alias field, and the Add button"
 />
 
-While Farhelm checks the destination over ssh, **Add** reads **Checking…**. The dialog also takes an optional alias:
-the name Farhelm shows for the host instead of its destination, everywhere except the host's details. You can change
-it later in the host's settings. An agent in one of your sessions can also ask to add a host. Its request waits as a
-card, and **Open add dialog** on it opens this same dialog with the agent's destination and alias filled in, and
-**Tailscale host** checked if the agent asked for it
-([Approve what agents do](/docs/using/approve-agent-requests/#host-changes)).
+A couple of options in the dialog that are worth knowing:
 
-If you reach the host through Tailscale, turn on **Tailscale host** before choosing **Add**. Enter its Tailscale node
-name, full Tailscale DNS name or IP address, with your SSH login if needed, such as `dev@build-box`. Tailscale must be
-running on your Mac,
-and the host must advertise the SSH key it uses. Farhelm uses those advertised keys to verify the connection. It
-connects straight to the host over your Tailscale network, so a jump host or proxy command in your ssh config for that
-name is not used; your SSH login and keys work as usual.
+- **Tailscale host**: tick this for a machine on your Tailscale network (tailnet). You can enter its Tailscale node name, Tailscale DNS name, or Tailscale IP (with an optional `user@` prefix). Farhelm resolves the peer through Tailscale on your Mac and verifies its SSH host key against the keys Tailscale advertises without touching your `known_hosts` file. The remote peer must advertise its SSH host key through Tailscale for this check to succeed.
+- **Alias (optional)**: a friendly name shown everywhere in Farhelm instead of the raw SSH destination (the full destination stays visible in the host's details).
 
-If the host asks for a verification code, a password, or a key passphrase, enter it in **Add host**. With regular SSH,
-you may also be asked to confirm an unfamiliar host key's fingerprint. Farhelm signs in once to check and set up the
-host, then signs in again for sessions. The second question can appear after **Add host** closes. A security-key touch instruction appears
-when SSH reports it. Keys held by your SSH agent can require a touch without a notice in Farhelm.
+If SSH asks for a password, key passphrase, verification code, unknown host key confirmation, or security-key touch, Farhelm shows the sign-in prompt right inside the **Add host** dialog. Your answer is passed straight to SSH and never stored or logged.
 
-If Farhelm is already running on the host (you set it up before, say), the host is added as it is and the dialog
-closes. If another Farhelm manages it, such as one on another computer, Farhelm first asks whether to **Take over**
-the host, even with **Set up new hosts without asking** turned on. Taking over leaves the host's sessions running, and
-the other Farhelm loses access to them until it takes the host back
-([Take over a host from another Farhelm](/docs/using/manage-hosts/#take-over-a-host-from-another-farhelm)). Otherwise Farhelm asks first, listing each step setup would take on the host with the paths it uses. **Copy
-plan** copies that list, and **Cancel** changes nothing on the host.
+## Review and confirm the setup plan
+
+Pressing **Add** only checks the host first. If a supervisor is already running for your user on that machine, Farhelm connects to it as-is without reinstalling or restarting anything. (If another Farhelm installation already owns that supervisor, Farhelm tells you and asks before taking it over.)
+
+If no supervisor is running yet, Farhelm shows a plan listing every file and background service it will create before making any changes.
 
 <Screenshot
   name="add-a-remote-host/setup-plan"
-  alt="What setup will create on the host, with its set up and set up, don't ask again buttons explained."
+  alt="The Set up host confirmation dialog listing the files and background service Farhelm will create inside the user's home folder, with Set up and Set up, don't ask again buttons"
 />
 
-Farhelm does not need tmux on the host. On a Linux host the list includes removing the copy of tmux that earlier
-versions of Farhelm installed there; on a host that never had one, that step has nothing to do
-([New terminals](/docs/using/new-terminals/#farhelm-no-longer-needs-tmux) has more). After you choose **Set up**, the
-dialog closes and setup runs: the host's mark on the [navigation rail](/docs/using/manage-hosts/) shows a ring until it
-is done. Setup progress also appears above your sessions, naming the current step; hover over that row to see every
-step, or select it to open the host's row in the host list, which **Hosts** at the foot of the navigation rail opens.
+Everything runs as your SSH user inside your home folder — `farhelm` goes under `~/.local/lib/farhelm`, state under `~/.local/state/farhelm`, and the background service is a user-level `systemd` unit on Linux or a per-user `launchd` job on a remote Mac. You can click **Copy plan** if you want the exact plain-text plan for your records.
+
+Your Mac's [helm](/docs/how-it-works/the-pieces/) downloads the matching supervisor release directly from `get.farhelm.io`, verifies its signature, and uploads it over SSH, so the remote host does not need direct access to `get.farhelm.io`.
+
+If you choose **Set up, don't ask again**, you can turn confirmations back on anytime in **Settings → Hosts** (see [Settings](/docs/using/settings/)).
+
+:::note
+
+On Linux, setup enables `systemd` lingering when the host allows it so the supervisor starts at boot (if lingering is refused, it starts when you log in). On a remote Mac, the `launchd` job restarts the supervisor after a crash, but after a reboot reconnecting over SSH does not load it automatically — open the host's menu in **Hosts** and choose **Update** to start it again.
+
+:::
+
+## Check that it is ready
+
+Once setup finishes, the host appears in the navigation rail and in **Hosts** (at the foot of the navigation rail).
 
 <Screenshot
   name="add-a-remote-host/connected-host"
-  alt="A remote host in the host list with its green connected dot explained."
+  alt="The Hosts view showing a connected remote host with a green status dot indicating it is ready for sessions"
 />
 
-The host now appears on the navigation rail, where choosing it shows only its sessions, and in the session launcher's
-host menu; see [Start a
-session](/docs/using/start-a-session/#choose-where-it-runs). On a Linux host, Farhelm runs as a service of your user
-account, so it and its sessions keep running after you disconnect. It starts again when the machine boots where the
-system allows that, and at your next login where it does not.
+When the dot turns green, the host is connected and available in the session launcher.
 
-On a remote Mac, setup places Farhelm's program in `~/.local/lib/farhelm` and its data in `~/.local/state/farhelm`.
-It creates a background job, `io.farhelm.supervisor`, with its file in `~/Library/LaunchAgents`. The setup question
-names those paths and the job before you confirm. The job runs Farhelm right away, keeps it running after you
-disconnect, and starts it again after a crash. After a reboot, choose **Update** from the host's `⋯` menu to start it
-again ([Manage hosts](/docs/using/manage-hosts/#update-a-host) covers that action). Automatic startup at screen login
-has not been verified. This does not change how the desktop app runs Farhelm on your own Mac.
+## Next
 
-To have Farhelm ask again before setting up a host, turn off **Set up new hosts without asking** under **Hosts** in the
-settings behind the gear at the foot of the navigation rail; [Manage hosts](/docs/using/manage-hosts/) has the rest of a host's settings.
-
-## If something goes wrong
-
-- When a host asks you to sign in, when Farhelm opens or after a connection drops, an amber key on its mark on the
-  navigation rail and a row above your sessions tell you. Choose **Answer** to see the question. If it expired, you
-  cancelled it, or signing in failed, choose **Sign in** to try again. **Update**, **Uninstall**, **Re-run** and
-  automatic updates can ask the same way before they start ([Sign in to a host](/docs/using/manage-hosts/#sign-in-to-a-host)). To silence the
-  chime, turn off **SSH sign-in** under **Settings → Notifications**.
-- When a regular SSH connection fails, check that `ssh <destination> true` works in a terminal. For a Tailscale host,
-  check that Tailscale is running and the destination is a node name, full Tailscale DNS name or IP address on your
-  Tailscale network.
-- A Linux host without systemd's services for your user account cannot be set up automatically, and the dialog says so.
-- A Mac with the Farhelm desktop app installed cannot be set up, updated or uninstalled over SSH. If Farhelm is already
-  running there, adding the host still uses it as it is. If a Mac lacks a command needed for setup, the dialog names the
-  missing command.
-- When setup fails partway, the host appears above your sessions with **Details**, and its mark on the navigation rail
-  shows a warning. Choose **Details** to open the host list at that host and see which step failed. **Re-run** in its
-  `⋯` menu tries again.
-- Adding a destination that is already in your host list is refused, and the dialog names that host. To set it up
-  again, use **Update** in its `⋯` menu, or **Re-run** if its setup failed.
-
-Next: [Start a session](/docs/using/start-a-session/), or, to remove Farhelm later,
-[Uninstall Farhelm](/docs/get-started/uninstall/).
+- [Start a session](/docs/using/start-a-session/) to launch an agent on your new remote host.
+- [Manage hosts](/docs/using/manage-hosts/) to customize its alias, icon, permissions, credentials, or updates later.

@@ -36,7 +36,7 @@ SHOTS = [
         annotations=[
             # Above the bar, over the terminal's empty lower half: under it is only the window's edge.
             Callout("id:session-details-directory",
-                    "Click to copy the session's directory, or next to it, the command it runs.", side="top", dx=40),
+                    "Click the folder path or command to copy it.", side="top", dx=40),
         ],
         max_width=930,
     ),
@@ -46,7 +46,7 @@ SHOTS = [
         ["id:session-terminal-tab-agent", "id:session-terminal-add"],
         annotations=[
             Callout("id:session-terminal-add",
-                    "Opens a shell in the session's directory, as another tab beside the agent.", side="bottom", dx=60),
+                    "Open an extra shell tab in the session's folder (Cmd+T).", side="bottom", dx=60),
         ],
         max_width=930,
     ),
@@ -58,8 +58,8 @@ SHOTS = [
         ["id:terminal-file-disclosure", "id:session-header-stop"],
         annotations=[
             Callout("id:terminal-file-disclosure",
-                    "Hover a path to check it on the session's host: which host, the full path, and its size. Click to "
-                    "download it.", side="right", dx=40),
+                    "Hover any file path to inspect its host, full path, and size. Click to download.",
+                    side="right", dx=40),
         ],
         max_width=930,
     ),

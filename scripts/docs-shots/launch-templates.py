@@ -98,7 +98,7 @@ SHOTS = [
         ["id:templates-button", "id:new-session-button"],
         annotations=[
             # Below the button: from the right, the arrow would land on the + (New session) button beside it.
-            Callout("id:templates-button", "Opens Templates, where you create, edit and delete templates.",
+            Callout("id:templates-button", "Open Launch templates to create, edit, or delete reusable setups.",
                     side="bottom", dy=60),
         ],
         max_width=930,
@@ -111,8 +111,8 @@ SHOTS = [
         park="id:templates-frame-title",
         annotations=[
             # The empty editor gives this callout room without hiding the template rows.
-            Callout("id:templates-new", "Start a new template here, or choose a row below to edit one.", side="right",
-                    dy=35),
+            Callout("id:templates-new", "Create a new template here, or click an existing row below to edit it.",
+                    side="right", dy=35),
         ],
     ),
     Shot(
@@ -124,11 +124,11 @@ SHOTS = [
             # Both callouts sit in the list's empty space below its rows, so the selected template stays visible beside
             # the editor's fields, removal buttons and footer.
             Callout("id:templates-switch",
-                    "Applying this template opens the Agent tab with Codex, this model and this effort.", side="left",
+                    "This template fills the Agent tab with Codex, this model, and High effort.", side="left",
                     dy=220),
             Callout("id:templates-add",
-                    "Add only the choices this template should make. Fields not shown stay as they are.", side="left",
-                    dy=30),
+                    "Add only the fields you want to set. Unset fields stay untouched so templates can stack.",
+                    side="left", dy=30),
         ],
     ),
     Shot(
@@ -137,10 +137,10 @@ SHOTS = [
         ["id:launcher-search", "id:launcher-search-results"],
         park=LAUNCHER_PARK,
         annotations=[
-            Callout("id:launcher-search", "tl: lists your templates. Type part of a name to narrow the list.",
+            Callout("id:launcher-search", "Type tl: to list and filter your launch templates.",
                     side="left"),
             Callout("id:launcher-search-option-template-8-api-repo",
-                    "Choosing one makes its choices in the launcher, just as if you had made them by hand.",
+                    "Applying a template fills in only the fields it defines.",
                     side="left", dy=60),
         ],
         # Keep the query, the choices beside the form and their notes together as a compact crop.
@@ -156,7 +156,7 @@ SHOTS = [
             Callout("id:launcher-host",
                     "api-repo sets build-box and ~/src/api.", side="left"),
             Callout("id:launcher-effort-row",
-                    "codex-deep sets Codex, the model and effort. Change any choice before you launch.",
+                    "codex-deep sets Codex, model, and effort. You can adjust any field before launching.",
                     side="bottom", dy=50),
         ],
     ),
@@ -168,12 +168,12 @@ SHOTS = [
         park="id:save-template-choices-heading",
         annotations=[
             # Down the left of the launcher, each level with what it explains.
-            Callout("id:save-template-name", "A new name. One already in use is refused.", side="left", dy=-20),
+            Callout("id:save-template-name", "Give the template a unique name (no spaces).", side="left", dy=-20),
             Callout("id:save-template-field-agent",
-                    "Checked: the choices you made for this launch. Tick or untick each one; the template keeps only "
-                    "what is ticked.", side="left", dy=20),
+                    "Only checked fields are saved into the template. Uncheck anything you want to keep flexible.",
+                    side="left", dy=20),
             Callout("id:save-template-save",
-                    "Saves the template, closes the launcher and opens the template in Templates. Nothing is launched.",
+                    "Saves the template and opens it in Templates without starting a session.",
                     side="left", dy=110),
         ],
     ),

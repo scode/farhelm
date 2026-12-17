@@ -116,7 +116,7 @@ SHOTS = [
         ["id:new-session-button", "id:session-status"],
         annotations=[
             # Above the button's row, over the terminal, so it covers neither the neighbouring controls nor the list.
-            Callout("id:new-session-button", "Opens the session launcher, where every session starts", side="right",
+            Callout("id:new-session-button", "Open the session launcher (Cmd+N).", side="right",
                     dy=-70),
         ],
     ),
@@ -141,17 +141,16 @@ SHOTS = [
             # Three callouts down the left margin, nudged apart so the arrows stay level with their controls; the
             # host's sits to its right, in the empty space beside the host menu.
             Callout("id:launcher-destination",
-                    "Folder starts in a directory that already exists; Managed checkout clones a GitHub repository "
-                    "into a new one.", side="left", dy=-70),
+                    "Folder uses an existing folder; Managed checkout clones a GitHub repo into a fresh one.",
+                    side="top", dx=-60, dy=-15),
             Callout("id:launcher-host",
-                    "The host the session runs on. Starts on the host of the session you have open.", side="right"),
+                    "Host to run on. Defaults to the host of the session you have open.", side="left", dy=-20),
             Callout("id:launcher-folder",
-                    "The directory the agent starts in. ~ is your home on that host, not on the machine in front of "
-                    "you.", side="left", dy=75),
+                    "Starting folder on the chosen host. ~ is your home folder on that host, not your Mac.",
+                    side="right", dx=90, dy=80),
             Callout("id:launcher-folder-list",
-                    "Opens on a click or ↓: up to eight recent directories on this host, newest first; typing filters "
-                    "them. Home is ~ on that host, Local home ~ on the machine in front of you.", side="left",
-                    dy=100),
+                    "Click or press ↓ for recent folders on this host. Type to filter; Local home jumps back to ~ on "
+                    "your Mac.", side="left", dy=100),
         ],
     ),
     Shot(
@@ -161,11 +160,11 @@ SHOTS = [
         park=LAUNCHER_PARK,
         annotations=[
             Callout("id:checkout-folder",
-                    "Asked once: where managed checkouts go on every host without its own. ~ is each host's own home, "
-                    "and Farhelm creates the directory on first use.", side="left"),
+                    "Asked once: default folder for managed checkouts on hosts without their own. Farhelm creates it "
+                    "on first use.", side="left"),
             Callout("id:checkout-folder-save",
-                    "Saves the default. Change it later in Settings → Checkouts, or give a host its own in its "
-                    "settings.", side="left", dy=40),
+                    "Saves the default. Change it later in Settings → Checkouts, or override it per host.",
+                    side="left", dy=40),
         ],
         max_width=930,
     ),
@@ -178,13 +177,12 @@ SHOTS = [
             # In the empty margin right of the launcher: dx keeps the arrows visible, dy keeps the boxes, each taller
             # than its row, from touching.
             Callout("id:launcher-harness",
-                    "Pick the agent first. Nothing is chosen when the launcher opens, and the choices below change to "
-                    "what that agent offers.", side="right", dx=60, dy=-60),
+                    "Choose an agent. The model, effort, and permission options below update for that agent.",
+                    side="right", dx=60, dy=-60),
             # Below the controls so the callout leaves the Model, Effort and Permissions row readable.
             Callout("id:launcher-model-row",
-                    "Which model. Harness default leaves it to the agent's own setting. Type a family such as sol "
-                    "and press Enter for its latest model, or any model ID the list doesn't show.",
-                    side="bottom", dy=50),
+                    "Leave blank for the agent's default, type a family name like sol for its latest model, or enter "
+                    "any model ID.", side="bottom", dy=50),
         ],
     ),
     Shot(
@@ -195,12 +193,11 @@ SHOTS = [
         annotations=[
             # Arrows to the choices themselves rather than the rows' blank space; the boxes share the margin right of
             # the launcher.
-            Callout("id:launcher-effort-High", "How much effort the model puts in. Default leaves it to the agent.",
+            Callout("id:launcher-effort-High", "Reasoning effort. Default leaves it to the agent.",
                     side="right", dx=160, dy=-130),
             Callout("id:launcher-permissions",
-                    "Guarded lets the agent approve its own actions through a safety check, which can still refuse or "
-                    "ask you. YOLO skips those checks: the agent runs commands and changes files without asking. "
-                    "Custom passes your own flags and counts as YOLO.", side="right", dx=600, dy=120),
+                    "Guarded keeps safety checks on. YOLO skips approval prompts so the agent runs freely. Custom "
+                    "passes your own flags (treated as YOLO).", side="right", dx=600, dy=120),
         ],
     ),
     Shot(
@@ -211,10 +208,10 @@ SHOTS = [
         park=LAUNCHER_PARK,
         annotations=[
             Callout("id:launcher-search",
-                    "Type to find anything the launcher can set: hosts, agents, models, directories, recent setups.",
+                    "Search hosts, agents, models, folders, templates, or recent setups.",
                     side="left"),
             Callout("id:launcher-search-option-agent-6-Claude",
-                    "Enter takes the highlighted result. Once the field is empty, Enter launches your setup.",
+                    "Press Enter to apply the highlighted match. When the field is empty, Enter launches.",
                     side="left", dy=75),
         ],
         max_width=900,
@@ -227,8 +224,7 @@ SHOTS = [
         park=LAUNCHER_PARK,
         annotations=[
             Callout("id:launcher-search",
-                    "name: makes the words a session name even when they match another choice, such as the Claude "
-                    "agent.", side="left"),
+                    "Prefix with name: to set the session name even if the word matches an agent.", side="left"),
         ],
         max_width=900,
         max_height=280,
@@ -241,9 +237,9 @@ SHOTS = [
         annotations=[
             Highlight("id:launcher-recent-0", pad=3),
             Callout("id:launcher-command-navigation",
-                    "With the field empty, press ↓ to move into Recent. Enter launches the highlighted setup.",
+                    "With search empty, press ↓ to browse Recent setups and Enter to launch.",
                     side="left", dy=-22),
-            Callout("id:launcher-recent-0", "Click a setup to fill in the form.", side="left", dy=80),
+            Callout("id:launcher-recent-0", "Click any recent setup to fill the form.", side="left", dy=80),
         ],
         max_width=900,
     ),
@@ -254,10 +250,10 @@ SHOTS = [
         park=LAUNCHER_PARK,
         annotations=[
             # Side by side below the answers, clear of the question's text.
-            Callout("id:prompt-confirm", "Starts this launch. The host still asks next time.", side="bottom", dx=-40,
-                    dy=40),
+            Callout("id:prompt-confirm", "Launch YOLO once. This host will still ask next time.", side="bottom",
+                    dx=-40, dy=40),
             # Alternative 0 is Start guarded session instead, which Codex offers; 1 is the host-wide answer.
-            Callout("id:prompt-alternative-1", "Starts it, and this host stops asking from now on.", side="bottom",
+            Callout("id:prompt-alternative-1", "Launch YOLO and stop asking on this host.", side="bottom",
                     dx=-110, dy=40),
         ],
         max_width=930,
@@ -270,7 +266,7 @@ SHOTS = [
         park="id:host-count",
         annotations=[
             Callout("id:host-menu-settings",
-                    "Each host's own settings, including whether it asks before YOLO launches", side="right"),
+                    "Open host settings, including YOLO and agent-request permissions.", side="right"),
         ],
     ),
     Shot(

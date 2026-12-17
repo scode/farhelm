@@ -33,11 +33,11 @@ def nothing(bridge):
 # first is settled per run (`statuses`).
 STATUS_CALLOUTS = [
     Callout(f"id:session-item-{{session:{WAITING}}}",
-            "Waiting: the agent is asking you something. Answer it in its terminal.", side="right"),
+            "Waiting: the agent needs your input. Answer it in its terminal.", side="right"),
     Callout(f"id:session-item-{{session:{UNREAD}}}",
-            "Idle and unread: it finished since you last looked. Opening it marks it read.", side="right"),
+            "Idle (unread): finished since you last looked. Opening it marks it read.", side="right"),
     Callout(f"id:session-item-{{session:{EXITED}}}",
-            "Ended: the agent quit, here with exit code 0. Its terminal stays readable.", side="right"),
+            "Exited: the agent ended (exit code 0). Its terminal stays open to read.", side="right"),
 ]
 
 
@@ -90,20 +90,19 @@ SHOTS = [
             # without covering other rows.
             Callout(
                 f"id:session-seen-{{session:{WAITING}}}",
-                "Status: a pulsing green circle while the agent works, a red triangle when it waits for you, a blue "
-                "diamond when it finished since you last looked, a grey ring once you have.",
+                "Status: pulsing green circle while working, red triangle when waiting, blue diamond when finished "
+                "unread, grey ring once read.",
                 side="top", dx=520, dy=-20,
             ),
             Callout(
                 f"id:session-row-{{session:{WAITING}}}-agent",
-                "Which agent, and its permissions: an amber slashed shield is YOLO; a green shield is guarded, where a "
-                "safety check can refuse an action or ask you.",
+                "Agent and permissions: amber slashed shield is YOLO; green shield is Guarded (safety checks on).",
                 side="right", dx=70, dy=85,
             ),
-            # Keep the box below the host and directory line so its arrow clears both callouts to the right.
+            # Keep the box below the host and folder line so its arrow clears both callouts to the right.
             # The left shift keeps the navigation rail's foot in the crop.
-            Callout(f"id:session-row-{{session:{WAITING}}}-place", "The host and directory it runs in.", side="bottom",
-                    dx=-90, dy=10),
+            Callout(f"id:session-row-{{session:{WAITING}}}-place", "The host and folder the session runs in.",
+                    side="bottom", dx=-90, dy=10),
         ],
         max_width=930,
     ),
@@ -123,14 +122,14 @@ SHOTS = [
         annotations=[
             # The menu stays closed: its choices carry their own descriptions, and opening it hides the status filter.
             Callout("id:session-order",
-                    "The list's order. Click it for Recently active, Newest created or Title A–Z, or for Compact: one "
-                    "line per session.", side="right", dx=320),
+                    "Sort order: Recently active, Newest created, or Title A–Z, plus Compact view (one line per "
+                    "session).", side="right", dx=320),
             Callout("id:session-status",
-                    "Show only running, waiting or idle sessions. Ended sessions appear under All.", side="right",
+                    "Filter by running, waiting, or idle. Ended sessions appear under All.", side="right",
                     dx=40, dy=120),
             # Below the rail's top rather than beside it, so its arrow runs up the rail instead of across the list.
             Callout("id:host-rail-host-{host:local}",
-                    "Show only this host's sessions; All above it shows every host.", side="bottom", dx=120, dy=300),
+                    "Filter to this host's sessions; All above shows every host.", side="bottom", dx=120, dy=300),
         ],
         max_width=930,
     ),
@@ -139,9 +138,9 @@ SHOTS = [
         row_menu,
         [f"id:session-item-{{session:{UNREAD}}}", "id:session-menu"],
         annotations=[
-            Callout("id:session-menu-rename", "Give the session a name you will recognize.", side="right"),
-            Callout("id:session-menu-seen", "Mark it read, or unread again to come back to later.", side="right",
-                    dy=90),
+            Callout("id:session-menu-rename", "Rename the session.", side="right"),
+            Callout("id:session-menu-seen", "Toggle read/unread to flag sessions you want to come back to.",
+                    side="right", dy=90),
         ],
         max_width=930,
     ),
@@ -152,8 +151,8 @@ SHOTS = [
         annotations=[
             # Up and right, into the terminal's space, so the box covers neither the heading's buttons nor the list.
             Callout("id:checkout-trash-button",
-                    "Managed checkouts whose last session was deleted. The lid opens and a count shows while it holds "
-                    "any.", side="right", dx=160, dy=-70),
+                    "Trash for deleted managed checkouts. The count shows how many are waiting to be cleaned up.",
+                    side="right", dx=160, dy=-70),
         ],
         max_width=930,
     ),
@@ -169,7 +168,7 @@ SHOTS = [
             # The delete buttons get no callout: they sit at the dialog's top and right edges, where a callout would
             # cover the listing or the dialog's own explanation, so the page's text explains them instead.
             Callout("id:trash-folder-{host:build-box}-0",
-                    "Where each host keeps them. Copy out anything you want back before deleting.", side="bottom",
+                    "Folder path on each host. Copy out anything you want to keep before deleting.", side="bottom",
                     dx=-40, dy=60),
         ],
     ),

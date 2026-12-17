@@ -1,28 +1,59 @@
 ---
 title: OMP
-description: "What is specific to running OMP (oh-my-pi) under Farhelm."
+description: Launch options, Guarded write mode, conversation tracking, and caveats for OMP sessions in Farhelm.
 sidebar:
   order: 10
 ---
 
-The [support matrix](/docs/agents/) is the main reference for what Farhelm does with OMP. This page only adds what is
-specific to OMP.
+OMP (`omp`, the `@oh-my-pi/pi-coding-agent` CLI) runs in Farhelm with Guarded mode by default,
+[session restart](/docs/using/stop-restart-resume/) support, and basic activity status.
 
-## Gotchas and quirks
+## Launch choices
 
-- Guarded uses `--approval-mode write`, automatically approving workspace edits and asking before other actions. The
-  separate approve choice asks before every tool action. Project rules and plugins can loosen either; see
-  [Permission modes](/docs/agents/#permission-modes).
-- New OMP launches default to Guarded unless you chose another mode or the launcher remembered one. Farhelm does not
-  recognize OMP's approval prompts: a session waiting for your approval still shows as running or idle, with no waiting
-  alert.
-- After `/new`, the new conversation can be restarted right away, before OMP has replied to it.
-- OMP matches model names loosely: a typo or a retired model name can quietly start a different model instead of
-  failing. If the exact model matters, check it in OMP itself after launch.
-- Farhelm can follow the conversation when OMP is run as `omp` (installed with npm or Bun), through `bun x`, or as OMP's
-  compiled binary. An `npx` launch runs, but on Debian, Ubuntu and other Linux systems whose `sh` is dash, Farhelm
-  cannot follow its conversation, so **Restart** stays greyed out; elsewhere, including macOS, `npx` is untested. A
-  [wrapper prefix](/docs/agents/agent-wrappers/) must `exec` the OMP command; a resident wrapper or Node launcher runs
-  it normally, but **Restart** stays greyed out.
-- Restart refuses, rather than starting fresh, when OMP has compressed the conversation's file into a `.jsonl.gz`
-  archive, or has moved it and not yet said where. Replace the session to start over.
+Open the [session launcher](/docs/using/start-a-session/#choose-the-agent-and-how-it-runs) and pick **OMP**:
+
+- **Model**: Optional. Leave it blank to use OMP's own configured default, or pick one of Farhelm's suggested OpenRouter
+  models (or type any OpenRouter model ID). Explicit model choices are passed with `--provider openrouter`.
+- **Effort**: Optional. Choose from seven thinking levels (**Off**, **Minimal**, **Low**, **Medium**, **High**,
+  **xhigh**, or **Max**, passed through `--thinking`), or leave it on **Default**. OMP's own `auto` thinking level is
+  not offered in the launcher.
+- **Permissions**: **Guarded** is selected by default — OMP's write mode (`--approval-mode write`), which approves edits
+  inside your folder automatically and asks before other actions. You can also pick **YOLO** (`--approval-mode yolo`),
+  **Approve** (`--approval-mode always-ask`, asks before every tool action), or **Custom** permission flags. See
+  [permission modes](/docs/agents/#permission-modes).
+- **Initial prompt**: Supported. You can
+  [supply the first message](/docs/using/start-a-session/#supply-the-first-message) in the launcher.
+
+## Restart and Session file
+
+Farhelm tracks OMP's conversation through a bundled extension loaded at launch (see
+[how Farhelm tracks agent conversations](/docs/how-it-works/agent-hook-injection/)). **Restart** normally becomes
+available after OMP's first reply — or right away after `/new`, which OMP saves immediately.
+
+To open an existing OMP conversation, expand **More options** and enter its **Session file** path (see
+[Continue a conversation you know](/docs/using/start-a-session/#continue-a-conversation-you-know)). Relative paths are
+resolved from the session's folder, and `~` is not expanded.
+
+Before resuming, Farhelm checks that the recorded session file still exists and still matches the conversation. If the
+file was moved, deleted, compressed to `.jsonl.gz`, or stored outside a regular session file, Farhelm withdraws
+**Restart** rather than silently starting a fresh conversation.
+
+## Status detection
+
+OMP uses Farhelm's basic activity detection: the [session list](/docs/using/session-list/) shows **Running** while
+output near the bottom of the terminal is changing and **Idle** once it settles. Farhelm does not detect a **Waiting**
+state for OMP, so approval prompts in **Guarded** or **Approve** mode show as **Idle** once the screen stops moving.
+
+## Caveats
+
+- **Wrappers and process layout**: Farhelm only accepts conversation tracking from the foreground OMP runtime
+  (Bun-executed or compiled `omp`) under the session's terminal. Running OMP through Node, an unrecognized
+  [agent wrapper](/docs/agents/agent-wrappers/), or an `npm` script on a host where `/bin/sh` is `dash` (which leaves an
+  extra `sh -c` process running above OMP) works as a terminal session, but **Restart** stays unavailable. If you
+  declare OMP on a [custom command](/docs/agents/custom-commands/), make sure the command accepts the flags Farhelm
+  inserts at `{farhelm_args}`.
+- **Farhelm upgrades**: If a Farhelm update changes OMP's bundled tracking extension, already-running OMP sessions lose
+  conversation tracking (and show a session-tracking notification) until you start a fresh session with **Replace** or a
+  new launch.
+- **Moving session files**: OMP can move a session file without emitting an event. If OMP exits right after moving a
+  file, the saved path can go stale and **Restart** will be unavailable for that session.

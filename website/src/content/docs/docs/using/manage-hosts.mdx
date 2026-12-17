@@ -1,306 +1,138 @@
 ---
 title: Manage hosts
-description: Change host settings, update Farhelm, and manage sandbox and container environments.
+description: View host status, edit host settings and credentials, update or uninstall Farhelm on remote hosts, sign in over SSH, and take over or remove a host.
 sidebar:
   order: 6
 ---
 
 import Screenshot from '../../../../components/Screenshot.astro';
 
-The navigation rail, the column of icons down the left edge of the sidebar, shows your ordinary session hosts. It shows
-your Mac, captioned **Local**, and each remote Linux machine or Mac you added, each with its mark, a short name, and a
-dot that says whether Farhelm can reach that host right now. An amber key on a host's mark means it is waiting for you
-to sign in. Point at a host's mark to see its full name. To keep every
-name in view, select **»** (Expand navigation rail) at the very bottom of the rail: the rail widens beside the session
-list, and **«** **Collapse** narrows it again. Farhelm remembers which you chose. Choosing a host
-there shows only its sessions, and **All** shows every host's again ([Read the session list](/docs/using/session-list/)).
-The **Hosts** button at the foot of the rail swaps the session list for the host list, where your Mac is listed as
-**Local (this machine)** and everything on this page happens; choose a host or **All** on the rail to go back. Adding a
-host is covered in [Add a remote host](/docs/get-started/add-a-remote-host/).
+Once a machine is added to Farhelm, you check on it, change its settings, keep it updated, and remove or uninstall it from the navigation rail and the **Hosts** panel.
 
-The bell just above **Hosts** shows [notices about a host](/docs/using/session-list/#notices-about-a-host), starting with
-trashed checkouts whose files could not be freed. It turns red with an unread count. Opening and closing it quiets the
-bell while keeping the problem listed until it is resolved. Host setup and update problems are not listed there; they
-show on the host's mark and in the rows above your sessions, described next.
+To connect a new machine, start with [Add a remote host](/docs/get-started/add-a-remote-host/). For creating and suspending sandboxes, see [Tensorlake sandboxes](/docs/using/tensorlake-sandboxes/).
 
-Hosts with a problem, an update, setup still running, or a sandbox or container being deleted also appear above your
-sessions, so you can keep track of them
-while you work. While a setup, update or uninstall runs, its row names the current step; hover anywhere on the row to
-see every step and the reason for any problem. Select a row or its **Details** button to open the host list at that
-host. The list disappears when nothing needs attention and while the full host list is open.
+## The navigation rail and the Hosts panel
 
-A host waiting for you to [sign in](#sign-in-to-a-host) shows **Waiting for sign-in** with **Answer**, or **Sign-in
-needed** with **Sign in** once a question expired, was cancelled or failed. A row that needs you, such as a sign-in, a failed setup or update, or
-a host Farhelm cannot confirm, keeps an amber edge, and when it first appears a short amber flash draws your eye to it
-without taking your keyboard focus.
+Down the left edge of the sidebar sits the **navigation rail**: **All** at the top, each host's mark in order, **Add host**, and at the foot the bell (**Notifications**), **Hosts**, the gear for **Settings**, **?**, and **»** (**Expand navigation rail**). Clicking **»** widens the rail so every host shows its full name (with its SSH destination underneath when you set an alias) and every foot control shows its label; your expanded or collapsed choice is shared across windows.
 
-## The host menu
+Click any host's mark on the rail to filter the [session list](/docs/using/session-list/) to that host, or click **All** to see every host's sessions again. Each host's mark shows its current state at a glance: a colored dot for connection state, an update badge when a remote host is behind your version, a ring while setup, update, or uninstall is running, an amber key when SSH sign-in is waiting or needed, and a warning mark if a setup or update failed while **Hosts** was closed. Hovering a mark shows the host's full name, destination, and state.
+
+Click **Hosts** at the foot of the rail to swap the session list for host management. Opening **Hosts** keeps your session filter, sort order, and selection intact, and nothing running in the background stops when you switch back by clicking **All**, a host mark, or [starting a session](/docs/using/start-a-session/). You can also right-click any host's mark on the rail to open its `⋯` menu directly over your sessions without opening **Hosts**.
 
 <Screenshot
   name="manage-hosts/host-menu"
-  alt="A remote host's menu, opened from its three dots, with settings, uninstall, and remove explained."
+  alt="The Hosts panel with a remote host's actions menu open, showing Settings, Retry, Update, Uninstall, and Remove."
 />
 
-Open it from a host's `⋯` in the host list, or right-click the host's mark on the navigation rail. **Update** installs
-your Mac's version of Farhelm on the host; [Update a host](#update-a-host) has more. Other items appear only when a host needs attention, such as setting
-Farhelm up on a host that does not have it yet, or **Take over** on a host another Farhelm manages
-([Take over a host from another Farhelm](#take-over-a-host-from-another-farhelm)). Your Mac's own row has no **Uninstall** or **Remove**. In the Farhelm
-app installed on your Mac, its **Update** checks for a new release of Farhelm and installs it, as
-[Update or uninstall Farhelm](/docs/using/update-and-uninstall/) describes. In the Linux app, or in a copy of Farhelm
-that is not installed in `~/Applications`, it is greyed out instead. If **Retry** or **Adopt** fails, a dialog shows
-why.
+When a host needs attention while you are looking at sessions, a compact attention list appears above the session list and stays pinned while you scroll. It surfaces SSH sign-in prompts, connection or credential problems, in-progress setup, updates, or uninstalls, and available updates, each with a direct action (**Answer**, **Sign in**, **Update**, or **Details** to jump straight to that host in **Hosts**). The attention list is also where problems appear for [sandbox sessions](/docs/using/tensorlake-sandboxes/#give-each-session-its-own-sandbox) — sessions that run in a Tensorlake sandbox of their own, created from a recipe when the session starts — and [container sessions](/docs/agents/containerized-sessions/), which do not have icons on the navigation rail. You can dismiss optional update reminders with `×`; problems, running work, and required updates stay visible until resolved.
 
-A [Tensorlake sandbox](/docs/using/tensorlake-sandboxes/) has **Delete sandbox** in place of **Remove**, and no
-**Uninstall**: Farhelm owns that machine, so deleting it loses its files and sessions.
-[Suspend or delete a Tensorlake sandbox](#suspend-or-delete-a-tensorlake-sandbox) covers it. A
-[container session](/docs/agents/containerized-sessions/#stopping-and-deleting)'s host has **Delete container**,
-which removes its whole environment and files. The menu of a sandbox or a container also has **Suspend**, or **Resume**
-once it is suspended, and a suspended one shows **Resume** on its row too;
-[Suspend and resume for a sandbox](/docs/using/tensorlake-sandboxes/#suspend-and-resume) explains what each keeps and
-when Suspend asks first, and [Container sessions](/docs/agents/containerized-sessions/#stopping-and-deleting) covers a
-container's. A container session's container, like
-a [sandbox session](/docs/using/tensorlake-sandboxes/#give-each-session-its-own-sandbox)'s sandbox, appears in Hosts and
-update notices without a permanent rail icon.
-
-## Host settings
-
-<Screenshot
-  name="manage-hosts/host-settings"
-  alt="A host's settings dialog, with the destination and alias edit buttons, the icon choice, and its five permission switches explained."
-/>
-
-Choose **Settings** in a host's menu to open its settings. The destination and alias save with their field's **Save**,
-the checkout folder with its own, and an SSH host's credentials with **Save credentials**; everything else saves as
-you change it.
-
-The destination is what you would type after `ssh`, such as `dev@build-box` or a name from your ssh configuration. The
-alias is only for display: it changes how the host is shown everywhere in Farhelm, up to 64 characters, and nothing on
-the host itself. Without an alias, the navigation rail and the session list show a short name instead: the first part
-of the hostname, or the whole IP address. The local Mac's destination and a Tensorlake sandbox's destination cannot be changed. **Start YOLO sessions without asking** is the same choice the
-YOLO confirmation offers when you [start a session](/docs/using/start-a-session/#confirm-a-yolo-launch).
-
-For an SSH host, **Connection → Tailscale host** changes how Farhelm reaches the host and verifies its SSH key.
-Changing it reconnects the host. [Add a remote host](/docs/get-started/add-a-remote-host/) explains what the host needs.
-
-**Manage sessions on this host without asking** lets agents in this host's sessions create, spawn, copy, rename, stop,
-restart and delete sessions on this same host. A copy's source must be here too. It starts off on every host, including
-Tensorlake sandboxes. Requests for other hosts, template changes, host changes and
-links are outside this permission. Farhelm must still be open, because the helm, the program that shows all your hosts'
-sessions and serves the UI, runs inside the app and handles these requests
-([The pieces](/docs/how-it-works/the-pieces/)).
-
-**Run farhelm commands without asking** also covers session actions on every other host and changes to your launch
-templates. Changing one switch does not change the other; you can change either while the broader permission is on.
-[Approve what agents do](/docs/using/approve-agent-requests/#stop-asking-for-a-host) explains their limits: wrapper
-prefixes can still need your own approval, host changes and
-[new sandboxes or containers](/docs/using/approve-agent-requests/#new-sandboxes-and-containers) always do, and YOLO or custom-command launches still need the
-separate YOLO permission. A plain restart, including of a YOLO session, needs no YOLO permission.
-
-**Open links without asking** and **Open local-network links without asking** are separate permissions for opening this
-host's sessions' links in your browser. Both start off, and the second includes your machine and private network. [Open
-links from a remote session](/docs/using/approve-agent-requests/#open-links-from-a-remote-session) explains the cards
-and why allowing local-network links needs a separate choice. Adopting a reinstalled or
-replaced host turns all five permissions off again and clears any credentials chosen for it.
-
-For any host, choose an icon and a color under **Appearance** to tell its sessions apart at a glance. The mark
-appears on the navigation rail, beside its sessions, in the host list and quick switcher, and in the session launcher's
-host picker. Each choice saves
-as you make it. Your Mac starts with a red laptop mark, which you can change.
-
-Under **Checkouts**, **Checkout folder** chooses where this host's new managed checkouts go. Leave it empty to use the
-default shown in grey from **Settings → Checkouts**. Save an empty field, or choose **Use default**, to follow that
-default again. This field needs **Save**; it can be changed while the host is disconnected or suspended, and existing
-checkouts stay where they are. [Start from a managed checkout](/docs/using/start-a-session/#start-from-a-managed-checkout)
-covers launching one.
-
-In Settings, **Color terminal frames by host** under **Sessions** adds a thin frame around every terminal in its host's
-color. It starts off. The terminal background and text colors stay the same. The switch is kept by the
-[helm](/docs/how-it-works/the-pieces/) and takes effect at once.
-
-### Choose credentials for an SSH host
-
-An SSH host you added has a **Credentials** section in its settings, after the permissions. It chooses which of your
-[saved credentials](/docs/using/tensorlake-sandboxes/#save-named-credentials) this host's sessions get. Your Mac,
-sandboxes and containers have no such section; a sandbox or container takes its credentials from its recipe.
-
-- **GitHub token**: sessions and terminals on the host get the token you choose as `GH_TOKEN`. Farhelm does not change
-  Git's configuration there, so Git uses the token only if the host is already set up to ask `gh` for credentials.
-- **Claude Code** and **Codex**: **None**, or **API endpoint** with a base URL and an optional named endpoint token.
-
-Choose **Save credentials** to keep your choices. A connected host gets them at once; one that is not connected gets them
-when it next connects. Sessions already running keep what they started with. If Farhelm cannot send them, the save still
-stands, and the host shows **Credentials not delivered** in its details and in the attention list. If you close the
-settings with credential choices you have not saved, Farhelm asks whether to **Keep editing** or **Discard** them.
-
-## Sign in to a host
-
-A host can ask you to sign in when Farhelm connects to it: for a verification code, a password, a key passphrase, or to
-confirm a host key it has not seen before. This happens when Farhelm opens, when it reconnects after a dropped
-connection, when you add the host, before **Update**, **Uninstall** or **Re-run** start, and before an automatic update. Farhelm keeps two
-connections to each host, one for sessions and one for setup and updates, so a new host can ask twice; the question says
-which one it is for, **For sessions** or **For setup and updates**.
-
-Questions wait in the row above your sessions, with an amber key on the host's mark on the navigation rail, so they never
-take your keyboard while you are typing elsewhere. Choose **Answer** to open the question beside its row. A question
-from the first connection after you open Farhelm can open by itself, ready for your answer, as long as you have not
-started typing or clicking yet. Your answer is hidden until you choose **Show**. **Send** or Enter answers, and
-**Cancel** stops that connection attempt. When the host wants a security key touched and SSH says so, Farhelm shows that
-instead of a field. Your answers go straight to SSH; Farhelm never stores or logs them.
-
-A question you do not answer within two minutes expires. After that, or after you cancel or signing in fails, the row
-reads **Sign-in needed** and Farhelm waits for you to choose **Sign in** to try again, even after you quit and open
-Farhelm again. Changing the host's destination or its **Tailscale host** setting also tries again. Unavailable sessions on that host
-say so on their card, with **Sign in** there too. To hear a chime when a host asks, keep **SSH sign-in** turned on under
-**Settings → Notifications**.
-
-## Take over a host from another Farhelm
-
-Each host remembers which Farhelm manages it. A host nobody manages yet goes to the first Farhelm that connects to it.
-If you add a host that another Farhelm manages, such as one on another computer, the **Add host** dialog asks whether to
-**Take over host** and names the other Farhelm and when it last connected. A host already in your list reads
-**Managed by another Farhelm** instead, and its menu offers **Take over**.
-
-Taking over makes this Farhelm the host's manager. The host's sessions keep running, and the other Farhelm loses access
-to them until it takes the host back. Until you take a host over, Farhelm refuses to set it up, update it or uninstall
-Farhelm from it. This is also how you get your hosts back if you lost your list of hosts, for example after deleting
-Farhelm's data: add each host again and confirm **Take over**. Farhelm always asks before taking over, even with **Set
-up new hosts without asking** turned on, and an agent's [request to add a host](/docs/using/approve-agent-requests/#host-changes)
-cannot take one over.
-
-If another Farhelm reached your Mac as one of its SSH hosts and gave it [credentials](#choose-credentials-for-an-ssh-host),
-taking over your Mac's own row removes those credentials, so sessions you start on your Mac afterwards no longer get
-them. Farhelm never gives credentials to your Mac's own row itself. Like any removal of credentials, this is best effort.
-
-## Update a host
-
-When a host has an update, its mark on the navigation rail and the **Hosts** button at the rail's foot show an
-up-arrow. Above your sessions, each update row offers **Update**. If several listed hosts have updates, **Update all**
-updates those hosts. While automatic updates are off, **Always update** there also updates the listed hosts and turns on
-**Update remote hosts automatically**, so later updates install without asking. If that choice cannot be saved, a
-message says later updates will still wait, with **Try again**. You can dismiss optional update reminders; required updates stay visible because that host's
-sessions cannot be reached until it is updated. The reminders return when another host gains an update, or when you quit
-and open Farhelm again.
-
-When a remote host runs an older version of Farhelm than your Mac, an **↑ Update** button appears beside its name: amber
-when updating is optional, red when the host cannot connect until it is updated. Hover over it to see both versions.
-Clicking it updates the host straight away, without asking, and shows the progress in its place. **Update all** at the
-top of the full host list updates every remote host whose Update action is available.
-
-Updating a host does not interrupt its sessions: they keep running through the update. This includes remote Macs;
-**Update**, **Update all** and automatic updates use the same flow for them. A remote Mac with the Farhelm desktop app
-installed cannot be updated this way, even though you can use Farhelm already running there; update Farhelm from the desktop app on that Mac instead.
-If Farhelm cannot plan an update, a dialog shows the reason before anything changes. If the host asks you to
-[sign in](#sign-in-to-a-host) first, its row above your sessions offers **Answer**. While the update runs, its progress
-appears above your sessions; hover over that row to see each step. A failed update appears there with **Details** (a host that still needs a required update keeps its **Update** button there instead, with an amber edge), and the host's mark on the rail shows a
-warning until you open the host list, where its row shows what happened.
-
-Farhelm updates remote hosts automatically while the app is open. This starts on for new installations, and when you
-upgrade from a release that left it off it turns on again, even if you had turned it off. To keep updates manual, turn off **Update remote hosts
-automatically** in Settings, under **Hosts**. The setting applies to every remote host. Your Mac has its own update
-setting. If a host needs you to [sign in](#sign-in-to-a-host) before Farhelm can update it, the question waits in the row
-above your sessions with **Answer**, without taking your keyboard, and other hosts keep updating. Once you sign in, the
-update goes ahead by itself. If an automatic update of a host fails, or you cancel its sign-in or let it expire, Farhelm
-does not try that host again until it reconnects or Farhelm restarts. The host keeps its up-arrow, so you can update it yourself.
-
-## Uninstall Farhelm from a remote host
-
-This applies to SSH hosts. A Tensorlake host has [Delete sandbox](#suspend-or-delete-a-tensorlake-sandbox) instead.
-
-**Uninstall** first shows what it will remove from the host: the [supervisor](/docs/how-it-works/the-pieces/)'s service
-and Farhelm's program files, each with its path there. On a remote Mac this removes its background job and the job's
-file in `~/Library/LaunchAgents`. It also names the directory that holds the host's Farhelm data, which it keeps, and
-stops the small Farhelm processes that keep its terminals and its
-[Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) agents running. Nothing changes until you select **Uninstall** in
-that dialog. Once it is done, the host is gone from the list. A short line above it confirms the
-removal; hover over the line to see where the data remains, or use its Copy button to copy that directory's path. You
-can dismiss the line with ×. Delete the directory on the host yourself if you want the data gone too.
-
-Uninstall never stops a session for you. If any session on the host has not ended (it is running, waiting or idle, or
-its status is not known yet), or still has a terminal tab open, it says which ones and does nothing. Stop those sessions
-first; Stop also closes their terminal tabs, as in [Stop, restart, and resume](/docs/using/stop-restart-resume/). An
-Antigravity (ACP) session showing error counts too while its agent may still be running; once you stop it, or its agent
-ends on its own, it no longer blocks the uninstall, though it keeps showing error. Do not start a session on
-the host while the uninstall runs: one started then can end along with Farhelm. Uninstall also needs Farhelm
-to be connected to the host so it can check. If its row shows **Unreachable, retrying**, **Needs update**, **Too new**,
-**Identity mismatch**, **Identity unverified**, **Duplicate** or **Managed by another Farhelm**, fix that first: the refusal says how, and so do the
-host's [details](#see-more-about-each-host). **Remove** still works. A few less common setups are
-refused too, with the reason shown in a dialog: a remote Mac with the Farhelm desktop app installed, one whose Farhelm
-runs from somewhere unexpected (such as a Linux host set up with an earlier release's `farhelm helm setup`), and
-one whose
-`~/.local/lib/farhelm` directory is a symbolic link or has something mounted on or inside it. On a Mac the mount check is
-best effort: a mount whose name contains " (" or " on " can go unnoticed. **Remove** still works for all of them.
-
-If something goes wrong partway, the host stays in the list and its details show which steps finished. Choose
-**Uninstall** again to finish the job; it picks up where it stopped. Once a failed uninstall has removed the service
-and Farhelm's supervisor there has stopped, the next one can finish even though the host no longer answers.
-
-To remove Farhelm from your Mac, see [Uninstall Farhelm](/docs/get-started/uninstall/).
-
-## Remove a host
-
-<Screenshot
-  name="manage-hosts/remove-dialog"
-  alt="The remove host dialog, with the remove, don't ask again button explained."
-/>
-
-**Remove** in an SSH host's menu asks first.
-
-For an SSH host, removing it only makes Farhelm forget it. Nothing is stopped or uninstalled on the host, and
-adding the same destination again brings back its sessions, though their pins, and which ones you had already looked
-at, start fresh. **Cancel** or Escape leaves the host where it was.
-Removing a container host, changing its destination, or turning its **Tailscale host** on or off requires cleaning up
-the environments and recipe images recorded there first. A refusal names what needs cleanup.
-[Container sessions](/docs/agents/containerized-sessions/#stopping-and-deleting) explains their confirmed deletion.
-
-The dialog stays open until Farhelm answers; if removal is refused, it shows why. If you chose to skip the confirmation,
-a refusal shows under the host's row in the host list instead.
-
-## Suspend or delete a Tensorlake sandbox
-
-Choose **Suspend** in a sandbox host's menu to suspend it, which stops its CPU and memory billing while keeping its
-files and processes. Tensorlake can also suspend a sandbox host itself, for example on the Usage Credits plan after 24
-hours without a connection from Farhelm; [Tensorlake sandboxes](/docs/using/tensorlake-sandboxes/#suspend-and-resume)
-explains more. A suspended host shows a grey **Suspended** state with **Resume** on its row, and an open session on it
-offers **Resume host**. While it resumes, it shows **Resuming…** and then **Connecting**.
-
-**Delete sandbox** permanently deletes the sandbox, its files, sessions and snapshots taken from it. It always asks,
-regardless of **Remove hosts without asking**. Keep work you need elsewhere first. While Farhelm deletes it, the host
-shows **Deleting…**. If deletion fails, the host stays
-listed with the reason; try **Delete sandbox** again to finish. This needs a saved Tensorlake API key. Its recipe and
-the recipe's prepared snapshot remain available for new hosts.
-
-## Turn the questions back on
-
-<Screenshot
-  name="manage-hosts/app-settings"
-  alt="The Settings dialog with Hosts selected, showing the section list and the switches for asking before setting up or removing hosts."
-/>
-
-The gear sits at the foot of the navigation rail, below **Hosts**. The switches cover only actions you start in the UI;
-[agents' host requests](/docs/using/approve-agent-requests/#host-changes) still need your approval. These two apply to
-SSH hosts, and a change takes effect at once. Tensorlake creation has its own
-**Create Tensorlake sandboxes without asking** switch under **Tensorlake**; deleting a sandbox always asks.
-
-[Settings](/docs/using/settings/) describes its other sections.
-
-## See more about each host
+In **Hosts**, toggle **Details** in the header to expand every host row and inspect its Farhelm version, session count, real destination behind an alias, and any error diagnostics or remedies.
 
 <Screenshot
   name="manage-hosts/details"
-  alt="The host list with Details switched on: each host's Farhelm version and sessions, and the destination behind an alias."
+  alt="The Hosts panel with the Details switch turned on, expanding each host row to show its destination, Farhelm version, and session count."
 />
 
-A host's row also opens by itself while a setup
-runs on it, or when its last setup or update failed.
+## Host settings
 
-A Tensorlake host's details also show its sandbox name, recipe, CPU and memory, and tunnel mappings and status. A failed
-tunnel makes its dot amber and shows the reason. A suspended host's details say when suspension was noticed and whether
-it happened outside Farhelm. [Tensorlake sandboxes](/docs/using/tensorlake-sandboxes/) covers its recipes and account
-settings. A [container environment](/docs/agents/containerized-sessions/) has its own entry in Hosts and update
-notices, without a permanent navigation rail icon. Its details identify the recipe, container host, tunnel status and
-credential delivery warnings.
+Open **Settings** from any host's `⋯` menu — including your local host — to edit how Farhelm connects to it, displays it, and guards actions on it.
+
+<Screenshot
+  name="manage-hosts/host-settings"
+  alt="The Host settings dialog for a remote SSH host, showing the Connection, Appearance, Checkouts, and Permissions sections."
+/>
+
+Most changes save as soon as you make them. Two sections require clicking their own save button: **Checkouts** and (on SSH hosts) **Credentials**.
+
+- **Connection**: On an SSH host, you can edit the SSH destination if a hostname or user changes without losing the host's sessions or settings, and toggle **Tailscale host** to resolve Tailscale node names and verify the host's SSH key through Tailscale instead of `~/.ssh/known_hosts`. (Tensorlake sandboxes cannot have their destination edited.) Every host, including your Mac, can be given an alias that replaces its destination everywhere except **Hosts** details.
+- **Appearance**: Pick from sixteen icons and seven identity colors (or the default foreground). The color tints the host's mark — and, if you enable **Color terminal frames by host** in [Settings](/docs/using/settings/), its terminal frames — and carries no status meaning.
+- **Checkouts**: Set a host-specific folder for new managed checkouts, overriding the default in **Settings → Checkouts**. Leave the field empty or click **Use default** to fall back to the global default. Changing this folder affects only new checkouts; existing checkouts stay where they are.
+- **Permissions**: All five switches start off, except **Start YOLO sessions without asking**, which starts on for new Tensorlake sandboxes and container hosts. Even with **Run farhelm commands without asking** enabled, agent requests to add, edit, or remove hosts still open an [approval dialog](/docs/using/approve-agent-requests/).
+
+If an SSH destination answers as a different Farhelm installation than the one you registered — for instance, after wiping and reinstalling the machine or recycling an IP address — Farhelm stops and asks whether to adopt the new host or fix the destination rather than merging them silently. Adopting a new host resets all five permissions to asking and clears any SSH host credentials you assigned, because you have not approved that installation yet.
+
+### Choose credentials for an SSH host
+
+Below **Permissions**, an SSH host's settings dialog includes a **Credentials** section. You can assign a named GitHub token and choose **None** or **API endpoint** (a base URL plus an optional named endpoint token) for Claude Code and Codex, picking from the catalog you maintain in [Settings → Credentials](/docs/using/settings/).
+
+Click **Save credentials** to save the whole section. If the host is connected, Farhelm pushes the updated credentials right away; if it is offline, Farhelm delivers them the next time it connects. Changes apply only to new sessions, restarts, and terminal tabs started afterwards — running processes keep the environment they started with.
+
+Farhelm writes delivered values into private files inside the host's Farhelm state folder and reads them when starting processes. On an SSH host, Farhelm never edits your Git configuration or runs `gh auth setup-git` (so private HTTPS clones use `GH_TOKEN` when your host's Git is already configured to use `gh`), and it never stores or ships agent vendor OAuth logins. If a delivery fails, the host stays connected and shows **Credentials not delivered** in the attention list and **Hosts** details.
+
+:::note
+
+Removing a credential from Farhelm is best effort: if a host is offline or removed, the files Farhelm previously delivered remain in its state folder until Farhelm connects again. If a token is leaked, revoke it with its vendor as well. See [Security model](/docs/how-it-works/security-model/) for how Farhelm handles secrets.
+
+:::
+
+## Update a host
+
+By default, **Update remote hosts automatically** is on in **Settings → Hosts** (alongside the switches for skipping host setup and removal confirmations). While Farhelm is open, the [helm](/docs/how-it-works/the-pieces/) updates remote hosts in the background as soon as they fall behind your version, one host at a time.
+
+<Screenshot
+  name="manage-hosts/app-settings"
+  alt="The Hosts section of app Settings, showing switches for automatic remote host updates, setting up new hosts without asking, and removing hosts without asking."
+/>
+
+If you turn automatic updates off, remote hosts stay where they are until you update them manually:
+
+- A compatible older host stays connected and usable, labeled `Old version` with an amber **↑ Update** button.
+- A host whose protocol is too old for your helm reads `Needs update` with a red **↑ Update** button; its sessions stay unreachable until you update it.
+
+Click **Update** on a host row, in its `⋯` menu, or in the attention list to update that host to your current version without a confirmation prompt. **Update all** in **Hosts** updates every available remote host at once; in the attention list, **Update all** updates the hosts shown there, and **Always update** updates them and turns **Update remote hosts automatically** back on.
+
+While an update runs, the host row shows the current step, step count, and elapsed time. Hover over the status line to see every step and its progress. On success, the row stays folded and returns to `Connected`; on failure, the row expands with the failing step and error. Running sessions survive a remote host update — see [What survives what](/docs/how-it-works/what-survives-what/).
+
+Update never downgrades a host. A remote host running a newer Farhelm version than your Mac reads `Too new` and has no **Update** button; update Farhelm on your Mac instead, either from your local host's **Update** menu item or by following [Update and uninstall](/docs/using/update-and-uninstall/).
+
+## Sign in to a host
+
+When an SSH host asks for a password, key passphrase, verification code, unknown host-key confirmation, or a hardware security-key touch, Farhelm marks the host's rail icon with an amber key, plays a chime (configurable under **Settings → Notifications → SSH sign-in**), and puts a **Waiting for sign-in** row with **Answer** in the attention list.
+
+Click **Answer** — in the attention list, in **Hosts**, or on an unavailable session — to open the sign-in popover. Type your response (masked until you click **Show**) and press **Send** or Enter. Farhelm hands your answer directly to OpenSSH without storing or logging it. For a hardware security key, the popover shows the touch prompt and closes automatically once SSH receives the touch.
+
+If you cancel a sign-in prompt, let it expire (after two minutes), or enter the wrong credentials, Farhelm stops retrying on its own so it does not keep interrupting you — including after you restart Farhelm. The host shows **Sign-in needed** until you click **Sign in** or edit its connection settings. Ordinary network drops where no sign-in prompt was shown still reconnect automatically.
+
+Farhelm keeps two shared SSH connections per host: one for sessions and one for setup and updates. If an automatic background update needs sign-in, its **Answer** row waits quietly in the attention list without taking focus, and other hosts continue updating.
+
+## Take over a host from another Farhelm
+
+Each host's [supervisor](/docs/how-it-works/the-pieces/) belongs to one helm at a time, so two Farhelm installations do not silently step on each other's sessions. (This guards against accidental conflicts rather than acting as a security boundary; see [Security model](/docs/how-it-works/security-model/).)
+
+If you add a host — or have a listed host — that another Farhelm already owns, Farhelm tells you who owns it and when that installation last connected. Setup, updates, and uninstall are refused until you take ownership.
+
+Confirm **Take over** in **Add host** or from the host's row in **Hosts** to claim the host. Taking over moves the host and its running sessions to this Farhelm and disconnects the previous installation. This is also how you recover your remote hosts on a new Mac or after losing your local Farhelm data: add each host again and confirm **Take over**, and its running sessions reappear. Agents cannot take over a host on your behalf.
+
+## Uninstall Farhelm from a remote host
+
+Choose **Uninstall** from a remote host's `⋯` menu to remove Farhelm from that machine. Farhelm inspects the host over SSH and shows a confirmation plan listing every file and background service it will remove — the user-level systemd unit on Linux, or the launchd job on a remote Mac — and changes nothing until you confirm.
+
+Uninstall removes the Farhelm binary, its private folder, and its background service, then removes the host from your list. It leaves two things alone:
+
+- The host's Farhelm data folder stays on disk. When uninstall finishes, the notice lets you copy that folder's path if you want to delete it by hand.
+- On Linux, your user's systemd linger setting is left as it is.
+
+Uninstall refuses while the host has any running sessions or open terminal tabs, while the host is disconnected (except when retrying an earlier partial uninstall whose service is already removed), or if the supervisor is running from outside Farhelm's own folder. If you only want your Mac to stop tracking a host that is broken or unreachable, use **Remove** instead.
+
+To remove Farhelm from your Mac itself, follow [Uninstall](/docs/get-started/uninstall/).
+
+## Remove a host
+
+Choose **Remove** from an SSH host's `⋯` menu to forget it on your Mac. Removing an SSH host does not touch the remote machine: its supervisor and sessions keep running, and adding the host again later brings those sessions back (though local view state like pins, groups, and read marks starts fresh). Removing a host that has been permanently decommissioned is also how you clear its last-known sessions from your session list.
+
+<Screenshot
+  name="manage-hosts/remove-dialog"
+  alt="The Remove host confirmation dialog explaining that sessions on the remote host keep running, with buttons to remove this host or to remove future hosts without asking."
+/>
+
+To restore the confirmation after skipping it, turn **Remove hosts without asking** back off in **Settings → Hosts**.
+
+**Tensorlake sandboxes work differently.** Because Farhelm created and owns the sandbox machine, a Tensorlake sandbox host has no **Uninstall** item, offers **Suspend** and **Resume** in its `⋯` menu, and replaces **Remove** with **Delete sandbox**. Confirming **Delete sandbox** terminates the sandbox and deletes all of its snapshots, permanently removing its files and sessions. It always asks for confirmation, even when **Remove hosts without asking** is on. See [Tensorlake sandboxes](/docs/using/tensorlake-sandboxes/) for details.
 
 ## Next
 
-[Supported agents](/docs/agents/) covers what each agent needs on a host, and
-[The pieces](/docs/how-it-works/the-pieces/) explains what Farhelm runs on each one.
+- [Add a remote host](/docs/get-started/add-a-remote-host/) to connect another SSH machine or Tensorlake sandbox.
+- [Settings](/docs/using/settings/) for global checkouts, credentials, notifications, and host confirmation switches.
+- [Tensorlake sandboxes](/docs/using/tensorlake-sandboxes/) for recipes, suspending and resuming sandboxes, and sandbox sessions.
+- [Update and uninstall](/docs/using/update-and-uninstall/) for updating the Farhelm desktop app on your Mac.
+- [What survives what](/docs/how-it-works/what-survives-what/) for what stays alive across updates, restarts, and reboots.

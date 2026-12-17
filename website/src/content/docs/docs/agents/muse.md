@@ -1,48 +1,72 @@
 ---
 title: Muse
-description: "What is specific to running Muse under Farhelm."
+description: Running Muse Code in Farhelm — launch options, workspace trust, Restart, status detection, and quirks.
 sidebar:
   order: 10
 ---
 
-The [support matrix](/docs/agents/) is the main reference for what Farhelm does with Muse. This page only adds what is
-specific to Muse.
+Farhelm launches Muse Code (`muse`), tracks its conversations for **Restart**, tells it how to use `farhelm agent`, and
+reads its basic screen states. Install `muse` on each host where you want to run it and sign in there as usual. For
+conversation tracking and **Restart**, use Muse 1.4.14 or newer.
+
+## Launch choices
+
+In the [session launcher](/docs/using/start-a-session/), pick **Muse Code** (or choose a Muse model such as `spark`).
+**Model** and **Effort** (`low`, `medium`, `high`, `xhigh`) are optional — leave them blank to use Muse's defaults, or
+type a custom model ID.
+
+Muse offers three [permission modes](/docs/agents/#permission-modes):
+
+- **Guarded** (default): runs `muse --permission-profile :auto-review`, using Muse's AI reviewer and workspace sandbox.
+- **YOLO**: runs `muse --yolo`, disabling approval prompts and the sandbox and trusting the folder for that run. Hosts
+  set to confirm YOLO launches ask before starting
+  ([Confirm a YOLO launch](/docs/using/start-a-session/#confirm-a-yolo-launch)).
+- **Custom**: passes your own permission flags instead of Farhelm's, and counts as YOLO for host confirmations.
+
+You can [supply the first message](/docs/using/start-a-session/#supply-the-first-message) when starting a fresh Muse
+session. Muse's `resume` subcommand does not take a message argument, so the first-message field is not available when
+you start on a named conversation.
+
+## Workspace trust
+
+On your Mac and remote SSH hosts, **Settings** → **Agents** → **Muse Code** → **Answer Muse's workspace-trust question**
+is off by default. While Muse's trust prompt is on screen and that switch is off, Farhelm shows a hint above the
+terminal.
+
+Turning the switch on adds `--trust-workspace` to each Muse launch without changing Muse's saved configuration. As when
+you answer Yes yourself, the repository's hooks, settings, and commands can then run. YOLO launches and sandbox or
+container sessions trust the folder automatically. See [Workspace trust](/docs/using/start-a-session/#workspace-trust)
+for details.
 
 ## Restarting a conversation
 
-With Muse 1.4.14 or later, **Restart** becomes available after you submit your first prompt. Farhelm adds hooks for that
-launch without installing a Muse plugin or changing Muse's saved configuration. They also let Muse learn how to handle
-your `$farhelm` requests; see [Agent hook injection](/docs/how-it-works/agent-hook-injection/).
+On Muse 1.4.14 and newer, Farhelm passes per-launch `SessionStart` and `Stop` hooks on the command line without
+installing plugins or editing Muse's configuration (see
+[how agent hooks work](/docs/how-it-works/agent-hook-injection/)).
 
-Muse reports its conversation again at the end of a turn. After `/clear` or `/new`, it reports the new conversation at
-your next prompt, so restarting before then can bring back the previous conversation. Restart keeps your launch's
-permission choices and resumes the last conversation Muse reported.
+Muse reports its conversation UUID when you send your **first prompt**, not when the process opens. Once captured,
+[Restart](/docs/using/stop-restart-resume/) resumes that conversation with `muse resume <id>` while keeping your
+permission flags. You can also enter a conversation ID in the launcher to
+[continue a conversation you know](/docs/using/start-a-session/#continue-a-conversation-you-know).
 
-Muse works through [wrappers that stay running](/docs/agents/agent-wrappers/). A custom command must declare Muse and
-pass `{farhelm_args}` to it; its resume command can use `muse resume {conversation} {farhelm_args}` with the same
-permission flags as its start command.
+Two caveats to know about:
 
-Muse sessions created before this support was added keep their old launch. They gain the hooks at their next start, but
-have no resume command for **Restart** to use; recreate them through **Clone** or **Replace with**. If a new session
-never becomes restartable after a prompt, see
-[When something goes wrong](/docs/how-it-works/agent-hook-injection/#when-something-goes-wrong).
+- **After `/clear` or `/new`:** Muse changes its conversation ID right away, but waits until you send a prompt before
+  firing its next `SessionStart` hook. If you hit **Restart** before sending a prompt in the new conversation, Farhelm
+  can still resume the previous one.
+- **Older Muse sessions:** Muse sessions created before Farhelm added Muse conversation tracking have no stored resume
+  command. **Restart** stays unavailable for those sessions until you start a fresh one with **Replace** or **Clone**.
 
-## Status
+## Status detection and quirks
 
-Farhelm reads Muse's working indicator and idle prompt to show whether the session is running or idle. It shows
-**waiting** for Muse's directory-trust question. Questions and approval dialogs during a conversation have not been
-verified, so they may look idle while Muse waits for you.
+Muse's screen reader recognizes Muse's Working and Thinking indicators, its input prompt at rest, and its
+workspace-trust question (which shows as **waiting** in the [session list](/docs/using/session-list/)). Other
+in-conversation questions and approval dialogs are not currently recognized as **waiting** and fall back to generic
+activity status (**running** while output changes, **idle** when quiet).
 
-## Gotchas and quirks
+Farhelm does not probe Muse's version. An older `muse` without per-launch hook support still launches, and **Restart**
+will explain why it cannot resume. Resident [agent wrappers](/docs/agents/agent-wrappers/) above `muse` work with
+conversation tracking.
 
-- Guarded selects Muse's auto-review profile with `--permission-profile :auto-review`, overriding an unrestricted
-  default. Your approval rules, sandbox settings and later mode switches still matter; see
-  [Permission modes](/docs/agents/#permission-modes). Farhelm also tries to notice **YOLO** on Muse's status line and
-  show a YOLO shield; this is best effort, not a check of your approval or sandbox settings.
-- Muse's [workspace-trust switch](/docs/using/start-a-session/#workspace-trust) applies in any directory on local hosts,
-  SSH hosts and persistent hosts you create with **Add host**. Farhelm passes a trust argument for the launch and Muse
-  keeps its saved configuration.
-- YOLO also makes Muse trust the session's directory. Muse's own configuration can grant trust independently of the
-  switch.
-
-For what survives closing Farhelm or rebooting a host, see [What survives what](/docs/how-it-works/what-survives-what/).
+Next: see [Agents](/docs/agents/), [Start a session](/docs/using/start-a-session/), or
+[Stop, restart, and resume](/docs/using/stop-restart-resume/).

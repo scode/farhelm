@@ -1,181 +1,273 @@
 ---
 title: Supported agents
-description: What Farhelm does for each coding agent it knows, and what it does for anything else.
+description: Which coding agents Farhelm supports, what each integration gives you, and how permission modes work.
 sidebar:
   order: 0
 ---
 
-Farhelm runs any coding agent in a session, but how much it adds on top depends on the agent. The matrix below is the
-big picture: what Farhelm does for each agent it knows, for [custom agents](/docs/agents/custom-agents/), for
-[Bash and Zsh shells](/docs/agents/shells/), and for anything else you run as a
-[custom command](/docs/agents/custom-commands/). Claude and Codex get the most; the others get less, in different
-ways. Each agent also has its own page, linked from its name in the matrix, with setup steps and gotchas specific to
-that agent when it has any.
+Farhelm launches and tracks coding agents across your Mac and remote hosts, along with plain shells, custom agents you register yourself, and arbitrary commands.
 
-Some things work the same for every agent and every command, so they have no row: the session keeps running when you
-close the window, [clone and replace with](/docs/using/stop-restart-resume/) carry its setup over, pasting screenshots
-and files [works](/docs/using/work-in-a-session/#copy-paste-and-links), and so do downloads from the terminal.
+**Codex** and **Claude Code** are first-class integrations: Farhelm reads their screens closely and treats detection gaps as bugs. The other built-in agents have varying levels of integration — some hook in automatically, a couple need a one-time opt-in in Settings for **Restart** to resume your conversation, and several rely on generic screen activity rather than agent-specific screen readers. **Antigravity (ACP)** is experimental: instead of showing Antigravity's terminal interface, Farhelm speaks its protocol and draws a transcript and prompt editor directly.
 
-[Container sessions](/docs/agents/containerized-sessions/) support the same conversation and Restart features as an
-ordinary host. Agents in container and sandbox sessions can make `$farhelm` requests only within their own
-container or sandbox ([Agents in sandboxes and containers](/docs/using/approve-agent-requests/#agents-in-sandboxes-and-containers)).
+Farhelm targets current releases of each agent (roughly up to two weeks after a newer version ships) and does not carry compatibility code for older agent versions.
 
-export const groups = [
-  { name: 'Launch choices', caps: [
-    { key: 'launch', label: 'Start from the launcher', desc: "Pick an agent, Bash, or Zsh on the launcher's Agent tab. Other programs run from the Command tab." },
-    { key: 'model', label: 'Choose the model', desc: "Pick a model from the launcher's suggestions, or type any model name." },
-    { key: 'effort', label: 'Choose the effort', desc: 'Pick how much effort the model puts in, from the levels that agent offers.' },
-    { key: 'perms', label: 'Guarded or YOLO', desc: 'Choose Guarded to keep the safety checks or YOLO to skip them. See Permission modes below.' },
-    { key: 'trust', label: 'Workspace trust', desc: "Answer the agent’s directory-trust question from its page under Settings → Agents. Which directories it covers depends on the agent. In sandbox and container sessions, agents with that setting trust the workspace by default. An agent that never asks counts as supported." },
-  ] },
-  { name: 'Status', caps: [
-    { key: 'status', label: 'Shows working or idle', desc: 'The session list shows whether the agent is working right now or idle.' },
-    { key: 'waiting', label: 'Shows when it waits for you', desc: 'The session list shows when the agent has stopped to ask you something, and Farhelm can play a bell or send you an ntfy alert.' },
-    { key: 'blocked', label: 'Says when it is blocked', desc: 'With Ask agents to notify when blocked on under Settings → Notifications, Farhelm asks the agent to tell you when it cannot finish what you asked; its session then shows as waiting.' },
-  ] },
-  { name: 'Conversation', caps: [
-    { key: 'resume', label: 'Restart resumes the conversation', desc: 'Farhelm follows which conversation the agent is in, so restart and restart with pick it back up, even after a reboot.' },
-    { key: 'warn', label: 'Warns when it cannot resume', desc: "A bell on the session's row tells you when Farhelm has lost track of the conversation, so restart would not resume it." },
-    { key: 'farhelm', label: 'Understands $farhelm requests', desc: "Ask the agent inside a session, in plain words, to start, stop, or change sessions for you: include $farhelm in your message, such as “$farhelm start a Codex session on build-box for each TODO item above”." },
-  ] },
-];
-export const basic = 'Basic: Farhelm only sees whether the screen is changing, so it cannot tell when the agent is waiting for you, and an agent redrawing while idle can look busy.';
-export const agents = [
-  { name: 'Codex', href: '/docs/agents/codex/', tier: 0, v: { launch: 'y', model: 'y', effort: 'y', perms: 'y', trust: 'p', status: 'y', waiting: 'y', blocked: 'y', resume: 'y', warn: 'y', farhelm: 'y' },
-    tip: { trust: 'An off-by-default setting trusts any directory on a new launch. Codex keeps its saved configuration.', effort: 'Low, medium, or high.', resume: 'Available once you submit your first prompt.' } },
-  { name: 'Claude', href: '/docs/agents/claude/', tier: 0, v: { launch: 'y', model: 'y', effort: 'y', perms: 'y', trust: 'p', status: 'y', waiting: 'y', blocked: 'y', resume: 'y', warn: 'y', farhelm: 'y' },
-    tip: { trust: 'An off-by-default setting can answer the question in any directory except your home directory and the directories above it, including the root directory, by editing Claude’s own settings file. Best effort, with caveats in Settings.', effort: 'Low to max.', resume: 'Available a few seconds after it starts.' } },
-  { name: 'Antigravity', href: '/docs/agents/antigravity/', tier: 1, v: { launch: 'y', model: 'y', effort: 'y', perms: 'y', trust: 'p', status: 'p', waiting: 'p', blocked: 'n', resume: 'p', warn: 'p', farhelm: 'n' },
-    tip: { trust: 'An off-by-default setting can skip the question for any directory when you start an Antigravity session.', status: 'Uses changes on the screen to tell when Antigravity is working or idle.', waiting: 'Workspace trust only. Answer approvals during a conversation in the terminal.', resume: 'Enable hook setup and submit a prompt. Restart follows the main conversation once Farhelm can verify its log.', warn: 'Warns if automatic setup fails or a session with setup goes without a report after its first prompt.' } },
-  { name: 'Antigravity (ACP)', href: '/docs/agents/antigravity/#antigravity-acp', head: 'Experimental: Antigravity in a session Farhelm draws itself, with a prompt editor, instead of its terminal.', tier: 1, v: { launch: 'y', model: 'y', effort: 'y', perms: 'p', trust: 'y', status: 'y', waiting: 'y', blocked: 'y', resume: 'y', warn: 'n', farhelm: 'y' },
-    tip: { model: "Antigravity's Gemini models, set through the agent's protocol.", effort: "Antigravity's efforts.", perms: 'Guarded or YOLO; no Custom flags.', trust: 'Needs no workspace-trust setup.', status: 'The agent reports when it is working or idle.', waiting: 'Exactly while the agent waits for you to answer its approval request.', resume: 'Available a moment after it starts, before your first prompt; Restart continues the conversation through the protocol and never starts a new one. Not offered when the agent cannot continue conversations.', warn: 'The conversation comes from the agent as it starts, with no hook that could go silent.', farhelm: "Farhelm's instructions reach it through the agent's own instructions rather than a hook." } },
-  { name: 'Goose', href: '/docs/agents/goose/', tier: 1, v: { launch: 'y', model: 'y', effort: 'y', perms: 'y', trust: 'y', status: 'p', waiting: 'n', blocked: 'y', resume: 'y', warn: 'y', farhelm: 'y' },
-    tip: { trust: 'Never asks, so there is nothing to answer.', perms: 'YOLO by default; also approve, smart approve, and chat.', status: basic, resume: 'Available as soon as it starts.' } },
-  { name: 'OMP', href: '/docs/agents/omp/', tier: 1, v: { launch: 'y', model: 'y', effort: 'y', perms: 'y', trust: 'y', status: 'p', waiting: 'n', blocked: 'y', resume: 'y', warn: 'p', farhelm: 'y' },
-    tip: { trust: 'Never asks, so there is nothing to answer.', perms: 'Guarded by default, which approves workspace edits; also YOLO, and approve, which asks about every action.', status: basic, resume: "Available after the agent's first reply.", warn: 'Warns when its reporter cannot be added or does not match, but not when it never reports.' } },
-  { name: 'Pi', href: '/docs/agents/pi/', tier: 1, v: { launch: 'y', model: 'y', effort: 'y', perms: 'p', trust: 'p', status: 'p', waiting: 'n', blocked: 'y', resume: 'y', warn: 'p', farhelm: 'y' },
-    tip: { perms: 'YOLO only: Pi has no approval prompts to turn on.', trust: 'An off-by-default setting approves project settings and extensions in any directory.', status: basic, resume: "Available after the agent's first reply.", warn: 'Warns when its reporter cannot be added, but not when it never reports.' } },
-  { name: 'Muse', href: '/docs/agents/muse/', tier: 1, v: { launch: 'y', model: 'y', effort: 'y', perms: 'y', trust: 'p', status: 'y', waiting: 'p', blocked: 'y', resume: 'y', warn: 'y', farhelm: 'y' },
-    tip: { trust: 'An off-by-default setting trusts any directory on a new launch. YOLO and Muse’s own settings can also grant trust.', status: 'Reads Muse’s working indicator and idle prompt.', waiting: 'Directory trust only. Questions and approvals during a conversation have not been verified.', resume: 'Muse 1.4.14 or later; available once you submit your first prompt. Older saved launches must be recreated.' } },
-  { name: 'Grok Build 2.x', href: '/docs/agents/grok/', tier: 1, v: { launch: 'y', model: 'n', effort: 'n', perms: 'y', trust: 'n', status: 'p', waiting: 'n', blocked: 'n', resume: 'p', warn: 'p', farhelm: 'n' },
-    tip: { trust: 'Answer Grok’s directory-trust question in the terminal.', model: "Grok uses the model in its own settings.", status: basic, resume: 'Needs hooks and saved records, normally after the first reply or on load. Grok can open a new conversation after a lookup error.', warn: 'Warns if automatic setup fails, a session with setup goes without an ID report after its first prompt, or a conversation file is missing at restart.' } },
-  { name: 'OpenCode', href: '/docs/agents/opencode/', tier: 2, v: { launch: 'y', model: 'y', effort: 'n', perms: 'p', trust: 'y', status: 'p', waiting: 'n', blocked: 'n', resume: 'n', warn: 'n', farhelm: 'n' },
-    tip: { trust: 'Never asks, so there is nothing to answer.', perms: 'YOLO only.', status: basic, resume: 'Farhelm cannot follow its conversation, so the session cannot be restarted.' } },
-  { name: 'Shells', href: '/docs/agents/shells/', head: 'Bash and Zsh in their own sessions.', tier: 3, v: { launch: 'y', model: 'n', effort: 'n', perms: 'n', trust: 'n', status: 'p', waiting: 'n', blocked: 'n', resume: 'n', warn: 'n', farhelm: 'n' },
-    tip: { status: 'The row shows Running while the terminal changes and Idle when it settles.', resume: 'Use Replace to start a fresh shell.' } },
-  { name: 'Custom', href: '/docs/agents/custom-agents/', head: 'Your own CLI agent registered under Settings → Custom agents.', tier: 3, v: { launch: 'y', model: 'p', effort: 'p', perms: 'p', trust: 'n', status: 'p', waiting: 'n', blocked: 'n', resume: 'p', warn: 'n', farhelm: 'n' },
-    tip: { launch: "Register custom agents under Settings → Custom agents; they appear on the launcher's Agent tab.", model: 'Free-text model string ([a-z0-9_-]), passed as --model <value> when set.', effort: 'Free-text effort string ([a-z0-9_-]), passed as --effort <value> when set.', perms: 'YOLO only: custom agents have no permission mode switch in this version.', trust: 'Handle directory trust inside your agent or wrapper script.', status: basic, resume: 'Available when both session resumption and session reporting are enabled in Settings and your agent reports its conversation ID.', warn: 'Farhelm does not know when a custom agent is expected to report, so it does not show a missing-report warning.', farhelm: "Custom agents do not receive Farhelm's automatic instructions pointer, though they can still run farhelm agent commands directly." } },
-  { name: 'Command', href: '/docs/agents/custom-commands/', head: 'Any other program, run as a custom command.', tier: 3, v: { launch: 'p', model: 'n', effort: 'n', perms: 'p', trust: 'n', status: 'p', waiting: 'n', blocked: 'p', resume: 'p', warn: 'p', farhelm: 'n' },
-    tip: { warn: 'If you declare which agent it runs, the same warnings as that agent.', blocked: 'If you declare an agent Farhelm asks, as that agent.', trust: "Put the agent's own trust option in the command, if it has one.", launch: "From the launcher's command tab.", model: 'Write it into the command.', effort: 'Write it into the command.', perms: 'Custom agent declarations always count as YOLO. The permission field is a choice for other commands.', status: "Basic, or Claude's, Codex's or Muse's reading if you declare the command runs one of them.", resume: 'If you declare which agent it runs and give a resume command, for an agent Farhelm can follow.' } },
-];
-export const sym = { y: '✓', p: '◐', n: '–' };
-export const word = { y: 'Yes', p: 'Partly', n: 'No' };
-export const ncols = agents.length + 1;
+## What each agent supports
+
+Codex and Claude are highlighted as first-class integrations. Hover or focus any feature's <span class="agent-matrix-i agent-matrix-i-inline" aria-hidden="true">i</span> badge or any dotted cell for the specifics, or click an agent's name for its full guide.
 
 <div class="agent-matrix-wrap">
 <table class="agent-matrix">
-<thead>
-<tr>
-<th></th>
-{agents.map((a) => (
-  <th class={a.tier === 0 ? 'agent-matrix-t0' : ''}>
-    {a.head ? <a class="agent-matrix-cell agent-matrix-has" href={a.href} data-tip={a.head}>{a.name}</a> : <a href={a.href}>{a.name}</a>}
-  </th>
-))}
-</tr>
-</thead>
-<tbody>
-{groups.map((g) => [
-  <tr class="agent-matrix-group"><th colspan={ncols}>{g.name}</th></tr>,
-  ...g.caps.map((c) => (
+  <thead>
     <tr>
-      <th class="agent-matrix-label"><span class="agent-matrix-cell agent-matrix-has agent-matrix-lab" tabindex="0" data-tip={c.desc}>{c.label}<span class="agent-matrix-i" aria-hidden="true">i</span></span></th>
-      {agents.map((a) => {
-        const v = a.v[c.key];
-        const tip = a.tip?.[c.key];
-        return (
-          <td class={(a.tier === 0 ? 'agent-matrix-t0 ' : '') + 'agent-matrix-' + v}>
-            {tip
-              ? <span class="agent-matrix-cell agent-matrix-has" tabindex="0" data-tip={`${word[v]}. ${tip}`} aria-label={`${a.name}, ${c.label}: ${word[v]}. ${tip}`}>{sym[v]}</span>
-              : <span class="agent-matrix-cell" aria-label={`${a.name}, ${c.label}: ${word[v]}`}>{sym[v]}</span>}
-          </td>
-        );
-      })}
+      <th class="agent-matrix-label">Capability</th>
+      <th class="agent-matrix-t0"><a href="/docs/agents/codex/">Codex</a></th>
+      <th class="agent-matrix-t0"><a href="/docs/agents/claude/">Claude</a></th>
+      <th><a href="/docs/agents/antigravity/">Antigravity</a></th>
+      <th><a href="/docs/agents/antigravity/#antigravity-acp">Antigravity<br />(ACP)</a></th>
+      <th><a href="/docs/agents/goose/">Goose</a></th>
+      <th><a href="/docs/agents/omp/">OMP</a></th>
+      <th><a href="/docs/agents/pi/">Pi</a></th>
+      <th><a href="/docs/agents/muse/">Muse</a></th>
+      <th><a href="/docs/agents/grok/">Grok Build<br />2.x</a></th>
+      <th><a href="/docs/agents/opencode/">OpenCode</a></th>
+      <th><a href="/docs/agents/shells/">Shells</a></th>
+      <th><a href="/docs/agents/custom-agents/">Custom</a></th>
+      <th><a href="/docs/agents/custom-commands/">Command</a></th>
     </tr>
-  )),
-])}
-</tbody>
+  </thead>
+  <tbody>
+    <tr class="agent-matrix-group"><th colspan="14">Launching</th></tr>
+    <tr>
+      <th scope="row" class="agent-matrix-label"><span class="agent-matrix-cell agent-matrix-has agent-matrix-lab" tabindex="0" data-tip="Pick a model and reasoning effort from the session launcher instead of editing the agent's own config.">Model &amp; effort<span class="agent-matrix-i" aria-hidden="true">i</span></span></th>
+      <td class="agent-matrix-t0"><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Suggested models, custom IDs, and effort levels.">✓</span></td>
+      <td class="agent-matrix-t0"><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Suggested models, custom IDs, and effort levels.">✓</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Suggested Gemini models, custom IDs, and effort levels. Pick an explicit model when setting effort to avoid startup warnings.">✓</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Same Gemini models and effort levels as Antigravity, applied over the protocol.">✓</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Suggested OpenRouter models, custom IDs, and thinking levels from off to max.">✓</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Suggested OpenRouter models, custom IDs, and thinking levels from off to max.">✓</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Suggested OpenRouter models, custom IDs, and thinking levels from off to max.">✓</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Suggested models, custom IDs, and effort levels.">✓</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-n" tabindex="0" data-tip="No model or effort picker; Grok uses its own configured defaults.">—</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-p" tabindex="0" data-tip="Suggested Zen models and custom opencode/ IDs, with no effort picker. Choosing a model requires OPENCODE_CONFIG_CONTENT to be unset.">◐</span></td>
+      <td><span class="agent-matrix-n">—</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Accepts literal model and effort values passed through the custom-agent contract.">✓</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-n" tabindex="0" data-tip="Pass any model or effort flags directly in your command.">—</span></td>
+    </tr>
+    <tr>
+      <th scope="row" class="agent-matrix-label"><span class="agent-matrix-cell agent-matrix-has agent-matrix-lab" tabindex="0" data-tip="Starts the agent under a safety check that can still block or ask you, instead of YOLO. See Permission modes below.">Guarded mode<span class="agent-matrix-i" aria-hidden="true">i</span></span></th>
+      <td class="agent-matrix-t0"><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Default. Uses --approve-for-me plus a per-session profile for the workspace sandbox and automatic reviewer. Also offers YOLO and Custom.">✓</span></td>
+      <td class="agent-matrix-t0"><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Default. Uses Claude auto mode (--permission-mode auto). Also offers YOLO and Custom.">✓</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Default. Uses Antigravity auto mode (--mode auto). Also offers YOLO and Custom.">✓</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Default. Sets Antigravity auto mode over the protocol. Also offers YOLO; no Custom flags.">✓</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-p" tabindex="0" data-tip="Defaults to YOLO, and also offers Approve, Smart approve, and Chat modes.">◐</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Default. Uses write mode (--approval-mode write). Also offers Approve, YOLO, and Custom.">✓</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-n" tabindex="0" data-tip="YOLO only.">—</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Default. Uses Muse auto-review (--permission-profile :auto-review). Also offers YOLO and Custom.">✓</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Default. Uses Grok auto-review (--permission-mode auto). Also offers YOLO and Custom.">✓</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-n" tabindex="0" data-tip="YOLO only (--auto).">—</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-n" tabindex="0" data-tip="Shells have no permission mode.">—</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-n" tabindex="0" data-tip="Always treated as YOLO.">—</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-p" tabindex="0" data-tip="You tell Farhelm whether the command is YOLO; Farhelm does not inspect the command.">◐</span></td>
+    </tr>
+    <tr>
+      <th scope="row" class="agent-matrix-label"><span class="agent-matrix-cell agent-matrix-has agent-matrix-lab" tabindex="0" data-tip="Send an opening prompt from the session launcher as soon as the session starts.">Initial prompt<span class="agent-matrix-i" aria-hidden="true">i</span></span></th>
+      <td class="agent-matrix-t0"><span class="agent-matrix-y">✓</span></td>
+      <td class="agent-matrix-t0"><span class="agent-matrix-y">✓</span></td>
+      <td><span class="agent-matrix-y">✓</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Sent as the session's first turn over the protocol.">✓</span></td>
+      <td><span class="agent-matrix-n">—</span></td>
+      <td><span class="agent-matrix-y">✓</span></td>
+      <td><span class="agent-matrix-n">—</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-p" tabindex="0" data-tip="Fresh starts only; unavailable when opening an existing conversation by ID.">◐</span></td>
+      <td><span class="agent-matrix-y">✓</span></td>
+      <td><span class="agent-matrix-y">✓</span></td>
+      <td><span class="agent-matrix-n">—</span></td>
+      <td><span class="agent-matrix-n">—</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-n" tabindex="0" data-tip="Include any prompt arguments directly in your command.">—</span></td>
+    </tr>
+    <tr>
+      <th scope="row" class="agent-matrix-label"><span class="agent-matrix-cell agent-matrix-has agent-matrix-lab" tabindex="0" data-tip="Opt-in switch in Settings to skip the agent's folder-trust prompt on your Mac and remote hosts; automatic in container sessions and Tensorlake sandboxes.">Workspace trust<span class="agent-matrix-i" aria-hidden="true">i</span></span></th>
+      <td class="agent-matrix-t0"><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Applied in Farhelm's per-session profile; leaves your config.toml untouched. Shows a hint if Codex asks.">✓</span></td>
+      <td class="agent-matrix-t0"><span class="agent-matrix-cell agent-matrix-has agent-matrix-p" tabindex="0" data-tip="Best-effort edit to ~/.claude.json at launch. Shows a hint if Claude asks.">◐</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Passed per launch with --settings; leaves saved settings untouched. Shows a hint if Antigravity asks.">✓</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-n" tabindex="0" data-tip="No workspace trust setting needed.">—</span></td>
+      <td><span class="agent-matrix-n">—</span></td>
+      <td><span class="agent-matrix-n">—</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-p" tabindex="0" data-tip="Opt-in switch in Settings, automatic in container sessions and Tensorlake sandboxes. No hint band if Pi asks.">◐</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Passed per launch with --trust-workspace; leaves saved settings untouched. Shows a hint if Muse asks.">✓</span></td>
+      <td><span class="agent-matrix-n">—</span></td>
+      <td><span class="agent-matrix-n">—</span></td>
+      <td><span class="agent-matrix-n">—</span></td>
+      <td><span class="agent-matrix-n">—</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-n" tabindex="0" data-tip="No automatic trust; Codex command launches can still use Codex trust placeholders.">—</span></td>
+    </tr>
+    <tr class="agent-matrix-group"><th colspan="14">Status and monitoring</th></tr>
+    <tr>
+      <th scope="row" class="agent-matrix-label"><span class="agent-matrix-cell agent-matrix-has agent-matrix-lab" tabindex="0" data-tip="Shows whether the agent is running or idle in the session list. Dedicated readers avoid false activity from idle redraws.">Running &amp; idle<span class="agent-matrix-i" aria-hidden="true">i</span></span></th>
+      <td class="agent-matrix-t0"><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Dedicated screen reader recognizes Codex's busy indicators and prompt at rest.">✓</span></td>
+      <td class="agent-matrix-t0"><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Dedicated screen reader recognizes Claude's busy indicators and prompt at rest.">✓</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-p" tabindex="0" data-tip="Generic screen-change detection; redraws can briefly read as running.">◐</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Exact status reported over the protocol.">✓</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-p" tabindex="0" data-tip="Generic screen-change detection.">◐</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-p" tabindex="0" data-tip="Generic screen-change detection.">◐</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-p" tabindex="0" data-tip="Generic screen-change detection.">◐</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Dedicated screen reader recognizes Working, Thinking, and the prompt at rest.">✓</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-p" tabindex="0" data-tip="Generic screen-change detection.">◐</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-p" tabindex="0" data-tip="Generic screen-change detection.">◐</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-p" tabindex="0" data-tip="Generic screen-change detection on the bottom of the terminal.">◐</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-p" tabindex="0" data-tip="Generic screen-change detection.">◐</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-p" tabindex="0" data-tip="Generic by default, or uses the reader of the agent you declare.">◐</span></td>
+    </tr>
+    <tr>
+      <th scope="row" class="agent-matrix-label"><span class="agent-matrix-cell agent-matrix-has agent-matrix-lab" tabindex="0" data-tip="Turns the session dot red (Waiting) when the agent stops for a question or approval prompt.">Waiting prompts<span class="agent-matrix-i" aria-hidden="true">i</span></span></th>
+      <td class="agent-matrix-t0"><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Recognizes approval prompts, questions, and workspace trust dialogs.">✓</span></td>
+      <td class="agent-matrix-t0"><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Recognizes approval prompts, questions, and workspace trust dialogs.">✓</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-p" tabindex="0" data-tip="Recognizes the workspace trust prompt only; approval prompts show running or idle.">◐</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Exact Waiting status whenever Antigravity asks for permission over the protocol.">✓</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-n" tabindex="0" data-tip="Screen status never reads Waiting; Goose can still report blocked via farhelm agent notify.">—</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-n" tabindex="0" data-tip="Approval prompts show running or idle; OMP can still report blocked via farhelm agent notify.">—</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-n" tabindex="0" data-tip="Screen status never reads Waiting; Pi can still report blocked via farhelm agent notify.">—</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-p" tabindex="0" data-tip="Recognizes the workspace trust prompt; other in-conversation prompts fall back to generic status.">◐</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-n" tabindex="0" data-tip="Approval prompts show running or idle.">—</span></td>
+      <td><span class="agent-matrix-n">—</span></td>
+      <td><span class="agent-matrix-n">—</span></td>
+      <td><span class="agent-matrix-n">—</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-p" tabindex="0" data-tip="Only when you declare an agent that detects Waiting.">◐</span></td>
+    </tr>
+    <tr>
+      <th scope="row" class="agent-matrix-label"><span class="agent-matrix-cell agent-matrix-has agent-matrix-lab" tabindex="0" data-tip="Escalates a green permission shield to amber if a non-YOLO session switches to an unrestricted mode while running.">Observed YOLO<span class="agent-matrix-i" aria-hidden="true">i</span></span></th>
+      <td class="agent-matrix-t0"><span class="agent-matrix-n">—</span></td>
+      <td class="agent-matrix-t0"><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Watches Claude's status line for bypass permissions on.">✓</span></td>
+      <td><span class="agent-matrix-n">—</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Detects switches to an unrestricted mode over the protocol.">✓</span></td>
+      <td><span class="agent-matrix-n">—</span></td>
+      <td><span class="agent-matrix-n">—</span></td>
+      <td><span class="agent-matrix-n">—</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Watches Muse's status line for YOLO.">✓</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Watches Grok's status line for always-approve.">✓</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-n" tabindex="0" data-tip="Always launches in YOLO.">—</span></td>
+      <td><span class="agent-matrix-n">—</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-n" tabindex="0" data-tip="Always treated as YOLO.">—</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-p" tabindex="0" data-tip="When declaring Claude, Muse, or Grok Build 2.x.">◐</span></td>
+    </tr>
+    <tr class="agent-matrix-group"><th colspan="14">Restart and CLI</th></tr>
+    <tr>
+      <th scope="row" class="agent-matrix-label"><span class="agent-matrix-cell agent-matrix-has agent-matrix-lab" tabindex="0" data-tip="Restart stops the agent and reopens the exact conversation you were in, even when several sessions share a folder.">Restart &amp; resume<span class="agent-matrix-i" aria-hidden="true">i</span></span></th>
+      <td class="agent-matrix-t0"><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Automatic; Restart becomes available once you send your first prompt.">✓</span></td>
+      <td class="agent-matrix-t0"><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Automatic; Restart reopens your conversation.">✓</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-p" tabindex="0" data-tip="Requires opt-in hook setup in Settings → Agents, which installs Farhelm's Antigravity plugin.">◐</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Native over the protocol; no hook setup needed.">✓</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Automatic via Farhelm's extension. Native Goose sub-agents can replace the resume target.">✓</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Automatic via Farhelm's extension.">✓</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Automatic via Farhelm's extension.">✓</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Automatic; Restart becomes available once you send your first prompt.">✓</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-p" tabindex="0" data-tip="Requires opt-in hook setup in Settings → Agents, which writes ~/.grok/hooks/farhelm.json.">◐</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-n" tabindex="0" data-tip="No resume; use Replace to start a fresh session.">—</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-n" tabindex="0" data-tip="Shells have no conversation to resume; use Replace for a fresh shell.">—</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-p" tabindex="0" data-tip="Opt-in per registration; your tool reports its ID with farhelm custom-agent report-conversation.">◐</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-p" tabindex="0" data-tip="Available when you declare a supported agent and provide a resume command.">◐</span></td>
+    </tr>
+    <tr>
+      <th scope="row" class="agent-matrix-label"><span class="agent-matrix-cell agent-matrix-has agent-matrix-lab" tabindex="0" data-tip="Start a session directly in an existing conversation ID (or session file path for Pi and OMP) from More options.">Open by ID<span class="agent-matrix-i" aria-hidden="true">i</span></span></th>
+      <td class="agent-matrix-t0"><span class="agent-matrix-y">✓</span></td>
+      <td class="agent-matrix-t0"><span class="agent-matrix-y">✓</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Opens directly even when opt-in hooks are off.">✓</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Resumes or loads the conversation over the protocol.">✓</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-p" tabindex="0" data-tip="Opens any ID, but later Restart works only if that conversation was started by Farhelm.">◐</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Takes a session file path.">✓</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Takes a session file path.">✓</span></td>
+      <td><span class="agent-matrix-y">✓</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Later Restart works when opt-in hooks are enabled.">✓</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-p" tabindex="0" data-tip="One-time start only; does not enable plain Restart afterwards.">◐</span></td>
+      <td><span class="agent-matrix-n">—</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-p" tabindex="0" data-tip="Available when resumption is enabled on the custom agent registration.">◐</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-n" tabindex="0" data-tip="Pass conversation flags directly in your command.">—</span></td>
+    </tr>
+    <tr>
+      <th scope="row" class="agent-matrix-label"><span class="agent-matrix-cell agent-matrix-has agent-matrix-lab" tabindex="0" data-tip="Tells the agent about farhelm agent at launch and adds the blocked-agent alert instruction when enabled in Settings.">Agent CLI &amp; alerts<span class="agent-matrix-i" aria-hidden="true">i</span></span></th>
+      <td class="agent-matrix-t0"><span class="agent-matrix-y">✓</span></td>
+      <td class="agent-matrix-t0"><span class="agent-matrix-y">✓</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-n" tabindex="0" data-tip="Not sent automatically; the agent can still run farhelm agent if you ask it to.">—</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Added to the system prompt over the protocol.">✓</span></td>
+      <td><span class="agent-matrix-y">✓</span></td>
+      <td><span class="agent-matrix-y">✓</span></td>
+      <td><span class="agent-matrix-y">✓</span></td>
+      <td><span class="agent-matrix-y">✓</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-n" tabindex="0" data-tip="Not sent automatically; the agent can still run farhelm agent if you ask it to.">—</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-n" tabindex="0" data-tip="Not sent automatically; the agent can still run farhelm agent if you ask it to.">—</span></td>
+      <td><span class="agent-matrix-n">—</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-n" tabindex="0" data-tip="Not sent automatically; your agent can still run farhelm agent.">—</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-p" tabindex="0" data-tip="Available when you declare an agent that receives launch instructions.">◐</span></td>
+    </tr>
+  </tbody>
 </table>
+<p class="agent-matrix-legend">
+  <span class="agent-matrix-y">✓</span> supported &nbsp;·&nbsp;
+  <span class="agent-matrix-p">◐</span> partial or opt-in &nbsp;·&nbsp;
+  <span class="agent-matrix-n">—</span> not supported &nbsp;·&nbsp;
+  hover or focus any <span class="agent-matrix-i agent-matrix-i-inline" aria-hidden="true">i</span> or dotted cell for details
+</p>
 </div>
 
-<p class="agent-matrix-legend"><span class="agent-matrix-y">✓</span> yes · <span class="agent-matrix-p">◐</span> partly · <span class="agent-matrix-n">–</span> no.
-Hover a feature name (marked <span class="agent-matrix-i agent-matrix-i-inline">i</span>) or an underlined cell, or tab to it, for the
-details.</p>
+## Choosing how to run a tool
+
+For any built-in agent, pick it directly in the [session launcher](/docs/using/start-a-session/) to get its model catalog, permission modes, and integration features. Three other launch types cover everything else:
+
+- **[Shells](/docs/agents/shells/)** give you a persistent Bash or Zsh session with no agent behind it.
+- **[Custom agents](/docs/agents/custom-agents/)** let you register your own coding agent in Settings so it appears alongside built-in agents in the launcher and can opt into **Restart** and resume.
+- **[Custom commands](/docs/agents/custom-commands/)** run any command line you write — useful for one-off workflows or flags the launcher does not expose, with the option to tell Farhelm which agent it runs.
+
+If you want to run a built-in agent through `nix-shell`, `direnv`, a virtualenv, or a container tool without giving up the launcher's model and permission controls, add a wrapper prefix ([Agent wrappers](/docs/agents/agent-wrappers/)) or use [Containerized sessions](/docs/agents/containerized-sessions/) instead of dropping down to a raw command.
 
 ## Permission modes
 
-Under **More options** on the session launcher's **Agent** tab, every agent here also accepts a **Wrapper prefix**. Farhelm keeps composing the
-agent's command and runs it through those words; see [Agent wrappers](/docs/agents/agent-wrappers/) for the wrapper's
-requirements. The prefix does not change which permission mode you chose.
+When you start an agent from the [session launcher](/docs/using/start-a-session/), the permission control picks the safety mode Farhelm passes to that agent.
 
-Choose **Custom** to supply your own permission flags for Antigravity, Claude, Codex, Grok, Muse or OMP
-(Antigravity (ACP) does not offer it). They replace Farhelm's permission flags; you are responsible for making sure they
-only change permissions. Farhelm does not check what they do, so the session gets the amber YOLO shield and hosts that
-ask before YOLO launches still ask. Leave out flags Farhelm passes itself, which the launcher refuses:
-[Codex's](/docs/agents/codex/#gotchas-and-quirks) `-p` and `--profile`, and
-[Grok's](/docs/agents/grok/#launching) `--leader` and `--no-leader`.
+- **Guarded** is the default for every agent that supports it. Under Guarded, actions go through a safety check that can still block them or ask you — a classifier, AI reviewer, workspace sandbox, or approval prompt depending on the agent. Guarded does not mean the agent asks before every command.
+- **YOLO** starts the agent with its approval and sandbox checks bypassed. It is the default for Goose and the only mode for Pi, OpenCode (`--auto`), and custom agents.
+- **Approve**, **Smart approve**, and **Chat** appear on agents with extra built-in modes. **Approve** asks before every tool action (Goose and OMP). **Smart approve** asks only before actions the agent judges risky (Goose). **Chat** disables tools so the agent only talks (Goose).
+- **Custom** lets you pass your own permission flags instead of Farhelm's (available for Claude Code, Codex, Antigravity, Muse, Grok Build 2.x, and OMP). Farhelm splits your input into literal words without shell expansion and rejects flags it manages itself, such as Codex's `-p`/`--profile` or Grok's `--leader`/`--no-leader`. Farhelm does not check what your flags do, so every Custom session counts as YOLO.
 
-The field accepts quotes and backslash escapes to group words, without expanding variables or running commands. Its
-preview shows the words passed to the agent. Templates save them; Clone, Replace with and Restart with let you edit
-them, while a plain Restart reuses them. Custom is never remembered as the next launch's default permission. Goose,
-Pi, OpenCode and custom agents do not offer this choice. See [Start a session](/docs/using/start-a-session/).
+Here is what **Guarded** runs on each agent that offers it:
 
-**Guarded** lets an agent approve work on its own through a safety check that can still refuse an action or ask you.
-Choosing **YOLO** skips those checks. The shield beside a session shows how Farhelm treats its launch. Hold the
-pointer over it to see the mode and command. Farhelm treats older agent sessions with no recorded permission as YOLO
-and keeps their saved commands.
-
-| Agent | Guarded mode | Flags Farhelm passes |
+| Agent | Guarded mode | What it passes |
 | --- | --- | --- |
-| Claude | Auto mode: its classifier approves or blocks actions | `--permission-mode auto` |
-| Antigravity | Auto mode: commands run in its sandbox and it evaluates requests to leave it; its default mode where your account or host lacks auto mode | `--mode auto` |
-| Antigravity (ACP) | The same modes as Antigravity, which Farhelm sets through the agent's protocol once it starts | None |
-| [Codex](/docs/agents/codex/) | New launches keep the workspace sandbox and ask Codex to review approval requests for you, also in conversations you start later with `/new` or `/clear`, unless a trusted project's Codex settings override them | `--approve-for-me`, plus the same settings in the session's [profile](/docs/agents/codex/#the-profile-farhelm-writes) |
-| [Grok Build 2.x](/docs/agents/grok/) | Auto-review can allow an action, refuse it or ask you | `--permission-mode auto` |
-| Muse | Auto-review: its AI reviewer checks eligible actions, with a workspace sandbox | `--permission-profile :auto-review` |
-| OMP | Write: workspace edits are approved automatically; other actions ask you | `--approval-mode write` |
+| [Codex](/docs/agents/codex/) | Workspace sandbox & automatic reviewer | `--approve-for-me`, plus a temporary per-session profile carrying the same settings for later `/new` or `/clear` conversations |
+| [Claude Code](/docs/agents/claude/) | Claude auto mode | `--permission-mode auto` |
+| [Antigravity](/docs/agents/antigravity/) | Antigravity auto mode | `--mode auto` (falls back to Antigravity's default mode if auto mode is unavailable) |
+| [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) | Antigravity auto mode | Set over the protocol at startup (no CLI flag) |
+| [Muse](/docs/agents/muse/) | Muse auto-review | `--permission-profile :auto-review` |
+| [Grok Build 2.x](/docs/agents/grok/) | Grok auto-review | `--permission-mode auto` |
+| [OMP](/docs/agents/omp/) | OMP write mode | `--approval-mode write` (auto-approves workspace edits, asks for everything else) |
 
-Guarded is the default for every agent that offers it, unless you chose another mode or the launcher remembered one. Goose keeps its
-approve, smart approve and chat choices and starts in YOLO unless you choose another mode.
-Pi and OpenCode offer YOLO only, and
-[custom agents](/docs/agents/custom-agents/) always count as YOLO. [Custom commands](/docs/agents/custom-commands/) use your own assertion about whether
-the command is YOLO.
+:::caution
 
-Farhelm passes these flags, but cannot guarantee the agent's behavior. Claude and Grok can allow actions through your
-allow rules or hooks; Muse can loosen its sandbox or approval rules; OMP accepts project rules and plugins. For every
-agent, always-allow answers, managed settings, plugins and switching modes inside the session can change what is
-allowed, and the agent may change between versions. Check its own mode when that matters. A green shield describes
-the launch choice, not a live audit of its actions.
+Farhelm controls only the flags (or protocol mode) it starts the agent with. Your own allow rules, hooks, plugins, always-allow answers, sandbox settings, or mode switches inside a running session can loosen those checks, and agents can change how their modes behave between versions.
 
-For Claude, Grok and Muse, Farhelm also tries to notice a no-checks mode on the agent's status line and changes
-the shield to YOLO when it sees one. Hover says which mode was seen. This is best effort: detection can be missed or
-late, and it still cannot see allow rules, hooks or managed settings. Once noticed, the YOLO shield stays for the rest
-of that agent run, even if you switch back to asking first. This avoids showing a safer shield if a later switch to
-YOLO goes unnoticed. Restart, Replace or resume starts from the launch choice, as does restarting the host's
-[supervisor](/docs/how-it-works/the-pieces/). After a supervisor restart, the shield
-shows the launch choice until Farhelm sees the status line again. Antigravity (ACP) has no status line to read: the
-agent reports its mode to Farhelm, and a switch to a mode without checks turns the shield YOLO for the rest of the run.
-After a supervisor restart, the shield stays YOLO only while the agent is still in a mode without checks. A Guarded
-launch that Farhelm cannot put in an asking mode fails to start
-([Antigravity (ACP)](/docs/agents/antigravity/#start-an-antigravity-acp-session)). The shield never promises more
-protection than the launch choice. This changes only the display; Farhelm's confirmations and permission choices for
-new sessions still follow the launch.
+:::
 
-Older agent sessions with no recorded permission show the amber YOLO shield, and **Clone**, **Replace with** and
-**Restart with** of one start on **YOLO**; choose **Guarded** there for a guarded launch. If you confirm plain
-**Replace**, Farhelm uses the saved command. On a host that asks before YOLO launches, the confirmation offers
-**Replace as guarded instead** when the saved agent supports Guarded. See
-[Confirm a YOLO launch](/docs/using/start-a-session/#confirm-a-yolo-launch).
+### Host YOLO confirmations and switching agents
 
-Guarded launches need Farhelm 0.29.0 or later on the host. If a remote host runs an older release,
-[update it](/docs/using/manage-hosts/) before starting sessions there.
+On hosts configured to ask before YOLO launches, Farhelm stops and asks for explicit confirmation before starting any YOLO or Custom session. When the chosen agent offers a guarded mode, that prompt also lets you launch guarded instead. Agents running inside sessions cannot start YOLO or Command launches on those hosts at all (see [Approve agent requests](/docs/using/approve-agent-requests/)).
+
+If you switch agents in the session launcher and the new agent defaults to a less safe mode — for example, moving from Guarded Claude to YOLO-default Goose — Farhelm shows a red banner naming both modes with an **Undo** button. Farhelm remembers your last explicit permission choice across launches, except when you launch with an agent's default, Custom flags, or a YOLO-only agent.
+
+### Permission shields in the session list
+
+Every non-shell row in the [session list](/docs/using/session-list/) displays a permission shield beside its agent mark (plain shells show `$_` or `%_` instead):
+
+- **Green shield**: launched in Guarded, Approve, Smart approve, or Chat — or a Command session you marked as not YOLO.
+- **Amber slashed shield**: launched in YOLO or Custom, a Command session marked YOLO, or an older agent session with no recorded mode.
+- **Amber question mark**: an older command session created before Farhelm classified permissions.
+
+Hover any shield to see the launch mode, what it means, and the exact command that started the session (for **Antigravity (ACP)**, the hover also lists the model, effort, and mode Farhelm requested over the protocol).
+
+For Claude Code, Muse, Grok Build 2.x (from the agent's status line), and **Antigravity (ACP)** (over its protocol), if a non-YOLO session switches to an unrestricted mode while running, Farhelm turns its green shield amber and adds **YOLO observed** to the row's hover summary for the rest of that run. This check is best effort and display-only — it never loosens a YOLO shield, and **Restart** or **Replace** clears it for the next run.
+
+## Status, Restart, and workspace trust
+
+For terminal agents, Farhelm reads status from the agent's screen on a best-effort basis; status is cosmetic and never blocks your typing in a session (see [Work in a session](/docs/using/work-in-a-session/)). **Antigravity (ACP)** reports running, waiting, and idle directly over its protocol instead.
+
+**Restart** is offered only when Farhelm knows the session's exact conversation and can resume it; otherwise Farhelm leaves **Restart** unavailable and points you to **Replace** to start fresh in the same folder. See [Stop, restart, and resume](/docs/using/stop-restart-resume/) for how **Restart**, **Replace**, and **Clone** behave across runs.
+
+For agents that ask whether to trust a folder at startup (Codex, Claude Code, Antigravity, Muse, and Pi), [container sessions](/docs/agents/containerized-sessions/) and Tensorlake sandboxes grant trust automatically, while your Mac and remote hosts keep auto-trust off by default behind per-agent switches in Settings. Each agent's page covers how its trust setting works and any caveats.
