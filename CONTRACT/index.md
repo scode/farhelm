@@ -451,7 +451,7 @@ reason = "37 rule summaries come to 5.9 KB, over the 5.0 KB summary cap for a pr
 [[allowance]]
 file = "CONTRACT/agent-integration.md"
 kind = "summary"
-reason = "41 rule summaries come to 6.5 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
+reason = "41 rule summaries come to 7.5 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
 
 [[allowance]]
 file = "CONTRACT/checkouts-trash.md"
@@ -532,6 +532,11 @@ reason = "43 rule summaries come to 7.0 KB, over the 5.0 KB summary cap for a pr
 file = "CONTRACT/settings-and-preferences.md"
 kind = "size"
 reason = "the configuration export and import rules (R-5YFKT, R-818J3) took the part just past the 25 KB budget after trimming; one reviewable promise per rule, not folded to fit"
+
+[[allowance]]
+file = "CONTRACT/agent-integration.md"
+kind = "size"
+reason = "41 rules, one per reviewable promise; 25.3 KB, just over the 25 KB part budget once R-MS2CB named the user's explicit override of the blocked-agent instruction (2026-12-17); not folded to fit"
 +++
 
 # Farhelm product spec

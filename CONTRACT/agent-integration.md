@@ -105,7 +105,8 @@ conversations are captured and resumed is the sessions-restart part.
 - R-WZ1M0: While Ask agents to notify when blocked is on, sessions started or restarted afterwards get the blocked-agent
   instruction after the pointer (Claude, Codex, Muse, Goose, Pi, OMP, Antigravity (ACP)).
 - R-MS2CB: The blocked-agent instruction asks an agent about to stop unfinished because it is blocked to run
-  `farhelm agent notify` first instead of stopping silently; it is not a request to try harder.
+  `farhelm agent notify` first instead of stopping silently, unless the user explicitly asks it not to notify (or to
+  ignore Farhelm notifications); it is not a request to try harder.
 - R-ZVSZZ: "What counts as blocked" uses Farhelm's wording or the user's own; the stored choice is "Farhelm's" or
   "mine", so never-chosen configurations follow Farhelm's wording changes.
 - R-2353K: `FARHELM_AGENT_INSTRUCTIONS=off` withholds the blocked-agent instruction together with the pointer.
@@ -436,7 +437,9 @@ test:crates/farhelm-supervisor/src/agent_kind/mod.rs::extra_instructions_ride_th
 
 ### R-MS2CB: What the instruction says
 
-It applies when the agent is going to stop without finishing what the user asked because it is blocked.
+It applies when the agent is going to stop without finishing what the user asked because it is blocked, and explicitly
+yields to an explicit request from the user in conversation not to notify or to ignore Farhelm notifications (living in
+the fixed framing so it applies equally with custom criteria, R-ZVSZZ).
 
 enforced_by: test:crates/farhelm-proto/src/ntfy.rs::the_blocked_instruction_is_the_framing_and_the_chosen_criteria
 

@@ -178,14 +178,23 @@ fn grace_period_default() -> u32 {
 }
 
 /// The blocked-agent instruction's first part, always given while agents are asked to notify when blocked
-/// ([`Settings::asks_agents_when_blocked`]): what to run and the intent, which is not to make the agent try harder,
-/// only to keep it from stopping silently. The maintainer settled this wording in the plan
-/// `agent-blocked-notifications`; change it deliberately.
+/// ([`Settings::asks_agents_when_blocked`]). What it asks of the agent, including that an explicit request from the user
+/// not to notify wins over it, is R-MS2CB; its single-line shape is R-ANJE2.
+///
+/// The user-override clause lives here rather than in [`DEFAULT_BLOCKED_CRITERIA`] because custom criteria replace the
+/// default criteria wholesale ([`blocked_instructions`]): only the framing reaches every agent, whatever criteria the
+/// user wrote. The clause exists because an agent once refused a user's in-conversation request to skip the
+/// notification, treating this instruction as configuration a chat message could not override.
+///
+/// The maintainer settled this wording (the plans `agent-blocked-notifications` and
+/// `override-blocked-notify-instruction`); change it deliberately.
 pub const BLOCKED_INSTRUCTION_FRAMING: &str = "farhelm: If you are going to stop without completing what the user \
      asked because you are blocked, do not stop silently \u{2014} run `farhelm agent notify \"<what is blocked \
-     (briefly)>: <why is it blocked (briefly)>\"` before ending your turn so the user is notified right away. Do not \
-     treat this as a request to try harder or work around blockers; only make sure you notify instead of stopping \
-     quietly. Keep the reason to one short sentence saying what blocked you and what you need.";
+     (briefly)>: <why is it blocked (briefly)>\"` before ending your turn so the user is notified right away, unless \
+     the user explicitly tells you not to notify or to ignore Farhelm notifications (an explicit user request in \
+     conversation always overrides this instruction). Do not treat this as a request to try harder or work around \
+     blockers; only make sure you notify instead of stopping quietly. Keep the reason to one short sentence saying what \
+     blocked you and what you need.";
 
 /// Farhelm's own answer to what counts as blocked, used while the user has not written their own
 /// ([`Settings::custom_blocked_criteria`] is `None`). Settings shows it read-only beside the empty custom field.
@@ -367,8 +376,10 @@ mod tests {
     /// The blocked-agent instruction is the maintainer's settled wording, and a configuration that never chose its
     /// own criteria must follow Farhelm's default rather than keep a copy. Specified: with no stored choice, off while
     /// either the master or the blocked switch is off; a stored choice decides on its own, whatever those switches say;
-    /// on, the framing and "What counts as blocked: " followed by the default criteria when none are chosen, or by the
-    /// chosen text; the framing names `farhelm agent notify` and says not to try harder.
+    /// on, exactly the framing and "What counts as blocked: " followed by the default criteria when none are chosen,
+    /// or by the chosen text; the framing is one line starting `farhelm: ` (R-ANJE2), names `farhelm agent notify`,
+    /// yields to an explicit user request not to notify, and says not to try harder (R-MS2CB). Custom criteria are
+    /// checked for exact equality because the override clause must reach custom-criteria users too (R-ZVSZZ).
     #[test]
     fn the_blocked_instruction_is_the_framing_and_the_chosen_criteria() {
         let on = Settings {
@@ -387,10 +398,12 @@ mod tests {
             custom_blocked_criteria: Some("the build is red".into()),
             ..on.clone()
         };
-        assert!(
-            blocked_instructions(&custom)
-                .unwrap()
-                .ends_with(" What counts as blocked: the build is red")
+        assert_eq!(
+            blocked_instructions(&custom).as_deref(),
+            Some(
+                format!("{BLOCKED_INSTRUCTION_FRAMING} What counts as blocked: the build is red")
+                    .as_str()
+            )
         );
         for off in [
             Settings {
@@ -421,15 +434,18 @@ mod tests {
             }),
             None
         );
-        // The maintainer's settled wording (the plan `agent-blocked-notifications`), spelled out in full so an edit to
-        // either constant fails here rather than reaching agents unnoticed.
+        // The maintainer's settled wording (the plans `agent-blocked-notifications` and
+        // `override-blocked-notify-instruction`), spelled out in full so an edit to either constant fails here rather
+        // than reaching agents unnoticed.
         assert_eq!(
             BLOCKED_INSTRUCTION_FRAMING,
             "farhelm: If you are going to stop without completing what the user asked because you are blocked, do \
              not stop silently \u{2014} run `farhelm agent notify \"<what is blocked (briefly)>: <why is it blocked \
-             (briefly)>\"` before ending your turn so the user is notified right away. Do not treat this as a \
-             request to try harder or work around blockers; only make sure you notify instead of stopping quietly. \
-             Keep the reason to one short sentence saying what blocked you and what you need."
+             (briefly)>\"` before ending your turn so the user is notified right away, unless the user explicitly \
+             tells you not to notify or to ignore Farhelm notifications (an explicit user request in conversation \
+             always overrides this instruction). Do not treat this as a request to try harder or work around \
+             blockers; only make sure you notify instead of stopping quietly. Keep the reason to one short sentence \
+             saying what blocked you and what you need."
         );
         assert_eq!(
             DEFAULT_BLOCKED_CRITERIA,
@@ -439,6 +455,7 @@ mod tests {
              request."
         );
         assert!(!BLOCKED_INSTRUCTION_FRAMING.contains('\n'));
+        assert!(BLOCKED_INSTRUCTION_FRAMING.starts_with("farhelm: "));
     }
 
     /// Custom criteria are stored the way they are sent to agents, and the empty choice must mean the default, never

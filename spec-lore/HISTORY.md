@@ -1811,6 +1811,13 @@ retired: R-0TFT7
   without moving them to the detail, were restored to the detail from the approved text, also with no change of meaning.
   Source: the maintainer's triage decision of 2026-12-12 on `trailing-clear-identical-agent-row.md` and the planning
   answers of 2026-12-13 for the `direct-agent-slash-menu-origin` plan, carried out in its PR 04.
+- 2026-12-17 (R-MS2CB): the maintainer confirmed, word for word, the blocked-agent instruction's fixed framing with a
+  clause saying that an explicit request from the user in conversation not to notify, or to ignore Farhelm
+  notifications, always overrides it. The confirmation covers the instruction's wording, not R-MS2CB's own prose, which
+  states the same override in fewer words. An agent had refused such a request, answering that the instruction came from
+  the session's developer configuration and that a chat message could not override it. The clause sits in the framing
+  rather than in Farhelm's default "What counts as blocked" wording so that users with their own criteria get it too
+  (R-ZVSZZ). Source: the planning answers for the `override-blocked-notify-instruction` plan.
 
 ## Agent CLI
 

@@ -308,13 +308,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 ## Immediate
 
-- **Let an explicit request not to notify override the blocked-work notify instruction.** We need to add whatever
-  wording at some point to not give an agent an excuse to refuse an explicit request by the user to not notify. Seen in
-  a session: told to ignore the Farhelm notification system for that particular case, the agent answered that it could
-  skip the release script's notification but "can't override the separate Farhelm requirement if I stop with work
-  blocked", and when pushed, that the instruction "comes from the developer configuration for this session" and "a chat
-  message can't override it for me". Plan: `plans/queue/override-blocked-notify-instruction.md`.
-
 ## Plan follow-ups
 
 - **Retire a direct-agent prompt box's put-back banner when `/model` or `/effort` empties it.** When a returned prompt
