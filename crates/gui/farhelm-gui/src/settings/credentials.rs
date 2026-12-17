@@ -72,8 +72,8 @@ pub(super) use editor::Editor;
 const GROUP_GAP: f32 = 14.;
 
 /// The old editor's words for a name outside the recipe-name grammar.
-const NAME_RULE: &str = "Use lowercase letters, digits and hyphens; start with a letter, end with a letter or digit, and \
-                         use at most 32 characters.";
+const NAME_RULE: &str = "Use up to 32 lowercase letters, digits, and hyphens. Must start with a letter and end with \
+                         a letter or digit.";
 
 /// `/api/credentials`, or with `name` the credential's own route.
 fn path(name: Option<&str>) -> Result<ApiPath, PathError> {
@@ -218,6 +218,7 @@ struct Group(usize);
 struct List {
     heading: &'static str,
     add: &'static str,
+    add_help: &'static str,
     /// The Add button's element id, which tests and the test bridge find it by, and the prefix of the list's own ids.
     add_id: &'static str,
     /// The one kind the list shows and its Add creates; `Group::of` maps a credential back to its list by it.
@@ -232,6 +233,7 @@ const LISTS: [List; 2] = [
     List {
         heading: "GitHub tokens",
         add: "Add GitHub token",
+        add_help: "Save a new GitHub token for recipes and SSH hosts",
         add_id: "credentials-add-github",
         kind: CredentialKind::GithubToken,
         label: "GitHub token",
@@ -240,6 +242,7 @@ const LISTS: [List; 2] = [
     List {
         heading: "API endpoint tokens",
         add: "Add endpoint token",
+        add_help: "Save a new API endpoint token for recipes and SSH hosts",
         add_id: "credentials-add-endpoint",
         kind: CredentialKind::EndpointToken,
         label: "Endpoint token",
@@ -255,13 +258,13 @@ pub(super) fn search_lists() -> impl Iterator<Item = (&'static str, &'static str
 }
 
 /// The section's opening words: who uses these entries (R-WTKZZ added SSH hosts beside recipes), and why by name.
-pub(super) const INTRO: &str = "Recipes and SSH hosts refer to these by name, so replacing \
-                               a token here never means editing a recipe or a host.";
+pub(super) const INTRO: &str = "Recipes and SSH hosts refer to these by name, so you can replace \
+                               a token here without editing any recipe or host.";
 pub(super) const STORAGE_LABEL: &str = "Not encrypted on disk";
 pub(super) const STORAGE_ID: &str = "credentials-storage-warning";
-pub(super) const STORAGE_HELP: &str = "Farhelm stores these, including the Tensorlake API key, in plain text in this \
-                                      helm's state, on the machine the helm runs on. Anyone who can read that folder \
-                                      can read them. Farhelm never shows a saved value again.";
+pub(super) const STORAGE_HELP: &str = "Farhelm stores these credentials (including the Tensorlake API key) in plain \
+                                      text on the machine running the helm. Anyone who can read Farhelm's data folder \
+                                      can read them. Once saved, Farhelm won't show the values again.";
 
 impl Group {
     /// The API endpoint tokens' list.
@@ -511,7 +514,7 @@ impl Credentials {
         let add = Button::new(
             group.words().add_id,
             group.words().add,
-            HoverHelp::tooltip(group.words().add),
+            HoverHelp::tooltip(group.words().add_help),
             Role::Button,
         )
         .tier(Tier::Neutral)
@@ -652,7 +655,7 @@ impl Credentials {
             .map(|(index, failure)| {
                 let id = format!("credentials-undelivered-{index}");
                 let sentence = HostSentence::new(ElementId::Name(id.clone().into()))
-                    .text("Saved; not delivered to ")
+                    .text("Saved, but couldn't deliver to ")
                     .host(&HostText::from_host(failure.host.clone()))
                     .text(": ")
                     .host(&HostText::from_host(failure.reason.clone()));
@@ -718,7 +721,7 @@ impl Credentials {
             let retry = choices::retry_loading(
                 "credentials-retry",
                 "Retry loading",
-                "Load the credential catalog again",
+                "Try loading saved credentials again",
                 move |cx| {
                     let _ = weak.update(cx, |view, cx| {
                         view.unreadable = None;

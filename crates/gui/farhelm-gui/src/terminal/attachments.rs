@@ -231,32 +231,31 @@ pub(crate) fn shell_safe_path(path: &str) -> String {
 // ---- Wording ---------------------------------------------------------------------------------------------------------
 
 /// After a directory's name: the old `DIRECTORY_TEXT`.
-const DIRECTORY_TEXT: &str =
-    " is a directory — this version attaches files only, so nothing was uploaded";
+const DIRECTORY_TEXT: &str = " is a folder — only files can be attached, so nothing was uploaded";
 
 /// The end of a failure line when nothing was attached: the old `FAILED_TEXT`'s ending, with R-632BV's required
 /// statement that the upload is definitely not published.
-const NOT_ATTACHED_TEXT: &str = " — it was not attached, and no path was inserted";
+const NOT_ATTACHED_TEXT: &str = " — not uploaded, and no path was inserted";
 
 /// The end of a failure line when the request went out and its answer was lost: the host may or may not have kept the
 /// file, and nothing here can tell which, so the line says exactly that and leans neither way (R-632BV: a failure
 /// "must distinguish a definitely unpublished upload from one whose publication outcome is unknown").
-const UNKNOWN_TEXT: &str = " — whether it was attached cannot be told, and no path was inserted";
+const UNKNOWN_TEXT: &str = " — couldn't confirm whether it uploaded, and no path was inserted";
 
 /// The reason for a refusal the helm sent no words with: the old `HTTP_STATUS_TEXT`.
-const HTTP_STATUS_TEXT: &str = "The helm answered {status} with no message";
+const HTTP_STATUS_TEXT: &str = "HTTP {status} with no error details";
 
 /// The reason for a success whose answer carried no path: the old `NO_PATH_TEXT`.
-const NO_PATH_TEXT: &str = "The upload reply carried no usable path";
+const NO_PATH_TEXT: &str = "Upload succeeded, but the server didn't return a file path";
 
 /// Why every upload fails for a terminal whose UI session has no transfers: only a connection with no helm client has
 /// none, which the app never makes; tests that serve no transfers do.
-const NO_HELM_CLIENT: &str = "this window has no helm client to attach files through";
+const NO_HELM_CLIENT: &str = "this window isn't connected to Farhelm";
 
 /// Files, an image or text to upload offered to a disconnected terminal: refused before anything is uploaded, since
 /// no path could be typed (the old `DETACHED_TEXT`). It goes once the terminal is live again ([`Attachments::live`]).
 pub(crate) const DETACHED_TEXT: &str =
-    "This terminal is not connected, so nothing was attached — reconnect and try again";
+    "Not connected, so nothing was attached — reconnect and try again";
 
 /// A veil keeps a terminal from taking a drop even while its stream is still live. The veil is the "Session
 /// unavailable" card, which shows exactly while the terminals are inert, so the line names that state in the card's
@@ -265,11 +264,12 @@ const INERT_TEXT: &str = "This session is unavailable, so nothing was attached";
 
 /// Between the name and the host path of a finished upload whose path could not be typed (the old `LANDED_TEXT`'s
 /// start). The file is published, so the line names the path.
-const LANDED_AT: &str = " landed at ";
+const LANDED_AT: &str = " uploaded to ";
 
 /// The end of that line. The old line said "terminal detached" and "copy it from here"; this one is shown for a
 /// terminal that is reconnecting or inert too, and the strip's text cannot be selected, so it says neither.
-const LANDED_NOT_TYPED: &str = " — the terminal was not taking input, so the path was not inserted";
+const LANDED_NOT_TYPED: &str =
+    " — the terminal wasn't ready for input, so the path wasn't inserted";
 
 /// The end of the line for an upload the terminal's going away stopped before it started (the old
 /// `INTERRUPTED_UNSENT_TEXT`'s ending): nothing reached the helm.
@@ -279,7 +279,7 @@ const INTERRUPTED_UNSENT_TEXT: &str =
 /// The end of the line for an upload the terminal's going away stopped after it started. The old line said the file
 /// "may have reached the host anyway"; like every unknown outcome here, this one says only that it cannot be told.
 const INTERRUPTED_UNKNOWN_TEXT: &str =
-    " was interrupted — whether it was attached cannot be told, and no path was inserted";
+    " was interrupted — couldn't confirm whether it uploaded, and no path was inserted";
 
 // ---- The strip -------------------------------------------------------------------------------------------------------
 

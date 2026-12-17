@@ -814,7 +814,7 @@ fn a_pasted_directory_is_refused_visibly(cx: &mut TestAppContext) {
     assert_eq!(h.sent(), []);
     assert_eq!(
         h.lines(),
-        ["farhelm-gui is a directory — this version attaches files only, so nothing was uploaded"]
+        ["farhelm-gui is a folder — only files can be attached, so nothing was uploaded"]
     );
 }
 
@@ -883,9 +883,7 @@ fn pasted_files_upload_one_at_a_time_and_a_failure_stops_none(cx: &mut TestAppCo
     assert_eq!(h.sent(), [(typed("/state/lib.rs "), true)]);
     assert_eq!(
         h.lines(),
-        [
-            "Attaching Cargo.toml failed: no such session — it was not attached, and no path was inserted"
-        ]
+        ["Attaching Cargo.toml failed: no such session — not uploaded, and no path was inserted"]
     );
 }
 
@@ -928,15 +926,15 @@ fn each_failure_says_whether_the_file_was_attached(cx: &mut TestAppContext) {
     }
     assert_eq!(h.sent(), [], "a failed upload types nothing");
     let failed = "Attaching Cargo.toml failed: ";
-    let not = " — it was not attached, and no path was inserted";
-    let unknown = " — whether it was attached cannot be told, and no path was inserted";
+    let not = " — not uploaded, and no path was inserted";
+    let unknown = " — couldn't confirm whether it uploaded, and no path was inserted";
     assert_eq!(
         h.lines(),
         [
             format!("{failed}no<U+202E>space {{name}} $1 left{not}"),
-            format!("{failed}The helm answered 500 with no message{unknown}"),
+            format!("{failed}HTTP 500 with no error details{unknown}"),
             format!("{failed}the connection to the helm was lost: connection reset{unknown}"),
-            format!("{failed}The upload reply carried no usable path{unknown}"),
+            format!("{failed}Upload succeeded, but the server didn't return a file path{unknown}"),
             format!("{failed}the request did not reach the helm: connection refused{not}"),
             format!("{failed}the file could not be read: Permission denied{not}"),
         ]
@@ -962,8 +960,8 @@ fn with_no_helm_client_a_paste_fails_visibly(cx: &mut TestAppContext) {
     assert_eq!(
         h.lines(),
         [
-            "Attaching Cargo.toml failed: the request did not reach the helm: this window has no helm client to attach \
-             files through — it was not attached, and no path was inserted"
+            "Attaching Cargo.toml failed: the request did not reach the helm: this window isn't connected to Farhelm \
+             — not uploaded, and no path was inserted"
         ]
     );
 }
@@ -990,8 +988,8 @@ fn an_upload_that_lands_with_no_live_terminal_shows_its_path(cx: &mut TestAppCon
     assert_eq!(
         h.lines(),
         [
-            "Cargo.toml landed at /state/attachments/s1/Cargo.toml — the terminal was not taking input, so the path \
-             was not inserted"
+            "Cargo.toml uploaded to /state/attachments/s1/Cargo.toml — the terminal wasn't ready for input, so the \
+             path wasn't inserted"
         ]
     );
 }
@@ -1053,7 +1051,8 @@ fn going_live_takes_away_the_refusal_and_keeps_a_failure(cx: &mut TestAppContext
             message: "no such session".into(),
         }),
     );
-    let failed = "Attaching Cargo.toml failed: no such session — it was not attached, and no path was inserted";
+    let failed =
+        "Attaching Cargo.toml failed: no such session — not uploaded, and no path was inserted";
     assert_eq!(h.lines(), [DETACHED_TEXT, failed], "the premise: both show");
     h.attach();
     assert_eq!(h.lines(), [failed]);
@@ -1147,7 +1146,7 @@ fn a_drop_on_a_tab_reaches_only_that_tab(cx: &mut TestAppContext) {
     h.drop_files(EXTRA_PANE, vec![PathBuf::from(env!("CARGO_MANIFEST_DIR"))]);
     assert_eq!(
         lines_of(h.cx, &tab),
-        ["farhelm-gui is a directory — this version attaches files only, so nothing was uploaded"]
+        ["farhelm-gui is a folder — only files can be attached, so nothing was uploaded"]
     );
     let main = h.owner.clone();
     assert_eq!(lines_of(h.cx, &main), Vec::<String>::new());
@@ -1164,7 +1163,7 @@ fn a_dropped_directory_is_refused_visibly(cx: &mut TestAppContext) {
     assert_eq!(h.sent(), []);
     assert_eq!(
         h.lines(),
-        ["farhelm-gui is a directory — this version attaches files only, so nothing was uploaded"]
+        ["farhelm-gui is a folder — only files can be attached, so nothing was uploaded"]
     );
 }
 
@@ -1244,7 +1243,7 @@ fn a_closed_tab_reports_its_cut_off_uploads_in_the_agent_terminal(cx: &mut TestA
     assert_eq!(
         h.lines(),
         [
-            "Attaching Cargo.toml was interrupted — whether it was attached cannot be told, and no path was inserted",
+            "Attaching Cargo.toml was interrupted — couldn't confirm whether it uploaded, and no path was inserted",
             "Attaching lib.rs was interrupted before it was sent, so nothing was uploaded",
         ]
     );
@@ -1268,7 +1267,7 @@ fn a_failure_and_a_cut_off_upload_outlive_their_terminal(cx: &mut TestAppContext
         }),
     );
     let running = h.upload_in("s2", UploadSource::File(second), "lib.rs");
-    let failed = "Attaching Cargo.toml failed: no space left on device — whether it was attached cannot be told, and no path was inserted";
+    let failed = "Attaching Cargo.toml failed: no space left on device — couldn't confirm whether it uploaded, and no path was inserted";
     assert!(
         lines_of(h.cx, &owner).iter().any(|line| line == failed),
         "the premise: the first failure was already on the strip"
@@ -1281,7 +1280,7 @@ fn a_failure_and_a_cut_off_upload_outlive_their_terminal(cx: &mut TestAppContext
     assert_eq!(notices.len(), 1);
     assert_eq!(
         notices[0].text().as_ref(),
-        "Attaching lib.rs to Fix the widget was interrupted — whether it was attached cannot be told."
+        "Attaching lib.rs to Fix the widget was interrupted, so Farhelm can't tell whether it went through."
     );
 
     h.cx.update(|_, cx| local_state::select("s2", cx));
@@ -1332,7 +1331,7 @@ fn interrupted_upload_batches_use_the_first_nonempty_title(cx: &mut TestAppConte
         assert_eq!(notices.len(), 2);
         assert_eq!(
             notices[0].text().as_ref(),
-            "Attaching one.txt, two.txt, three.txt and 1 more file to Build artifacts was interrupted — whether they were attached cannot be told."
+            "Attaching one.txt, two.txt, three.txt and 1 more file to Build artifacts was interrupted, so Farhelm can't tell whether they went through."
         );
         assert_eq!(
             notices[1].text().as_ref(),
@@ -1379,7 +1378,7 @@ fn a_reset_reports_a_cut_off_upload_in_the_new_agent_terminal(cx: &mut TestAppCo
     assert_eq!(
         lines_of(h.cx, &owner),
         [
-            "Attaching Cargo.toml was interrupted — whether it was attached cannot be told, and no path was inserted"
+            "Attaching Cargo.toml was interrupted — couldn't confirm whether it uploaded, and no path was inserted"
         ]
     );
     assert_eq!(
@@ -1449,7 +1448,7 @@ fn after_a_reset_the_lines_of_a_session_gone_from_the_listing_go(cx: &mut TestAp
     assert_eq!(
         lines_of(h.cx, &s1),
         [
-            "Attaching Cargo.toml was interrupted — whether it was attached cannot be told, and no path was inserted"
+            "Attaching Cargo.toml was interrupted — couldn't confirm whether it uploaded, and no path was inserted"
         ]
     );
 }

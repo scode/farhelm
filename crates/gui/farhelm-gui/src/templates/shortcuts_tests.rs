@@ -141,24 +141,28 @@ fn hover_help_names_the_behavior_and_the_choice() {
     assert_eq!(
         bolt_help(true, true, None),
         format!(
-            "{chord} starts a session from this template right away, without opening New. Only one template can hold \
-             ⚡. Click to turn off."
+            "{chord} starts this template right away without opening the session launcher. Only one template can be \
+             marked ⚡. Click to turn off."
         )
     );
-    assert!(bolt_help(false, false, None).ends_with(
-        "Can't mark this one. Agent needs a built-in or registered custom agent. Command needs a nonblank command."
-    ));
+    assert_eq!(
+        bolt_help(false, false, None),
+        format!(
+            "Can't mark for quick launch ({chord}). Choose a built-in or registered custom agent, or enter a command."
+        )
+    );
     assert!(bolt_help(false, true, None).ends_with("Click to mark this one."));
     assert_eq!(
         key_help(true, Some("4"), None),
         format!(
-            "A number shortcut starts a session from this template right away, without opening New. Only one \
-             template can hold each key. {} is set; click to change or remove it.",
+            "Starts this template right away without opening the session launcher. {} is set. Click to change or \
+             remove it.",
             super::number_key_name("4")
         )
     );
     assert!(key_help(false, None, None).starts_with(&format!(
-        "This template cannot launch on its own. Its key opens New with it applied; {} starts a sequence",
+        "Can't launch on its own. Its shortcut opens the session launcher with this template applied, or press {} to \
+         combine it with other templates.",
         super::SEQUENCE_PREFIX_NAME
     )));
     assert!(key_help(false, None, None).ends_with("Click to give this template a number key."));
@@ -183,22 +187,20 @@ fn retired_agent_help_explains_the_refusal_and_the_remaining_choices() {
         bolt_help(true, false, Some(&reason)),
         format!(
             "{chord} is set to this template but can't launch it. {reason} \
-             Only one template can hold ⚡. Click to turn off."
+             Only one template can be marked ⚡. Click to turn off."
         )
     );
     assert_eq!(
         bolt_help(false, false, Some(&reason)),
         format!(
-            "{chord} can't launch this template. {reason} Only one template can hold ⚡. Can't mark this one."
+            "{chord} can't launch this template. {reason} Only one template can be marked ⚡. Can't mark this one."
         )
     );
-    let explanation = format!(
-        "A number shortcut can't apply or launch this template. {reason} Only one template can hold each key."
-    );
+    let explanation = format!("A number shortcut can't apply or launch this template. {reason}");
     assert_eq!(
         key_help(false, Some("4"), Some(&reason)),
         format!(
-            "{explanation} {} is set; click to change or remove it.",
+            "{explanation} {} is set. Click to change or remove it.",
             super::number_key_name("4")
         )
     );

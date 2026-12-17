@@ -453,7 +453,7 @@ fn inert(state: &ChannelState, cx: &App) -> AnyElement {
                     "connection-take-back",
                     "Take back",
                     HoverHelp::tooltip(
-                        "Take this helm back from the window that took over; that window is then displaced",
+                        "Use this window instead. The other window will be disconnected.",
                     ),
                     Role::Button,
                 )
@@ -467,7 +467,7 @@ fn inert(state: &ChannelState, cx: &App) -> AnyElement {
             ),
         ),
         ChannelState::CannotConnect { .. } => (
-            "Farhelm cannot connect to its helm: the helm refused this window.".into(),
+            "Couldn't connect — the helm refused this window.".into(),
             Some(
                 Button::new(
                     "connection-retry",
@@ -594,17 +594,17 @@ pub(crate) fn banner(notice: Notice) -> AnyElement {
         // returns when the user opens that notice".
         Notice::LaunchNotStarted => open_launcher_banner(
             &notice,
-            "Open launcher: show the refused launch with its settings and why it did not start",
+            "Reopen the session launcher with your settings to see why it didn't start",
         ),
         // A launch that may still start is offered the same way (its launcher holds the helm's timeout reply).
         Notice::LaunchMayStillStart => open_launcher_banner(
             &notice,
-            "Open launcher: show the launch with its settings and the helm's reply",
+            "Reopen the session launcher with your settings to see the timeout details",
         ),
         // So is an environment launch whose end is unknown (its launcher holds what is known of it).
         Notice::EnvironmentLaunchUnknown => open_launcher_banner(
             &notice,
-            "Open launcher: show the launch with its settings and what is known of how it ended",
+            "Reopen the session launcher with your settings to see what happened",
         ),
         Notice::InterruptedUpload(upload) => Banner::new(upload.sentence()).flush_wrapped_actions(),
     };

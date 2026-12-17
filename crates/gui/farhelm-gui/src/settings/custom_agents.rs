@@ -31,10 +31,10 @@ use crate::operations::{Command, NotStarted, OpKey, Outcome, Work};
 use crate::prompt::{self, ActionFrame, Answer, Inline, Question};
 use crate::{session, store::HelmStore, theme};
 
-pub(super) const COMMAND_HELP: &str = "Program name on PATH (e.g. my-agent), absolute path (/opt/bin/my-agent), or ~/path. Used as-is on every host and environment.";
+pub(super) const COMMAND_HELP: &str = "Program name on PATH (e.g. my-agent), absolute path (/opt/bin/my-agent), or ~/path. Used as-is on every host, sandbox, and container.";
 const RESUME_HELP: &str = "Pass --resume <id> when starting a session with a conversation ID and when restarting a session.";
-const REPORT_HELP: &str = "Expect this agent to call farhelm custom-agent report-conversation --id <id>. Paired with session resumption, this enables Restart.";
-const CONTRACT_NOTE: &str = "Custom agents always count as YOLO (hosts that ask before YOLO launches will confirm). The custom-agent contract is minimal and has no stability guarantee yet — see the custom agents documentation for updates.";
+const REPORT_HELP: &str = "The agent calls farhelm custom-agent report-conversation --id <id> to report its conversation ID. Together with session resumption, this enables Restart.";
+const CONTRACT_NOTE: &str = "Custom agents always run as YOLO (hosts that require confirmation for YOLO launches will ask first). Custom agent integration is still minimal and may change in future releases — check the custom agents docs for updates.";
 
 impl Section {
     /// A key with no ID belongs to Add. Other settings pages have no editor in this collection.
@@ -457,7 +457,7 @@ impl Editor {
         let add = self.stored.is_none();
         let existing = !add && !self.removed;
         // An edit keeps the stored row's ID, which may be a word a later release reserved; only a create (Add, or
-        // Register again after the row was deleted) must pass the reservation (R-7K330).
+        // Save again after the row was deleted) must pass the reservation (R-7K330).
         let checked = if existing {
             draft.validate_saved()
         } else {
@@ -473,7 +473,7 @@ impl Editor {
             ApiPath::api(&["custom-agents"])
         };
         let (Ok(path), Ok(body)) = (path, serde_json::to_value(&draft)) else {
-            self.fail("Could not build the custom-agent request", cx);
+            self.fail("Not saved: Farhelm could not build the request.", cx);
             return false;
         };
         let method = if existing { Method::Put } else { Method::Post };
@@ -514,7 +514,7 @@ impl Editor {
                                     cx.notify();
                                 }
                                 Outcome::Accepted(_) => {
-                                    editor.fail("The helm did not confirm the save", cx)
+                                    editor.fail("Not saved: the helm did not confirm the save.", cx)
                                 }
                             }
                         });
@@ -549,7 +549,7 @@ impl Editor {
             "Delete this custom agent?",
             Answer::new(
                 "Delete",
-                HoverHelp::tooltip("Delete this registration"),
+                HoverHelp::tooltip("Delete this custom agent"),
                 Tier::Danger,
             ),
             id.clone(),
@@ -564,7 +564,7 @@ impl Editor {
         )
         .cancel_answer(Answer::new(
             "Cancel",
-            HoverHelp::tooltip("Keep this registration"),
+            HoverHelp::tooltip("Keep this custom agent"),
             Tier::Neutral,
         ))
         // Starts on Cancel: deleting a registration cannot be undone. No rule names this question's start; it follows
@@ -808,7 +808,7 @@ impl Editor {
                     button(
                         format!("custom-agent-delete-{key}"),
                         "Delete",
-                        "Remove this registration from the launcher",
+                        "Remove this custom agent from the session launcher",
                         Tier::DangerGhost,
                     )
                     .focus(&this.delete_focus)
@@ -821,7 +821,7 @@ impl Editor {
                     button(
                         format!("custom-agent-discard-{key}"),
                         "Discard",
-                        "Restore the saved fields",
+                        "Discard unsaved changes",
                         Tier::Ghost,
                     )
                     .disabled(!dirty || busy)
@@ -836,12 +836,8 @@ impl Editor {
                 .child(
                     button(
                         format!("custom-agent-save-{key}"),
-                        if this.removed {
-                            "Register again"
-                        } else {
-                            "Save"
-                        },
-                        "Save this custom agent on the helm",
+                        if this.removed { "Save again" } else { "Save" },
+                        "Save this custom agent",
                         Tier::Primary,
                     )
                     // The catalog can match the draft before the receipt releases Save's keyboard focus.
@@ -997,7 +993,7 @@ impl Render for Editor {
                     "custom-agent-name",
                     &self.name,
                     "Display name",
-                    "Shown in the launcher and session list",
+                    "Shown in the session launcher and session list",
                     false,
                     edited(
                         &draft.display_name,
@@ -1039,9 +1035,8 @@ impl Render for Editor {
             .flex_col()
             .gap(px(8.))
             .children(self.removed.then(|| {
-                // This is the only explanation of why a retained draft needs to be registered again.
-                let notice =
-                    "This registration was deleted. Register it again to keep these edits.";
+                // This is the only explanation of why a retained draft needs to be saved again.
+                let notice = "This custom agent was deleted. Save it again to keep your edits.";
                 div()
                     .id("custom-agent-deleted-notice")
                     .role(Role::Status)
@@ -1050,7 +1045,7 @@ impl Render for Editor {
             }))
             .child(card::heading("Agent command", None, None, cx))
             .child(settings)
-            .child(card::heading("Contract capabilities", None, None, cx))
+            .child(card::heading("Capabilities", None, None, cx))
             .child(capabilities)
             .child(card::heading(
                 "How Farhelm launches this agent",

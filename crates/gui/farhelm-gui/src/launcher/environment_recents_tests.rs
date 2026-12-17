@@ -32,8 +32,7 @@ use crate::test_support::{self, keys, meta, settle};
 
 /// Replace with's refusal of any recent setup, a new environment's included: the setup sets the destination the mode
 /// holds.
-const HELD_DESTINATION: &str =
-    "Destination cannot change here: this dialog keeps destination fixed for replace";
+const HELD_DESTINATION: &str = "You can't change the destination during a replace.";
 
 /// A new container of `recipe` on host1.
 fn container(recipe: &str) -> LaunchTarget {

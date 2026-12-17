@@ -174,7 +174,7 @@ impl SavePanel {
             Some(reason) => Err(reason),
             None => save_command(&template).ok_or_else(|| {
                 HostSentence::new("save-template-error-text")
-                    .text("This template cannot be sent to Farhelm as it stands")
+                    .text("This template can't be saved as written.")
             }),
         };
         let command = match command {
@@ -418,9 +418,7 @@ impl Render for SavePanel {
                                         "save-template-name",
                                         &self.name,
                                         "Template name",
-                                        HoverHelp::tooltip(
-                                            "Template name: choose a new name for this setup",
-                                        ),
+                                        HoverHelp::tooltip("Name for the new template"),
                                     ),
                                 ),
                             ),
@@ -429,18 +427,18 @@ impl Render for SavePanel {
                         div()
                             .id("save-template-choices-heading")
                             .role(Role::Label)
-                            .aria_label("Choose which parts of this setup the template keeps")
+                            .aria_label("Choose what to include in this template")
                             .text_size(metrics::TEXT_MD)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme::color(palette.fg_0))
-                            .child("Choose which parts of this setup the template keeps"),
+                            .child("Choose what to include in this template"),
                     ),
             )
             .children(choices)
             .children(self.candidate.fields.host.is_none().then(|| {
                 small_line(
                     "save-template-host-unidentified",
-                    "This host has not been identified, so it cannot be saved in a template",
+                    "This host isn't set up or verified yet, so it can't be saved in a template.",
                     palette,
                 )
             }))
@@ -463,9 +461,7 @@ impl Render for SavePanel {
                         Button::new(
                             "save-template-save",
                             if self.saving { "Saving…" } else { "Save" },
-                            HoverHelp::tooltip(
-                                "Save: keep the checked choices and open the new template",
-                            ),
+                            HoverHelp::tooltip("Save the checked fields and open the new template"),
                             Role::Button,
                         )
                         .tier(Tier::Primary)
@@ -478,9 +474,7 @@ impl Render for SavePanel {
                         Button::new(
                             "save-template-cancel",
                             "Cancel",
-                            HoverHelp::tooltip(
-                                "Cancel: return to the launcher without saving a template",
-                            ),
+                            HoverHelp::tooltip("Return to the session launcher without saving"),
                             Role::Button,
                         )
                         .tier(Tier::Neutral)

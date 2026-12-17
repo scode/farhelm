@@ -220,19 +220,13 @@ fn sections(platform: Platform, bindings: &Bindings) -> Vec<Section> {
     }));
     launching.extend([
         words("Begin launch sequence", app("X")),
-        typed(
-            "In a sequence: type a template name",
-            "Characters (digits continue a word)",
-        ),
-        typed("In a sequence: queue the word", "Space"),
-        typed("In a sequence: complete a unique name", "Tab"),
-        typed("In a sequence: edit the word", "Backspace"),
-        typed(
-            "In a sequence: add a numbered template (no word in progress)",
-            "1–9, 0",
-        ),
+        typed("In a sequence: type a template name", "Letters / digits"),
+        typed("In a sequence: queue typed template", "Space"),
+        typed("In a sequence: autocomplete template name", "Tab"),
+        typed("In a sequence: edit typed name", "Backspace"),
+        typed("In a sequence: add a numbered template", "1–9, 0"),
         words(
-            "In a sequence: add a numbered template after any unfinished word",
+            "In a sequence: add a numbered template while typing",
             app("0–9"),
         ),
         words("In a sequence: add the ⚡ template", app("P")),
@@ -457,7 +451,7 @@ impl Render for KeyboardShortcuts {
         let close = Button::new(
             "keyboard-shortcuts-close",
             "Close",
-            HoverHelp::tooltip("Close: return to where you opened keyboard shortcuts"),
+            HoverHelp::tooltip("Close keyboard shortcuts"),
             Role::Button,
         )
         .accessible_name("Close keyboard shortcuts")

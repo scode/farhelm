@@ -195,7 +195,7 @@ fn the_menus_update_plans_then_confirms_under_the_hosts_key(cx: &mut TestAppCont
     settle(cx);
     assert_eq!(
         label(cx, "host-run-title-2").as_deref(),
-        Some("Update provisioning Running")
+        Some("Host update Running")
     );
     cx.update(|_, cx| panel.update(cx, |panel, cx| panel.show_details(false, cx)));
 
@@ -203,7 +203,7 @@ fn the_menus_update_plans_then_confirms_under_the_hosts_key(cx: &mut TestAppCont
     settle(cx);
     assert_eq!(
         label(cx, "host-run-title-2").as_deref(),
-        Some("Update provisioning Failed"),
+        Some("Host update Failed"),
         "a failure opens the row"
     );
 }
@@ -238,7 +238,7 @@ fn a_refused_plan_opens_the_refusal_dialog_naming_the_host(cx: &mut TestAppConte
         .flat_map(|node| node.texts.into_iter().map(|line| line.text.to_string()))
         .collect::<Vec<_>>()
         .join(" ");
-    assert!(painted.contains("Farhelm refused this action"));
+    assert!(painted.contains("Couldn't complete this action"));
     assert!(painted.contains("dev@build-box"));
     assert_eq!(focused_id(cx).as_deref(), Some("host-refusal-done"));
     assert_eq!(label(cx, "host-error-2"), None, "not under the row too");
@@ -381,7 +381,7 @@ fn a_refused_plan_after_the_user_moved_on_opens_nothing(cx: &mut TestAppContext)
     assert_eq!(label(cx, "host-error-2").as_deref(), Some(NEWER));
     assert_eq!(
         label(cx, "host-run-title-2").as_deref(),
-        Some("Update provisioning Completed"),
+        Some("Host update Completed"),
         "the row opened for the refusal"
     );
 }
@@ -551,16 +551,14 @@ fn the_hover_names_both_builds_the_urgency_and_the_action() {
     assert_eq!(
         optional,
         format!(
-            "This host runs Farhelm 0.15.0; this helm runs {}; update optional; click to update this host to the \
-             helm's version",
+            "Host runs Farhelm 0.15.0, helm runs {}. Update is optional — click to update.",
             farhelm_proto::BUILD_VERSION
         )
     );
     let required = hover(&skew(1, 2)).unwrap().accessible_name();
     assert_eq!(
         required,
-        "This host runs Farhelm 9.0.0 (protocol 1); this helm runs 0.16.0 (protocol 2); update required; click to \
-         update this host to the helm's version"
+        "Host runs Farhelm 9.0.0 (protocol 1), helm runs 0.16.0 (protocol 2). Update required — click to update."
     );
     for (raw, shown) in SPOOFING_CORPUS {
         let named = hover(&old(raw)).unwrap().accessible_name();
@@ -671,7 +669,7 @@ fn re_run_of_a_failed_update_sends_the_update_again(cx: &mut TestAppContext) {
     let (mut helm, cx) = panel(cx, vec![hosts(&reference_hosts()), progress(&failed)]);
     assert_eq!(
         label(cx, "host-run-title-2").as_deref(),
-        Some("Update provisioning Failed")
+        Some("Host update Failed")
     );
     click(cx, "host-menu-toggle-2");
     assert_eq!(focused_id(cx).as_deref(), Some("host-menu-retry"));

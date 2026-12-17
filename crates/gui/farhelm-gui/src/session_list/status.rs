@@ -528,7 +528,7 @@ pub(crate) fn cause(lookup: HostLookup<'_>) -> &'static str {
         HostStateView::IdentityUnverified { .. } => "Host identity unverified",
         HostStateView::Duplicate { .. } => "Duplicate host",
         HostStateView::Suspended { .. } => "Host suspended",
-        HostStateView::Stopped { .. } => "Environment stopped",
+        HostStateView::Stopped { .. } => "Host stopped",
         HostStateView::TensorlakeChanging { direction, .. } => match direction {
             LifecycleDirection::Suspending => "Host suspending",
             LifecycleDirection::Resuming => "Host resuming",

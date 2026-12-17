@@ -70,7 +70,7 @@ fn prepared_status_keeps_readiness_last_checked_and_ages_display_only() {
         prepared(&view(RecipeBase::ManagedUbuntu, 0), Some(100)),
         (
             Tone::Muted,
-            "Not prepared yet; the first new host or session prepares it (about a minute).".into(),
+            "Not prepared yet. The first new host or session will prepare it (takes about a minute).".into(),
             false
         )
     );
@@ -89,8 +89,8 @@ fn prepared_status_keeps_readiness_last_checked_and_ages_display_only() {
             (
                 Tone::Positive,
                 format!(
-                    "Ready for new hosts and sessions when last checked · prepared {when} for Farhelm 0.38.0 · \
-                     expires after 24 h; checked before use"
+                    "Ready for new hosts and sessions (last checked) · prepared {when} for Farhelm 0.38.0 · \
+                     expires after 24 h"
                 ),
                 false
             )
@@ -157,7 +157,7 @@ fn a_recipe_the_place_cannot_run_is_never_promised_a_preparation() {
     );
     assert_eq!(
         prepared(&view(RecipeBase::ManagedUbuntu, 0), Some(100)).1,
-        "Not prepared yet; the first new host or session prepares it (about a minute)."
+        "Not prepared yet. The first new host or session will prepare it (takes about a minute)."
     );
 }
 
@@ -167,12 +167,9 @@ fn a_recipe_the_place_cannot_run_is_never_promised_a_preparation() {
 #[test]
 fn prepared_status_explains_each_helm_stale_reason() {
     for (reason, phrase) in [
-        (PreparedStaleReason::Expired, "it expired"),
+        (PreparedStaleReason::Expired, "expired"),
         (PreparedStaleReason::FarhelmUpdated, "Farhelm updated"),
-        (
-            PreparedStaleReason::SnapshotRebuilt,
-            "the snapshot was rebuilt",
-        ),
+        (PreparedStaleReason::SnapshotRebuilt, "snapshot rebuilt"),
     ] {
         let mut recipe = prepared_recipe();
         if let Some(prepared) = recipe.prepared.as_mut() {
@@ -184,7 +181,7 @@ fn prepared_status_explains_each_helm_stale_reason() {
                 (
                     Tone::Warning,
                     format!(
-                        "Not prepared since {phrase}; the next new host or session prepares it (about a minute)."
+                        "Needs preparing again ({phrase}). The next new host or session will prepare it (takes about a minute)."
                     ),
                     false
                 )
@@ -244,7 +241,7 @@ fn prepared_status_reports_all_phases_and_lazy_recovery() {
             (
                 Tone::Error,
                 format!(
-                    "Preparing failed while {label} (step {} of 5): gateway refused. The next new host or session \
+                    "Preparation failed while {label} (step {} of 5): gateway refused. The next new host or session \
                      tries again.",
                     index + 1
                 ),
@@ -411,7 +408,7 @@ fn the_pushed_places_draw_a_line_per_container_place_with_its_hosts_name(cx: &mu
     );
     assert_eq!(
         label_of(cx, "recipe-rust-dev-place-9").as_deref(),
-        Some("Unavailable place · Preparing… · installing packages")
+        Some("Removed host · Preparing… · installing packages")
     );
     assert_eq!(available(cx, "recipe-rebuild-rust-dev-7"), Some(true));
     assert_eq!(
@@ -421,7 +418,7 @@ fn the_pushed_places_draw_a_line_per_container_place_with_its_hosts_name(cx: &mu
     );
     assert_eq!(
         label_of(cx, "recipe-rebuild-rust-dev-7").as_deref(),
-        Some("Rebuild rust-dev at build-box"),
+        Some("Rebuild rust-dev on build-box"),
         "the button names its recipe and place"
     );
 
@@ -436,7 +433,7 @@ fn the_pushed_places_draw_a_line_per_container_place_with_its_hosts_name(cx: &mu
     settle(cx);
     assert_eq!(
         label_of(cx, "recipe-rust-dev-place-9").as_deref(),
-        Some("Unavailable place · Preparing… · building the image")
+        Some("Removed host · Preparing… · building the image")
     );
     assert_eq!(sent(&mut helm), [], "a push is not answered with a read");
 }
@@ -495,6 +492,14 @@ fn an_unavailable_place_explains_its_disabled_rebuild(cx: &mut TestAppContext) {
         Some("build-box · package installation failed")
     );
     assert_eq!(available(cx, REBUILD), Some(false));
+    // The earlier click dismissed the tooltip while keeping hover on Rebuild; leave the button
+    // first so moving back onto it starts a fresh hover for the updated base refusal.
+    cx.simulate_mouse_move(
+        gpui::point(gpui::px(1.), gpui::px(1.)),
+        None,
+        gpui::Modifiers::none(),
+    );
+    settle(cx);
     let at = center(cx, REBUILD);
     cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
     advance(cx, layers::HOVER_DELAY);
@@ -529,7 +534,7 @@ fn places_not_pushed_yet_read_as_reading(cx: &mut TestAppContext) {
     answer_account(&mut helm, cx, true);
     assert_eq!(
         label_of(cx, "recipe-rust-dev-places-reading").as_deref(),
-        Some("Reading per-place builds…")
+        Some("Checking container host builds…")
     );
 }
 

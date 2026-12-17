@@ -114,7 +114,7 @@ fn cursor_batch(cx: &mut TestAppContext, skip: bool) {
     assert_eq!(count(cx).as_deref(), Some("2 marked"));
     let help = hover_help(cx, START_ID).expect("the unavailable action explains why");
     assert!(
-        help.contains("no longer offers") && help.contains("Replace with"),
+        help.contains("no longer supports") && help.contains("Replace with"),
         "{help}"
     );
     test_support::click(cx, START_ID);
@@ -133,7 +133,7 @@ fn cursor_batch(cx: &mut TestAppContext, skip: bool) {
     for id in ["session-outcome-a", "session-outcome-b"] {
         let line = label_of(cx, id).expect("the omitted session gets its own refusal");
         assert!(
-            line.contains("no longer offers") && line.contains("Replace with"),
+            line.contains("no longer supports") && line.contains("Replace with"),
             "{line}"
         );
     }
@@ -229,7 +229,7 @@ fn a_batch_can_resume_a_legacy_session_but_never_copies_one(cx: &mut TestAppCont
     assert_eq!(count(cx).as_deref(), Some("1 marked"));
     let help = hover_help(cx, START_ID).expect("the disabled batch explains why");
     assert!(
-        help.contains("before launch kinds") && help.contains("Replace with"),
+        help.contains("older version of Farhelm") && help.contains("Replace with"),
         "{help}"
     );
     test_support::click(cx, START_ID);
@@ -245,7 +245,7 @@ fn a_batch_can_resume_a_legacy_session_but_never_copies_one(cx: &mut TestAppCont
     assert_eq!(paths(&sent), ["/api/sessions/b/restart"]);
     let line = label_of(cx, "session-outcome-a").expect("the omitted session gets its own refusal");
     assert!(
-        line.contains("before launch kinds") && line.contains("Replace with"),
+        line.contains("older version of Farhelm") && line.contains("Replace with"),
         "{line}"
     );
     fake.reply(sent[0].id, 200, Some(json!({})));
@@ -270,7 +270,7 @@ fn a_disabled_batch_explains_both_a_retired_agent_and_a_live_tab(cx: &mut TestAp
     mark(cx, &["session-row-a", "session-row-b"]);
     assert_eq!(count(cx).as_deref(), Some("2 marked"));
     let help = hover_help(cx, START_ID).expect("the unavailable action explains why");
-    for words in ["Replace with", "no longer offers", "something running"] {
+    for words in ["Replace with", "retired sessions", "something running"] {
         assert!(help.contains(words), "{help}");
     }
     test_support::click(cx, START_ID);
@@ -642,7 +642,7 @@ fn a_cursor_session_in_a_frozen_environment_is_sent_to_replace_with(cx: &mut Tes
     assert_eq!(
         line,
         format!(
-            "Replace: not started, its environment is suspended, stopped or changing. {}.",
+            "Replace: Not started — this session's host is suspended, stopped, or changing. {}.",
             super::replace::RETIRED_AGENT_REASON
         )
     );

@@ -454,11 +454,11 @@ fn navigation_hint(palette: &Palette) -> AnyElement {
         key_chip("↓", palette.fg_1, palette).into_any_element(),
         "to move,".into_any_element(),
         key_chip(RETURN_KEY, palette.fg_1, palette).into_any_element(),
-        "to take".into_any_element(),
+        "to pick".into_any_element(),
     ])
     .id("launcher-command-navigation")
     .role(Role::Label)
-    .aria_label("Up and Down to move, Enter to take")
+    .aria_label("Up and Down to move, Enter to pick")
     .px(px(5.))
     .text_size(metrics::TEXT_SM)
     .text_color(theme::color(palette.fg_1))

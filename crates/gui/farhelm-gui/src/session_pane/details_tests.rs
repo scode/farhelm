@@ -722,8 +722,7 @@ fn the_command_help_names_a_direct_agents_launch_requests(cx: &mut TestAppContex
     assert_eq!(
         hover(cx, COMMAND_ID).as_deref(),
         Some(
-            "agy acp — click to copy. Requested through the agent's protocol, not this command: model \
-             gemini-3-pro, effort High, permissions Guarded"
+            "agy acp — click to copy. Requested at launch: model gemini-3-pro, effort High, permissions Guarded"
         )
     );
 }
@@ -972,10 +971,10 @@ fn the_checkout_mark_explains_an_environments_checkout(cx: &mut TestAppContext) 
     assert_eq!(
         hover(cx, CHECKOUT_ID).as_deref(),
         Some(
-            "Managed checkout of octo/widgets at /home/user/src/widgets. Delete discards this checkout with its \
-             session, without moving it to the trash, unless another session still uses it. Deleting the \
-             environment's last session, or the whole environment, permanently removes every checkout and unpushed \
-             change in it."
+            "Managed checkout of octo/widgets at /home/user/src/widgets. Deleting this session removes this checkout \
+             directly (not to Trash) unless another session uses it. Deleting the last session in this sandbox or \
+             container — or deleting the whole sandbox or container — permanently deletes all checkouts and unpushed \
+             work inside it."
         )
     );
 

@@ -866,7 +866,7 @@ fn a_clone_whose_recipe_is_gone_keeps_it_unavailable(cx: &mut TestAppContext) {
     assert!(
         crate::session_list::tests::painted(&test_support::frame(cx))
             .iter()
-            .any(|line| line.contains("Unavailable recipe (retained)")),
+            .any(|line| line.contains("Unavailable recipe")),
         "the Recipe select keeps it as unavailable"
     );
     let is_create =

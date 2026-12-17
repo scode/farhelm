@@ -161,7 +161,9 @@ impl FileLinks {
                     }
                     // Asked to open, and the helm said nothing about it: no reason to give, and no claim either way.
                     (true, OpenOutcome::NotAsked) => line.text(" · not opened"),
-                    (false, _) if requested => line.text(" · not opened: opening was not offered"),
+                    (false, _) if requested => {
+                        line.text(" · not opened (this file type can't be opened automatically)")
+                    }
                     (false, _) => line,
                 };
                 self.show(line, Leaves::Fading, cx);

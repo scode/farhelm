@@ -72,8 +72,8 @@ pub(super) const CREDENTIALS_LABEL: &str = "Include credentials (unencrypted)";
 pub(super) const CREDENTIALS_TOOLTIP: &str = "Put the saved secrets in the exported file, unencrypted. Starts unchecked each time Settings opens.";
 /// The danger banner drawn while the checkbox is checked: what an export with credentials holds in the clear.
 pub(super) const CREDENTIALS_WARNING_TITLE: &str = "Not encrypted.";
-pub(super) const CREDENTIALS_WARNING: &str = "Anyone with this file can read the saved secrets inside it. When \
-     checked, the export includes:";
+pub(super) const CREDENTIALS_WARNING: &str = "Anyone with this file can read the saved secrets inside it. This \
+     export will include:";
 /// The banner's list, one line each, as the approved copy lists them.
 pub(super) const CREDENTIALS_INCLUDED: [&str; 3] = [
     "Named credentials in Settings → Credentials (GitHub tokens and API endpoint tokens)",
@@ -87,7 +87,7 @@ const CREDENTIALS_WARNING_ID: &str = "settings-transfer-credentials-warning";
 /// The export button's element id, which settings search lands on.
 pub(super) const EXPORT_ID: &str = "settings-transfer-export";
 pub(super) const EXPORT_LABEL: &str = "Export configuration…";
-const EXPORT_TOOLTIP: &str = "Choose where to save a file holding this Farhelm's configuration";
+const EXPORT_TOOLTIP: &str = "Save this Farhelm's configuration to a file";
 /// The export card's heading and its explanation: what the file holds and what it leaves out.
 const EXPORT_HEADING: &str = "Export configuration";
 pub(super) const EXPORT_HELP: &str = "Saves this Farhelm's configuration to a file you can import on another \
@@ -96,17 +96,17 @@ pub(super) const EXPORT_HELP: &str = "Saves this Farhelm's configuration to a fi
      settings such as automatic updates and window layout.";
 const EXPORT_HELP_ID: &str = "settings-transfer-export-help";
 /// The same-version warning's lead; [`version_warning`] adds this build's version.
-pub(super) const VERSION_WARNING_TITLE: &str = "Same-version guarantee only (for now):";
+pub(super) const VERSION_WARNING_TITLE: &str = "Same version only (for now):";
 const VERSION_WARNING_ID: &str = "settings-transfer-version-warning";
 
 /// The import button's element id, which settings search lands on.
 pub(super) const IMPORT_ID: &str = "settings-transfer-import";
 pub(super) const IMPORT_LABEL: &str = "Import configuration…";
-const IMPORT_TOOLTIP: &str = "Choose an exported configuration file; Farhelm shows what it holds and asks before replacing anything";
+const IMPORT_TOOLTIP: &str = "Choose an exported configuration file. Farhelm shows its contents and asks before replacing anything.";
 const IMPORT_HEADING: &str = "Import configuration";
-pub(super) const IMPORT_HELP: &str = "Importing a configuration file completely replaces this Farhelm's active \
-     configuration. This machine's identity and any local sessions running here stay. Remote SSH hosts that your old \
-     machine still manages show Take over in Hosts.";
+pub(super) const IMPORT_HELP: &str = "Importing replaces all configuration on this Farhelm. This machine's host \
+     identity and any running local sessions stay as they are. Remote SSH hosts still managed by your old machine \
+     will show Take over in Hosts.";
 const IMPORT_HELP_ID: &str = "settings-transfer-import-help";
 
 /// The line under the buttons: the last export's or import's outcome.
@@ -123,8 +123,8 @@ fn suggested_name() -> String {
 /// The same-version warning on the export card, with this build's version, which is the app's own text.
 pub(super) fn version_warning() -> String {
     format!(
-        "Currently, importing this file is only guaranteed to work on another Farhelm running the exact same version \
-         ({}). Cross-version compatibility will improve in future releases.",
+        "Importing is only supported on another Farhelm running version {}. Cross-version imports aren't guaranteed \
+         yet.",
         farhelm_proto::BUILD_VERSION
     )
 }
@@ -350,7 +350,7 @@ impl Transfer {
     fn panel_failed(&mut self, error: &str, cx: &mut Context<Self>) {
         self.phase = Phase::Idle;
         let line = HostSentence::new(OUTCOME_ID)
-            .text("The file panel could not open: ")
+            .text("Could not open the file dialog: ")
             .host(&HostText::from_host(error.to_owned()));
         self.set_outcome(line, Tone::Failed, cx);
     }
@@ -361,7 +361,7 @@ impl Transfer {
         let line = HostSentence::new(OUTCOME_ID)
             .text("Farhelm cannot use ")
             .mono(&HostText::from_host(path.to_string_lossy().into_owned()))
-            .text(" because its path is not valid UTF-8. Choose a location whose path is.");
+            .text(" because the path isn't valid UTF-8. Choose a different location.");
         self.set_outcome(line, Tone::Failed, cx);
     }
 
@@ -474,9 +474,9 @@ impl Transfer {
         self.settled(false, cx);
         if focus::has_moved_on(mark, cx) {
             let line = HostSentence::new(OUTCOME_ID)
-                .text("Not imported: you went on to something else while Farhelm checked ")
+                .text("Import cancelled because you moved to something else while Farhelm checked ")
                 .mono(&name)
-                .text(". Choose Import configuration… again to import it.");
+                .text(". Choose Import configuration… to try again.");
             self.set_outcome(line, Tone::Done, cx);
             return None;
         }
@@ -594,7 +594,7 @@ fn imported(
                 .text("The import may have replaced this Farhelm's configuration: ")
                 .host(&reason(error))
                 .text(after(&reason(error)))
-                .text("Settings shows whatever this Farhelm now holds; check it before importing again."),
+                .text("Review your current settings before trying again."),
             Tone::Failed,
         ),
         Err(error) => (
@@ -648,7 +648,7 @@ fn import_refusal(dialog: &WeakEntity<SettingsDialog>, cx: &App) -> Option<&'sta
         .is_some_and(|dialog| dialog.read(cx).leftover_delete_active(cx))
     {
         Some(
-            "Not imported: a Delete on Containers or Tensorlake is still open or running. Finish it, then import again.",
+            "Not imported: a container or sandbox deletion is still waiting for confirmation or running. Finish it first, then try again.",
         )
     } else if crate::hosts::launch_in_flight(cx) {
         Some("Not imported: a session is starting. Wait for it to start, then import again.")
@@ -683,7 +683,7 @@ fn reason(error: &TransferError) -> HostText {
         TransferError::Refused { message, .. } if !message.is_empty() => message.clone(),
         TransferError::Refused { status, .. } => format!("the helm refused with HTTP {status}"),
         TransferError::TooLarge { .. } => format!(
-            "the file is larger than {} MiB, the most Farhelm reads",
+            "the file exceeds Farhelm's {} MiB limit",
             MAX_BUNDLE_BYTES / (1024 * 1024)
         ),
         other => other.to_string(),
@@ -744,10 +744,9 @@ fn imported_line(imported: &ConfigImportResult) -> HostSentence {
     }
     if imported.removed_ssh_hosts > 0 {
         line = line.text(format!(
-            " {} remote SSH {} that this Farhelm had before {} removed.",
+            " Removed {} previous remote SSH {}.",
             imported.removed_ssh_hosts,
             plural(imported.removed_ssh_hosts, "host", "hosts"),
-            plural(imported.removed_ssh_hosts, "was", "were"),
         ));
     }
     line
@@ -783,16 +782,16 @@ fn plural(count: u32, one: &'static str, many: &'static str) -> &'static str {
 /// that it is not supported.
 const SAME_VERSION_TITLE: &str = "Replace this Farhelm's configuration?";
 const SAME_VERSION_CONFIRM: &str = "Replace configuration";
-const MISMATCH_TITLE: &str = "Replace configuration from a different version?";
-const MISMATCH_CONFIRM: &str = "Try to import it anyway";
+const MISMATCH_TITLE: &str = "Import configuration from a different version?";
+const MISMATCH_CONFIRM: &str = "Import anyway";
 /// The full-replacement banner both questions carry.
-const REPLACES_ALL: &str = "This completely replaces your current active configuration. Your existing preferences, \
-     remote SSH hosts, launch templates, checkout settings, custom agents, recipes, alert settings, and saved \
-     credentials on this Farhelm will be overwritten. This cannot be undone.";
+const REPLACES_ALL: &str = "This replaces your entire configuration on this Farhelm — preferences, remote SSH hosts, \
+     launch templates, checkout settings, custom agents, recipes, alert settings, and saved credentials will all be \
+     overwritten. This cannot be undone.";
 /// What stays, and what the user may still have to do.
-const KEEPS: &str = "This machine's identity and any local sessions running here stay. Remote SSH hosts that your \
-     old machine still manages show Take over in Hosts.";
-const MISMATCH_LEAD: &str = "Unsupported version — undefined behavior may result.";
+const KEEPS: &str = "This machine's host identity and any running local sessions stay as they are. Remote SSH hosts \
+     still managed by your old machine will show Take over in Hosts.";
+const MISMATCH_LEAD: &str = "Version mismatch — importing is not supported.";
 
 /// Ask whether to replace this Farhelm's configuration with the inspected file, as the centered, fallible question
 /// R-D49ES describes, unless the user has moved on since `mark`. It closes when the page goes (Settings closed).
@@ -808,7 +807,7 @@ fn ask(
     let unsaved = page.read(cx).dialog.upgrade().and_then(|dialog| {
         dialog.read(cx).unsaved_sentence(
             "settings-import-unsaved",
-            "Unsaved Settings changes this discards: ",
+            "Unsaved Settings changes that will be discarded: ",
             cx,
         )
     });
@@ -816,13 +815,13 @@ fn ask(
         (
             MISMATCH_TITLE,
             MISMATCH_CONFIRM,
-            "Import this file although a different Farhelm version wrote it, replacing this Farhelm's configuration",
+            "Import this file even though it came from a different Farhelm version, replacing your current configuration",
         )
     } else {
         (
             SAME_VERSION_TITLE,
             SAME_VERSION_CONFIRM,
-            "Replace this Farhelm's configuration with this file's",
+            "Replace this Farhelm's configuration with the contents of this file",
         )
     };
     // A blocker the user must delete cannot be dealt with while the question is open, so offering the
@@ -852,7 +851,7 @@ fn ask(
     })
     .cancel_answer(Answer::new(
         "Cancel",
-        HoverHelp::tooltip("Cancel: keep this Farhelm's configuration"),
+        HoverHelp::tooltip("Keep this Farhelm's current configuration"),
         Tier::Neutral,
     ))
     // R-4PAGG: an import irreversibly replaces the active configuration, so a stray Enter must keep it.
@@ -908,22 +907,21 @@ impl Render for ImportSummary {
             HostSentence::new("settings-import-versions")
                 .text("Exported from Farhelm ")
                 .mono(&exported)
-                .text(", the same version as this Farhelm.")
+                .text(" (matches this version).")
         };
         let mismatch_banner = mismatch.then(|| {
             banner(
                 "settings-import-mismatch",
                 MISMATCH_LEAD,
                 HostSentence::new("settings-import-mismatch-text")
-                    .text("This file was exported by Farhelm ")
+                    .text("This file was exported from Farhelm ")
                     .mono(&exported)
                     .text(", not ")
                     .mono(&current)
                     .text(
-                        ". Currently only exact-version imports are supported and guaranteed. Even if importing \
-                         appears to succeed, settings may be misread, silently dropped, or cause unexpected \
-                         behavior. For reliable results, update both machines to the same Farhelm version and \
-                         export again.",
+                        ". Only exact-version imports are supported. Even if the import appears to succeed, settings \
+                         may be misread, dropped, or behave unexpectedly. Update both machines to the same version \
+                         and export again instead.",
                     ),
                 cx,
             )
@@ -931,17 +929,17 @@ impl Render for ImportSummary {
         let counted = inspection.counts;
         let credentials = if inspection.includes_credentials {
             format!(
-                "Credentials: included ({} named {}, and any Tensorlake API key and ntfy token and topic).",
+                "Credentials: included ({} named {}, plus any Tensorlake API key, ntfy token, and ntfy topic).",
                 counted.credentials,
                 plural(counted.credentials, "credential", "credentials"),
             )
         } else {
-            "Credentials: not included. Importing clears the credentials, Tensorlake API key and ntfy token and \
-             topic saved on this Farhelm."
+            "Credentials: not included. Importing will clear your saved credentials, Tensorlake API key, ntfy token, \
+             and ntfy topic on this Farhelm."
                 .to_owned()
         };
         let holds = format!(
-            "Holds {} remote SSH {}, {} launch {}, {} {} and {} custom {}.",
+            "Contains {} remote SSH {}, {} launch {}, {} {}, and {} custom {}.",
             counted.ssh_hosts,
             plural(counted.ssh_hosts, "host", "hosts"),
             counted.launch_templates,
@@ -965,17 +963,11 @@ impl Render for ImportSummary {
                         .font_weight(FontWeight::SEMIBOLD)
                         .child("Before this import can run:"),
                 )
-                .children(
-                    inspection
-                        .blockers
-                        .iter()
-                        .map(blocker_line),
-                )
+                .children(inspection.blockers.iter().map(blocker_line))
                 .children(blocks_answer(&inspection.blockers).then(|| {
                     text_line(
                         "settings-import-blockers-withheld",
-                        "The import cannot run until these are deleted. Cancel, delete them, then choose Import \
-                         configuration… again."
+                        "Cancel, delete these first, then choose Import configuration… again."
                             .to_owned(),
                     )
                 }))

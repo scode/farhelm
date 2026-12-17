@@ -218,7 +218,7 @@ fn template_by_name(
             &[
                 Part::Words("Couldn't load templates: ".to_owned()),
                 Part::Host(error),
-                Part::Words("; search tl: and retry".to_owned()),
+                Part::Words(". Try searching tl: again.".to_owned()),
             ],
         ));
     }
@@ -229,9 +229,9 @@ fn template_by_name(
             sentence(
                 refusal_id,
                 &[
-                    Part::Words("No template is named \"".to_owned()),
+                    Part::Words("No template named \"".to_owned()),
                     Part::Host(name.to_owned()),
-                    Part::Words("\"; it may have been deleted".to_owned()),
+                    Part::Words("\" was found. It may have been deleted.".to_owned()),
                 ],
             )
         })
@@ -370,18 +370,20 @@ pub fn incomplete_banner(origin: Origin, templates: &[LaunchTemplate]) -> Vec<Pa
     };
     match origin {
         Origin::Sequence => vec![Part::Words(
-            "This sequence doesn't make a complete setup. Complete it above.".to_owned(),
+            "This sequence is missing required fields. Fill them in above to launch.".to_owned(),
         )],
         Origin::NumberKey => vec![
             name(),
             Part::Words(format!(
-                " cannot launch on its own. Use {SEQUENCE_PREFIX_NAME} to combine template keys, then Enter to \
-                 launch, or complete this setup above."
+                " can't launch on its own. Fill in the remaining fields above, or press {SEQUENCE_PREFIX_NAME} to \
+                 combine it with other templates."
             )),
         ],
         Origin::Mark | Origin::TemplateList | Origin::Switcher => vec![
             name(),
-            Part::Words(" needs more choices before it can launch. Complete it above.".to_owned()),
+            Part::Words(
+                " needs a few more settings before it can launch. Fill them in above.".to_owned(),
+            ),
         ],
     }
 }

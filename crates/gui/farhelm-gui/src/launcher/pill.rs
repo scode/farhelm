@@ -269,7 +269,7 @@ impl Render for WakePill {
         let words = HostSentence::new("launch-wake-label")
             .text(self.status)
             .host(&self.host)
-            .text(", then connecting… the session starts when it's ready");
+            .text(" and connecting — your session will start once it's ready");
         capsule("launch-wake", palette)
             .role(Role::Status)
             .aria_label(words.accessible_name())

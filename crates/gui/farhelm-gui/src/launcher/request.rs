@@ -154,9 +154,9 @@ pub const CHOOSE_RECIPE: &str = "Choose a recipe before launching";
 /// words.
 pub const CONTAINER_HOST_UNAVAILABLE: &str = "The container host is unavailable";
 /// The helm's own words for a container host whose Podman has not been checked yet (its places read says the same).
-const NEEDS_PODMAN_CHECK: &str = "this host needs a Podman check";
+const NEEDS_PODMAN_CHECK: &str = "This host needs a Podman check";
 /// The helm's places read's words for a host it cannot route a check to, whose entry then carries no check at all.
-const CANNOT_RUN_CONTAINERS: &str = "this host cannot run containers";
+const CANNOT_RUN_CONTAINERS: &str = "This host cannot run containers";
 
 /// Why `host`, a host that can hold containers ([`is_container_host`]), cannot hold a new container now, from its
 /// pushed Podman check, or `None` when it can: the check's own reason once it has a result that failed, and the helm's
@@ -204,19 +204,20 @@ pub const SELECT_REPOSITORY: &str = "Select a GitHub repository before launching
 /// Why a named conversation cannot start in a managed checkout: a new clone has no conversation to resume. The old
 /// launcher's words, which it said at the press.
 pub const CONVERSATION_IN_CHECKOUT: &str =
-    "Named conversations cannot start in a new managed checkout; choose an existing folder";
+    "You can't resume a conversation in a new managed checkout. Choose an existing folder instead.";
 const CONVERSATION_WITH_PROMPT: &str =
-    "This agent cannot combine an initial prompt with a named conversation";
+    "This agent can't take an initial prompt when resuming a conversation.";
 /// Why a managed checkout waits for its preview, the old launcher's words; a failed preview says this too, while its
 /// own words show beside the preview.
-pub const WAIT_FOR_PREVIEW: &str = "Wait for a current checkout preview before launching";
+pub const WAIT_FOR_PREVIEW: &str = "Wait for the checkout folder path to load before launching";
 /// Why New waits for the chosen host's launch history before launching into its untouched default folder, the old
 /// launcher's words: the history decides which folder that default is (`LaunchDraft::folder_default`).
-pub const FOLDER_DEFAULT_WAITING: &str = "Wait for this host's last folder before launching";
+pub const FOLDER_DEFAULT_WAITING: &str =
+    "Wait for this host's default folder to load before launching";
 /// Why a managed checkout cannot launch on a host without an installation identity. Even a resumable host needs
 /// this identity to bind the preview to the installation the user chose.
 pub const UNVERIFIED_HOST: &str =
-    "The host installation is not verified; a checkout cannot be created";
+    "This host hasn't been verified yet, so Farhelm can't create a managed checkout on it.";
 
 /// Both the launch check and its folder status require the same recorded installation.
 pub(super) fn has_checkout_identity(host: &HostView) -> bool {
@@ -297,9 +298,9 @@ impl LaunchDraft {
             Tab::Command => {
                 if self.command.custom_agent.is_some()
                     && let Some(reason) = self.command.custom_registration.refusal(if self.holds(Field::AgentType) {
-                        "The custom agent registration was deleted. Register it again to use Restart with."
+                        "This custom agent was deleted. Register it again in Settings before restarting."
                     } else {
-                        "The custom agent registration was deleted. Choose Custom to keep using this command."
+                        "This custom agent was deleted. Choose Custom to keep running this command."
                     })
                 {
                     return Some(reason.to_owned());
@@ -309,8 +310,7 @@ impl LaunchDraft {
                 }
                 if self.command.effective_yolo().is_none() {
                     return Some(
-                        "Say whether this command runs in YOLO mode (YOLO) before launching"
-                            .to_owned(),
+                        "Choose whether this command runs in YOLO mode before launching".to_owned(),
                     );
                 }
             }
@@ -345,7 +345,7 @@ impl LaunchDraft {
     /// an initial prompt the agent can take.
     fn agent_refusal(&self, catalog: Catalog<'_>) -> Option<String> {
         let Some(selection) = self.agent_selection() else {
-            return Some("Choose a structured harness before launching".to_owned());
+            return Some("Choose an agent or shell before launching".to_owned());
         };
         if self.agent.permissions == Some(LaunchPermission::Custom)
             && split_permission_flags(&self.agent.permission_flags).is_err()
@@ -354,7 +354,7 @@ impl LaunchDraft {
         }
         if selection.harness.uses_custom_catalog() {
             if selection.custom_agent.is_none() {
-                return Some("Choose a registered custom agent before launching".into());
+                return Some("Choose a custom agent before launching".into());
             }
             if let Some(reason) = self
                 .agent
@@ -378,7 +378,7 @@ impl LaunchDraft {
             }
         } else if !selection_fits_catalog(&selection, catalog) {
             return Some(
-                "This saved choice is no longer supported by the current catalog; choose a compatible model or effort"
+                "The saved model or effort is no longer supported. Choose a different one before launching."
                     .to_owned(),
             );
         }
@@ -401,7 +401,7 @@ impl LaunchDraft {
     fn restart_refusal(&self, restart: &Restart, live: Option<&SessionLaunch>) -> Option<String> {
         let baseline = &restart.baseline;
         if self.requires_conversation() && self.active_conversation().is_none() {
-            return Some("Enter a conversation to restart".to_owned());
+            return Some("Enter a conversation ID to restart".to_owned());
         }
         if self.restart_edit().as_ref() == Some(baseline) && self.active_conversation().is_none() {
             return Some("Change a setting before restarting".to_owned());
@@ -414,7 +414,8 @@ impl LaunchDraft {
         }
         if live != Some(&restart.opened) {
             return Some(
-                "This session's launch settings changed; close and reopen restart with".to_owned(),
+                "This session's settings changed. Close this dialog and open Restart with… again."
+                    .to_owned(),
             );
         }
         None
@@ -473,11 +474,11 @@ impl LaunchDraft {
                 None
             }
             (Mode::RestartWith(_), None) => Some(
-                "The source host installation cannot be confirmed; close and reopen restart with"
+                "Couldn't confirm this session's host. Close this dialog and open Restart with… again."
                     .to_owned(),
             ),
             (Mode::RestartWith(_), Some(_)) => Some(
-                "The source host is unavailable; wait for it to reconnect before restarting"
+                "This session's host is unavailable. Wait for it to reconnect before restarting."
                     .to_owned(),
             ),
             (Mode::New | Mode::Clone | Mode::ReplaceWith { .. }, _) => {

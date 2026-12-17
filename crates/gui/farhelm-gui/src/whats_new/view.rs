@@ -251,7 +251,7 @@ fn entry_row(suffix: String, category: &str, entry: &notes::Highlight, palette: 
         Button::new(
             SharedString::from(format!("whats-new-shot-{suffix}")),
             "Screenshot ↗",
-            HoverHelp::tooltip("Open this entry on the Release notes page"),
+            HoverHelp::tooltip("View this entry in the release notes"),
             Role::Link,
         )
         .tier(Tier::Link)

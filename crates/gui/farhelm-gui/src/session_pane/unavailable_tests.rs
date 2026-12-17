@@ -233,7 +233,7 @@ fn a_session_opened_unreachable_shows_the_card_and_mounts_no_terminal(cx: &mut T
     assert_eq!(
         label_of(main.cx, EXPLANATION_ID).as_deref(),
         Some(
-            "buildbox is not answering. The session keeps running there; this view reattaches by itself."
+            "buildbox isn't responding. The session is still running there, and Farhelm will reconnect automatically."
         )
     );
     assert_eq!(
@@ -814,7 +814,7 @@ fn the_card_names_the_provider_asked_to_change_the_host() {
         assert_eq!(
             lines(&card).2,
             Some(format!(
-                "buildbox: Asked {asked} to {verb} at 2023-11-14 22:13:20; waiting for confirmation"
+                "buildbox: Asked {asked} to {verb} at 2023-11-14 22:13:20. Waiting for confirmation."
             ))
         );
     }
@@ -833,7 +833,7 @@ fn the_cards_words_name_the_cause_the_remedy_and_the_evidence() {
         words_for(unreachable()),
         (
             WAITING.to_owned(),
-            "buildbox is not answering. The session keeps running there; this view reattaches by itself.".to_owned(),
+            "buildbox isn't responding. The session is still running there, and Farhelm will reconnect automatically.".to_owned(),
             Some(format!("buildbox: {REFUSED}")),
         )
     );
@@ -845,8 +845,7 @@ fn the_cards_words_name_the_cause_the_remedy_and_the_evidence() {
         words_for(local),
         (
             WAITING.to_owned(),
-            "Quit Farhelm and open it again; it starts this machine's supervisor when it opens"
-                .to_owned(),
+            "Quit and reopen Farhelm to start the local supervisor.".to_owned(),
             Some(format!("buildbox: {LOCAL_DIAL_FAILURE}")),
         )
     );
@@ -877,7 +876,7 @@ fn the_cards_words_name_the_cause_the_remedy_and_the_evidence() {
     assert_eq!(heading, "Session unavailable — duplicate host");
     assert_eq!(
         explanation,
-        "Remove other-box or change this entry's destination, then press Retry"
+        "Remove other-box or change this host's SSH destination, then choose Retry."
     );
     assert_eq!(
         words_for(connected()),
@@ -896,9 +895,9 @@ fn the_cards_words_name_the_cause_the_remedy_and_the_evidence() {
     assert_eq!(heading, "Session unavailable — host suspended");
     assert_eq!(
         explanation,
-        "buildbox is suspended; this session continues when it resumes."
+        "buildbox is suspended. This session will continue when it resumes."
     );
-    assert!(detail.is_some_and(|detail| detail.starts_with("buildbox: Suspension noticed at ")));
+    assert!(detail.is_some_and(|detail| detail.starts_with("buildbox: Found suspended at ")));
     let suspending = HostStateView::TensorlakeChanging {
         starting: false,
         direction: LifecycleDirection::Suspending,
@@ -906,7 +905,7 @@ fn the_cards_words_name_the_cause_the_remedy_and_the_evidence() {
     };
     assert_eq!(
         words_for(suspending).1,
-        "buildbox is suspending; this session continues when the host resumes."
+        "buildbox is suspending. This session will continue when the host resumes."
     );
     let stopped = HostStateView::Stopped {
         start_failed: None,
@@ -915,8 +914,8 @@ fn the_cards_words_name_the_cause_the_remedy_and_the_evidence() {
     assert_eq!(
         words_for(stopped),
         (
-            "Session unavailable — environment stopped".to_owned(),
-            "The environment is stopped. Resume starts it again; its files remain.".to_owned(),
+            "Session unavailable — host stopped".to_owned(),
+            "Container is stopped. Resume to start it again — your files are kept.".to_owned(),
             None,
         )
     );
@@ -930,7 +929,7 @@ fn the_cards_words_name_the_cause_the_remedy_and_the_evidence() {
         lines(&failed),
         (
             "Session unavailable — host state unavailable".to_owned(),
-            "The helm's host state could not be refreshed.".to_owned(),
+            "Couldn't refresh host status.".to_owned(),
             Some("the helm's registry is locked".to_owned()),
         )
     );
@@ -946,8 +945,7 @@ fn the_cards_words_name_the_cause_the_remedy_and_the_evidence() {
         lines(&notice("buildbox", HostLookup::Absent, None, |_| None)),
         (
             "Session unavailable — host removed".to_owned(),
-            "This host is no longer registered with this helm. Re-adding the destination would reach it again."
-                .to_owned(),
+            "This host was removed from your list of hosts. Add it again to reconnect.".to_owned(),
             Some("buildbox".to_owned()),
         )
     );
@@ -965,7 +963,7 @@ fn a_session_without_a_host_name_is_still_named_and_a_name_is_escaped() {
     assert!(
         unnamed
             .1
-            .starts_with("This session's host is not answering.")
+            .starts_with("This session's host isn't responding.")
     );
     assert_eq!(unnamed.2, Some(format!("This session's host: {REFUSED}")));
     assert_eq!(

@@ -544,7 +544,7 @@ fn refusals_use_the_old_words_with_names_as_host_parts() {
     .sentence();
     assert_eq!(
         plain(&ambiguous),
-        "Template word \"co\" is ambiguous: codex, codex-yolo"
+        "\"co\" matches multiple templates: codex, codex-yolo"
     );
     let hosts: Vec<_> = ambiguous
         .iter()
@@ -601,7 +601,7 @@ fn key_refusals_choose_a_hint_and_a_launcher_sentence() {
     ] {
         assert_eq!(
             plain(&refusal.launcher_sentence()),
-            "A template in this sequence is unbound or missing",
+            "A shortcut in this sequence isn't assigned or its template is missing",
             "{refusal:?}"
         );
     }

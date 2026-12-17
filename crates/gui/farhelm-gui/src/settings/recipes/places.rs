@@ -176,8 +176,8 @@ impl Recipes {
                     Role::Status,
                     theme::color(palette.fg_1),
                 )
-                .aria_label("Reading per-place builds…")
-                .child("Reading per-place builds…"),
+                .aria_label("Checking container host builds…")
+                .child("Checking container host builds…"),
             ],
             Places::Unreadable(reason) => vec![choices::failure_outcome(
                 format!("recipe-{name}-places-error"),
@@ -238,7 +238,7 @@ impl Recipes {
         let weak = cx.weak_entity();
         let (recipe, target) = (place.recipe.clone(), place.place);
         let rebuild_name = HostSentence::new(ElementId::Name(format!("{id}-rebuild-name").into()))
-            .text(format!("Rebuild {} at ", place.recipe))
+            .text(format!("Rebuild {} on ", place.recipe))
             .host(&name)
             .accessible_name();
         // A stored place can outlive the base that built there. It still
@@ -305,5 +305,5 @@ fn place_name(host: i64, cx: &Context<Recipes>) -> HostText {
                 .get::<HostView>(&HostView::key(host))
                 .map(crate::hosts::identity::display_name)
         })
-        .unwrap_or_else(|| HostText::from_host("Unavailable place"))
+        .unwrap_or_else(|| HostText::from_host("Removed host"))
 }

@@ -141,9 +141,7 @@ impl Waiting {
         self.deadline = Some(ticker::after(ABANDON_AFTER, cx, move |cx| {
             let _ = weak.update(cx, |waiting, cx| {
                 waiting.finish(
-                    Err(HostText::from_host(
-                        "SSH sign-in did not finish. Try the host action again.",
-                    )),
+                    Err(HostText::from_host("SSH sign-in timed out. Try again.")),
                     cx,
                 );
             });

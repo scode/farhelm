@@ -203,10 +203,10 @@ fn wrong_agent_refusal_names_a_sole_owner_without_listing_multiple_owners() {
         efforts: Vec::new(),
     });
     for (query, instruction) in [
-        ("fable", "choose Claude to use it."),
-        ("claude-fable-5", "choose Claude to use it."),
-        ("grok", "choose an agent that offers it."),
-        ("x-ai/grok-4.6", "choose an agent that offers it."),
+        ("fable", "Switch to Claude to use it."),
+        ("claude-fable-5", "Switch to Claude to use it."),
+        ("grok", "Switch to an agent that offers it."),
+        ("x-ai/grok-4.6", "Switch to an agent that offers it."),
     ] {
         let target = model_enter_target(&[], None, query, &catalog, Some(LaunchHarness::Codex));
         let ModelEnterTarget::OwnedElsewhere { id, chosen, owners } = target else {
@@ -214,7 +214,7 @@ fn wrong_agent_refusal_names_a_sole_owner_without_listing_multiple_owners() {
         };
         assert_eq!(
             owned_elsewhere_message(&id, chosen, &owners),
-            format!("Codex has no {query} model; {instruction}")
+            format!("Codex doesn't offer {query}. {instruction}")
         );
     }
 }

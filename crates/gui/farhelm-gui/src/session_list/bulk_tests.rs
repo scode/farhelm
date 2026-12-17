@@ -1813,7 +1813,7 @@ fn a_connected_environments_marked_sessions_each_get_their_own_delete(cx: &mut T
     assert_eq!(
         hover_help(cx, "prompt-confirm").as_deref(),
         Some(
-            "Delete the sessions listed in this question; an environment goes too with its last session"
+            "Delete the listed sessions. Any sandbox or container whose last session is deleted will be removed too."
         )
     );
     assert_eq!(question_rows(cx), ["a", "b"]);
@@ -1888,7 +1888,8 @@ fn an_unconnected_environments_marked_sessions_share_one_whole_delete(cx: &mut T
     assert_eq!(
         hover_help(cx, "prompt-confirm").as_deref(),
         Some(
-            "Delete each listed session, and each environment marked as deleted whole with everything in it"
+            "Delete all listed sessions, along with any sandboxes or containers marked for full deletion and \
+             everything inside them"
         )
     );
     assert_eq!(question_rows(cx), ["a"], "one row for the one Delete");
@@ -2100,8 +2101,7 @@ fn a_504_settles_its_row_quietly_and_stops_its_environments_queue(cx: &mut TestA
     }
     assert_eq!(
         line,
-        "Delete: not started, an earlier Delete in this environment was still running. Try again once the list \
-         shows how that Delete ended."
+        "Delete: Not started — an earlier delete is still running here. Wait for it to finish, then try again."
     );
     assert_eq!(count(cx), None, "the batch finished and cleared its marks");
 }

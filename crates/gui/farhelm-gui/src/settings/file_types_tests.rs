@@ -259,7 +259,7 @@ fn a_save_while_another_preference_save_is_out_says_so(cx: &mut TestAppContext) 
     let (mut helm, cx) = show_file_types(cx, None, Platform::Mac);
     click(
         cx,
-        "settings-terminal-links-Open in Farhelm and also pass the click on",
+        "settings-terminal-links-Open in Farhelm and pass click to program",
     );
     let (_, body) = one_save(&mut helm);
     assert_eq!(body, json!({ "terminal_link_click": "both" }), "premise");

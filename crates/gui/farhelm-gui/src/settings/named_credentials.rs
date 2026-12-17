@@ -102,7 +102,7 @@ impl AgentMode {
         (
             AgentMode::None,
             "None",
-            "Farhelm sets nothing up for this agent's sign-in",
+            "Don't configure sign-in for this agent",
         ),
         (
             AgentMode::Endpoint,
@@ -185,7 +185,7 @@ impl Catalog {
             let button = choices::retry_loading(
                 ids.retry,
                 "Retry loading credentials",
-                "Load the named credentials again",
+                "Try loading saved credentials again",
                 retry,
             )
             .disabled(busy);
@@ -218,10 +218,10 @@ pub(crate) struct Pick {
 
 /// The line under every endpoint token picker while its choice is not in the catalog.
 pub(crate) const ENDPOINT_MISSING: &str =
-    "The selected endpoint credential is unavailable. Choose another or None.";
+    "The selected endpoint token is no longer available. Choose another or None.";
 /// The line under every GitHub token picker while its choice is not in the catalog.
 pub(crate) const GITHUB_MISSING: &str =
-    "The selected GitHub credential is unavailable. Choose another or None.";
+    "The selected GitHub token is no longer available. Choose another or None.";
 
 /// The picker (R-CNNSD): a select of None and the catalog's names of `pick`'s kind, `chosen` (empty for None) kept
 /// visible when the catalog lacks it, unavailable until the catalog is read and while `disabled`. `on_choose` gets the

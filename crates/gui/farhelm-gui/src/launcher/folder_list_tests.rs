@@ -388,7 +388,7 @@ fn enter_takes_a_highlighted_row_and_otherwise_launches(cx: &mut TestAppContext)
     keys(cx, "enter");
     assert_eq!(
         shown_refusal(cx).as_deref(),
-        Some("Not launched. Choose a structured harness before launching"),
+        Some("Not launched. Choose an agent or shell before launching"),
         "with nothing highlighted, Enter presses Launch"
     );
     assert!(!list_shown(cx), "and closes the list, refused or not");

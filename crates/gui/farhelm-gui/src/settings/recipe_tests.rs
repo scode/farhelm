@@ -111,13 +111,13 @@ fn summaries_follow_the_mockup() {
     };
     assert_eq!(
         summary(&packages(12)),
-        "4 CPU · 8 GB · 50 GB · base: Managed Ubuntu · 12 packages · 1 tunnel"
+        "4 CPU · 8 GB RAM · 50 GB disk · base: Managed Ubuntu · 12 packages · 1 tunnel"
     );
     let mut one_package = packages(1);
     one_package.tunnels = view(RecipeBase::ManagedUbuntu, 2).tunnels;
     assert_eq!(
         summary(&one_package),
-        "4 CPU · 8 GB · 50 GB · base: Managed Ubuntu · 1 package · 2 tunnels"
+        "4 CPU · 8 GB RAM · 50 GB disk · base: Managed Ubuntu · 1 package · 2 tunnels"
     );
     assert_eq!(
         summary(&view(
@@ -126,7 +126,7 @@ fn summaries_follow_the_mockup() {
             },
             0
         )),
-        "4 CPU · 8 GB · 50 GB · base: your image team-base · 0 packages"
+        "4 CPU · 8 GB RAM · 50 GB disk · base: your image team-base · 0 packages"
     );
     assert_eq!(
         summary(&view(
@@ -135,7 +135,7 @@ fn summaries_follow_the_mockup() {
             },
             0
         )),
-        "4 CPU · 8 GB · 50 GB · base: your snapshot abc123 · 0 packages"
+        "4 CPU · 8 GB RAM · 50 GB disk · base: your snapshot abc123 · 0 packages"
     );
 }
 
@@ -260,7 +260,7 @@ fn snapshot_status_follows_the_build_state() {
         stale[2].0 == Tone::Warning
             && stale[2]
                 .1
-                .starts_with("The disk is now smaller than this snapshot's 50 GB"),
+                .starts_with("Disk size is now smaller than this snapshot's 50 GB"),
         "{stale:?}"
     );
     assert_eq!(stale[3].0, Tone::Muted);
@@ -612,17 +612,17 @@ fn recipes_draws_the_pushed_catalog_and_reads_only_the_account_when_shown(cx: &m
     let text = words(cx);
     assert!(
         text.contains(
-            "rust-dev 2 CPU · 4 GB · 20 GB · base: Managed Ubuntu · 1 package Tensorlake · Snapshot built \
-             2026-11-03 15:02 · 2.0.1 (Claude Code) · codex-cli 0.40.0 Tensorlake · Not prepared yet; the first new \
-             host or session prepares it (about a minute). Rebuild snapshot"
+            "rust-dev 2 CPU · 4 GB RAM · 20 GB disk · base: Managed Ubuntu · 1 package Tensorlake · Snapshot built \
+             2026-11-03 15:02 · 2.0.1 (Claude Code) · codex-cli 0.40.0 Tensorlake · Not prepared yet. The first new \
+             host or session will prepare it (takes about a minute). Rebuild snapshot"
         ),
         "{text}"
     );
     assert!(
         text.contains(
-            "py-data 2 CPU · 4 GB · 20 GB · base: Managed Ubuntu · 1 package Tensorlake · No snapshot yet \
-             Tensorlake · Not prepared yet; the first new host or session prepares it (about a minute). Build \
-             snapshot"
+            "py-data 2 CPU · 4 GB RAM · 20 GB disk · base: Managed Ubuntu · 1 package Tensorlake · No snapshot yet \
+             Tensorlake · Not prepared yet. The first new host or session will prepare it (takes about a minute). \
+             Build snapshot"
         ),
         "{text}"
     );
@@ -637,7 +637,7 @@ fn recipes_draws_the_pushed_catalog_and_reads_only_the_account_when_shown(cx: &m
         "no build before the key is known"
     );
     assert!(
-        !text.contains("Save an API key"),
+        !text.contains("Save a Tensorlake API key"),
         "nor a claim that no key is saved"
     );
 
@@ -691,7 +691,7 @@ fn each_rows_build_and_preparation_are_status_regions_named_for_the_recipe(
     assert_eq!(role, Some(gpui::Role::Status));
     assert!(
         name.starts_with(
-            "Preparation of py-data: Tensorlake · Not prepared yet; the first new host or session prepares it"
+            "Preparation of py-data: Tensorlake · Not prepared yet. The first new host or session will prepare it"
         ),
         "{name}"
     );
@@ -724,7 +724,7 @@ fn the_snapshot_lines_are_named_by_their_place(cx: &mut TestAppContext) {
     assert_eq!(
         label_of(cx, "recipe-py-data-prepared-line").as_deref(),
         Some(
-            "Tensorlake · Not prepared yet; the first new host or session prepares it (about a minute)."
+            "Tensorlake · Not prepared yet. The first new host or session will prepare it (takes about a minute)."
         )
     );
     assert_eq!(
@@ -982,11 +982,9 @@ fn without_an_api_key_build_is_unavailable_and_says_why(cx: &mut TestAppContext)
     let (mut helm, cx) = open_with(cx, vec![entry("rust-dev", idle(), Value::Null)]);
     show_recipes(&mut helm, cx, false);
     assert_eq!(available(cx, "recipe-build-rust-dev"), Some(false));
-    assert!(
-        words(cx).contains(
-            "Build snapshot Save an API key in Settings → Credentials to build snapshots."
-        )
-    );
+    assert!(words(cx).contains(
+        "Build snapshot Save a Tensorlake API key in Settings → Credentials to build snapshots."
+    ));
     click(cx, "recipe-build-rust-dev");
     assert_eq!(sent(&mut helm), []);
 }

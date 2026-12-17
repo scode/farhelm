@@ -481,7 +481,11 @@ fn the_menu_and_its_commands_say_whose_they_are_and_what_each_does(cx: &mut Test
             "Rename",
             "Give this session a new title",
         ),
-        ("session-menu-seen", "Mark unread", "Show new output again"),
+        (
+            "session-menu-seen",
+            "Mark unread",
+            "Mark as having unread output",
+        ),
         (
             "session-menu-pin",
             "Pin to top",
@@ -495,7 +499,7 @@ fn the_menu_and_its_commands_say_whose_they_are_and_what_each_does(cx: &mut Test
         (
             "session-menu-mute",
             "Mute",
-            "Stop routine work turning it blue or moving it up",
+            "Don't mark routine activity as unread or bump this session to the top",
         ),
         ("session-menu-clone", "Clone", "New session, keep this one"),
         (
@@ -513,11 +517,7 @@ fn the_menu_and_its_commands_say_whose_they_are_and_what_each_does(cx: &mut Test
             "Stop",
             "Ends the agent and its processes, and closes terminal tabs",
         ),
-        (
-            "session-menu-delete",
-            "Delete",
-            "Removes the session and its state",
-        ),
+        ("session-menu-delete", "Delete", "Remove this session"),
     ] {
         let item = node(&nodes, id).unwrap_or_else(|| panic!("{id} was not drawn"));
         assert_eq!(item.role, Some(Role::MenuItem), "{id}");
@@ -931,7 +931,7 @@ fn the_menus_clone_and_replace_with_open_the_launcher_on_their_row(cx: &mut Test
     }
     assert_eq!(
         hover_help(cx, "session-menu-clone").as_deref(),
-        Some("Clone: open the new-session form with these settings; this session keeps running")
+        Some("Open the session launcher with these settings (keeps this session running)")
     );
     assert_eq!(
         hover_help(cx, "session-menu-replace-with").as_deref(),
@@ -1319,8 +1319,7 @@ fn each_delete_carries_the_precondition_of_what_its_row_showed(cx: &mut TestAppC
     choose_delete(cx, "session-menu-b");
     assert!(
         painted(&frame(cx)).iter().any(|text| text
-            == "2 terminal tabs are still open, and deleting closes them with everything running in them; delete \
-                anyway:"),
+            == "2 terminal tabs are still open — deleting closes them and anything running inside. Delete anyway:"),
         "an ended session's tabs are what it asks about"
     );
     test_support::click(cx, "prompt-confirm");

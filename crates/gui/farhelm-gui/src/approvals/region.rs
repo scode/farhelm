@@ -556,8 +556,7 @@ fn waiting_header(approval: &PendingApproval, cx: &App) -> Button {
     Button::new(
         SharedString::from(format!("approval-{}-waiting", approval.id)),
         name,
-        HoverHelp::tooltip("Show this request: open its card in place of the one shown")
-            .beside_list(false),
+        HoverHelp::tooltip("Switch to this approval dialog").beside_list(false),
         Role::Button,
     )
     .tier(Tier::Waiting)
@@ -611,7 +610,7 @@ fn late_notice(notice: Notice, height: Rc<Cell<Pixels>>, cx: &App) -> AnyElement
             Button::new(
                 "approval-late-dismiss",
                 "Dismiss",
-                HoverHelp::tooltip("Dismiss: hide this notice").below(),
+                HoverHelp::tooltip("Dismiss this notice").below(),
                 Role::Button,
             )
             .tier(Tier::Neutral)

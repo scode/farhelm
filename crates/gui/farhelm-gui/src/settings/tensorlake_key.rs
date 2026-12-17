@@ -287,9 +287,9 @@ impl Place {
 }
 
 /// The Tensorlake section's storage warning, the old singular `StorageWarning` body.
-pub(super) const STORAGE_WARNING: &str = "Farhelm stores this key in plain text in this helm's state, on the machine the helm \
-                               runs on. Anyone who can read that folder can read it. Farhelm never shows a saved \
-                               value again.";
+pub(super) const STORAGE_WARNING: &str = "Farhelm stores this key in plain text on the machine running the helm. \
+                               Anyone who can read Farhelm's data folder can read it. Once saved, Farhelm won't show \
+                               the key again.";
 pub(super) const KEY_HELP: &str = "Paste a Tensorlake API key";
 pub(super) const REPLACE_HELP: &str = "Paste a new Tensorlake API key to replace the saved one";
 pub(super) const DASHBOARD_HELP: &str = "Create a key in the Tensorlake dashboard, in the project you want sandboxes \

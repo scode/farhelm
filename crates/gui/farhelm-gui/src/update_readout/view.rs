@@ -602,8 +602,7 @@ impl Render for UpdateMenu {
             Icon::Restart,
             "Restart to update",
             HoverHelp::tooltip(
-                "Restart to update: quit Farhelm and open it again on the version that is installed; your sessions \
-                 keep running",
+                "Quit and reopen Farhelm on the new version. Your sessions keep running.",
             ),
             Role::MenuItem,
         )
@@ -617,10 +616,7 @@ impl Render for UpdateMenu {
             "update-menu-whats-new",
             Icon::Document,
             "What's new",
-            HoverHelp::tooltip(
-                "What's new: open Farhelm's release notes at farhelm.io/docs in your browser, each release with what \
-                 changed",
-            ),
+            HoverHelp::tooltip("Open Farhelm's release notes at farhelm.io/docs in your browser"),
             Role::MenuItem,
         )
         .description("Opens the release notes in your browser")
@@ -635,7 +631,7 @@ impl Render for UpdateMenu {
             .w(px(MENU_WIDTH))
             .child(MenuHeader::new(
                 &HostText::from_host("Farhelm update"),
-                HostSentence::new("update-menu-summary").text("An installed update is ready"),
+                HostSentence::new("update-menu-summary").text("A new version is ready"),
             ))
             .child(
                 div()
@@ -653,7 +649,7 @@ impl Render for UpdateMenu {
 /// The check button's hover help: what a press does, then the readout's own hover words. One function so the
 /// version readout's tooltip golden draws exactly the words a real hover shows.
 pub(crate) fn check_help(tooltip: &str) -> String {
-    format!("Select this to check for updates. {tooltip}")
+    format!("Click to check for updates. {tooltip}")
 }
 
 /// The readout's hover help, on whichever control shows it: the paragraph help, up to 440 pixels wide with no line

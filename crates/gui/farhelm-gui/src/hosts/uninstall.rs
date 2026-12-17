@@ -82,13 +82,12 @@ const SHOWN: &str = "POST /api/hosts/[host]/uninstall";
 pub(crate) const ACTION: &str = "Uninstall Farhelm";
 
 /// The menu item's hover help.
-pub(super) const UNINSTALL_HELP: &str =
-    "Uninstall: remove Farhelm from this host; its data stays on the host";
+pub(super) const UNINSTALL_HELP: &str = "Remove Farhelm from this host while keeping its data";
 
 /// What a host's row says when the plan its Uninstall asked for arrived after the user moved on, so no confirmation
 /// opened (new words, after setup's rerun's for the same case).
-pub(crate) const MOVED_ON: &str = "Farhelm planned this uninstall after you moved on. Choose Uninstall again to see \
-                                   what it removes.";
+pub(crate) const MOVED_ON: &str =
+    "Uninstall plan is ready. Choose Uninstall again to review what will be removed.";
 
 // ---- The requests ----------------------------------------------------------------------------------------------------
 
@@ -308,14 +307,14 @@ fn confirm(plan: Plan, mark: &Mark, window: &mut Window, cx: &mut App) -> Option
     let (icon, color) = (plan.view.icon, plan.view.color);
     let uninstall = Answer::new(
         "Uninstall",
-        HoverHelp::tooltip("Uninstall: remove Farhelm from this host as described above"),
+        HoverHelp::tooltip("Remove Farhelm from this host as shown above"),
         Tier::Danger,
     );
     let question = Question::new(title, uninstall, plan)
         .summary(summary)
         .cancel_answer(Answer::new(
             "Cancel",
-            HoverHelp::tooltip("Cancel: leave Farhelm installed on this host"),
+            HoverHelp::tooltip("Leave Farhelm installed on this host"),
             Tier::Neutral,
         ))
         .body(|plan: &Plan, _, cx| {
@@ -554,7 +553,7 @@ pub(super) fn notice(cx: &App) -> Option<AnyElement> {
     let full = HostSentence::new("uninstall-notice-text")
         .text("Farhelm was removed from ")
         .host(&notice.name)
-        .text("; its data remains in ")
+        .text(". Its data is still in ")
         .mono(&kept)
         .text(" on that host.");
     // The visible line names the result without spending the sidebar's width on the path; the name gives way first.
@@ -590,7 +589,7 @@ pub(super) fn notice(cx: &App) -> Option<AnyElement> {
         "uninstall-notice-dismiss",
         Icon::Close,
         "Dismiss uninstall notice",
-        HoverHelp::tooltip("Dismiss: hide this notice"),
+        HoverHelp::tooltip("Dismiss notice"),
         Role::Button,
     )
     .tier(Tier::Neutral)

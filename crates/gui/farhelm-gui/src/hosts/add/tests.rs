@@ -214,7 +214,7 @@ fn a_destination_already_added_is_refused_naming_it_without_a_probe(cx: &mut Tes
     assert_eq!(
         error_line(cx).as_deref(),
         Some(
-            "this host is already added as \"build-box\"; set it up again from that host's own row"
+            "This host is already in your list as \"build-box\". To set it up again, open its menu in Hosts."
         )
     );
     assert_eq!(destination(cx), ADDED, "the destination is kept");
@@ -571,9 +571,7 @@ fn add_refuses_while_a_session_launch_restart_or_replace_is_in_flight(cx: &mut T
         );
         assert_eq!(
             error_line(cx).as_deref(),
-            Some(
-                "Add host: not started, a session launch is in progress; try again when it finishes"
-            ),
+            Some("Add host: can't start while a session is launching. Try again once it finishes."),
             "{work:?}"
         );
         assert_eq!(destination(cx), "dev@newbox", "the destination is kept");
@@ -815,7 +813,7 @@ fn manual_setup_refusals_and_the_timeout_show_in_the_dialog_with_the_destination
         );
         let line = error_line(cx).unwrap_or_default();
         assert!(
-            line.starts_with("The helm accepted the host probe, but its reply could not be read: "),
+            line.starts_with("Couldn't read the helm's response while checking this host: "),
             "{body}: {line}"
         );
     }

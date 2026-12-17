@@ -119,14 +119,15 @@ const ACTIONS_GAP: f32 = 8.;
 const ACTIONS_MARGIN: f32 = 4.;
 
 /// The section's help, the old words.
-pub(super) const HELP: &str = "A recipe describes a new sandbox or container: its software, credentials and tunnels back to your \
-                    side. The base determines which providers can run it. Size applies to Tensorlake sandboxes.";
+pub(super) const HELP: &str = "A recipe defines the software, credentials, and tunnels for new sandbox or container \
+                    sessions. Its base image determines whether it runs on Tensorlake, Podman, or both. Size only \
+                    applies to Tensorlake sandboxes.";
 
 /// The note beside an unavailable build button. The old app's said "Save an API key above to build snapshots.", which
 /// was already inaccurate there: its key forms were in Tensorlake and Credentials, both listed below Recipes. Here the
 /// key form is in Credentials, so the note names that section instead (`docs/gpui/parity/settings-and-hosts.md`,
 /// "Deviations").
-const NO_KEY: &str = "Save an API key in Settings → Credentials to build snapshots.";
+const NO_KEY: &str = "Save a Tensorlake API key in Settings → Credentials to build snapshots.";
 
 /// The place whose artifacts a [`RecipeView`]'s `snapshot`, `build` and `prepared` fields describe: the helm reports
 /// the Tensorlake account's built snapshot there, and every other place's artifacts in `GET /api/recipe-places`. Named
@@ -161,8 +162,8 @@ pub(crate) fn summary(view: &RecipeView) -> String {
     };
     let mut parts = vec![
         format!("{} CPU", view.size.cpus),
-        format!("{} GB", view.size.memory_gb),
-        format!("{} GB", view.size.disk_gb),
+        format!("{} GB RAM", view.size.memory_gb),
+        format!("{} GB disk", view.size.disk_gb),
     ];
     parts.push(match &view.base {
         RecipeBase::ManagedUbuntu => "base: Managed Ubuntu".into(),
@@ -287,7 +288,7 @@ impl BuildAction {
                 "Build this recipe's snapshot in a temporary Tensorlake sandbox, which bills while it runs"
             }
             BuildAction::Rebuild => {
-                "Build a fresh snapshot from this recipe, then delete the old one; existing hosts keep running"
+                "Build a fresh snapshot and delete the old one. Existing sandboxes keep running."
             }
             BuildAction::Retry => "Start the snapshot build again",
         }
@@ -406,7 +407,7 @@ pub(super) fn snapshot_status(view: &RecipeView, zone: Zone) -> SnapshotStatus {
             lines.push(Line::app(
                 Tone::Warning,
                 format!(
-                    "The disk is now smaller than this snapshot's {} GB; rebuild before adding hosts",
+                    "Disk size is now smaller than this snapshot's {} GB. Rebuild before starting new sandboxes.",
                     snapshot.disk_gb
                 ),
             ));
@@ -454,8 +455,8 @@ pub(super) fn snapshot_status(view: &RecipeView, zone: Zone) -> SnapshotStatus {
     if view.cleanup_pending {
         lines.push(Line::app(
             Tone::Muted,
-            "Farhelm could not delete an old build or preparation sandbox or snapshot yet; it tries again at the next \
-             build or preparation, whichever left it, and when the recipe is deleted",
+            "Couldn't delete an old temporary sandbox or snapshot yet. Farhelm will try again on the next build or \
+             when you delete the recipe.",
         ));
     }
     if !snapshot_place_runs(view) {
@@ -966,7 +967,7 @@ impl Recipes {
         let retry = choices::retry_loading(
             "recipes-retry",
             "Retry loading",
-            "Read the recipes again",
+            "Try loading recipes again",
             move |cx| account.update(cx, |account, cx| account.read_again(cx)),
         );
         choices::failure_with_retry(line, retry).into()

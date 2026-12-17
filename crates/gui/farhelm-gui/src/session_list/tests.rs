@@ -1464,7 +1464,7 @@ fn the_count_line_says_n_or_n_of_m_and_a_cut_list_warns() {
     );
     assert_eq!(
         count_line(&counts(700, None, true), 500),
-        CountLine::Cut("Showing 500 of 700 sessions — could not read the list to the end".into())
+        CountLine::Cut("Showing 500 of 700 sessions (list truncated)".into())
     );
     assert_eq!(count_line(&meta(&[]), 4), CountLine::Count("4".into()));
 }

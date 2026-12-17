@@ -178,7 +178,7 @@ fn the_title_names_the_stored_order_and_follows_a_pushed_change(cx: &mut TestApp
     );
     assert_eq!(
         hover_help(cx, "session-order").as_deref(),
-        Some("Sort: the order of the session list, shared by every client")
+        Some("Sort order and row density (synced across windows)")
     );
 
     for (word, name) in [
@@ -218,7 +218,7 @@ fn a_click_opens_the_menu_on_its_first_order_and_escape_returns_focus_where_it_w
     assert_eq!(focused_id(cx).as_deref(), Some("session-order-activity"));
     let nodes = frame(cx);
     let words = painted(&nodes);
-    for line in ["Session list", "Order and density, shared by every client"] {
+    for line in ["Session list", "Order and density (synced across windows)"] {
         assert!(words.iter().any(|text| text == line), "{line} in {words:?}");
     }
     let menu = node(&nodes, "session-order-items").unwrap();
@@ -752,7 +752,7 @@ fn the_count_is_named_and_helped_as_sessions_and_its_text(cx: &mut TestAppContex
     test_support::settle(cx);
     assert_eq!(
         label(&frame(cx), COUNT_ID),
-        "Sessions: Showing 1 of 5 sessions — could not read the list to the end"
+        "Sessions: Showing 1 of 5 sessions (list truncated)"
     );
 }
 

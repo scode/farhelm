@@ -474,8 +474,7 @@ fn a_run_that_goes_away_comes_back_without_not_launched(cx: &mut TestAppContext)
     assert_eq!(
         shown_refusal(cx).as_deref(),
         Some(
-            "Farhelm can no longer see how this launch ended. Check Hosts for the environment before launching \
-             again."
+            "Farhelm lost track of this launch. Check Hosts to see if it started before trying again."
         )
     );
 }
@@ -507,8 +506,7 @@ fn a_202_naming_no_run_comes_back_as_unknown(cx: &mut TestAppContext) {
     assert_eq!(
         shown_refusal(cx).as_deref(),
         Some(
-            "Farhelm can no longer see how this launch ended. Check Hosts for the environment before launching \
-             again."
+            "Farhelm lost track of this launch. Check Hosts to see if it started before trying again."
         )
     );
     assert!(!busy(cx));
@@ -593,7 +591,7 @@ fn host_changes_wait_for_the_whole_environment_create(cx: &mut TestAppContext) {
     assert_eq!(helm.commands(), [], "Add host probed nothing");
     assert!(
         test_support::label(cx, "add-host-error")
-            .is_some_and(|line| line.contains("a session launch is in progress")),
+            .is_some_and(|line| line.contains(crate::hosts::LAUNCH_IN_FLIGHT)),
         "{:?}",
         test_support::label(cx, "add-host-error")
     );
@@ -763,7 +761,7 @@ fn a_quick_launch_asks_for_the_checks_and_comes_back_until_one_answers(cx: &mut 
     assert_eq!(sent, [], "and sent no create while host1 is unchecked");
     assert!(any_open(cx), "the refused quick launch came back shown");
     assert!(
-        shown_refusal(cx).is_some_and(|refusal| refusal.contains("this host needs a Podman check")),
+        shown_refusal(cx).is_some_and(|refusal| refusal.contains("This host needs a Podman check")),
         "with the unchecked host's refusal, not {:?}",
         shown_refusal(cx)
     );

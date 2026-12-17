@@ -117,9 +117,9 @@ const BASES: [(Base, &str, &str); 4] = [
 /// The custom-base note, the old words: what a base Farhelm builds on must provide (R-XSY62: "the custom-base note in
 /// the editor lists the full set of requirements (systemd as init, passwordless sudo, Ubuntu or Debian with apt, bash,
 /// curl and git)").
-const REQUIREMENTS: &str = "Farhelm builds on this base. It must boot systemd as its init system, let the sandbox user \
-                            use sudo without a password, be Ubuntu or Debian with apt, and have bash, curl and git. The \
-                            build checks these first and stops with the one that's missing.";
+const REQUIREMENTS: &str = "Farhelm builds on top of this base. It must be Ubuntu or Debian with apt, boot systemd as \
+                            init, allow passwordless sudo for the login user, and have bash, curl, and git installed. \
+                            The build checks these first and fails if any are missing.";
 
 /// `/api/tensorlake/recipes`, or with `name` the recipe's own route.
 fn path(name: Option<&str>) -> Result<ApiPath, PathError> {
@@ -211,7 +211,7 @@ impl TunnelRow {
     fn new(key: u64, tunnel: &TunnelDraft, window: &mut Window, cx: &mut Context<Editor>) -> Self {
         TunnelRow {
             key,
-            sandbox_port: Input::placeholder(&tunnel.sandbox_port, "Sandbox port", window, cx),
+            sandbox_port: Input::placeholder(&tunnel.sandbox_port, "Inside port", window, cx),
             host: Input::placeholder(&tunnel.host, "Host", window, cx),
             port: Input::placeholder(&tunnel.port, "Port", window, cx),
         }
@@ -706,7 +706,10 @@ impl Editor {
                 Button::new(
                     "recipe-cancel",
                     "Cancel",
-                    HoverHelp::tooltip("Go back without saving; unsaved changes ask first").below(),
+                    HoverHelp::tooltip(
+                        "Go back without saving (asks first if you have unsaved changes)",
+                    )
+                    .below(),
                     Role::Button,
                 )
                 .tier(if pinned { Tier::Ghost } else { Tier::Neutral })
@@ -866,7 +869,7 @@ impl Render for Editor {
             Button::new(
                 "recipe-back",
                 "‹ Recipes",
-                HoverHelp::tooltip("Back to the recipe list; unsaved changes ask before leaving"),
+                HoverHelp::tooltip("Back to recipes (asks first if you have unsaved changes)"),
                 Role::Button,
             )
             .tier(Tier::Neutral)
@@ -951,7 +954,9 @@ impl Render for Editor {
                     RadioGroup::new(
                         "recipe-base",
                         "Software",
-                        HoverHelp::tooltip("What Farhelm builds this recipe's environments on"),
+                        HoverHelp::tooltip(
+                            "Base image for sandboxes and containers created from this recipe",
+                        ),
                         Role::Group,
                     )
                     .cards(),
@@ -990,7 +995,7 @@ impl Render for Editor {
                 )
                 .into_any_element(),
                 choices::help(
-                    "A Tensorlake image in your project; `tl sbx image ls` lists them.",
+                    "A Tensorlake image in your project. Run tl sbx image ls to list them.",
                     cx,
                 )
                 .into_any_element(),
@@ -1007,7 +1012,7 @@ impl Render for Editor {
                 )
                 .into_any_element(),
                 choices::help(
-                    "A Tensorlake snapshot in your project; `tl sbx checkpoint ls` lists them.",
+                    "A Tensorlake snapshot in your project. Run tl sbx checkpoint ls to list them.",
                     cx,
                 )
                 .into_any_element(),
@@ -1110,7 +1115,7 @@ impl Render for Editor {
                 .min_w_0()
                 .child(port(
                     format!("recipe-tunnel-{key}-sandbox-port"),
-                    "Sandbox port",
+                    "Inside port",
                     &row.sandbox_port,
                 ))
                 .child(arrow("→"))
@@ -1121,7 +1126,7 @@ impl Render for Editor {
                             &row.host.state,
                             "Host",
                             HoverHelp::tooltip(
-                                "The host to reach, as seen from this helm's machine",
+                                "Hostname or IP to reach from the machine running the helm",
                             ),
                         )
                         .height(px(FIELD_HEIGHT))
@@ -1149,7 +1154,7 @@ impl Render for Editor {
             "recipe-add-tunnel",
             "Add tunnel",
             HoverHelp::tooltip(
-                "Add a port in the sandbox that reaches a host and port on this helm's side",
+                "Forward a port inside the sandbox or container to a host and port reachable from the helm",
             ),
             Role::Button,
         )
@@ -1223,9 +1228,8 @@ impl Render for Editor {
                 .children(tunnels)
                 .child(div().flex().child(add_tunnel)))
             .child(choices::help(
-                "Programs in the sandbox reach 127.0.0.1 at the sandbox port, and Farhelm carries the connection to \
-                 the host and port as seen from this helm's machine. Anything in the sandbox, agents included, can use \
-                 a tunnel.",
+                "Forward localhost ports inside the sandbox or container to hosts reachable from the helm's machine. \
+                 Anything running inside it, including agents, can use these tunnels.",
                 cx,
             )), in_settings, cx);
         div()
@@ -1249,9 +1253,9 @@ impl Render for Editor {
             .children(self.credential_blocks(cx))
             .children(self.saved.is_some().then(|| {
                 choices::help(
-                    "Size applies to Tensorlake sandboxes created after you save. Base and package changes take effect \
-                     at the next recipe build. Tunnels, endpoints and credential selections are read when a host \
-                     connects or is set up, so those changes reach existing hosts at their next connection.",
+                    "Size changes apply to new Tensorlake sandboxes. Base and package changes take effect on the next \
+                     build. Tunnel, endpoint, and credential changes apply to existing sandboxes and containers the \
+                     next time they connect.",
                     cx,
                 )
             }))

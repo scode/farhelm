@@ -162,13 +162,13 @@ enum RunEnd {
 /// Why the launcher cannot say how an accepted environment create ended: its run is no longer listed, or the 202 did
 /// not name it. Worded as the old app's uncertain environment launch was ("… Check Hosts for the environment before
 /// launching again."), since the environment may exist.
-const RUN_LOST: &str = "Farhelm can no longer see how this launch ended. Check Hosts for the environment before \
-                        launching again.";
+const RUN_LOST: &str =
+    "Farhelm lost track of this launch. Check Hosts to see if it started before trying again.";
 
 /// A failed run that carries no reason of its own. The helm always words one; this only keeps the launcher from showing
 /// an empty sentence if it ever did not. A run whose outcome is unknown says [`RUN_LOST`] instead, which claims no
 /// failure.
-const RUN_FAILED: &str = "Not launched. The launch failed.";
+const RUN_FAILED: &str = "Not launched. Something went wrong starting the session.";
 
 /// What a hidden launcher waits for before it is drawn again or dropped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -235,7 +235,7 @@ pub(super) fn busy(cx: &App) -> bool {
 /// existing destination to hold.
 pub(crate) fn host_lifecycle_refusal(host: i64, cx: &App) -> Option<&'static str> {
     targets_host(host, cx)
-        .then_some("A launch on this host is in progress; try again once it finishes")
+        .then_some("A session is still starting on this host. Try again once it finishes.")
 }
 
 /// Whether the hidden launcher is still submitting a launch to the existing host `host`.
@@ -750,12 +750,12 @@ fn install_of(host: i64, cx: &App) -> Option<Install> {
 /// it was out, the old launcher's words. The refusal came from the earlier installation, and its own words could
 /// describe a machine the launcher no longer targets, so they are not shown beside a draft that now names another
 /// (the old app's "launcher shows a generic refusal after its target changes").
-const EARLIER_SETUP_REFUSED: &str = "A launch for an earlier setup was refused";
+const EARLIER_SETUP_REFUSED: &str = "The previous launch was refused before the host changed.";
 
 /// What a create says instead of [`EARLIER_SETUP_REFUSED`] when the helm's host-reply bound cut it off, so it may still
 /// start: "refused" would contradict the notice saying so. These are the old launcher's words too.
 const EARLIER_SETUP_TIMED_OUT: &str =
-    "A launch for an earlier setup timed out; its outcome is unknown";
+    "The previous launch timed out before the host changed, so it may still start.";
 
 /// `launcher`'s request (`sent`) settled. `mark` is the user's answer the launch counts from (the press of Launch, or the YOLO
 /// question's answer), which also reopens the launcher: the layer manager refuses a mark the user moved on from.

@@ -346,7 +346,7 @@ fn card(announcement: &Announcement, cx: &App) -> Div {
             Button::new(
                 SharedString::from(format!("announcement-link-{}", announcement.id)),
                 format!("{} ↗", link.label),
-                HoverHelp::tooltip(format!("{}: open in your browser", link.label)),
+                HoverHelp::tooltip("Open in your browser"),
                 Role::Link,
             )
             .tier(Tier::Link)
@@ -398,7 +398,7 @@ impl Render for AnnouncementsDialog {
         let got_it = Button::new(
             "announcements-got-it",
             "Got it",
-            HoverHelp::tooltip("Got it: close these announcements"),
+            HoverHelp::tooltip("Close announcements"),
             Role::Button,
         )
         .tier(Tier::Primary)
@@ -413,7 +413,7 @@ impl Render for AnnouncementsDialog {
             .scroll_stop("Announcement content")
             .close(
                 "Close announcements",
-                HoverHelp::tooltip("Close: done with these announcements"),
+                HoverHelp::tooltip("Close announcements"),
                 false,
                 dismiss(weak),
             )

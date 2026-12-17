@@ -177,7 +177,7 @@ pub fn upgrade_notes(cx: &App) -> Option<&notes::UpgradeNotesHost> {
 /// switch to change, which is an error rather than a silent success.
 pub fn set_automatic_updates(on: bool, cx: &mut App) -> Result<(), String> {
     let Some(updater) = entity(cx) else {
-        return Err("No updater runs in this app".to_string());
+        return Err("Automatic updates aren't available in this build.".to_string());
     };
     updater.update(cx, |updater, cx| {
         (updater.set_automatic_updates)(on)?;

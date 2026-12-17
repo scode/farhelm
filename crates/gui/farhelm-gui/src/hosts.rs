@@ -186,7 +186,7 @@ const ADD_SIZE: f32 = 24.;
 /// another runs ("<action>: not started, another operation is in progress; try again", `list/lifecycle.rs` at the
 /// reference commit), naming the launch.
 pub(crate) const LAUNCH_IN_FLIGHT: &str =
-    "not started, a session launch is in progress; try again when it finishes";
+    "can't start while a session is launching. Try again once it finishes.";
 
 /// `.hosts-heading-actions`'s gap between Update all and the add button.
 const ACTIONS_GAP: f32 = 4.;
@@ -527,11 +527,11 @@ impl Render for HostsPanel {
                     Availability::Available => None,
                     // A failed read is no evidence that a host went: the rows it had stay, under a line that says so.
                     Availability::Unavailable { error } if !hosts.is_empty() => Some((
-                        "Showing the last state this client read; the refresh failed: ",
+                        "Showing the last known host list. Refresh failed: ",
                         HostText::from_host(error.as_str()),
                     )),
                     Availability::Unavailable { error } => Some((
-                        "The hosts list could not be loaded: ",
+                        "Couldn't load the hosts list: ",
                         HostText::from_host(error.as_str()),
                     )),
                 };
@@ -596,8 +596,7 @@ impl Render for HostsPanel {
         let update_all = Button::new(
             "hosts-update-all",
             "Update all",
-            HoverHelp::tooltip("Update all: update every remote host that has an update available")
-                .below(),
+            HoverHelp::tooltip("Update every remote host with an available update").below(),
             Role::Button,
         )
         .tier(Tier::Neutral)
@@ -629,13 +628,18 @@ impl Render for HostsPanel {
             .bg(theme::color(palette.bg_2))
             .child(count_heading(count, palette))
             .child(
-                div().ml_auto().py(px(2.)).text_size(metrics::TEXT_SM).child(
+                div()
+                    .ml_auto()
+                    .py(px(2.))
+                    .text_size(metrics::TEXT_SM)
+                    .child(
                     Checkbox::new(
                         "host-details-toggle",
                         "Details",
                         HoverHelp::tooltip(
-                            "Details: show every host's version, identity, sessions and diagnostics",
-                        ).below(),
+                            "Show version, session count, and connection details for every host",
+                        )
+                        .below(),
                         Role::Switch,
                     )
                     .switch()
@@ -1201,7 +1205,7 @@ pub(crate) fn host_change_in_flight(cx: &App) -> bool {
 /// name.
 fn identity_mark(host: &HostView, locality: Locality, palette: &Palette) -> AnyElement {
     let (word, help) = match locality {
-        Locality::Local => ("Local", "Local: on this machine, where the helm runs"),
+        Locality::Local => ("Local", "Local: this machine"),
         Locality::Remote => ("Remote", "Remote: on another machine, reached over SSH"),
         Locality::Environment(provider) => {
             let words = ProviderUi(provider);

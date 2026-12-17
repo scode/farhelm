@@ -138,7 +138,7 @@ fn the_menu_item_follows_the_seen_state_and_sends_the_stamp_or_null(cx: &mut Tes
     assert!(
         super::tests::painted(&test_support::frame(cx))
             .iter()
-            .any(|text| text == "Treat the latest output as seen")
+            .any(|text| text == "Clear the unread indicator")
     );
     test_support::keys(cx, "enter");
     test_support::settle(cx);

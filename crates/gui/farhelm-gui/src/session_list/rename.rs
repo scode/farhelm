@@ -538,8 +538,8 @@ impl Render for RenameEditor {
             Subject::Session { .. } => (
                 "Rename session",
                 "New session title",
-                "The session's new title; Enter saves it",
-                "This session is no longer available; copy the draft or Cancel",
+                "New title for this session. Press Enter to save.",
+                "This session is no longer available. You can copy your text or cancel.",
             ),
             Subject::Group(_) => (
                 "Rename group",
@@ -574,9 +574,9 @@ impl Render for RenameEditor {
             Subject::NewGroup { .. } => (
                 "Create",
                 "Create the group",
-                "Cancel: create no group",
+                "Cancel without creating a group",
                 "Close new group",
-                "Close new group; create no group",
+                "Close without creating a group",
             ),
         };
         let shortcut = matches!(self.subject, Subject::Session { .. }).then(|| {

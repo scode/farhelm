@@ -53,7 +53,7 @@ pub(crate) const RECONNECTING_TEXT: &str = "Session unavailable — reconnecting
 
 /// The reconnect card's explanation, the old card's line word for word.
 pub(crate) const RECONNECT_EXPLANATION: &str =
-    "This view reattaches by itself when the connection is back.";
+    "It will reconnect automatically once the connection is back.";
 
 /// The phase line's text size and the space between it and the explanation above it: `.session-unavailable-detail`'s
 /// `font-size: 11.5px` and `margin-top: 7px`.
@@ -64,7 +64,7 @@ const RECONNECT_LINE_GAP: f32 = 7.;
 pub(crate) const RECONNECT_LINE_ID: &str = "terminal-reconnect-status";
 
 /// Reconnect now's hover help, the old button's tooltip word for word.
-const RECONNECT_NOW_HELP: &str = "Reconnect now: try to reattach this terminal right away";
+const RECONNECT_NOW_HELP: &str = "Try reconnecting right away";
 
 /// Reconnect now's id, which tests and the test bridge find it by.
 pub(crate) const RECONNECT_NOW_ID: &str = "terminal-reconnect-now";
@@ -89,7 +89,7 @@ pub(crate) const STATUS_RECONNECT_ID: &str = "terminal-status-reconnect";
 /// another client took the session over, and its help promised to detach that client. One UI holds the helm at a time,
 /// so the button only attaches this view again (decided by the migration's orchestrator on 2026-11-15), and it takes
 /// the word of the old app's other reattach button, the reconnect card's Reconnect now.
-const STATUS_RECONNECT_HELP: &str = "Reconnect: attach this terminal again";
+const STATUS_RECONNECT_HELP: &str = "Reconnect to this session";
 
 /// The frame's selector, for tests and the bridge.
 pub(crate) const HOST_FRAME_ID: &str = "terminal-host-frame";
@@ -224,11 +224,11 @@ pub(crate) fn reconnect_line(status: ReconnectStatus) -> String {
             format!("Reconnecting in {seconds}s (attempt {n} of {of})…")
         }
         (ReconnectPhase::Probing, None) => {
-            "Checking whether this terminal is reachable again…".to_owned()
+            "Checking whether the session is reachable again…".to_owned()
         }
-        (ReconnectPhase::Probing, Some(seconds)) => format!(
-            "Retrying every {seconds}s; this terminal reattaches on its own once the connection is back"
-        ),
+        (ReconnectPhase::Probing, Some(seconds)) => {
+            format!("Retrying every {seconds}s — it will reconnect automatically when back online")
+        }
     }
 }
 
@@ -335,7 +335,7 @@ pub(crate) const FAULTS_FORGOTTEN_AFTER: Duration = Duration::from_secs(15);
 /// ([`farhelm_helm_client::terminal::StreamEvent::ProtocolFault`], R-6TMK4): "Terminal stream error: an undecodable
 /// message", say. The app's own words, because the event carries none: the decoder's error can quote the peer's bytes,
 /// and the band shows only text the app wrote.
-pub(crate) const UNDECODABLE: &str = "an undecodable message";
+pub(crate) const UNDECODABLE: &str = "unreadable stream data";
 
 /// Where the `faults`-th protocol fault in a row (counted from 1) leaves the surface: the recovery report for the
 /// restart it waits for, on the stream ladder's active rungs, or `None` past the last of them, when the red band

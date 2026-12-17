@@ -191,11 +191,8 @@ fn the_bells_name_and_help_count_the_unread_and_escape_the_title() {
         bell_label(&HostText::from_host("plain"), 0),
         "Notifications for plain: none unread"
     );
-    assert_eq!(bell_help(1), "Notifications: 1 unread; click to list them");
-    assert_eq!(
-        bell_help(0),
-        "Notifications: none unread; click to list them"
-    );
+    assert_eq!(bell_help(1), "Notifications (1 unread). Click to view.");
+    assert_eq!(bell_help(0), "Notifications (none unread). Click to view.");
 }
 
 /// The bell's look carries the same news as its name: the old sheet drew an unread bell filled and in the strong red
@@ -346,7 +343,7 @@ fn only_a_row_with_notifications_draws_a_bell_before_its_age(cx: &mut TestAppCon
         cx.update(|window, cx| crate::layers::shown_tooltip(window, cx))
             .map(|shown| shown.text.to_string())
             .as_deref(),
-        Some("Notifications: 2 unread; click to list them")
+        Some("Notifications (2 unread). Click to view.")
     );
     push_a(&mut fake, belled(notes, 2));
     test_support::settle(cx);
@@ -783,7 +780,7 @@ fn a_refused_clear_says_why_in_the_list(cx: &mut TestAppContext) {
     assert!(bell_name(cx).is_some(), "the bell stays");
     assert_eq!(
         test_support::label(cx, CLEAR_REFUSAL_ID).as_deref(),
-        Some("Clear notifications: the session's host is not connected")
+        Some("Couldn't clear notifications: the session's host is not connected")
     );
 }
 
@@ -1029,7 +1026,7 @@ fn an_open_list_follows_its_bell_through_what_changes_underneath(cx: &mut TestAp
             Step::HostsReversed => assert_eq!(registry(cx), [3, 2], "{step}: the premise"),
             _ => {}
         }
-        let cut = label_of(cx, COUNT_ID).is_some_and(|count| count.contains("could not read"));
+        let cut = label_of(cx, COUNT_ID).is_some_and(|count| count.contains("list truncated"));
         assert_eq!(
             cut,
             matches!(change_made, Step::Cut),

@@ -460,9 +460,9 @@ pub(crate) fn checkout_mark(id: &'static str, checkout: Checkout, palette: &Pale
         help = help.text(" Session folder: ").host(folder).text(".");
     }
     help = help.text(if checkout.in_environment {
-        " Delete discards this checkout with its session, without moving it to the trash, unless another session still \
-         uses it. Deleting the environment's last session, or the whole environment, permanently removes every checkout \
-         and unpushed change in it."
+        " Deleting this session removes this checkout directly (not to Trash) unless another session uses it. Deleting \
+         the last session in this sandbox or container — or deleting the whole sandbox or container — permanently \
+         deletes all checkouts and unpushed work inside it."
     } else {
         " Farhelm made the checkout folder for its first session. When the last session using it is deleted, the \
          checkout moves to the trash."
@@ -507,7 +507,7 @@ fn copy_field(id: &'static str, value: CopyValue, feedback: &Entity<CopyFeedback
     if let Some(protocol) = &value.protocol {
         // Worded as requested, as the row's permission hover is: the agent may keep its own model or effort
         // (`ProtocolSettings`).
-        help = help.text(". Requested through the agent's protocol, not this command: model ");
+        help = help.text(". Requested at launch: model ");
         help = match &protocol.model {
             Some(model) => help.host(model),
             None => help.text("default"),

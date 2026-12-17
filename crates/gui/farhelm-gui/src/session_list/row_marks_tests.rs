@@ -102,10 +102,9 @@ fn hovered(launch: Value, screen_yolo: bool) -> Vec<String> {
 }
 
 /// The launcher's caveat every agent launch's description ends its permission help with.
-const CAVEAT: &str = "Farhelm starts the agent with these choices, but can't guarantee how it behaves. Your own allow \
-                      rules, hooks, plugins, always-allow answers, sandbox settings or switching modes inside the \
-                      session can loosen it, and agents change between versions. See About permission modes in the \
-                      agent documentation.";
+const CAVEAT: &str = "Farhelm starts the agent with this mode, but can't guarantee what it allows once it's running. \
+                      Your own allow rules, hooks, plugins, sandbox settings, mode changes inside the session, or \
+                      agent updates can all change the behavior. See \"About permission modes\" in the docs.";
 
 // ---- The host mark --------------------------------------------------------------------------------------------------
 
@@ -132,9 +131,8 @@ fn a_rows_locality_is_local_remote_or_unplaced() {
 /// Hosts row's mark does (a deviation from the old app's `Remote`, decided by the GPUI migration's orchestrator on
 /// 2026-11-16). Every surface drawing [`HostMark::of`] (the row's slot for a host-mark row, the quick switcher's rows,
 /// the details bar and the summary card) reads this one decision. Specified: a session on host 2 described as a
-/// container is `Locality::Environment` with the word `Container` and the help "Container: runs in its own disposable
-/// container on one of your hosts"; described as a sandbox, the word `Sandbox` and "Sandbox: runs in its own disposable
-/// Tensorlake sandbox".
+/// container is `Locality::Environment` with the word `Container` and the help "Runs in its own container on one of
+/// your Linux hosts"; described as a sandbox, the word `Sandbox` and "Runs in its own Tensorlake sandbox".
 #[test]
 fn an_environment_hosts_mark_is_named_by_its_provider() {
     use super::environment_tests::{Provider, connected, environment_host, registry};
@@ -142,12 +140,12 @@ fn an_environment_hosts_mark_is_named_by_its_provider() {
         (
             Provider::Container,
             "Container",
-            "Container: runs in its own disposable container on one of your hosts",
+            "Runs in its own container on one of your Linux hosts",
         ),
         (
             Provider::Sandbox,
             "Sandbox",
-            "Sandbox: runs in its own disposable Tensorlake sandbox",
+            "Runs in its own Tensorlake sandbox",
         ),
     ] {
         let fixture = session("a").host(2);
@@ -477,18 +475,15 @@ fn a_command_or_legacy_description_names_the_assertion_and_the_command() {
     let cases = [
         (
             command("codex --yolo", true, json!("codex")),
-            "Codex — YOLO, as asserted when the command was launched, by the user or by an agent — not checked by \
-             Farhelm — codex --yolo",
+            "Codex — Marked YOLO at launch (not verified by Farhelm) — codex --yolo",
         ),
         (
             legacy("codex --yolo", "codex"),
-            "Command — Unclassified — a command from before launch kinds, which Farhelm never classified — codex \
-             --yolo",
+            "Command — Unclassified (started with an older version of Farhelm) — codex --yolo",
         ),
         (
             command("./run.sh", false, Value::Null),
-            "Command — Not YOLO, as asserted when the command was launched, by the user or by an agent — not checked \
-             by Farhelm — ./run.sh",
+            "Command — Marked Not YOLO at launch (not verified by Farhelm) — ./run.sh",
         ),
     ];
     for (launch, text) in cases {
@@ -525,7 +520,7 @@ fn an_agent_launch_description_gives_the_mode_its_help_and_the_stored_command() 
             false
         ),
         format!(
-            "Codex — YOLO: Farhelm treats this launch as bypassing approval and sandbox checks\n\n\
+            "Codex — YOLO: runs with approval and sandbox checks bypassed\n\n\
              {CAVEAT}\n\nLaunched with: codex --older-flag"
         )
     );
@@ -554,9 +549,7 @@ fn direct_agent_hovers_name_the_launch_requests() {
     let paragraphs = hovered(launch.clone(), false);
     assert_eq!(
         paragraphs.last().map(String::as_str),
-        Some(
-            "Requested through the agent's protocol: model gemini-3-pro, effort High, permissions Guarded"
-        ),
+        Some("Requested at launch: model gemini-3-pro, effort High, permissions Guarded"),
         "{paragraphs:?}"
     );
     assert!(
@@ -566,20 +559,19 @@ fn direct_agent_hovers_name_the_launch_requests() {
     launch["selection"]["model"] = Value::Null;
     let paragraphs = hovered(launch, false);
     assert!(
-        paragraphs.last().is_some_and(
-            |last| last.starts_with("Requested through the agent's protocol: model default, ")
-        ),
+        paragraphs
+            .last()
+            .is_some_and(|last| last.starts_with("Requested at launch: model default, ")),
         "{paragraphs:?}"
     );
 }
 
 // Every generation of saved command gets the same help, which names today's flag. Keep the expected words
 // independent of the shared definitions the launcher and the shield read.
-const CODEX_GUARDED: &str = "Codex — Guarded · Codex workspace sandbox\nOn new launches this flag asks Codex to review approval \
-     requests for you in its workspace sandbox, even if you chose manual review in Codex. Codex can still refuse or ask \
-     you. The flag covers the conversation the launch opens. Farhelm also puts these settings in the session's Codex \
-     profile for later conversations, where a trusted project's own Codex settings can override them. Managed policy \
-     can limit review.";
+const CODEX_GUARDED: &str = "Codex — Guarded · Codex workspace sandbox\nCodex runs in its workspace sandbox and \
+     automatically reviews approval requests for you (even if your Codex default is manual review), though it can \
+     still refuse or ask. For later conversations in the same session, a trusted project's own Codex settings can \
+     override this, and managed policy can limit automatic review.";
 const CODEX_FLAGS: &str = "Flags: --approve-for-me";
 
 /// The hover help is the description's paragraphs, each a host sentence the paragraph tooltip draws with a line
@@ -681,8 +673,7 @@ fn the_description_escapes_the_command_it_quotes() {
     );
     assert_eq!(
         described(launch.clone(), false),
-        "Command — Not YOLO, as asserted when the command was launched, by the user or by an agent — not checked by \
-         Farhelm — /opt/bin/<U+202E>evil-agent --some-flag"
+        "Command — Marked Not YOLO at launch (not verified by Farhelm) — /opt/bin/<U+202E>evil-agent --some-flag"
     );
     let help = Description::of(&decoded(launch), false, None).help("help");
     let plain = HostSentence::new("help-0").text(help[0].accessible_name());
@@ -781,7 +772,7 @@ fn status_line_evidence_escalates_the_shield_and_keeps_the_launch_described() {
 /// to a mode without asking, or lost output left one the user asked for unanswered (R-2G0T3). Written out here rather
 /// than read from the description code, so a reworded or swapped paragraph (the status-line wording, which this agent
 /// has no status line for) fails the tests below.
-const PROTOCOL_OBSERVED: &str = "YOLO observed: over its protocol, the agent reported switching to a mode that can act without asking, or was asked to switch to one and some of its output was lost.";
+const PROTOCOL_OBSERVED: &str = "YOLO observed: the agent switched to a mode that can act without asking (or was asked to switch before some output was lost).";
 
 /// R-X3YRS, R-XK5ZE, R-P951M: a directly integrated agent has no status line; "a switch to an unrestricted mode during
 /// the run latches the same evidence", which the supervisor publishes as the same `screen_yolo` flag. The desktop once

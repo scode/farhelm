@@ -84,7 +84,7 @@ fn resets_and_permissions_read_as_the_launch_would_request() {
     };
     assert_eq!(
         plain(&reset(None)),
-        "Model default · Effort default · Approvals Agent-dependent mode · Wrapper prefix none · Resume default"
+        "Model default · Effort default · Approvals Agent default · Wrapper prefix none · Resume default"
     );
     assert_eq!(
         plain(&reset(Some(LaunchHarness::Claude))),
@@ -111,12 +111,12 @@ fn explicit_unavailable_modes_keep_their_names() {
         (
             LaunchHarness::Claude,
             LaunchPermission::Approve,
-            "Approve (not offered) · Claude",
+            "Approve (not supported) · Claude",
         ),
         (
             LaunchHarness::Pi,
             LaunchPermission::Custom,
-            "Custom (not offered) · Pi",
+            "Custom (not supported) · Pi",
         ),
     ] {
         assert_eq!(
@@ -163,5 +163,5 @@ fn retired_fields_are_named_only_where_they_still_matter() {
         container: Some(None),
         ..TemplateFields::default()
     };
-    assert_eq!(plain(&fields), "Retired containerized reset");
+    assert_eq!(plain(&fields), "Old container reset");
 }

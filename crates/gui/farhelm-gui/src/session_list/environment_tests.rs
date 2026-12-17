@@ -261,7 +261,7 @@ fn an_environment_rows_mark_and_host_name_are_its_providers(cx: &mut TestAppCont
     );
     assert_eq!(
         hover_help(cx, "session-row-a-host").as_deref(),
-        Some("Sandbox: runs in its own disposable Tensorlake sandbox")
+        Some("Runs in its own Tensorlake sandbox")
     );
     assert!(texts(cx).iter().any(|text| text == "dev sandbox"));
     test_support::click(cx, "session-menu-a");
@@ -285,7 +285,7 @@ fn an_environment_rows_mark_and_host_name_are_its_providers(cx: &mut TestAppCont
     ));
     assert_eq!(
         hover_help(cx, "session-row-a-host").as_deref(),
-        Some("Container: runs in its own disposable container on one of your hosts")
+        Some("Runs in its own container on one of your Linux hosts")
     );
     assert!(
         texts(cx)
@@ -311,7 +311,9 @@ fn a_suspended_row_has_its_badge_and_a_stopped_container_never_does(cx: &mut Tes
     );
     assert_eq!(
         hover_help(cx, "session-row-a-suspended").as_deref(),
-        Some("Suspended: this session's environment is frozen; Resume continues its processes")
+        Some(
+            "Suspended — processes are paused and will pick up where they left off when you resume"
+        )
     );
     assert!(
         !drawn(cx, "session-row-a-cause"),
@@ -332,7 +334,7 @@ fn a_suspended_row_has_its_badge_and_a_stopped_container_never_does(cx: &mut Tes
     );
     assert_eq!(
         label_of(cx, "session-row-a-cause").as_deref(),
-        Some("Environment stopped")
+        Some("Host stopped")
     );
 }
 
@@ -716,9 +718,10 @@ fn stop_and_suspend_from_the_menu_describes_only_the_remaining_tabs(cx: &mut Tes
     pending(&mut fake);
     test_support::click(cx, "session-menu-a");
     let action = "session-menu-stop-and-suspend";
-    assert!(texts(cx).iter().any(
-        |text| text == "Close this session's terminal tabs, then suspend the whole environment"
-    ));
+    assert!(
+        texts(cx).iter().any(|text| text
+            == "Close this session's terminal tabs and suspend its sandbox or container")
+    );
     let help = "Close this session's terminal tabs, then suspend the whole container";
     assert_eq!(hover_help(cx, action).as_deref(), Some(help));
     test_support::click(cx, action);
@@ -737,7 +740,7 @@ fn stop_and_suspend_from_the_menu_describes_only_the_remaining_tabs(cx: &mut Tes
     assert_eq!(hover_help(cx, "prompt-confirm").as_deref(), Some(help));
     assert_eq!(
         hover_help(cx, "prompt-cancel").as_deref(),
-        Some("Cancel: leave the terminal tabs open and keep the container running")
+        Some("Leave the terminal tabs open and keep the container running")
     );
     assert!(pending(&mut fake).is_empty(), "nothing before an answer");
     test_support::click(cx, "prompt-confirm");
@@ -765,7 +768,7 @@ fn stop_and_suspend_of_a_running_session_without_tabs_mentions_no_tabs(cx: &mut 
     assert!(
         texts(cx)
             .iter()
-            .any(|text| text == "End this session's shell, then suspend the whole environment"),
+            .any(|text| text == "End this session's shell and suspend its sandbox or container"),
         "the menu description names the shell and no tabs"
     );
     let help = "Stop this session's shell, then suspend the whole sandbox";
@@ -793,7 +796,7 @@ fn stop_and_suspend_of_a_running_session_without_tabs_mentions_no_tabs(cx: &mut 
     assert_eq!(hover_help(cx, "prompt-confirm").as_deref(), Some(help));
     assert_eq!(
         hover_help(cx, "prompt-cancel").as_deref(),
-        Some("Cancel: keep the shell and the sandbox running")
+        Some("Keep the shell and sandbox running")
     );
     test_support::click(cx, "prompt-confirm");
     let (_, body) = one(&mut fake, Method::Post, "/api/sessions/a/stop-and-suspend");
@@ -814,9 +817,10 @@ fn stop_and_suspend_of_a_running_session_with_a_tab_names_its_tabs(cx: &mut Test
     pending(&mut fake);
     test_support::click(cx, "session-menu-a");
     let action = "session-menu-stop-and-suspend";
-    assert!(texts(cx).iter().any(
-        |text| text == "End this session's shell and tabs, then suspend the whole environment"
-    ));
+    assert!(
+        texts(cx).iter().any(|text| text
+            == "End this session's shell and tabs, then suspend its sandbox or container")
+    );
     let help =
         "Stop this session's shell and close its terminal tabs, then suspend the whole sandbox";
     assert_eq!(hover_help(cx, action).as_deref(), Some(help));
@@ -830,7 +834,7 @@ fn stop_and_suspend_of_a_running_session_with_a_tab_names_its_tabs(cx: &mut Test
     )));
     assert_eq!(
         hover_help(cx, "prompt-cancel").as_deref(),
-        Some("Cancel: keep the shell, its terminal tabs and the sandbox running")
+        Some("Keep the shell, its terminal tabs, and sandbox running")
     );
     assert!(pending(&mut fake).is_empty(), "nothing before an answer");
 }
@@ -1129,8 +1133,8 @@ fn an_environment_sessions_stop_question_offers_stop_and_suspend(cx: &mut TestAp
     choose(cx, "session-menu-a", "session-menu-stop");
     assert!(texts(cx).iter().any(|text| text
         == "Stop the shell and close 1 terminal tab? The sandbox keeps running and billing until you suspend or \
-            delete it. Stop and suspend freezes the remaining processes; they continue on Resume. The stopped shell \
-            and closed tabs do not continue."));
+            delete it. Stop and suspend pauses the remaining processes until you resume. The stopped shell and \
+            closed tabs do not continue."));
     assert_eq!(
         label_of(cx, "prompt-alternative-0").as_deref(),
         Some("Stop and suspend")
@@ -1159,7 +1163,7 @@ fn a_launch_holds_its_hosts_stop_and_suspend_answer(cx: &mut TestAppContext) {
     choose(cx, "session-menu-a", "session-menu-stop");
     assert_eq!(
         hover_help(cx, "prompt-alternative-0").as_deref(),
-        Some("A launch on this host is in progress; try again once it finishes")
+        Some("A session is still starting on this host. Try again once it finishes.")
     );
     test_support::click(cx, "prompt-alternative-0");
     assert_eq!(
@@ -1343,13 +1347,13 @@ fn a_row_being_deleted_shows_the_phase_in_place_of_its_cause(cx: &mut TestAppCon
     hover_help(cx, "session-row-a-host");
     assert_eq!(
         label_of(cx, "session-row-a-deleting").as_deref(),
-        Some("Deleting failed")
+        Some("Delete failed")
     );
     assert_eq!(
         hover_help(cx, "session-row-a-deleting").as_deref(),
         Some(
-            "Deleting this session's container failed, so its actions are unavailable. Retry in Hosts finishes the \
-             deletion"
+            "Deleting this session's container failed, so its actions are unavailable. Open Hosts to retry deleting \
+             it."
         )
     );
 

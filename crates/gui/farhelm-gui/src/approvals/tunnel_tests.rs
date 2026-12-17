@@ -307,7 +307,7 @@ fn a_press_while_a_tunnel_warning_is_up_asks_nothing_and_says_why(cx: &mut TestA
     assert_eq!(again, Pressed::AnotherTunnelAction);
     assert_eq!(
         again.reason(),
-        Some("Another tunnel action is still waiting"),
+        Some("Another tunnel action is already in progress"),
         "the card says why, in the old app's words"
     );
     click(cx, "prompt-cancel");

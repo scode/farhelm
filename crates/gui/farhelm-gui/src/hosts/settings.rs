@@ -127,23 +127,24 @@ const TAILSCALE_SWITCH: &str = "host-settings-tailscale";
 const TILE_MARK: f32 = 24.;
 
 /// The footer's note, the old dialog's words: the checkout folder is the one setting here that waits for its Save.
-const FOOTER_NOTE: &str = "Checkout folder saves with Save; other changes save as you make them";
+const FOOTER_NOTE: &str =
+    "Most changes save immediately. Click Save to apply a new checkout folder.";
 /// The footer's note on a host whose settings offer Credentials, which wait for their own Save too.
 const FOOTER_NOTE_WITH_CREDENTIALS: &str =
-    "Checkout folder and credentials save with Save; other changes save as you make them";
+    "Most changes save immediately. Click Save to apply checkout folder or credential changes.";
 /// The note under the checkout folder field, the old dialog's words. The field's own words (its label, hover help, Save
 /// and Use default) are the shared field's ([`CheckoutField`]).
-const FOLDER_NOTE: &str = "An empty field uses the default from Settings → Checkouts. ~ means this host's home folder. \
-                           Changes apply to new checkouts; existing checkouts stay where they are.";
+const FOLDER_NOTE: &str = "Leave blank to use the default from Settings → Checkouts. ~ expands to this host's home \
+                           folder. Changes apply to new checkouts only — existing ones stay where they are.";
 /// The close controls' shared hover help, the old dialog's.
-const CLOSE_HELP: &str = "Close: done with this host's settings";
+const CLOSE_HELP: &str = "Close host settings";
 /// The appearance picker's name for [`Refused`], the stem of its line ids (`-error`, `-busy`).
 const APPEARANCE: &str = "host-settings-appearance";
 /// The title and line of the question a dismissal asks over unsaved credential choices
 /// ([`HostSettingsDialog::ask_discard`]).
 const DISCARD_TITLE: &str = "Discard credential changes?";
-const DISCARD_LINE: &str = "The credential choices changed here are not saved. Discard closes Host settings, and \
-                            this host keeps the credentials it has saved.";
+const DISCARD_LINE: &str = "You have unsaved credential changes. Discarding closes Host settings and keeps this \
+                            host's current credentials.";
 
 /// Open host `host`'s settings dialog on top of everything else in `window`: the entry point the host menu's Settings
 /// calls. `opener` is the control the user opened it from (the menu's toggle), which the dialog names
@@ -344,9 +345,9 @@ impl Field {
 // ---- Permissions -----------------------------------------------------------------------------------------------------
 
 /// The two browser permissions' help, which is also their hover help and does not change with the switch.
-const LINKS_HELP: &str = "Agents on this host may open public web addresses. Local-network addresses still need their own permission.";
-const LOCAL_LINKS_HELP: &str = "Agents on this host may make your browser load addresses on your own machine or \
-                                private network without an approval question.";
+const LINKS_HELP: &str = "Allow agents on this host to open public web links in your browser without asking. \
+                          Local-network links are controlled separately below.";
+const LOCAL_LINKS_HELP: &str = "Allow agents on this host to open localhost and private-network links in your browser without asking.";
 
 /// The command that sets host `host` to start YOLO sessions without asking: exactly what this dialog's "Start YOLO
 /// sessions without asking" switch sends when turned on. The launcher's YOLO question sends it for its "don't ask again"
@@ -463,50 +464,45 @@ impl Permission {
         match self {
             Permission::Yolo => {
                 let tail = if on {
-                    "These sessions start on this host without asking you to confirm."
+                    "YOLO sessions on this host start without asking."
                 } else {
-                    "Farhelm asks you to confirm each of these launches on this host."
+                    "Farhelm asks you to confirm each YOLO launch on this host."
                 };
                 format!(
-                    "YOLO bypasses an agent's safety checks. Farhelm also treats custom flags and saved agent launches \
-                     with no recorded permission as YOLO. {tail}"
+                    "YOLO skips an agent's safety prompts (custom flags are treated the same way). {tail}"
                 )
             }
             Permission::OwnSessions => {
                 let choice = if on {
-                    "Agents in this host's sessions start, stop, restart, rename, clone and delete sessions on this \
-                     same host without asking you. Clones must also come from this host."
+                    "Agents on this host can manage sessions on this same host without asking. Other hosts, launch \
+                     templates, and host changes still need your approval."
                 } else {
-                    "This setting does not let agents in this host's sessions start, stop, restart, rename, clone or \
-                     delete sessions on this same host without asking you."
+                    "Agents on this host must ask before managing sessions on this same host. Other hosts, launch \
+                     templates, and host changes also need your approval."
                 };
                 let overlap = if shown(Permission::Commands) {
-                    "Run farhelm commands without asking already covers these session actions; this switch keeps its \
-                     own saved value."
+                    "(Already covered because \"Run farhelm commands without asking\" is on.)"
                 } else {
-                    "Run farhelm commands without asking also includes these session actions."
+                    "(Already covered when \"Run farhelm commands without asking\" is on.)"
                 };
-                format!(
-                    "{choice} Requests for other hosts and template changes still ask unless Run farhelm commands \
-                     without asking covers them. Host changes always need your approval for each request. {overlap}"
-                )
+                format!("{choice} {overlap}")
             }
-            Permission::Commands if on => "Agents in this host's sessions start, stop, restart, rename, clone and \
-                                           delete sessions on any host, and edit and delete launch templates, \
-                                           without asking you. Changes to hosts always need your approval for each \
-                                           request."
-                .to_owned(),
-            Permission::Commands if shown(Permission::OwnSessions) => {
-                "Agents in this host's sessions can manage sessions on this same host under Manage sessions on this \
-                 host without asking. Requests for other hosts, clones from other hosts, and edits or deletes of \
-                 launch templates still ask. Changes to hosts always need your approval for each request."
+            Permission::Commands if on => {
+                "Agents on this host can manage sessions on any host and edit or delete launch templates without \
+                 asking. Host changes always require your approval."
                     .to_owned()
             }
-            Permission::Commands => "When an agent in one of this host's sessions asks Farhelm to start, stop, \
-                                     restart, rename, clone or delete a session, or to edit or delete a launch \
-                                     template, Farhelm asks you first. Changes to hosts always need your approval \
-                                     for each request."
-                .to_owned(),
+            Permission::Commands if shown(Permission::OwnSessions) => {
+                "Agents on this host can manage sessions on this same host under \"Manage sessions on this host \
+                 without asking\". Other hosts and launch templates still ask. Host changes always require your \
+                 approval."
+                    .to_owned()
+            }
+            Permission::Commands => {
+                "Agents on this host must ask before managing sessions or launch templates. Host changes always \
+                 require your approval."
+                    .to_owned()
+            }
             Permission::Links => LINKS_HELP.to_owned(),
             Permission::LocalLinks => LOCAL_LINKS_HELP.to_owned(),
         }
@@ -1142,14 +1138,14 @@ impl HostSettingsDialog {
                 "Destination",
                 "Edit destination",
                 "SSH destination",
-                "Edit: change the SSH destination Farhelm uses for this host",
+                "Change this host's SSH destination",
                 "Save the new SSH destination",
             ),
             Field::Alias => (
                 "Alias",
                 "Edit alias",
                 "Host alias",
-                "Edit: change the name this host is shown under",
+                "Change the name this host is shown under",
                 "Save the new alias",
             ),
         };
@@ -1161,7 +1157,7 @@ impl HostSettingsDialog {
                 format!("host-settings-{key}-input"),
                 input.input(),
                 placeholder,
-                HoverHelp::tooltip(format!("{placeholder}; Enter saves it")),
+                HoverHelp::tooltip(format!("{placeholder} (press Enter to save)")),
             );
             if field == Field::Destination {
                 text = text.monospace();
@@ -1182,7 +1178,7 @@ impl HostSettingsDialog {
             let cancel = Button::new(
                 format!("host-settings-{key}-cancel"),
                 "Cancel",
-                HoverHelp::tooltip("Cancel: keep the current value"),
+                HoverHelp::tooltip("Keep the current value"),
                 Role::Button,
             )
             .tier(Tier::Neutral)

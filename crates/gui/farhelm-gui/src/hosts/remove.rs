@@ -111,12 +111,12 @@ const DESTINATION_MARGIN: f32 = 16.;
 const BODY_GAP: f32 = 20.;
 
 /// The old confirmation's explanation of what removing does.
-const EXPLANATION: &str = "Farhelm will forget this host. Its supervisor and sessions keep running, and adding the \
-                           destination again finds them.";
+const EXPLANATION: &str = "Farhelm will remove this host from your list. Its supervisor and sessions keep running, \
+                           and you can add the host again anytime to reconnect.";
 
 /// The menu item's and the Remove answer's hover help, the old Remove answer's.
 pub(super) const REMOVE_HELP: &str =
-    "Remove: forget this host; its supervisor and sessions keep running";
+    "Remove this host from your list. Its supervisor and sessions keep running.";
 
 /// What the confirmation acts on, frozen when it opens: the host by registry id, its name as the question showed it,
 /// which a line about a removal that was not started names it by, its destination, which the body shows (for a machine
@@ -278,7 +278,7 @@ fn ask_shown(view: &HostView, mark: &Mark, window: &mut Window, cx: &mut App) ->
         .confirm_enabled(enabled)
         .cancel_answer(Answer::new(
             "Cancel",
-            HoverHelp::tooltip("Cancel: keep this host"),
+            HoverHelp::tooltip("Keep this host"),
             Tier::Neutral,
         ));
     // R-4PAGG: deleting a disposable sandbox or container host starts on Cancel, so a stray Enter keeps the machine.
@@ -442,7 +442,7 @@ fn refused_line(words: &HostText) -> HostSentence {
 }
 
 /// The old dialog's refusal summary, which here leads the reason since the question's summary is frozen as it opened.
-const REFUSED_LEAD_IN: &str = "Farhelm refused this action: ";
+const REFUSED_LEAD_IN: &str = "Couldn't remove this host: ";
 
 /// Turn on "Remove hosts without asking" for the permanent answer: only its field of the preference row, under the
 /// row's key, as Settings' switch saves it. Not retried. A refusal shows on the Hosts panel's line (the module docs),

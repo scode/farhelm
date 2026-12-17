@@ -101,7 +101,7 @@ pub const COPY_ID: &str = "Copy ID";
 /// A target's or source's Copy button label.
 pub const COPY: &str = "Copy";
 /// Every session-reference Copy button's help: Copy takes the raw reference, never the escaped spelling shown.
-pub const COPY_HELP: &str = "Copy: the complete session ID, including characters shown as escapes";
+pub const COPY_HELP: &str = "Copy the full session ID, including any escaped characters";
 
 /// The note a link card draws first.
 #[derive(Clone, Debug, PartialEq)]
@@ -123,8 +123,8 @@ impl LeadNote {
     }
 
     /// The local-network note's words.
-    pub const LOCAL_NETWORK: &'static str = "This link addresses your own machine or local network. It needs its \
-                                                    own host permission, even when public links are allowed.";
+    pub const LOCAL_NETWORK: &'static str = "This link points to your own machine or local network. It needs \
+                                             separate permission even when public links are allowed.";
 }
 
 /// Whether this app can offer Tunnel and open on an eligible link card.
@@ -237,7 +237,7 @@ pub fn summary(action: &ApprovalAction) -> &'static str {
         | ApprovalAction::LaunchWithPrompt { verb, .. }
         | ApprovalAction::LaunchWithAgentWrapper { verb, .. } => match verb {
             Spawn | Create => "Start a new session",
-            SpawnInherited => "Start a new session running the asking session's own launch",
+            SpawnInherited => "Start a new session with the same setup as the requesting session",
             Clone => "Start a copy of a session",
         },
         ApprovalAction::LaunchEnvironment { verb, .. } => match verb {
@@ -251,7 +251,7 @@ pub fn summary(action: &ApprovalAction) -> &'static str {
             _ => "Stop a session's main program and close its terminal tabs",
         },
         ApprovalAction::Prompt { .. } => "Send a prompt to a session's agent",
-        ApprovalAction::Delete { .. } => "Delete a session and its stored state",
+        ApprovalAction::Delete { .. } => "Delete a session and its saved history",
         ApprovalAction::Restart { .. } => "Restart a session, resuming its conversation",
         ApprovalAction::TemplateWrite {
             replaces_existing: false,
@@ -364,7 +364,7 @@ impl Fact {
                 "permissions" => Shape::Chip,
                 _ => Shape::Wrapped,
             },
-            Fact::Words("asserted YOLO", _) => Shape::Chip,
+            Fact::Words("claimed YOLO", _) => Shape::Chip,
             Fact::Identity(..) | Fact::CopyIdentity(..) => Shape::OneLine,
             // A prompt is prose and keeps the interface face (the old `.approval-card-prompt`); every other box holds
             // what a shell reads (a command, a resume command, wrapper words) in the monospace face (the old `pre`).
@@ -483,7 +483,7 @@ pub fn facts(action: &ApprovalAction) -> Vec<Fact> {
                     .agent_selection()
                     .and_then(|selection| selection.wrapper_prefix.as_ref())
             {
-                facts.push(boxed("agent supplied wrapper", &words.join(" ")));
+                facts.push(boxed("agent-supplied wrapper", &words.join(" ")));
             }
             launch_facts(launch, Runs::Start, &mut facts);
             match action {
@@ -524,7 +524,7 @@ pub fn facts(action: &ApprovalAction) -> Vec<Fact> {
                 AgentLaunchPlace::Note(key, words) => Fact::Words(key, words),
             });
             facts.push(Fact::Words(
-                "consequence",
+                "what this does",
                 provider.agent_launch_consequence(),
             ));
             facts.push(match repo {
@@ -565,11 +565,11 @@ pub fn facts(action: &ApprovalAction) -> Vec<Fact> {
             // The card "says when the target session is open in the window"
             // (spec-lore/crates/farhelm-helm/src/agent_requests/HISTORY.md), the one client a helm accepts (R-JF0J0).
             if *attached {
-                facts.push(Fact::Words("client", "this session is open in the window"));
+                facts.push(Fact::Words("status", "currently open in this window"));
             }
             facts.push(Fact::Words(
                 "delivery",
-                "the prompt may interleave with user typing or follow text already in the composer",
+                "may mix with what you're typing or append to text already in the input",
             ));
             facts.push(boxed("prompt", prompt));
         }
@@ -587,16 +587,16 @@ pub fn facts(action: &ApprovalAction) -> Vec<Fact> {
         } => {
             session_facts(Role::Target, target, &mut facts);
             facts.push(Fact::Words(
-                "if it is working",
+                "if busy",
                 if *stop_if_running {
                     "stop it first"
                 } else {
-                    "refuse"
+                    "cancel"
                 },
             ));
             match launch {
                 Some(launch) => launch_facts(launch, Runs::Restart, &mut facts),
-                None => facts.push(Fact::Words("resume command", "unknown to this helm")),
+                None => facts.push(Fact::Words("resume command", "unknown")),
             }
         }
         ApprovalAction::TemplateWrite {
@@ -624,13 +624,13 @@ pub fn facts(action: &ApprovalAction) -> Vec<Fact> {
             template_facts(fields, host_name.as_deref(), &mut facts);
             match &shortcuts.quick_launch {
                 Some(QuickLaunchCard::Set { moved_from }) => {
-                    facts.push(Fact::Words("⚡ quick launch", "mark this template"));
+                    facts.push(Fact::Words("⚡ quick launch", "set as quick launch"));
                     if let Some(previous) = moved_from {
                         facts.push(value("⚡ moves from", previous));
                     }
                 }
                 Some(QuickLaunchCard::Clear) => {
-                    facts.push(Fact::Words("⚡ quick launch", "clear this template"))
+                    facts.push(Fact::Words("⚡ quick launch", "remove quick launch"))
                 }
                 None => {}
             }
@@ -741,21 +741,27 @@ fn deletion_scope(guard: DeleteGuard, kind: Option<ApprovalLaunchKind>) -> &'sta
     use DeleteGuard::{AgentEnded, NoTabs, NothingAlive, Unconditional};
 
     match (guard, kind) {
-        (NothingAlive, Some(Agent)) => "nothing. Refuse if the agent or any terminal tab is alive",
-        (NothingAlive, Some(Shell)) => "nothing. Refuse if the shell or any terminal tab is alive",
-        (NothingAlive, _) => "nothing. Refuse if the main program or any terminal tab is alive",
-        (AgentEnded, Some(Agent)) => "terminal tabs. Refuse if the agent is running again",
-        (AgentEnded, Some(Shell)) => "terminal tabs. Refuse if the shell is running again",
-        (AgentEnded, _) => "terminal tabs. Refuse if the main program is running again",
-        (NoTabs, Some(Agent)) => "the agent. Refuse if any terminal tab is open",
-        (NoTabs, Some(Shell)) => "the shell. Refuse if any terminal tab is open",
-        (NoTabs, _) => "the main program. Refuse if any terminal tab is open",
+        (NothingAlive, Some(Agent)) => {
+            "nothing (cancels if the agent or any terminal tab is still running)"
+        }
+        (NothingAlive, Some(Shell)) => {
+            "nothing (cancels if the shell or any terminal tab is still running)"
+        }
+        (NothingAlive, _) => {
+            "nothing (cancels if the main program or any terminal tab is still running)"
+        }
+        (AgentEnded, Some(Agent)) => "terminal tabs (cancels if the agent is running again)",
+        (AgentEnded, Some(Shell)) => "terminal tabs (cancels if the shell is running again)",
+        (AgentEnded, _) => "terminal tabs (cancels if the main program is running again)",
+        (NoTabs, Some(Agent)) => "the agent (cancels if any terminal tab is open)",
+        (NoTabs, Some(Shell)) => "the shell (cancels if any terminal tab is open)",
+        (NoTabs, _) => "the main program (cancels if any terminal tab is open)",
         // Agent cards don't show Error. Only session controls currently use this guard.
         (DeleteGuard::FailedRun { .. }, _) => {
             if guard.refuse_if_tabs_open() {
-                "the failed agent. Refuse if the run changed or any terminal tab is open"
+                "the failed agent (cancels if the run changed or any terminal tab is open)"
             } else {
-                "the failed agent and all terminal tabs. Refuse if the run changed"
+                "the failed agent and all terminal tabs (cancels if the run changed)"
             }
         }
         (Unconditional, Some(Agent)) => "the agent and all terminal tabs",
@@ -783,7 +789,7 @@ fn session_facts(role: Role, session: &ApprovalSession, facts: &mut Vec<Fact>) {
     facts.push(Fact::CopyIdentity(id_key, session.id.clone()));
     facts.push(match &session.host_name {
         Some(host) => value(host_key, host),
-        None => Fact::Words(host_key, "unknown to this helm"),
+        None => Fact::Words(host_key, "unknown"),
     });
 }
 
@@ -827,10 +833,7 @@ fn launch_facts(launch: &SessionLaunch, runs: Runs, facts: &mut Vec<Fact>) {
                 facts.push(boxed("command", &launch.display_command()));
             }
             facts.push(if protocol_resume {
-                Fact::Words(
-                    "restart",
-                    "runs this command, then asks the agent to resume the conversation over its protocol",
-                )
+                Fact::Words("restart", "runs this command and resumes the conversation")
             } else {
                 resume(launch)
             });
@@ -924,11 +927,11 @@ fn template_facts(fields: &TemplateFields, host_name: Option<&str>, facts: &mut 
     // must not present them as launch options.
     if let Some(container) = &fields.container {
         facts.push(Fact::Words(
-            "retired container setting",
+            "old container setting",
             if container.is_some() {
                 farhelm_proto::RETIRED_CONTAINER_REASON
             } else {
-                "remove the retired choice"
+                "remove old setting"
             },
         ));
     }
@@ -945,17 +948,14 @@ fn template_facts(fields: &TemplateFields, host_name: Option<&str>, facts: &mut 
         );
     }
     if let Some(yolo) = fields.yolo {
-        facts.push(Fact::Words(
-            "asserted YOLO",
-            if yolo { "yes" } else { "no" },
-        ));
+        facts.push(Fact::Words("claimed YOLO", if yolo { "yes" } else { "no" }));
     }
     if let Some(identity) = &fields.host {
         facts.push(match host_name {
             Some(name) => value("host", name),
             // The install identity itself, when no registered host carries it now: the template still names it, and
             // the card must not guess why there is no name for it.
-            None => Fact::Identity("host install", identity.clone()),
+            None => Fact::Identity("host ID", identity.clone()),
         });
     }
     match &fields.destination {
@@ -968,7 +968,7 @@ fn template_facts(fields: &TemplateFields, host_name: Option<&str>, facts: &mut 
     if let Some(name) = &fields.name {
         facts.push(value("session title", name));
         facts.push(Fact::Words(
-            "session name kind",
+            "session title mode",
             match fields.name_kind {
                 Some(TemplateNameKind::Fixed) => "fixed name",
                 None | Some(TemplateNameKind::Base) => "base name",
@@ -1039,8 +1039,8 @@ enum Detail {
 }
 
 /// The chip explains what the recorded trust choice allows. Directory scope depends on the harness.
-pub const TRUSTED_WORKSPACE: &str = "Enabled on the agent's Settings page, or automatically in a session's own sandbox or container. Repository hooks, settings and commands can run without asking.";
-const STORED_TRUSTED_WORKSPACE: &str = "Saved with this session's launch. Repository hooks, settings and commands can run without asking.";
+pub const TRUSTED_WORKSPACE: &str = "Enabled in Settings, or automatically for sandbox and container sessions. Repository hooks, settings, and commands can run without asking.";
+const STORED_TRUSTED_WORKSPACE: &str = "Saved when this session was started. Repository hooks, settings, and commands can run without asking.";
 
 impl Chips {
     /// The card has a Permissions row only for launches with a shield.
@@ -1058,7 +1058,7 @@ impl Chips {
         };
         let action_description = match (kind, detail) {
             (ChipKind::Yolo, Detail::Launch(Runs::Restart)) => {
-                Some("Plain Restart is exempt from the host's YOLO launch rule")
+                Some("Restarting doesn't check the host's YOLO setting")
             }
             (ChipKind::Yolo, Detail::Prompt) => {
                 Some("Sends a prompt to the existing session without starting an agent")
@@ -1149,25 +1149,20 @@ impl ChipKind {
             ChipKind::Approve => "Approve",
             ChipKind::SmartApprove => "Smart approve",
             ChipKind::Chat => "Chat",
-            ChipKind::AssertedYolo => "Asserted YOLO",
-            ChipKind::AssertedNotYolo => "Asserted not YOLO",
+            ChipKind::AssertedYolo => "Claimed YOLO",
+            ChipKind::AssertedNotYolo => "Claimed not YOLO",
         }
     }
 
     /// What the meaning is, beside the chip.
     pub const fn description(self) -> &'static str {
         match self {
-            ChipKind::Yolo => "Farhelm applies the host's YOLO rules to this launch",
+            ChipKind::Yolo => "Subject to the host's YOLO setting",
             ChipKind::Guarded => "Guarded permission mode",
-            ChipKind::Unknown => {
-                "Unclassified — a command from before launch kinds, which Farhelm never classified"
-            }
-            ChipKind::AssertedYolo => {
-                "YOLO, as asserted when the command was launched, by the user or by an agent — not checked by Farhelm"
-            }
+            ChipKind::Unknown => "Older session command — permissions weren't recorded",
+            ChipKind::AssertedYolo => "Marked as YOLO when launched — not verified by Farhelm",
             ChipKind::AssertedNotYolo => {
-                "Not YOLO, as asserted when the command was launched, by the user or by an agent — not checked by \
-                 Farhelm"
+                "Marked as non-YOLO when launched — not verified by Farhelm"
             }
             ChipKind::Approve => "Approve permission mode",
             ChipKind::SmartApprove => "Smart approve permission mode",
@@ -1196,14 +1191,14 @@ fn notes(action: &ApprovalAction) -> Vec<&'static str> {
     let mut notes = Vec::new();
     if has_agent_wrapper(action) {
         notes.push(
-            "The agent supplied this wrapper. Farhelm cannot check what it runs; this request needs \
-             your Allow.",
+            "The agent supplied this wrapper. Farhelm can't inspect what it runs, so you need to \
+             allow it explicitly.",
         );
     }
     if let ApprovalAction::HostRemove { .. } = action {
         notes.push(
-            "Farhelm will forget this host. Its supervisor and sessions keep running, and adding the destination again \
-             finds them.",
+            "Farhelm will forget this host. Its supervisor and sessions keep running, and adding \
+             the host again reconnects to them.",
         );
     }
     if let ApprovalAction::HostAdd { .. }
@@ -1250,8 +1245,8 @@ pub const FROM_HOST: &str = "Always allow from ";
 /// The narrow grant's help around the requesting host's name, which appears twice: between the first and second
 /// pieces and between the second and third.
 pub const OWN_HOST_HELP: [&str; 3] = [
-    "Always allow: let agents in ",
-    "'s sessions start, stop, restart, rename and delete sessions on ",
+    "Let agents on ",
+    " start, stop, restart, rename, and delete sessions on ",
     " without asking. Requests for other hosts still ask.",
 ];
 
@@ -1265,13 +1260,12 @@ pub enum AnswerHelp {
 }
 
 /// Help for the answers that send Allow immediately. Adding a host first opens the Add host dialog.
-pub const ALLOW_HELP: &str = "Allow: let this one request go ahead";
+pub const ALLOW_HELP: &str = "Allow this request once";
 /// Deny's help, also on Dismiss.
-pub const DENY_HELP: &str = "Deny: refuse this request; the agent is told you declined";
+pub const DENY_HELP: &str = "Decline this request and tell the agent";
 /// Tunnel and open's help. The old app's button carried none; the component layer requires one, so this states what
 /// R-Q7TQ3 says the answer does.
-pub const TUNNEL_HELP: &str = "Tunnel and open: reach this port on the remote host through a tunnel, \
-                               then open it in your browser";
+pub const TUNNEL_HELP: &str = "Open this remote port in your browser through a tunnel";
 
 /// The answer set R-KWAT6 gives the request, in the answer bar's order.
 ///
@@ -1300,12 +1294,12 @@ fn answers(approval: &PendingApproval, tunnel_offered: bool) -> Vec<Answer> {
     answers.push(Answer {
         answer: ApprovalAnswer::Allow,
         label: AnswerLabel::Words(match action {
-            ApprovalAction::HostAdd { .. } => "Open add dialog",
+            ApprovalAction::HostAdd { .. } => "Review host…",
             _ if tunnel_offered || preapproved => "Open",
             _ => "Allow",
         }),
         help: AnswerHelp::Words(match action {
-            ApprovalAction::HostAdd { .. } => "Open add dialog: review the host before adding it",
+            ApprovalAction::HostAdd { .. } => "Review the host details before adding it",
             _ => ALLOW_HELP,
         }),
         primary: !tunnel_offered,
@@ -1346,11 +1340,11 @@ fn always_allow_help(action: &ApprovalAction) -> &'static str {
         ApprovalAction::OpenUrl {
             local_network: true,
             ..
-        } => "Always allow: stop asking about local-network links from this host",
+        } => "Stop asking about local-network links from this host",
         ApprovalAction::OpenUrl {
             local_network: false,
             ..
-        } => "Always allow: stop asking about public links from this host",
-        _ => "Always allow: stop asking about farhelm commands from this host",
+        } => "Stop asking about public links from this host",
+        _ => "Stop asking about Farhelm commands from this host",
     }
 }

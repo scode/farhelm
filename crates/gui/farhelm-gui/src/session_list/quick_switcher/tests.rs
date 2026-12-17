@@ -1862,7 +1862,7 @@ fn a_failed_template_read_shows_its_reason_in_place_of_the_rows(cx: &mut TestApp
 /// template pick ... launches a session", and closing what the user opened returns focus to where it was. New refuses
 /// while any dialog is open, so the switcher must close first. Specified: from a's focused terminal, `tl:` and Down
 /// select partial; Enter closes the switcher and opens New with focus inside it, its folder `/srv/partial` and the
-/// banner "partial needs more choices before it can launch. Complete it above.", sending no create. Escape closes New
+/// banner "partial needs a few more settings before it can launch. Fill them in above.", sending no create. Escape closes New
 /// with focus back in a's terminal.
 #[gpui::test]
 fn enter_on_a_template_opens_new_with_it_applied_and_closing_returns_focus(
@@ -1893,7 +1893,7 @@ fn enter_on_a_template_opens_new_with_it_applied_and_closing_returns_focus(
     );
     assert_eq!(
         test_support::label(main.cx, "launcher-banner").as_deref(),
-        Some("partial needs more choices before it can launch. Complete it above.")
+        Some("partial needs a few more settings before it can launch. Fill them in above.")
     );
 
     keys(main.cx, "escape");
@@ -2047,7 +2047,7 @@ fn each_hint_strip_reads_as_one_sentence(cx: &mut TestAppContext) {
     assert_eq!(
         strip(main.cx, "quick-switcher-hints"),
         label(
-            "Type tl: to search templates; Enter on a name with no match opens New with that name"
+            "Type tl: to search templates, or press Enter on a new name to open the session launcher."
         )
     );
     assert_eq!(

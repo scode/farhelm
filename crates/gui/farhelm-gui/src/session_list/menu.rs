@@ -186,7 +186,7 @@ pub(crate) const ACTIONS_HELP: &str =
 /// Clone's hover help, in the row's menu and on the open session's header: the old header button's tooltip, since the
 /// old menu item had none.
 pub(crate) const CLONE_HELP: &str =
-    "Clone: open the new-session form with these settings; this session keeps running";
+    "Open the session launcher with these settings (keeps this session running)";
 
 /// Replace with's hover help in the row's menu: the old interrupted card's Replace with tooltip, since the old menu
 /// item had none.
@@ -1193,8 +1193,8 @@ impl RowMenu {
             "session-menu-delete",
             Icon::Trash,
             "Delete",
-            delete_help.unwrap_or("Delete: remove this session and its state"),
-            delete_help.unwrap_or("Removes the session and its state"),
+            delete_help.unwrap_or("Remove this session"),
+            delete_help.unwrap_or("Remove this session"),
             LifecycleCommand::Delete,
         )
         .when(delete_shortcut, |item| {
@@ -1362,7 +1362,7 @@ impl RowMenu {
             (
                 "session-menu-mute",
                 "Mute",
-                "Stop routine work turning it blue or moving it up",
+                "Don't mark routine activity as unread or bump this session to the top",
             )
         };
         let item = MenuItem::new(
@@ -1443,7 +1443,7 @@ impl RowMenu {
                 ),
                 Role::MenuItem,
             )
-            .description(launch_refusal.unwrap_or("Continue the environment's preserved processes"))
+            .description(launch_refusal.unwrap_or("Resume paused processes"))
             .on_click(item(false))
         } else {
             MenuItem::new(
@@ -1476,10 +1476,18 @@ impl RowMenu {
                 )
                 .description(launch_refusal.map_or_else(
                     || match stops {
-                        StopTarget::EndedWithoutTabs => "Finish stopping this session, then suspend the whole environment".into(),
-                        StopTarget::Tabs => "Close this session's terminal tabs, then suspend the whole environment".into(),
-                        StopTarget::ProgramWithoutTabs(program) => format!("End this session's {program}, then suspend the whole environment"),
-                        StopTarget::ProgramWithTabs(program) => format!("End this session's {program} and tabs, then suspend the whole environment"),
+                        StopTarget::EndedWithoutTabs => {
+                            "Stop this session and suspend its sandbox or container".into()
+                        }
+                        StopTarget::Tabs => {
+                            "Close this session's terminal tabs and suspend its sandbox or container".into()
+                        }
+                        StopTarget::ProgramWithoutTabs(program) => {
+                            format!("End this session's {program} and suspend its sandbox or container")
+                        }
+                        StopTarget::ProgramWithTabs(program) => {
+                            format!("End this session's {program} and tabs, then suspend its sandbox or container")
+                        }
                     },
                     str::to_owned,
                 ))

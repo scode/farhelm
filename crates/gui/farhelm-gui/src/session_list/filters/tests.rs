@@ -116,7 +116,7 @@ fn the_segments_are_a_radio_group_with_the_old_words_and_the_chip_after_them(
         (
             "session-status-Idle",
             "Idle",
-            "Show live sessions whose agents are at rest",
+            "Show running sessions whose agents are idle",
         ),
     ] {
         let nodes = frame(cx);
@@ -382,13 +382,14 @@ fn a_cut_empty_answer_says_only_what_could_be_read(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(
         label(&frame(cx), "filter-empty"),
-        "No matches among the sessions that could be read — the list could not be read to the end"
+        "No matches found in the loaded sessions (the full list couldn't be loaded)."
     );
     assert_eq!(links(cx), Vec::<&str>::new());
     let texts = painted(&frame(cx));
     assert!(
-        texts.iter().any(|text| text
-            == "Showing 0 of 0 matching sessions (2 in all) — could not read the list to the end"),
+        texts
+            .iter()
+            .any(|text| text == "Showing 0 of 0 matching sessions (2 total; list truncated)"),
         "{texts:?}"
     );
 }
@@ -707,7 +708,7 @@ fn only_a_narrowed_available_empty_answer_is_named() {
     assert_eq!(empty(&failed, 0, waiting), None, "a failed read");
     assert_eq!(
         CUT_SENTENCE,
-        "No matches among the sessions that could be read — the list could not be read to the end"
+        "No matches found in the loaded sessions (the full list couldn't be loaded)."
     );
 }
 

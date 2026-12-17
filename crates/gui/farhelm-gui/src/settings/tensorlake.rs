@@ -61,20 +61,20 @@ pub(super) const INTRO: &str = "Tensorlake sandboxes are cloud machines Farhelm 
 pub(super) const ASK_ID: &str = "tensorlake-create-without-asking";
 const ASK_ERROR_ID: &str = "tensorlake-create-without-asking-error";
 pub(super) const ASK_LABEL: &str = "Create Tensorlake sandboxes without asking";
-pub(super) const ASK_TOOLTIP: &str = "Skip the confirmation when adding a Tensorlake host, which creates a sandbox that bills \
-                           while it runs";
-pub(super) const ASK_HELP: &str = "Adding a Tensorlake host or launching a recipe session creates a sandbox, which bills while \
-                        running, so Farhelm asks first. This skips that question. \"Set up new hosts without asking\" \
-                        under Hosts never does.";
+pub(super) const ASK_TOOLTIP: &str =
+    "Skip the billing confirmation when creating a Tensorlake sandbox";
+pub(super) const ASK_HELP: &str = "Adding a Tensorlake host or starting a sandbox session creates a sandbox that bills \
+                        while running, so Farhelm asks first. Turn this on to skip that prompt. \"Set up new hosts \
+                        without asking\" under Hosts doesn't affect this.";
 
 /// The note under the switch about Tensorlake's own idle suspend and the sessions' fixed timeout (R-V9CHH: "on the
 /// Usage Credits plan Tensorlake suspends an ordinary host sandbox after 24 hours without a Farhelm connection"), the
 /// old words.
-pub(super) const USAGE_CREDITS_NOTE: &str = "On Tensorlake's Usage Credits plan, Tensorlake suspends a sandbox after \
-                                             24 hours without a connection from Farhelm, for example while this \
-                                             helm's machine is asleep. Sandbox sessions instead have a fixed \
-                                             30-minute idle timeout. Their processes and files remain until you \
-                                             explicitly delete the sandbox; Resume continues them.";
+pub(super) const USAGE_CREDITS_NOTE: &str = "On Tensorlake's Usage Credits plan, Tensorlake suspends a sandbox host \
+                                             after 24 hours without a connection from Farhelm (for example, while your \
+                                             machine is asleep). Sandbox sessions have a shorter 30-minute idle \
+                                             timeout. Processes and files stay intact until you delete the sandbox, \
+                                             and Resume picks up where you left off.";
 
 /// `.tensorlake-experimental`: its padding (top and bottom, then the sides), its text size and its line (1.45 of
 /// 15 pixels), and the room under it.

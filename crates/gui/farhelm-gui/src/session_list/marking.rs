@@ -328,13 +328,13 @@ impl MetadataAction {
     /// The item's description line, which is also its hover help, the old app's words.
     pub(super) fn description(self) -> &'static str {
         match self {
-            MetadataAction::Pin => "Pin the marked sessions that are not pinned",
-            MetadataAction::Unpin => "Unpin the marked sessions that are pinned",
-            MetadataAction::Mute => "Mute the marked sessions that are not muted",
-            MetadataAction::Unmute => "Unmute the marked sessions that are muted",
+            MetadataAction::Pin => "Pin marked sessions",
+            MetadataAction::Unpin => "Unpin marked sessions",
+            MetadataAction::Mute => "Mute marked sessions",
+            MetadataAction::Unmute => "Unmute marked sessions",
             MetadataAction::MoveGroup => "Move marked sessions into or out of a group",
-            MetadataAction::Read => "Treat unseen output in eligible marked sessions as seen",
-            MetadataAction::Unread => "Show new output again in eligible marked sessions",
+            MetadataAction::Read => "Clear unread indicators on marked sessions",
+            MetadataAction::Unread => "Mark selected sessions as unread",
         }
     }
 

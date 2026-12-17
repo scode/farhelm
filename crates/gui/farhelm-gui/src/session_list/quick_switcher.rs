@@ -152,13 +152,13 @@ const HOST_MARK_ID_PREFIX: &str = "quick-switcher-session-";
 
 /// The words of the cap notice, shown when the helm's listing cap cut the snapshot.
 pub(crate) const CAP_NOTICE: &str =
-    "Only the most recently active sessions were searched; the helm's listing limit was reached.";
+    "Only the most recently active sessions were searched (session list limit reached).";
 
 /// The New row's element id (the old `.quick-switcher-new`).
 pub(crate) const NEW_ROW_ID: &str = "quick-switcher-new";
 
 /// The New row's hover help, the old row's `data-tooltip`.
-pub(crate) const NEW_ROW_HELP: &str = "Open New with this name; nothing launches yet";
+pub(crate) const NEW_ROW_HELP: &str = "Open the session launcher with this title (won't start yet)";
 
 /// The Quick launch row's element id (the old `.quick-switcher-quick-launch`).
 pub(crate) const QUICK_ROW_ID: &str = "quick-switcher-quick-launch";
@@ -172,7 +172,7 @@ pub(crate) const TEMPLATE_ROW_ID: &str = "quick-switcher-template-";
 
 /// A template row's hover help, the old section's `data-tooltip`.
 pub(crate) const TEMPLATE_ROW_HELP: &str =
-    "Open New with this template applied; nothing launches yet";
+    "Open the session launcher with this template (won't start yet)";
 
 /// The template list's help for a row whose saved choices can start a session. Partial templates use New's help.
 pub(crate) const TEMPLATE_LIST_ROW_HELP: &str = "Start a session from this template";
@@ -1304,7 +1304,7 @@ fn header_hints(mode: Mode, palette: &Palette) -> AnyElement {
     // hidden commands are taught; give the strip one sentence per mode, as the footer's key strip has.
     let label: SharedString = match mode {
         Mode::Sessions => {
-            "Type tl: to search templates; Enter on a name with no match opens New with that name".into()
+            "Type tl: to search templates, or press Enter on a new name to open the session launcher.".into()
         }
         Mode::Templates => format!(
             "{QUICK_LAUNCH_SHORTCUT_NAME} to quick launch; number keys {} to {} start their templates",

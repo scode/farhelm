@@ -632,23 +632,28 @@ impl Refusal {
     /// direction override cannot reorder the app's words around it (R-67S0N).
     pub(crate) fn sentence(&self, id: &'static str) -> HostSentence {
         match self {
-            Refusal::NoOption(command) => HostSentence::new(id).text(format!(
-                "This agent offers no {} setting, so /{} has nothing to change.",
-                command.setting(),
-                command.name()
-            )),
+            Refusal::NoOption(command) => {
+                let setting = command.setting();
+                let article = if setting.starts_with(['a', 'e', 'i', 'o', 'u']) {
+                    "an"
+                } else {
+                    "a"
+                };
+                HostSentence::new(id).text(format!(
+                    "This agent doesn't have {article} {setting} setting."
+                ))
+            }
             Refusal::EmptyChoices(command) => HostSentence::new(id).text(format!(
-                "This agent lists no choices for its {} setting, so /{} has nothing to change.",
+                "This agent doesn't list any {} choices.",
                 command.setting(),
-                command.name()
             )),
             Refusal::NoChoice(command, typed) => HostSentence::new(id)
-                .text(format!(
-                    "This agent offers no {} called ",
-                    command.setting()
-                ))
+                .text(format!("Unknown {} '", command.setting()))
                 .host(&HostText::from_host(typed.as_str()))
-                .text(format!(". Type /{} to see its choices.", command.name())),
+                .text(format!(
+                    "'. Type /{} to see available choices.",
+                    command.name()
+                )),
         }
     }
 

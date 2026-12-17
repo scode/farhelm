@@ -492,9 +492,9 @@ test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_sequence_in_the_l
 
 ### R-KANNM: Sequence refusals outside the launcher
 
-A refusal names its template. The incomplete-result banner reads "This sequence doesn't make a complete setup. Complete
-it above.", whether one or several templates were queued, and follows the number-key banner's expiry and dismissal rules
-(R-S53ZM). A YOLO question uses the same fallback as a refusal.
+A refusal names its template. The incomplete-result banner reads "This sequence is missing required fields. Fill them in
+above to launch.", whether one or several templates were queued, and follows the number-key banner's expiry and
+dismissal rules (R-S53ZM). A YOLO question uses the same fallback as a refusal.
 
 enforced_by: test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_sequence_that_cannot_launch_opens_new,
 review

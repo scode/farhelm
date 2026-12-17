@@ -387,7 +387,7 @@ fn a_new_sandbox_launch_waits_for_the_saved_yolo_setting(cx: &mut TestAppContext
 
     assert!(
         name_of(cx, "launcher-yolo-setting-saved")
-            .is_some_and(|words| words.contains("now starts YOLO sessions without asking"))
+            .is_some_and(|words| words.contains("will now start YOLO sessions without asking"))
     );
     assert!(
         answer_with(&mut helm, cx, Some(&account), keep_create).is_empty(),

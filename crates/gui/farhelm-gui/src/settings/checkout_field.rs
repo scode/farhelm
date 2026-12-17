@@ -57,9 +57,9 @@ const FIELD_GAP: f32 = 8.;
 const COMMAND_ROWS: usize = 4;
 
 /// The old post-clone field's note.
-pub(super) const COMMAND_NOTE: &str = "Runs in each new managed checkout, on its host, after cloning and before the agent starts. \
-                            Changes affect future checkouts only. A host given its own command from the command line \
-                            keeps it. Save an empty field to remove the all-hosts command.";
+pub(super) const COMMAND_NOTE: &str = "Runs in each new managed checkout after cloning and before the agent starts. \
+                            Changes only apply to future checkouts. Hosts with a per-host command set via the CLI \
+                            keep their own. Clear the field and save to remove this command.";
 
 /// Whose checkout folder a folder field edits: the route it reads and saves, and what its empty field means.
 #[derive(Clone, Debug, PartialEq, Eq)]

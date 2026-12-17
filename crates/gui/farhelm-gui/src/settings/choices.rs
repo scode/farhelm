@@ -270,7 +270,7 @@ impl Choice {
 
     pub(super) fn label(self) -> &'static str {
         match self {
-            Choice::ShowHookSetupHint(_) => "Show the hook setup prompt and hint",
+            Choice::ShowHookSetupHint(_) => "Offer hook setup reminders",
             Choice::ShowWhatsNew => "Show what's new after updates",
             Choice::CheckAnnouncements => "Check for announcements",
             Choice::SkipSessionConfirmations => "Skip session confirmations",
@@ -283,7 +283,7 @@ impl Choice {
             Choice::ShowCodexTrustHint => "Show the hint when Codex asks about folder trust",
             Choice::ShowMuseTrustHint => "Show the hint when Muse asks about folder trust",
             Choice::ShowAntigravityTrustHint => {
-                "Show the hint when Antigravity asks about workspace trust"
+                "Show the hint when Antigravity asks about folder trust"
             }
             Choice::SoundWaiting => "Session waiting",
             Choice::SoundApproval => "Approval request",
@@ -310,14 +310,14 @@ impl Choice {
             }
             Choice::ColorTerminalFrames => "Color each terminal's frame to match its host icon",
             Choice::AutoUpdateRemoteHosts => {
-                "Update remote hosts as soon as an update is available, while Farhelm is open; never update the \
-                 helm's own machine"
+                "Update remote hosts automatically when an update is available while Farhelm is open. Never updates \
+                 the helm's own machine."
             }
             Choice::SkipHostSetupConfirmation => {
                 "Set up a new host as soon as it has been checked, without showing the plan first"
             }
             Choice::SkipHostRemoveConfirmation => {
-                "Forget a host as soon as you choose remove, without asking; its sessions keep running"
+                "Remove a host immediately without asking. Its sessions keep running."
             }
             Choice::ShowClaudeTrustHint => {
                 "Show a note above the terminal when Claude asks whether to trust the folder"
@@ -348,10 +348,10 @@ impl Choice {
         match self {
             Choice::ShowHookSetupHint(_) => self.tooltip(),
             Choice::ShowWhatsNew if on => {
-                "Show highlights at the next upgrade. All windows on this helm use this choice."
+                "Show release highlights after the next upgrade. Applies to all windows on this helm."
             }
             Choice::ShowWhatsNew => {
-                "Skip upgrade highlights. All windows on this helm use this choice."
+                "Don't show release highlights after upgrades. Applies to all windows on this helm."
             }
             Choice::CheckAnnouncements => self.tooltip(),
             // R-0CP42: the help names both Deletes that always ask beside the YOLO, host, trash and configuration-import
@@ -378,10 +378,10 @@ impl Choice {
                 "Farhelm shows what setup will change on a new host and asks before doing it."
             }
             Choice::SkipHostRemoveConfirmation if on => {
-                "Farhelm forgets a host as soon as you choose remove. Its sessions keep running."
+                "Farhelm removes a host from your list immediately without asking. Its sessions keep running."
             }
             Choice::SkipHostRemoveConfirmation => {
-                "Farhelm asks before forgetting a host. Its sessions keep running."
+                "Farhelm asks before removing a host from your list. Its sessions keep running."
             }
             Choice::ShowClaudeTrustHint
             | Choice::ShowCodexTrustHint

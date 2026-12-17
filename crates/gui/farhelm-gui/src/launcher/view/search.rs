@@ -71,7 +71,6 @@ use crate::launcher::recents::{
     SetupKey, destination_label, experimental_setup, permission_presentation, setup_key,
     summary_before_permissions, summary_without_wrapper, wrapper_summary,
 };
-use crate::launcher::request::capitalized;
 use crate::launcher::search::{Inputs, Results, Row, Scope, scoped, search};
 use crate::launcher::words::EXPERIMENTAL_BADGE;
 use crate::prompt::ActionFrame;
@@ -99,7 +98,8 @@ const COMMAND_NOTICE_HEIGHT: f32 = 88.;
 /// The results' element id (`.launch-composer-search-results`), which tests find them by.
 const SEARCH_RESULTS: &str = "launcher-search-results";
 /// A row was offered when the user chose it, but that choice no longer exists.
-pub(super) const STALE_ROW: &str = "That choice is no longer available; choose a current result";
+pub(super) const STALE_ROW: &str =
+    "That option is no longer available. Pick another from the list.";
 
 /// The right side still needs room for the address and several agent controls to share rows.
 const MIN_WIDE_FORM_WIDTH: f32 = 650.;
@@ -543,9 +543,7 @@ impl Launcher {
         } else {
             "restart"
         };
-        Some(capitalized(&format!(
-            "{field} cannot change here: this dialog keeps {field} fixed for {mode}"
-        )))
+        Some(format!("You can't change the {field} during a {mode}."))
     }
 
     /// The field, in the old refusal's words, that taking `row` would change while this launcher holds it fixed: any
@@ -772,15 +770,11 @@ impl Launcher {
         let mark = command_icon_tile(Icon::Launch, palette)
             .debug_selector(|| "launcher-command-mark".into());
         let suffix = empty.then(|| {
-            key_chip(
-                format!("{RETURN_KEY} on empty launches"),
-                palette.fg_1,
-                palette,
-            )
-            .id("launcher-empty-launch-hint")
-            .debug_selector(|| "launcher-empty-launch-hint".into())
-            .role(Role::Label)
-            .aria_label("Enter on an empty field launches")
+            key_chip(format!("{RETURN_KEY} launches"), palette.fg_1, palette)
+                .id("launcher-empty-launch-hint")
+                .debug_selector(|| "launcher-empty-launch-hint".into())
+                .role(Role::Label)
+                .aria_label("Enter on an empty field launches")
         });
         let field = command_field(
             self.launcher_input(
@@ -788,11 +782,8 @@ impl Launcher {
                 &self.search,
                 SEARCH_LABEL,
                 HoverHelp::tooltip(
-                    concat!(
-                        "Type a name, host, folder, harness, model, effort or permission, then press Enter to choose it. ",
-                        "Press Enter in an empty field to start this setup. ",
-                        "Page Up and Page Down scroll long approval flags or a long wrapper prefix in a highlighted Recent setup."
-                    ),
+                    "Type an agent, host, folder, model, effort, permission, or session name, then press Enter to \
+                     apply it. Press Enter with an empty box to launch.",
                 ),
             ),
             mark,
@@ -843,7 +834,7 @@ impl Launcher {
         let guidance = match &self.draft.mode {
             Mode::New | Mode::Clone => empty.then(|| self.command_hints(palette, cx)),
             Mode::ReplaceWith { .. } => Some(command_summary(
-                "Start a new session, then delete the source",
+                "Start a new session, then delete the current one",
                 palette,
             )),
             Mode::RestartWith(_) => Some(command_summary(
@@ -1058,9 +1049,11 @@ fn search_option_id(row: &Row) -> String {
 fn environment_refusal(row: &Row) -> Option<&'static str> {
     match row {
         Row::UsePath(_) | Row::Folder(_) => {
-            Some("A new sandbox's Folder is fixed to its home directory")
+            Some("New containers and sandboxes always start in their home folder.")
         }
-        Row::BrowsePath(_) => Some("A new sandbox cannot be browsed before it exists"),
+        Row::BrowsePath(_) => {
+            Some("You can't browse folders in a new container or sandbox before it starts.")
+        }
         Row::Recent { .. }
         | Row::Github(_)
         | Row::Name(_)
@@ -1337,7 +1330,7 @@ impl Launcher {
                         .track_scroll(scroll)
                         .when_some(flags, |viewport, flags| {
                             viewport.child(section(
-                                "Custom approval flags",
+                                "Custom permission flags",
                                 "launcher-recent-permission-flags",
                                 &flags,
                             ))

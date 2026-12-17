@@ -422,7 +422,7 @@ fn each_host_state_names_its_cause() {
     assert_eq!(known(pinned_state(11)), "Host suspended");
     assert_eq!(
         known(json!({"phase": "stopped", "start_failed": null, "waiting_for_place": false})),
-        "Environment stopped"
+        "Host stopped"
     );
     for (direction, words) in [
         ("suspending", "Host suspending"),

@@ -179,9 +179,7 @@ fn the_help_button_sits_below_the_gear_with_its_name_and_help(cx: &mut TestAppCo
     );
     assert_eq!(
         hover_help(cx, BUTTON_ID).as_deref(),
-        Some(
-            "Help: send feedback, open the documentation or release notes, chat on Discord, or show Welcome"
-        )
+        Some("Help, docs, feedback, and shortcuts")
     );
 }
 
@@ -344,9 +342,7 @@ fn check_for_updates_is_offered_only_with_an_updater_and_asks_it_to_check(cx: &m
     test_support::check(cx);
     assert_eq!(
         hover_help(cx, BUTTON_ID).as_deref(),
-        Some(
-            "Help: send feedback, open the documentation or release notes, chat on Discord, show Welcome, or check for updates"
-        )
+        Some("Help, docs, feedback, shortcuts, and updates")
     );
     open_menu(cx);
     assert_eq!(drawn_items(cx), expected(true));

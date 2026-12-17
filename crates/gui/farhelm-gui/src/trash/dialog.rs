@@ -456,14 +456,14 @@ impl Render for TrashDialog {
             .line_height(px(LINE))
             .child(layers::beside_edge("trash-help-edge", window, cx))
             .child(div().child(
-                "Folders of managed checkouts whose last session was deleted. Before cleanup starts, you can copy work \
-                 out of the folder shown under its host. Once cleanup is accepted, files may already be partly \
-                 removed. Failed cleanup stays listed with its reason and Retry.",
+                "Managed checkouts move here when their last session is deleted. You can copy files out of a folder on \
+                 its host until you delete it. Once deletion starts, files may be removed immediately; if deletion \
+                 fails, the folder stays listed here so you can see why and retry.",
             ));
         if let Some(error) = &snapshot.hosts_error {
             body = body.child(block(palette).mt(px(12.)).child(
                 HostSentence::new("trash-hosts-error")
-                    .text("Host reachability could not be refreshed. Cleanup is disabled until it can be checked: ")
+                    .text("Couldn't check which hosts are reachable. Deletion is disabled until hosts can be checked: ")
                     .host(error),
             ));
         }
@@ -532,7 +532,7 @@ impl Render for TrashDialog {
             "trash-close",
             "Close",
             HoverHelp::tooltip(
-                "Close: return to the session list; cleanup already accepted goes on",
+                "Close Trash. Any deletions already started will finish in the background.",
             ),
             Role::Button,
         )
@@ -543,7 +543,7 @@ impl Render for TrashDialog {
             "trash-delete-all",
             "Delete all",
             HoverHelp::tooltip(
-                "Delete all: after you confirm, remove every archived checkout on every reachable host for good",
+                "Permanently delete every trashed checkout on all reachable hosts (asks to confirm)",
             ),
             Role::Button,
         )
@@ -592,11 +592,11 @@ impl Render for TrashDialog {
             // The old list was a stop of its own under this name, so the archives stay keyboard-scrollable while every
             // action in them is unavailable (R-A06TZ: a region holding nothing focusable gets its own tab
             // stop).
-            .scroll_stop("Archived checkouts")
+            .scroll_stop("Trashed checkouts")
             .close(
                 "Close trash",
                 HoverHelp::tooltip(
-                    "Close: return to the session list; cleanup already accepted goes on",
+                    "Close Trash. Any deletions already started will finish in the background.",
                 ),
                 false,
                 handles.dismiss(),
@@ -668,7 +668,7 @@ fn host_section(
         format!("trash-host-delete-{id}"),
         "Delete all on",
         HoverHelp::tooltip(
-            "Delete all on this host: after you confirm, remove every archived checkout listed here for good",
+            "Permanently delete every trashed checkout on this host (asks to confirm)",
         )
         .beside_list(false),
         Role::Button,
@@ -721,7 +721,7 @@ fn host_section(
     if !host.connected {
         card = card.child(paragraph(
             format!("trash-unreachable-{id}"),
-            "Not reachable, so they can't be checked or deleted",
+            "This host isn't reachable, so its trashed checkouts can't be checked or deleted.",
         ));
     }
     if let Some(Err(error)) = &host.listing {
@@ -737,7 +737,7 @@ fn host_section(
                 .text_color(theme::color(palette.danger_strong))
                 .child(
                     HostSentence::new(format!("trash-notice-error-{id}"))
-                        .text("The notification bell could not be updated: ")
+                        .text("Couldn't update Notifications: ")
                         .host(error),
                 ),
         );
@@ -746,7 +746,7 @@ fn host_section(
         if listing::selection_size(listing) > listing::MAX_SELECTION {
             card = card.child(paragraph(
                 format!("trash-over-limit-{id}"),
-                "This host exceeds the 10,000-entry cleanup limit. Cleanup is unavailable for this listing.",
+                "This host has more than 10,000 items in Trash, so bulk deletion isn't available here.",
             ));
         }
         for checkout in &listing.checkouts {
@@ -827,7 +827,7 @@ fn confirmation(batches: &[Batch]) -> Question<Vec<Target>> {
         Answer::new(
             "Delete permanently",
             HoverHelp::tooltip(
-                "Delete permanently: remove these folders for good; work never committed or pushed is lost",
+                "Permanently delete these folders. Uncommitted or unpushed work in them will be lost.",
             ),
             Tier::Danger,
         ),
@@ -835,7 +835,7 @@ fn confirmation(batches: &[Batch]) -> Question<Vec<Target>> {
     )
     .cancel_answer(Answer::new(
         "Cancel",
-        HoverHelp::tooltip("Cancel: delete nothing and go back to the trash"),
+        HoverHelp::tooltip("Cancel without deleting anything"),
         Tier::Neutral,
     ));
     for line in lines {
@@ -874,14 +874,14 @@ fn entry(
         (
             "Retry",
             named("Retry cleanup of ", ""),
-            "Retry: ask the host for one more attempt to free this folder, through the same checks",
+            "Try deleting this folder again",
         )
     } else {
         (
             "Delete",
             named("Delete ", " permanently"),
-            "Delete: remove this folder for good at once, without asking; work in it that was never committed or \
-             pushed is lost",
+            "Permanently delete this folder immediately without confirming. Uncommitted or unpushed work in it will \
+             be lost.",
         )
     };
     let action = Button::new(
@@ -916,10 +916,10 @@ fn entry(
         .child(div().flex_none().child(action));
     let archived = match checkout.archived_at {
         Some(seconds) => HostSentence::new(format!("trash-entry-archived-{key}"))
-            .text("Archived ")
+            .text("Trashed ")
             .mono(&HostText::from_host(local_time::minute(seconds, zone))),
         None => {
-            HostSentence::new(format!("trash-entry-archived-{key}")).text("Archive time unknown")
+            HostSentence::new(format!("trash-entry-archived-{key}")).text("Trashed time unknown")
         }
     };
     let meta = div()
@@ -955,7 +955,7 @@ fn entry(
                 .text_color(theme::color(palette.fg_1))
                 .child(line(
                     format!("trash-entry-removing-{key}"),
-                    "Freeing space; some files may already be gone.",
+                    "Deleting… Some files may already be gone.",
                 )),
         );
     } else if let Some(stuck) = &checkout.stuck {
@@ -979,7 +979,7 @@ fn entry(
 /// already be gone.
 fn notice_block(id: String, notice: &Notice, palette: &Palette) -> AnyElement {
     let lead = notice.unconfirmed.then_some(
-        "The cleanup reply could not be confirmed; some folders may already be deleted. Rechecking the trash: ",
+        "Couldn't confirm whether deletion finished — some folders may already be gone. Rechecking Trash: ",
     );
     issue_block(id, notice.path.clone(), lead, &notice.message, palette)
 }

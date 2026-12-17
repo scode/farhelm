@@ -178,7 +178,7 @@ fn incompatible_fields_refuse_saving_but_any_model_text_fits() {
     });
     assert_eq!(
         switched.refusal(None).as_deref(),
-        Some("Effort: does not fit this launcher switch or agent type; remove it to save")
+        Some("Effort: doesn't apply to this launch mode or agent. Remove it to save.")
     );
     let custom_model = draft(TemplateFields {
         model: Some(Some("not-in-any-catalog".into())),
@@ -258,7 +258,7 @@ fn explicit_permissions_stay_saveable_and_partial_templates_offer_all() {
             .any(|(value, _)| *value == Some(LaunchPermission::Guarded))
     );
     assert_eq!(codex[0].0, None, "the reset comes first");
-    assert!(codex[0].1.ends_with("(reset)"), "{:?}", codex[0]);
+    assert!(codex[0].1.ends_with("(reset to default)"), "{:?}", codex[0]);
     let any = permission_options(None);
     assert_eq!(any.len(), LaunchPermission::ALL.len() + 1);
     let explicit = draft(TemplateFields {
@@ -292,7 +292,7 @@ fn effort_choices_follow_a_read_catalog_only() {
     assert_eq!(effort_options(&fields, None).len(), 1 + EFFORT_ORDER.len());
     assert!(
         draft(fields.clone()).refusal(Some(&catalog)).is_some_and(
-            |reason| reason.starts_with("Effort: this agent type or model does not offer")
+            |reason| reason.starts_with("Effort: this agent or model doesn't support")
         )
     );
     assert_eq!(
@@ -313,7 +313,7 @@ fn unfinished_text_refuses_saving() {
     });
     assert_eq!(
         empty_command.refusal(None).as_deref(),
-        Some("Type the command, or remove its field")
+        Some("Enter a command, or remove this field")
     );
     let empty_host = draft(TemplateFields {
         host: Some(String::new()),
@@ -321,7 +321,7 @@ fn unfinished_text_refuses_saving() {
     });
     assert_eq!(
         empty_host.refusal(None).as_deref(),
-        Some("Choose the host, or remove its field")
+        Some("Choose a host, or remove this field")
     );
     let mut quote = draft(agent_fields(Some(LaunchHarness::Codex)));
     quote.fields.wrapper_prefix = Some(None);
@@ -428,13 +428,14 @@ fn new_and_renamed_names_must_be_free_and_unspaced() {
         name_refusal(None, "review", Some(&names))
             .map(|reason| reason.accessible_name())
             .as_deref(),
-        Some("A template named \"review\" already exists; edit that one, or choose another name")
+        Some("A template named \"review\" already exists. Edit that one or choose another name.")
     );
     assert_eq!(name_refusal(None, "fresh", Some(&names)), None);
-    assert!(
-        name_refusal(None, "fresh", None)
-            .is_some_and(|reason| reason.accessible_name().contains("could not be read"))
-    );
+    assert!(name_refusal(None, "fresh", None).is_some_and(|reason| {
+        reason
+            .accessible_name()
+            .contains("Couldn't load the template list")
+    }));
 }
 
 /// Duplicate suggests `<name>-copy`, then `-copy-2` and so on until free, with whitespace replaced by `-`, cut to fit the
@@ -476,7 +477,7 @@ fn changing_the_agent_flags_approvals_it_does_not_offer() {
     goose.fields.agent = Some(LaunchHarness::Claude);
     assert_eq!(
         goose.refusal(None).as_deref(),
-        Some("Approvals: this agent type does not offer these approvals; change or remove them")
+        Some("Approvals: this agent doesn't support this approval mode. Change or remove it.")
     );
     assert_eq!(
         goose.fields.permissions,
@@ -488,7 +489,10 @@ fn changing_the_agent_flags_approvals_it_does_not_offer() {
     assert_eq!(
         permission_options(Some(LaunchHarness::Claude)),
         vec![
-            (None, "Guarded · Claude auto mode (reset)".to_owned()),
+            (
+                None,
+                "Guarded · Claude auto mode (reset to default)".to_owned()
+            ),
             (
                 Some(LaunchPermission::Guarded),
                 "Guarded · Claude auto mode".to_owned()
@@ -547,7 +551,7 @@ fn a_wrapper_text_not_yet_written_refuses() {
     pending.wrapper_input = Some("env A=1".into());
     assert_eq!(
         pending.refusal(None).as_deref(),
-        Some("Wrapper prefix changed while saving; review it and try again")
+        Some("Wrapper prefix changed while saving. Review it and try again.")
     );
 }
 
@@ -777,7 +781,7 @@ fn the_open_name_always_saves_and_a_rename_must_be_free() {
         name_refusal(Some("build"), "review", Some(&names))
             .map(|reason| reason.accessible_name())
             .as_deref(),
-        Some("A template named \"review\" already exists; edit that one, or choose another name")
+        Some("A template named \"review\" already exists. Edit that one or choose another name.")
     );
 }
 

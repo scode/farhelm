@@ -54,8 +54,8 @@ impl CustomRegistration {
     pub(super) fn refusal(&self, deleted: &'static str) -> Option<&'static str> {
         match self {
             Self::Present { .. } => None,
-            Self::Loading => Some("Loading custom agent registrations"),
-            Self::Unavailable(_) => Some("Could not read custom agent registrations"),
+            Self::Loading => Some("Loading custom agents…"),
+            Self::Unavailable(_) => Some("Couldn't load custom agents"),
             Self::Deleted => Some(deleted),
         }
     }
@@ -68,7 +68,7 @@ impl CustomRegistration {
                 supports_resumption: false,
                 ..
             } => Some(
-                "This custom agent no longer supports resumption. Enable Supports resumption in Settings to restart it.",
+                "This custom agent no longer supports resuming conversations. Turn on \"Supports resumption\" in Settings to restart it.",
             ),
             _ => self.refusal(
                 "This custom agent is no longer registered. Register it again to restart it.",

@@ -173,7 +173,7 @@ fn authored_help_and_radio_options_lead_to_their_settings() {
     let entries = catalog(Platform::Linux);
     for (query, section, id) in [
         (
-            "one step",
+            "file format",
             Section::Agent(LaunchHarness::Claude),
             super::agent_trust::CAUTION_ID,
         ),
@@ -187,7 +187,11 @@ fn authored_help_and_radio_options_lead_to_their_settings() {
             Section::Agent(LaunchHarness::Codex),
             Choice::ShowCodexTrustHint.id(),
         ),
-        ("stays quiet", Section::Notifications, super::SOUNDS_ID),
+        (
+            "currently viewing",
+            Section::Notifications,
+            super::SOUNDS_ID,
+        ),
         (
             "grok conversation hooks",
             Section::Agent(LaunchHarness::GrokBuild),

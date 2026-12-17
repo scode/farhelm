@@ -60,9 +60,9 @@ launch in the templates and templates-quick-launch parts; focus rules shared by 
 - R-NY78N: Replace with and Restart with show recent setups disabled with the reason.
 - R-W091R: With text in the field, grouped results replace the column and the form dims but stays editable; narrow
   windows show results below the field.
-- R-BW6CV: A highlighted recent setup's Custom approval flags and wrapper prefix wrap below the results in the terminal
-  font, with no Tab stop; Page Up and Page Down in the command field scroll overflowing details without moving the
-  highlight.
+- R-BW6CV: A highlighted recent setup's Custom permission flags and wrapper prefix wrap below the results in the
+  terminal font, with no Tab stop; Page Up and Page Down in the command field scroll overflowing details without moving
+  the highlight.
 
 **Search grammar**
 
@@ -286,7 +286,7 @@ test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::escape_closes_the
 
 ### R-BW6CV: A recent setup's Custom flags and wrapper prefix
 
-When a highlighted recent setup carries Custom approval flags, a wrapper prefix, or both, those words wrap below the
+When a highlighted recent setup carries Custom permission flags, a wrapper prefix, or both, those words wrap below the
 scrolling results in either layout, with no Tab stop. When they exceed that space, Page Up and Page Down in the command
 field scroll them without moving the highlight.
 
@@ -430,7 +430,7 @@ test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::the_inline_search
 ### R-WHFSN: A vanished choice
 
 If an explicitly highlighted choice disappears before Enter, or a clicked row has already disappeared, the field shows
-"That choice is no longer available; choose a current result", keeps the query and clears the highlight. That Enter
+"That option is no longer available. Pick another from the list.", keeps the query and clears the highlight. That Enter
 applies no choice and launches nothing. The same rule applies to the empty field's recent setups and templates. A press
 on a search result or on the empty field's template whose row is removed and redrawn before the release clicks no row
 (R-G9KB0: its target is no longer in view): it applies and launches nothing, shows no message, and never reaches the row

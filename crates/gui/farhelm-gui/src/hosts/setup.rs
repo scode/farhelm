@@ -103,17 +103,15 @@ const WIDTH: f32 = 560.;
 
 /// What the Add host dialog says when a plan arrives after the user moved on, so the confirmation does not open.
 pub(crate) const MOVED_ON: &str =
-    "Farhelm is not running on this host. Press Add again to see what setting it up changes.";
+    "Farhelm isn't running on this host yet. Press Add again to review the setup plan.";
 
 /// What a host's row says when the plan its rerun asked for arrives after the user moved on: [`MOVED_ON`] for the menu.
-pub(crate) const RERUN_MOVED_ON: &str =
-    "Farhelm is not running on this host. Choose Re-run again to see what setting it up changes.";
+pub(crate) const RERUN_MOVED_ON: &str = "Setup plan is ready. Choose Re-run again to review it.";
 
 /// The footer note of the host confirmations with a permanent answer (this one and the removal confirmation), the old
 /// dialogs' words. R-Y3802 (on Settings' Hosts section): "each host dialog's permanent answer points to
 /// the gear as the place to undo it".
-pub(super) const UNDO_NOTE: &str =
-    "Undo \"don't ask again\" with the gear at the foot of the navigation rail";
+pub(super) const UNDO_NOTE: &str = "Change \"don't ask again\" anytime in Settings (the gear at the bottom of the navigation rail).";
 
 /// `.provisioning-plan`'s line height: 1.45 at its 12 pixels.
 const PLAN_LINE: f32 = 17.4;
@@ -300,7 +298,7 @@ pub(crate) fn confirm(offer: Offer, window: &mut Window, cx: &mut App) {
         .host(&name);
     let set_up = Answer::new(
         "Set up",
-        HoverHelp::tooltip("Set up: set up this host as the plan above describes"),
+        HoverHelp::tooltip("Run the setup steps shown above"),
         Tier::Primary,
     );
     let question = Question::new(title, set_up, offer)
@@ -380,14 +378,14 @@ fn confirm_sandbox(
     let back = matches!(offer.target, Target::Sandbox(_));
     let create = Answer::new(
         "Create sandbox",
-        HoverHelp::tooltip("Create sandbox: carry out the plan shown above"),
+        HoverHelp::tooltip("Create this sandbox using the plan above"),
         Tier::Primary,
     );
     let question = Question::new(title, create, offer)
         .summary(summary)
         .cancel_answer(Answer::new(
             "Cancel",
-            HoverHelp::tooltip("Cancel: change nothing on this host"),
+            HoverHelp::tooltip("Close without creating a sandbox"),
             Tier::Neutral,
         ));
     let question = if back {

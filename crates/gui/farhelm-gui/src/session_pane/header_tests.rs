@@ -331,7 +331,7 @@ fn each_actions_hover_help_is_the_old_headers_tooltip(cx: &mut TestAppContext) {
     );
     assert_eq!(
         hover(cx, "session-header-restart").as_deref(),
-        Some("Resume conversation — restarting resumes this session's own conversation.")
+        Some("Resume conversation — restarting resumes this conversation.")
     );
     assert_eq!(
         hover(cx, "session-header-replace").as_deref(),
@@ -340,7 +340,7 @@ fn each_actions_hover_help_is_the_old_headers_tooltip(cx: &mut TestAppContext) {
     assert_eq!(
         hover(cx, "session-header-delete"),
         Some(format!(
-            "Delete: remove this session and its state, after you confirm ({DELETE_SESSION_SHORTCUT_NAME})"
+            "Delete this session (asks to confirm) ({DELETE_SESSION_SHORTCUT_NAME})"
         ))
     );
     #[cfg(not(target_os = "macos"))]
@@ -356,7 +356,7 @@ fn each_actions_hover_help_is_the_old_headers_tooltip(cx: &mut TestAppContext) {
     assert_eq!(
         hover(cx, "session-header-delete"),
         Some(format!(
-            "Delete: remove this session and its state ({DELETE_SESSION_SHORTCUT_NAME})"
+            "Delete this session ({DELETE_SESSION_SHORTCUT_NAME})"
         ))
     );
 }
@@ -380,7 +380,7 @@ fn open_tabs_keep_the_header_delete_asking_with_questions_skipped(cx: &mut TestA
     assert_eq!(
         hover(cx, "session-header-delete"),
         Some(format!(
-            "Delete: remove this session and its state, after you confirm ({DELETE_SESSION_SHORTCUT_NAME})"
+            "Delete this session (asks to confirm) ({DELETE_SESSION_SHORTCUT_NAME})"
         ))
     );
     test_support::click(cx, "session-header-delete");
@@ -425,14 +425,12 @@ fn restart_says_why_it_is_unavailable_and_sends_nothing(cx: &mut TestAppContext)
         (
             "b",
             "session-row-b",
-            "Restart unavailable — Farhelm has no conversation reporting for this session's agent, so Replace starts \
-             it over.",
+            "Restart unavailable — Farhelm can't resume conversations for this agent, so Replace starts over.",
         ),
         (
             "c",
             "session-row-c",
-            "Restart unavailable — this command launch did not opt into Resume, so it has no resume command and \
-             Replace starts it over.",
+            "Restart unavailable — this command isn't configured for Resume, so use Replace to start over.",
         ),
         (
             "d",
@@ -488,11 +486,10 @@ fn a_direct_agents_unavailable_restart_points_to_restart_with(cx: &mut TestAppCo
     });
     let (mut fake, cx) = open_main(cx, snapshot_of(vec![row], false));
     pending(&mut fake);
-    let reason = "Farhelm has no conversation it can resume for this Antigravity (ACP) session; Restart with… in the \
-                  Restart menu can restart this session on a conversation you name by ID, with a launch whose agent \
-                  can continue it (if a start or Restart could not continue a conversation, its error names the \
-                  ID), and Replace starts the session over. (If \
-                  you expected Restart here, please send feedback from the Help (?) menu.)";
+    let reason = "Farhelm doesn't have a conversation to resume for this Antigravity (ACP) session. Open the Restart \
+                  menu and choose Restart with… to enter a conversation ID with an agent that can continue it (if an \
+                  earlier start or restart failed, its error message includes the ID), or Replace starts the session \
+                  over. (If you expected Restart here, please send feedback from the Help (?) menu.)";
     assert_eq!(
         label_of(cx, "session-header-restart").as_deref(),
         Some("Restart unavailable"),
@@ -758,8 +755,8 @@ fn the_headers_replace_asks_the_rows_question_and_sends_its_guard(cx: &mut TestA
     pending(&mut fake);
     test_support::click(cx, "session-header-replace");
     assert!(texts(cx).iter().any(|text| text
-        == "1 terminal tab is still open, and replacing closes it with everything running in it; replacing discards \
-            the conversation; a fresh session with the same settings takes its place:"));
+        == "1 terminal tab is still open — replacing closes it and anything running inside. Replacing discards the \
+            conversation; a fresh session with the same settings takes its place:"));
     assert!(texts(cx).iter().any(|text| text == "Confirm replace"));
     test_support::click(cx, "prompt-confirm");
     assert_eq!(answered(&mut fake), [replace("a", DeleteGuard::AgentEnded)]);
@@ -860,7 +857,7 @@ fn cancelling_the_headers_question_gives_the_terminal_its_height_back(cx: &mut T
 /// answer until the write settles (`prompt`'s fallible answers); this pins that for the header's Replace. Specified:
 /// with an ended a's header Replace refused for YOLO, the permanent answer sends only a's host write; Cancel pressed
 /// while it is out leaves the question up and sends nothing; the write's refusal sends no Replace, leaves the question
-/// up saying "Could not stop asking for buildbox: disk full. ..." and leaves a open; Cancel then closes the question,
+/// up saying "Couldn't update YOLO settings for buildbox: disk full. ..." and leaves a open; Cancel then closes the question,
 /// sending nothing, with a still open.
 #[gpui::test]
 fn a_cancel_during_the_host_write_keeps_the_question_for_its_refusal(cx: &mut TestAppContext) {
@@ -893,7 +890,7 @@ fn a_cancel_during_the_host_write_keeps_the_question_for_its_refusal(cx: &mut Te
     assert_eq!(
         label_of(cx, "yolo-stop-asking-failed").as_deref(),
         Some(
-            "Could not stop asking for buildbox: disk full. This answer started nothing; buildbox may still ask \
+            "Couldn't update YOLO settings for buildbox: disk full. Nothing was started, and buildbox may still ask \
              before YOLO launches."
         )
     );
@@ -1358,7 +1355,7 @@ fn only_the_launches_wait_for_a_host_change(cx: &mut TestAppContext) {
     assert_eq!(
         hover(cx, "session-header-delete"),
         Some(format!(
-            "Delete: remove this session and its state, after you confirm ({DELETE_SESSION_SHORTCUT_NAME})"
+            "Delete this session (asks to confirm) ({DELETE_SESSION_SHORTCUT_NAME})"
         ))
     );
     let restart = hover(cx, "session-header-restart").unwrap_or_default();
@@ -1649,7 +1646,7 @@ fn clone_and_the_split_carets_sit_in_the_old_order_with_the_old_words(cx: &mut T
     );
     assert_eq!(
         hover(cx, "session-header-clone").as_deref(),
-        Some("Clone: open the new-session form with these settings; this session keeps running")
+        Some("Open the session launcher with these settings (keeps this session running)")
     );
 }
 
@@ -2021,11 +2018,10 @@ fn the_with_choices_and_clone_open_the_launcher_and_return_focus_on_cancel(
 /// available to inspect reasons", and R-GAJC1: the "Restart with entry stays visible, greyed, with a tooltip saying
 /// why", which is "both a hover tooltip and the entry's accessible description". So the caret opens even when nothing
 /// in it can run, and each choice keeps its reason as its description and help. Specified: for a command launch without
-/// a resume command, Restart's caret says "Neither option is available. Open the menu for the reasons."; its menu says
-/// "Unavailable for this session", the plain choice's help is "This command launch did not opt into Resume, so it has
-/// no resume command and Replace starts it over" and the variant's "This command launch has no resume command, so it
-/// cannot be restarted; use Replace with…" (both also painted as descriptions); a click on either leaves the menu open
-/// and opens and sends nothing.
+/// a resume command, Restart's caret says "Neither option is available — open the menu to see why."; its menu says
+/// "Unavailable for this session", the plain choice's help is "This command isn't configured for Resume, so use Replace
+/// to start over" and the variant's "This command has no resume command, so it can't be restarted. Use Replace with…
+/// instead" (both also painted as descriptions); a click on either leaves the menu open and opens and sends nothing.
 #[gpui::test]
 fn an_unavailable_choice_stays_in_its_menu_with_its_reason(cx: &mut TestAppContext) {
     let mut row = offering(&session("a"), 0, "no_resume_command", "claude");
@@ -2035,7 +2031,7 @@ fn an_unavailable_choice_stays_in_its_menu_with_its_reason(cx: &mut TestAppConte
     pending(&mut fake);
     assert_eq!(
         hover(cx, RESTART_CARET).as_deref(),
-        Some("Neither option is available. Open the menu for the reasons.")
+        Some("Neither option is available — open the menu to see why.")
     );
     test_support::click(cx, RESTART_CARET);
     assert!(
@@ -2043,10 +2039,9 @@ fn an_unavailable_choice_stays_in_its_menu_with_its_reason(cx: &mut TestAppConte
             .iter()
             .any(|text| text == "Unavailable for this session")
     );
-    let plain_reason = "This command launch did not opt into Resume, so it has no resume command and Replace starts \
-                        it over";
+    let plain_reason = "This command isn't configured for Resume, so use Replace to start over";
     let with_reason =
-        "This command launch has no resume command, so it cannot be restarted; use Replace with…";
+        "This command has no resume command, so it can't be restarted. Use Replace with… instead";
     let painted = texts(cx);
     for reason in [plain_reason, with_reason] {
         assert!(
@@ -2203,7 +2198,7 @@ fn clone_and_the_with_choices_wait_while_a_host_change_runs(cx: &mut TestAppCont
     test_support::settle(cx);
     assert_eq!(
         hover(cx, "session-header-clone").as_deref(),
-        Some("Clone: open the new-session form with these settings; this session keeps running")
+        Some("Open the session launcher with these settings (keeps this session running)")
     );
     assert!(clone(cx).flags.click, "Clone takes clicks again");
 }

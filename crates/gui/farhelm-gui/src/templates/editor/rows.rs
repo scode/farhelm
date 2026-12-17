@@ -177,16 +177,15 @@ impl Rows<'_> {
                 "templates-switch",
                 "Switches launcher to",
                 HoverHelp::tooltip(
-                    "Switches launcher to: what applying the template does to the launch kind",
+                    "Choose whether this template switches the session launcher to Agent or Command, or leaves it \
+                     unchanged.",
                 ),
                 Role::Group,
             ),
             |group, (kind, label)| {
                 group.option(RadioOption::new(
                     label,
-                    HoverHelp::tooltip(format!(
-                        "Switches launcher to: {label}; incompatible fields stay visible"
-                    )),
+                    HoverHelp::tooltip(format!("Switches launcher to: {label}")),
                     kind,
                 ))
             },
@@ -213,8 +212,8 @@ impl Rows<'_> {
             controls.push(
                 hint(
                     format!("templates-{}-escaped", field.key()),
-                    "This field contains characters this editor cannot show directly; they are shown as escapes. \
-                     Remove this field with ✕ and add it again to replace its value.",
+                    "This field contains characters the editor can't display directly, shown as escape codes. Remove \
+                     it with ✕ and add it again to enter a new value.",
                     self.palette,
                 )
                 .into_any_element(),
@@ -282,19 +281,19 @@ impl Rows<'_> {
             Field::Container => vec![
                 hint(
                     "templates-container-retired",
-                    "This containerized-session setting is retired. Remove this field to save an ordinary template.",
+                    "This older container setting is no longer supported. Remove this field to save the template.",
                     palette,
                 )
                 .into_any_element(),
             ],
             Field::Wrapper => self.text_row(
                 field,
-                "An empty input removes the wrapper. The prefix runs through Bash before the launch command.",
+                "Leave blank to clear the wrapper. Runs in Bash before the launch command.",
             ),
             Field::Prompt => self.text_row(
                 field,
-                "Sent as the agent's first message on every launch from this template. You can still edit it in the \
-                 launcher before launching.",
+                "Sent as the agent's first message when starting from this template. You can still edit it in the \
+                 session launcher before starting.",
             ),
             Field::Agent => {
                 let mut options = LaunchHarness::BUILT_INS
@@ -318,8 +317,8 @@ impl Rows<'_> {
                 let chosen = (fields.agent.unwrap_or(LaunchHarness::BUILT_INS[0]), fields.custom_agent.clone().flatten());
                 if !options.iter().any(|(key, _)| key == &chosen) {
                     let label = match &chosen.1 {
-                        Some(id) => format!("{id} (registration unavailable)"),
-                        None => format!("{} (not offered)", harness_label(chosen.0)),
+                        Some(id) => format!("{id} (not registered)"),
+                        None => format!("{} (not supported)", harness_label(chosen.0)),
                     };
                     options.push((chosen.clone(), label));
                 }
@@ -350,7 +349,7 @@ impl Rows<'_> {
                     let name = HostSentence::new("templates-retained-effort").mono(&HostText::from_host(value.as_str()));
                     controls.push(div().flex().min_w_0().gap(px(4.)).text_size(metrics::TEXT_SM)
                         .child(div().min_w_0().truncate().child(name))
-                        .children(fields.agent.is_some().then(|| div().flex_none().child("(not offered)")))
+                        .children(fields.agent.is_some().then(|| div().flex_none().child("(not supported)")))
                         .into_any_element());
                 }
                 controls
@@ -358,7 +357,8 @@ impl Rows<'_> {
             Field::Permissions => self.permissions(),
             Field::Yolo if fields.declares_custom_agent() => {
                 let words = if fields.yolo == Some(false) {
-                    "Keeps safety checks (not offered). Remove this answer to save the template."
+                    "Custom agents always run in YOLO mode, so \"Keeps safety checks\" isn't supported. Remove this \
+                     field to save the template."
                 } else {
                     "Custom agents always run in YOLO mode."
                 };
@@ -378,20 +378,21 @@ impl Rows<'_> {
                 ),
                 hint(
                     "templates-yolo-hint",
-                    "Your statement about this command; Farhelm does not inspect it.",
+                    "Tells Farhelm whether this command skips safety checks. Farhelm doesn't inspect the command \
+                     itself.",
                     palette,
                 )
                 .into_any_element(),
             ],
             Field::Command => self.text_row(
                 field,
-                "Placeholders: {cwd} for the folder and {farhelm_args} for Farhelm's integration arguments; each must \
-                 be a whole argument.",
+                "Placeholders: {cwd} for the working folder and {farhelm_args} for Farhelm's flags. Each must be its \
+                 own argument.",
             ),
             Field::Resume => self.text_row(
                 field,
-                "An empty input sets the default. Placeholders: {cwd}, {farhelm_args}, {conversation}; each must be a \
-                 whole argument.",
+                "Leave blank to use the default. Placeholders: {cwd}, {farhelm_args}, {conversation}. Each must be \
+                 its own argument.",
             ),
             Field::Host => self.host(),
             Field::Destination => self.destination(),
@@ -412,7 +413,7 @@ impl Rows<'_> {
             )
         };
         let label = Field::Agent.label();
-        let help = HoverHelp::tooltip(format!("{label}: the value this template applies"));
+        let help = HoverHelp::tooltip(format!("Choose the {label} for this template"));
         let chosen = key(&chosen);
         let entries = options
             .iter()
@@ -464,10 +465,10 @@ impl Rows<'_> {
         if let Some(chosen) = &chosen
             && !options.iter().any(|(value, _)| value == chosen)
         {
-            options.push((chosen.clone(), format!("{} (not offered)", word(chosen))));
+            options.push((chosen.clone(), format!("{} (not supported)", word(chosen))));
         }
         let label = field.label();
-        let help = HoverHelp::tooltip(format!("{label}: the value this template applies"));
+        let help = HoverHelp::tooltip(format!("Choose the {label} for this template"));
         let id = format!("templates-{}", field.key());
         let drawn = self.drawn.clone();
         let control = if chosen.is_some() && (2..=MAX_SEGMENTS).contains(&options.len()) {
@@ -588,7 +589,7 @@ impl Rows<'_> {
         controls.push(
             hint(
                 "templates-model-hint",
-                "An empty input sets the agent's default model. Any other model text is kept.",
+                "Leave blank to use the agent's default model, or enter any model ID.",
                 self.palette,
             )
             .into_any_element(),
@@ -612,7 +613,7 @@ impl Rows<'_> {
             if fields.permissions == Some(None)
                 && fields.agent.is_some_and(LaunchHarness::is_retired)
             {
-                mode.push_str(" (reset)");
+                mode.push_str(" (reset to default)");
             }
             let stored = div()
                 .id("templates-incompatible-permission-mode")
@@ -713,7 +714,7 @@ impl Rows<'_> {
     /// "Choose a host" while none is chosen, as a newly added field or one that just left an environment starts.
     fn host_select(&self) -> AnyElement {
         let fields = &self.editor.draft.fields;
-        let help = HoverHelp::tooltip("Host: the installed machine this template applies");
+        let help = HoverHelp::tooltip("Host where sessions from this template will run");
         let options: Vec<SelectOption> = self
             .hosts
             .iter()
@@ -730,7 +731,7 @@ impl Rows<'_> {
         let mut select = Select::new("templates-host", "Host", help.clone(), Role::ComboBox)
             .options(options)
             .placeholder("Choose a host")
-            .retained("Unavailable host (retained)", help)
+            .retained("Previously saved host (unavailable)", help)
             .on_choose(move |identity, window, cx| {
                 let identity = identity.to_string();
                 with_editor(&drawn, window, cx, |editor, window, cx| {

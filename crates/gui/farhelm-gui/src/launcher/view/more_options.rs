@@ -69,9 +69,14 @@ impl Launcher {
                         &self.conversation,
                         label,
                         HoverHelp::tooltip(if waiting_for_registration {
-                            format!("{label}: the conversation to restart once the registration is available")
+                            format!(
+                                "The {label} to resume once this custom agent finishes loading."
+                            )
                         } else {
-                            format!("{label}: start {} on this conversation, this start only", harness_label(harness))
+                            format!(
+                                "Resume {} using this {label} (this launch only).",
+                                harness_label(harness)
+                            )
                         }),
                     ),
                     palette,
@@ -121,8 +126,8 @@ impl Launcher {
             {
                 fields.push(
                     help_line(
-                        "Farhelm will not capture this conversation after a named start, so Restart will not be \
-                         available.",
+                        "Farhelm won't be able to track this conversation when you enter an ID manually, so Restart \
+                         won't be available later.",
                         palette,
                     )
                     .into_any_element(),
@@ -142,8 +147,8 @@ impl Launcher {
                     &self.wrapper,
                     WRAPPER_LABEL,
                     HoverHelp::tooltip(
-                        "Wrapper prefix: Bash text before the launch command. Leave blank for none. Quotes and \
-                         expansions keep their shell meaning. There are no placeholders.",
+                        "Command or prefix run in Bash before the agent command. Leave blank for none. Quotes and \
+                         shell expansions work normally, and no placeholders are expanded.",
                     ),
                 )
                 .monospace(),
@@ -347,12 +352,11 @@ fn value_pill(id: &'static str, value: &HostText, mono: bool, palette: &theme::P
 fn required_conversation_help(harness: LaunchHarness) -> &'static str {
     match harness.agent_kind().stream_kind() {
         StreamKind::Grid => {
-            "Farhelm has no captured conversation to resume. Enter its ID or session file to restart here."
+            "Farhelm doesn't have a saved conversation to resume. Enter its ID or session file to restart it here."
         }
         StreamKind::DirectAgent => {
-            "Farhelm has no conversation it can resume for this session. Enter a conversation ID to restart on it \
-             here, with a launch whose agent can continue it; if a start or Restart could not continue a \
-             conversation, its error names the ID."
+            "Farhelm can't resume this session automatically. Enter a conversation ID to continue (if an earlier start \
+             or restart failed, check its error message for the ID)."
         }
     }
 }

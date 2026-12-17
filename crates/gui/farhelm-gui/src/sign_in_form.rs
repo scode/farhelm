@@ -87,7 +87,7 @@ impl SignInForm {
         }
         let Ok(path) = ApiPath::api(&["ssh-questions", &self.question.id]) else {
             self.problem = Some(HostText::from_host(
-                "This SSH question could not be addressed.",
+                "Couldn't send a reply for this SSH prompt.",
             ));
             cx.notify();
             return;
@@ -102,7 +102,7 @@ impl SignInForm {
             let value = field.text(cx);
             if value.len() > 1023 || value.contains('\0') {
                 self.problem = Some(HostText::from_host(
-                    "Enter an SSH answer of at most 1023 bytes.",
+                    "Response must be at most 1,023 bytes with no null characters.",
                 ));
                 cx.notify();
                 return;
@@ -189,7 +189,7 @@ impl Render for SignInForm {
                     "ssh-sign-in-answer",
                     field,
                     "Answer",
-                    HoverHelp::tooltip("Answer the host's question"),
+                    HoverHelp::tooltip("Enter your response to the SSH prompt"),
                 )))
                 .child(visibility)
         });

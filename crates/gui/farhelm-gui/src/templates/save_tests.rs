@@ -457,7 +457,7 @@ fn the_footer_offers_save_as_template_before_the_main_action(cx: &mut TestAppCon
 fn enter_saves_the_checked_fields_and_opens_the_new_template(cx: &mut TestAppContext) {
     let (mut helm, cx) = launcher_on(cx, codex_draft(), &[]);
     click(cx, "launcher-save-template");
-    assert!(painted(cx).contains("Choose which parts of this setup the template keeps"));
+    assert!(painted(cx).contains("Choose what to include in this template"));
     // Typed before any click: focus went to the name field when the panel opened.
     cx.simulate_input("my-codex");
     click(cx, "launcher-launch");

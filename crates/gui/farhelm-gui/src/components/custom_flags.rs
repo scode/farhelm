@@ -69,8 +69,8 @@ impl RenderOnce for CustomFlags {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let palette = theme::palette(cx);
         let help: SharedString = format!(
-            "Passed to {} instead of Farhelm's permission flags. You are responsible for ensuring they only change \
-             permissions. Farhelm does not check them, so this session counts as YOLO.",
+            "Passed to {} instead of Farhelm's permission flags. Make sure they only change \
+             permissions — Farhelm doesn't check them, so this session counts as YOLO.",
             self.agent
         )
         .into();

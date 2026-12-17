@@ -360,7 +360,7 @@ impl Editor {
             Button::new(
                 "credential-cancel",
                 "Cancel",
-                HoverHelp::tooltip("Discard this unsaved credential draft"),
+                HoverHelp::tooltip("Close without saving"),
                 Role::Button,
             )
             .tier(Tier::Ghost)
@@ -372,7 +372,7 @@ impl Editor {
         let save = Button::new(
             "credential-save",
             "Save",
-            HoverHelp::tooltip("Save this credential in the helm's state"),
+            HoverHelp::tooltip("Save this credential"),
             Role::Button,
         )
         .tier(Tier::Primary)
@@ -465,7 +465,7 @@ impl Render for Editor {
                 &self.name,
                 "Name",
                 HoverHelp::tooltip(
-                    "The name recipes use for this credential; it cannot be changed after it is saved",
+                    "How recipes and SSH hosts refer to this credential. Can't be changed after saving.",
                 ),
             )
             .height(px(choices::FIELD_HEIGHT)),
@@ -482,7 +482,7 @@ impl Render for Editor {
                 self.secret.input(),
                 "Token",
                 HoverHelp::tooltip(if replacing {
-                    "Paste a new value to replace the saved one; leave it empty to keep it"
+                    "Paste a new token to replace the saved one, or leave empty to keep the current one"
                 } else {
                     "Paste the value to save; Farhelm never shows it again"
                 }),
@@ -534,8 +534,8 @@ impl Render for Editor {
             ], cx))
             .child(storage_warning(
                 "credential-storage-warning",
-                "Farhelm stores these in plain text in this helm's state, on the machine the helm runs on. Anyone \
-                 who can read that folder can read them. Farhelm never shows a saved value again.",
+                "Farhelm stores this credential in plain text on the machine running the helm. Anyone who can read \
+                 Farhelm's data folder can read it. Once saved, Farhelm won't show the value again.",
                 cx,
             ))
             .children(in_use.then(|| {

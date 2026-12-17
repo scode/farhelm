@@ -92,7 +92,7 @@ pub(super) fn state_words(host: &HostView, status: &HostStatus, last_read: bool)
         words.push_str(&phase::hover(&host.state));
     }
     if last_read {
-        words.push_str("; last state read, host list refresh failed");
+        words.push_str(" (showing last known status — host refresh failed)");
     }
     if status.warned {
         words.push_str("; setup or update needs attention; open Hosts for details");
@@ -288,12 +288,11 @@ pub(super) fn hosts_name(updates: Updates) -> String {
     }
 }
 
-/// The Hosts control's hover help: its name with what it does, "Hosts: show host management" while no avatar has an
-/// update.
+/// The Hosts control's hover help: "Manage hosts" while no avatar has an update, or the update count with it.
 pub(super) fn hosts_help(updates: Updates) -> String {
     match updates.count {
-        0 => "Hosts: show host management".to_owned(),
-        _ => format!("{}; show host management", hosts_name(updates)),
+        0 => "Manage hosts".to_owned(),
+        _ => format!("{} — manage hosts", hosts_name(updates)),
     }
 }
 

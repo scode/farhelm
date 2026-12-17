@@ -253,7 +253,7 @@ fn failure_words(refusal: &Refusal) -> HostText {
         refusal.words.clone()
     } else {
         HostText::from_host(format!(
-            "{FAILURE_PREFIX} Farhelm could not take the request (HTTP {}).",
+            "{FAILURE_PREFIX} the request failed (HTTP {}).",
             refusal.status
         ))
     }
@@ -555,9 +555,7 @@ fn heading(palette: &Palette) -> impl IntoElement {
     let discord = Button::new(
         "feedback-discord",
         "Chat on Discord ↗",
-        HoverHelp::tooltip(
-            "Chat on Discord: talk with Farhelm's maintainer and other users in the open",
-        ),
+        HoverHelp::tooltip("Talk with Farhelm's maintainer and other users on Discord"),
         Role::Link,
     )
     .accessible_name("Chat on Discord (opens in your browser)")
@@ -688,10 +686,8 @@ impl Render for FeedbackDialog {
                 div().text_size(metrics::TEXT_MD).child(
                     Checkbox::new(
                         "feedback-reuse",
-                        "Re-use for future feedback",
-                        HoverHelp::tooltip(
-                            "Reuse: remember this contact on the helm after a successful send",
-                        ),
+                        "Reuse for future feedback",
+                        HoverHelp::tooltip("Save this contact info for future feedback once sent"),
                         Role::CheckBox,
                     )
                     .checked(self.reuse)
@@ -744,7 +740,7 @@ impl Render for FeedbackDialog {
                     &self.contact,
                     "How to reach you (optional)",
                     HoverHelp::tooltip(
-                        "How to reach you, if you want an answer: an email address or any other contact",
+                        "Optional email, handle, or other way to reach you if you'd like a reply",
                     ),
                 ),
                 palette,
@@ -762,9 +758,9 @@ impl Render for FeedbackDialog {
             "feedback-cancel",
             if sent { "Close" } else { "Cancel" },
             HoverHelp::tooltip(if sent {
-                "Close: your message was sent"
+                "Close this dialog"
             } else {
-                "Cancel: close without sending"
+                "Close without sending"
             }),
             Role::Button,
         )
@@ -779,7 +775,7 @@ impl Render for FeedbackDialog {
                 Button::new(
                     "feedback-send",
                     if sending { "Sending…" } else { "Send" },
-                    HoverHelp::tooltip("Send: deliver this message privately to the maintainer"),
+                    HoverHelp::tooltip("Send this message privately to the maintainer"),
                     Role::Button,
                 )
                 .tier(Tier::Primary)
@@ -810,7 +806,7 @@ impl Render for FeedbackDialog {
             })
             .close(
                 "Close send feedback",
-                HoverHelp::tooltip("Close: leave this feedback dialog"),
+                HoverHelp::tooltip("Close without sending"),
                 sending,
                 dismiss(weak),
             );

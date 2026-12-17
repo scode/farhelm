@@ -277,14 +277,14 @@ fn text(row: &SessionRow) -> HostSentence {
             "A host reboot or a Farhelm update ended this session's shell"
         }
         SessionStatus::Interrupted if restart::offered(row) => {
-            "A host reboot or a Farhelm update ended this session's agent; it needs an intentional restart"
+            "A host reboot or a Farhelm update ended this session's agent. Restart it when you're ready"
         }
         SessionStatus::Interrupted => {
             "A host reboot or a Farhelm update ended this session's agent"
         }
         _ => {
-            "This session's terminal is gone: it ended outside Farhelm (for example when its container was stopped), \
-             never started, or could not be found on its host"
+            "This session's terminal is no longer running — it may have exited outside Farhelm, never started, or been \
+             lost on the host"
         }
     };
     if let Some(reason) = restart::compatibility_refusal(row) {
@@ -307,9 +307,8 @@ fn text(row: &SessionRow) -> HostSentence {
     } else {
         ""
     };
-    let sentence = HostSentence::new("session-recovery-reason").text(format!(
-        "{lead}. Farhelm will wait for you to choose {restart}{replace} — "
-    ));
+    let sentence = HostSentence::new("session-recovery-reason")
+        .text(format!("{lead}. Choose {restart}{replace} to continue — "));
     restart::offer_clause(sentence, row, true, false)
         .text(".")
         .text(restart::verification_note(&row.info))
@@ -688,23 +687,23 @@ mod tests {
         assert_eq!(
             text(&row("resume", "claude", None)),
             format!(
-                "{ended}; it needs an intentional restart. Farhelm will wait for you to choose Restart or Replace — \
-                 restarting resumes this session's own conversation."
+                "{ended}. Restart it when you're ready. Choose Restart or Replace to continue — restarting resumes \
+                 this conversation."
             )
         );
         assert_eq!(
             text(&row("not_captured", "claude", None)),
             format!(
-                "{ended}. Farhelm will wait for you to choose Replace — Farhelm never captured this Claude session's \
-                 conversation, so Restart can't resume it; Replace starts the session over. (If you expected Restart \
-                 here, please send feedback from the Help (?) menu.)"
+                "{ended}. Choose Replace to continue — Farhelm never captured this Claude session's conversation, so \
+                 Restart can't resume it; Replace starts the session over. (If you expected Restart here, please send \
+                 feedback from the Help (?) menu.)"
             )
         );
         assert_eq!(
             text(&row("no_conversation_reporting", "generic", None)),
             format!(
-                "{ended}. Farhelm will wait for you to choose Replace — Farhelm has no conversation reporting for this \
-                 session's agent, so Replace starts it over."
+                "{ended}. Choose Replace to continue — Farhelm can't resume conversations for this agent, so Replace \
+                 starts over."
             )
         );
         let older_muse = json!({"kind": "agent", "selection": {"harness": "muse"},
@@ -712,31 +711,30 @@ mod tests {
         assert_eq!(
             text(&row("no_resume_command", "muse", Some(older_muse))),
             format!(
-                "{ended}. Farhelm will wait for you to choose Replace — this agent launch has no stored resume \
-                 command, so Replace starts it over."
+                "{ended}. Choose Replace to continue — this session can't be resumed, so Replace starts over."
             )
         );
         assert_eq!(
             text(&row("resume", "claude", Some(legacy(true)))),
             format!(
-                "{ended}; it needs an intentional restart. Farhelm will wait for you to choose Restart or Replace with \
-                 — restarting resumes this session's own conversation."
+                "{ended}. Restart it when you're ready. Choose Restart or Replace with to continue — restarting \
+                 resumes this conversation."
             )
         );
         assert_eq!(
             text(&row("not_captured", "claude", Some(legacy(true)))),
             format!(
-                "{ended}. Farhelm will wait for you to choose Replace with — Farhelm never captured this Claude \
-                 session's conversation, so Restart can't resume it; Replace with opens the launcher with its command \
-                 to start it over. (If you expected Restart here, please send feedback from the Help (?) menu.)"
+                "{ended}. Choose Replace with to continue — Farhelm never captured this Claude session's conversation, \
+                 so Restart can't resume it; Replace with opens the launcher with its command to start it over. (If \
+                 you expected Restart here, please send feedback from the Help (?) menu.)"
             )
         );
         let other = text(&row("no_resume_command", "claude", Some(legacy(false))));
         assert_eq!(
             other,
             format!(
-                "{ended}. Farhelm will wait for you to choose Replace with — this session has no stored resume \
-                 command. Use Replace with… to start it over."
+                "{ended}. Choose Replace with to continue — this session can't be resumed. Use Replace with… to start \
+                 over."
             )
         );
         assert!(!other.contains("Replace starts it over"));

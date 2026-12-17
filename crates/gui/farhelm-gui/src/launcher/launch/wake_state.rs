@@ -231,7 +231,7 @@ impl ResumeWait {
                 ObservationFailure::Provider => words.diagnosed,
                 ObservationFailure::SuspendedAgain => words.suspended_again,
                 ObservationFailure::Unavailable => {
-                    "The host is unavailable; wait for it to reconnect before launching"
+                    "This host is unavailable. Wait for it to reconnect before launching."
                 }
             });
         }
@@ -245,7 +245,7 @@ impl ResumeWait {
         let remaining = self.budget.remaining(now).unwrap_or_default();
         if remaining.is_zero() {
             let reason = if self.phase == Phase::Busy {
-                "The host stayed busy with another operation for 60 seconds; try again when it finishes"
+                "This host stayed busy for 60 seconds. Try again once the other action finishes."
             } else if self.checkout {
                 // A checkout that never saw its new connection cannot have allocated a folder or started a
                 // session. Keep the established checkout refusal even though the desktop app has only one

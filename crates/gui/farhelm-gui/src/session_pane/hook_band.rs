@@ -102,11 +102,8 @@ impl HookBand {
                     let known = band.known.current(cx);
                     known.saving = None;
                     if !matches!(settled.outcome, Outcome::Done(_)) {
-                        known.error = Some((
-                            settling,
-                            "Could not save hiding the hook setup prompt and hint. Try again."
-                                .into(),
-                        ));
+                        known.error =
+                            Some((settling, "Couldn't save your preference. Try again.".into()));
                     }
                     cx.notify();
                 });
@@ -153,7 +150,7 @@ pub(super) fn draw(
     let settings = Button::new(
         "hook-setup-band-settings",
         "Settings",
-        HoverHelp::tooltip("Open this agent's hook setup setting").below(),
+        HoverHelp::tooltip("Open Settings to enable conversation tracking for this agent").below(),
         Role::Button,
     )
     .tier(Tier::Primary)
@@ -166,7 +163,7 @@ pub(super) fn draw(
     let dismiss = Button::new(
         "hook-setup-band-dismiss",
         "Don't show again",
-        HoverHelp::tooltip("Hide the hook setup prompt and hint for this agent").below(),
+        HoverHelp::tooltip("Don't show this reminder again for this agent").below(),
         Role::Button,
     )
     .tier(Tier::Neutral)
@@ -208,8 +205,8 @@ pub(super) fn draw(
         trust_band::strip(ID, palette)
             .child(trust_band::copy(
                 "hook-setup-band-copy",
-                "Farhelm didn’t set up conversation hooks for this session. ",
-                "Restart is unavailable until Farhelm learns which conversation to resume.",
+                "Farhelm couldn't track this session's conversation automatically. ",
+                "Restart won't be available until Farhelm knows which conversation to resume.",
                 palette,
             ))
             .child(
@@ -277,8 +274,8 @@ mod tests {
         assert_eq!(
             copy.value.as_deref(),
             Some(
-                "Farhelm didn’t set up conversation hooks for this session. \
-                  Restart is unavailable until Farhelm learns which conversation to resume."
+                "Farhelm couldn't track this session's conversation automatically. \
+                  Restart won't be available until Farhelm knows which conversation to resume."
             )
         );
         assert!(

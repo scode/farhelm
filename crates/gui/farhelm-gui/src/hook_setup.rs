@@ -107,7 +107,7 @@ impl HookAgent {
     pub(crate) fn consent(self) -> String {
         let agent = self.name();
         format!(
-            "Farhelm changes {agent}'s own configuration on every machine where it starts {agent}. The change stays on each machine. The hooks also run in {agent} sessions outside Farhelm, where they only answer the agent."
+            "Farhelm installs its hooks in {agent}'s configuration on every host where you start it, and they stay installed afterward. Outside Farhelm, {agent} still invokes them, and they quietly do nothing."
         )
     }
 

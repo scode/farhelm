@@ -121,13 +121,12 @@ pub(super) fn row_detail_ink(
 /// gear is drawn larger in its tile; the old dialogs differed).
 const TILE_GLYPH: f32 = 14.;
 
-/// The header's summary, the old dialog's words.
-const SUMMARY: &str = "Saved edits to combine in the session launcher";
+/// The header's summary.
+const SUMMARY: &str = "Saved setups to apply or combine in the session launcher";
 
-/// The header Close's name (the old dialog's words) and its hover help (this app's, saying what a close asks).
+/// The header Close's name and hover help.
 const CLOSE_LABEL: &str = "Close templates";
-const CLOSE_HELP: &str =
-    "Close Templates. If you edited the template, you can save or discard your changes.";
+const CLOSE_HELP: &str = "Close Templates";
 
 /// How long a deletion's Undo is offered: R-F116A's "about ten seconds", the old notice's 10,000 ms.
 pub(super) const UNDO_FOR: Duration = Duration::from_secs(10);
@@ -151,7 +150,7 @@ impl Hint {
                 super::QUICK_LAUNCH_SHORTCUT_NAME
             ),
             Hint::NumberKey => format!(
-                "Give a template a number key with the key button beside its ⚡; {} launches it directly.",
+                "Assign a number shortcut with the key button next to ⚡. Press {} to launch it directly.",
                 super::number_key_name("number")
             ),
         }
@@ -161,11 +160,10 @@ impl Hint {
 /// The help paragraph above the panes, the old dialog's words with this platform's chords.
 fn help_text() -> String {
     format!(
-        "A template is a named set of launcher edits. In New session, type tl:name to apply one; it changes only the \
-         fields it sets. Templates stack, the later one winning: tl:my-claude then tl:webbuilder starts Claude in a \
-         managed checkout of acme/web on build-box. ⚡ marks the template {} launches directly; a number key launches \
-         its template with {}. A number key can hold a partial template; press {} and then several keys to combine \
-         them, Enter to launch.",
+        "Templates save reusable session settings and only change the fields they include. Type tl:name in the \
+         session launcher to apply one, or stack several so later ones override earlier ones. Mark one template with \
+         ⚡ to quick-launch it with {}, or assign number shortcuts for {}. Press {}, type names or number keys, and \
+         hit Enter to combine partial templates in one launch.",
         super::QUICK_LAUNCH_SHORTCUT_NAME,
         super::number_key_name("number"),
         super::SEQUENCE_PREFIX_NAME,
@@ -262,9 +260,11 @@ impl Write {
     fn unread(self) -> &'static str {
         match self {
             Write::Mark => {
-                "The quick-launch mark was not saved; shortcut bindings could not be read: "
+                "Couldn't save the quick-launch mark because your shortcuts couldn't be loaded: "
             }
-            Write::Keys => "The number key was not saved; shortcut bindings could not be read: ",
+            Write::Keys => {
+                "Couldn't save the number shortcut because your shortcuts couldn't be loaded: "
+            }
         }
     }
 }
@@ -753,12 +753,12 @@ impl TemplatesDialog {
             .map(|names| names.iter().map(String::as_str).collect());
         self.status = taken_refusal(&template.name, names.as_deref()).map(|_| match names {
             None => editor::said(
-                "The template list could not be read, so Undo cannot check that the deleted template's name is \
-                 still free; try again once it is back",
+                "Couldn't load the template list to check if that name is still free. Try again once templates are \
+                 available.",
             ),
-            Some(_) => editor::said("Another template is now named ")
+            Some(_) => editor::said("Can't restore ")
                 .host(&HostText::from_host(template.name.clone()))
-                .text(", so the deleted template cannot be restored under that name"),
+                .text(" because another template already uses that name."),
         });
         cx.notify();
         if self.status.is_some() {
@@ -1253,7 +1253,7 @@ impl Render for KeyMenu {
                 Icon::Templates,
                 super::number_key_name(key),
                 HoverHelp::tooltip(format!(
-                    "Give this template {}",
+                    "Assign {} to this template",
                     super::number_key_name(key)
                 )),
                 Role::MenuItem,
@@ -1366,7 +1366,7 @@ impl Render for TemplatesDialog {
         let new_template = Button::new(
             "templates-new",
             "+ New template",
-            HoverHelp::tooltip("Start a new template. If you edited the open one, you can save or discard your changes."),
+            HoverHelp::tooltip("Create a new template"),
             Role::Button,
         )
         .tier(Tier::Neutral)
@@ -1527,9 +1527,7 @@ impl Render for TemplatesDialog {
                         Button::new(
                             "templates-undo",
                             "Undo",
-                            HoverHelp::tooltip(
-                                "Restore the deleted template if its old name is still free",
-                            ),
+                            HoverHelp::tooltip("Restore the deleted template"),
                             Role::Button,
                         )
                         .tier(Tier::Neutral)

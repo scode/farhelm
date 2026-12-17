@@ -1538,7 +1538,10 @@ fn answer_new_reads(
             })
         };
         let banner = visible("launcher-banner").and_then(|node| node.label.as_deref());
-        if banner != Some("custom-work needs more choices before it can launch. Complete it above.")
+        if banner
+            != Some(
+                "custom-work needs a few more settings before it can launch. Fill them in above.",
+            )
             || visible("launcher-custom-model-row").is_none()
             || !visible("launcher-custom-acme-code")
                 .is_some_and(|chip| chip.toggled == Some(gpui::Toggled::False))
@@ -1765,7 +1768,7 @@ fn expect_custom_registration_deleted(
     let expected = match tab {
         Tab::Agent => "Not launched. The selected custom agent is no longer registered",
         Tab::Command => {
-            "Not launched. The custom agent registration was deleted. Choose Custom to keep using this command."
+            "Not launched. This custom agent was deleted. Choose Custom to keep running this command."
         }
     };
     let refusal = window.driver_nodes().iter().find(|node| {
@@ -2137,7 +2140,8 @@ fn wait_for_repository_history_failure(
 ) {
     if !window.driver_nodes().iter().any(|node| {
         node.element_id.as_deref() == Some("launcher-search-message")
-            && node.label.as_deref() == Some("Couldn't load recent repositories; enter owner/repo")
+            && node.label.as_deref()
+                == Some("Couldn't load recent repositories. Type owner/repo directly.")
             && !node.visible_bounds.is_empty()
     }) {
         state.after.set(Some(wait_for_repository_history_failure));
@@ -2333,7 +2337,7 @@ fn wait_for_stale_choice_warning(
     let visible_warning = nodes.iter().any(|node| {
         node.element_id.as_deref() == Some("launcher-search-refusal")
             && node.label.as_deref()
-                == Some("That choice is no longer available; choose a current result")
+                == Some("That option is no longer available. Pick another from the list.")
             && !node.visible_bounds.is_empty()
     });
     if !visible_warning {
@@ -2576,8 +2580,8 @@ fn wait_for_stale_permanent_refusal(
     } else {
         (
             "launcher-yolo-setting-saved",
-            "now starts YOLO sessions without asking. The launch changed while the setting was saved. \
-             Review the form before launching again.",
+            "will now start YOLO sessions without asking. Your session settings changed while \
+             saving, so review them before launching.",
         )
     };
     let nodes = window.driver_nodes();

@@ -62,10 +62,10 @@ const UNAVAILABLE_ID: &str = "tensorlake-ssh-key-unavailable";
 const ERROR_ID: &str = "tensorlake-ssh-key-error";
 /// The line under a refusal once the read after it found no key, and its words.
 const TRY_AGAIN_ID: &str = "tensorlake-ssh-key-try-again";
-const TRY_AGAIN: &str = "No key has appeared since. Press Create SSH key to try again.";
+const TRY_AGAIN: &str = "The SSH key still hasn't been created. Try Create SSH key again.";
 
 /// The old words.
-pub(super) const HELP: &str = "Farhelm reaches sandboxes over SSH with a key of its own, kept in this helm's state. Register it \
+pub(super) const HELP: &str = "Farhelm connects to Tensorlake sandboxes over SSH using its own key. Register it \
                     once with your Tensorlake account by running the command below on any machine where Tensorlake's \
                     tl CLI is signed in.";
 const NOT_CREATED: &str = "This helm has no SSH key for Tensorlake yet.";
@@ -216,7 +216,7 @@ impl SshKey {
             text,
             "Copy",
             HoverHelp::tooltip(
-                "Copy: the command that registers Farhelm's SSH key with your Tensorlake account",
+                "Copy the command that registers Farhelm's SSH key with your Tensorlake account",
             ),
         )
         .on_copy(move |cx| copied.update(cx, |copied, cx| copied.confirm(&raw, cx)))
@@ -239,7 +239,7 @@ impl Render for SshKey {
                     format!("{ID}-create"),
                     "Create SSH key",
                     HoverHelp::tooltip(
-                        "Create the SSH key Farhelm uses for Tensorlake sandboxes, in this helm's state",
+                        "Generate the SSH key Farhelm uses to connect to Tensorlake sandboxes",
                     ),
                     Role::Button,
                 )

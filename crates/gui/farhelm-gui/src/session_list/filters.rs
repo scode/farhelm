@@ -96,7 +96,7 @@ const EMPTY_ACTIONS_GAP: (f32, f32) = (8., 12.);
 
 /// The sentence an empty answer gets when the helm's cap cut the listing: it can claim only what the helm could read.
 pub(crate) const CUT_SENTENCE: &str =
-    "No matches among the sessions that could be read — the list could not be read to the end";
+    "No matches found in the loaded sessions (the full list couldn't be loaded).";
 
 // ---- The query -----------------------------------------------------------------------------------------------------
 
@@ -145,7 +145,7 @@ const ROWS: [Segment; 4] = [
     Segment {
         word: Some("idle"),
         label: "Idle",
-        help: "Show live sessions whose agents are at rest",
+        help: "Show running sessions whose agents are idle",
         lead: "No idle sessions",
     },
 ];
@@ -562,7 +562,7 @@ pub(crate) fn row(
         RadioGroup::new(
             "session-status",
             "Session status",
-            HoverHelp::tooltip("Session status: show only the sessions in one status").below(),
+            HoverHelp::tooltip("Filter sessions by status").below(),
             Role::RadioGroup,
         )
         .small_segments()

@@ -182,7 +182,7 @@ fn a_missing_choice_stays_visible_until_another_is_chosen(cx: &mut TestAppContex
     );
     assert_eq!(
         label_of(cx, "recipe-github-missing").as_deref(),
-        Some("The selected GitHub credential is unavailable. Choose another or None.")
+        Some("The selected GitHub token is no longer available. Choose another or None.")
     );
 
     open_list(cx, "recipe-github");

@@ -99,7 +99,7 @@ use crate::session::{self, PerSession};
 
 /// The badge's and the details bar's hover help for a suspended environment, the old `.status-badge`'s tooltip.
 pub(super) const SUSPENDED_HELP: &str =
-    "Suspended: this session's environment is frozen; Resume continues its processes";
+    "Suspended — processes are paused and will pick up where they left off when you resume";
 
 /// The badge's word.
 pub(super) const SUSPENDED: &str = "Suspended";
@@ -589,7 +589,7 @@ pub(super) fn stop_note(ui: ProviderUi, program: Option<&str>) -> String {
         None => "The closed tabs stay closed.".into(),
     };
     format!(
-        "{} Stop and suspend freezes the remaining processes; they continue on Resume. {closed}",
+        "{} Stop and suspend pauses the remaining processes until you resume. {closed}",
         ui.stop_help()
     )
 }

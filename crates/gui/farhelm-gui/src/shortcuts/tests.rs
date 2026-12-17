@@ -145,14 +145,18 @@ fn each_platform_shows_only_its_own_forms_with_new_on_the_mac_alone() {
         (
             "Launching",
             "In a sequence: type a template name",
-            "Characters (digits continue a word)",
+            "Letters / digits",
         ),
-        ("Launching", "In a sequence: queue the word", "Space"),
-        ("Launching", "In a sequence: complete a unique name", "Tab"),
-        ("Launching", "In a sequence: edit the word", "Backspace"),
+        ("Launching", "In a sequence: queue typed template", "Space"),
         (
             "Launching",
-            "In a sequence: add a numbered template (no word in progress)",
+            "In a sequence: autocomplete template name",
+            "Tab",
+        ),
+        ("Launching", "In a sequence: edit typed name", "Backspace"),
+        (
+            "Launching",
+            "In a sequence: add a numbered template",
             "1–9, 0",
         ),
     ];
@@ -170,7 +174,7 @@ fn each_platform_shows_only_its_own_forms_with_new_on_the_mac_alone() {
     linux.extend(owned(&[
         (
             "Launching",
-            "In a sequence: add a numbered template after any unfinished word",
+            "In a sequence: add a numbered template while typing",
             "Ctrl+Shift+0–9",
         ),
         (
@@ -205,7 +209,7 @@ fn each_platform_shows_only_its_own_forms_with_new_on_the_mac_alone() {
     mac.extend(owned(&[
         (
             "Launching",
-            "In a sequence: add a numbered template after any unfinished word",
+            "In a sequence: add a numbered template while typing",
             "⌘0–9",
         ),
         ("Launching", "In a sequence: add the ⚡ template", "⌘P"),
@@ -301,8 +305,7 @@ fn runs(platform: Platform, name: &Name) -> Runs {
         }
         // The armed sequence recognizes the same physical number chords as direct launch.
         Name::Words(
-            "Launch a numbered template"
-            | "In a sequence: add a numbered template after any unfinished word",
+            "Launch a numbered template" | "In a sequence: add a numbered template while typing",
         ) => Runs::NumberKeys,
         Name::Words("Templates") => action(&TemplateList),
         // The ⚡ chord inside an armed sequence is the same chord: the sequence's key rules read it from the constants

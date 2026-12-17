@@ -76,11 +76,12 @@ pub(super) const LEFTOVERS_LABEL: &str = "Containers not on this helm";
 pub(super) const HELP: &str = "Containers run on your Linux hosts with rootless Podman, cgroup v2 and the systemd cgroup manager. \
                     Suspend keeps their memory in use.";
 /// The leftovers' help, the old words.
-pub(super) const LEFTOVERS_HELP: &str = "These containers have no completed session on this helm. Interrupted launch resources \
-                              remain here for explicit cleanup. Nothing is deleted automatically.";
+pub(super) const LEFTOVERS_HELP: &str = "Containers on your hosts that aren't tied to any session here (for example, \
+                              left behind by an interrupted launch). Farhelm never deletes them automatically — remove \
+                              them here when you're done with them.";
 /// A container host's state before any check of its current address has passed or failed: the helm's own words for it
 /// (`places` in `crates/farhelm-helm/src/environment/podman.rs`), which the old section showed.
-const NEEDS_CHECK: &str = "this host needs a Podman check";
+const NEEDS_CHECK: &str = "Needs a Podman check";
 
 /// A host at an address, as a round remembers the checks it asked for: a retarget is a different address, which the
 /// helm checks afresh, so it is asked about again.
@@ -315,7 +316,7 @@ impl Containers {
         )
         .cancel_answer(Answer::new(
             "Cancel",
-            HoverHelp::tooltip("Cancel: keep this container"),
+            HoverHelp::tooltip("Keep this container"),
             Tier::Neutral,
         ))
         .loud()
@@ -503,7 +504,7 @@ impl Render for Containers {
                     .into_any_element(),
             ],
             (None, Hosts::Reading) => vec![
-                Self::status("containers-hosts-reading", "Reading container hosts…", cx)
+                Self::status("containers-hosts-reading", "Loading container hosts…", cx)
                     .into_any_element(),
             ],
             (None, Hosts::Unreadable(reason)) => {
@@ -526,7 +527,7 @@ impl Render for Containers {
             (None, None) => vec![
                 Self::status(
                     "containers-leftovers-reading",
-                    "Reading container leftovers…",
+                    "Checking for other containers…",
                     cx,
                 )
                 .into_any_element(),

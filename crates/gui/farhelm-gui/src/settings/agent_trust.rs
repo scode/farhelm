@@ -52,25 +52,23 @@ const CAUTION_GAP: f32 = 8.;
 
 pub(super) const CAUTION_ID: &str = "settings-claude-trust-caution";
 pub(super) const CAUTION_TITLE: &str = "How this works, and why it's off by default";
-const CLAUDE_TRUST_RISK: &str = "The repository's Claude hooks and commands can run, as when you answer Yes. In a folder you choose, \
-     the trust entry stays after the session ends. When Farhelm adds trust on the first launch in a new managed checkout, \
-     it tries to remove the entry when it archives the checkout.";
-const FLAG_TRUST_RISK: &str = "As when you approve it yourself, repository hooks, settings and commands are then trusted. This \
-     is why the switch is off by default.";
-const TRUST_LAUNCHES: &str = "On local hosts, SSH hosts and persistent hosts created with Add host, this setting applies \
-     to structured launches. It covers New, Clone, Restart with, Replace with, Replace as guarded instead and launches an agent \
-     requests, including a folder the agent chooses for a request Farhelm approves without asking. Structured launches \
-     in a session's own sandbox or container trust the workspace by default. Plain Restart and any Replace that reuses the saved \
-     command keep the saved trust choice.";
+const CLAUDE_TRUST_RISK: &str = "Just like answering Yes yourself, this lets the repository's Claude hooks and commands run. For a \
+     folder you pick, that trust entry stays after the session ends. For a new managed checkout, Farhelm \
+     tries to remove the entry when the checkout moves to trash.";
+const FLAG_TRUST_RISK: &str = "This lets the repository's hooks, settings, and commands run just as if you approved them yourself. \
+     That's why it's off by default.";
+const TRUST_LAUNCHES: &str = "Applies to sessions started through Farhelm on local and remote hosts, including sessions an agent asks \
+     to start. Sandbox and container sessions trust their folder by default, and restarting a session keeps \
+     its original trust setting.";
 pub(super) const CAUTION: [&str; 3] = [
-    "Claude has no supported way to do this. Farhelm edits the settings file selected by the login shell \
-     (normally ~/.claude.json on the session's host), which also holds sign-in and per-folder state. \
-     Farhelm replaces the file in one step, changing only the folder's trust key. A wrapper can start Claude \
-     with a different file, in which case Claude may still ask.",
-    "A Claude session exiting at the same instant can rarely undo Farhelm's edit or lose one of its \
-     own updates. Any Claude update can change the file or its locking without notice: the edit may \
-     stop working, so Claude asks again, or collide with Claude's writes. Farhelm cannot detect every \
-     such change. This is best effort; Farhelm cannot promise it stays safe across Claude versions.",
+    "Claude has no supported way to pass folder trust at launch, so Farhelm edits Claude's settings file \
+     directly (usually ~/.claude.json on the host), updating only that folder's trust entry. That file also \
+     holds your sign-in and per-folder state. If a wrapper points Claude at a different file, Claude may \
+     still ask.",
+    "Because this edits Claude's own file, a Claude session exiting at the exact same moment can occasionally \
+     overwrite Farhelm's edit or lose its own update. Future Claude updates could also change the file format \
+     or locking without warning, breaking this or colliding with Claude's writes. Treat this as best effort — \
+     Farhelm can't guarantee it will stay safe across Claude versions.",
     CLAUDE_TRUST_RISK,
 ];
 
@@ -240,10 +238,9 @@ impl TrustAgent {
     fn mechanism(self) -> &'static str {
         match self {
             TrustAgent::Claude => {
-                "When you choose Claude Code as the agent, Farhelm marks the folder trusted in Claude's settings file \
-                 before it starts. This also applies when you start Claude Code in a new managed checkout. Farhelm \
-                 skips your home directory and its parents, including /. Claude's trust covers everything inside \
-                 those directories, so Claude may still ask there."
+                "Before starting Claude Code, Farhelm marks the session's folder (including a new managed checkout) \
+                 as trusted in Claude's settings file. It skips your home folder and its parent folders, including /, \
+                 because trusting them would trust everything inside them, so Claude may still ask there."
             }
             TrustAgent::Codex => {
                 "Farhelm passes Codex the trust answer in a temporary per-session profile in its configuration \
@@ -282,9 +279,9 @@ impl TrustAgent {
     fn caveat(self) -> Option<&'static str> {
         match self {
             TrustAgent::Antigravity => Some(
-                "For this launch, the option replaces Antigravity's saved list of trusted folders. Farhelm makes a \
-                 best-effort check for --settings or --settings=… in Custom permission flags and skips its own option \
-                 when it finds one.",
+                "For sessions started with this on, Farhelm's --settings option overrides Antigravity's saved list of \
+                 trusted folders for that session. If you pass your own --settings flag in Custom permission flags, \
+                 Farhelm tries to detect it and leaves yours alone.",
             ),
             TrustAgent::Claude | TrustAgent::Codex | TrustAgent::Muse | TrustAgent::Pi => None,
         }
@@ -347,8 +344,8 @@ impl TrustAgent {
     /// `--profile` once Codex deprecated the `-c` override that carried it, so its band no longer says flag.
     pub(crate) fn band_words(self) -> Option<BandWords> {
         // Muse's explanation after its lead.
-        const FLAG: &str = "Farhelm can answer it through a command-line flag. It's off by \
-                            default because repository hooks, settings and commands are then trusted.";
+        const FLAG: &str = "Farhelm can answer it with a launch flag. It's off by default \
+                            because that trusts the repository's hooks, settings, and commands.";
         match self {
             TrustAgent::Claude => Some(BandWords {
                 lead: "Claude asks this for every new folder. ",
@@ -356,29 +353,30 @@ impl TrustAgent {
                        so Farhelm would have to edit Claude's own settings file, which comes with caveats.",
                 settings: "Settings and caveats",
                 settings_help: "Open Claude's folder-trust setting and its caveats",
-                dismiss_help: "Stop showing this note for every session; Settings can turn it back on",
+                dismiss_help: "Hide this note in all sessions. You can turn it back on in Settings.",
             }),
             TrustAgent::Codex => Some(BandWords {
                 lead: "Codex asks about trust for this folder. ",
-                rest: "Farhelm can answer it in the settings it gives Codex for each session. It's off by default \
-                       because repository hooks, settings and commands are then trusted.",
+                rest: "Farhelm can answer it in Codex's per-session settings. It's off by default \
+                       because that trusts the repository's hooks, settings, and commands.",
                 settings: "Settings",
                 settings_help: "Open Settings at the Codex folder-trust switch",
-                dismiss_help: "Stop showing this Codex note for every session; Settings can turn it back on",
+                dismiss_help: "Hide this Codex note in all sessions. You can turn it back on in Settings.",
             }),
             TrustAgent::Muse => Some(BandWords {
                 lead: "Muse asks about trust for this folder. ",
                 rest: FLAG,
                 settings: "Settings",
                 settings_help: "Open Settings at the Muse workspace-trust switch",
-                dismiss_help: "Stop showing this Muse note for every session; Settings can turn it back on",
+                dismiss_help: "Hide this Muse note in all sessions. You can turn it back on in Settings.",
             }),
             TrustAgent::Antigravity => Some(BandWords {
                 lead: "Antigravity asks whether to trust this folder. ",
-                rest: "Farhelm can skip this question for plain folders and managed checkouts. It's off by default because repository hooks, settings and commands are then trusted.",
+                rest: "Farhelm can skip this question when starting sessions. It's off by default \
+                       because that trusts the repository's hooks, settings, and commands.",
                 settings: "Settings",
                 settings_help: "Open Settings at the Antigravity workspace trust switch",
-                dismiss_help: "Stop showing this Antigravity note for every session. Settings can turn it back on.",
+                dismiss_help: "Hide this Antigravity note in all sessions. You can turn it back on in Settings.",
             }),
             TrustAgent::Pi => None,
         }
@@ -472,7 +470,7 @@ pub(super) fn block(
         .focus(&trust.focus);
     let failure = configured::failure(
         agent.error_id(),
-        format!("Could not save or read {} trust settings: ", agent.name()),
+        format!("Could not load or save {} trust settings: ", agent.name()),
         &trust.state,
         cx,
     );

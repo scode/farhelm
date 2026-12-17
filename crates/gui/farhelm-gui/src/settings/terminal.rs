@@ -57,7 +57,7 @@ use crate::operations::Command;
 /// The radio group's element id; each option is drawn under `settings-terminal-links-<its label>`.
 pub(super) const ID: &str = "settings-terminal-links";
 pub(super) const LABEL: &str = "Terminal web links";
-pub(super) const TOOLTIP: &str = "What a click on a web link in a terminal does, for this helm";
+pub(super) const TOOLTIP: &str = "Choose what happens when you click a web link in a terminal";
 
 /// The failure line's element id.
 pub(super) const ERROR_ID: &str = "settings-terminal-links-error";
@@ -69,7 +69,7 @@ const FIELD: &str = "terminal_link_click";
 pub(super) const HELP: &str = "This choice does not change file downloads.";
 
 /// The line under the group after the helm refused a save, the old app's words.
-const FAILURE: &str = "Could not save how terminal links are clicked. Try again.";
+const FAILURE: &str = "Could not save the terminal link setting. Try again.";
 
 /// The failure line's gap under the group: a description's gap under its own label (`.setting-group`), so the line
 /// reads as the group's.
@@ -103,19 +103,19 @@ impl LinkClick {
 pub(super) const CHOICES: [(LinkClick, &str, &str); 3] = [
     (
         LinkClick::Intercept,
-        "Open in Farhelm, don't pass the click on",
-        "Farhelm opens the link once. The program does not receive that click or a drag starting there.",
+        "Open in Farhelm only",
+        "Farhelm opens the link. The terminal program doesn't receive the click or a drag starting on it.",
     ),
     (
         LinkClick::Both,
-        "Open in Farhelm and also pass the click on",
+        "Open in Farhelm and pass click to program",
         "Use this when the program needs link clicks. A program that opens links itself may open a second tab.",
     ),
     (
         LinkClick::Program,
-        "Pass the click on only",
-        "Let the program handle links. Farhelm does not open them; without mouse reporting, clicking a link does \
-         nothing.",
+        "Pass click to program only",
+        "Let the terminal program handle links. Farhelm won't open them, so clicking a link does nothing if the \
+         program doesn't use mouse reporting.",
     ),
 ];
 
@@ -195,8 +195,8 @@ pub(super) const TUNNEL_LABEL: &str = "Allow tunnels from remote sessions";
 pub(super) const TUNNEL_TOOLTIP: &str = "Open a remote session's localhost links through this Mac";
 
 /// The help under the switch, the old words.
-pub(super) const TUNNEL_HELP: &str = "Open a remote session's localhost links through this Mac. Turning this off closes every \
-                           open tunnel. The next tunnel asks again.";
+pub(super) const TUNNEL_HELP: &str = "Open localhost links from remote sessions through this Mac. Turning this off closes \
+                           all open tunnels, and Farhelm will ask again next time.";
 
 /// The tunnel switch's state in the open dialog (see the module docs for its two directions).
 pub(super) struct TunnelConsent {

@@ -448,9 +448,9 @@ impl Row {
             // A template or model of an experimental integration explains the badge its row carries, as the agent
             // type's row does.
             Row::Template(_) if self.experimental(collections) => {
-                format!("Apply this template's settings to the draft. {EXPERIMENTAL_HINT}")
+                format!("Apply this template's settings. {EXPERIMENTAL_HINT}")
             }
-            Row::Template(_) => "Apply this template's settings to the draft".to_owned(),
+            Row::Template(_) => "Apply this template's settings".to_owned(),
             Row::Model { .. } | Row::HistoryModel { .. } if self.experimental(collections) => {
                 format!("Use this model for the session. {EXPERIMENTAL_HINT}")
             }
@@ -950,13 +950,13 @@ fn empty_message(
         ("Choose a harness first", true)
     } else {
         match scope {
-            Scope::All => ("Type a search or clear the search box to launch", false),
+            Scope::All => ("Type to filter options, or clear this box to launch", false),
             Scope::Name => ("Type a session name after name:", false),
             Scope::Host => ("No host matches", true),
             Scope::Harness => ("No harness matches", true),
             Scope::Model if catalog_pending => ("Loading models…", false),
             Scope::Model => (
-                "No model matches; enter a custom model ID in the model field",
+                "No model matches. Enter a custom model ID in the Model field instead.",
                 true,
             ),
             Scope::Effort => ("No effort matches", true),
@@ -974,10 +974,13 @@ fn empty_message(
 pub(super) fn repository_empty_message(query: &str, history: &RepositoryHistory) -> Message {
     use RepositoryHistory::*;
     let (text, warning) = match (query.trim().is_empty(), history) {
-        (_, Failed) => ("Couldn't load recent repositories; enter owner/repo", true),
+        (_, Failed) => (
+            "Couldn't load recent repositories. Type owner/repo directly.",
+            true,
+        ),
         (true, _) | (_, NotAsked) => ("Type owner/repo to choose a repository", false),
         (false, Loading) => ("Loading repositories…", false),
-        (false, Loaded(_)) => ("No repository matches; enter owner/repo", true),
+        (false, Loaded(_)) => ("No repository matches. Type owner/repo directly.", true),
     };
     Message { text, warning }
 }

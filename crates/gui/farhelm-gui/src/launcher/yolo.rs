@@ -67,17 +67,18 @@ impl YoloReason {
                     .to_owned()
             }
             YoloReason::ChosenPermission => {
-                "Farhelm treats this launch as YOLO. A guarded or approval mode is available for a new launch."
+                "This session is set to YOLO mode. This agent also supports a guarded or approval mode."
                     .to_owned()
             }
             YoloReason::OnlyMode(harness) => {
                 let name = harness_label(harness);
                 format!(
-                    "Farhelm treats every {name} permission choice as YOLO."
+                    "{name} has no non-YOLO mode, so Farhelm treats all {name} sessions as YOLO."
                 )
             }
             YoloReason::Asserted => {
-                "This command was asserted to bypass its safety checks.".to_owned()
+                "You marked this command as running in YOLO mode (bypassing safety checks)."
+                    .to_owned()
             }
         }
     }

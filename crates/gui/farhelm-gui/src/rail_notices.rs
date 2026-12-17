@@ -133,10 +133,7 @@ pub(crate) fn bell_label(unread: usize) -> String {
 
 /// The bell's hover help: its name, then what it opens, as the old toggle's tooltip.
 pub(crate) fn bell_help(unread: usize) -> String {
-    format!(
-        "{}; open notices about your hosts and Farhelm",
-        bell_label(unread)
-    )
+    format!("Notifications ({unread} unread). Click to view host and app notifications.")
 }
 
 /// The bell's ink: the inverse ink on the open look's accent fill, the strong red while something is unread
@@ -291,7 +288,7 @@ impl NoticesButton {
             });
         });
         if !sent {
-            let words = HostText::from_host("The connection to the helm is unavailable.");
+            let words = HostText::from_host("Not connected to the helm.");
             NoticesPanel::announcement_refused(view, Some(words), cx);
         }
     }
@@ -569,8 +566,7 @@ impl Render for NoticesPanel {
         let clear = Button::new(
             CLEAR_ID,
             "Clear resolved",
-            HoverHelp::tooltip("Remove only the resolved notifications shown in this panel")
-                .beside_menu(),
+            HoverHelp::tooltip("Remove resolved notifications").beside_menu(),
             Role::Button,
         )
         .tier(Tier::Neutral)
@@ -580,7 +576,7 @@ impl Render for NoticesPanel {
         let close = Button::new(
             CLOSE_ID,
             "Close",
-            HoverHelp::tooltip("Close notifications and mark the shown items read").beside_menu(),
+            HoverHelp::tooltip("Close and mark shown notifications as read").beside_menu(),
             Role::Button,
         )
         .tier(Tier::Neutral)
@@ -724,7 +720,7 @@ fn entry(
             return feedback_notice_entry(
                 notice,
                 title,
-                "Programs Farhelm starts, such as ssh, used the PATH the app started with for that launch.",
+                "Programs Farhelm runs (like ssh) fell back to the app's default PATH for this launch.",
                 "This should only happen if an interactive login shell takes more than 5 seconds to start. Please send feedback if you see this.",
                 button,
                 bell,
@@ -773,7 +769,7 @@ fn entry(
         .child(
             div()
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(title.text(": trash could not be freed")),
+                .child(title.text(": couldn't clean up trash")),
         )
         .when(notice.resolved, |content| {
             content.child(div().font_weight(FontWeight::SEMIBOLD).child("Resolved"))
@@ -844,7 +840,7 @@ fn announcement_entry(
             let open = Button::new(
                 format!("rail-notice-open-announcements-{id}"),
                 "Open Announcements",
-                HoverHelp::tooltip("Read the pending Farhelm announcements").beside_menu(),
+                HoverHelp::tooltip("Read new announcements").beside_menu(),
                 Role::Button,
             )
             .tier(Tier::Neutral)
@@ -884,15 +880,15 @@ fn session_limit_entry(
             )
         } else {
             format!(
-                "This host has more than {LIST_SESSIONS_CAP} sessions. The list shows only its newest {LIST_SESSIONS_CAP}; Farhelm cannot reach the others."
+                "This host has more than {LIST_SESSIONS_CAP} sessions. Only the newest {LIST_SESSIONS_CAP} are shown — older ones aren't accessible in Farhelm."
             )
         }
     } else {
         title = title.text("Farhelm session limit reached");
         if notice.resolved {
-            format!("The list across your hosts showed only {LIST_SESSIONS_CAP} sessions.")
+            format!("Farhelm showed only {LIST_SESSIONS_CAP} sessions across all hosts.")
         } else {
-            format!("The list across your hosts shows only {LIST_SESSIONS_CAP} sessions.")
+            format!("Farhelm shows only {LIST_SESSIONS_CAP} sessions across all hosts.")
         }
     };
     feedback_notice_entry(
@@ -969,10 +965,11 @@ fn actions_row(
             format!("{RETRY_ID_PREFIX}{}", notice.id),
             "Retry now",
             HoverHelp::tooltip(if actions.retry {
-                "Retry removing this checkout's files with the usual cleanup checks"
+                "Try deleting this checkout's files again"
             } else {
-                "Retry needs a connected host, a current stuck entry and no other operation in progress"
-            }).beside_menu(),
+                "Can't retry right now — the host must be connected with no other cleanup running"
+            })
+            .beside_menu(),
             Role::Button,
         )
         .tier(Tier::Neutral)
@@ -985,7 +982,7 @@ fn actions_row(
     let open_trash = Button::new(
         format!("{OPEN_TRASH_ID_PREFIX}{}", notice.id),
         "Open Trash",
-        HoverHelp::tooltip("Open Trash to inspect archived checkouts on all hosts").beside_menu(),
+        HoverHelp::tooltip("Open Trash to view trashed checkouts across your hosts").beside_menu(),
         Role::Button,
     )
     .tier(Tier::Neutral)

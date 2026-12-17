@@ -83,7 +83,7 @@ pub(in crate::settings) fn prepared_status(
             tone: Tone::Error,
             words: vec![
                 Words::App(format!(
-                    "Preparing failed while {} ({}): ",
+                    "Preparation failed while {} ({}): ",
                     step.label(),
                     step_of(*step)
                 )),
@@ -101,19 +101,19 @@ pub(in crate::settings) fn prepared_status(
         PrepareView::Idle => match &view.prepared {
             None => Line::app(
                 Tone::Muted,
-                "Not prepared yet; the first new host or session prepares it (about a minute).",
+                "Not prepared yet. The first new host or session will prepare it (takes about a minute).",
             ),
             Some(prepared) => match prepared.stale_reason {
                 Some(reason) => {
                     let reason = match reason {
-                        PreparedStaleReason::Expired => "it expired",
+                        PreparedStaleReason::Expired => "expired",
                         PreparedStaleReason::FarhelmUpdated => "Farhelm updated",
-                        PreparedStaleReason::SnapshotRebuilt => "the snapshot was rebuilt",
+                        PreparedStaleReason::SnapshotRebuilt => "snapshot rebuilt",
                     };
                     Line::app(
                         Tone::Warning,
                         format!(
-                            "Not prepared since {reason}; the next new host or session prepares it (about a minute)."
+                            "Needs preparing again ({reason}). The next new host or session will prepare it (takes about a minute)."
                         ),
                     )
                 }
@@ -124,8 +124,8 @@ pub(in crate::settings) fn prepared_status(
                     Line::app(
                         Tone::Positive,
                         format!(
-                            "Ready for new hosts and sessions when last checked · prepared {when} for Farhelm {} · \
-                             expires after 24 h; checked before use",
+                            "Ready for new hosts and sessions (last checked) · prepared {when} for Farhelm {} · \
+                             expires after 24 h",
                             prepared.farhelm_version
                         ),
                     )

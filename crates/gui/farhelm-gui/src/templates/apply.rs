@@ -356,13 +356,11 @@ fn check(
 /// commit `24bc0580`): text without a pair at all, or a pair the rules refuse (a URL, a branch suffix, a bad name).
 fn repository_refusal(error: &RepoError) -> &'static str {
     match error {
-        RepoError::Empty | RepoError::MissingSeparator => "Enter a GitHub repository as owner/repo",
+        RepoError::Empty | RepoError::MissingSeparator => "expected owner/repo",
         RepoError::ExtraSeparator
         | RepoError::InvalidOwner
         | RepoError::InvalidRepo
-        | RepoError::TooLong => {
-            "Enter a valid GitHub owner/repo pair without a URL or branch suffix"
-        }
+        | RepoError::TooLong => "use owner/repo without a URL or branch",
     }
 }
 
@@ -444,7 +442,7 @@ pub(super) fn held_refusal(
             .then(|| TemplateRefusal {
                 template: template.name.clone(),
                 field: "host",
-                reason: "cannot change here: this dialog keeps the session's host".into(),
+                reason: "can't be changed because this session keeps its current host".into(),
             })
         })
         .or_else(|| destination_refusal(draft, &template))
@@ -459,7 +457,7 @@ fn destination_refusal(draft: &LaunchDraft, template: &LaunchTemplate) -> Option
         TemplateRefusal {
             template: template.name.clone(),
             field: "destination",
-            reason: "cannot change here: this dialog keeps the session's folder".into(),
+            reason: "can't be changed because this session keeps its current folder".into(),
         }
     })
 }
@@ -496,7 +494,7 @@ fn restart_refusal(draft: &LaunchDraft, template: &LaunchTemplate) -> Option<Tem
     Some(TemplateRefusal {
         template: template.name.clone(),
         field,
-        reason: format!("cannot change here: this dialog keeps {field} fixed for restart"),
+        reason: "can't be changed when restarting a session".into(),
     })
 }
 

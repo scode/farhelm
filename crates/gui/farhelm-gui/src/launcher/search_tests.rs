@@ -482,7 +482,7 @@ fn empty_results_say_why_and_warn_only_on_a_miss() {
     let cases = [
         (
             "   ",
-            "Type a search or clear the search box to launch",
+            "Type to filter options, or clear this box to launch",
             false,
         ),
         ("name:", "Type a session name after name:", false),
@@ -490,7 +490,7 @@ fn empty_results_say_why_and_warn_only_on_a_miss() {
         ("harness:nope", "No harness matches", true),
         (
             "model:nope",
-            "No model matches; enter a custom model ID in the model field",
+            "No model matches. Enter a custom model ID in the Model field instead.",
             true,
         ),
         ("effort:nope", "No effort matches", true),
@@ -498,7 +498,11 @@ fn empty_results_say_why_and_warn_only_on_a_miss() {
         ("folder:nope", "No folder matches", true),
         ("recent:nope", "No recent setup matches", true),
         ("gh:", "Type owner/repo to choose a repository", false),
-        ("gh:nope", "No repository matches; enter owner/repo", true),
+        (
+            "gh:nope",
+            "No repository matches. Type owner/repo directly.",
+            true,
+        ),
         ("tl:nope", "No template matches", true),
     ];
     for (query, text, warning) in cases {
@@ -529,7 +533,7 @@ fn empty_results_say_why_and_warn_only_on_a_miss() {
     assert_eq!(
         failed.search("model:x").message,
         Some(Message {
-            text: "No model matches; enter a custom model ID in the model field",
+            text: "No model matches. Enter a custom model ID in the Model field instead.",
             warning: true
         }),
         "a failed read has nothing to wait for"
@@ -1354,7 +1358,7 @@ fn row_words_and_help_escape_host_values() {
             .help(None, "h", &collections)
             .accessible_name()
             .as_ref(),
-        "Guarded: choose an agent to see its automatic safety mode"
+        "Choose an agent to see how its guarded mode works"
     );
     assert_eq!(
         Row::Effort(None)
@@ -1425,7 +1429,7 @@ fn template_rows_sit_between_harnesses_and_models_in_the_old_words() {
     );
     assert_eq!(
         row.help(None, "h", &collections).accessible_name().as_ref(),
-        "Apply this template's settings to the draft"
+        "Apply this template's settings"
     );
 }
 

@@ -228,12 +228,12 @@ pub(crate) fn notice(
     let (explanation, detail) = match lookup {
         HostLookup::Pending => (named(explanation.text("Checking "), true).text("…"), None),
         HostLookup::Failed => (
-            explanation.text("The helm's host state could not be refreshed."),
+            explanation.text("Couldn't refresh host status."),
             failure.map(|error| detail.host(&HostText::from_host(error))),
         ),
         HostLookup::Absent => (
             explanation.text(
-                "This host is no longer registered with this helm. Re-adding the destination would reach it again.",
+                "This host was removed from your list of hosts. Add it again to reconnect.",
             ),
             Some(named(detail, false)),
         ),
@@ -245,7 +245,7 @@ pub(crate) fn notice(
             // Paused on purpose: the session waits there for it, rather than this view retrying.
             HostStateView::Suspended { .. } => (
                 named(explanation, false)
-                    .text(" is suspended; this session continues when it resumes."),
+                    .text(" is suspended. This session will continue when it resumes."),
                 Some(evidence(host)),
             ),
             HostStateView::Stopped { .. } => {
@@ -254,10 +254,10 @@ pub(crate) fn notice(
             HostStateView::TensorlakeChanging { direction, .. } => (
                 named(explanation, false).text(match direction {
                     LifecycleDirection::Suspending => {
-                        " is suspending; this session continues when the host resumes."
+                        " is suspending. This session will continue when the host resumes."
                     }
                     LifecycleDirection::Resuming => {
-                        " is resuming; this view reconnects when the host is ready."
+                        " is resuming. Farhelm will reconnect when it's ready."
                     }
                 }),
                 Some(phase::host_evidence(evidence_line(), host, &twin, zone)),
@@ -273,7 +273,8 @@ pub(crate) fn notice(
             | HostStateView::Deleting { .. } => (
                 phase::remedy(explanation.clone(), &host.state, &twin).unwrap_or_else(|| {
                     named(explanation, false).text(
-                        " is not answering. The session keeps running there; this view reattaches by itself.",
+                        " isn't responding. The session is still running there, and Farhelm will reconnect \
+                         automatically.",
                     )
                 }),
                 Some(evidence(host)),
@@ -336,7 +337,7 @@ fn environment_notice(mut notice: Notice, host: &HostView, zone: Zone) -> Notice
             ..notice
         },
         HostStateView::TensorlakeChanging { starting: true, .. } => Notice {
-            cause: "Starting environment",
+            cause: "Starting host",
             explanation: HostSentence::new(EXPLANATION_ID).text(ui.starting_help()),
             ..notice
         },

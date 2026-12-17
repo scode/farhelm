@@ -94,8 +94,8 @@ fn replaced_program(row: &SessionRow) -> &'static str {
             "still running — replacing kills the agent and discards the conversation"
         }
         SessionStatus::Unknown => {
-            "status unknown — the agent may still be running and will be killed, and the conversation is discarded \
-             either way"
+            "status is unknown — the agent may still be running and will be stopped, and the conversation will be \
+             discarded"
         }
         SessionStatus::Exited { .. } => "replacing discards the conversation",
         SessionStatus::Interrupted => {
@@ -172,7 +172,7 @@ pub(crate) fn question(
     surface: Surface,
 ) -> Question<Frozen> {
     let question = Question::new(
-        "Replace confirmation",
+        "Replace session",
         Answer::new(
             "Confirm replace",
             HoverHelp::tooltip("Replace this session now, as described"),
@@ -268,7 +268,8 @@ pub(crate) fn retired_agent(row: &SessionRow) -> Option<LaunchHarness> {
 }
 
 /// The same advice applies to a single session and to a selection spanning several retired agent types.
-pub(crate) const RETIRED_AGENT_REASON: &str = "Farhelm no longer offers this agent type. Use Replace with… to choose another agent or command";
+pub(crate) const RETIRED_AGENT_REASON: &str =
+    "Farhelm no longer supports this agent. Use Replace with… to pick another agent or command";
 
 /// Restart and plain Replace both need the same remedy when the user has to choose a different agent.
 pub(crate) fn retired_agent_reason(row: &SessionRow) -> Option<&'static str> {
@@ -280,7 +281,7 @@ pub(crate) fn retired_agent_reason(row: &SessionRow) -> Option<&'static str> {
 pub(crate) fn unavailable(row: &SessionRow) -> Option<&'static str> {
     match row.info.launch.launch_kind() {
         LaunchKind::Legacy => Some(
-            "This session was created before launch kinds. Use Replace with… to finish setting up its command",
+            "This session was created with an older version of Farhelm. Use Replace with… to update its command",
         ),
         LaunchKind::Agent | LaunchKind::Command => retired_agent_reason(row),
     }
@@ -560,14 +561,14 @@ mod tests {
         );
         assert_eq!(
             consequence(&row(1, json!({"state": "exited", "exit_code": 0}))),
-            "1 terminal tab is still open, and replacing closes it with everything running in it; replacing discards \
-             the conversation; a fresh session with the same settings takes its place:"
+            "1 terminal tab is still open — replacing closes it and anything running inside. Replacing discards the \
+             conversation; a fresh session with the same settings takes its place:"
         );
         assert_eq!(
             consequence(&row(2, json!({"state": "unknown"}))),
-            "2 terminal tabs are still open, and replacing closes them with everything running in them; status \
-             unknown — the agent may still be running and will be killed, and the conversation is discarded either \
-             way; a fresh session with the same settings takes its place:"
+            "2 terminal tabs are still open — replacing closes them and anything running inside. Status is unknown — \
+             the agent may still be running and will be stopped, and the conversation will be discarded; a fresh \
+             session with the same settings takes its place:"
         );
     }
 

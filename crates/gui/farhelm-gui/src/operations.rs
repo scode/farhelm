@@ -862,10 +862,10 @@ pub(crate) fn decode<T: DeserializeOwned>(
     match answer?.map(serde_json::from_value::<T>) {
         Some(Ok(value)) => Ok(value),
         Some(Err(error)) => Err(HostText::from_host(format!(
-            "the helm's answer to {shown} could not be read: {error}"
+            "Couldn't read the helm's response to {shown}: {error}"
         ))),
         None => Err(HostText::from_host(format!(
-            "the helm sent no answer to {shown}"
+            "The helm returned an empty response to {shown}"
         ))),
     }
 }

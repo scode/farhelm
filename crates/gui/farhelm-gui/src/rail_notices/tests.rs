@@ -180,7 +180,7 @@ fn the_bell_counts_unread_unresolved_notices_and_the_panel_is_newest_first() {
     assert_eq!(bell_label(2), "Notifications: 2 unread");
     assert_eq!(
         bell_help(0),
-        "Notifications: 0 unread; open notices about your hosts and Farhelm"
+        "Notifications (0 unread). Click to view host and app notifications."
     );
     let palette = &theme::DARK;
     assert_eq!(bell_ink(palette, true, false), palette.danger_strong);
@@ -288,7 +288,7 @@ fn the_panel_lists_notices_newest_first_beside_the_bell(cx: &mut TestAppContext)
         |id: &str| node(&nodes, id).and_then(|node| node.label.as_deref().map(str::to_owned));
     assert_eq!(
         label("rail-notice-1-title").as_deref(),
-        Some("build-box: trash could not be freed")
+        Some("build-box: couldn't clean up trash")
     );
     assert_eq!(
         label("rail-notice-1-name").as_deref(),
@@ -386,7 +386,7 @@ fn desktop_login_path_notice_explains_the_fallback_and_opens_feedback(cx: &mut T
         Some("Could not read your login shell's PATH")
     );
     let text = painted(&nodes).join(" ");
-    assert!(text.contains("the PATH the app started with"), "{text}");
+    assert!(text.contains("the app's default PATH"), "{text}");
     assert!(text.contains("more than 5 seconds"), "{text}");
     test_support::click(cx, "rail-notice-send-feedback-1");
     test_support::settle(cx);

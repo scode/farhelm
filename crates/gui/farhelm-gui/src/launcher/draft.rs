@@ -332,7 +332,7 @@ impl CommandChoices {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Edit {
     /// A deliberate choice the edit cleared or replaced, or why the edit was refused, said beside the agent controls
-    /// ("The selected effort is not in Farhelm's offering for that model, so it was cleared").
+    /// ("Cleared effort because that model doesn't support it.").
     pub notice: Option<String>,
     /// The edit changed the agent type.
     pub switched_agent: bool,
@@ -342,8 +342,7 @@ pub struct Edit {
 
 /// Restart with's refusal of an edit that would change the agent type or the launch kind it holds (the old app's
 /// words).
-const AGENT_TYPE_HELD: &str =
-    "Agent type cannot change here: this dialog keeps the session's agent type";
+const AGENT_TYPE_HELD: &str = "Restart keeps the session's current agent.";
 
 /// An agent switch that made the shown permission more dangerous (R-2456G: the red banner naming both modes, with Undo
 /// restoring the draft before the switch).
@@ -360,7 +359,7 @@ impl Escalation {
     /// The banner's sentence, as the old app worded it (`create_form.rs` at the reference commit).
     pub fn message(&self) -> String {
         format!(
-            "Permission changed: {} → {}, because {} does not support {}.",
+            "Permissions changed: {} → {} ({} doesn't support {}).",
             permission_name(self.before),
             permission_name(self.after),
             harness_label(self.harness),
@@ -465,7 +464,7 @@ impl Install {
 
 /// Why a folder the user took on one installation cannot launch once its host row names another, the old launcher's
 /// words.
-pub const FOLDER_INSTALLATION_MOVED: &str = "The remembered folder belongs to a different installation; choose the host or folder again before launching";
+pub const FOLDER_INSTALLATION_MOVED: &str = "This host now connects to a different machine or Farhelm setup than the one that folder came from. Choose the host or folder again before launching.";
 
 /// Where New's folder default stands for the chosen host (R-FB2G4: New prefills "the selected session's directory when
 /// that session is on the target host's installation, else the directory of the newest recent setup on that
@@ -907,7 +906,7 @@ impl LaunchDraft {
         self.agent.model_owner = Some(harness);
         Edit {
             notice: self.clear_incompatible_effort(harness, catalog).then(|| {
-                "The selected effort is not in Farhelm's offering for that model or harness, so it was cleared".to_owned()
+                "Cleared effort because that model or agent doesn't support it.".to_owned()
             }),
             ..Edit::default()
         }
@@ -1570,8 +1569,7 @@ pub fn remembered_permission(word: Option<&str>) -> Option<LaunchPermission> {
 }
 
 /// The notice for an effort a model choice cleared.
-const EFFORT_CLEARED: &str =
-    "The selected effort is not in Farhelm's offering for that model, so it was cleared";
+const EFFORT_CLEARED: &str = "Cleared effort because that model doesn't support it.";
 
 /// The agent type's name as the launcher shows it.
 #[warn(clippy::wildcard_enum_match_arm)]
@@ -1631,38 +1629,46 @@ fn reconciliation_notice(before: &LaunchSelection, after: &LaunchSelection) -> O
                 )
             });
     }
-    let mut cleared = Vec::new();
-    if before.model.is_some() && after.model.is_none() {
-        cleared.push("selected model is not in this harness's Farhelm offering");
-    }
-    if before.effort.is_some() && after.effort.is_none() {
-        cleared.push("selected effort is not in Farhelm's offering for that model or harness");
-    }
+    let model_cleared = before.model.is_some() && after.model.is_none();
+    let effort_cleared = before.effort.is_some() && after.effort.is_none();
     let mut notices = Vec::new();
-    if !cleared.is_empty() {
-        notices.push(format!("The {}, so it was cleared", cleared.join("; the ")));
+    match (model_cleared, effort_cleared) {
+        (true, true) => {
+            notices.push(
+                "Cleared model and effort because this agent doesn't support them.".to_owned(),
+            );
+        }
+        (true, false) => {
+            notices.push("Cleared model because this agent doesn't support it.".to_owned());
+        }
+        (false, true) => {
+            notices.push("Cleared effort because this agent doesn't support it.".to_owned());
+        }
+        (false, false) => {}
     }
     if let Some(permission) = before.permissions
         && !after.harness.offers_permission(permission)
     {
-        let disposition = match after.permissions {
-            Some(LaunchPermission::Yolo) => "replaced by YOLO, this harness's default",
-            Some(LaunchPermission::Guarded) => "replaced by guarded, this harness's default",
+        let sentence = match after.permissions {
+            Some(LaunchPermission::Yolo) => {
+                "Permissions switched to YOLO (this agent's default) because the previous mode isn't available."
+            }
+            Some(LaunchPermission::Guarded) => {
+                "Permissions switched to Guarded (this agent's default) because the previous mode isn't available."
+            }
             Some(
                 LaunchPermission::Approve
                 | LaunchPermission::SmartApprove
                 | LaunchPermission::Chat
                 | LaunchPermission::Custom,
-            ) => "replaced by this harness's supported mode",
-            None => "cleared",
+            ) => {
+                "Permissions switched to this agent's supported mode because the previous mode isn't available."
+            }
+            None => "Cleared permissions because the previous mode isn't available for this agent.",
         };
-        // Clauses share one sentence; only the first starts with a capital.
-        let article = if notices.is_empty() { "The" } else { "the" };
-        notices.push(format!(
-            "{article} selected permission is unavailable for this harness, so it was {disposition}"
-        ));
+        notices.push(sentence.to_owned());
     }
-    (!notices.is_empty()).then(|| notices.join("; "))
+    (!notices.is_empty()).then(|| notices.join(" "))
 }
 
 /// A wrapper prefix's raw words as its editor shows them: joined with spaces, quotes and escapes kept as stored.

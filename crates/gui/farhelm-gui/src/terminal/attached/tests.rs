@@ -1620,7 +1620,7 @@ fn a_dropped_stream_shows_the_reconnect_card_over_the_kept_screen(cx: &mut TestA
     assert_eq!(h.sent(), [], "nothing is sent while reconnecting");
     assert_eq!(
         h.hover_help(RECONNECT_NOW_ID).as_deref(),
-        Some("Reconnect now: try to reattach this terminal right away")
+        Some("Try reconnecting right away")
     );
 }
 
@@ -2143,7 +2143,7 @@ impl Harness<'_> {
         assert!(self.banner_drawn());
         assert!(!self.card_drawn());
         let line = self.status().expect("the stream error shows");
-        assert_eq!(line.words, "Terminal stream error: an undecodable message");
+        assert_eq!(line.words, "Terminal stream error: unreadable stream data");
         assert!(line.offers_reconnect);
         assert_eq!(self.text().as_deref().map(first_line), kept);
         advance(self.cx, Duration::from_secs(60));
@@ -2179,7 +2179,7 @@ fn undecodable_messages_on_live_attachments_back_off_and_end_in_the_red_band(
     assert!(
         !painted
             .iter()
-            .any(|text| text.contains("Terminal stream error") || text.contains("undecodable")),
+            .any(|text| text.contains("Terminal stream error") || text.contains("unreadable")),
         "the fault's text is not shown while recovering: {painted:?}"
     );
     for (attempt, ms) in (1..).zip([500, 1_000, 2_000, 4_000, 8_000, 15_000]) {
@@ -2550,11 +2550,11 @@ fn the_phase_line_says_the_old_cards_words() {
         ),
         (
             status(7, Probing, None),
-            "Checking whether this terminal is reachable again…",
+            "Checking whether the session is reachable again…",
         ),
         (
             status(9, Probing, Some(30_000)),
-            "Retrying every 30s; this terminal reattaches on its own once the connection is back",
+            "Retrying every 30s — it will reconnect automatically when back online",
         ),
     ];
     for (status, words) in cases {
@@ -2619,7 +2619,7 @@ fn the_phase_line_follows_the_ladder_into_probing(cx: &mut TestAppContext) {
     settle(h.cx);
     assert_eq!(
         h.phase_line().as_deref(),
-        Some("Retrying every 30s; this terminal reattaches on its own once the connection is back")
+        Some("Retrying every 30s — it will reconnect automatically when back online")
     );
     assert_eq!(h.shown_attempt(), Some(7), "the count goes on past six");
     assert!(h.cx.debug_bounds(RECONNECT_NOW_ID).is_some());
@@ -2628,14 +2628,14 @@ fn the_phase_line_follows_the_ladder_into_probing(cx: &mut TestAppContext) {
     settle(h.cx);
     assert_eq!(
         h.phase_line().as_deref(),
-        Some("Checking whether this terminal is reachable again…")
+        Some("Checking whether the session is reachable again…")
     );
     h.fake().drop_link();
     settle(h.cx);
     assert_eq!(h.shown_attempt(), Some(8));
     assert!(
         h.phase_line()
-            .is_some_and(|line| line.starts_with("Retrying every 30s;"))
+            .is_some_and(|line| line.starts_with("Retrying every 30s —"))
     );
 }
 
@@ -4953,7 +4953,7 @@ fn a_real_approval_card_covering_the_link_panel_refuses_the_click(cx: &mut TestA
     assert_eq!(
         test_support::label(h.cx, "terminal-link-refusal").as_deref(),
         Some(
-            "cannot open: full link details are covered by another Farhelm surface; move the pointer and hover again"
+            "Can't open link: the link preview is covered by another panel. Move the pointer and hover again."
         )
     );
     let drawn_after = |cx: &mut VisualTestContext, other: &str| {
@@ -5695,7 +5695,9 @@ fn a_window_too_small_for_the_whole_destination_refuses_the_click(cx: &mut TestA
     );
     assert_eq!(
         test_support::label(h.cx, "terminal-link-refusal").as_deref(),
-        Some("cannot open: full link details are not visible; enlarge the window and hover again")
+        Some(
+            "Can't open link: the full link preview isn't visible. Enlarge the window and hover again."
+        )
     );
 }
 
@@ -6527,7 +6529,7 @@ fn a_covered_tunnel_hint_refuses_the_modified_click(cx: &mut TestAppContext) {
     assert_eq!(
         test_support::label(h.cx, "terminal-link-refusal").as_deref(),
         Some(
-            "cannot open: full link details are covered by another Farhelm surface; move the pointer and hover again"
+            "Can't open link: the link preview is covered by another panel. Move the pointer and hover again."
         )
     );
 }
@@ -6668,7 +6670,7 @@ fn a_second_open_while_one_is_in_flight_says_so(cx: &mut TestAppContext) {
     assert_eq!(h.helm.commands(), [], "no second open");
     assert_eq!(
         h.tunnel_notice().as_deref(),
-        Some("Another tunnel action is still waiting")
+        Some("Another tunnel action is already in progress")
     );
 }
 
@@ -7538,7 +7540,7 @@ impl Harness<'_> {
         );
         assert_eq!(
             self.tunnel_notice().as_deref(),
-            Some("Another tunnel action is still waiting"),
+            Some("Another tunnel action is already in progress"),
             "the premise: the Cmd-click was refused as busy"
         );
     }
@@ -7560,12 +7562,12 @@ fn a_busy_refusal_during_close_all_outlasts_the_close(cx: &mut TestAppContext) {
     h.answer_listing(&[]);
     assert_eq!(
         h.tunnel_notice().as_deref(),
-        Some("Another tunnel action is still waiting"),
+        Some("Another tunnel action is already in progress"),
         "the finished close keeps the refusal"
     );
     assert_eq!(
         h.drawn_tunnel_notice().as_deref(),
-        Some("Another tunnel action is still waiting"),
+        Some("Another tunnel action is already in progress"),
         "and it is drawn"
     );
     click(h.cx, "terminal-tunnel-notice-dismiss");
@@ -7596,7 +7598,7 @@ fn close_all_keeps_its_failures_and_a_busy_refusal_said_while_it_ran(cx: &mut Te
     assert_eq!(
         h.tunnel_notice().as_deref(),
         Some(
-            ":54321 → build-box:5173: the listener is busy\nAnother tunnel action is still waiting"
+            ":54321 → build-box:5173: the listener is busy\nAnother tunnel action is already in progress"
         ),
         "the batch's own failure first, then the busy refusal said while it ran"
     );

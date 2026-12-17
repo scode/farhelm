@@ -1566,7 +1566,7 @@ fn leaving_during_tab_restore_posts_the_pending_upload_notice(cx: &mut TestAppCo
     );
     assert_eq!(
         posted[1].text().as_ref(),
-        "Attaching Cargo.toml to a was interrupted — whether it was attached cannot be told."
+        "Attaching Cargo.toml to a was interrupted, so Farhelm can't tell whether it went through."
     );
 }
 
@@ -1622,7 +1622,7 @@ fn an_interrupted_upload_is_reported_once_across_a_tab_restore(cx: &mut TestAppC
     assert!(matches!(posted.as_slice(), [Notice::InterruptedUpload(_)]));
     assert_eq!(
         posted[0].text().as_ref(),
-        "Attaching Cargo.toml to a was interrupted — whether it was attached cannot be told."
+        "Attaching Cargo.toml to a was interrupted, so Farhelm can't tell whether it went through."
     );
     click(window.cx, "session-row-a");
     assert_eq!(window.chosen().as_deref(), Some("t1"));
@@ -4256,7 +4256,7 @@ fn new_terminal_names_its_shortcut(cx: &mut TestAppContext) {
     assert_eq!(
         help,
         Some(format!(
-            "New terminal: open a shell tab in the session's folder ({})",
+            "Open a new shell tab in this session's folder ({})",
             crate::actions::NEW_TERMINAL_TAB_SHORTCUT_NAME
         ))
     );

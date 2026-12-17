@@ -278,7 +278,7 @@ fn a_checkout_launches_only_with_a_repository_and_a_current_preview() {
     let mut draft = LaunchDraft::new(Some(1), "~".into(), None);
     assert_eq!(
         draft.refusal(target(Preview::Waiting), None).as_deref(),
-        Some("Choose a structured harness before launching"),
+        Some("Choose an agent or shell before launching"),
         "the premise: the agent tab has a reason of its own"
     );
     draft.choose_destination(DestinationKind::Checkout);
@@ -658,7 +658,7 @@ fn a_typed_pair_is_chosen_when_repository_history_fails(cx: &mut TestAppContext)
     click_in_body(cx, "launcher-repository");
     test_support::keys(cx, "a c m e /");
     request.answer(&mut helm, cx, 504, json!("repository history read failed"));
-    let failed = Some("Couldn't load recent repositories; enter owner/repo");
+    let failed = Some("Couldn't load recent repositories. Type owner/repo directly.");
     assert_eq!(name_of(cx, "launcher-repository-empty").as_deref(), failed);
     test_support::click(cx, "launcher-search-row");
     super::search_view_tests::type_in(cx, "gh:acme/");
@@ -801,7 +801,7 @@ fn repository_focus_closes_search_and_enter_on_no_match_chooses_nothing(cx: &mut
         Some("Loading repositories…")
     );
     request.answer(&mut helm, cx, 200, repositories(&[]));
-    let words = Some("No repository matches; enter owner/repo");
+    let words = Some("No repository matches. Type owner/repo directly.");
     assert_eq!(name_of(cx, "launcher-repository-empty").as_deref(), words);
     test_support::keys(cx, "enter");
     assert_eq!(name_of(cx, "launcher-repository-empty").as_deref(), words);
@@ -889,7 +889,7 @@ fn a_gh_query_holds_launch_until_a_repository_is_chosen(cx: &mut TestAppContext)
     assert!(cx.debug_bounds("launcher-repository-row").is_none());
     assert_eq!(
         name_of(cx, "launcher-search-message").as_deref(),
-        Some("No repository matches; enter owner/repo")
+        Some("No repository matches. Type owner/repo directly.")
     );
     test_support::keys(cx, "escape");
     test_support::click(cx, "launcher-launch");
@@ -940,7 +940,7 @@ fn a_chosen_repository_is_previewed_before_it_launches(cx: &mut TestAppContext) 
         cx,
         "launcher-preview-pending",
         "launcher-preview-message",
-        "Waiting for a current checkout preview",
+        "Resolving checkout folder…",
     );
     test_support::click(cx, "launcher-launch");
     assert_eq!(
@@ -1323,7 +1323,7 @@ fn a_preview_from_another_installation_is_refused(cx: &mut TestAppContext) {
     assert_eq!(
         name_of(cx, "launcher-preview-error").as_deref(),
         Some(
-            "The preview is stale or belongs to a different host installation; select the repository again"
+            "The checkout folder preview is out of date or for a different host. Pick the repository again."
         )
     );
 }
@@ -1606,7 +1606,7 @@ fn a_lost_race_takes_a_new_preview_and_sends_nothing(cx: &mut TestAppContext) {
     assert_eq!(
         shown_refusal(cx),
         Some(format!(
-            "Not launched. {words}; nothing was accepted; review the refreshed preview and press Launch again"
+            "Not launched. {words}. Nothing was created. Review the updated folder path and press Launch again."
         ))
     );
     let after = sent(&mut helm, cx);
@@ -2765,7 +2765,7 @@ fn checkout_yolo_consent_waits_for_the_preview_after_an_independent_reconnect(
         cx,
         "launcher-preview-pending",
         "launcher-preview-message",
-        "Waiting for a current checkout preview",
+        "Resolving checkout folder…",
     );
     test_support::click(cx, "prompt-confirm");
     answer_reopened_checkout_preview(&mut helm, cx, &host, "bar-1");
@@ -2797,7 +2797,7 @@ fn changed_checkout_requires_a_fresh_press(cx: &mut TestAppContext, preview_befo
         cx,
         "launcher-preview-pending",
         "launcher-preview-message",
-        "Waiting for a current checkout preview",
+        "Resolving checkout folder…",
     );
     if preview_before_answer {
         answer_reopened_checkout_preview(&mut helm, cx, &host, "bar-2");
@@ -2914,7 +2914,7 @@ fn a_late_checkout_connection_cannot_spend_the_expired_press(cx: &mut TestAppCon
     assert_eq!(
         shown_refusal(cx).as_deref(),
         Some(
-            "Not launched. The host resumed, but this window did not see it connect within 60 seconds. The session was not launched; try again."
+            "Not launched. The host resumed, but didn't connect within 60 seconds. The session wasn't started — try again."
         ),
     );
     assert!(name_of(cx, "launch-wake").is_none());
@@ -2980,7 +2980,7 @@ fn a_woken_checkout_that_loses_its_path_previews_again_without_creating(cx: &mut
         Some(json!(words)),
     );
     settle(cx);
-    assert!(shown_refusal(cx).unwrap().contains("nothing was accepted"));
+    assert!(shown_refusal(cx).unwrap().contains("Nothing was created"));
     answer_reopened_checkout_preview(&mut helm, cx, &host, "bar-2");
     assert_eq!(checkout_folder(cx), "/work/bar-2");
     assert!(to(&sent(&mut helm, cx), "/api/sessions").is_empty());

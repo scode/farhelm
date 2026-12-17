@@ -179,8 +179,8 @@ pub(super) fn not_started(key: &str, work: Work, label: &str, cx: &mut App) {
 /// (the module docs' "Environment sessions"). The app's own words for the rule the GPUI migration's orchestrator
 /// decided on 2026-11-16; the old app waited instead, so it had none to port. They name no provider, as the helm's 504
 /// does not.
-pub(super) const AFTER_CARRIES_ON: &str = "not started, an earlier Delete in this environment was still running. Try \
-                                           again once the list shows how that Delete ended.";
+pub(super) const AFTER_CARRIES_ON: &str = "Not started — an earlier delete is still running here. Wait for it to \
+                                           finish, then try again.";
 
 /// Leave `key`'s row `reason` after the name of `work` ([`not_started`] has the rules), recorded as `work`.
 fn leave_line(key: &str, work: Work, label: &str, reason: &str, cx: &mut App) {
@@ -526,32 +526,30 @@ pub(super) const START_HELP: &str = "Restart when possible, Replace when not";
 /// a terminal tab, an agent whose status is live or unknown beside a missing terminal, or a directly integrated
 /// agent's Error whose listing does not show its agent ended (`stop::shows_agent_ended`). The app's own words: the old
 /// app had no bulk start.
-pub(super) const REPLACE_WOULD_END: &str = "not started, its program or a terminal tab may still be running, and \
-                                            Replace would end it. Use Replace from the session's menu to confirm.";
+pub(super) const REPLACE_WOULD_END: &str = "Not started — the agent or a terminal tab may still be running, and \
+                                            Replace would end it. Use Replace from the session menu to confirm.";
 
 /// Why a bulk Restart/Replace did not send a row that changed while it waited for its turn on its host
 /// ([`Queued::changed_since_press`]): what it would get now differs from what the bar showed at the press, so sending
 /// either would act on a state the user never saw. The app's own words, as for [`REPLACE_WOULD_END`].
 pub(super) const CHANGED_WHILE_WAITING: &str =
-    "not started, the session changed while it waited for its turn. Try again.";
+    "Not started — this session changed before its turn. Try again.";
 
 /// The marked bar's Restart/Replace's hover help while no marked session it would act on can start from the bar
 /// ([`DrawnStart::unavailable`]), as Stop and Delete say why while they are drawn unavailable.
-pub(super) const NONE_CAN_START: &str = "None of the marked sessions can start from here: each may still have \
-                                         something running that Replace would end, or its environment is \
-                                         suspended, stopped, changing or being deleted";
+pub(super) const NONE_CAN_START: &str = "None of the marked sessions can be started from here. They either still have \
+                                         something running (confirm Replace individually) or their host isn't ready.";
 
 /// The disabled bar is the only place to explain a combination of refusals. The user can't press it to see
 /// which reason applies to each row.
-const MIXED_REFUSALS: &str = "None of the marked sessions can start from here. Use Replace with… for sessions \
-    created before launch kinds or agent types Farhelm no longer offers. Replace may also end something running, \
-    or a session's environment may be suspended, stopped, changing or being deleted";
+const MIXED_REFUSALS: &str = "None of the marked sessions can be started from here. Older or retired sessions need \
+    Replace with…; others may still have something running or be on a host that isn't ready.";
 
 /// The environment-state half of [`ENVIRONMENT_FROZEN`], kept as a macro so the line for a row that also needs Replace
 /// with ([`frozen_needs_edit`]) states the same state in the same words.
 macro_rules! frozen_state {
     () => {
-        "not started, its environment is suspended, stopped or changing"
+        "Not started — this session's host is suspended, stopped, or changing"
     };
 }
 
@@ -1334,7 +1332,8 @@ fn words(action: Lifecycle, targets: &[Target]) -> Words {
         return Words {
             title: "Delete marked sessions and whole environments?".to_owned(),
             answer: "Delete sessions and environments".to_owned(),
-            help: "Delete each listed session, and each environment marked as deleted whole with everything in it"
+            help: "Delete all listed sessions, along with any sandboxes or containers marked for full deletion and \
+                   everything inside them"
                 .to_owned(),
         };
     }
@@ -1345,10 +1344,10 @@ fn words(action: Lifecycle, targets: &[Target]) -> Words {
         "sessions"
     };
     let help = if targets.iter().any(|target| target.environment.is_some()) {
-        "Delete the sessions listed in this question; an environment goes too with its last session"
+        "Delete the listed sessions. Any sandbox or container whose last session is deleted will be removed too."
             .to_owned()
     } else {
-        format!("{verb} the sessions listed in this question")
+        format!("{verb} the listed sessions")
     };
     Words {
         title: format!("{verb} {} {noun}?", targets.len()),
@@ -1427,7 +1426,7 @@ impl Render for Rows {
                 };
                 let host: Line = match &target.host_name {
                     Some(name) => HostSentence::new(id("host")).host(name).into(),
-                    None => "Host identity unavailable".into(),
+                    None => "Unknown host".into(),
                 };
                 let selector = format!("bulk-target-{key}");
                 // `.bulk-delete-row`: 14 pixels above and below, ruled off from the row before it; the identity line

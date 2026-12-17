@@ -1266,7 +1266,7 @@ fn guarded_answer_leaves_a_note_if_the_source_left_the_listing(cx: &mut TestAppC
         let note = operations.read(cx).failure(&OpKey::session("a")).unwrap();
         assert_eq!(
             note.message.raw(),
-            "This session changed while the question was open. Choose Replace again."
+            "This session changed while the dialog was open. Try Replace again."
         );
     });
     test_support::settle(cx);

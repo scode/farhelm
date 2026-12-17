@@ -1116,7 +1116,7 @@ fn a_covered_file_panel_refuses_the_transfer_even_if_the_press_dismisses_the_cov
     assert_eq!(
         h.refusal().as_deref(),
         Some(
-            "cannot download: full file details are covered by another Farhelm surface; move the pointer and hover again"
+            "Can't download file: the file preview is covered by another panel. Move the pointer and hover again."
         )
     );
 }
@@ -1771,7 +1771,9 @@ fn the_modifier_click_opens_only_what_the_helm_offered(cx: &mut TestAppContext) 
     )));
     assert_eq!(
         h.status().as_deref(),
-        Some("Saved to /home/u/Downloads/data.bin · not opened: opening was not offered")
+        Some(
+            "Saved to /home/u/Downloads/data.bin · not opened (this file type can't be opened automatically)"
+        )
     );
 
     // On a Mac. The hover takes the platform when its display next changes, so the pointer leaves and comes back.
@@ -1958,7 +1960,7 @@ fn images_copy_on_a_mac_and_are_refused_before_reading_on_linux(cx: &mut TestApp
     );
     assert_eq!(
         h.status().as_deref(),
-        Some("Copy failed: only text can be copied here; images can be copied on macOS")
+        Some("Copy failed: only text can be copied on Linux (image copy is macOS-only)")
     );
     h.checked(text, "notes.txt", 6);
     h.click_with(text, copy_chord(Platform::Mac));
@@ -2326,7 +2328,7 @@ fn an_earlier_selection_never_swallows_a_copy_click(cx: &mut TestAppContext) {
 
 /// The wording a copy refused for file details not fully visible gets.
 const COPY_REFUSAL: &str =
-    "cannot copy: full file details are not visible; enlarge the window and hover again";
+    "Can't copy file: the full file preview isn't visible. Enlarge the window and hover again.";
 
 /// A copy refused because the file details were not fully visible must say "cannot copy", not "cannot download": the
 /// user asked for a copy, and the refusal's words are the only feedback. This is the file check's refusal, for a display

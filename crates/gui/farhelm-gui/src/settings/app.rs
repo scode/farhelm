@@ -42,16 +42,16 @@ pub(super) const CHECK_HELP: &str = "Check for and install a newer Farhelm relea
 pub(super) const LABEL: &str = "Install updates automatically";
 
 /// The hover help, the old row's `data-tooltip`.
-pub(super) const TOOLTIP: &str = "Install updates automatically: check for a new Farhelm release when the app starts and about \
-                       once a day, and install it in the background";
+pub(super) const TOOLTIP: &str = "Check for new Farhelm releases at startup and about once a day, and install \
+                       them in the background";
 
 /// The help under the switch while it is on.
 pub(super) const HELP_ON: &str = "Farhelm checks for a new release when it starts and about once a day, and installs it in the \
                        background. Restarting Farhelm finishes the update.";
 
 /// The help under the switch while it is off: the on-demand routes that still install a release.
-pub(super) const HELP_OFF: &str = "Farhelm installs a new release only when you check for updates (above, from the version in \
-                        the sidebar, the ? menu or this machine's update item) or run the installer yourself.";
+pub(super) const HELP_OFF: &str =
+    "Farhelm only installs updates when you check manually or run the installer yourself.";
 
 /// What the open dialog keeps for the section: the switch's focus handle, so it stays the same control while the
 /// section is hidden and shown again, and the reason the last press was not saved, until the next press.
