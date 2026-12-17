@@ -89,3 +89,50 @@ Skipped:
   and your confirmed wording. The one edit made after the review was refreshing the stale summary-size figure noted
   above. It was a text-only change, checked with the spec checker, and it brought no new rules into scope, so the review
   was not repeated.
+
+### Landing
+
+#### What else landed, and how it met this plan
+
+The plan's one PR (#5680) merged. Since it was based, main gained only queue bookkeeping (this plan's own delivery).
+This plan was the only one in the round. The rebase applied with no conflict, and the PR's own changes were identical
+before and after it. It changed neither the wire protocol nor a database schema.
+
+#### Fixes the landing made
+
+None.
+
+#### Reviews at landing
+
+The landing's spec-compliance review was skipped, because all four conditions for skipping it on a clean rebase held:
+
+- the executor's spec review covered the whole plan: two reviewers found nothing to fix, with complete coverage, and the
+  one edit after it was the refresh of the stale summary-size figure that the report describes;
+- this plan was the only one in the round;
+- main gained only queue bookkeeping since the PR's base;
+- the rebase changed nothing in the PR's own diff, checked by comparing the diffs before and after it.
+
+I also compared the instruction in the code with the wording you confirmed in the plan: they match character for
+character.
+
+The check for interactions with other plans' changes on main (the cross-plan review) had nothing to compare: nothing
+outside queue bookkeeping reached main since the PR's base.
+
+#### Things you should know
+
+Nothing in the report was made untrue by the landing.
+
+#### Checks
+
+Checks run now, locally on the rebased PR: `python3 -B scripts/spec-for check` (0 errors), `cargo fmt --check`,
+`dprint check` on the changed files, and `python3 releasing/check-changelog.py format`.
+
+Reused: the executor's runs, listed in the report and made on an earlier revision of the PR that differed only in
+spec-index text: the protocol crate's notification settings tests through `python3 scripts/record-test-run.py`
+(`cargo nextest run -p farhelm-proto --lib` filtered to `ntfy::tests::`, recorder run 6c0de83b, 10 passed),
+`cargo clippy -p farhelm-proto --all-targets -- -D warnings` (clean) and `python -B scripts/check-test-sleeps.py`. The
+rebase changed nothing in the PR's own diff, so they still cover it.
+
+Skipped: every other Rust, JavaScript, desktop-bundle, installer and provisioning test. The PR changes one constant's
+text, its unit test, and spec, docs-manifest and changelog text; the one helm test that sees the instruction checks only
+its unchanged ending.
