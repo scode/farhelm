@@ -1,61 +1,73 @@
 ---
 title: Your first session
-description: Start an agent, see what it is doing, and find it still running after you close Farhelm.
+description: Start your first coding agent session on your Mac, read its status in the sidebar, and see it keep running after you quit Farhelm.
 sidebar:
   order: 3
 ---
 
 import Screenshot from '../../../../components/Screenshot.astro';
 
-When you have no sessions, **Welcome to Farhelm** gives you a few ways to get started. You can open it any time from
-**Welcome** in the **?** menu. Your Mac's mark sits on the navigation rail, the column of icons down the left edge of
-the sidebar.
+When you open Farhelm for the first time, it starts on the **Welcome to Farhelm** screen. Your Mac is already set up as
+a host in the navigation rail (the column of icons down the left edge of the sidebar), so you can start a session
+straight away without adding a remote machine first. You only need at least one coding agent installed on your Mac (see
+[Supported agents](/docs/agents/)).
 
 <Screenshot
   name="first-session/this-machine"
-  alt="The navigation rail with the Mac you are on marked as a host that is ready."
+  alt="The navigation rail on the left edge of the Farhelm window with your Mac highlighted as a ready host beside the top of the session list."
 />
 
-Before you start a session, make sure the agent you want is installed on your Mac and starts when you type its command
-in a terminal (`claude` or `codex`, for example). Farhelm starts it the way your login shell would, with the same
-`PATH`. [Supported agents](/docs/agents/) lists the agents Farhelm knows.
+## Start a session
 
-## Start it
+Open the session launcher by clicking **Start a session** on the welcome screen, clicking **+** (New session) at the top
+of the session list, or pressing `Cmd+N`.
 
-Select **Start a session** on the welcome screen or **+** (New session) at the top of the session list, choose the agent,
-and launch. [Start a
-session](/docs/using/start-a-session/) walks through the session launcher and its choices.
+Your Mac (`Local (this machine)`) is already chosen as the host, and the folder starts at your home folder (`~`). Pick
+the folder you want the agent to work in by typing a path or clicking **Browse**, choose an agent, and click **Launch**
+(or press Return).
+
+That is all you need for a first run. Model choices, permission modes, session names, and keyboard search are covered in
+[Start a session](/docs/using/start-a-session/).
+
+## Work in the session
+
+Your new session appears in the session list and opens beside it with the agent's terminal ready for input.
 
 <Screenshot
   name="first-session/running-session"
-  alt="The new session in the session list, with its agent's terminal beside it."
+  alt="A running session selected in the session list with its agent's terminal open beside it."
 />
 
-## Keep an eye on it
-
-You do not have to watch the terminal to know when an agent needs you. The session list shows every session's status,
-and it updates as the agents work. A waiting agent does nothing until you answer it.
+As you run more sessions, the status marks in the list tell you what each agent is doing without clicking through them
+one by one.
 
 <Screenshot
   name="first-session/statuses"
-  alt="The session list with a waiting session, an idle unread session and an idle read session, each explained."
+  alt="The session list showing a waiting session, an idle session with unread output, and an idle session with nothing new since you last looked."
 />
 
-[Read the session list](/docs/using/session-list/) explains every status.
+Opening a session marks its output as read. See [Read the session list](/docs/using/session-list/) for the full set of
+statuses, filters, and list controls.
 
 ## Close Farhelm and come back
 
-Quit Farhelm while the agent is working, then open it again: the session is still there, still running, and its terminal
-shows everything that happened while Farhelm was closed. Farhelm also keeps track of what the agent tells it about its
-conversation while it is closed, so restarting the session later resumes the conversation the agent was really in.
-Sessions keep running until you stop them or your Mac reboots. After a reboot they show as interrupted, ready to start
-again; [What survives what](/docs/how-it-works/what-survives-what/) has the details, and
-[Stop, restart, and resume](/docs/using/stop-restart-resume/) covers starting them again.
+Quit Farhelm completely (`Cmd+Q`) while your session is running, then open it again. Your session opens right back up — the
+agent never stopped, and its terminal comes back with your screen and scrollback intact.
 
-Quitting Farhelm closes its window, but the [supervisor](/docs/how-it-works/the-pieces/), the part of Farhelm that
-keeps your Mac's sessions running, keeps running in the background. One thing still does not work while Farhelm is
-closed: an agent asking Farhelm for something. Its `farhelm spawn` and `farhelm agent` commands fail until you open
-Farhelm again, because they need the [helm](/docs/how-it-works/the-pieces/), the part of Farhelm that shows you your
-sessions, and on your Mac the helm runs inside the app.
+This works because the desktop app is separate from the supervisor, the background program on your Mac that keeps your
+sessions running (see [The pieces](/docs/how-it-works/the-pieces/)). Quitting Farhelm, installing an app update, or
+putting your Mac to sleep leaves running agents alone.
 
-Next: [Add a remote host](/docs/get-started/add-a-remote-host/).
+Rebooting your Mac is what ends local agents. When you open Farhelm after a reboot, any session that had been running
+shows as **Interrupted** instead of silently starting back up on its own. Open it and click **Restart** to launch the
+agent again and resume its conversation where it left off (when a session cannot resume, **Replace** starts a fresh one
+in the same folder). See [Stop, restart, and resume](/docs/using/stop-restart-resume/) and
+[What survives what](/docs/how-it-works/what-survives-what/) for the full picture.
+
+## Next
+
+- [Add a remote host](/docs/get-started/add-a-remote-host/) to run sessions on a remote Linux machine or Mac over SSH in
+  the same window.
+- [Start a session](/docs/using/start-a-session/) to learn the session launcher's options, permissions, and keyboard
+  search.
+- [Read the session list](/docs/using/session-list/) to filter, group, and scan a busy fleet of sessions.

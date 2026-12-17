@@ -1,45 +1,39 @@
 ---
 title: Send feedback
-description: Tell Farhelm's maintainer something, privately, from inside the app.
+description: Send private feedback to Farhelm's maintainer from inside the app, or reach out on Discord or GitHub.
 sidebar:
   order: 8
 ---
 
-To tell Farhelm's maintainer something, whether a bug, a wish, or a one-line remark, select the **?** button at the foot
-of the [navigation rail](/docs/using/manage-hosts/), the column of icons down the left edge of the sidebar, and choose
-**Send feedback**. Type your message and, if you want an answer, how to reach you. Then select **Send**.
+You can send bug reports, rough edges, or questions straight to Farhelm's maintainer from inside the app, without
+creating an account or posting publicly. Open **?** at the bottom of the [navigation rail](/docs/using/manage-hosts/)
+and select **Send feedback**.
 
-Your feedback goes privately to the maintainer. It is not a public issue, and you need no account for it. If you would
-rather discuss something in the open, you can still [open an issue on GitHub](https://github.com/scode/farhelm/issues),
-or talk it through with the maintainer and other users on [Discord](https://discord.gg/G3bukxTjXR). **Chat on Discord**,
-directly after **Send feedback** in the menu, opens the invite in your browser. The feedback dialog offers the same link
-under its heading, leaving your draft open when you follow it.
+## What gets sent
 
-Nothing is sent until you select **Send**. Below your message, the dialog shows everything else that goes with it, and
-nothing else does:
+The dialog shows everything that will be sent before you click **Send**:
 
-- the Farhelm version shown at the top of the sidebar;
-- that you are using the desktop app;
-- your operating system, by name (macOS, Linux, and so on).
+- **Message** (required): whatever you type.
+- **How to reach you (optional)**: an email address or other contact if you want a reply. While this field is not blank,
+  **Re-use for future feedback** appears checked by default so later feedback dialogs start with the same contact.
+  Uncheck it or clear the field before sending if you do not want it remembered.
+- **Version, App, and Operating system**: your Farhelm version, that you are using the desktop app, and your OS, shown
+  under **Sent with it, and nothing else**.
 
-No logs, session contents, host names, or paths are included. Your helm, the part of Farhelm that shows you every host's
-sessions ([The pieces](/docs/how-it-works/the-pieces/)), sends the feedback over HTTPS to a feedback service the project
-runs. That service sees your helm machine's IP address, which it uses only to limit how often one address can send, and
-files your feedback where only the maintainer can read it. Farhelm gives the agents in your sessions no way to send
-feedback.
+## What does not get sent
 
-When you enter how to reach you, **Re-use for future feedback** starts checked. After a successful send, your helm
-remembers that contact for the next feedback dialog. Uncheck it, or empty a prefilled contact field, to forget the
-contact after sending.
+Nothing else is attached — no logs, terminal output, session titles, host names, or folder paths. Nothing leaves your
+Mac until you click **Send**, and agents have no command or way to send feedback on your behalf.
 
-If sending fails, the dialog says so and keeps your text, so you can try again or copy it. The remembered contact stays
-as it was.
+When you click **Send**, the [helm](/docs/how-it-works/the-pieces/) sends your message over HTTPS to a Farhelm service
+that stores it privately for the maintainer. Your IP address is used only for rate limiting and is not included in the
+feedback. If sending fails — for example, while offline — Farhelm says so and keeps your text in the dialog so you can
+retry or copy it; nothing is queued or retried in the background.
 
-The same menu's **Documentation** item opens these docs in your browser, **Keyboard shortcuts** shows the
-[keys Farhelm uses](/docs/using/keyboard-shortcuts/), and **Release notes** opens
-[what changed in each release](/docs/release-notes/). **Announcements**, after Release notes once Farhelm has shown you
-an announcement, shows past announcements again. **Welcome** shows the introduction again, with the same actions as the
-empty main pane: **Start a session**, **Add a remote host**, **Read Get started** and **Send feedback**
-([your first session](/docs/get-started/first-session/)). In the Farhelm app on your Mac its **Check for updates** item
-looks for a new release and installs it ([Update or uninstall Farhelm](/docs/using/update-and-uninstall/)). On Linux,
-**Open-Source Notices** at the end shows the licenses of the open-source code and fonts the app includes.
+## Talk in the open
+
+If you would rather discuss something publicly or file a public issue:
+
+- **Discord**: [Join the Farhelm Discord](https://discord.gg/G3bukxTjXR). You can also open it from **?** → **Chat on
+  Discord**, or from the link inside the feedback dialog without losing your draft.
+- **GitHub**: [github.com/scode/farhelm](https://github.com/scode/farhelm) for public issues and discussions.

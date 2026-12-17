@@ -1,12 +1,12 @@
 {
   "_comment": "Written by scripts/publish-docs-shots.sh; never edit by hand. See docs/docs-shots/SPEC.md.",
   "base": "https://raw.githubusercontent.com/scode/farhelm",
-  "captured_at": "2026-12-15T04:58:22Z",
-  "captured_from": "eca1345ea83e655f67449c594dc8321b51a2169d",
-  "commit": "1bf205e455e3c61ce6b4f5219f3c66ff0ad1f609",
+  "captured_at": "2026-12-17T01:34:53Z",
+  "captured_from": "2565d2d84ccfb1c186f592ccc2430ba53d6a52bb",
+  "commit": "c93718c9bb982598a93179214c58a4325276ab72",
   "shots": {
     "add-a-remote-host/add-button": {
-      "height": 699,
+      "height": 678,
       "width": 752
     },
     "add-a-remote-host/add-dialog": {
@@ -22,15 +22,15 @@
       "width": 1847
     },
     "first-session/running-session": {
-      "height": 1049,
+      "height": 1028,
       "width": 1860
     },
     "first-session/statuses": {
-      "height": 839,
+      "height": 780,
       "width": 1368
     },
     "first-session/this-machine": {
-      "height": 475,
+      "height": 454,
       "width": 752
     },
     "launch-templates/applied": {
@@ -66,7 +66,7 @@
       "width": 1514
     },
     "manage-hosts/host-menu": {
-      "height": 831,
+      "height": 810,
       "width": 1866
     },
     "manage-hosts/host-settings": {
@@ -74,7 +74,7 @@
       "width": 1600
     },
     "manage-hosts/remove-dialog": {
-      "height": 1127,
+      "height": 1085,
       "width": 1024
     },
     "release-notes/v0-25-0-feedback-contact": {
@@ -478,7 +478,7 @@
       "width": 1656
     },
     "session-list/row": {
-      "height": 782,
+      "height": 656,
       "width": 1496
     },
     "session-list/row-menu": {
@@ -486,7 +486,7 @@
       "width": 1866
     },
     "session-list/statuses": {
-      "height": 977,
+      "height": 706,
       "width": 1368
     },
     "session-list/trash-button": {
@@ -494,7 +494,7 @@
       "width": 1086
     },
     "session-list/trash-dialog": {
-      "height": 1719,
+      "height": 1677,
       "width": 1424
     },
     "start-a-session/checkout-setup": {
@@ -502,15 +502,15 @@
       "width": 1984
     },
     "start-a-session/destination": {
-      "height": 1169,
-      "width": 1606
+      "height": 1188,
+      "width": 2274
     },
     "start-a-session/effort-and-permissions": {
-      "height": 899,
+      "height": 794,
       "width": 1634
     },
     "start-a-session/harness-and-model": {
-      "height": 1047,
+      "height": 942,
       "width": 2126
     },
     "start-a-session/host-menu": {
@@ -530,19 +530,19 @@
       "width": 1336
     },
     "start-a-session/recent-setups": {
-      "height": 755,
+      "height": 734,
       "width": 1168
     },
     "start-a-session/search": {
-      "height": 938,
+      "height": 917,
       "width": 2406
     },
     "start-a-session/search-name": {
-      "height": 627,
+      "height": 606,
       "width": 2378
     },
     "start-a-session/yolo-confirmation": {
-      "height": 780,
+      "height": 822,
       "width": 1871
     },
     "stop-restart-resume/header-actions": {
@@ -550,19 +550,19 @@
       "width": 1686
     },
     "stop-restart-resume/row-menu": {
-      "height": 1391,
+      "height": 1412,
       "width": 1866
     },
     "work-in-a-session/download-hover": {
-      "height": 361,
+      "height": 340,
       "width": 1480
     },
     "work-in-a-session/header": {
-      "height": 386,
+      "height": 302,
       "width": 1458
     },
     "work-in-a-session/tabs": {
-      "height": 390,
+      "height": 348,
       "width": 1570
     }
   }

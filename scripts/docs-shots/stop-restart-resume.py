@@ -33,15 +33,15 @@ SHOTS = [
         annotations=[
             # The boxes hang down over the terminal, staggered diagonally in button order: each sits lower and further
             # right than the one before, so each arrow drops past the right edge of every box above it.
-            Callout("id:session-header-stop", "Stop: ends the agent and closes its shell tabs. The session stays.",
+            Callout("id:session-header-stop", "Stop: ends the agent and closes shell tabs, keeping the session.",
                     side="bottom", dx=-210),
             Callout("id:session-header-restart",
-                    "Restart: resumes this session's conversation. Greyed out, as here, when Farhelm cannot resume it; "
+                    "Restart: restarts the agent and resumes its conversation. Greyed out when Farhelm cannot resume; "
                     "hover to see why.", side="bottom", dx=-90, dy=100),
-            Callout("id:session-header-replace", "Replace: a fresh conversation with the same settings.",
+            Callout("id:session-header-replace", "Replace: starts a fresh session in the same folder.",
                     side="bottom", dx=-50, dy=230),
-            Callout("id:session-header-clone", "Clone: another session like this one, which stays.", side="bottom",
-                    dy=340),
+            Callout("id:session-header-clone", "Clone: opens the launcher with a copy of this session's choices.",
+                    side="bottom", dy=340),
         ],
     ),
     Shot(
@@ -50,9 +50,10 @@ SHOTS = [
         [f"id:session-item-{{session:{WAITING}}}", "id:session-menu"],
         annotations=[
             Callout("id:session-menu-stop",
-                    "Stop: ends the agent and closes its terminal tabs. Jobs you run under your own tmux can keep "
-                    "running. The session stays.", side="right", dy=-50),
-            Callout("id:session-menu-delete", "Delete: removes the session altogether.", side="right", dy=30),
+                    "Stop: ends the agent and closes shell tabs, keeping the session in the list.",
+                    side="right", dy=-50),
+            Callout("id:session-menu-delete", "Delete: stops the session and removes it from the list.", side="right",
+                    dy=30),
         ],
         max_width=930,
     ),

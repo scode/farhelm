@@ -50,8 +50,7 @@ SHOTS = [
         ["id:host-rail-add", "id:host-rail-all"],
         annotations=[
             Callout("id:host-rail-add",
-                    "Adds a host: a Linux machine or Apple silicon Mac you reach over ssh, or a new Tensorlake "
-                    "sandbox.",
+                    "Add a remote Linux machine or Mac over SSH, or create a Tensorlake sandbox.",
                     side="right"),
         ],
         max_width=900,
@@ -63,7 +62,7 @@ SHOTS = [
         park="id:add-host-frame-title",
         annotations=[
             Callout("id:add-host-destination",
-                    "How you would ssh to it: user@host, or a Host name from your ssh config.", side="left", dy=-40),
+                    "SSH destination: user@host, or a host alias from your SSH config.", side="left", dy=-40),
             # Down the left margin, below the first, so the boxes do not overlap each other or the dialog.
             Callout("id:add-host-submit", "Checks the host first. Nothing changes on it yet.", side="left", dy=110),
         ],
@@ -79,13 +78,12 @@ SHOTS = [
         park="id:setup-plan",
         annotations=[
             Callout("id:setup-plan",
-                    "Everything setup will create on the host, all inside your own home directory. Nothing has "
-                    "changed yet.", side="left"),
+                    "Everything setup will install inside your home folder. Nothing has changed yet.", side="left"),
             # Both below the row of answers, side by side and far enough apart that the engine need not move one out of
             # the other's way, which would stack them and put a box over Cancel.
-            Callout("id:prompt-confirm", "Sets the host up as listed.", side="bottom", dx=-40, dy=40),
-            Callout("id:prompt-alternative-0", "Sets it up, and sets up later hosts without asking.", side="bottom",
-                    dx=-300, dy=40),
+            Callout("id:prompt-confirm", "Install Farhelm on this host as listed.", side="bottom", dx=-40, dy=40),
+            Callout("id:prompt-alternative-0", "Install now, and skip this confirmation for future hosts.",
+                    side="bottom", dx=-300, dy=40),
         ],
         max_width=930,
     ),
@@ -95,7 +93,7 @@ SHOTS = [
         ["id:host-count", "id:host-row-{host:gpu-1}"],
         annotations=[
             Callout("id:host-row-{host:build-box}",
-                    "A set-up host: the green dot means it is connected and ready for sessions.", side="right"),
+                    "Green dot: connected and ready to run sessions.", side="right"),
         ],
         max_width=900,
     ),

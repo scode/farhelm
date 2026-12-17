@@ -1,399 +1,153 @@
 ---
 title: Work in a session
-description: Drive the agent's terminal, open extra shell tabs, and paste screenshots and files.
+description: Use the session terminal, open shell tabs beside the agent, transfer files, open remote localhost links, and work in Antigravity (ACP) sessions.
 sidebar:
   order: 4
 ---
 
 import Screenshot from '../../../../components/Screenshot.astro';
 
-A session's terminal is the agent's own terminal: you type to the agent exactly as you would if you had started it in a
-terminal yourself, and everything it prints shows up here. Farhelm does not sit between you and the agent's prompts.
-The one exception is the experimental Antigravity (ACP), whose sessions show a transcript that Farhelm draws instead;
-[Antigravity (ACP) sessions](#antigravity-acp-sessions) covers working in one.
+Selecting a session in the [session list](/docs/using/session-list/) attaches directly to the agent's live terminal. There is no chat box or message wrapper between you and the agent: you type straight into the agent's own interface, and what you see is what it draws. (The one exception is the experimental [Antigravity (ACP)](#antigravity-acp-sessions) mode, which Farhelm draws itself.)
+
+Everything inside the session — the running agent, extra shell tabs, and at least 10,000 lines of scrollback — stays on the session's host. Closing Farhelm or dropping off the network does not stop the agent, and reconnecting picks up right where the screen left off. See [What survives what](/docs/how-it-works/what-survives-what/) for the full breakdown across disconnects, restarts, and reboots.
 
 ## Session details and actions
 
+The row above the terminal puts your terminal tabs on the left (along with the tunnel pill when you have forwarded remote ports open) and your session controls on the right:
+
+- **Text size (`−` / `+`)**: Step terminal text size up or down with the buttons or `Cmd+Shift++` / `Cmd+Shift+-`. Every open terminal resizes together, the rest of the interface keeps its size, and the setting syncs across your devices.
+- **Session actions**: **Stop**, **Restart ▾**, **Replace ▾**, **Clone**, and **Delete**. Click **Restart** or **Replace** directly for the default action, or open the caret menu for **Restart with…** and **Replace with…**. See [Stop, restart, and resume](/docs/using/stop-restart-resume/) for what each action does and when **Restart** becomes available (when it is disabled, hover it to see why). If you would rather skip the confirmation prompts for these buttons, turn on **Skip session confirmations** in [Settings](/docs/using/settings/).
+
 <Screenshot
   name="work-in-a-session/header"
-  alt="The slim bar under the terminal with the session's status, name, host, age, directory, and command, and the copy-on-click directory explained."
+  alt="The slim details bar beneath the session terminal showing the session's status, name, host, age, working folder, and launch command, with a callout pointing to the click-to-copy folder and command fields."
 />
 
-The slim bar under the terminal shows the session's status, name and host, followed by its age, directory, and command.
-The host has the same icon and color as in the [session list](/docs/using/session-list/), so you can see where you are
-working. A session in a [managed checkout](/docs/using/start-a-session/#start-from-a-managed-checkout) also has a branch
-mark after its age, naming its repository; hover it to see where the checkout is and what happens when you delete the
-last session using it.
-The **Sessions** section in Settings can also [color the terminal's frame](/docs/using/manage-hosts/#host-settings) to
-match its host.
-The directory shows your home directory as `~`.
+Below the terminal sits a slim details bar showing the session's status, name, host, age, working folder, and launch command. Sessions started from a [managed checkout](/docs/using/start-a-session/#start-from-a-managed-checkout) also show a branch mark naming the repository. Click the folder or command to copy it to your clipboard.
 
-The terminal tabs and action buttons share the row above the terminal. The buttons at its right end stop, restart, replace,
-clone, and delete the session; the arrows beside **Restart** and **Replace** open menus that also offer **Restart
-with…** and **Replace with…**. [Stop, restart, and resume](/docs/using/stop-restart-resume/) covers them. **Cmd+W** on a
-Mac, or **Ctrl+Shift+Backspace** on Linux, does the same as the open session's Delete button; on a Mac that holds while
-you're viewing the main terminal, and on a shell tab Cmd+W closes the tab instead. In the Mac app, Cmd+W does not close the window; use its close
-button or Cmd+Q.
+A few day-to-day behaviors worth knowing:
+
+- **Multiline prompts**: Press `Shift+Enter` to insert a newline without submitting in Claude Code and Codex.
+- **Host-colored frames**: If you juggle sessions across several machines, turn on **Color terminal frames by host** under **Sessions** in [Settings](/docs/using/settings/) so each terminal's thin border takes the color you chose in [host settings](/docs/using/manage-hosts/#host-settings).
+- **Shortcuts in a focused terminal**: Farhelm's own navigation shortcuts (such as the quick switcher and template list) are intercepted before they reach the terminal program. See [Keyboard shortcuts](/docs/using/keyboard-shortcuts/#terminal) for the full list.
+- **Ended sessions and dropped hosts**: When an agent stops or exits, its terminal stays viewable so you can read and copy its final output until the host reboots. If a remote host becomes unreachable while you are viewing a session, Farhelm dims the last screen under a notice explaining the cause and reconnects automatically once the host returns.
 
 ## Open a shell beside the agent
 
 <Screenshot
   name="work-in-a-session/tabs"
-  alt="The tab strip with the Agent tab and the new-terminal button (+) at the strip's right end explained."
+  alt="The terminal tab strip above the session terminal showing the Agent tab on the left and the + button on the right to open a new shell tab in the session's folder."
 />
 
-Each shell tab is named **Terminal 1**, **Terminal 2**, and so on, and runs on the same host as the agent, in the
-session's directory. In a [container session](/docs/agents/containerized-sessions/), it opens inside the session's
-container. It belongs to the session: it keeps running when you switch to another session or restart the agent.
-**Cmd+T** on a Mac, or **Ctrl+Shift+T** on Linux, opens a new one, and **Cmd+W** or **Ctrl+Shift+W** closes the one
-you're viewing. You can switch between them with the [terminal tab shortcuts](/docs/using/keyboard-shortcuts/#terminal).
-When the tab you're viewing closes, Farhelm shows the nearest open tab to its left, or the session's main terminal if
-there is none. Farhelm remembers what you were viewing when you switch sessions. If that tab closes while you're away,
-or its host reports that it cannot be opened, the session opens on its main terminal. A tab that cannot be opened stays
-in the tab strip; choose it to see why, with a **Reconnect** button to try again.
-Stopping or deleting the session closes it, and deleting a session with shell tabs open always asks first. A tab's close button (×) shows at its left end while you point at it. Closing a tab yourself asks you to confirm first, since it ends whatever is running in it; press Enter
-to confirm, or **Cancel** to keep it open. You can skip that question with
-[Skip session confirmations](/docs/using/stop-restart-resume/#stop-or-delete) under **Sessions** in settings.
+Click **+** or press `Cmd+T` to open a plain shell tab in the session's working folder. Use it to run tests, inspect `git diff`, or check logs without interrupting the agent. (If the session itself runs a plain shell rather than an agent, the main tab is labeled **Shell** instead of **Agent**.)
 
-When more shell tabs are open than fit, the **Agent** tab stays at the left end of the strip and **+** at the right, and
-only the shell tabs between them scroll. The strip then fades where tabs are hidden and shows back and forward buttons to
-scroll, and a ⌄ button, **All tabs**, that lists every tab so you can show or close any of them. However you choose a tab, the
-strip scrolls it into view.
+Switch tabs by clicking them or pressing `Cmd+Shift+[` and `Cmd+Shift+]`. Farhelm remembers which tab you had active in each session as you move around the session list. When you open more tabs than fit in the strip, scroll buttons and an all-tabs menu appear beside **+** while the main tab and **+** stay pinned at the ends.
 
-The magnifier **−** and **+** buttons at the top right change the terminal's text size, with the current size in points
-between them. Cmd+Shift+minus and Cmd+Shift+plus do the same on macOS; on Linux use Ctrl+Shift. The
-[keyboard shortcuts overview](/docs/using/keyboard-shortcuts/#terminal) lists these keys alongside session and launch
-shortcuts.
+Close a shell tab by clicking its close button on hover or pressing `Cmd+W` while it is shown. Closing a tab terminates its shell and any background processes that tab started. Typing `exit` in a shell tab closes it cleanly right away without leaving an exited tab behind.
+
+:::note
+
+Pressing `Cmd+W` while the main **Agent** tab is shown asks to delete the session rather than closing a tab. See [Stop or delete](/docs/using/stop-restart-resume/#stop-or-delete).
+
+:::
+
+Shell tabs survive disconnects and Farhelm restarts just like the agent terminal, though they are not recreated after a host reboot.
 
 ## Copy, paste, and links
 
-Selecting text copies it. Some agents take over the mouse for their own interface, and then a plain drag does not select
-anything; hold Option while you drag (Shift on Linux) to select anyway. When a drag copies nothing, Farhelm shows a
-hint a few rows above where you let go, or below when there is no room above. A quick Option-click on a Mac (Alt-click
-on Linux) moves the program's cursor to where you clicked, in programs such as shells that let you edit the line you are
-typing. Paste with Cmd+V on a Mac, or Ctrl+Shift+V or Shift+Insert on Linux;
-[Keyboard shortcuts](/docs/using/keyboard-shortcuts/#terminal) has the terminal's other keys.
-Farhelm removes escape characters from pasted text so a paste cannot end early and type the rest as keystrokes; other
-control characters, such as Ctrl-C, still reach the program.
+### Select and copy text
 
-To give the agent a screenshot or a file, paste it into the terminal. Farhelm uploads it to the session's host and types
-its path at the prompt, so it works the same on a remote host as on your Mac. Dropping a file onto the terminal does the
-same. If you leave the session before an upload finishes, a notice names the files and says whether any of them reached
-the host.
+Drag across text in the terminal to copy it to your clipboard immediately. When a full-screen agent captures mouse input (so a plain drag selects or scrolls inside the agent instead of in Farhelm), hold `Option` while dragging to force a local terminal selection. If a plain drag does not copy anything, Farhelm shows a brief reminder near the pointer — naming Codex's own copy shortcut in Codex sessions, or reminding you to use `Option`-drag.
 
-To hand the agent a long piece of text as a file instead, press Cmd+Shift+V on a Mac (or choose **Edit > Paste via File
-Upload**), or Ctrl+Alt+V on Linux. Farhelm uploads the text on your clipboard to the session's host as a file and types
-that file's path at the prompt, so the agent reads the text from there instead of getting it as one giant paste.
-Screenshots and files upload just as they do with an ordinary paste.
+Terminal programs can write to your clipboard when you copy inside them, and Farhelm never lets a program read your clipboard. Only an explicit paste from you sends clipboard contents into a session. Once an agent exits, mouse drags and scrolling return to Farhelm so you can freely scroll back and copy output.
 
-Clicking a web link in the terminal opens it once in your browser. Farhelm keeps that click from reaching the program,
-so an agent that opens links itself does not open a second tab. If a program needs those clicks, change
-the link choices under [**Terminal** in settings](/docs/using/session-list/#terminal-links). File downloads keep working
-the same way under every choice.
+### Paste and drop files, images, and text
 
-Some programs print a link under text of their own; hovering over one of those shows where it really goes, in full
-however long it is. Farhelm warns you when that text mentions a web address that goes somewhere else, spells one with
-look-alike characters or with login details in front of the real site, or hides part of itself in text that is
-concealed or too faint to read. The warning shows what it found above the real destination, so you can compare the
-two, and when the text plainly names another address, it highlights the part of the destination that differs. A very
-long destination may not fit in a small window; the link then won't open until you make the window bigger. It can't
-catch every trick, so check the destination before clicking a link you didn't expect.
+Plain `Cmd+V` pastes text straight into the terminal.
 
-To bring a file back from the session's host, hover over its path in the terminal. The path is underlined and its card
-appears once the host confirms the file can be downloaded. A file over 100 MB gets a card too, with its size in red and
-a note that it is too large to download, but its path is not underlined and clicking it does nothing. Any other path
-that can't be downloaded, such as a missing file, a directory, or one on a host Farhelm can't reach right now, shows
-nothing.
+Pasting or dropping files or images — a screenshot from your clipboard, a log file from Finder — works the same whether the session runs on your Mac or on a remote host. Farhelm uploads the file to the session's host into a private per-session attachments folder (never cluttering your working folder) and inserts the host-side path at your cursor so the agent can read it right away. Dropping a folder is not supported.
+
+Uploads run in the background without blocking typing, and the path lands at the cursor once the transfer finishes. Uploaded attachments stay on the host if you stop or restart the session and are removed when you delete the session.
+
+When you want to hand an agent a long log or large block of text without dumping it into the terminal as typed input, use **Paste via File Upload**: press `Cmd+Shift+V` (or choose **Edit → Paste via File Upload**). Farhelm uploads your clipboard text as a `.txt` file (`pasted-1.txt`, and so on) and inserts its host-side path instead.
+
+### Download or inspect printed file paths
 
 <Screenshot
   name="work-in-a-session/download-hover"
-  alt="Hovering over a file path in the terminal, showing the host, full path, and size, with the hover explained."
+  alt="Hovering over a printed file path in the session terminal opens a hover panel showing the file name, host, full folder path, file size, and click actions to download, open, or copy its contents."
 />
 
-A click saves it into Downloads, chooses a new name if needed, and tells you where it went. A failed transfer leaves no partial file, though one can be left behind if
-Farhelm crashes or is force-quit mid-download.
+Absolute paths, `~/` paths, and relative paths with a slash or extension printed in terminal output become interactive file links. Relative paths resolve against the session's starting folder, and `:line:col` suffixes are stripped automatically. Paths containing spaces are not detected.
 
-**Cmd-click** on your Mac (**Ctrl-click** on Linux) also opens the saved copy in its default app.
-By default, Markdown, text and JSON files and common image types (PNG, JPEG, GIF, WebP, BMP, AVIF) open; other types
-are saved without opening. You can change the list under
-**Terminal** in the [settings dialog](/docs/using/session-list/#terminal-links). Save an empty list if you want
-Cmd-click to download without opening. The hover shows when opening is available, and the message tells you if the file
-was saved but could not be opened. See the
-[security model](/docs/how-it-works/security-model/) before opening agent-provided files.
+Hover over a path to check it on the session's host. If it is a readable regular file up to 100 MB, Farhelm underlines it and shows its host, full resolved path, size, and available actions before you click. Files over 100 MB show a non-clickable notice explaining the limit. The hover panel must be fully visible and uncovered for a click to go through.
 
-**Shift-Cmd-click** on your Mac (**Shift-Ctrl-click** on Linux) copies the file's contents into your clipboard instead,
-without saving anything to Downloads. It works for files up to 10 MB that are text, or, on a Mac, PNG, JPEG, WebP,
-GIF, BMP, TIFF or ICO images, which arrive in the clipboard as images. Anything else, such as a PDF, an archive or a file
-whose contents don't match its image extension, is refused, and the message at the top of the terminal says why. On
-Linux, only text can be copied for now. The hover shows the copy hint for files that fit, and says when a file is too
-large to copy.
+From a hovered file path, you have three gestures:
 
-Paths can start with `/` or `~/`, contain a slash, or end in a file extension, such as `report.pdf`. A relative path uses
-the directory the session started in; it can miss after a shell changes directory. A path that a program breaks onto
-the next line near the terminal's right edge works from either half. A link a program prints under text of its own
-does nothing unless it goes to a web address, so a `file://` link, such as `ls --hyperlink` prints, offers no download;
-print the path itself instead. Directories and files over 100 MB cannot be downloaded. Check the host and path before
-clicking: an agent's path can name any file its account can read on that host.
+- **Click**: Save the file into your `Downloads` folder under a unique name. A status bar at the top of the terminal shows where it was saved.
+- **`Cmd`-click**: Save the file and open it in its default app, if its extension is on your allowed list (**File types to open with Cmd-click** under **Terminal** in [Settings](/docs/using/settings/)). By default this includes `.md`, `.txt`, `.json`, and common image formats (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.bmp`, `.avif`). You can add other extensions (with a warning for types such as HTML that can run scripts) or clear the field to disable auto-opening.
+- **`Shift+Cmd`-click**: Copy the file's contents straight to your clipboard without saving a file or opening anything. This works for files up to 10 MB containing UTF-8 text (including SVG) or common raster image formats (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.bmp`, `.tif`, `.tiff`, `.ico`; not `.avif`).
 
-The terminal keeps at least the last 10,000 lines for scrolling back with the wheel, the scrollbar, or Shift+PageUp and
-Shift+PageDown; typing returns it to the live screen. How much of that history survives a restart is in
-[What survives what](/docs/how-it-works/what-survives-what/). A few things still work differently from other terminals,
-such as typing with an input method;
-[New terminals](/docs/using/new-terminals/#what-is-different-from-old-terminals) lists them.
+### Click web links
 
-### Open a remote localhost link
+Printed `http://` and `https://` URLs and hyperlinks emitted by terminal programs open in your browser on click. Dragging across a link selects text instead of opening it.
 
-In the Mac app, **Cmd-click** a localhost link in a remote session to open the service running on that host. Farhelm
-connects a port on your Mac to the service and opens it in your browser. The hover names the host and port; a plain click
-still opens the address on your Mac. The tunnel action is available in the Mac app for remote sessions and container
-sessions.
-A [container session](/docs/agents/containerized-sessions/#working-inside-the-container) reaches the container's loopback,
-even when its container host is the helm's own machine.
+Because a program-emitted hyperlink can show text that does not match where it actually points, hovering one reveals the full target URL with its host highlighted. If the visible label mentions a different site, uses look-alike or invisible characters, hides login details before the host, or contains hard-to-see text, the hover warns you before you click. As with file paths, the hover must be fully visible and uncovered before a click is accepted.
 
-The first time, Farhelm asks you to accept a security warning. A page opened this way runs as a local page in your
-browser: it can read cookies from other services on `127.0.0.1`, since ports do not separate cookies, and it bypasses
-your browser's private-network checks. Any program on your Mac can connect to the tunnel.
-You can turn tunnels off under **Terminal** in settings, which closes the ones already open.
+By default, clicking a web link opens it in your browser without passing the click through to the terminal program, which prevents mouse-aware programs from opening a duplicate tab. You can change that under **Terminal → Web links** in [Settings](/docs/using/settings/) to either open the link and pass the click on, or only pass clicks to the program.
 
-Open tunnels appear as a pill beside the terminal tabs, showing the port on your Mac and the host's port, or how many
-tunnels are open. Click it to list them and close one, or **Close all**; this works even while the host is disconnected. The port on your Mac is one your Mac picks, never the host's port number, so an app that puts its own
-`localhost` address and port into links or redirects does not reach the tunnel that way; open it through the tunnel's
-link instead. Opening another link to the same service reuses its tunnel. Deleting the session or quitting Farhelm
-closes it; stopping or restarting the agent leaves it open. A disconnected host makes new connections fail until it
-returns.
+On remote hosts, Farhelm also configures `BROWSER` (unless your shell startup already sets one) so when a remote tool or agent asks to open a web page, Farhelm prompts you with an approval dialog before opening your browser. You can grant per-host permissions for public or local-network links in [host settings](/docs/using/manage-hosts/#host-settings); see [Security model](/docs/how-it-works/security-model/) for how those permissions work.
 
-This works for localhost names and loopback addresses, including a development server that listens only on IPv6. It
-does not forward browser-login callbacks automatically. When an agent asks to open a link, its
-[approval card](/docs/using/approve-agent-requests/#open-links-from-a-remote-session) offers the same tunnel action.
+## Open a remote localhost link
+
+When a dev server or preview runs on a remote host or inside a [container session](/docs/agents/containerized-sessions/), it prints a URL like `http://localhost:3000` or `http://127.0.0.1:8080`. A plain click on that link opens `localhost` on your Mac rather than reaching the remote host.
+
+Hovering over a loopback URL (`localhost`, `127.0.0.1`, `::1`, `0.0.0.0`, and similar) in a remote session shows the remote host and port and offers **`Cmd`-click** to open it through a localhost tunnel instead. When an agent asks to open a remote `localhost` URL through an approval dialog, the dialog offers **Tunnel and open** alongside opening the raw address.
+
+Before the first tunnel opens, Farhelm asks you to accept a security warning. Each tunnel listens on `127.0.0.1` on your Mac on an OS-assigned port (never taking over the remote port number). Because browsers share cookies across ports on `127.0.0.1` and skip private-network checks for it — and because any local program on your Mac can connect to the listener — you should only tunnel services you trust. You can turn localhost tunnels off anytime under **Terminal** in [Settings](/docs/using/settings/), which closes all active tunnels immediately. See [Security model](/docs/how-it-works/security-model/) for more detail.
+
+Traffic travels as raw TCP (including WebSockets) over Farhelm's existing connection to the remote host and can only reach loopback on the remote side. While a session has active tunnels, a pill appears beside the terminal tabs showing `local port → host port` (or a count when more than one is open). Click the pill to inspect active tunnels, close one individually, or click **Close all**.
+
+Tunnels stay open across agent stops and restarts, and `Cmd`-clicking the same port again reuses the existing tunnel. They close when you close them from the pill, delete the session, turn off tunnels in Settings, or quit Farhelm.
+
+:::note
+
+Localhost tunnels open links you explicitly click or approve; they do not automatically forward OAuth or browser login callbacks pointing back at a remote host's `localhost`.
+
+:::
 
 ## Antigravity (ACP) sessions
 
-A session of the experimental [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) has no agent terminal. In
-its place, on the **Agent** tab with its `exp` mark, Farhelm draws the agent's transcript in the terminal's colors and
-font, with a prompt editor at the bottom and a dim line under the editor that shows the agent's mode, model and effort
-when the agent reports them, how many prompts are queued, and `· exp`. The transcript's first line says that the integration is experimental. Shell tabs beside it are
-ordinary terminals, as in any other session. The transcript and the editor use the terminal text size, and the
-[text size keys](/docs/using/keyboard-shortcuts/#terminal) change it here too, with or without a shell tab open.
+[Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) is an experimental way to run Antigravity where Farhelm draws the session itself instead of showing a terminal UI. The main **Agent** tab shows a monospace transcript with collapsible tool and reasoning rows, a sticky turn header showing status (`connecting…`, `starting…`, `ready`) and plan progress, and a prompt editor at the bottom.
 
-Scrolling, selecting, copying, folding and editing your draft happen in Farhelm's window, so they never wait on the
-host.
+Rendering, scrolling, selecting text, folding tool rows, and editing prompts all happen locally in Farhelm, while the agent itself runs on the session's host — so turns keep going across disconnects and Farhelm restarts. Terminal text size (`Cmd+Shift++` / `Cmd+Shift+-`) scales the transcript and editor together, clickable web links and printed file paths work the same as in a terminal (including downloads, `Cmd`-click opening, `Shift+Cmd`-click copying, and remote `Cmd`-click localhost tunnels), and any extra shell tabs you open beside the agent (`Cmd+T`) are ordinary terminal shells in the session's folder.
 
-### The transcript
-
-Your prompts and the agent's replies show in order, the replies with their headings, emphasis and code blocks styled.
-What the agent does along the way shows as rows that fold. Running tools, edits and failures show open; finished reads
-and searches fold to one line with a short summary at the right; the agent's thinking folds to a dim preview. Click a
-row to open or fold it; it stays as you left it. A line pinned at the top shows the current turn, how long the agent has
-been working on it, and how far it is through its plan (`plan 2/5`).
-
-Before the first turn, that line shows how the agent's start is going: `connecting…` while Farhelm loads the
-transcript, `◐ starting…` in amber while the agent sets up, and `● ready` in green once it takes prompts. At that point
-the `›` in front of the prompt editor lights up, and an **Agent ready** line appears under the transcript until your
-first prompt, also when the agent picked up an earlier conversation, and again once `/clear` opened a fresh one.
-If the session cloned or updated a
-[managed checkout](/docs/using/start-a-session/#start-from-a-managed-checkout) first, that work shows as notices while
-the agent starts. They are hidden once it is ready, and stay if the start fails, so you can see what went wrong. After a
-[Restart](/docs/using/stop-restart-resume/#restart-an-antigravity-acp-session), the line goes back to `◐ starting…`
-and the earlier run's notices are hidden.
-
-Scroll with the wheel, the scrollbar, or Shift+PageUp and Shift+PageDown from the prompt editor. You can also press
-Shift+Tab in the editor until **Transcript** has focus, then scroll with Up, Down, Page Up, Page Down, Space, Home
-and End. You may pass buttons to remove attachments or answer the agent's
-[permission request](#answer-the-agents-questions) on the way. To read a long request without answering it, stop
-at **Permission details** and use the same keys.
-
-At the bottom, the transcript follows new output. Scrolling up, even a little, stops that:
-new output no longer moves you, and a `↓ N new lines` pill counts the lines that arrived since you left the bottom, not
-rows you opened or folded. Scrolling back to the bottom, clicking the pill or sending a prompt follows again.
-
-Drag across rows to select them; whole rows are selected, and they are copied when you let go. Cmd+C or Edit > Copy on
-a Mac, unless you have text selected in the prompt editor you are typing in, or Ctrl+Shift+C on Linux copies them again.
-A copy holds what the rows show: a folded row's summary, an open row's content, and none of the marks in the narrow
-column at the left.
-
-Web links and file paths in the transcript are clickable. A click on a web link opens the address as printed in your
-browser, whatever the link choices under **Terminal** in settings say, since those apply to terminals. A file path shows
-its card on hover once the host confirms it, and downloads, opens or copies
-[as it does in a terminal](#copy-paste-and-links). In the Mac app, a `localhost` address in a remote session works as
-it does in a shell tab: hovering it names the host and port, Cmd-click opens it through a
-[tunnel](#open-a-remote-localhost-link) to the host, and a plain click opens it on your Mac. A click before that hover
-has shown is refused, with the reason.
-
-The transcript is kept in memory on the host, up to a limit, so a very long session loses its oldest part. Output the
-host could not keep while nothing was reading it shows as a gap notice. Once the agent has ended, or after **Stop**, the
-transcript stays readable, with a line saying so where the prompt editor was. The same happens, with a red `✕` at the
-top, when the agent could not be set up to take prompts (`✕ setup failed`), or when Farhelm lost its connection to an
-agent that is still running (`✕ agent connection lost`). The transcript's own stop then holds the keyboard focus, so
-the scroll keys work at once.
+When Antigravity asks for permission to run a command or edit a file, a permission bar pins above the prompt editor showing the full command, path, or diff along with the options. With an empty editor, press the shown number key or use arrow keys to answer; if you already have a draft or attachment in the editor, press `Option+1`, `Option+2`, `Option+3`, and so on (after a brief guard against accidental keypresses). When the agent stops or exits, the transcript stays viewable in place of the prompt editor.
 
 ### Send prompts
 
-Type in the prompt editor and press Enter to send; Shift+Enter starts a new line. The editor is an ordinary text field,
-so the [text editing keys](/docs/using/keyboard-shortcuts/#editing-text) work in it. Up on its first line steps back
-through the prompts you sent, and Down on its last line brings you forward again, back to what you were typing. Your
-draft stays when you switch to another session and back.
+Type in the prompt editor and press `Enter` to send (`Shift+Enter` inserts a new line). Use `Up` and `Down` to walk through your prompt history.
 
-You can send another prompt while the agent is working. The turn the agent was on ends, the agent
-starts on your prompt, and a command it left running in the background, such as a dev server, keeps running.
+You can paste or drop files and images into the session, or press `Cmd+Shift+V` to attach clipboard text as a file. Instead of typing a host path into a terminal, each uploaded file appears as a removable chip above the editor and rides along with the next prompt, up to 32 attachments per prompt.
 
-Enter sends the prompt to the session's host at once, whatever the agent is doing, and it shows `sending…` until the
-host has it. While the agent is starting, waiting for your approval, ending a turn you cancelled or opening a new
-conversation, the host keeps your prompts in its queue, shown under the transcript as `◌ … queued` and counted in the
-line under the editor. Queued prompts go out automatically, oldest first, as soon as the agent can take them.
+Sent prompts go straight to a queue on the session's host (up to 16 waiting prompts or 128 KiB), so queued prompts survive switching sessions, disconnects, and Farhelm restarts. While the agent is starting or waiting on a permission prompt, new prompts wait in order in that queue. With Antigravity (ACP), sending a prompt while a turn is already running delivers it right away, ending the open turn there while any commands the agent left running carry into the new turn.
 
-The queue is kept on the host, not in Farhelm's window, so it stays when you look at another session, close Farhelm or
-lose the connection, and when the host's [supervisor](/docs/how-it-works/the-pieces/) restarts. Every window shows the
-same queue ([What survives what](/docs/how-it-works/what-survives-what/)). It holds at most 16 prompts, 128 KiB in all.
-When it is full, or the session is not connected to the host, Enter refuses the prompt with a note and keeps your draft
-and its attachments.
-
-With the editor empty (no text, no attachments, no upload under way), Escape takes the newest queued prompt back into
-the editor, attachments included, so you can change it or keep it for later. A `/` command comes back as the prompt you
-typed, not as a command to run. If you start typing or attach a file before it arrives, your draft stays as it is: a
-note names the prompt, which you find in the prompt history with Up, and says how many files to attach again. If the
-prompt has already gone to the agent, or a newer prompt you sent while the agent couldn't take it yet still shows
-`sending…`, the press does nothing. It never cancels the turn.
-
-With nothing queued, Escape with no text in the editor cancels the current turn, even with files attached, which also
-stops the commands the agent left running, so look before pressing. The Escape that closes a dialog does not also
-cancel the turn. Ctrl+C clears what you have typed, which Up brings back. With the editor empty it cancels the turn
-too, and it never takes a queued prompt back. Holding either key down acts only once: each prompt taken back, cleared
-draft or cancel takes a press of its own.
-Once the host starts delivering a prompt to the agent, neither key nor [`/clear`](#slash-commands) can take it back.
-
-If the host does not take a prompt (while the agent's output is backed up, for example), a warning says so. The prompt
-comes back the same way as a prompt you take back, once a later prompt of yours reaches the host. With none after it,
-it shows `sending…` until the session reconnects; Escape does nothing meanwhile, and Ctrl+C still cancels the turn.
-After a start that failed (a Guarded launch Farhelm could not guard, a start that named a conversation the agent could
-not continue, or a
-[Restart that could not continue the conversation](/docs/using/stop-restart-resume/#restart-an-antigravity-acp-session)),
-the agent takes no prompts, and a line in place of the prompt editor says so until you restart the session.
-
-If the agent ends, cannot be set up, or stops talking to Farhelm (not just a reconnect), the prompts still queued are
-dropped, each with a warning in the transcript, and a note names the first prompt that was still on its way.
-[**Restart**](/docs/using/stop-restart-resume/#restart-an-antigravity-acp-session) starts the agent with nothing queued,
-and a warning names each prompt the earlier run still held.
-
-A prompt on its way, and the files attached to it, are for the run of the agent you typed it for. If the session comes
-back with a new run, for example because the agent was restarted, Farhelm never sends it there: it is dropped, and a
-note says the agent restarted and names it. Your draft and the files attached to it stay in the editor.
-
-If the session reconnects and Farhelm can't tell whether a prompt on its way reached the host, you decide whether to
-send it again. Farhelm never resends it on its own. While the agent still takes prompts, Farhelm puts it back in the
-editor with its attached files and a note, or, if you have typed something or attached a file since, names it in the
-note and says how many files to attach again. If you sent Farhelm's `/clear` while the prompt was on its way, you may
-have discarded it. In that case Farhelm names it in the note and leaves it out of the editor even if the editor is
-empty.
-
-If the agent has meanwhile ended, could not be set up or lost its connection to Farhelm, the prompt is dropped and
-the note names it. When the whole window shows **Reconnecting to the helm…** instead, it starts over without your
-draft or any prompt still `sending…`. Prompts queued on the host stay queued; check the queue and the transcript for
-what arrived.
-
-A prompt you took back is settled the same way if the connection dropped before Farhelm confirmed it: when the session
-reconnects, a prompt still queued stays queued, one the agent never got comes back to the editor, and one that may have
-reached the agent is named in a note instead.
-
-On the host, Farhelm's own link to the agent's process can also drop and come back while the agent keeps running. If
-that happens just as you take a prompt back or send `/clear`, a warning says those prompts may still go to the agent;
-check what's queued.
+With an empty editor (no text or attachments), press `Esc` to pull the newest waiting prompt — along with its attachments — back into the editor to revise it. When no prompt is waiting, pressing `Esc` with no text in the editor cancels the running turn. `Ctrl+C` clears a draft first, and a fresh `Ctrl+C` cancels the running turn.
 
 ### Slash commands
 
-Type `/` at the start of a one-line prompt to open a menu of commands above the editor, and above the agent's question
-if one is waiting. It lists Farhelm's own commands first, under a **Farhelm** heading, then the commands the agent
-offers, under a heading with the agent's name, and narrows as you type. Each command also shows whose it is: Farhelm's
-mark or the agent's mark in front of it, and a label with Farhelm's or the agent's name after it that stays visible even
-when a long description is cut off. A screen reader hears the same name before each command. Up and Down move the
-highlight, Tab copies the highlighted command into the editor, and Enter or a click runs it. The editor keeps the
-keyboard throughout. Escape closes the menu and leaves your draft and the agent's turn alone; the menu opens again when
-you next type.
+Typing `/` at the start of a single-line prompt opens a command menu above the editor. Use `Up` and `Down` to move the highlight, `Tab` to complete a command into the editor, `Enter` to run it, and `Esc` to close the menu without clearing your draft or cancelling a turn.
 
-- Farhelm's `/clear` **discards queued prompts without asking**, even if it can't start a new conversation. The host
-  discards every prompt in its queue at once and saves that. If it discarded any, it then tells you in one note how many
-  prompts and attachments. Uploaded files stay on the host, and
-  [attachment chips](#attach-files-and-screenshots) still in the editor stay there for your next prompt.
+The menu lists **Farhelm**'s built-in commands first (with Farhelm's mark) and commands advertised by **Antigravity (ACP)** below them (with its mark), each with an origin label so you can tell them apart even if both define the same name. If both offer `/clear`, typing `/clear` and pressing `Enter` runs Farhelm's built-in; pick or `Tab`-complete the agent's row if you want to send `/clear` to the agent instead. Any unrecognized `/command` is sent to the agent as a normal prompt.
 
-  Farhelm asks for a new conversation only when the agent is idle and ready. If a turn is running, a question or
-  setting change is pending, or another `/clear` is in progress, Farhelm says why the conversation stays open.
-  It doesn't cancel the turn, answer a question or wait to try again.
+Farhelm's built-in commands:
 
-  Once the agent opens a new conversation, Farhelm clears the transcript. If the agent supports continuing a
-  conversation, [**Restart**](/docs/using/stop-restart-resume/#restart-an-antigravity-acp-session) then continues the
-  new one. Prompts you send after `/clear` go in order to whichever conversation the agent ends up in.
+- **`/clear`**: Immediately discards every prompt waiting in the host's queue (without confirmation) and, when the agent is idle and ready, starts a fresh conversation and clears the transcript. Files you already uploaded stay on the host and any chips still in your editor stay put. If a turn or permission prompt is active, `/clear` still discards queued prompts without interrupting the running work, and leaves the current conversation open.
+- **`/model`** and **`/effort`**: Switch between the models and effort levels the agent advertises. The active model and effort show on the status line under the editor. Changes apply for the rest of the current run and carry over across `/clear` when the new conversation supports them; **Restart** returns to the session's launch settings.
 
-  If the connection drops or the host refuses the command before processing it, nothing is discarded and the queued
-  prompts can still go to the agent. A prompt that was on its way when you sent `/clear` may reach the host before or
-  after the discard. To try again, wait until the agent is idle and check what's queued. Another `/clear` discards any
-  new prompts still waiting too.
-- `/model` and `/effort` list the models and efforts the agent offers, the current one marked, and Enter switches to the
-  highlighted one. You can also type the choice's name after the command and press Enter. If the agent offers no such
-  setting, or no choice by that name, a note above the editor says so and nothing is sent. The model or effort you
-  choose lasts until the agent exits, and stays after `/clear` as long as the new conversation still offers it; if it
-  doesn't, Farhelm warns you and the agent keeps its own setting.
-  [**Restart**](/docs/using/stop-restart-resume/#restart-an-antigravity-acp-session) starts the agent again with the
-  model and effort you launched it with. If the restarted conversation doesn't offer them, you get the same warning.
-- A command the agent offers, and any other `/` command, goes to the agent as a prompt, the same as typing it. If the
-  agent offers its own `/clear`, `/model` or `/effort`, the menu always lists it after Farhelm's, labeled with the
-  agent's name, even when its description reads exactly like Farhelm's. Typing the name and pressing Enter runs
-  Farhelm's command, whether the menu is open or closed; to send the agent's command instead, pick it with the arrow
-  keys or a click, or complete it with Tab. If you pick the agent's `/clear` and that choice disappears, Enter asks you
-  to choose again.
+## Where to go next
 
-`/clear`, `/model` and `/effort` are sent only while the agent is connected and ready. While the session is reconnecting
-or the agent is still starting, a note says the command was not sent. Your draft stays and nothing is discarded.
-The agent's own commands, and any other `/` command, wait in the queue like any prompt.
-
-### Answer the agent's questions
-
-When the agent asks for your approval, its request is pinned in a bar above the prompt editor. The bar shows the exact
-command, path or change the agent asks about, in full, with the agent's choices below it, and the session shows as
-waiting in the [session list](/docs/using/session-list/#what-the-statuses-mean). These are the agent's own questions,
-not Farhelm's [approval cards](/docs/using/approve-agent-requests/).
-
-Click a choice, or, with the editor empty, press `y` to allow once, `a` to allow always, `n` to reject, a choice's
-number, or move with the arrow keys and press Enter. With a prompt half typed or a file attached, those keys type as
-usual and Enter sends your prompt, files included; Option and a choice's number (Alt on Linux) answers instead. The
-bar's hint says which keys apply. Keys and clicks do nothing for a moment after a request appears, and again whenever
-it changes or the session reconnects, so a key or click already on its way does not answer a question you have not
-read. Only a new keypress answers or moves to another choice: holding a key down never does.
-Your answer is always the choice the bar shows you. Once answered, the request leaves one line in the transcript.
-
-### Attach files and screenshots
-
-Paste or drop a file or screenshot on the session, or use **Paste via File Upload**, and Farhelm uploads it to the
-session's host [as it does for a terminal](#copy-paste-and-links). You can keep typing while it uploads. Plain text you
-paste goes into the editor. While the session is disconnected, Farhelm refuses attachments and says so.
-
-Each file appears as a removable chip above the editor once it finishes uploading. When you send a prompt, only the
-files shown as chips go with it. Uploads that finish later add their chips to your next draft.
-
-Once the agent has ended, could not be set up or lost its connection to Farhelm, Farhelm refuses new files and says
-why. Chips already attached, and those of files that finish uploading after that, stay above the line that replaced the
-editor, where you can still remove them.
-
-You can attach up to 32 files per prompt. Files waiting to upload or already uploading count toward that limit. If a
-drop or paste would put you over the limit, Farhelm tells you and uploads none of the files in that drop or paste.
-Try again with fewer files or remove some chips first.
-
-The rest of this page applies to these sessions too: the session's actions, shell tabs, and
-[what happens when the connection drops](#when-the-connection-drops). When the connection comes back, the transcript
-catches up on what it missed.
-
-## When the connection drops
-
-If Farhelm loses its connection to the session, a card over the dimmed last screen explains what it is waiting for,
-with details below. The view reattaches by itself when the connection is back. The **Reconnect now** button tries again straight
-away when the connection from your window dropped; when the host itself is unavailable, the card instead shows any
-steps needed to reach it again. If the host is asking you to sign in, the card says so and offers **Sign in**. If the
-host reports that the session's terminal is gone, a card offers **Restart** or **Replace** instead; see
-[After a reboot](/docs/using/stop-restart-resume/#after-a-reboot). What keeps running during an outage is covered in
-[What survives what](/docs/how-it-works/what-survives-what/).
-
-A terminal that stops and will not come back by itself, because your window fell too far behind its output, the
-connection was refused, or the host could not open a shell tab, keeps its last screen under a red line that says why, with a **Reconnect** button that attaches
-it again.
-
-## Next
-
-[Stop, restart, and resume](/docs/using/stop-restart-resume/) covers ending a session and starting it again.
+- [Stop, restart, and resume](/docs/using/stop-restart-resume/) — stop a session, resume a conversation, or replace the agent in the same folder.
+- [Keyboard shortcuts](/docs/using/keyboard-shortcuts/) — every shortcut for switching sessions, managing tabs, and working in terminals.
+- [Settings](/docs/using/settings/) — configure web-link clicks, allowed `Cmd`-click file types, host-colored frames, and localhost tunnels.
+- [What survives what](/docs/how-it-works/what-survives-what/) — what keeps running across disconnects, Farhelm restarts, and host reboots.

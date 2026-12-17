@@ -1,164 +1,179 @@
 ---
 title: Antigravity
-description: Launch Antigravity CLI with Farhelm, set up Restart, and try the experimental Antigravity (ACP).
+description: Run the Antigravity CLI in Farhelm, set up workspace trust and Restart hooks, or try experimental Antigravity (ACP).
 sidebar:
   order: 10
 ---
 
-Choose **Antigravity** on the session launcher's **Agent** tab to start the Antigravity CLI (`agy`). Install it and sign
-in on each [host](/docs/using/manage-hosts/) where you run it. Use the launcher to pick a Gemini model and effort, or
-leave them to Antigravity's settings. **Guarded** requests auto mode. Antigravity uses its default mode if auto mode is
-unavailable on your account or host. See the
-[Antigravity CLI mode requirements](https://antigravity.google/docs/cli/modes#requirements-and-limitations) and
-[supported agents and permission modes](/docs/agents/).
+Farhelm runs the Antigravity CLI (`agy`) in two ways:
 
-The launcher also offers **Antigravity (ACP)**, an experimental way to run the same CLI in a session that Farhelm draws
-itself instead of showing Antigravity's terminal. [Antigravity (ACP)](#antigravity-acp) at the end of this page covers
-it; everything before that is about **Antigravity**.
+- **Antigravity**: runs `agy` inside a normal session terminal. Use this for everyday work.
+- **[Antigravity (ACP)](#antigravity-acp)** (experimental): runs `agy acp` and draws a local transcript and prompt
+  editor inside Farhelm instead of Antigravity's terminal UI.
+
+Everything below up to [Antigravity (ACP)](#antigravity-acp) applies to standard terminal-based Antigravity. Whichever
+mode you pick, `agy` needs to be installed and signed in on the host where you start the session. See
+[Start a session](/docs/using/start-a-session/) for the launcher basics and [Supported agents](/docs/agents/) for how
+Farhelm handles agents overall.
+
+## Models, effort, and permissions
+
+The session launcher suggests three Gemini models — `gemini-4-neon`, `gemini-4-carbon`, and `gemini-4-hydrogen` — and
+also accepts any custom model ID. All three support `low`, `medium`, and `high` reasoning effort; `gemini-4-neon`,
+`gemini-4-hydrogen`, and custom model IDs also support `xhigh`.
+
+For [permission modes](/docs/agents/#permission-modes), Antigravity offers three choices:
+
+- **Guarded** (default): passes `--mode auto` so Antigravity handles routine actions and asks before riskier ones
+  (falling back to its default mode if `auto` is unavailable).
+- **YOLO**: passes `--dangerously-skip-permissions`.
+- **Custom**: passes your own permission flags straight to `agy`. Farhelm does not inspect what custom flags allow, so
+  Custom sessions count as YOLO for host confirmation rules.
+
+Initial prompts work for both fresh starts and named conversations (passed via `--prompt-interactive`), and you can
+prefix any launch with an [agent wrapper](/docs/agents/agent-wrappers/).
 
 ## Workspace trust
 
-Antigravity asks whether to trust a directory it doesn't know. Farhelm shows the session as waiting while the question
-is on screen. To skip the question on local hosts, SSH hosts and persistent hosts you create with **Add host**, turn on
-**Skip Antigravity's workspace trust question** under **Settings → Agents → Antigravity**. It applies both to
-directories you select and to managed checkouts. A session in its own sandbox or container trusts the workspace whatever
-the switch says. The switch is off by default because trusting a directory lets its hooks, settings and commands run as
-if you had approved them.
+When Antigravity opens a folder it has not seen before, it asks whether to trust it. While that prompt is on screen,
+Farhelm marks the session **waiting** in the [session list](/docs/using/session-list/) and shows a hint bar above the
+terminal.
 
-For that launch, the session's working directory replaces Antigravity's saved list of trusted directories. Farhelm
-leaves your saved settings file alone. Farhelm makes a best-effort check for `--settings` in **Custom** permission flags
-and skips its own trust option when it recognizes yours. See
-[when Farhelm applies trust settings](/docs/using/start-a-session/#workspace-trust).
+On your Mac and remote hosts, skipping that prompt is off by default. To skip it automatically, open **Settings → Agents
+→ Antigravity** and turn on **Skip Antigravity's workspace trust question**. In a session running in its own Tensorlake
+sandbox or container, Farhelm skips the trust prompt automatically without changing that setting.
+
+Farhelm passes a per-launch `--settings` option naming the session's folder, leaving Antigravity's saved configuration
+file untouched. One caveat: for that launch, `--settings` replaces Antigravity's saved list of trusted folders rather
+than merging with it. If you pass your own `--settings` flag under **Custom** permissions, Farhelm skips adding its own.
+Literal **Command** launches never receive Farhelm's trust flag.
 
 ## Set up Restart
 
-Turn on **Set up conversation hooks on all hosts** in **Settings → Agents → Antigravity**, or choose **Set up and
-launch** when the session launcher offers it. The setting starts off. Once enabled, Farhelm installs or updates its
-plugin at `~/.gemini/config/plugins/farhelm/` on each machine where it starts Antigravity, including inside a container
-or sandbox. **Restart** becomes available after your first prompt, once Antigravity reports the conversation. Outside
-Farhelm the hooks run and send Antigravity its expected empty reply.
+Unlike agents where Farhelm attaches per-launch hooks without touching your configuration (see
+[how Farhelm sets up agent hooks](/docs/how-it-works/agent-hook-injection/)), Antigravity reads its hooks from a plugin
+folder of its own. Because installing them changes Antigravity's configuration on the host, Farhelm keeps this off by
+default until you opt in.
 
-A session started while the setting was off cannot be restarted, and a note above its terminal says so. Turn the setting
-on and start a new session.
+Antigravity still launches and runs without hooks enabled; you just cannot use **Restart** to resume its conversation
+(see [Stop, restart, and resume](/docs/using/stop-restart-resume/)). You can still use **Replace** to start fresh in the
+same folder or open a conversation explicitly by ID.
 
-To remove the hooks, turn the setting off, delete that plugin directory from the machines where it was installed, and
-start a new Antigravity process. If you previously set up hooks by hand, you can remove the old `farhelm` entry from
-`~/.gemini/config/hooks.json` separately. You can open a conversation by ID with the setting off.
+To turn on Restart support, do either of the following:
+
+- Choose **Set up and launch** when the session launcher offers it on an Antigravity launch. Choosing **Launch without**
+  keeps the offer for next time; **Don't ask again** dismisses it across Farhelm.
+- Open **Settings → Agents → Antigravity** (or click the link in the hint bar above a running Antigravity session) and
+  turn on **Set up conversation hooks on all hosts**.
+
+When this setting is on, Farhelm writes `plugin.json` and `hooks.json` under `~/.gemini/config/plugins/farhelm/` before
+each Antigravity launch on every host. Keep two things in mind:
+
+- The files stay on each machine and also run in `agy` sessions you start outside Farhelm, where the hook does nothing
+  except return an empty response so Antigravity continues normally.
+- Turning the setting off stops Farhelm from installing or updating the plugin on future launches, but leaves existing
+  files in place. To remove them, delete `~/.gemini/config/plugins/farhelm/`.
+
+Farhelm owns `~/.gemini/config/plugins/farhelm/` and may overwrite it on future starts; any manual hooks you keep
+elsewhere in your Antigravity configuration are left alone.
 
 ## Find a conversation ID
 
-In the main Antigravity conversation, run `/help` and look for **Conversation** on the **General** tab. Enter that ID in
-**Conversation ID**, under **More options** in the session launcher, when you want to open that conversation directly.
-See [Stop, restart, and resume](/docs/using/stop-restart-resume/).
+To reopen an existing Antigravity conversation directly — whether or not Restart hooks are enabled — paste its ID into
+**Conversation ID** under **More options** in the session launcher (or pass `--conversation <ID>` on the CLI). Named
+conversations require an existing folder rather than a new managed checkout.
+
+To find recent conversation IDs on the host where the session runs, run:
+
+```bash
+agy conversations list --sort age
+```
+
+By default `agy conversations list` sorts by disk size and shows 20 entries; `--sort age` puts recent conversations
+first, and `--limit 0` shows all of them.
 
 ## Gotchas and quirks
 
-- If **Restart** stays unavailable after your first prompt or opens the previous conversation, check `/hooks` in
-  Antigravity. Then check the session's log at `<state dir>/hook-log/<session id>.log` (the state directory is usually
-  `~/.local/state/farhelm`). [Agent hook injection](/docs/how-it-works/agent-hook-injection/#when-something-goes-wrong)
-  explains its lines. You can also [find the conversation ID](/docs/agents/antigravity/#find-a-conversation-id) and open
-  it directly.
-- When Antigravity reports a conversation, Farhelm checks that the first line of its log records user input. This keeps
-  subagent reports from changing **Restart**. The check was verified with Antigravity CLI 1.5.13. A missing or
-  unreadable log or a first line over 64 KiB can leave **Restart** on the previous conversation or unavailable. A later
-  report can establish the main conversation once its log can be read. A CLI update that changes the format can make
-  Farhelm ignore every new report without a notification.
-- Farhelm shows basic running and idle status by watching whether the screen changes. The workspace trust question shows
-  as waiting in the session list. For approvals during a conversation, read and answer them in the terminal.
-- If you start `agy` through a script, see [Agent wrappers](/docs/agents/agent-wrappers/) for what the script must pass
-  on.
-- Antigravity's conversation hooks do not introduce `$farhelm` requests.
-- If you pick an effort but leave **Model** on **Harness default**, Antigravity applies the effort to the model it has
-  saved. It can print `Warning: --effort is not supported for the current model. Ignoring the flag.` as it starts, even
-  when it then uses the effort, and it ignores the effort if the saved model is one of its Orchestrator models. Pick a
-  model in the session launcher to avoid both.
+- **Approval prompts do not trigger Waiting**: Aside from Antigravity's workspace trust question, Farhelm only tells
+  **running** from **idle** by watching terminal output. Antigravity's own tool-approval prompts show as **running** or
+  **idle**, never **waiting**, so waiting notifications will not fire for them. If you need accurate **waiting**
+  detection on approvals, try [Antigravity (ACP)](#antigravity-acp) below.
+- **No automatic Farhelm CLI or blocked-agent instructions**: Farhelm does not currently give terminal Antigravity
+  sessions automatic instructions about the `farhelm agent` CLI or notifying you when blocked
+  ([Antigravity (ACP)](#antigravity-acp) gets both). You can still run `farhelm agent` commands or ask Antigravity to
+  use them yourself (see [Approve what agents do](/docs/using/approve-agent-requests/)).
+- **Picking an effort without a model**: If you leave **Model** on **Harness default** and choose an effort level,
+  Farhelm still passes `--effort` without `--model`. Antigravity may print a startup warning about the effort before its
+  models finish loading, or ignore the effort if your saved default is an Orchestrator model that does not accept one.
+  Selecting a model explicitly in the launcher avoids both.
+- **Transcript format changes**: Farhelm checks Antigravity's transcript to make sure subagent activity does not
+  overwrite the main conversation used by **Restart**. If an Antigravity CLI update changes that transcript format, new
+  conversations can stop updating for **Restart** silently until Farhelm is updated to match.
 
 ## Antigravity (ACP)
 
 :::caution[Experimental]
 
-Antigravity (ACP) is experimental: how it works, and what it offers, may change from one release to the next.
-**Antigravity** stays the ordinary way to run Antigravity in Farhelm, unchanged.
+Antigravity (ACP) is early and not recommended for everyday work yet. Behavior and layout may change or break between
+releases. Use standard **Antigravity** above for daily driving.
 
 :::
 
-Antigravity (ACP) runs the same Antigravity CLI, as `agy acp`, but Farhelm talks to it through the Agent Client Protocol
-(ACP), a way for a program to drive a coding agent directly, instead of showing the agent's terminal interface. Farhelm
-draws the session itself: the agent's transcript in the terminal's colors and font, with a prompt editor at the bottom
-where you write to the agent. Scrolling, selecting, copying, folding and editing your prompt all happen in Farhelm's
-window, so none of them waits on the host. Because the agent tells Farhelm what it is doing, the session list shows
-exactly when it is working, idle or waiting for your approval.
-[Work in a session](/docs/using/work-in-a-session/#antigravity-acp-sessions) covers the transcript, the prompt editor
-and answering the agent's questions.
+Antigravity (ACP) runs `agy acp` and talks to Antigravity over the Agent Client Protocol instead of running its terminal
+UI. Farhelm draws the session itself as a local, terminal-styled transcript with a prompt editor at the bottom, and
+follows your shared terminal text size.
+
+Here is what works differently from standard Antigravity:
+
+- **Exact waiting status and inline approvals**: When Antigravity asks permission to run a command or edit a file,
+  Farhelm pins the permission prompt directly above the editor showing the full command, path, or diff, and marks the
+  session **waiting** until you answer. You can click an option, use arrow keys and `Enter` when the editor is empty, or
+  press `Option+1`, `Option+2`, and so on even while you have a draft typed.
+- **No hook or workspace-trust setup**: Conversation tracking, **Restart**, and Farhelm's agent instructions (including
+  blocked-agent notifications when enabled in Settings) all travel over the protocol. Nothing is written to
+  `~/.gemini/config/plugins/farhelm/`, and **Settings → Agents → Antigravity (ACP)** needs no setup switches.
+- **Collapsible transcript, links, and attachments**: Replies render as styled monospace markdown, and tool calls and
+  reasoning fold into drawers that stay open or closed as you leave them. Web links and host file paths are clickable
+  just like in a terminal, including `Cmd-click` localhost tunneling on remote hosts (see
+  [Work in a session](/docs/using/work-in-a-session/)). Pasting or dropping files and screenshots — or pressing
+  `Cmd+Shift+V` to upload clipboard text as a file — attaches them as removable chips on your next prompt.
+- **Slash commands**: Type `/` at the start of a single-line prompt to open the command menu. Farhelm's built-in
+  commands appear first — `/clear` (starts a fresh conversation when the agent is idle and ready, discarding any queued
+  prompts), `/model`, and `/effort` — followed by commands advertised by Antigravity, each labeled by origin. Changes
+  made with `/model` or `/effort` last until the agent stops and carry across `/clear`, while **Restart** returns to the
+  launch's model and effort. Any unrecognized `/command` is sent as a normal prompt.
+- **Mid-turn prompts and host-side prompt queue**: Press `Enter` to send a prompt (`Shift+Enter` adds a new line). If
+  you send a prompt while Antigravity is mid-turn, Farhelm hands it straight to Antigravity and ends the open turn as
+  finished — any commands the agent left running keep going into the new turn, and cancelling with `Esc` or `Ctrl+C`
+  ends them too. Prompts sent while the agent is still starting or waiting on a permission question wait in a queue on
+  the session's host, surviving session switches, app restarts, disconnects, and Farhelm restarts on the host. With an
+  empty editor, `Esc` pulls the newest queued prompt back into the editor, or cancels the running turn when nothing is
+  queued.
+- **Shell tabs alongside it**: Additional tabs you open in the session are regular shell terminals in the same folder,
+  independent of the Antigravity (ACP) transcript.
+
+The agent runs on the session's host, so active turns and pending permission prompts survive closing the desktop app or
+restarting Farhelm on the host (see [What survives what](/docs/how-it-works/what-survives-what/)). The host keeps the
+transcript in memory up to a fixed limit — very long sessions can trim older output and show a notice where lines were
+dropped, and the transcript does not survive a host reboot. When the agent exits or is stopped, the transcript stays
+viewable and a status line replaces the prompt editor.
 
 ### Start an Antigravity (ACP) session
 
-Choose **Antigravity (ACP)**, the chip with the amber **Experimental** badge, on the session launcher's **Agent** tab;
-an amber warning right under the agent chips says what experimental means here. Install the Antigravity CLI and sign in
-on the host, as for **Antigravity**. An agent can start one for you with `farhelm agent create --agent antigravity-acp`
-([Approve what agents do](/docs/using/approve-agent-requests/)).
+In the [session launcher](/docs/using/start-a-session/), pick **Antigravity (ACP)** (marked with an **Experimental**
+badge). Typing a Gemini model name such as `neon` without picking an agent still selects standard **Antigravity**, so
+select **Antigravity (ACP)** explicitly when you want ACP mode.
 
-It offers Antigravity's Gemini models and efforts. Farhelm sets them through the protocol once the agent has started,
-not as flags. When the agent does not offer the model or effort you chose, it keeps its own. Typing a Gemini model in
-the launcher with no agent chosen still picks **Antigravity**, not Antigravity (ACP).
+Antigravity (ACP) shares the same Gemini models and reasoning efforts as standard Antigravity, applied over the protocol
+rather than as command-line flags. Permission modes are **Guarded** (default, applied over the protocol) and **YOLO**
+(`--dangerously-skip-permissions`). There is no **Custom** permission-flags mode, though
+[agent wrappers](/docs/agents/agent-wrappers/) are supported.
 
-**Guarded** puts the agent in its auto mode through the protocol as it starts, or in its default mode where auto mode is
-not offered, as for **Antigravity**. **YOLO** starts it with `--dangerously-skip-permissions`. There is no **Custom**
-choice. If you choose Guarded and the agent is in neither mode and cannot be put in one, because it offers neither or
-refuses the switch, Farhelm does not run it unguarded: the start fails, and a notice in the transcript names the mode
-the agent runs in and says that a YOLO launch runs it in that mode. Your initial prompt is never sent. **Restart** fails
-the same way; to run the agent in that mode, choose YOLO in **Restart with** or **Replace with**. If the agent switches
-to a mode without checks later in the session, the shield turns YOLO for the rest of that run
-([Permission modes](/docs/agents/#permission-modes)).
+Initial prompts become the session's first protocol turn, and pasting a [conversation ID](#find-a-conversation-id) opens
+that conversation over the protocol. From the CLI (`farhelm agent create` or `farhelm spawn`), pass
+`--agent antigravity-acp`. Antigravity (ACP) runs only as an agent launch, not as a custom **Command** launch.
 
-An **Initial prompt** is sent as your first message once the agent has its settings. A **Conversation ID** under **More
-options** opens that conversation through the protocol rather than as an argument
-([Continue a conversation you know](/docs/using/start-a-session/#continue-a-conversation-you-know)). When the agent
-cannot continue it, the session does not start a new conversation in its place: it fails with an error naming the
-conversation, as a Restart does, your initial prompt is not sent, and **Replace** starts it over
-([Restart, `$farhelm` and settings](#restart-farhelm-and-settings)). A **Wrapper prefix** works too, with one extra
-rule: the wrapper must not print anything to its standard output, which carries the agent's messages to Farhelm
-([Agent wrappers](/docs/agents/agent-wrappers/)). The **Command** tab cannot declare Antigravity (ACP) as its agent;
-start it from the **Agent** tab.
+---
 
-In a [managed checkout](/docs/using/start-a-session/#start-from-a-managed-checkout), the session has no terminal for Git
-to talk to you in. The clone runs without one: its output appears as notices in the transcript while the agent starts,
-and Git cannot ask you for a password, so a clone that needs one fails instead of waiting. The notices are hidden once
-the agent is ready, and stay when the clone or the agent's start fails
-([The transcript](/docs/using/work-in-a-session/#the-transcript)).
-
-### Restart, `$farhelm` and settings
-
-The agent tells Farhelm which conversation it is in as soon as it opens one, which it does as it starts, so **Restart**
-becomes available a moment later, before your first prompt, with no hook setup. Restart starts the agent again and
-continues that conversation through the protocol; it never starts a new one. When the agent cannot continue
-conversations at all, **Restart** is not offered, and **Restart with** a launch whose agent can is the way back to the
-conversation. [Stop, restart, and resume](/docs/using/stop-restart-resume/#restart-an-antigravity-acp-session) says what
-happens to the transcript, and what happens when the conversation cannot be continued.
-
-Farhelm adds the same line about the `farhelm agent` command to the agent's instructions that Claude and Codex get from
-their hooks, so `$farhelm` requests work. When **Blocked agents** in Settings asks agents to tell you when they are
-blocked, Antigravity (ACP) is asked too. `FARHELM_AGENT_INSTRUCTIONS=off` on the host leaves both out
-([Agent hook injection](/docs/how-it-works/agent-hook-injection/#antigravity-acp-needs-no-hooks)).
-
-Antigravity (ACP) needs no conversation hooks and no workspace-trust switch. Its page under **Settings → Agents** says
-that it is experimental and has nothing to set up.
-
-### Gotchas for Antigravity (ACP)
-
-- While only a command the agent left running in the background (a dev server, a watcher) keeps its turn open, the
-  session still shows the turn as working and its status as running. Send your next prompt anyway: a background command
-  alone does not hold it up, so it goes at once, ends that turn, and the command keeps running. Cancelling the turn
-  (Ctrl+C in an empty editor, or Escape there with nothing queued) stops those commands too
-  ([Send prompts](/docs/using/work-in-a-session/#send-prompts)).
-- The transcript is kept in memory on the host, up to a limit. A very long session loses its oldest part, and output
-  that the host could not keep while nobody was reading it shows as a gap notice. A host reboot loses the transcript;
-  **Restart** can still continue the conversation. See [What survives what](/docs/how-it-works/what-survives-what/).
-- If output lost in a gap may have settled an approval request, Farhelm withdraws the request with a notice rather than
-  letting you answer something that may already be settled.
-- Unlike **Antigravity**, its approval requests count as waiting, so they play the waiting sound and can send
-  [ntfy alerts](/docs/using/session-list/#ntfy-alerts).
-- **Stop** and **Restart** can refuse and change nothing, for example while Farhelm is still connecting to the agent
-  after the host's [supervisor](/docs/how-it-works/the-pieces/) restarted. The message says what helps;
-  [Restart an Antigravity (ACP) session](/docs/using/stop-restart-resume/#restart-an-antigravity-acp-session) explains
-  the cases.
+For cross-agent behavior, see [Supported agents](/docs/agents/),
+[Stop, restart, and resume](/docs/using/stop-restart-resume/), and [Work in a session](/docs/using/work-in-a-session/).

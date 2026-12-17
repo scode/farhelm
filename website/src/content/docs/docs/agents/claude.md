@@ -1,35 +1,97 @@
 ---
 title: Claude
-description: "What is specific to running Claude Code under Farhelm."
+description: Running Claude Code in Farhelm — sign-in, models, permissions, workspace trust, Restart, and quirks.
 sidebar:
   order: 10
 ---
 
-The [support matrix](/docs/agents/) is the main reference for what Farhelm does with Claude. This page only adds what is
-specific to Claude.
+Claude Code is one of Farhelm's first-class agents. Farhelm tracks whether it is running, waiting on you, or idle,
+captures its conversation for **Restart**, and tells it how to use `farhelm agent` automatically.
+
+## Installing and signing in
+
+Install Claude Code (`claude`) on each host where you want to run it, and sign in on that host the way you normally do.
+If you use a Claude consumer subscription, Farhelm leaves your sign-in alone and does not modify or proxy it.
+
+If you configure an API endpoint for Claude on a remote host or sandbox in Farhelm, Farhelm passes that endpoint to the
+session. Otherwise Claude uses whatever login or configuration already lives on that host. Keep `claude` reasonably
+current; Farhelm does not install or manage Claude versions.
+
+## Models, effort, and permissions
+
+In the [session launcher](/docs/using/start-a-session/), pick **Claude Code** (or type a Claude model or family name
+such as `fable` into the model field). **Model** and **Effort** (`low`, `medium`, `high`, `xhigh`, `max`) are both
+optional — leave either blank to use Claude's own default, or type a custom model ID if a newer model is not in the list
+yet.
+
+Claude offers three [permission modes](/docs/agents/#permission-modes):
+
+- **Guarded** (default): runs with `--permission-mode auto`, using Claude's automatic permission classifier rather than
+  approving every action unconditionally.
+- **YOLO**: runs with `--dangerously-skip-permissions`. On hosts set to confirm YOLO launches, Farhelm asks you to
+  [confirm before starting](/docs/using/start-a-session/#confirm-a-yolo-launch).
+- **Custom**: passes your own permission flags instead of Farhelm's. Because Farhelm cannot know what custom flags
+  allow, it treats Custom launches as YOLO for confirmation checks.
+
+You can also [supply the first message](/docs/using/start-a-session/#supply-the-first-message) from the launcher, or
+enter a conversation ID to
+[continue a conversation you know](/docs/using/start-a-session/#continue-a-conversation-you-know).
+
+## Workspace trust
+
+On your Mac and remote SSH hosts, Claude asks whether you trust a folder the first time it opens there. While that
+question is on screen and Farhelm's trust switch is off, Farhelm shows a hint above the terminal pointing to
+**Settings** → **Agents** → **Claude Code**. See [Workspace trust](/docs/using/start-a-session/#workspace-trust) for how
+trust behaves across hosts and sandboxes.
+
+The **Answer Claude's "trust this folder?"** switch is off by default for two reasons:
+
+1. Granting trust lets the repository's Claude hooks and commands run, just as answering Yes yourself does.
+2. Claude has no per-launch CLI flag for folder trust, so Farhelm edits Claude's settings file (normally
+   `~/.claude.json` on the session's host, which also holds sign-in and per-folder state). Farhelm replaces the file
+   atomically and changes only that folder's trust key, and it never adds trust for your home folder or any folder above
+   it (including `/`), since Claude inherits trust into subfolders.
+
+:::caution
+
+A Claude session exiting at the exact same moment as a launch can rarely race the file write and lose an update from
+either side. A future Claude update could also change `~/.claude.json` or its locking without warning, causing the edit
+to stop working or collide with Claude's own writes.
+
+:::
+
+When Farhelm adds trust on the first launch in a new managed checkout, it tries to remove that trust entry when the
+checkout is archived. In a folder you picked yourself, the trust entry stays after the session ends. In a sandbox
+session or container session, workspace trust is set up automatically.
+
+If an [agent wrapper](/docs/agents/agent-wrappers/) points Claude at a different config file, Farhelm's edit may not
+reach that file and Claude may still ask.
+
+## Restart and conversations
+
+Farhelm attaches per-launch `SessionStart` and `Stop` hooks on the command line without editing Claude's configuration
+on disk (see [how agent hooks work](/docs/how-it-works/agent-hook-injection/)). Farhelm learns the conversation ID as
+soon as Claude starts and follows it across `/clear` and compaction, so [Restart](/docs/using/stop-restart-resume/)
+resumes that exact conversation with `--resume <id>`, even when several sessions share a folder.
+
+If you hit **Restart** before Claude has saved a transcript (for example, before you send a first prompt), or if the
+saved transcript file is gone, Farhelm starts Claude fresh instead of failing to resume.
 
 ## Gotchas and quirks
 
-- Guarded selects Claude's auto mode with `--permission-mode auto`: its classifier can approve or block actions without
-  asking about everything. Your allow rules, hooks and later mode switches can loosen it. See
-  [Permission modes](/docs/agents/#permission-modes). Farhelm also tries to notice **bypass permissions on** in Claude's
-  status line and show a YOLO shield; this is best effort, not a check of your allow rules or hooks.
-- Claude may ask whether you trust a directory the first time it starts there. Answer in the session's terminal, or, on
-  a local host, an SSH host or a persistent host you create with **Add host**, enable **Answer Claude's "trust this
-  folder?"** under **Settings → Agents → Claude Code**. The switch lets Farhelm edit Claude's own settings when you
-  launch a Claude Code session from the **Agent** tab. See
-  [workspace trust](/docs/using/start-a-session/#workspace-trust) for disposable sessions, the home directory
-  protections and when Farhelm removes the entry.
-- If you start Claude through a [wrapper prefix](/docs/agents/agent-wrappers/) or a
-  [custom command](/docs/agents/custom-commands/), Farhelm can follow its conversation through multiple wrappers that
-  stay running. Each wrapper must pass Claude's arguments and environment through. See
-  [Agent wrappers](/docs/agents/agent-wrappers/) for the requirements and how Farhelm switches back at the end of a turn
-  if another Claude started inside the session reports first.
-- Claude saves a conversation only once you send it a first prompt. If you restart a Claude session before that, there
-  is nothing to resume, so Restart starts Claude afresh in the same directory instead. The same happens if the
-  conversation's file was removed later, by Claude's own cleanup for example. Farhelm checks whether the conversation
-  file Claude named exists, so a wrapper that gives Claude a different view of its home directory than the host has (a
-  separately mounted `~/.claude`, say) makes every Restart start afresh.
-- On a Linux host, Claude's own way of opening links does not reach your browser through Farhelm. Ask it to run
-  `farhelm agent open-url -- <url>` instead
-  ([Open links from a remote session](/docs/using/approve-agent-requests/#open-links-from-a-remote-session)).
+- **Nested Claude processes:** Once Farhelm sees the top-level Claude process report, a sub-agent or nested `claude` run
+  inside the session cannot take over **Restart**. If a nested `claude` somehow reports before the parent ever does,
+  Farhelm corrects back to the parent the next time the parent reports (start, resume, `/clear`, compact, or the end of
+  a turn) and notifies you.
+- **Opening links from Linux hosts:** On Linux hosts, Claude Code treats `BROWSER` as an executable name rather than a
+  command template, so Farhelm's normal browser forwarding does not work when Claude tries to open a link. Inside a
+  Farhelm session, Claude can call `farhelm agent open-url` instead, which brings up Farhelm's
+  [approval dialog](/docs/using/approve-agent-requests/).
+- **Wrappers:** Resident wrapper scripts above `claude` work with conversation tracking. See
+  [Agent wrappers](/docs/agents/agent-wrappers/) for setup details.
+- **Status detection:** Claude Code has a dedicated screen reader in Farhelm, so busy indicators, the prompt at rest,
+  and approval or question prompts update status in the [session list](/docs/using/session-list/) directly. Unrecognized
+  screens fall back to checking whether terminal output is still changing.
+
+Next: see [Agents](/docs/agents/), [Start a session](/docs/using/start-a-session/),
+[Stop, restart, and resume](/docs/using/stop-restart-resume/), or [Settings](/docs/using/settings/).

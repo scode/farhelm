@@ -1,194 +1,149 @@
 ---
 title: Container sessions
-description: Give a session its own rootless Podman container, with its checkout and Farhelm running inside.
+description: Run a session inside its own rootless Podman container on a Linux remote host.
 sidebar:
   order: 61
-  badge:
-    text: Experimental
-    variant: caution
 ---
+
+A container session runs inside its own rootless Podman container on one of your Linux
+[remote hosts](/docs/using/manage-hosts/). Farhelm creates the container from a recipe when you launch the session,
+boots systemd and a [supervisor](/docs/how-it-works/the-pieces/) inside it, and removes the container when you delete
+its last session. It gives you the same isolated, per-session workflow as a
+[Tensorlake sandbox](/docs/using/tensorlake-sandboxes/), running on a Linux machine you already own.
 
 :::caution[Experimental]
 
-Container sessions need a Linux host with rootless Podman. They may change quickly. **Deleting the last session in a
-container permanently removes the whole container and its files, including unpushed work.** Suspend keeps its memory in
-use on the host.
+Container sessions are experimental. They run inside rootless Podman on a Linux remote host. Docker and macOS container
+hosts are not supported.
 
 :::
 
-A container session gets a new container on one of your hosts, built from a saved recipe. Its agent, terminal tabs and
-checkout live inside. Farhelm's [supervisor](/docs/how-it-works/the-pieces/), the program that keeps sessions running,
-runs there too, so the session has ordinary hooks, conversation tracking, Restart, file transfers and, in the Mac app,
-localhost tunnels.
+## Container host requirements
 
-For the cloud equivalent, see
-[Tensorlake sandboxes](/docs/using/tensorlake-sandboxes/#give-each-session-its-own-sandbox).
+There is no separate **Add host → Podman** step or per-host toggle. Any Linux remote host you have added to Farhelm can
+act as a container host once it has:
 
-## Choose a container host
+- Rootless Podman 4.9.3 or later
+- cgroup v2 with the systemd cgroup manager
+- A working `systemd-run --user` session
+- `sha256sum` and `tr`
 
-Add the Linux machine as an ordinary [SSH host](/docs/get-started/add-a-remote-host/), or use your local Linux host. It
-needs Podman **4.9.3 or later**, running rootless with **cgroup v2**, the **systemd cgroup manager**, and a working
-`systemd-run --user`, plus `sha256sum` and `tr`. Farhelm offers every usable host automatically. You can launch from a
-Mac to a Linux container host. Docker, macOS container hosting and nested environments are unsupported.
+A sandbox or another container cannot itself host containers.
 
-Opening the launcher checks hosts in the background. **Settings → Containers** shows each host's readiness and the
-reason it cannot be used. **Refresh** checks again. A selected host that becomes unusable stays selected, with its
-reason visible.
+Farhelm checks your Linux remote hosts in the background whenever you open the session launcher. You can also inspect
+every container host's status and run a fresh check with **Refresh** under **Settings → Containers** (see
+[Settings](/docs/using/settings/)). If a host cannot run new containers, both the session launcher and **Settings →
+Containers** tell you why; existing containers on that host keep running and stay reachable.
 
-Farhelm also checks which machine and account each container host reaches. If two of your hosts reach the same machine
-and account, new containers go through one of them, and **Settings → Containers** says which. If a host's SSH
-destination starts reaching a different machine or account, Farhelm starts no new containers there until you restore the
-destination and press **Refresh**.
+While containers or built recipe images still exist on a container host, Farhelm will not let you remove or retarget
+that host. Clean up the listed containers or recipes first so Farhelm does not lose its path to delete them.
 
-On an SSH host, container connections share the host's SSH connection with its ordinary supervisor. The SSH server's
-usual ten-channel limit means **about ten concurrent container connections** when each new SSH login needs interactive
-approval. Other channels and server settings change the actual capacity. OpenSSH can fall back to another noninteractive
-login, and a successful fallback can allow more connections. If that fallback fails after the shared connection fills,
-Farhelm reports the container host's SSH session limit.
+## Recipes and images
 
-## Choose a recipe
+Container sessions share the same recipe catalog under **Settings → Recipes** as
+[Tensorlake sandboxes](/docs/using/tensorlake-sandboxes/#make-a-recipe). Each recipe defines the base software, optional
+Ubuntu packages, agent credentials, optional GitHub token, and outbound tunnels:
 
-Open **Settings → Recipes** to create or edit a recipe. The catalog is shared with Tensorlake.
+- **Base image:** choose **Managed Ubuntu** (which works for both Tensorlake sandboxes and containers) or a custom
+  **container image** with a login user (containers only). A custom base must run systemd as init, allow passwordless
+  `sudo`, be Ubuntu or Debian with `apt`, and include `bash`, `curl`, and `git`. Tensorlake image and snapshot bases
+  cannot run in containers, and a recipe's size setting applies only to Tensorlake.
+- **Credentials and tunnels:** any [named credentials](/docs/using/tensorlake-sandboxes/#save-named-credentials) and
+  [outbound tunnels](/docs/using/tensorlake-sandboxes/#tunnels-to-your-side) selected in the recipe are delivered when
+  each container connects, never baked into the built image.
 
-- The managed Ubuntu base works for both containers and sandboxes.
-- A Tensorlake image or snapshot works only for Tensorlake.
-- A container image reference with its login user works only for Podman.
+Farhelm keeps built images per recipe and container host. Unlike Tensorlake (where you build a snapshot manually first),
+launching a container session for a recipe builds any missing image on that container host automatically during the
+first launch. Cached container images refresh automatically after 24 hours, after a Farhelm version change, or when you
+trigger **Rebuild** for that host under **Settings → Recipes**. If a rebuild fails, the previous working image stays in
+use. Superseded images Farhelm built are cleaned up once no container uses them; your own base images are never deleted.
 
-A custom base must boot systemd, allow the login user to use sudo without a password, be Ubuntu or Debian with apt, and
-include bash, curl and git. Farhelm checks those requirements and adds the packages you choose, Claude Code and Codex.
-It may pull a missing base image on the container host. CPU, memory and disk size choices apply only to Tensorlake.
+## Starting a container session
 
-Recipes also choose [API endpoints and tunnels](/docs/using/tensorlake-sandboxes/#agent-api-endpoints), and a
-[GitHub token for private checkouts](/docs/using/tensorlake-sandboxes/#managed-checkouts). Save named credentials in
-**Settings → Credentials** first. These settings work for containers as well as sandboxes. The recipe supplies the
-container's login user, endpoints and credentials.
+Open the [session launcher](/docs/using/start-a-session/) with **+** (New session), select **New container** in the host
+menu, and pick a **Recipe** and a **Container host**.
 
-The Recipes list shows each container host's build status with **Rebuild**, beside the Tensorlake snapshot's own **Build
-snapshot** or **Rebuild snapshot**. A container's first launch on a host builds any missing software image. On later
-launches, Farhelm prepares it again when more than 24 hours old, after a Farhelm update or after the software image is
-rebuilt. Existing containers keep their software. Rebuild affects future launches; if it fails, the previous images stay
-on that host and later launches keep using them while they are fresh. User-owned base images are retained.
+From there you can either start from a [managed checkout](/docs/using/start-a-session/#start-from-a-managed-checkout)
+(cloned inside the container, using your default checkout folder if configured or the container's home folder otherwise)
+or start directly in the container's home folder. Because the container does not exist until launch, folder browsing and
+recent folders are not offered.
 
-**Settings → Tensorlake** keeps the cloud account's API key, SSH key, creation confirmation and sandbox leftovers.
-**Settings → Containers** keeps host readiness and container leftovers. Recipes are edited in **Recipes** for both.
-
-## Start a session
-
-Open **+** (New session). In [the session launcher](/docs/using/start-a-session/#choose-where-it-runs), when a container
-host is available, the **Host** menu offers **New container** under **New environment**. (**New sandbox**, for
-[Tensorlake](/docs/using/tensorlake-sandboxes/#give-each-session-its-own-sandbox), shows there once a Tensorlake API key
-is saved, whether or not you have a container host.) Choose **New container**, then **Recipe** and **Container host**.
-The host defaults to the one you used last. Recipes that cannot run there show why.
-
-Choose a **Managed checkout** to clone a GitHub repository inside the new container. **Folder** is fixed to the
-container user's home directory. Directory browsing and recent host directories are unavailable for this destination.
-The checkout and home live inside the container, with the host's checkout and home kept outside. The **Agent** and
-**Command** tabs both work. Claude Code, Codex, Muse Code, Pi and Antigravity trust the container's workspace by default
-([Workspace trust](/docs/using/start-a-session/#workspace-trust)).
-
-Launch progress shows preparation when needed, container creation, starting Farhelm inside it, then the ordinary session
-launch. A failed initial launch attempts to remove its new environment. Failed cleanup or an interrupted launch remains
-available for explicit deletion in **Hosts** or **Containers not on this helm**. An interrupted launch stays interrupted
-when Farhelm starts.
-
-A [launch template](/docs/using/launch-templates/) that holds a recipe and container host applies both, for
-[quick launch](/docs/using/launch-templates/#quick-launch) too. **Save as template** is not offered for a new container.
-A template whose recipe or container host is gone is refused, and nothing from it applies.
-
-You can also pick an earlier container launch by recipe and container host from the launcher's
-[recent setups](/docs/using/start-a-session/#launch-a-setup-you-used-before).
+Recent setups remember your recipe, container host, agent, and repository choice even after a container is deleted.
+Applying one later creates a fresh container from that recipe.
 
 ## Working inside the container
 
-[Terminal tabs, attachments, file links and downloads](/docs/using/work-in-a-session/) work inside the container as on
-an ordinary host. File links can reach any file its account can read there. In the Mac app, a localhost tunnel reaches
-the container's loopback. Recipe tunnels carry traffic in the other direction, to services reachable from the machine
-running the helm, the program that shows all your sessions ([The pieces](/docs/how-it-works/the-pieces/)).
+Once started, a container session works like any other session. Terminal tabs, attachments, file links, downloads, and
+status tracking all talk to the supervisor inside the container. Opening a
+[remote localhost link](/docs/using/work-in-a-session/#open-a-remote-localhost-link) tunnels to loopback inside the
+container itself, not to the container host.
 
-[Restart and Replace](/docs/using/stop-restart-resume/) stay in this container. Restart resumes the agent's conversation
-where the agent supports it. Replace starts a new session before removing its source session. It preserves the container
-and files if replacement fails or the outcome is uncertain.
+In the session list, container sessions show `<recipe> container on <host>` with a container icon. The container also
+appears in **Hosts** for updates, diagnostics, and host-level controls, without taking a permanent icon on the
+navigation rail.
 
-Containers appear in **Hosts**, the session list and the usual update and problem notices. The permanent icons in the
-[navigation rail](/docs/using/manage-hosts/), the column of icons at the sidebar's left edge, are reserved for ordinary
-hosts. A container session you start yourself always gets a fresh **New container** launch; an agent inside a container
-can start more sessions in that same container. **Clone** of a container session opens the launcher on **New container**
-with the source's recipe and container host, for a new container with **Folder** at its home directory, or a fresh
-managed checkout of the same repository inside when the source was in one, and **+** (New session) opened while a
-container session is open preselects them the same way. A recipe deleted since stays chosen and shows as unavailable.
+Session actions follow the container's lifecycle:
 
-An agent in a container **can ask Farhelm to act only within its own container**, as
-[Agents in sandboxes and containers](/docs/using/approve-agent-requests/#agents-in-sandboxes-and-containers) explains.
-Agents on other hosts cannot delete container sessions, and they start new containers only behind a card that always
-asks ([New sandboxes and containers](/docs/using/approve-agent-requests/#new-sandboxes-and-containers)).
+- **Restart** and **Replace** stay inside the existing container and keep its files.
+- **Clone** creates a brand-new container from the same recipe on the same container host, carrying over your launch and
+  repository choices rather than copying the old container's disk.
 
-### Proxies and containment
-
-At creation, the container inherits proxy variables from its host's **systemd user manager environment**, as shown by
-`systemctl --user show-environment`. Set them in that manager to configure these defaults. Farhelm disables Podman's
-implicit HTTP-proxy inheritance and puts the manager's values into the container user's `environment.d`, so its services
-and sessions get the same settings. Later host changes apply to new containers. The images Farhelm builds for a recipe
-do not keep the proxy settings of the host they were built on; an image built by an earlier release keeps them, proxy
-passwords included, until you **Rebuild** the recipe on that host.
-
-Rootless Podman supplies the containment. Farhelm keeps the host's checkout, home and Farhelm socket outside the
-container. Internet, LAN, tailnet and cloud metadata addresses remain reachable. Farhelm leaves network access, CPU and
-memory use unrestricted, so programs can exhaust host resources. Your account's Podman configuration still applies,
-including extra mounts or environment settings you configure yourself.
+Agents running inside a container session can only use the Farhelm CLI within their own container; see
+[Agents in sandboxes and containers](/docs/using/approve-agent-requests/#agents-in-sandboxes-and-containers). An agent
+on another host can ask to launch a new container session, which always prompts with an
+[approval dialog](/docs/using/approve-agent-requests/#new-sandboxes-and-containers).
 
 ## Stopping and deleting
 
-**Stop** ends the chosen agent and its tabs, leaving the container running. **Suspend** pauses the whole container.
-Processes freeze and their memory stays allocated on the host. **Resume** continues them. **Stop and suspend** stops the
-chosen session first, then pauses the whole container, including any other sessions in it. The container's entry in
-**Hosts** has the same **Suspend** and **Resume** in its menu, and a paused container shows **Resume** on its row.
-**Suspend** in Hosts asks first, unless Farhelm is connected to the container and can see that no session in it is
-running.
+Because a container has its own running processes and filesystem, stopping, suspending, and deleting do distinct things:
 
-A host reboot, external `podman stop` or an out-of-memory kill leaves the container **Stopped**, with files retained.
-When Farhelm is connected to the container host, it attempts to start a stopped container once. Failure shows the reason
-and offers **Resume**. Sessions whose running agent was lost to a host reboot show **Interrupted**. Sessions that had
-already exited keep their status, and stopping a container without rebooting its host leaves its agents exited. Choose
-**Restart** to resume a captured conversation. Restarting the helm reconnects running containers and leaves paused ones
-paused. While a container is paused or stopped, its sessions' **Restart** and **Replace** are unavailable; choose
-**Resume** in **Hosts** first.
+- **Stop** ends the selected agent and its terminal tabs, leaving the container itself running.
+- **Suspend** freezes the whole container with rootless Podman pause. Its processes stop using CPU while staying in
+  memory on the container host. **Stop and suspend** stops the agent cleanly first and then freezes the container.
+  **Resume** unpauses it and picks up right where those processes left off. Both actions apply to the whole container,
+  including any other sessions inside it.
+- **Container host reboots and unexpected stops:** if the container host reboots, or something stops or out-of-memory
+  kills the container outside Farhelm, the container keeps its files and shows as **Stopped** (not **Suspended**). When
+  your [helm](/docs/how-it-works/the-pieces/) reconnects to the container host, it tries once to start the container
+  automatically; you can also start it manually with **Resume** or by launching on it. After it comes back, sessions
+  that were running are marked interrupted, and you can use **Restart** to resume their conversations. Agents never
+  restart on their own. See [What survives what](/docs/how-it-works/what-survives-what/) for what else survives restarts
+  and reboots.
+- **Delete:** deleting a container session always asks for confirmation, even if you turned on skipping session
+  confirmations. If other sessions remain in the container, only the chosen session is removed and the container stays.
+  If it is the container's last session, Farhelm deletes the whole container along with all its checkouts, files, and
+  unpushed work — nothing moves to the checkout trash. When the container is paused or unreachable, Farhelm offers a
+  whole-container delete with a warning that everything inside (including unlisted sessions) will be destroyed. You can
+  also remove the whole container directly from **Hosts** with **Delete container**.
 
-**Delete** always asks first, because the container may go with the session. Its confirmation says both outcomes: the
-session and its checkout are deleted, and if it is the last session in the container, the whole container and its files
-are deleted too. Unless another session still uses it, the checkout is deleted for good; it does not go to the
-[checkout trash](/docs/using/session-list/#managed-checkout-trash). If other sessions are still there, for example ones
-an agent started or one a failed Replace left behind, the container stays and Farhelm tells you how many ("The container
-stays: 2 other sessions are in it"). An agent in the container that deletes another session removes only that session,
-never the container.
+If a container launch is interrupted or a cleanup fails, Farhelm leaves the container discoverable rather than deleting
+anything silently. Open **Settings → Containers** and check **Containers not on this helm** (or **Hosts**) to delete
+leftovers explicitly.
 
-Delete checks with the Farhelm running inside the container, the only place that knows every session in it. When that
-check cannot happen, because the container is paused or unreachable or its Farhelm needs an update, or it gets no
-answer, Delete offers **Delete session and container** instead. Its confirmation warns that the container, every session
-and process in it, its checkouts, files and unpushed work will be destroyed, including sessions Farhelm does not list.
-That works while paused or while the supervisor is disconnected, without Resume, if the container host is reachable. To
-delete just the one session, resume or update the container first.
+## Proxies and containment
 
-While Farhelm deletes a container, **Hosts** and the sidebar show it as **Deleting…**, and its sessions' actions are
-unavailable. If that fails after its last session was deleted, it shows **Deleting failed** with the reason, and
-**Retry** deletes it again. Farhelm forgets the container only after confirming its removal, so if the container host's
-SSH destination now reaches a different machine or account, the container stays listed until you restore the destination
-and retry. Deleting several marked sessions works one session at a time in the same way, as for
-[sandboxes](/docs/using/tensorlake-sandboxes/#delete-a-session-in-its-own-sandbox).
+Farhelm does not bind-mount your container host's folders, home folder, checkouts, or its own host state into a
+container session. Everything the agent touches lives inside the container's own rootless Podman filesystem.
 
-**Delete container** in Hosts always destroys the whole container after its own confirmation. A failure there keeps the
-container and reason visible so you can retry.
+Rootless Podman is the containment boundary. Containers can still reach the internet, your LAN, your tailnet, and cloud
+metadata endpoints, and Farhelm imposes no network policy or CPU and memory limits beyond whatever Podman configuration
+is set on the container host. See the [security model](/docs/how-it-works/security-model/) for how Farhelm treats
+isolation across hosts, sandboxes, and containers.
 
-**Containers not on this helm** in Settings → **Containers** lists discoverable leftovers for explicit deletion. Check
-the name and host before confirming. You must clean up environments and recipe images recorded on a host before removing
-or changing that host's destination. A refusal names what still needs cleanup.
+Each new container inherits proxy environment variables from the container host's systemd user manager at creation time,
+and those apply to every session started inside it. Changing proxy settings on the container host affects only
+containers created afterwards. Images Farhelm builds for a recipe do not carry the building host's proxy settings.
 
 ## Earlier containerized sessions
 
-The earlier experimental feature ran only the agent and tabs inside a container and mounted a host checkout. Those
-sessions now support **Delete only**. Their rows are marked **Retired container**, and an agent still running in one
-keeps running until you delete it. Terminal access, Stop, Restart, Clone and Replace are unavailable. Stored templates
-still load. Remove their retired container choice before launching again, then select a recipe-based container in the
-launcher.
+Earlier versions of Farhelm supported a different containerized session mode that ran the supervisor outside the
+container and bind-mounted a host folder. That model has been retired. You cannot create new sessions with it or open
+terminals on old ones; any remaining sessions from that model support **Delete** only, and old templates or recent
+setups that reference it will ask you to remove the retired setting before use.
 
-Continue with [Start a session](/docs/using/start-a-session/) or
-[make a shared recipe](/docs/using/tensorlake-sandboxes/#make-a-recipe).
+## Next steps
+
+- Set up shared recipes, named credentials, and outbound tunnels on
+  [Tensorlake sandboxes](/docs/using/tensorlake-sandboxes/).
+- See how agent CLI permissions work in containers on
+  [Approve what agents do](/docs/using/approve-agent-requests/#agents-in-sandboxes-and-containers).

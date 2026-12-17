@@ -1,71 +1,64 @@
 ---
 title: OpenCode
-description: "What is specific to running OpenCode under Farhelm."
+description: Launch options, model selection, one-time Session ID starts, and command cleanup for OpenCode sessions in Farhelm.
 sidebar:
   order: 10
 ---
 
-The [support matrix](/docs/agents/) is the main reference for what Farhelm does with OpenCode. This page only adds what
-is specific to OpenCode.
+OpenCode runs in Farhelm as a terminal session with model selection, YOLO mode, and isolated tool-command cleanup,
+without automatic conversation tracking or **Restart**.
 
-## Choosing a model
+## Launch choices
 
-Leave **Model** blank in the [session launcher](/docs/using/start-a-session/#choose-the-agent-and-how-it-runs) to use
-OpenCode's configured default. Farhelm leaves the environment variable `OPENCODE_CONFIG_CONTENT` alone.
+Open the [session launcher](/docs/using/start-a-session/#choose-the-agent-and-how-it-runs) and pick **OpenCode**:
 
-To choose a model, pick a suggestion or type a name from OpenCode's own provider. Farhelm refuses other providers. For
-example, if you enter `grok-4.6` or `opencode/grok-4.6`, Farhelm sets `OPENCODE_CONFIG_CONTENT` to
-`{"model":"opencode/grok-4.6"}` for this launch. Programs OpenCode starts can inherit it. Farhelm doesn't edit your
-configuration files or saved conversations.
+- **Model**: Optional. Leave it blank to use OpenCode's own configured default. When you choose a model explicitly,
+  Farhelm suggests seven OpenCode Zen models (`opencode/...`) and also accepts any custom Zen model name — either
+  `opencode/<model>` or a bare `<model>` name, which Farhelm qualifies as `opencode/<model>`. Other provider prefixes
+  are refused.
+- **Effort**: Not offered for OpenCode.
+- **Permissions**: **YOLO** only. Farhelm passes `--auto`, which auto-approves permissions that are not explicitly
+  denied, and asks you to [confirm the launch](/docs/using/start-a-session/#confirm-a-yolo-launch) unless confirmations
+  are skipped. See [permission modes](/docs/agents/#permission-modes).
+- **Initial prompt**: Supported. You can
+  [supply the first message](/docs/using/start-a-session/#supply-the-first-message) in the launcher.
 
-If you choose a model and the variable is already set on the session's host, even to an empty string, OpenCode won't
-start. The session shows **Exited** and the terminal names the variable without printing its contents. Leave **Model**
-blank and try again. OpenCode runs in [YOLO mode](/docs/agents/#permission-modes) with `--auto`, so overwriting the
-variable could drop rules that explicitly deny actions. Only unset it if you've accounted for those settings elsewhere.
+:::note
 
-Farhelm checks the variable after your login shell and any [wrapper](/docs/agents/agent-wrappers/) have set up the
-environment. With a model chosen, the first program your wrapper sees is a shell that checks the variable and starts
-OpenCode. Make sure the wrapper forwards the whole command, even when it doesn't start with `opencode`.
+When you pick a model explicitly in the launcher, Farhelm passes it through `OPENCODE_CONFIG_CONTENT` without editing
+OpenCode's config files. If `OPENCODE_CONFIG_CONTENT` is already set in your login shell or
+[wrapper prefix](/docs/agents/agent-wrappers/) — even if empty — Farhelm exits before starting OpenCode rather than
+overwriting settings that could hold explicit permission denials. Leave **Model** blank to keep your existing variable,
+or unset `OPENCODE_CONFIG_CONTENT` before launching (see
+[When a launch fails](/docs/using/start-a-session/#when-a-launch-fails)).
+
+:::
+
+## Why Restart is unavailable
+
+Farhelm does not track OpenCode conversations automatically, so **Restart** is always unavailable for OpenCode sessions.
+Use **Replace** when you want a fresh OpenCode session in the same folder (see
+[Stop, restart, and resume](/docs/using/stop-restart-resume/)).
+
+If you already know an OpenCode **Session ID**, expand **More options** in the session launcher and enter it there (see
+[Continue a conversation you know](/docs/using/start-a-session/#continue-a-conversation-you-know)). That opens the
+conversation for that launch only — plain **Restart** remains unavailable afterward.
 
 ## Commands OpenCode runs
 
-Farhelm starts OpenCode with `--standalone` so each session runs its own commands. If you ask OpenCode to run a build,
-for example, [stopping or deleting](/docs/using/stop-restart-resume/#stop-or-delete) that session stops the build too.
-Stopping a different OpenCode session leaves it running. By default OpenCode 2.x shares a background service, so without
-the flag the build can belong to whichever session started that service first.
+OpenCode 2.x can run tool commands through a shared background service. When two sessions share that service, stopping
+or deleting the session that started it can cut off commands belonging to the other session.
 
-The [usual cleanup limits](/docs/agents/agent-wrappers/#what-happens-on-stop) apply. On a Mac, or on Linux without a
-working systemd user manager, a program that detaches and hides or overwrites its environment can survive.
+To keep each session's tool commands inside the session that requested them, Farhelm passes `--standalone` on every new
+OpenCode launch — including named **Session ID** starts and [custom commands](/docs/agents/custom-commands/) that
+declare OpenCode. That lets **Stop** and **Delete** clean up the session's own tool commands without affecting other
+OpenCode sessions.
 
-Once you [update Farhelm on the host](/docs/using/manage-hosts/#update-a-host), new OpenCode sessions get the flag even
-when they inherit an older session's setup. The update leaves running sessions and existing shared services alone.
-Sessions started before Farhelm 0.22 from a typed command or profile keep their old behavior.
+If you use an [agent wrapper](/docs/agents/agent-wrappers/), a custom command, or an older OpenCode version that does
+not accept `--standalone`, the launch fails visibly rather than silently falling back without the flag.
 
-On the **Agent** tab, Farhelm puts `--standalone` after the
-[OpenCode session ID](/docs/using/start-a-session/#continue-a-conversation-you-know) if you supply one and before any
-[initial prompt](/docs/using/start-a-session/#supply-the-first-message). The ID is for that start only. Farhelm can't
-track an OpenCode conversation, so **Restart** stays unavailable.
+## Status detection
 
-If you use a [wrapper](/docs/agents/agent-wrappers/#what-the-wrapper-must-pass-through) or a
-[custom command](/docs/agents/custom-commands/#declaring-the-agent), make sure `--standalone` reaches OpenCode as an
-option. OpenCode refuses it together with `--server`. Farhelm doesn't check your OpenCode version or retry without the
-flag if your command or an older OpenCode rejects it.
-
-## Gotchas and quirks
-
-If OpenCode rejects a flag at startup, the session shows **Exited**. If OpenCode 2.x complains about `--model`, you may
-be running a command saved by an older version of Farhelm. Plain
-[**Replace**](/docs/using/stop-restart-resume/#the-headers-actions), `farhelm agent clone` and
-`farhelm spawn --inherit-agent` copy the saved command.
-
-Use **+** (New session), **Clone** in the app or **Replace with** to build a fresh command from your choices on the
-**Agent** tab. This also works with [launch templates](/docs/using/launch-templates/), `farhelm agent create` and
-`farhelm spawn` without `--inherit-agent`. Farhelm's own `--model` option still works.
-
-If you want to keep the original session, try **+** (New session) or **Clone** in the app first. **Replace** and
-**Replace with** can delete the original as soon as Farhelm creates the new session, even if OpenCode immediately
-rejects a flag or the check for `OPENCODE_CONFIG_CONTENT` stops it from starting.
-
-If the shell starts but can't find `opencode`, the session shows **Exited** with the reason in the terminal. With
-**Model** blank and no wrapper, Farhelm starts `opencode` directly, so a missing program shows
-[**Error**](/docs/using/start-a-session/#when-a-launch-fails).
+OpenCode uses Farhelm's basic activity detection: the [session list](/docs/using/session-list/) shows **Running** while
+output near the bottom of the terminal is changing and **Idle** once it settles. Farhelm does not detect a **Waiting**
+state for OpenCode.

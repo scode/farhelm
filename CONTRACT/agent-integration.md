@@ -94,8 +94,7 @@ conversations are captured and resumed is the sessions-restart part.
 - R-V10HW: A launch with no hook and no directly integrated system prompt has no instructions pointer.
 - R-ZJ8DX: The full agent instructions are printed only when `farhelm agent instructions` runs; a session that never
   mentions farhelm pays only the pointer line (and blocked instruction).
-- R-B7TTN: Farhelm's Grok and Antigravity (TUI) hooks omit `--announce` and carry no instructions pointer, because they
-  also run outside Farhelm.
+- R-B7TTN: Farhelm's Grok and Antigravity (TUI) hooks currently omit `--announce` and carry no instructions pointer.
 
 **The blocked-agent instruction**
 
@@ -402,7 +401,7 @@ enforced_by: test:crates/farhelm/tests/agent_cli.rs::instructions_print_every_ve
 
 ### R-B7TTN: Persistent hooks carry no pointer
 
-Why: those hooks also run outside Farhelm.
+Grok and Antigravity (TUI) hooks omit `--announce`; Antigravity always writes `{}`.
 
 enforced_by: test:crates/farhelm/src/hook.rs::antigravity_hook_response_ignores_announce, review
 

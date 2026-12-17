@@ -75,10 +75,12 @@ on while reviewing a draft are recorded the same way, per [Learning from feedbac
 - **session**: one agent running in one working directory on one host, with its terminal. The central unit of the whole
   product.
 - **host**: a machine that runs sessions, your Mac or a Linux machine.
-- **helm**: the one program that shows you every host's sessions and serves the UI. Introduce it with a plain
-  description and link [The pieces](/docs/how-it-works/the-pieces/).
-- **supervisor**: the program on each host that keeps that host's sessions running. Introduce and link it the same way
-  as the helm.
+- **helm**: the one program that shows you every host's sessions and serves the UI. Introduce it in Get started or on
+  [The pieces](/docs/how-it-works/the-pieces/); on other pages, just link it without repeating a parenthetical
+  definition. (Updated by the maintainer, 2026-12-16.)
+- **supervisor**: the program on each host that keeps that host's sessions running. Introduce it in Get started or on
+  [The pieces](/docs/how-it-works/the-pieces/); on other pages, just link it without repeating a parenthetical
+  definition. (Updated by the maintainer, 2026-12-16.)
 - **agent**: the coding agent a session runs (Claude, Codex, and so on).
 - **harness**: the agent program a session runs, as the UI names it ("choose a harness"). Use it where the reader is
   looking at those UI labels; plain prose can say "agent".
@@ -91,20 +93,34 @@ on while reviewing a draft are recorded the same way, per [Learning from feedbac
 - **reboot**: a machine (your Mac, a host) shutting down and starting again. Say reboot, never "restart", which is kept
   for software: a session, Farhelm, an agent. (Stated by the maintainer, 2026-10-04, on Your first session, where "your
   Mac restarts" could be read as restarting a program.)
-- **directory**: a file system directory, in prose, callouts, and alt text alike; never "folder". An exact UI label that
-  says folder (**browse folders on**, **use existing folder**, the `folder:` search prefix) is still quoted the way the
-  UI shows it. (Stated by the maintainer, 2026-10-04.)
+- **folder**: a file system directory, in prose, callouts, and alt text alike; use "folder" consistently everywhere
+  rather than "directory". (Updated by the maintainer, 2026-12-16, replacing the earlier "directory" rule.)
 - **navigation rail**: the column of icons down the left edge of the sidebar: your hosts' marks, then **Add host**, the
   bell (**Notifications**), **Hosts**, the gear for Settings, **?** and **»** (Expand navigation rail) at its foot.
-  Introduce it as "the navigation rail, the column of icons down the left edge of the sidebar" where a page first uses
-  it. Not "host rail", the spec's name: the rail is not specific to hosts and may hold more later. (Stated by the
-  maintainer, 2026-10-30.)
+  Introduce it once in Get started or on [Manage hosts](/docs/using/manage-hosts/); on other pages, just name or link it
+  without repeating the parenthetical definition. Not "host rail", the spec's name: the rail is not specific to hosts
+  and may hold more later. (Stated by the maintainer, 2026-10-30; repetition dropped, 2026-12-16.)
 - **+ (New session)**: the button that opens the session launcher, now an icon. Quote it as **+** (New session), not
   **New**. (Chosen by the maintainer, 2026-10-30.)
-- **sandbox session**: a session in a Tensorlake sandbox of its own, created from a recipe when the session starts; link
-  [Give each session its own sandbox](/docs/using/tensorlake-sandboxes/#give-each-session-its-own-sandbox). Its
-  container counterpart is a **container session**. Not "session-owned sandbox" or "session-owned environment", the
-  spec's names. (Chosen by the maintainer, 2026-11-13.)
+- **host and environment names**: use **your Mac** (or **local host**), **remote host** (or **SSH host** when talking
+  specifically about SSH), **Tensorlake sandbox** and **sandbox session**, and **container host** and **container
+  session**. Introduce a **sandbox session** as a session in a Tensorlake sandbox of its own, created from a recipe when
+  the session starts, and link
+  [Give each session its own sandbox](/docs/using/tensorlake-sandboxes/#give-each-session-its-own-sandbox). (Updated by
+  the maintainer, 2026-12-16; incorporates the 2026-11-13 **sandbox session** / **container session** decision.)
+- **managed checkout**: a fresh clone of a GitHub repository that Farhelm creates and manages for a session. (Confirmed
+  by the maintainer, 2026-12-16.)
+- **trash**: where Farhelm moves a managed checkout when you delete its last session on a local or remote host, so you
+  can clean it up from the session list. (Confirmed by the maintainer, 2026-12-16.)
+- **approval dialog**: the prompt Farhelm shows when an agent asks to create, change, or delete sessions, edit launch
+  templates, manage hosts, or open a link. Say "approval dialog", never "approval card" or "card". (Stated by the
+  maintainer, 2026-12-16.)
+- **Antigravity (ACP)**: the experimental way to run Antigravity inside a Farhelm-drawn transcript and prompt editor
+  rather than its terminal UI. Never call it a "direct agent". (Confirmed by the maintainer, 2026-12-16.)
+- **session actions**: **Restart** restarts the agent and resumes its conversation; **Replace** starts a fresh session
+  in the same folder; **Clone** opens the session launcher pre-filled with the session's choices; **Stop** ends the
+  running agent while keeping the session in the list; **Delete** removes the session. Keep **Restart** (the UI action)
+  distinct from "resume" (what Restart does to the conversation). (Confirmed by the maintainer, 2026-12-16.)
 
 ### Jargon
 
@@ -117,6 +133,16 @@ on while reviewing a draft are recorded the same way, per [Learning from feedbac
   the conversation you were in").
 - **hook injection**: describe the effect, not the mechanism.
 - **pane**, **socket**: say "the session's terminal".
+- **approval card**, **card**: say "approval dialog". (Stated by the maintainer, 2026-12-16.)
+- **direct agent**: say **Antigravity (ACP)**, or describe it plainly (a session Farhelm draws itself with a transcript
+  and prompt editor). "Direct agent" is internal terminology. (Stated by the maintainer, 2026-12-16.)
+- **prepared checkout**, **spare checkout**: do not name this as a concept; describe what it does for the user — Farhelm
+  keeps a cached copy of the repository in the background to make starting the next managed checkout faster. (Stated by
+  the maintainer, 2026-12-16.)
+- **ordinary host**, **ordinary session host**, **persistent host**, **recipe host**, **disposable environment**,
+  **session-owned sandbox**, **session-owned environment**: use the specific user-facing name instead (**your Mac** /
+  **local host**, **remote host** / **SSH host**, **Tensorlake sandbox** / **sandbox session**, **container host** /
+  **container session**). (Agreed by the maintainer, 2026-12-16.)
 
 ## Cross-reference liberally
 
@@ -151,9 +177,21 @@ and the example that prompted it, with the date.
   search shot on Start a session, which typed `harness:` when plain `claude` finds the same thing; it became two shots,
   `claude` and `name: fix login bug`, 2026-10-03.)
 
-- Leave out guarantees about edge cases the reader never acts on, such as how a repeated or retried request is handled,
-  even when they are true. (Prompted by a proposed sentence for Approve what agents do saying that a repeated
-  managed-checkout request finishes the same session without asking again, 2026-10-11.)
+- Leave out guarantees about edge cases the reader never acts on, internal implementation details, and PR-by-PR
+  enumerations of caveats. Users do not care about internal storage layouts, cache naming, historical migration details,
+  or long lists of rare corner cases. A few concrete examples or a genuinely critical caveat are fine; a wall of
+  exhaustive qualifications means the prose is copying the spec instead of helping a user. (Originally prompted by
+  Approve what agents do, 2026-10-11; strengthened by the maintainer, 2026-12-16.)
+- Never mention the Linux desktop app anywhere on the site — no Linux shortcuts, no Linux UI caveats, no "on a Mac"
+  qualifiers that imply a supported Linux desktop app — except in the specific context of stating that a Linux desktop
+  app is not yet supported. Linux as a remote host is supported and documented as usual. (Stated by the maintainer,
+  2026-12-16.)
+- Apply these same editorial rules to screenshot callouts in `scripts/docs-shots/*.py`: keep every callout user-facing,
+  didactic, and focused on what matters to the person using Farhelm. (Stated by the maintainer, 2026-12-16.)
+- State current limitations plainly without repeating internal spec rationales ("Why:" notes) as if they were permanent
+  design constraints. Explain _why_ a limitation exists only when the reason genuinely helps the reader understand what
+  to do or expect. (Prompted by [Antigravity](/docs/agents/antigravity/), which repeated an internal hook rationale for
+  why terminal Antigravity lacks automatic `farhelm agent` instructions, 2026-12-16.)
 
 ## Learning from feedback
 

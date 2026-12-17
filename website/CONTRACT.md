@@ -133,10 +133,6 @@ page = "website/src/content/docs/docs/using/manage-hosts.mdx"
 parts = ["hosts-connection","hosts-provisioning","hosts-ui","tensorlake-hosts","destructive-consent","environments-credentials"]
 
 [[docs]]
-page = "website/src/content/docs/docs/using/new-terminals.md"
-parts = ["durability-and-upgrades","terminal-core","direct-agents","session-view","harness-cursor","harness-grok"]
-
-[[docs]]
 page = "website/src/content/docs/docs/using/send-feedback.md"
 parts = ["feedback-announcements-help"]
 

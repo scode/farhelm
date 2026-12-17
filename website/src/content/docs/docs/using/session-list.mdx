@@ -1,395 +1,201 @@
 ---
 title: Read the session list
-description: What each session status means, how to find the session you want, and how to pin, group and mute sessions.
+description: Read session rows and statuses, filter and organize your fleet, act on several sessions at once, and configure sounds, alerts, trash, and terminal links.
 sidebar:
   order: 3
 ---
 
 import Screenshot from '../../../../components/Screenshot.astro';
 
-The session list shows every session on every host, and what each agent is doing right now, so you can tell which one
-needs you without opening any of them.
+Every session across your Mac and your remote hosts lives in one list in the sidebar. You can see what each agent is doing at a glance, filter and group rows, act on several sessions at once, and set up sounds or away-from-screen alerts. Drag the sidebar's right edge to widen or narrow it, or double-click the edge to reset it.
 
-Drag the sidebar’s right edge to give the list more or less room. Double-click the edge to reset its width. Farhelm
-remembers the width.
+## Reading a row
 
 <Screenshot
   name="session-list/row"
-  alt="One row of the session list, with its status, agent and permissions mark, and host and directory explained."
+  alt="A single session row in the sidebar with callouts pointing to its status mark, agent and permission shield, host and folder line, and last-active age"
 />
 
-The age at the right of a row says how long ago the session last did something: `now`, `<1m`, `5m`, `1d`. Click a row
-to open its terminal beside the list. Hovering over the dot or the marks beside the title says what each one means.
-[Permission modes](/docs/agents/#permission-modes) explains the shields, including when one turns to YOLO because
-Farhelm saw the agent switch modes.
-[Bash and Zsh sessions](/docs/agents/shells/) show their shell mark without a permission shield.
-Hover over the session's name or the open area of its row to see its full title, host, directory, start time and last
-activity in one summary; the marks keep their own explanations.
+Hovering over a row opens a summary beside the sidebar with the full folder path, host, managed checkout details if any, start time, and last-active time. That hover works in **Compact** view too, where the second line is hidden.
 
-For a session that uses a [managed checkout](/docs/using/start-a-session/#start-from-a-managed-checkout), a clone
-Farhelm made for a session, the summary also names its repository and checkout. Once the session is open, a branch mark
-in [the bar under its terminal](/docs/using/work-in-a-session/#session-details-and-actions) says the same; hover it to
-see the full directory and what happens when you delete the last session using it.
+A few marks on a row carry details worth knowing:
 
-## Ntfy alerts
-
-To hear when a session needs you away from Farhelm, subscribe to a private topic in the
-[ntfy app](https://docs.ntfy.sh/subscribe/phone/), then configure **ntfy alerts** under **Notifications** in Farhelm's
-settings. The server defaults to ntfy.sh; use the same server and topic you subscribed to. For a server that requires authentication, add
-an access token; changing the server later clears the saved token when you save, unless you enter a new one. Priority controls how urgently ntfy announces the alert. **Save** keeps these choices in your
-[helm](/docs/how-it-works/the-pieces/), the program that shows you all your hosts' sessions.
-**Send test** uses the saved choices, including while alerts are switched off, and says whether it succeeded.
-When ready to receive automatic alerts, turn on **Enable ntfy alerts**, keep **Agent is waiting for an answer** on, and
-select **Save**. That switch says which agents Farhelm can tell are waiting for you; with other agents, Farhelm cannot
-tell when they wait for an answer, so they never send this alert. A line beside **Send test** says when alerts are saved off or the form has
-unsaved changes: a test alert arriving only shows that the server and topic work. Turn on **Agent is blocked** as well to
-get an alert when an agent runs `farhelm agent notify` to say it cannot finish what you asked; its session shows as
-waiting in your session list either way ([What the statuses mean](#what-the-statuses-mean)).
-
-Whether agents are asked to run that command is up to you, with or without ntfy: in the **Blocked agents** card above
-**ntfy alerts**, **Ask agents to notify when blocked** asks the agents it names to run it instead of stopping silently,
-in sessions you start or restart after saving. Under the switch you can describe in your own words what counts as
-blocked; while the box is empty, Farhelm's own description, shown below it, is used.
-
-Choose a hard-to-guess topic and keep it private: anyone who knows an ntfy.sh topic can read its alerts. An alert
-contains the session's title and host, so avoid sensitive text in titles if you do not want it sent to that server.
-A blocked alert also contains the agent's own reason for being blocked, which may include file paths, commands or
-anything else it wrote; leave **Agent is blocked** off if that should not reach the server.
-Farhelm waits briefly to avoid alerting on a passing waiting reading and sends once while a session keeps waiting.
-Approval cards and finished turns do not send ntfy alerts.
-
-Each alert then waits out the **Grace period**, 10 seconds unless you choose another, and is not sent if you get to the
-session first: switch to it, type in its terminal, or press a key, click or scroll in it while it is open and waiting
-in Farhelm's active window. It is also not sent if the session stops waiting before then. Only what you do in
-that session counts: Farhelm's window being in front, or the session merely being open, does not. In an
-[Antigravity (ACP) session](/docs/using/work-in-a-session/#antigravity-acp-sessions), sending a prompt,
-[taking a queued prompt back](/docs/using/work-in-a-session/#send-prompts), answering the agent's question, cancelling
-its turn or sending [Farhelm's `/clear`](/docs/using/work-in-a-session/#slash-commands) counts as typing in its
-terminal. This applies even when `/clear` discards queued prompts but leaves the conversation
-open. Changing the model or effort does not count. Choose **Off** to send alerts without the wait.
-
-Turn on **Quiet hours** to make alerts quieter during hours you choose, at night for example. Alerts sent from the start
-hour up to the end hour go out at the **Quiet hours priority** instead of the usual one, or not at all with **Off**. The
-hours follow the clock of the machine your helm runs on, and the range can run past midnight, such as 22:00 to 07:00.
-**Send test** still sends during quiet hours, and says which priority it used.
-
-Keep Farhelm's window open to receive alerts; it can be in the background. See
-[The pieces](/docs/how-it-works/the-pieces/) for which part keeps running.
-
-## Managed checkout trash
-
-The trash can beside the list's title, left of the templates and new session buttons, holds [managed
-checkouts](/docs/using/start-a-session/#start-from-a-managed-checkout) whose last session was deleted.
-
-<Screenshot
-  name="session-list/trash-button"
-  alt="The trash button at the top of the session list, its lid open and a count of 3, explained."
-/>
-
-Open it to see the checkouts grouped by host, newest first, with their repository, archive time and disk usage.
-
-<Screenshot
-  name="session-list/trash-dialog"
-  alt="The trash dialog listing archived checkouts on two hosts, with where they are on disk explained."
-/>
-
-**Delete all** in the footer deletes the trash on every reachable host, and **Delete all on** a host only on that one. Each
-asks you to confirm, and work in the trash that was never committed or pushed is lost. Each checkout also has its own
-**Delete** button, which deletes just that checkout at once, without asking; any work in it that was never committed or
-pushed is lost. An unreachable host stays greyed out and is skipped by **Delete all**, which waits until every reachable
-host can be read. Sizes can be partial when some directories cannot be measured. If an archive directory was replaced or
-moved since Farhelm archived it, it stays untouched and the dialog explains what was left behind. Changing the files
-inside it does not protect it: copy anything you want to keep out of the archive first.
-
-The host frees disk space in the background. The checkout stays listed as **Removing…** until its files are gone. If
-cleanup fails, it stays in Trash with the reason and a **Retry** button. Its directory may already be partly removed;
-Farhelm never changes its permissions to force deletion. The host also tries again when its supervisor, the program
-that keeps its sessions running, next starts ([The pieces](/docs/how-it-works/the-pieces/)).
-
-Confirming **Delete all** closes the dialog immediately. The trash can turns upside down and bobs while cleanup is
-running; hover it to see which hosts are freeing space. An individual **Delete** keeps the dialog open. Errors remain
-available in the trash, and the trash button tells you to open it for details.
-
-Nothing empties ordinary archived checkouts automatically. A failed cleanup also appears in the
-[navigation rail's bell](/docs/using/session-list/#notices-about-a-host).
-
-### Notices about a host
-
-The bell above **Hosts** in the navigation rail, the column of icons down the left edge of the sidebar (labelled
-**Notifications** when the rail is expanded), turns red and
-shows a count when there is something you have not read. Open it to see which host and checkout could not be cleaned
-up, its last measured size when known, and why. **Retry now** makes one more cleanup attempt; **Open Trash** takes you
-to the full list of archived checkouts.
-
-Closing the panel marks the items you saw as read and quiets the bell. A problem stays listed until its files are gone,
-then turns grey and says **Resolved**; **Clear resolved** removes that history. Repeated cleanup failures update the
-same notice without making it unread again. Your [helm](/docs/how-it-works/the-pieces/), the program that shows all
-your hosts' sessions, keeps that history and which items you have read across restarts. An unreachable host keeps its last known notices. Session warnings still use
-[the bell on their row](/docs/using/session-list/#when-a-row-shows-a-bell).
-
-The bell also tells you when the session list hits Farhelm's limit of 500 sessions: for a host with more than 500, the
-list shows only its newest 500, and across all your hosts it shows at most 500. Farhelm is built for tens of sessions;
-**Send feedback** in the notice opens the [feedback dialog](/docs/using/send-feedback/) if you need that many or think a
-bug caused it. The notice says **Resolved** once the list fits again.
-
-It also tells you when a Delete finished only after Farhelm stopped waiting for it, naming the host and, when one was
-left behind, the checkout's directory and why. A Delete an agent asked for gets a notice too whenever it left something
-behind: a checkout, or a container whose stop Farhelm could not confirm. If Farhelm could not read your login shell's `PATH` when it started, a
-notice says that programs it starts, such as ssh, used the `PATH` the app started with, and offers **Send feedback**.
-
-While **Check for announcements** is on ([Settings](/docs/using/settings/#notifications)), the bell also shows **New
-announcement** when the Farhelm project publishes one, and **Open Announcements** in it shows the announcement.
+- **Permission shield.** Green means guarded or an approval mode; an amber slashed shield means YOLO or custom flags. Plain [shell sessions](/docs/agents/shells/) show `$_` or `%_` instead of a shield. Hover the shield to see the launch mode and full command (and, for [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp), the model, effort, and mode requested at launch). For Claude, Grok, Muse, Cursor, and Antigravity (ACP), if Farhelm sees the agent switch to an unrestricted mode during the run, the shield escalates to amber and stays amber until you restart or replace the session. See [Permission modes](/docs/agents/#permission-modes) for what each mode means.
+- **Host mark.** Each row carries its host's icon and color (red laptop for your Mac and cloud for remote hosts by default). If a host becomes unreachable, its sessions stay in the list from the [helm](/docs/how-it-works/the-pieces/)'s last-known state with a still grey dot and a label such as `Waiting for supervisor`, rather than disappearing.
+- **Last-active age.** The short time on the right (`2m`, `3h`) is when the agent was last working or started waiting — idle screen redraws do not move it. Hover the age for the full timestamp.
 
 ## What the statuses mean
 
 <Screenshot
   name="session-list/statuses"
-  alt="The session list with a waiting session, an idle unread session, and an ended session each explained."
+  alt="Several session rows showing waiting, idle unread, and ended statuses with callouts explaining each state"
 />
 
-On a host Farhelm cannot reach, a session's status mark turns grey and still, since it only shows the last status
-Farhelm knew.
+Unselected live rows show a colored dot beside the title; the currently open row uses shapes instead so the status stays legible over the selection highlight:
 
-Waiting is the status worth watching for: the agent has stopped to ask you something, such as approving a command, and
-does nothing until you answer. Not every agent can tell Farhelm when it is waiting; [Supported agents](/docs/agents/)
-says which ones can.
+- **Running** *(pulsing green dot / circle)* — the agent is actively working. The pulse pauses while the Farhelm window is unfocused to save power.
+- **Waiting** *(red dot / triangle)* — the agent is asking a question or waiting for approval in its terminal, or it reported itself blocked with `farhelm agent notify`. Claude, Codex, and [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) report questions and approvals automatically; Muse and terminal Antigravity report only the folder-trust prompt. Other agents show **Idle** while waiting unless they run `farhelm agent notify`. A blocked mark clears as soon as you switch to the session or type into it.
+- **Idle** *(blue dot / diamond when unread, grey dot / ring when read)* — the agent is alive and at rest. Opening a session marks it read automatically; new work turns it unread again.
+- **Exited** — the agent process ended, showing its exit code when known or `stopped by user` if you stopped it. Its terminal stays readable.
+- **Interrupted** — the host rebooted, or an update ended the old terminal while the session was running.
+- **Error** — the agent could not start, or an [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) session could not open or stay connected.
 
-An agent that cannot finish what you asked can also say so itself, with `farhelm agent notify`. Its session then shows
-as waiting, exactly as if it had asked you a question: a red waiting dot, the waiting sound, a place with the sessions at
-work when the list is ordered by most recent activity, and a place under the **Waiting** filter, even while it is
-[muted](#mute-a-session). It stays waiting until you switch to the session or type into it, or the session stops,
-restarts, ends or is deleted. The agent explains what it needs in its own terminal. In an Antigravity (ACP) session,
-sending a prompt, taking a queued prompt back, answering the agent's question, cancelling its turn or sending
-[Farhelm's `/clear`](/docs/using/work-in-a-session/#slash-commands) counts as typing into it, so `/clear` clears the
-agent's report of being blocked even if the conversation stays open. If the agent is also asking for approval, the
-session still shows as waiting.
+In **Compact** view, ended rows replace the status dot with a distinct icon for stopped, exited, interrupted, or error; hover it for the full wording.
 
-An agent can also be waiting on Farhelm itself, when it asks to start, stop, change, or delete a session, or to add,
-change, or remove a host, with the `farhelm` command. That request shows as a compact card near the top of the window, not in the session list, and you answer it on
-the card; [Approve what agents do](/docs/using/approve-agent-requests/) covers it.
-
-A session that has ended says how in words under its name, instead of a coloured dot (with **Compact** ticked, as an
-icon you can hover over):
-
-- **Exited**, with the agent's exit code. "stopped by user" is added when you stopped it, or "stopped before the agent
-  finished starting" if you stopped it while it was still starting.
-- **Interrupted**: a reboot of the host, or a Farhelm update that ended an
-  [old terminal](/docs/using/new-terminals/), ended the agent. The session waits for you to start it again.
-- **Error**: the agent could not start; the reason follows the word. An agent that starts and then quits shows exited.
-  An [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) session is the exception: when its agent starts but
-  Farhelm cannot start or continue a conversation with it, or the agent stops answering Farhelm while it keeps running,
-  the session shows error with the reason, and keeps showing it after the agent exits. Its agent may stay running,
-  idle, until you stop, restart, replace or delete the session
-  ([Restart an Antigravity (ACP) session](/docs/using/stop-restart-resume/#restart-an-antigravity-acp-session)).
-
-An exited session's terminal stays readable for as long as its host stays up. A reboot clears it, so an interrupted
-session has no terminal until you start it again. [Stop, restart, and resume](/docs/using/stop-restart-resume/) covers
-starting either kind again.
-
-## Terminal links
-
-Open **Settings** from the gear at the foot of the [navigation rail](/docs/using/manage-hosts/) and choose **Terminal**. By default, Farhelm opens
-a web link and keeps the click from reaching the program, so agents such as Codex do not open it a second time.
-
-Choose **Open in Farhelm and also pass the click on** if your program needs link clicks; it may open a second browser
-tab. Choose **Pass the click on only** to leave links entirely to the program. If that program does not handle mouse
-clicks, clicking opens nothing. This choice does not change file downloads. Your helm keeps this choice, and it takes
-effect at once. It applies to terminals only: a web link in an
-[Antigravity (ACP) session's transcript](/docs/using/work-in-a-session/#antigravity-acp-sessions) opens on a click
-whatever this choice says.
-
-This section also has **File types to open with Cmd-click** (**Ctrl-click** on Linux). The field
-defaults to `md, txt, json, png, jpg, jpeg, gif, webp, bmp, avif`; save a comma-separated list to change which
-downloaded files open in their default app. Save an empty field to download without opening. A warning appears beside
-each type Farhelm does not recognize as safe.
-
-## Sounds when an agent needs you
-
-Farhelm plays a bell when a session starts waiting, a ding-dong when an agent asks for your approval, and a short chime
-when an SSH host asks you to sign in. You can also turn on a soft pluck when an agent finishes its turn and becomes idle.
-Open **Settings** from the gear at the foot of the navigation rail and choose **Notifications** to turn each sound on
-or off under **Sounds**; the play button beside each one lets you hear it first. Farhelm remembers your choices.
-
-The session you have open stays quiet while you are looking at its window. Waiting and finished-turn sounds follow the
-sessions in your current list; changing the host or status it shows does not beep for a session already waiting. New
-approval requests can sound whatever the filter is. Opening Farhelm stays quiet for existing session waits and approval
-requests. You can hear the chime at startup if an SSH host has an open sign-in question.
-
-## Find a session
+## Filter, sort, and organize
 
 <Screenshot
   name="session-list/controls"
-  alt="The list's title, which sets its order, the status filter under it, and a host on the navigation rail, each explained."
+  alt="The sidebar header and navigation rail showing the sort order menu, status filter segments, and host filter buttons"
 />
 
-The number beside the list's title counts every session; when a host on the
-[navigation rail](/docs/using/manage-hosts/) or a status narrows the list, it says how many match, as in `3 of 12`.
-There is no search box in the sidebar; with many sessions, narrow the list by host or status, or sort by title.
+The session list defaults to **Recently active**, which puts connected running and waiting sessions above idle, ended, and unreachable ones. Within each group, sessions order by when they last started a burst of work or began waiting — not by every line of output, and not by last-active age, so a running row can sit above an idle row with a newer timestamp. While your pointer is over the list or a menu is open, Farhelm holds the order still so rows do not jump out from under your click.
 
-Choosing a host shows its mark and name beside the status choices. Click its ✕ to show all hosts again. If no sessions
-match, the message names the host and status you are viewing; **Show all hosts** or **Show all statuses** clears that
-part of the filter.
+Use the status segments (**All**, **Running**, **Waiting**, **Idle**) and the host icons on the [navigation rail](/docs/using/manage-hosts/) to narrow the list. Ended sessions appear only under **All**, and filters always match the session's real status even when muted. Picking a host adds a removable chip beside the status segments and changes the header count to `N of M`; filtering never closes the session you have open. Sessions running in a Tensorlake sandbox or on a container host have no permanent rail icon and appear under **All**.
 
-### Mark several sessions
+### Pin a session to the top
 
-Shift-click a row to mark every session from the one you have open to that row, in the order shown. To mark a range
-without the open session, hold Shift and drag from one row across the others; drag back to shrink the range, and hold
-the pointer near the top or bottom of the list to scroll it further. Letting go keeps the marks without opening a
-session, and Escape puts back the marks you had before. Cmd-click on a Mac,
-or Ctrl-click on Linux, adds or removes a single mark without opening the session. Marked rows have a side marker and
-tint; the session you have open keeps its blue highlight.
+Open a row's menu and choose **Pin to top** to keep a session anchored at the top of the list (or at the top of its group) above a separator. Drag the grip on a pinned row's left edge — or use **Move up** and **Move down** in its menu — to arrange pins in your own order. Pins stay put regardless of sort order or mute, survive **Restart** and **Replace**, and work even while a host is unreachable.
 
-The bar at the top counts the marked sessions currently shown. **Stop** and **Delete** act on those sessions, and when
-every marked session has ended, after a host reboot for example, **Restart/Replace** tries to start each one again.
-It skips [Cursor](/docs/agents/cursor/) and [Grok (old)](/docs/agents/grok/#existing-grok-sessions) sessions even
-with **Skip session confirmations** on. Use **Replace with…** on each such row and choose another agent or command. See
-[Stop or delete](/docs/using/stop-restart-resume/#stop-or-delete) for what each does and when it asks you to confirm.
-The bar's ⋯ menu lets you [pin or unpin](/docs/using/session-list/#pin-a-session-to-the-top), mute or unmute, move sessions
-to a group, or mark them read or unread together. With two or more sessions marked, right-clicking one of them opens
-one menu with all of the bar's actions. A host or status filter leaves hidden sessions out of the count and actions. Click ✕ to clear the marks,
-press Escape while focus is in the list, or click a row normally to open it and clear them. Escape in the terminal
-still goes to the agent.
+### Group related sessions
+
+To group sessions together across any combination of hosts, choose **Move to group** → **New group…** from a row's menu or the marked-rows menu. Once a group exists, you can move rows into it from the menu or by dragging a row's left-edge grip onto the group header or any member. Drag a row onto an ungrouped session (or onto the **Drop here to remove from group** strip when no ungrouped rows are visible) to take it out.
+
+Click a group header to collapse or expand it. A collapsed header shows a dot for its most urgent matching member — waiting red, then unread idle blue, then running green — and a blue left-edge stripe when it holds the session you currently have open. Right-click a group header (or open its `⋯` menu) to **Rename**, **Ungroup**, **Move up**, or **Move down**; a group disappears automatically once its last member leaves or is deleted.
+
+Sort order, **Compact**, pins, and groups are stored by the [helm](/docs/how-it-works/the-pieces/) and shared across windows.
 
 ### Jump with the keyboard
 
-For the full list, including the differences between the Mac and Linux apps, see
-[Keyboard shortcuts](/docs/using/keyboard-shortcuts/). **? → Keyboard shortcuts** shows the keys for your window.
+Press `Cmd+K` from anywhere — including inside a focused terminal — to open the quick switcher. It matches text across session titles, host names, and folder paths on every host, ignoring sidebar filters, pins, and groups. Picking a session hidden by your current filter resets the filter to **All** and opens it.
 
-Press Cmd+K on a Mac, or Ctrl+Shift+K on Linux, to open the quick switcher, even while typing in a terminal. Type a few
-letters from a session's name, host or directory. Matches in the name come first, then matches in the host or directory.
-Within each, your letters at the start of a word rank above the same letters elsewhere, which rank above letters
-scattered through the text; among equally good matches, the most recently active session comes first. The search covers
-every host and status, whatever the sidebar shows. Each result shows the agent's mark, the host and directory, the
-session's status, and how long ago it was active.
+You can also start sessions from the switcher:
 
-Use ↑ and ↓ to choose, then Enter to open the session. With nothing typed, Enter opens the most recently active one.
-If the sidebar's host or status choice hid it, Farhelm sets both back to **All**. Escape or a click outside closes the switcher and returns
-focus to where you were. The shortcut does nothing while another dialog is open. If you have more sessions than Farhelm can
-list at once, the switcher tells you it searched only the most recently active ones.
+- Type a name that does not match an existing session and pick **New session named …** to open the [session launcher](/docs/using/start-a-session/) with that name filled in.
+- Start with `tl:` to search your launch templates instead of sessions.
+- Open the switcher with an empty field to reach your quick-launch template at the bottom.
 
-To start something new, type its name and choose **New session named "…"** below the matches. It opens the
-[session launcher](/docs/using/start-a-session/) with that name and your usual defaults. Type `tl:` to search
-[templates](/docs/using/launch-templates/) instead; `tl:` on its own lists them all. Choosing one opens the
-launcher with the template applied. These choices leave the launcher open for you to review and press **Launch**.
+Press `Cmd+/` for the full in-app shortcuts reference, or see [Keyboard shortcuts](/docs/using/keyboard-shortcuts/).
 
-Press Cmd+J on a Mac, or Ctrl+Shift+J on Linux, to search only templates by name. Enter starts the highlighted one;
-typing its exact name highlights it even if another name also contains your query. Each row shows its choices and any
-shortcut assigned to it. Look for **opens New** on a template that needs more choices in the session launcher.
+## Row actions and bulk changes
 
-With nothing typed, the separate **Quick launch** row starts your [marked template](/docs/using/launch-templates/#quick-launch) directly, as Cmd+P on a Mac or Ctrl+Shift+P on Linux does. With no marked template, it opens Templates to help you choose one.
-
-You can also give templates [number shortcuts](/docs/using/launch-templates/#number-shortcuts): Cmd+0–9 on a Mac, or
-Ctrl+Shift+0–9 on Linux. A template that can launch on its own starts directly,
-without opening the quick switcher; one that only changes some choices opens the session launcher instead.
-
-To combine templates, start a [launch sequence](/docs/using/launch-templates/#combine-templates-from-the-keyboard) with
-Cmd+X on a Mac, or Ctrl+Shift+X on Linux, then their number keys and Enter.
-With New, Clone, Replace with or Restart with open, the marked-template chord, number keys and completed sequence apply their
-templates to the current draft instead; you decide when to press **Launch**.
-
-## Rename it, or mark it read
+### Rename it or mark it read
 
 <Screenshot
   name="session-list/row-menu"
-  alt="A session's menu, opened from the row's three dots, with Rename and Mark read explained."
+  alt="A session row with its actions menu open, highlighting Rename and Mark read"
 />
 
-The `⋯` at the end of a row opens the session's menu; so does a right-click anywhere on the row, which opens it at
-the pointer. A right-click on a group's header opens that group's menu the same way. Clicking the blue dot does the same as **Mark read**. The rest of
-the menu pins the session, moves it to a group, mutes it, or clones, replaces, stops, or deletes it;
-[pinning](#pin-a-session-to-the-top), [groups](#group-sessions) and [muting](#mute-a-session) are covered below, and
-cloning, replacing, stopping and deleting in [Stop, restart, and resume](/docs/using/stop-restart-resume/).
+Open a session's menu by clicking `⋯` on hover, right-clicking anywhere on the row, or pressing `Shift+F10` on a focused row. You can also press `Cmd+L` to rename the session you currently have open.
 
-**Cmd+L** on a Mac, or **Ctrl+Shift+L** on Linux, opens Rename for the open session, even if a filter hides its
-row. The line below the title field identifies the session. Press Enter or **Save** to rename it. Saving or cancelling
-returns you to its terminal.
+Clicking a live row's status dot toggles **Mark read** and **Mark unread** directly without switching sessions. Marking the currently open session unread sticks until you leave and return or new work arrives.
 
-## Pin a session to the top
+If a busy session keeps pulling your eye, choose **Mute** from its menu (**For 1 hour**, **Until tomorrow morning**, or **Until I unmute**). A muted session reads as seen, drops down with idle rows in **Recently active**, skips the turn-finished sound, and shows a slashed bell in place of its dot — click the bell to unmute. Waiting still breaks through a mute: a muted session that asks you a question or reports itself blocked shows its red waiting dot, sorts back up with active work, and plays its waiting sound and alert.
 
-The same menu offers **Pin to top** / **Unpin**. Pinned sessions show a pin before their name and stay in the order you
-choose: above every group when the session is in none, or at the top of its own group when it is in one. New pins go at
-the bottom of those pins. Hover a pinned row and drag the grip at its left edge to move it among them, or into the pins
-above every group or those of an expanded group; dropping it on another group's unpinned sessions makes it that group's
-last pin. You can also choose **Move up** / **Move down** after **Unpin**. Escape or releasing anywhere else
-cancels a drag. Your sort choice applies to unpinned rows; host and status choices still apply to both.
+For stopping, restarting, replacing, cloning, and deleting sessions, see [Stop, restart, and resume](/docs/using/stop-restart-resume/) and [Work in a session](/docs/using/work-in-a-session/#session-details-and-actions).
 
-Rows normally wait to move until you leave the list or keep the pointer still for five seconds with the menu closed.
-Pins already in place can be rearranged during that wait. A newly pinned row becomes movable when the wait ends.
+### Mark several sessions
 
-Pins and their order are kept by the [helm](/docs/how-it-works/the-pieces/), so pins work on unreachable hosts. [Replacing](/docs/using/stop-restart-resume/) a session
-carries its pin and position over. The [quick switcher](#jump-with-the-keyboard) keeps its usual order.
+Marking rows is separate from the session you have open:
 
-## Group sessions
+- `Cmd+click` toggles one row's mark.
+- `Shift+click` marks the displayed range from the open session to the clicked row.
+- `Shift+drag` sweeps a range across displayed rows.
+- `Escape` in the list, a plain click on any row, or **Clear** clears all marks.
 
-To keep related sessions together, choose **Move to group** in a session's menu, or in the ⋯ menu of the bar above
-[marked sessions](#mark-several-sessions). **New group…** asks for a name and puts the sessions in a new group at the end
-of your groups; the other choices move them into an existing group, or out of one with **Remove from group**. For a
-pinned session in a group that choice is called **Global pins**: the session leaves the group and stays pinned above
-every group. A session is in at most one group, and a group can hold sessions from several hosts.
+While rows are marked, a bulk bar replaces the list header with **Stop**, **Restart/Replace**, **Delete**, a metadata menu (pin, group, mark read/unread, mute), and **Clear**. **Restart/Replace** appears when every marked session has ended — useful after a host reboot — and restarts sessions that can resume while replacing those that cannot. (It skips any session whose Replace would close something still running, such as an open shell tab, unless you turned on **Skip session confirmations** in [Settings](/docs/using/settings/).)
 
-You can also drag a session there: hover its row and drag the grip at its left edge onto a group's header or any of its
-sessions to move it in, even into a collapsed group, or onto a session outside every group to take it out. When no
-ungrouped sessions are shown, a **Drop here to remove from group** strip appears below the groups while you drag.
-Dragging a [marked](#mark-several-sessions) session brings the other marked sessions shown along, and the row shows
-**+N** for how many; pinned sessions stay pinned. Hold the drag near the top or bottom of the list to scroll it.
-
-The list shows pinned sessions that are in no group first, then your groups in the order you choose, then everything
-else. A group's header shows its name and how many sessions it holds, or `2 of 5` when a host or status choice hides
-some, and the sessions in an expanded group are indented under it. Click the header's toggle to collapse or expand the
-group. A collapsed group shows the dot of its most urgent session, waiting first, then finished since you last looked,
-then running; hover the dot to see which session it is. When a collapsed group holds the session you have open, a blue
-stripe runs down the left edge of its header.
-Drag a header by its grip, or use **Move up** and **Move down** in its ⋯ menu, to reorder groups. The same menu has
-**Rename** and **Ungroup**, which removes the group but keeps its sessions, and their pins, in the list. A group goes
-away when its last session leaves it or is deleted.
-
-The [helm](/docs/how-it-works/the-pieces/) keeps your groups, their order and which ones are collapsed. Restart keeps a
-session in its group, [Replace and Replace with](/docs/using/stop-restart-resume/) carry the new session into it, and
-Delete takes it out. The [quick switcher](#jump-with-the-keyboard) ignores groups.
-
-## Mute a session
-
-To stop a session asking for your attention while its agent does routine work, choose **Mute** in its menu, or in the
-⋯ menu above marked sessions, then **For 1 hour**, **Until tomorrow morning** (6:00 your time) or **Until I unmute**.
-A muted session reads as seen, and Farhelm plays no sound when its agent finishes a turn. A slashed bell takes the place
-of its status dot; hover it to see the real status and when the mute ends, or click it to unmute.
-
-Muting does not hide a session that needs you. When a muted session waits for you on a host Farhelm can reach, it keeps
-its red waiting dot, with a small bell after its title, and the
-[waiting and approval sounds](#sounds-when-an-agent-needs-you) and [ntfy alerts](#ntfy-alerts) work as usual.
-
-A muted session's menu has **Unmute** in place of **Mute**, and no **Mark read** or **Mark unread**. When a mute ends,
-early or on time, the session counts as seen up to that moment. The exception is a mute that ends while Farhelm cannot
-reach the session's host, or just after the host reconnects: Farhelm cannot tell what it missed, so output from before
-the mute ended can still turn the session unread once Farhelm catches up. Restart keeps a mute, Replace and Replace with
-carry it over, and Delete removes it.
+When two or more rows are marked, right-clicking any marked row opens the combined bulk menu, and dragging a marked row moves all displayed marked rows into or out of a group together. A row's `⋯` button always acts on that single row. Only currently visible marked rows are counted and acted on; marks hidden by a filter stay untouched, and shortcuts such as `Cmd+L` or `Cmd+W` still act on the open session rather than the marked rows.
 
 ## When a row shows a bell
 
-The slashed bell in place of a status dot, and the small bell after a waiting session's title, mean the session is
-[muted](#mute-a-session). The bell this section is about is different: a bell appears on a row, just left of its age, when Farhelm has noticed something about that session that you can act
-on. Most are about following the agent's conversation, which is what lets **Restart** pick that conversation up again
-later. For example, the agent has been working for a while and never told Farhelm which conversation it is in, so
-**Restart** cannot pick it up. Each notification says what happened and what you can do about it, such as starting the
-session over with **Replace with**, or, when nothing can be done, what you lose. On a Linux host, another kind says
-Farhelm could not confirm that Podman stopped containers the agent or a shell tab started, names them, and says how to
-check them. Another kind tells you that the
-session's agent ran in an old terminal, which Farhelm ended when it updated, and how to start it again
-([New terminals](/docs/using/new-terminals/) explains). Releases before the one that ended old terminals warned instead that something in the
-session still ran in an old terminal; those warnings now show as resolved. A link to a Farhelm docs page in a
-notification opens that page when you click it.
+A bell beside a row's age means that session has notices — most often because Farhelm lost track of the agent's conversation (meaning **Restart** will not be able to resume it) or because container cleanup failed during a stop, restart, or tab close.
 
-A red, filled bell means at least one notification is new. Click it to list them, newest first, with the ones you have
-not seen before marked **New**. Clicking the bell does not open the session. Closing the list, by clicking elsewhere,
-pressing Escape, or clicking the bell again, marks everything in it read, and the bell turns grey. **Clear all** removes
-them, and the bell goes away until something new happens. The [helm](/docs/how-it-works/the-pieces/) keeps which
-notifications you have read or cleared, and a session keeps only its 10 most recent ones.
+Unread notices make the bell stand out; read ones turn it grey. Click the bell to read its notices newest first without switching sessions. Closing the list marks them read, and **Clear** removes the bell until a new notice arrives. When a conversation-tracking warning clears up on its own, it stays visible as **Resolved** and goes quiet.
 
-If the agent later tells Farhelm which conversation it is in, or its missing conversation record comes back, and
-**Restart** can resume again, the warning stays in the list but is greyed and marked **Resolved**. It counts as read even if you have never opened it. If
-the same problem returns before that agent is relaunched, the warning moves back to the top as **New** and makes the
-bell red again, even if you had cleared it.
+## Sounds when an agent needs you
 
-## Next
+Open [Settings](/docs/using/settings/) → **Notifications** to toggle Farhelm's four sound cues and preview each with its play button:
 
-[Work in a session](/docs/using/work-in-a-session/) covers what you can do once a session's terminal is open.
+- **Session waiting** *(on by default)* — plays when a session starts waiting or reports itself blocked.
+- **Approval request** *(on by default)* — plays when an agent opens an [approval dialog](/docs/using/approve-agent-requests/).
+- **Turn finished** *(off by default)* — plays when a running agent goes idle.
+- **SSH sign-in** *(on by default)* — plays when an SSH host needs you to sign in.
+
+The session you currently have open stays quiet while the Farhelm window is active, except for SSH sign-in chimes. Status sounds follow your sidebar host and status filters, while approval requests and SSH sign-in always chime. Sound switches are saved on the [helm](/docs/how-it-works/the-pieces/) and shared across clients.
+
+## ntfy alerts
+
+When you step away from your screen, Farhelm can push alerts through [ntfy](https://ntfy.sh) (either `https://ntfy.sh` or your own server). Set it up in [Settings](/docs/using/settings/) → **Notifications** and click **Save**.
+
+Under **Enable ntfy alerts**, two switches control what sends:
+
+- **Agent is waiting for an answer** *(on by default)* — sends one alert per waiting spell once a session has waited for 3 seconds. This covers the same agents whose waits Farhelm detects: Claude, Codex, and [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) for questions and approvals, and Muse and terminal Antigravity for folder trust.
+- **Agent is blocked** *(off by default)* — sends an alert whenever an agent runs `farhelm agent notify`. In the **Blocked agents** section right above, **Ask agents to notify when blocked** instructs supported agents (Claude, Codex, Goose, Pi, OMP, Muse, and Antigravity (ACP)) to run that command when they get stuck, and lets you customize what counts as blocked. Even with ntfy turned off, a blocked report still marks the session as waiting in the sidebar.
+
+**Grace period** (default 10 seconds; **Off** sends immediately) holds each alert briefly before sending. Switching to the session, typing, clicking, or scrolling inside it, or the session stopping its wait cancels the alert. Leaving the Farhelm window open or focused on its own does not cancel it.
+
+**Quiet hours** (off by default) lowers alert priority — or silences alerts completely with **Off** — during a daily hour range (such as `22:00` to `07:00`) on the [helm](/docs/how-it-works/the-pieces/) machine's local clock.
+
+Click **Send test** to verify your saved server and topic. It always uses the last saved configuration (even if alerts are currently switched off or silenced by quiet hours) and reports inline which priority it went out at.
+
+:::caution
+
+Waiting alerts send only the session title and host display name (`<title> on <host> is waiting for you`), never terminal output. Blocked alerts also send the agent's own reason text unfiltered, which may include file paths, commands, or error output. Anyone who knows an `ntfy.sh` topic can read it, so pick a hard-to-guess topic name or use a self-hosted server with an access token. See [Security model](/docs/how-it-works/security-model/) for details.
+
+In the desktop app, the [helm](/docs/how-it-works/the-pieces/) runs only while the app window is open (it can stay in the background, as long as you do not close it). Background sends are capped at five per minute across all hosts, and failed sends are dropped without retrying.
+
+:::
+
+## Managed checkout trash
+
+<Screenshot
+  name="session-list/trash-button"
+  alt="The session list header with a callout pointing to the trash button showing an open lid and a count of archived managed checkouts"
+/>
+
+When you delete the last session using a [managed checkout](/docs/using/start-a-session/#start-from-a-managed-checkout) on your Mac or a remote host, Farhelm does not erase the files immediately. It moves the folder into `.farhelm-trash` under that host's checkout root and counts it on the trash button at the top of the session list. As long as any session — including a stopped or exited one — still uses that folder or a subfolder inside it, the checkout stays in place.
+
+<Screenshot
+  name="session-list/trash-dialog"
+  alt="The managed checkout trash dialog listing archived checkouts grouped by host, with a callout pointing to the folder path on disk"
+/>
+
+Click the trash button to review archived checkouts grouped by host, newest first, with repository name, archive time, disk usage, and the folder path on that host. There is no restore action and no automatic cleanup: if you need uncommitted or unpushed work back, copy it out of that folder before deleting.
+
+- **Per-checkout delete button** — permanently deletes that one archived checkout right away, without a confirmation prompt.
+- **Delete all** *(per host or in the dialog footer)* — asks once in place, listing the affected hosts, checkout count, and disk space before permanently deleting those archives (unreachable hosts are skipped).
+
+Deleting moves the folder aside and frees disk space in the background so your sessions stay responsive; the trash can turns upside down and bobs while any host is still freeing space. If background removal fails (for example, due to file permissions), the folder stays listed with the reason and a **Retry** button, and raises a notice in the navigation rail bell.
+
+## Notices about a host
+
+The bell near the foot of the [navigation rail](/docs/using/manage-hosts/) (above **Hosts**) collects host-wide and app-wide notices, separate from individual session bells. Unread notices turn the bell red with a count; clicking it opens the history newest first, and closing it marks the shown items as read. Resolved notices stay greyed out until you click **Clear resolved**.
+
+Notices that appear here include:
+
+- **Trash cleanup failures**, with **Retry now** and **Open Trash** actions.
+- **Announcements** from Farhelm, with **Open Announcements**.
+- **Session limit warnings**, if a host or your merged fleet passes the 500-session display cap, with **Send feedback**.
+- **Login shell PATH warnings**, if the desktop app could not read your interactive login shell's `PATH` at startup (typically when shell startup takes longer than five seconds).
+
+Host setup, update, and connection issues appear directly under [Manage hosts](/docs/using/manage-hosts/) rather than in this bell.
+
+## Terminal links
+
+Web links (`http://` and `https://`) in a session's terminal open in your browser on a single click, with no confirmation. Dragging across a link selects and copies text instead of opening it.
+
+When a program emits a hyperlink whose underlined text can differ from its destination, hovering shows the full target URL with its host emphasized. If the visible text gives reason to doubt the target — naming a different address, using look-alike or invisible characters, hiding part of the text, or putting login details ahead of the real host — the hover warns you before you click. Farhelm refuses a click on a program hyperlink unless that hover disclosure is fully visible and uncovered.
+
+To change how clicks on web links interact with programs running inside the terminal, open [Settings](/docs/using/settings/) → **Terminal** → **Web links** (the choice applies immediately across open terminals and does not affect file downloads or agent-initiated URL forwarding):
+
+- **Open in Farhelm, don't pass the click on** *(default)* — Farhelm opens the link once and withholds the click from the program.
+- **Open in Farhelm and also pass the click on** — use this when the program inside the terminal also needs the click; a program that opens links itself may open a second browser tab.
+- **Pass the click on only** — Farhelm does not open links and lets the program handle them; if the program does not enable mouse reporting, clicking a link does nothing.
+
+## Next steps
+
+- [Work in a session](/docs/using/work-in-a-session/) — use the terminal, shell tabs, and session details bar.
+- [Stop, restart, and resume](/docs/using/stop-restart-resume/) — understand what each lifecycle action does to a running agent.
+- [Manage hosts](/docs/using/manage-hosts/) — add remote hosts, customize host icons, and check host health.
+- [Settings](/docs/using/settings/) — adjust sounds, ntfy alerts, confirmations, and terminal behavior.

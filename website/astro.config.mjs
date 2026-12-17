@@ -14,6 +14,8 @@ export default defineConfig({
   site: 'https://farhelm.io',
   redirects: {
     '/': '/docs/',
+    // The post-tmux migration guide was retired once tmux terminals were long gone; keep old release-notes links valid.
+    '/docs/using/new-terminals/': '/docs/using/work-in-a-session/',
   },
   vite: {
     build: {

@@ -1,37 +1,54 @@
 ---
 title: Install Farhelm
-description: Install the Farhelm desktop app on an Apple silicon Mac.
+description: Install the Farhelm desktop app on an Apple-silicon Mac.
 sidebar:
   order: 1
 ---
 
-Farhelm runs as a desktop app on your Mac. The installer supports Macs with Apple silicon only; there is no installer
-for Linux yet. Linux machines and other Apple silicon Macs can still run your sessions, as hosts your Mac reaches over
-ssh; you add those from inside the app once it is running ([Add a remote host](/docs/get-started/add-a-remote-host/)).
+## Requirements
 
-## Install
+Farhelm runs as a desktop app on Apple-silicon Macs. Intel Macs are not supported, and a Linux desktop app is not yet
+supported (Linux machines are supported as [remote hosts](/docs/get-started/add-a-remote-host/)).
 
-Run this shell command in a terminal:
+To run sessions, you also need at least one supported coding agent installed on the machine where you plan to run them.
+See [Agents](/docs/agents/) for what Farhelm works with.
+
+## Run the installer
+
+Run the installer in a terminal as your normal user (it does not need root permissions):
 
 ```sh
 curl -fsSL https://get.farhelm.io/install.sh | sh
 ```
 
-It needs no administrator password. It puts the Farhelm app in `~/Applications` and the `farhelm` command in
-`~/.local/bin`, and finishes by telling you Farhelm is installed and how to uninstall it later. After that, Farhelm
-keeps itself up to date, installing new releases in the background; see
-[Update or uninstall Farhelm](/docs/using/update-and-uninstall/). Running the installer again also updates Farhelm, and
-that is safe while Farhelm is open: Farhelm notices the new version, and its version number shows as a red pill until
-you restart it. If an install was cut short, by a reboot or a power loss say, running the installer again finishes it
-and repairs the copy it left behind. An installation older than v0.23.0 cannot be updated this way: the installer
-refuses and says how to remove it first. Your data can stay, but the new version may not be able to use all of it.
+The installer downloads the latest stable release from `get.farhelm.io` over HTTPS, verifies the archives against that
+release's `SHA256SUMS`, and puts Farhelm in place.
+
+## What gets installed
+
+The installer places two things in your home folder and leaves everything else untouched:
+
+- `~/Applications/Farhelm.app` — the desktop app, which bundles everything Farhelm needs: the
+  [helm](/docs/how-it-works/the-pieces/) (which tracks your hosts and serves the UI) and the local
+  [supervisor](/docs/how-it-works/the-pieces/) (which keeps sessions on your Mac running).
+- `~/.local/bin/farhelm` — a link into the app so you can run `farhelm` from a terminal when `~/.local/bin` is on your
+  `PATH`. If you already have your own `farhelm` file there, the installer keeps a copy under a renamed filename in the
+  same folder and tells you where it went.
+
+The installer does not create or start any background login services. Opening the app starts and manages Farhelm's helm
+and local supervisor automatically.
+
+If you ever want to remove Farhelm later, run `~/.local/bin/farhelm uninstall` — see
+[Uninstall Farhelm](/docs/get-started/uninstall/) for what it removes and what stays on disk.
 
 ## Open Farhelm
 
-Open Farhelm from Spotlight or from `~/Applications`. The app starts everything it needs by itself: there is no
-background service to set up and nothing to run in a terminal. Your Mac is ready to run sessions as soon as the window
-opens. [The pieces](/docs/how-it-works/the-pieces/) has what runs where, for when you want the model behind it.
+Open **Farhelm** from Spotlight, Launchpad, or `~/Applications`. When the window opens, your Mac is already connected
+and ready to run sessions.
 
-To remove Farhelm again, see [Uninstall Farhelm](/docs/get-started/uninstall/).
+Farhelm checks for updates on its own and installs new stable releases in the background; see
+[Update and uninstall](/docs/using/update-and-uninstall/) for how updates work or how to install a specific version.
 
-Next: [Your first session](/docs/get-started/first-session/).
+## Next
+
+Continue to [Your first session](/docs/get-started/first-session/) to launch a coding agent on your Mac.

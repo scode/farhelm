@@ -1,90 +1,84 @@
 ---
 title: Update or uninstall Farhelm
-description: How Farhelm keeps itself up to date on your Mac, and how to update it yourself or remove it.
+description: Keep Farhelm up to date on your Mac and remote hosts, turn off automatic updates, or uninstall Farhelm.
 sidebar:
   order: 7
 ---
 
-## Farhelm updates itself
+Farhelm keeps itself up to date automatically on your Mac without interrupting running sessions. Remote hosts update
+separately, and you can turn automatic updates off or uninstall Farhelm whenever you want.
 
-The Farhelm app on your Mac keeps itself up to date. Shortly after you open it, and about once a day after that, it
-checks get.farhelm.io for a new release. When there is one, it installs it in the background, with the same installer
-you used to [install Farhelm](/docs/get-started/install/). Nothing changes on screen while that happens, and your
-sessions keep running.
+## How app updates work
 
-Only stable releases are installed this way, never a prerelease. This applies to the app installed in `~/Applications`;
-a copy of Farhelm you built yourself never updates itself. Neither does the Farhelm app on Linux.
+When you run Farhelm from `~/Applications/Farhelm.app`, it checks for a new stable release shortly after starting and
+roughly once a day after that. Prereleases are not installed automatically.
 
-## When an update is ready
+If a newer stable release is available, Farhelm verifies its signed checksums and installer against compiled-in keys,
+then installs it quietly in the background. Updates are never forced: the running app stays on its current version and
+your sessions keep running.
 
-When a newer version is installed than the one you are running, the version number at the top of the sidebar becomes a
-red pill with an up-arrow in front of it. When the update arrives, and every 15 minutes while you are using Farhelm, a
-small arrow bounces beside the pill for a moment; with your system's Reduce Motion setting on, the pill stays still.
-Hover over it to see which version is waiting.
+Once an update is installed and waiting for a restart, the version number at the top of the sidebar turns into a red
+pill with an up-arrow. Click it to open its menu:
 
-Select the version number and choose **Restart to update**: Farhelm quits and opens again on the new version. Your
-sessions keep running while it does, as they do whenever you quit Farhelm
-([What survives what](/docs/how-it-works/what-survives-what/)). **What's new** in the same menu opens the
-[release notes](/docs/release-notes/), which say what changed in each release.
+- **Restart to update** quits and reopens Farhelm on the new version. Your sessions keep running across the restart —
+  see [What survives what](/docs/how-it-works/what-survives-what/).
+- **What's new** opens the release notes in your browser.
 
-You do not have to restart right away. The update also takes effect the next time Farhelm opens, whether you quit and
-reopen it or your Mac reboots.
+After you upgrade to a new stable release, Farhelm can show a **What's new in Farhelm** dialog on startup summarizing
+what changed since your previous release. You can close it with **Got it**, click **Don't show again**, or change the
+preference later in [Settings](/docs/using/settings/) → **App** → **Show what's new after updates**.
+
+Every update check also reads signed release advisories. Farhelm will not install a withdrawn release; if a release you
+are running or waiting to restart into has been withdrawn, or if Farhelm can no longer verify its updates and needs a
+reinstall, the version readout shows a warning explaining what to do.
 
 ## Check for an update now
 
-To check right away, select the version number at the top of the sidebar, unless an update is already waiting. You can
-also choose **Check for updates** in **Settings → App** or from the **?** button at the foot of the
-[navigation rail](/docs/using/manage-hosts/), or choose **Update** in the menu of your Mac's own row in the host list.
-Each one installs a new release if there is one. Beside the version number the app shows **Checking…**, then
-**Installing…**, **Up to date**, or **Check failed**. **Up to date** stays for about five seconds; **Check failed**
-stays until you dismiss it or check again, and hovering over it gives the reason.
+You can check for and install a newer stable release on demand from any of these places:
 
-A check Farhelm makes by itself shows nothing while it goes well; when it installs an update, the version number becomes
-the red pill. If downloading or installing an update fails, **Check failed** appears right away. If Farhelm cannot reach
-the update server, for example because your Mac is offline, it tries again the next day, and shows **Check failed** only
-once that has kept failing for three days. A failure shown this way stays until a check succeeds, a newer version is
-installed, or you dismiss it.
+- Click the version number at the top of the sidebar.
+- Open **?** at the bottom of the [navigation rail](/docs/using/manage-hosts/) and select **Check for updates**.
+- Open [Settings](/docs/using/settings/) → **App** and click **Check for updates**.
+- Open your Mac's host menu in the session list and select **Update**.
 
-### If an install was interrupted
+Progress (**Checking…**, **Installing…**) and the outcome (**Up to date** or **Check failed**, with the reason on hover)
+appear beside the version number in the sidebar.
 
-If an install of Farhelm was interrupted or did not finish, for example because the terminal running the installer was
-closed or the disk filled up, Farhelm does not update itself until it is finished. The version number shows a warning;
-hover over it for the command that finishes the install, which is the same command you installed with. An uninstall you
-interrupted works the same way: run it again to finish removing Farhelm, or run the installer to keep it.
+You can also update by hand in a terminal by re-running the [install script](/docs/get-started/install/) (set
+`FARHELM_VERSION` if you want a specific release or prerelease). Updating while Farhelm is running is safe: the app
+notices the newly installed version within about a minute and shows the red update pill so you can restart when ready.
 
 ## Turn automatic updates off
 
-Select the gear at the foot of the navigation rail, choose **App**, and turn off **Install updates automatically**.
-Farhelm then stops checking by itself. You can
-[check for an update now](/docs/using/update-and-uninstall/#check-for-an-update-now) or run the installer again, as in
-[Install Farhelm](/docs/get-started/install/). The red pill still appears when a newer version is installed, however it
-got there.
+Open [Settings](/docs/using/settings/) → **App** and turn off **Install updates automatically**.
 
-If Farhelm cannot read your saved choice, it does not update automatically until it can, and the switch shows off. You
-can still check for an update now.
+With automatic updates off, Farhelm stops background startup and daily update checks, stops background installs, and
+stops checking release advisories in the background. On-demand checks from the version readout, **?** menu, Settings, or
+your Mac's host menu still work, and if you install a newer release by hand in a terminal, the red update pill still
+appears when it is ready for a restart.
 
-## How updates are checked
+## Update remote hosts
 
-The update check and the download both go to get.farhelm.io over HTTPS, which hands the release files themselves over
-from GitHub, so your Mac needs to reach both. Farhelm trusts the certificates your Mac trusts and follows its proxy
-settings, so this also works behind a company proxy that uses its own certificate. Before installing an update, Farhelm
-checks that the release is signed with one of the project's keys, and installs nothing otherwise. The signature shows
-that a release comes from the project; it says nothing about whether its code was reviewed. Installing Farhelm by hand
-is different: nothing can check a signature before Farhelm is on your Mac, so the install command trusts get.farhelm.io
-over HTTPS. If Farhelm ever cannot verify an update, the version number shows a warning with the command to reinstall
-it. See the [security model](/docs/how-it-works/security-model/) for the rest of what leaves your Mac.
+The app updater updates Farhelm on your Mac only. Remote hosts have their own update controls and an independent
+**Update remote hosts automatically** setting. See [Update a host](/docs/using/manage-hosts/#update-a-host) for how to
+update remote hosts or turn automatic remote updates off.
 
-## Update remote hosts, or uninstall
+## Uninstall Farhelm
 
-Farhelm updates remote hosts automatically by default. You can turn off **Update remote hosts automatically** in
-Settings, under **Hosts**. Once Farhelm on your Mac has restarted on a new version, the **Hosts** button at the foot of
-the navigation rail shows an up-arrow, hosts that run an older version appear above your sessions with an **Update**
-button, and the host list lets you update them too; see [Manage hosts](/docs/using/manage-hosts/#update-a-host).
-Updating a Linux host removes the copy of tmux that earlier versions of Farhelm installed there, so `tmux` typed in a
-session afterwards no longer runs that copy ([New terminals](/docs/using/new-terminals/#farhelm-no-longer-needs-tmux)
-says more).
+To remove Farhelm from your Mac:
 
-To remove Farhelm, see [Uninstall Farhelm](/docs/get-started/uninstall/). Uninstall keeps your managed checkouts,
-including their trash and [prepared checkouts](/docs/using/start-a-session/#prepared-checkouts) inside your Mac's
-checkout directory: its own **Checkout folder** in its host settings, or else **Default checkout folder** under
-**Settings → Checkouts**.
+1. Stop your local sessions and their terminals, then quit Farhelm.
+2. Run `farhelm uninstall` in a terminal.
+
+`farhelm uninstall` shows the files it will remove (`~/Applications/Farhelm.app` and the `~/.local/bin/farhelm` symlink)
+and the data it will keep, stops the app's local [supervisor](/docs/how-it-works/the-pieces/) if it is still running,
+and asks you to confirm before removing anything. Use `--dry-run` to preview what it will do without making changes, or
+`--yes` to skip the confirmation prompt.
+
+Uninstalling keeps your persistent user data on disk — session history, host list, settings, credentials, logs, and
+cached repository checkouts — and prints those folder paths when it finishes so you can delete them yourself if you want
+a clean slate. It never touches your project folders, your agents, or your remote hosts (sessions on remote hosts keep
+running).
+
+For the full uninstall guide, manual cleanup paths, and removing Farhelm from remote hosts, see
+[Uninstall Farhelm](/docs/get-started/uninstall/).
