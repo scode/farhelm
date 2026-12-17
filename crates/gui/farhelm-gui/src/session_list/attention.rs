@@ -327,7 +327,7 @@ fn phase_problem(
             ..
         } => (Some("Resume failed"), None),
         HostStateView::VersionSkew { .. } if runs_newer_version(&host.state) => {
-            (Some("Too new; update the helm"), None)
+            (Some("Host is on a newer version — update Farhelm"), None)
         }
         HostStateView::VersionSkew { .. } if status.update != Some(Urgency::Required) => {
             (Some(phase::words(&host.state)), None)
@@ -712,7 +712,7 @@ fn header(shown: &Shown, heading: String, list: &WeakEntity<SessionList>) -> Any
         Button::new(
             "host-attention-update-all",
             "Update all",
-            help("Update all: install this helm's version on the listed update hosts"),
+            help("Update all listed hosts to match this version of Farhelm"),
             Role::Button,
         )
         .tier(Tier::Neutral)
@@ -754,8 +754,9 @@ fn header(shown: &Shown, heading: String, list: &WeakEntity<SessionList>) -> Any
             // The old words stay true: a helm on another build is a restarted helm, a new UI session, which forgets
             // the dismissal (the module docs' NOTE).
             HoverHelp::tooltip(
-                "Dismiss optional updates until another host has an update or the helm build changes",
-            ).below(),
+                "Hide optional updates until another host has one or Farhelm updates",
+            )
+            .below(),
             Role::Button,
         )
         .tier(Tier::Neutral)
@@ -812,7 +813,7 @@ fn failure(palette: &Palette) -> AnyElement {
                 "host-attention-try-again",
                 "Try again",
                 HoverHelp::tooltip(
-                    "Try saving automatic updates again without requesting these host updates again",
+                    "Retry saving the automatic updates setting without re-running these host updates",
                 ).below(),
                 Role::Button,
             )
@@ -894,7 +895,7 @@ fn row_element(
                 Button::new(
                     format!("host-attention-details-{id}"),
                     "Details",
-                    HoverHelp::tooltip("Details: open host management at this host")
+                    HoverHelp::tooltip("Show this host in Hosts")
                         .ring_radius(theme::metrics::RADIUS_SM - px(1.)),
                     Role::Button,
                 )

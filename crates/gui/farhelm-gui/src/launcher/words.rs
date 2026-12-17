@@ -39,7 +39,7 @@ pub(super) const PERMISSION_DOCS: &str = "https://farhelm.io/docs/agents/#permis
 pub(super) fn guarded_permission_help(harness: Option<LaunchHarness>) -> String {
     harness
         .map(|harness| permission_help(harness, Some(LaunchPermission::Guarded)))
-        .unwrap_or_else(|| "Guarded: choose an agent to see its automatic safety mode".to_owned())
+        .unwrap_or_else(|| "Choose an agent to see how its guarded mode works".to_owned())
 }
 
 /// The word of the amber badge an experimental integration's chip, search rows, recent setups and Restart with's held
@@ -53,14 +53,14 @@ pub(crate) const EXPERIMENTAL_BADGE: &str = "Experimental";
 /// naming the integration, since only `LaunchHarness::is_experimental` decides it. It says "agent integration" rather
 /// than "it" because it also follows a sentence about a model or a template, and a model an experimental integration
 /// borrows is not itself experimental under its ordinary agent.
-pub(crate) const EXPERIMENTAL_HINT: &str = "This agent integration is experimental: not yet expected to give a good experience, and it may change or break between releases.";
+pub(crate) const EXPERIMENTAL_HINT: &str = "This agent integration is experimental — it's still rough and may change or break between releases.";
 
 /// The amber callout under the agent choices once an experimental integration is chosen (R-X7A0R). It names no agent:
 /// `LaunchHarness::is_experimental` is the one place an integration is marked experimental (R-48XTJ), so the words must
 /// fit whichever integration carries the mark.
-pub(super) const EXPERIMENTAL_NOTE: &str = "Experimental: Farhelm drives this agent directly and draws the session \
-     itself instead of showing the agent's own terminal. It is early, not yet expected to give a good experience, and \
-     may change or break between releases. For everyday work, use an agent in terminal mode.";
+pub(super) const EXPERIMENTAL_NOTE: &str = "Experimental: Farhelm draws this session itself instead of showing the \
+     agent's terminal UI. It's still rough and may change or break between releases — for everyday work, use a \
+     terminal agent.";
 
 /// The order the launcher lists agent types in its searches and its model list (the old `HARNESS_SEARCH_ORDER`).
 /// It differs from [`HARNESS_PICKER_ORDER`] only in where Grok sits; both orders predate the GPUI app and are kept.

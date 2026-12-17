@@ -57,15 +57,15 @@ pub(super) fn label(platform: Platform) -> &'static str {
 }
 
 /// The old words.
-pub(super) const HELP: &str = "Comma-separated final extensions. A leading dot is optional. Save an empty field to stop opening \
-                    downloaded files; downloads still save.";
+pub(super) const HELP: &str = "Comma-separated file extensions (leading dot optional; only the final extension is \
+                    matched, such as gz in .tar.gz). Leave blank and save to download files without opening them.";
 const SAVED: &str = "File types saved";
 pub(super) const HTML_HEADING: &str = "An agent-written page may run in your browser";
 pub(super) const HTML_TEXT: &str = "An agent-written page can run scripts in your browser and open web addresses outside \
                          Farhelm's link permissions. It can send cross-site requests to services on your computer, \
                          including localhost on other ports, and those requests may carry the service's cookies even \
                          though the page cannot read them directly.";
-pub(super) const OTHER_HEADING: &str = "No protection from the default app";
+pub(super) const OTHER_HEADING: &str = "Opens unrestricted in your default app";
 pub(super) const OTHER_TEXT: &str = "Farhelm does not restrict what your default app does with this file. An agent can write this \
                           type of file, and opening it may run code on your computer.";
 

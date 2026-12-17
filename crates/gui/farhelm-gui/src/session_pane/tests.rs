@@ -1539,7 +1539,7 @@ fn deleting_the_only_filtered_session_shows_interrupted_uploads_without_a_termin
     };
     assert_eq!(
         sent.sentence().accessible_name().as_ref(),
-        "Attaching Cargo.toml to Build artifacts was interrupted — whether it was attached cannot be told."
+        "Attaching Cargo.toml to Build artifacts was interrupted, so Farhelm can't tell whether it went through."
     );
     assert_eq!(
         waiting.sentence().accessible_name().as_ref(),

@@ -128,7 +128,7 @@ fn new_container_shows_its_rows_with_unusable_hosts_disabled(cx: &mut TestAppCon
     assert!(
         painted
             .iter()
-            .any(|line| line.contains("this host cannot run containers")),
+            .any(|line| line.contains("This host cannot run containers")),
         "host3, which carries no check, is listed and says so: {painted:?}"
     );
     test_support::click(cx, "launcher-container-host-option-2");
@@ -296,9 +296,9 @@ fn a_new_container_keeps_the_where_row(cx: &mut TestAppContext) {
         name_of(cx, "launcher-preview-message").as_deref(),
         Some("Cloned inside the new environment once it starts"),
     );
-    let lifetime = "New folder named after the session, inside the new environment; deleting its last session removes it permanently.";
+    let lifetime = "Creates a new folder named after the session inside the new container or sandbox. Deleting its last session removes it permanently.";
     assert_eq!(name_of(cx, lifetime).as_deref(), Some(lifetime));
-    assert!(name_of(cx, "New folder named after the session; it moves to the trash when its last session is deleted.").is_none());
+    assert!(name_of(cx, "Creates a new folder named after the session. It moves to the trash when its last session is deleted.").is_none());
 }
 
 /// The folder field is its own text input, which follows the draft only when an edit syncs it; a Runs on edit that did
@@ -473,7 +473,7 @@ fn new_container_refuses_folder_rows_and_takes_recent_setups_back_to_their_host(
         before.target.is_some(),
         "the premise: New container is chosen"
     );
-    let fixed = "A new sandbox's Folder is fixed to its home directory";
+    let fixed = "New containers and sandboxes always start in their home folder.";
 
     test_support::click(cx, "launcher-search-row");
     cx.simulate_input("folder:project");
@@ -509,7 +509,7 @@ fn new_container_refuses_folder_rows_and_takes_recent_setups_back_to_their_host(
     keys(cx, "enter down enter");
     assert_eq!(
         refusal(cx).as_deref(),
-        Some("A new sandbox cannot be browsed before it exists")
+        Some("You can't browse folders in a new container or sandbox before it starts.")
     );
     assert_eq!(draft(cx), before, "Browse changed nothing");
 

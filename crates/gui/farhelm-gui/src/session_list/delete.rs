@@ -105,7 +105,7 @@ pub(super) fn consequence(row: &SessionRow) -> String {
         }
         SessionStatus::Exited { .. } => "delete anyway:".to_owned(),
         SessionStatus::Interrupted => format!(
-            "interrupted by a host reboot or a Farhelm update, which ended the {program}; deleting discards the session:"
+            "interrupted by a host reboot or a Farhelm update, ending the {program}. Deleting discards this session:"
         ),
         SessionStatus::Error { .. }
             if super::stop::may_run_after_error(row) && super::stop::shows_agent_ended(row) =>
@@ -125,23 +125,22 @@ pub(super) fn consequence(row: &SessionRow) -> String {
 }
 
 /// A destructive question's consequence for a session with `tabs` terminal tabs: the tab clause first, saying that
-/// `verb` ("deleting", "replacing") closes them with everything in them, then the `agent` clause after a semicolon; with
-/// no tabs, the agent clause alone, capitalized. Delete and Replace share the shape, as the old app's `with_tabs` made
-/// them, so the two questions cannot drift apart in how they warn about tabs. The agent clauses are the app's own
-/// lowercase words, never host text, so capitalizing the first letter is safe.
+/// `verb` ("deleting", "replacing") closes them and anything running inside, then the `agent` clause capitalized as the
+/// next sentence; with no tabs, the agent clause alone, capitalized. Delete and Replace share the shape, as the old
+/// app's `with_tabs` made them, so the two questions cannot drift apart in how they warn about tabs. The agent clauses
+/// are the app's own lowercase words, never host text, so capitalizing the first letter is safe.
 pub(super) fn with_tabs(verb: &str, tabs: usize, agent: &str) -> String {
+    let mut chars = agent.chars();
+    let agent: String = chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    });
     match tabs {
-        0 => {
-            let mut chars = agent.chars();
-            chars.next().map_or_else(String::new, |first| {
-                first.to_uppercase().chain(chars).collect()
-            })
-        }
+        0 => agent,
         1 => format!(
-            "1 terminal tab is still open, and {verb} closes it with everything running in it; {agent}"
+            "1 terminal tab is still open — {verb} closes it and anything running inside. {agent}"
         ),
         tabs => format!(
-            "{tabs} terminal tabs are still open, and {verb} closes them with everything running in them; {agent}"
+            "{tabs} terminal tabs are still open — {verb} closes them and anything running inside. {agent}"
         ),
     }
 }
@@ -174,7 +173,7 @@ pub(crate) fn question(row: &SessionRow, frozen: Frozen) -> Question<Frozen> {
             Tier::Danger,
         ),
     };
-    let question = Question::new("Delete confirmation", answer, frozen);
+    let question = Question::new("Delete session", answer, frozen);
     let question = match &environment {
         Some(asked) => {
             let question = question.line(asked.consequence(&key));
@@ -689,8 +688,8 @@ mod tests {
         assert_eq!(guard(&tabbed), DeleteGuard::AgentEnded);
         assert_eq!(
             consequence(&tabbed),
-            "1 terminal tab is still open, and deleting closes it with everything running in it; the agent failed \
-             and has ended; deleting discards the session:"
+            "1 terminal tab is still open — deleting closes it and anything running inside. The agent failed and has \
+             ended; deleting discards the session:"
         );
     }
 }

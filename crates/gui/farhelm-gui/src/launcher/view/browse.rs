@@ -104,7 +104,9 @@ impl Launcher {
                 let listing = match answer {
                     Ok(body) => body
                         .and_then(|body| serde_json::from_value::<BrowseDirectoryReply>(body).ok())
-                        .ok_or_else(|| HostText::from_host("the host's listing could not be read")),
+                        .ok_or_else(|| {
+                            HostText::from_host("Couldn't read the folder list from this host.")
+                        }),
                     Err(words) => Err(words),
                 };
                 let _ = launcher.update(cx, |launcher, cx| {
@@ -237,10 +239,10 @@ impl Launcher {
                 div()
                     .id("launcher-browse-truncated")
                     .role(Role::Label)
-                    .aria_label("More directories exist; refine the path and browse again")
+                    .aria_label("More folders exist. Narrow the path and browse again.")
                     .text_size(metrics::TEXT_SM)
                     .text_color(theme::color(palette.fg_1))
-                    .child("More directories exist; refine the path and browse again"),
+                    .child("More folders exist. Narrow the path and browse again."),
             );
         }
         for (index, child) in listing.children.iter().enumerate() {

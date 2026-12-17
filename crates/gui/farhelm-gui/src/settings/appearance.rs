@@ -25,7 +25,7 @@ use crate::{agent_startup, session};
 /// The radio group's element id; each option is drawn under `settings-appearance-<its label>`.
 pub(super) const ID: &str = "settings-appearance";
 pub(super) const LABEL: &str = "Color theme";
-pub(super) const TOOLTIP: &str = "The interface colors for this helm";
+pub(super) const TOOLTIP: &str = "Choose the interface color theme for this helm";
 
 /// The failure line's element id.
 pub(super) const ERROR_ID: &str = "settings-appearance-error";
@@ -47,16 +47,8 @@ pub(super) const CHOICES: [(Preference, &str, &str); 3] = [
         "System",
         "Follow this device's appearance, light or dark",
     ),
-    (
-        Preference::Dark,
-        "Dark",
-        "Use the dark colors whatever this device's appearance is",
-    ),
-    (
-        Preference::Light,
-        "Light",
-        "Use the light colors whatever this device's appearance is",
-    ),
+    (Preference::Dark, "Dark", "Always use dark colors"),
+    (Preference::Light, "Light", "Always use light colors"),
 ];
 
 /// The choice the helm stores. Unset reads as System, the default, and so does a word this build does not know, which

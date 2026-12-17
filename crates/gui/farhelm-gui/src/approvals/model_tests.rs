@@ -199,7 +199,7 @@ fn facts_keep_their_layout_contracts() {
         assert_eq!(value(key, "v").shape(), Shape::Wrapped, "{key}");
     }
     assert_eq!(value("permissions", "Guarded").shape(), Shape::Chip);
-    assert_eq!(Fact::Words("asserted YOLO", "yes").shape(), Shape::Chip);
+    assert_eq!(Fact::Words("claimed YOLO", "yes").shape(), Shape::Chip);
     assert_eq!(
         Fact::CopyIdentity("session id", "full".into()).shape(),
         Shape::OneLine
@@ -221,7 +221,7 @@ fn facts_keep_their_layout_contracts() {
         "command",
         "resume command",
         "wrapper prefix",
-        "agent supplied wrapper",
+        "agent-supplied wrapper",
     ] {
         assert_eq!(boxed(key, "v").shape(), Shape::WrappedMono, "{key}");
     }
@@ -352,15 +352,15 @@ fn the_from_line_keeps_its_parts_apart_and_the_full_reference_raw() {
 #[test]
 fn permission_chips_say_what_farhelm_did_not_check() {
     for asserted in [ChipKind::AssertedYolo, ChipKind::AssertedNotYolo] {
-        assert!(asserted.description().contains("not checked by Farhelm"));
+        assert!(asserted.description().contains("not verified by Farhelm"));
     }
     assert!(
         ChipKind::Unknown
             .description()
-            .contains("before launch kinds")
+            .contains("permissions weren't recorded")
     );
-    assert_eq!(ChipKind::AssertedYolo.label(), "Asserted YOLO");
-    assert_eq!(ChipKind::AssertedNotYolo.label(), "Asserted not YOLO");
+    assert_eq!(ChipKind::AssertedYolo.label(), "Claimed YOLO");
+    assert_eq!(ChipKind::AssertedNotYolo.label(), "Claimed not YOLO");
 }
 
 /// A launch's chip comes from the session list's own shield, for every agent type and mode it offers: custom flags
@@ -490,7 +490,7 @@ fn launch_and_restart_cards_explain_stored_workspace_trust() {
                         stop_if_running: false,
                         launch: Some(launch.clone()),
                     },
-                    "Saved with this session's launch. Repository hooks, settings and commands can run without asking.",
+                    "Saved when this session was started. Repository hooks, settings, and commands can run without asking.",
                 ),
             ] {
                 let trust: Vec<_> = chips(&facts(&action))
@@ -512,9 +512,11 @@ fn launch_and_restart_cards_explain_stored_workspace_trust() {
             }
         }
     }
-    assert!(TRUSTED_WORKSPACE.starts_with(
-        "Enabled on the agent's Settings page, or automatically in a session's own sandbox or container."
-    ));
+    assert!(
+        TRUSTED_WORKSPACE.starts_with(
+            "Enabled in Settings, or automatically for sandbox and container sessions."
+        )
+    );
 }
 
 // ---- Launch cards ---------------------------------------------------------------------------------------------------
@@ -611,7 +613,7 @@ fn an_agent_wrapper_card_names_the_agents_prefix() {
     assert_eq!(
         card.boxes,
         vec![
-            boxed("agent supplied wrapper", "with-endpoint \"$PROFILE\" --"),
+            boxed("agent-supplied wrapper", "with-endpoint \"$PROFILE\" --"),
             boxed("command", "with-endpoint \"$PROFILE\" -- claude"),
             boxed(
                 "resume command",
@@ -676,7 +678,7 @@ fn named_launch_cards_show_the_full_conversation_with_prompt_and_wrapper() {
             assert_eq!(card.facts, expected);
             let mut boxes = fresh.boxes.clone();
             if agent_wrapper {
-                boxes.insert(0, boxed("agent supplied wrapper", "wrap"));
+                boxes.insert(0, boxed("agent-supplied wrapper", "wrap"));
                 assert_eq!(card.notes, old_notes("launch_with_agent_wrapper"));
                 assert_eq!(offered(&card), DIRECT);
             } else {
@@ -714,8 +716,9 @@ fn an_environment_launch_card_names_the_new_machine_and_its_cost() {
     assert!(rows.contains(&value("recipe", "dev")));
     assert!(rows.contains(&Fact::Words("creates", "a new Tensorlake sandbox")));
     assert!(
-        rows.iter()
-            .any(|fact| matches!(fact, Fact::Words("consequence", text) if text.contains("bills")))
+        rows.iter().any(
+            |fact| matches!(fact, Fact::Words("what this does", text) if text.contains("bills"))
+        )
     );
     assert!(rows.contains(&value("folder", "~")));
     assert!(rows.contains(&boxed("command", "agent --go")));
@@ -750,11 +753,9 @@ fn an_environment_launch_card_names_the_new_machine_and_its_cost() {
     };
     let rows = facts(&container);
     assert!(rows.contains(&value("new container on host", "build-box")));
-    assert!(
-        rows.iter().any(
-            |fact| matches!(fact, Fact::Words("consequence", text) if !text.contains("bills"))
-        )
-    );
+    assert!(rows.iter().any(
+        |fact| matches!(fact, Fact::Words("what this does", text) if !text.contains("bills"))
+    ));
     assert!(rows.contains(&value("managed checkout of", "GitHub: acme/web")));
     assert!(
         !rows
@@ -822,11 +823,14 @@ fn direct_agent_cards_show_the_start_command_and_explain_protocol_resume() {
             let chip = chips(&card.facts)[0];
             assert_eq!(chip.kind, permission);
             if restarting && permission == ChipKind::Yolo {
-                assert!(chip.description().starts_with("Plain Restart is exempt"));
+                assert!(
+                    chip.description()
+                        .starts_with("Restarting doesn't check the host's YOLO setting")
+                );
             }
             assert!(card.facts.contains(&Fact::Words(
                 "restart",
-                "runs this command, then asks the agent to resume the conversation over its protocol",
+                "runs this command and resumes the conversation",
             )));
             assert!(!card.facts.contains(&Fact::Words("resume command", "none")));
         }
@@ -853,15 +857,15 @@ fn a_restart_with_a_resume_command_shows_only_that_command() {
             .iter()
             .any(|fact| matches!(fact, Fact::Box("command", _)))
     );
-    assert!(rows.contains(&Fact::Words("if it is working", "stop it first")));
+    assert!(rows.contains(&Fact::Words("if busy", "stop it first")));
     let unknown_launch = ApprovalAction::Restart {
         target: unknown("s"),
         stop_if_running: false,
         launch: None,
     };
     let rows = facts(&unknown_launch);
-    assert!(rows.contains(&Fact::Words("resume command", "unknown to this helm")));
-    assert!(rows.contains(&Fact::Words("if it is working", "refuse")));
+    assert!(rows.contains(&Fact::Words("resume command", "unknown")));
+    assert!(rows.contains(&Fact::Words("if busy", "cancel")));
     assert!(chips(&rows).is_empty());
 
     let yolo_restart = ApprovalAction::Restart {
@@ -890,7 +894,7 @@ fn a_restart_with_a_resume_command_shows_only_that_command() {
     assert_eq!(chips(&rows)[0].kind, ChipKind::Yolo);
     assert_eq!(
         chips(&rows)[0].description(),
-        "Plain Restart is exempt from the host's YOLO launch rule"
+        "Restarting doesn't check the host's YOLO setting"
     );
 }
 
@@ -924,22 +928,22 @@ fn stop_and_delete_cards_describe_the_target_program() {
             [
                 Fact::Words("session", "title unknown"),
                 Fact::CopyIdentity("session id", "t".into()),
-                Fact::Words("session's host", "unknown to this helm"),
+                Fact::Words("session's host", "unknown"),
             ]
         );
 
         for (guard, expected) in [
             (
                 DeleteGuard::NothingAlive,
-                format!("nothing. Refuse if the {program} or any terminal tab is alive"),
+                format!("nothing (cancels if the {program} or any terminal tab is still running)"),
             ),
             (
                 DeleteGuard::AgentEnded,
-                format!("terminal tabs. Refuse if the {program} is running again"),
+                format!("terminal tabs (cancels if the {program} is running again)"),
             ),
             (
                 DeleteGuard::NoTabs,
-                format!("the {program}. Refuse if any terminal tab is open"),
+                format!("the {program} (cancels if any terminal tab is open)"),
             ),
             (
                 DeleteGuard::Unconditional,
@@ -995,9 +999,9 @@ fn a_prompt_card_shows_the_message_the_targets_shield_and_its_caveats() {
         (chips(&rows)[0].guarded, chips(&rows)[0].trust),
         (None, None)
     );
-    assert!(rows.contains(&Fact::Words("client", "this session is open in the window")));
+    assert!(rows.contains(&Fact::Words("status", "currently open in this window")));
     assert!(rows.iter().any(
-        |fact| matches!(fact, Fact::Words("delivery", words) if words.contains("interleave"))
+        |fact| matches!(fact, Fact::Words("delivery", words) if words.contains("may mix with"))
     ));
     assert!(
         !rows
@@ -1067,7 +1071,7 @@ fn a_template_card_shows_every_field_it_sets() {
     assert!(rows.contains(&boxed("command", "run-me")));
     assert!(rows.contains(&Fact::Words("resume command", "none")));
     assert!(rows.contains(&Fact::Words("wrapper prefix", "none")));
-    assert!(rows.contains(&Fact::Words("asserted YOLO", "yes")));
+    assert!(rows.contains(&Fact::Words("claimed YOLO", "yes")));
     assert_eq!(summary(&action), "Create a launch template");
 }
 
@@ -1107,19 +1111,18 @@ fn a_template_card_explains_retired_container_fields_and_their_removal() {
         })
     };
     assert!(card(fields.clone()).contains(&Fact::Words(
-        "retired container setting",
+        "old container setting",
         farhelm_proto::RETIRED_CONTAINER_REASON
     )));
     fields.container = Some(None);
-    assert!(card(fields.clone()).contains(&Fact::Words(
-        "retired container setting",
-        "remove the retired choice"
-    )));
+    assert!(
+        card(fields.clone()).contains(&Fact::Words("old container setting", "remove old setting"))
+    );
     fields.container = None;
     assert!(
         !card(fields)
             .iter()
-            .any(|fact| matches!(fact, Fact::Words("retired container setting", _)))
+            .any(|fact| matches!(fact, Fact::Words("old container setting", _)))
     );
 }
 
@@ -1142,7 +1145,7 @@ fn a_template_card_names_its_host_name_policy_and_destination() {
         fields,
         host_name: None,
     });
-    assert!(unnamed.contains(&Fact::Identity("host install", "install-1".into())));
+    assert!(unnamed.contains(&Fact::Identity("host ID", "install-1".into())));
 
     for (name_kind, words) in [
         (None, "base name"),
@@ -1162,7 +1165,7 @@ fn a_template_card_names_its_host_name_policy_and_destination() {
             host_name: None,
         });
         assert!(rows.contains(&value("session title", "review")));
-        assert!(rows.contains(&Fact::Words("session name kind", words)));
+        assert!(rows.contains(&Fact::Words("session title mode", words)));
         assert!(rows.contains(&value("folder", "/src")));
     }
 }
@@ -1201,7 +1204,7 @@ fn a_shortcut_card_shows_every_move() {
         vec![
             value("template", "new"),
             value("managed checkout of", "GitHub: o/r"),
-            Fact::Words("⚡ quick launch", "mark this template"),
+            Fact::Words("⚡ quick launch", "set as quick launch"),
             value("⚡ moves from", "old"),
             value("number key removed", "2"),
             value("number key assigned", "1"),
@@ -1219,7 +1222,7 @@ fn a_shortcut_card_shows_every_move() {
         },
     };
     let rows = facts(&clear);
-    assert!(rows.contains(&Fact::Words("⚡ quick launch", "clear this template")));
+    assert!(rows.contains(&Fact::Words("⚡ quick launch", "remove quick launch")));
     assert!(rows.contains(&value("number key removed", "1")));
     assert_eq!(
         summary(&clear),
@@ -1358,10 +1361,10 @@ fn host_cards_offer_allow_or_deny_only_and_say_why() {
             value("alias", "new")
         ]
     );
-    assert_eq!(add.answers[0].label, AnswerLabel::Words("Open add dialog"));
+    assert_eq!(add.answers[0].label, AnswerLabel::Words("Review host…"));
     assert_eq!(
         add.answers[0].help,
-        AnswerHelp::Words("Open add dialog: review the host before adding it")
+        AnswerHelp::Words("Review the host details before adding it")
     );
     assert_eq!(
         offered(&add),
@@ -1481,7 +1484,7 @@ fn link_cards_offer_the_answers_their_kind_and_platform_allow() {
     );
     assert_eq!(
         public.answers[1].help,
-        AnswerHelp::Words("Always allow: stop asking about public links from this host")
+        AnswerHelp::Words("Stop asking about public links from this host")
     );
     assert_eq!(public.lead_note, None);
 
@@ -1490,10 +1493,10 @@ fn link_cards_offer_the_answers_their_kind_and_platform_allow() {
         TunnelOffer::NotOffered,
     );
     assert_eq!(local.lead_note, Some(LeadNote::LocalNetwork));
-    assert!(LeadNote::LOCAL_NETWORK.contains("needs its own host permission"));
+    assert!(LeadNote::LOCAL_NETWORK.contains("needs separate permission"));
     assert_eq!(
         local.answers[1].help,
-        AnswerHelp::Words("Always allow: stop asking about local-network links from this host")
+        AnswerHelp::Words("Stop asking about local-network links from this host")
     );
 
     let preapproved = Card::of(
@@ -1666,9 +1669,7 @@ fn session_cards_offer_the_own_host_grant_only_when_eligible() {
             );
             assert_eq!(
                 card.answers[own + 1].help,
-                AnswerHelp::Words(
-                    "Always allow: stop asking about farhelm commands from this host"
-                )
+                AnswerHelp::Words("Stop asking about Farhelm commands from this host")
             );
         }
         assert_eq!(
@@ -1832,7 +1833,7 @@ fn every_kind_shows_exactly_the_old_cards_content() {
                 source: None,
                 prompt: "first".into(),
             },
-            "Start a new session running the asking session's own launch",
+            "Start a new session with the same setup as the requesting session",
             vec![
                 value("new session on host", "box"),
                 value("managed checkout of", "GitHub: acme/web"),
@@ -1859,7 +1860,7 @@ fn every_kind_shows_exactly_the_old_cards_content() {
             vec![
                 Fact::Words("copying session", "title unknown"),
                 Fact::CopyIdentity("copied session id", reference("anon")),
-                Fact::Words("copied session's host", "unknown to this helm"),
+                Fact::Words("copied session's host", "unknown"),
                 value("new session on host", "other"),
                 value("folder", "/w"),
                 Fact::Words("title", "generated"),
@@ -1896,7 +1897,7 @@ fn every_kind_shows_exactly_the_old_cards_content() {
                 target: target.clone(),
                 guard: DeleteGuard::Unconditional,
             },
-            "Delete a session and its stored state",
+            "Delete a session and its saved history",
             target_facts(vec![Fact::Words(
                 "what deletion stops",
                 "the main program and all terminal tabs",
@@ -1912,7 +1913,7 @@ fn every_kind_shows_exactly_the_old_cards_content() {
             },
             "Restart a session, resuming its conversation",
             target_facts(vec![
-                Fact::Words("if it is working", "refuse"),
+                Fact::Words("if busy", "cancel"),
                 guarded_chips(),
                 value("agent", "codex"),
                 value("model", "gpt-test"),
@@ -2035,7 +2036,7 @@ fn every_kind_shows_exactly_the_old_cards_content() {
                 Fact::Words("resume command", "none"),
             ],
             vec![
-                boxed("agent supplied wrapper", "wrap --"),
+                boxed("agent-supplied wrapper", "wrap --"),
                 boxed("command", "wrap -- claude"),
             ],
             &DIRECT,
@@ -2058,7 +2059,7 @@ fn every_kind_shows_exactly_the_old_cards_content() {
                 value("recipe", "dev"),
                 Fact::Words("creates", "a new Tensorlake sandbox"),
                 Fact::Words(
-                    "consequence",
+                    "what this does",
                     "Allow creates a new Tensorlake sandbox for this session. It bills while running; Suspend stops \
                      CPU and memory billing, and deleting its last session removes the sandbox and its files.",
                 ),
@@ -2094,7 +2095,7 @@ fn every_kind_shows_exactly_the_old_cards_content() {
                 value("recipe", "dev"),
                 value("new container on host", "build-box"),
                 Fact::Words(
-                    "consequence",
+                    "what this does",
                     "Allow creates a new container for this session on the container host. Deleting its last \
                      session removes the container and its files.",
                 ),
@@ -2119,7 +2120,7 @@ fn every_kind_shows_exactly_the_old_cards_content() {
                 chip_of(&declared),
                 Fact::Words(
                     "delivery",
-                    "the prompt may interleave with user typing or follow text already in the composer",
+                    "may mix with what you're typing or append to text already in the input",
                 ),
             ]),
             vec![boxed("prompt", "p")],
@@ -2145,9 +2146,9 @@ fn every_kind_shows_exactly_the_old_cards_content() {
 
 /// The notes the old app drew after any refusal on a card of `kind`, in order.
 fn old_notes(kind: &str) -> Vec<&'static str> {
-    const WRAPPER: &str = "The agent supplied this wrapper. Farhelm cannot check what it runs; this request needs your Allow.";
+    const WRAPPER: &str = "The agent supplied this wrapper. Farhelm can't inspect what it runs, so you need to allow it explicitly.";
     const FORGET: &str = "Farhelm will forget this host. Its supervisor and sessions keep running, and adding the \
-                          destination again finds them.";
+                          host again reconnects to them.";
     const HOST_CHANGE: &str = "Each host change needs your approval, even when the requesting host can run Farhelm \
                                commands without asking.";
     match kind {
@@ -2168,7 +2169,7 @@ fn the_wording_around_host_values_is_the_old_apps() {
     assert_eq!(FROM_HOST, "Always allow from ");
     assert_eq!(
         OWN_HOST_HELP.join("<host>"),
-        "Always allow: let agents in <host>'s sessions start, stop, restart, rename and delete sessions on <host> \
+        "Let agents on <host> start, stop, restart, rename, and delete sessions on <host> \
          without asking. Requests for other hosts still ask."
     );
     let (before, after) = LeadNote::tunnel_words(8123);
@@ -2183,6 +2184,6 @@ fn the_wording_around_host_values_is_the_old_apps() {
     assert_eq!((COPY_ID, COPY), ("Copy ID", "Copy"));
     assert_eq!(
         COPY_HELP,
-        "Copy: the complete session ID, including characters shown as escapes"
+        "Copy the full session ID, including any escaped characters"
     );
 }

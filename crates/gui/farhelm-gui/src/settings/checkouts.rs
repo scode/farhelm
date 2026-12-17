@@ -33,8 +33,8 @@ pub(super) const FOLDER_NOTE: &str = "Used by hosts without their own folder, wh
 /// The switch's element id, which tests and the test bridge find it by.
 pub(super) const SPARE_ID: &str = "settings-checkout-spare";
 pub(super) const SPARE_LABEL: &str = "Keep a checkout ready for faster launches";
-pub(super) const SPARE_TOOLTIP: &str = "Prepare one extra checkout per repository and host so the next launch can \
-                                       update it instead of cloning again";
+pub(super) const SPARE_TOOLTIP: &str = "Keep a cached copy of each repository per host so the next managed checkout \
+                                       starts faster";
 /// Its failure line's.
 pub(super) const SPARE_ERROR_ID: &str = "settings-checkout-spare-error";
 /// The documentation link's.
@@ -46,12 +46,12 @@ const SPARE_DOCS: &str = "https://farhelm.io/docs/using/start-a-session/#prepare
 /// The switch's help, the old wording (R-A4C2C: it "explains one extra checkout's disk space per repository and host,
 /// promptless login-shell preparation, earlier file times and Git hooks/filters, and discard on the next create or
 /// after 30 days unused; it links the full earlier-clone caveats").
-pub(super) const SPARE_HELP: &str = "On by default. Keeps one extra checkout per repository and host, using extra disk space. \
-                          Farhelm prepares it through your login shell without prompting for credentials. The next \
-                          launch updates that earlier clone: unchanged files keep older modification times, and Git \
-                          hooks and checkout filters run ahead of time, then again only for the update. Turning this \
-                          off affects future creates; each repository's spare is discarded at its next create on that \
-                          host, or after 30 days unused.";
+pub(super) const SPARE_HELP: &str = "On by default. Keeps one cached clone per repository and host (using extra disk \
+                          space), fetched in the background through your login shell without prompting for \
+                          credentials. The next checkout updates that clone instead of cloning from scratch, so \
+                          unchanged files keep older modification times and Git hooks and filters run ahead of time. \
+                          Turning this off only affects future checkouts; any cached clone is discarded the next time \
+                          you create a checkout on that host, or after 30 days unused.";
 
 fn spare_path() -> Result<ApiPath, PathError> {
     ApiPath::api(&["checkout-spare"])
@@ -95,15 +95,15 @@ pub(super) fn spare(
     .on_toggle(on_toggle);
     let link = Button::new(
         SPARE_DOCS_ID,
-        "How prepared checkouts differ from a fresh clone ↗",
-        HoverHelp::tooltip("Read how prepared checkouts differ from a fresh clone"),
+        "How cached checkouts differ from a fresh clone ↗",
+        HoverHelp::tooltip("Open docs on how cached checkouts differ from a fresh clone"),
         Role::Link,
     )
     .tier(Tier::Link)
     .on_click(|_, _, cx| cx.open_url(SPARE_DOCS));
     let failure = configured::failure(
         SPARE_ERROR_ID,
-        "Could not save or read prepared checkout settings: ".to_owned(),
+        "Could not load or save the cached checkout setting: ".to_owned(),
         spare,
         cx,
     );

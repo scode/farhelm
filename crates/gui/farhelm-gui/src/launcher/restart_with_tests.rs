@@ -77,9 +77,7 @@ fn ready_to_restart(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContex
     assert!(restarts(&mut helm, cx).is_empty());
     assert_eq!(
         launch_help(cx).as_deref(),
-        Some(
-            "Stop and restart: stop the working agent, then relaunch this session with these settings"
-        ),
+        Some("Stop the working agent, then relaunch this session with these settings"),
         "the premise: the edited launch is ready"
     );
     cx.simulate_mouse_move(point(px(0.), px(0.)), None, Modifiers::none());
@@ -121,7 +119,7 @@ fn restart_with_hover_explains_a_changed_stored_launch(cx: &mut TestAppContext) 
     settle(cx);
     assert_eq!(
         launch_help(cx).as_deref(),
-        Some("This session's launch settings changed; close and reopen restart with")
+        Some("This session's settings changed. Close this dialog and open Restart with… again.")
     );
     assert!(restarts(&mut helm, cx).is_empty(), "hover sends no restart");
 }
@@ -147,7 +145,7 @@ fn restart_with_hover_explains_its_sources_other_operation(cx: &mut TestAppConte
         &mut helm,
         cx,
         "/api/sessions/a/stop",
-        "Wait for this session's other operation to finish",
+        "Wait for the current action on this session to finish",
     );
 }
 
@@ -214,7 +212,7 @@ fn restart_with_names_why_it_is_not_offered() {
         value["launch"] = json!({"kind": "agent", "selection": {"harness": "custom", "custom_agent": "acme-code"},
             "start": ["acme-code", "{farhelm_args}"], "resume": null, "custom_reporting": false});
         value["restart_offer"] = json!(offer);
-    })).as_deref(), Some("This agent launch has no resume command, so it cannot be restarted; use Clone or Replace with"));
+    })).as_deref(), Some("This session doesn't have a way to resume, so it can't be restarted. Use Clone or Replace with… instead"));
     }
     assert_eq!(
         reason(&row(|value| {
@@ -223,7 +221,7 @@ fn restart_with_names_why_it_is_not_offered() {
             value["restart_offer"] = json!("no_resume_command");
         }))
         .as_deref(),
-        Some("This command launch has no resume command, so it cannot be restarted; use Replace with…")
+        Some("This command has no resume command, so it can't be restarted. Use Replace with… instead")
     );
     assert_eq!(
         reason(&row(|value| {
@@ -232,7 +230,7 @@ fn restart_with_names_why_it_is_not_offered() {
         }))
         .as_deref(),
         Some(
-            "This session was created before launch kinds, so its launch cannot be changed; use Replace with…"
+            "This session was created with an older version of Farhelm, so its settings can't be edited on restart. Use Replace with… instead"
         )
     );
     assert_eq!(
@@ -280,7 +278,7 @@ fn grok_build_command_restart_with_needs_more_than_an_id() {
         "Grok Build 2.x",
         "ID at startup",
         "first reply",
-        "database",
+        "confirm Grok's saved conversation",
         "feedback",
     ] {
         assert!(installed.contains(text), "missing {text} in {installed}");
@@ -288,7 +286,7 @@ fn grok_build_command_restart_with_needs_more_than_an_id() {
     session.info.persistent_hook_setup = PersistentHookSetup::NotRequested;
     let off = reason(&session);
     assert!(off.contains("Settings → Agents → Grok Build 2.x"), "{off}");
-    assert!(off.contains("database"), "{off}");
+    assert!(off.contains("confirm Grok's saved conversation"), "{off}");
 }
 
 /// A stale Resume offer cannot reopen Restart with on old Grok. On either tab, the disabled item's accessible
@@ -371,7 +369,7 @@ fn disabling_custom_resumption_updates_restart_with(cx: &mut TestAppContext) {
         .update(|_, cx| restart_with_unavailable("a", cx))
         .expect("the menu refuses")
         .accessible_name();
-    assert!(reason.contains("no longer supports resumption"));
+    assert!(reason.contains("no longer supports resuming conversations"));
     assert_eq!(
         name_of(cx, "launcher-custom-restart-blocked")
             .as_deref()
@@ -399,13 +397,14 @@ fn disabling_custom_resumption_updates_restart_with(cx: &mut TestAppContext) {
     });
     assert_eq!(
         launch_help(cx).as_deref(),
-        Some("Restart: relaunch this session with these settings")
+        Some("Relaunch this session with these settings")
     );
     helm.push(registration(false));
     settle(cx);
     test_support::click(cx, "launcher-launch");
     assert!(
-        shown_refusal(cx).is_some_and(|reason| reason.contains("no longer supports resumption"))
+        shown_refusal(cx)
+            .is_some_and(|reason| reason.contains("no longer supports resuming conversations"))
     );
     assert!(restarts(&mut helm, cx).is_empty());
 }
@@ -478,9 +477,9 @@ fn assert_unread_registration_allows_entering_a_restart_conversation(
     assert!(draft.requires_conversation() && draft.conversation.is_empty());
     assert!(test_support::drawn(cx, "launcher-conversation-row"));
     let reason = if availability.is_none() {
-        "Loading custom agent registrations"
+        "Loading custom agents…"
     } else {
-        "Could not read custom agent registrations"
+        "Couldn't load custom agents"
     };
     assert!(
         name_of(cx, "launcher-custom-restart-blocked")
@@ -491,7 +490,7 @@ fn assert_unread_registration_allows_entering_a_restart_conversation(
     assert!(
         !words
             .iter()
-            .any(|line| line.text.contains("will not capture"))
+            .any(|line| line.text.contains("won't be able to track"))
     );
     test_support::click(cx, "launcher-launch");
     assert!(
@@ -1117,7 +1116,7 @@ fn a_command_restarts_yolo_question_speaks_of_the_assertion(cx: &mut TestAppCont
     refuse_for_yolo(&mut helm, cx, first.id);
     assert_eq!(
         name_of(cx, "yolo-reason").as_deref(),
-        Some("This command was asserted to bypass its safety checks.")
+        Some("You marked this command as running in YOLO mode (bypassing safety checks).")
     );
     test_support::click(cx, "prompt-confirm");
     let retry = one_restart_and_no_host_write(&mut helm, cx);
@@ -1166,9 +1165,9 @@ fn a_runs_a_direct_agent(helm: &mut FakeHelm, cx: &mut VisualTestContext, offer:
 /// launch while the current run can continue none, and the error of a start or Restart that could not continue a
 /// conversation names it.
 const DIRECT_REQUIRED_HELP: &str = concat!(
-    "Farhelm has no conversation it can resume for this session. ",
-    "Enter a conversation ID to restart on it here, with a launch whose agent can continue it; ",
-    "if a start or Restart could not continue a conversation, its error names the ID."
+    "Farhelm can't resume this session automatically. ",
+    "Enter a conversation ID to continue ",
+    "(if an earlier start or restart failed, check its error message for the ID)."
 );
 
 /// R-0B625's directly integrated half, through the window: with nothing the app can resume, Restart with of a directly
@@ -1203,7 +1202,7 @@ fn a_direct_agents_restart_with_requires_a_conversation_while_none_can_be_resume
     );
     assert_eq!(
         shown_refusal(cx).as_deref(),
-        Some("Restart error. Enter a conversation to restart")
+        Some("Restart error. Enter a conversation ID to restart")
     );
     click_in_body(cx, "launcher-conversation");
     cx.simulate_input("conv-7");

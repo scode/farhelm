@@ -153,8 +153,8 @@ fn the_incomplete_banner_follows_the_origin() {
         vec![
             host.clone(),
             Part::Words(format!(
-                " cannot launch on its own. Use {} to combine template keys, then Enter to launch, or complete this \
-                 setup above.",
+                " can't launch on its own. Fill in the remaining fields above, or press {} to combine it with other \
+                 templates.",
                 super::SEQUENCE_PREFIX_NAME
             )),
         ]
@@ -164,7 +164,9 @@ fn the_incomplete_banner_follows_the_origin() {
             incomplete_banner(origin, &templates),
             vec![
                 host.clone(),
-                Part::Words(" needs more choices before it can launch. Complete it above.".into()),
+                Part::Words(
+                    " needs a few more settings before it can launch. Fill them in above.".into()
+                ),
             ],
             "{origin:?}"
         );
@@ -175,7 +177,7 @@ fn the_incomplete_banner_follows_the_origin() {
             &[templates[0].clone(), templates[0].clone()]
         ),
         vec![Part::Words(
-            "This sequence doesn't make a complete setup. Complete it above.".into()
+            "This sequence is missing required fields. Fill them in above to launch.".into()
         )]
     );
 }
@@ -488,7 +490,7 @@ fn an_incomplete_mark_opens_new_with_its_choices_and_banner(cx: &mut TestAppCont
     );
     assert_eq!(
         banner(cx).as_deref(),
-        Some("partial needs more choices before it can launch. Complete it above.")
+        Some("partial needs a few more settings before it can launch. Fill them in above.")
     );
     assert!(
         test_support::bounds(cx, "launcher-launch").bottom()
@@ -521,7 +523,7 @@ fn a_model_only_template_picks_its_agent_type_from_the_catalog(cx: &mut TestAppC
     assert_eq!(note(cx), None, "the model applied");
     assert_eq!(
         banner(cx).as_deref(),
-        Some("model-only needs more choices before it can launch. Complete it above.")
+        Some("model-only needs a few more settings before it can launch. Fill them in above.")
     );
     let shown = text(cx);
     assert!(
@@ -1280,7 +1282,7 @@ fn a_sequence_that_cannot_launch_opens_new(cx: &mut TestAppContext) {
     );
     assert_eq!(
         banner(cx).as_deref(),
-        Some("This sequence doesn't make a complete setup. Complete it above.")
+        Some("This sequence is missing required fields. Fill them in above to launch.")
     );
     test_support::advance(cx, BANNER_SHOWS_FOR);
     assert_eq!(banner(cx), None, "the banner went on its own");
@@ -1503,7 +1505,7 @@ fn a_sequence_in_the_launcher_applies_or_refuses_there(cx: &mut TestAppContext) 
     keys(cx, &format!("{SEQUENCE_PREFIX_CHORD} 9 enter"));
     assert_eq!(note(cx).as_deref(), Some("No template is bound to key 9"));
     assert!(
-        !text(cx).contains("Give a template a number key"),
+        !text(cx).contains("Assign a number shortcut"),
         "Templates did not open"
     );
     assert!(
@@ -1839,7 +1841,7 @@ fn the_yolo_question_is_up(cx: &mut VisualTestContext) {
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
     assert_eq!(
         label(cx, "yolo-reason").as_deref(),
-        Some("This command was asserted to bypass its safety checks.")
+        Some("You marked this command as running in YOLO mode (bypassing safety checks).")
     );
     assert_eq!(
         label(cx, "prompt-confirm").as_deref(),
@@ -2322,7 +2324,7 @@ fn an_unbound_number_key_opens_templates_with_its_hint(cx: &mut TestAppContext) 
             "{digit}: nothing launched"
         );
         assert!(
-            text(cx).contains("Give a template a number key"),
+            text(cx).contains("Assign a number shortcut"),
             "{digit}: Templates with its hint"
         );
         keys(cx, "escape");
@@ -2350,8 +2352,8 @@ fn a_partial_number_key_opens_new_with_the_prefix_banner_for_six_seconds(cx: &mu
         "New, with the template applied"
     );
     let expected = format!(
-        "partial cannot launch on its own. Use {SEQUENCE_PREFIX_NAME} to combine template keys, then Enter to \
-         launch, or complete this setup above."
+        "partial can't launch on its own. Fill in the remaining fields above, or press {SEQUENCE_PREFIX_NAME} to \
+         combine it with other templates."
     );
     assert_eq!(banner(cx), Some(expected));
     test_support::advance(cx, BANNER_SHOWS_FOR - Duration::from_millis(100));
@@ -2379,7 +2381,7 @@ fn a_click_on_the_banner_keeps_it_and_a_tab_choice_takes_it_away(cx: &mut TestAp
     number_key(cx, 1);
     assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
     assert!(
-        banner(cx).is_some_and(|shown| shown.starts_with("model-only cannot launch on its own")),
+        banner(cx).is_some_and(|shown| shown.starts_with("model-only can't launch on its own")),
         "the premise: New with the number key's banner"
     );
     test_support::click(cx, "launcher-banner");
@@ -2423,7 +2425,7 @@ fn number_keys_apply_to_the_open_launcher(cx: &mut TestAppContext) {
     number_key(cx, 3);
     assert_eq!(note(cx).as_deref(), Some("No template is bound to key 3"));
     assert!(
-        !text(cx).contains("Give a template a number key"),
+        !text(cx).contains("Assign a number shortcut"),
         "Templates did not open"
     );
     assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
@@ -2488,7 +2490,7 @@ fn template_shortcuts_change_nothing_while_save_as_template_is_open(cx: &mut Tes
 
 /// Whether Save as template's panel is drawn in the open launcher.
 fn panel_open(cx: &mut VisualTestContext) -> bool {
-    text(cx).contains("Choose which parts of this setup the template keeps")
+    text(cx).contains("Choose what to include in this template")
 }
 
 /// A press made while the launcher's catalog read is out waits for it; if Save as template's panel opens meanwhile,
@@ -2612,9 +2614,7 @@ fn bindings_that_never_arrived_refuse_the_chord_on_the_page(cx: &mut TestAppCont
     assert!(creates(&mut helm, cx).is_empty(), "nothing launched");
     assert_eq!(
         note(cx).as_deref(),
-        Some(
-            "Not launched. Couldn't prepare quick launch: the shortcut bindings have not arrived yet"
-        )
+        Some("Not launched. Couldn't prepare quick launch: shortcuts are still loading")
     );
     assert!(
         !text(cx).contains("Mark a template with ⚡"),
@@ -2867,7 +2867,7 @@ fn a_numbered_quick_launch_the_user_moved_on_from_starts_quietly(cx: &mut TestAp
 /// base-name launch obtains a new preview and may advance to a later candidate", but "a lost race needs another Launch
 /// click"). Specified: ⚡ on `repo-go` named `review`, its preview of `review` ready and its create refused as never
 /// accepted; the refreshed preview of `review` is now taken, and `review-2` ready; the launcher is shown with the
-/// helm's words and "nothing was accepted" beside `review-2`'s folder, and no second create goes out.
+/// helm's words and "Nothing was created" beside `review-2`'s folder, and no second create goes out.
 #[gpui::test]
 fn a_base_name_quick_launch_that_loses_its_folder_is_shown(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx, Some("repo-go"));
@@ -2905,7 +2905,7 @@ fn a_base_name_quick_launch_that_loses_its_folder_is_shown(cx: &mut TestAppConte
     assert!(any_open(cx), "the quick launch is shown");
     let shown = text(cx);
     assert!(
-        shown.contains(LOST) && shown.contains("nothing was accepted"),
+        shown.contains(LOST) && shown.contains("Nothing was created"),
         "{shown}"
     );
     assert!(shown.contains("/work/bar-review-2"), "{shown}");

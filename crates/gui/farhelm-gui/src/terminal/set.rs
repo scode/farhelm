@@ -173,11 +173,10 @@ pub(crate) const NOT_ATTACHED_ID: &str = "terminal-not-attached";
 fn not_attached_text(tabs: &[Tab], chosen: Option<&str>) -> String {
     let mut within_cap = tabs.iter().take(MAX_ATTACHED_TABS);
     if within_cap.any(|tab| Some(tab.id.as_str()) == chosen) {
-        return "Farhelm could not measure the terminal font for this tab.".to_owned();
+        return "Couldn't load the terminal font for this tab.".to_owned();
     }
     format!(
-        "This session reports more than {MAX_ATTACHED_TABS} terminal tabs; this one is listed but not attached \
-         (close some to attach it)."
+        "This session has more than {MAX_ATTACHED_TABS} terminal tabs open. Close another tab to view this one."
     )
 }
 
@@ -693,7 +692,7 @@ fn ask_to_close(
         Answer::new(
             "Confirm close",
             HoverHelp::tooltip(format!(
-                "Close {label}, ending its shell and everything it started"
+                "Close {label} and stop its shell and running processes"
             )),
             Tier::Danger,
         ),
@@ -703,7 +702,7 @@ fn ask_to_close(
     .line(label.to_owned())
     .cancel_answer(Answer::new(
         "Cancel",
-        HoverHelp::tooltip("Cancel: keep the tab open"),
+        HoverHelp::tooltip("Keep the tab open"),
         Tier::Neutral,
     ));
     let confirmed = set.downgrade();
@@ -745,15 +744,15 @@ fn main_tab_words(key: &str, cx: &App) -> (&'static str, &'static str, bool) {
             .is_some_and(|row| row.info.launch.is_shell())
     });
     if shell {
-        ("Shell", "Shell: show the session's shell", false)
+        ("Shell", "Show the session's shell", false)
     } else if crate::direct_agent::is_experimental(key, cx) {
         (
             "Agent",
-            "Agent: show the session's experimental, directly integrated agent",
+            "Show the session's Antigravity (ACP) view (experimental)",
             true,
         )
     } else {
-        ("Agent", "Agent: show the session's agent terminal", false)
+        ("Agent", "Show the session's agent terminal", false)
     }
 }
 
@@ -1868,7 +1867,7 @@ impl TerminalSet {
                     Icon::Close,
                     format!("Close {label}"),
                     HoverHelp::tooltip(format!(
-                        "Close {label}, ending its shell and everything it started"
+                        "Close {label} and stop its shell and running processes"
                     ))
                     .below(),
                     Role::Button,
@@ -1923,7 +1922,7 @@ impl TerminalSet {
                     .child(tab(
                         tab_element_id(&id),
                         label.clone(),
-                        format!("{label}: show this shell tab"),
+                        format!("Switch to {label}"),
                         Some(id.clone()),
                         &focus,
                         Some(revealed),
@@ -1972,7 +1971,7 @@ impl TerminalSet {
                 Icon::Add,
                 "New terminal",
                 HoverHelp::tooltip(format!(
-                    "New terminal: open a shell tab in the session's folder ({})",
+                    "Open a new shell tab in this session's folder ({})",
                     crate::actions::NEW_TERMINAL_TAB_SHORTCUT_NAME
                 ))
                 .below(),
@@ -2206,10 +2205,7 @@ impl TerminalSet {
             ALL_TABS_ID,
             Icon::ChevronDown,
             format!("All tabs: {words}"),
-            HoverHelp::tooltip(format!(
-                "All tabs: list the main terminal and the {words}, to show or close one"
-            ))
-            .below(),
+            HoverHelp::tooltip(format!("Show all tabs ({words}) to switch or close one")).below(),
             Role::Button,
         )
         .tier(Tier::Ghost)
@@ -2235,7 +2231,7 @@ impl TerminalSet {
                         SCROLL_BACK_ID,
                         Icon::ChevronLeft,
                         "Scroll tabs back",
-                        "Scroll tabs back: show the tabs before these",
+                        "Scroll tab bar left",
                         false,
                         at_start,
                         &back_focus,
@@ -2244,7 +2240,7 @@ impl TerminalSet {
                         SCROLL_FORWARD_ID,
                         Icon::ChevronRight,
                         "Scroll tabs forward",
-                        "Scroll tabs forward: show the tabs after these",
+                        "Scroll tab bar right",
                         true,
                         at_end,
                         &forward_focus,
@@ -3000,7 +2996,7 @@ impl Render for AllTabsMenu {
                 MenuItem::choice(
                     all_tabs_row_id(&id),
                     label.clone(),
-                    HoverHelp::tooltip(format!("{label}: show this shell tab")),
+                    HoverHelp::tooltip(format!("Switch to {label}")),
                     Role::Button,
                     chosen.as_deref() == Some(id.as_str()),
                 )
@@ -3018,7 +3014,7 @@ impl Render for AllTabsMenu {
                     Icon::Close,
                     format!("Close {label}"),
                     HoverHelp::tooltip(format!(
-                        "Close {label}, ending its shell and everything it started"
+                        "Close {label} and stop its shell and running processes"
                     ))
                     .beside_menu(),
                     Role::Button,

@@ -788,7 +788,9 @@ fn replace_and_restart_show_recent_setups_disabled(cx: &mut TestAppContext) {
         );
         let help = recent_help(cx, "launcher-recent-0").unwrap_or_default();
         assert!(
-            help.contains(&format!("keeps destination fixed for {verb}")),
+            help.contains(&format!(
+                "You can't change the destination during a {verb}."
+            )),
             "{verb}: {help}"
         );
         test_support::click(cx, "launcher-recent-0");

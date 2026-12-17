@@ -63,7 +63,7 @@ fn each_yolo_launch_gets_its_own_reason() {
     assert_eq!(reason, YoloReason::OnlyMode(LaunchHarness::Cursor));
     assert_eq!(
         reason.sentence(),
-        "Farhelm treats every Cursor permission choice as YOLO."
+        "Cursor has no non-YOLO mode, so Farhelm treats all Cursor sessions as YOLO."
     );
 }
 
@@ -137,7 +137,7 @@ fn a_yolo_refusal_asks_the_question_with_cancel_focused(cx: &mut gpui::TestAppCo
     );
     assert_eq!(
         name_of(cx, "yolo-reason").as_deref(),
-        Some("This command was asserted to bypass its safety checks."),
+        Some("You marked this command as running in YOLO mode (bypassing safety checks)."),
         "the question says why this launch is YOLO"
     );
     assert_eq!(
@@ -261,8 +261,8 @@ fn a_failed_stop_asking_starts_nothing_and_keeps_the_question(cx: &mut gpui::Tes
     assert_eq!(
         name_of(cx, "yolo-stop-asking-failed").as_deref(),
         Some(
-            "Could not stop asking for host1: disk full. This answer started nothing; host1 may still ask before YOLO \
-             launches."
+            "Couldn't update YOLO settings for host1: disk full. Nothing was started, and host1 may still ask before \
+             YOLO launches."
         )
     );
     assert!(any_open(cx), "the question stayed up");
@@ -431,8 +431,8 @@ fn the_launcher_holds_still_while_stop_asking_is_out(cx: &mut gpui::TestAppConte
         name_of(cx, "launcher-yolo-setting-saved").is_some_and(|words| {
             words.starts_with("Not launched. ")
                 && words.ends_with(
-                    "now starts YOLO sessions without asking. The launch changed while the setting was saved. \
-                     Review the form before launching again.",
+                    "will now start YOLO sessions without asking. Your session settings changed while saving, so \
+                     review them before launching.",
                 )
         }),
         "the host write took effect although the launch did not start"
@@ -484,7 +484,7 @@ fn a_stale_permanent_answer_does_not_write_after_reconnect(cx: &mut gpui::TestAp
     );
     assert_eq!(
         name_of(cx, "launcher-refusal").as_deref(),
-        Some("Not launched. The launch changed. Review the current setup and launch again.")
+        Some("Not launched. Your session settings changed. Review them and press Launch again.")
     );
     assert!(helm.commands().iter().all(|sent| {
         sent.path != "/api/hosts/1/yolo-without-asking" && sent.path != "/api/sessions"
@@ -659,7 +659,7 @@ fn the_plain_replace_question_offers_no_guarded_answer_and_retries(cx: &mut gpui
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
     assert_eq!(
         name_of(cx, "yolo-reason").as_deref(),
-        Some("This command was asserted to bypass its safety checks.")
+        Some("You marked this command as running in YOLO mode (bypassing safety checks).")
     );
     assert_eq!(
         name_of(cx, "prompt-alternative-0").as_deref(),

@@ -253,7 +253,7 @@ pub(crate) fn confirmation_text(batches: &[Batch]) -> Vec<HostSentence> {
             names(
                 |totals| totals.count,
                 HostSentence::new("trash-confirm-checkouts").text(format!(
-                    "Delete {count} archived {} ({}) on ",
+                    "Delete {count} trashed {} ({}) on ",
                     checkouts(count),
                     space(bytes, partial)
                 )),
@@ -271,14 +271,14 @@ pub(crate) fn confirmation_text(batches: &[Batch]) -> Vec<HostSentence> {
             names(
                 |totals| totals.unchecked,
                 HostSentence::new("trash-confirm-unchecked").text(format!(
-                    "Attempt cleanup of {unchecked} unchecked {noun} on "
+                    "Also try to delete {unchecked} unchecked {noun} on "
                 )),
             )
             .text("."),
         );
         lines.push(HostSentence::new("trash-confirm-unchecked-rest").text(
-            "Farhelm deletes any of these it can verify when cleanup runs; work in them that was never committed or \
-             pushed is lost permanently. The rest stay in place and may be forgotten from the trash.",
+            "Farhelm will delete any of these it can verify, permanently losing any uncommitted or unpushed work in \
+             them. Anything it can't verify stays on disk and may disappear from Trash.",
         ));
     }
     lines
@@ -547,19 +547,19 @@ impl Snapshot {
     }
 
     /// Whether the can is drawn open, and the words for what it holds (the old `sidebar_summary`): "empty", "3
-    /// archived checkouts", or a count qualified as known only.
+    /// trashed checkouts", or a count qualified as partial when some entries or hosts couldn't be checked.
     pub(crate) fn summary(&self) -> (bool, String) {
         let (count, unchecked) = self.count();
         let full = count > 0 || unchecked;
         let words = if !self.all_ready() || unchecked {
             format!(
-                "{count} known archived {}, some entries or hosts unchecked",
+                "{count} trashed {} found (some entries or hosts couldn't be checked)",
                 checkouts(count)
             )
         } else if count == 0 {
             "empty".to_owned()
         } else {
-            format!("{count} archived {}", checkouts(count))
+            format!("{count} trashed {}", checkouts(count))
         };
         (full, words)
     }
@@ -608,15 +608,15 @@ impl Snapshot {
             }
         }
         help = help.text(if !self.all_ready() || unchecked {
-            format!("Trash: {summary}. Click to see what is known.")
+            format!("Trash: {summary}. Click to open.")
         } else if count == 0 {
             "Trash: empty. When you delete the last session using a managed checkout, its folder moves here instead \
              of being deleted."
                 .to_owned()
         } else {
             format!(
-                "Trash: {summary}. A managed checkout moves here when the last session using it is deleted. Click to \
-                 see them, or to delete them for good."
+                "Trash: {summary}. Managed checkouts move here when their last session is deleted. Click to review or \
+                 permanently delete them."
             )
         });
         if self.has_refusals() {

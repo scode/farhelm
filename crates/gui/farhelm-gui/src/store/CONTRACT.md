@@ -419,9 +419,9 @@ test:crates/gui/farhelm-gui/src/operations_tests.rs::a_keyless_send_hands_back_t
 ### R-NFHE1: Busy refusal wording
 
 The shared reason is `NotStarted::BUSY_REASON`, and the area's lead-in names what did not happen, so that a refused save
-never reads as a start that did not happen. Exception: a busy line that ports the old app's wording keeps it verbatim
-(the terminal's "Another tunnel action is still waiting", for one); a busy line with no old-app wording to port uses the
-shared reason.
+never reads as a start that did not happen. Exception: a busy line with domain-specific wording keeps it (the terminal's
+"Another tunnel action is already in progress", for one); a busy line with no domain-specific wording uses the shared
+reason.
 
 enforced_by: review
 

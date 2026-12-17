@@ -98,7 +98,7 @@ fn hover_announcements_item(
         let shown =
             crate::layers::shown_tooltip(window, cx).expect("the Announcements tooltip shows");
         assert!(
-            shown.text.starts_with("Announcements:"),
+            shown.text.starts_with("Review past announcements"),
             "the hovered item replaced the warming tooltip"
         );
         assert_eq!(shown.side(), crate::layers::TooltipSide::Beside);

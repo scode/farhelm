@@ -281,7 +281,7 @@ fn a_host_that_reports_no_build_reads_not_connected(cx: &mut TestAppContext) {
     click(cx, "host-menu-toggle-2");
     assert_eq!(
         label(&frame(cx), "host-menu-summary-2"),
-        "dev@build-box.invalid · Farhelm not connected"
+        "dev@build-box.invalid · Not connected"
     );
 }
 

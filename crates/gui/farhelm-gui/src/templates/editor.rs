@@ -218,10 +218,10 @@ impl Step {
         match self {
             Step::Put | Step::Delete => helm_said(message),
             Step::Mark => said(
-                "The new name was saved, but the quick launch mark could not be moved; the old template was kept",
+                "Saved under the new name, but couldn't move the ⚡ quick-launch mark. The old template was kept.",
             ),
             Step::Keys => said(
-                "The new name was saved, but its number key could not be moved; the old template was kept",
+                "Saved under the new name, but couldn't move its number shortcut. The old template was kept.",
             ),
         }
     }
@@ -806,7 +806,7 @@ impl Editor {
         }
         let template = self.draft.template();
         let Some(command) = save_command(&template) else {
-            self.status = Some(said("This template cannot be sent to Farhelm as it stands"));
+            self.status = Some(said("This template can't be saved as written."));
             cx.notify();
             return false;
         };
@@ -845,9 +845,7 @@ impl Editor {
             return;
         };
         let Some(stored) = self.stored(cx) else {
-            self.status = Some(said(
-                "This template is no longer stored, so there is nothing to delete",
-            ));
+            self.status = Some(said("This template has already been deleted."));
             cx.notify();
             return;
         };
@@ -994,7 +992,8 @@ impl Editor {
             Err(_) if step == Step::Delete => Bindings::default(),
             Err(unread) => {
                 self.status = Some(unread.appended_to(said(
-                    "The new name was saved, but shortcut bindings could not be read; the old template was kept: ",
+                    "Saved under the new name, but couldn't load your shortcuts to move them, so the old template was \
+                     kept: ",
                 )));
                 return;
             }
@@ -1031,7 +1030,7 @@ impl Editor {
         // keys), so this is the old relay's wording for a write cut short, kept for the delete as for the moves.
         if !started {
             self.status = Some(said(
-                "The new name was saved, but a shortcut write was interrupted; the old template was kept",
+                "Saved under the new name, but updating its shortcuts was interrupted. The old template was kept.",
             ));
         }
     }
@@ -1116,7 +1115,8 @@ impl Editor {
             pane = pane
                 .child(rows::hint(
                     "templates-name-escaped",
-                    "This name contains invisible formatting, shown as escapes. It stays unchanged until replaced.",
+                    "This name contains hidden formatting characters, shown as escape codes. Click Replace name to \
+                     change it.",
                     palette,
                 ))
                 .child(
@@ -1124,7 +1124,7 @@ impl Editor {
                         Button::new(
                             "templates-replace-name",
                             "Replace name",
-                            HoverHelp::tooltip("Clear the name so a new one can be typed"),
+                            HoverHelp::tooltip("Clear the name so you can type a new one"),
                             Role::Button,
                         )
                         .tier(Tier::Neutral)
@@ -1141,8 +1141,8 @@ impl Editor {
         if self.previous.is_some() && self.baseline.fields.kind.is_none() && fields.kind.is_some() {
             pane = pane.child(rows::hint(
                 "templates-inferred",
-                "This stored template does not switch the launcher yet. Saving will store the switch inferred from its \
-                 fields.",
+                "This older template doesn't set a launch mode yet. Saving will store the Agent or Command choice \
+                 shown above.",
                 palette,
             ));
         }
@@ -1204,7 +1204,7 @@ impl Editor {
         let text = match self.previous.as_deref() {
             // Even after the user repairs the draft, the shortcut still points to the stored template until Save.
             Some(previous) if bindings.is_marked(previous) && self.baseline.fields.agent.is_some_and(|agent| agent.is_retired()) => {
-                "⚡ Quick launch is still marked. Save a corrected template before using it.".to_owned()
+                "⚡ Marked for quick launch, but it needs fixing before you can use it.".to_owned()
             }
             Some(previous) if bindings.is_marked(previous) => format!(
                 "⚡ Quick launch: {} starts a session from this saved template.",
@@ -1214,9 +1214,10 @@ impl Editor {
                 "Change or remove the agent type before using quick launch.".to_owned()
             }
             _ if quick_launch_eligible(&self.draft.fields) => {
-                "Not the quick launch. The ⚡ in the list makes it one.".to_owned()
+                "Not marked for quick launch. Click ⚡ in the list to mark it.".to_owned()
             }
-            _ => "Can't be the quick launch. Agent needs a built-in or registered custom agent. Command needs a nonblank command."
+            _ => "Can't be used for quick launch yet. Choose a built-in or registered custom agent, or enter a \
+                  command."
                 .to_owned(),
         };
         div()
@@ -1232,9 +1233,7 @@ impl Editor {
         let toggle = Button::new(
             "templates-add",
             "+ Add field",
-            HoverHelp::tooltip(
-                "Add a field this template will set; fields not shown are left as is",
-            ),
+            HoverHelp::tooltip("Add a field to this template"),
             Role::Button,
         )
         .tier(Tier::Neutral)
@@ -1331,7 +1330,7 @@ impl Editor {
         let save = Button::new(
             "templates-save",
             "Save",
-            HoverHelp::tooltip("Save the template's name, switch and shown fields").below(),
+            HoverHelp::tooltip("Save changes to this template").below(),
             Role::Button,
         )
         .tier(Tier::Primary)
@@ -1365,7 +1364,7 @@ impl Editor {
             Button::new(
                 "templates-duplicate",
                 "Duplicate",
-                HoverHelp::tooltip("Open a new unsaved copy with a free name").below(),
+                HoverHelp::tooltip("Create an unsaved copy of this template").below(),
                 Role::Button,
             )
             .tier(Tier::Neutral)
@@ -1390,11 +1389,12 @@ impl Editor {
             let (label, help) = match kind {
                 DeleteKind::Restorable => (
                     "Delete",
-                    "Delete this template now; undo is available here for about ten seconds",
+                    "Delete this template. You can undo this for about 10 seconds.",
                 ),
                 DeleteKind::Permanent => (
                     "Delete permanently",
-                    "Delete this template now; it fails current save rules, so undo is not available",
+                    "Delete this template permanently. Undo isn't available because this template can't be re-saved \
+                     as-is.",
                 ),
             };
             Button::new("templates-delete", label, HoverHelp::tooltip(help).below(), Role::Button)
@@ -1482,22 +1482,21 @@ pub(super) fn spec(which: Text, fields: &TemplateFields) -> TextSpec {
         Text::Flags => (
             "templates-flags",
             "Permission flags",
-            "Custom permission flags: your flags replace Farhelm's permission flags; Farhelm does not check them and \
-             treats this as YOLO",
+            "Your flags replace Farhelm's permission flags. Farhelm doesn't check them and treats the session as YOLO.",
             None,
             true,
         ),
         Text::Field(Field::Command) => (
             "templates-command",
             "Command",
-            "Command: the command this template puts in the launcher",
+            "Shell command to fill into the session launcher",
             Some("agent-tool {farhelm_args}"),
             true,
         ),
         Text::Field(Field::Model) => (
             "templates-model",
             "Model",
-            "Model: type any model; suggestions follow the agent type this template sets",
+            "Type any model ID, or pick from the suggestions below.",
             Some("Default, or type any model"),
             false,
         ),
@@ -1519,7 +1518,7 @@ pub(super) fn spec(which: Text, fields: &TemplateFields) -> TextSpec {
         Text::Field(Field::Resume) => (
             "templates-resume",
             "Resume command",
-            "Resume command: an empty input resets it to the default",
+            "Command used to resume a session. Leave blank to use the default.",
             Some("Default, or agent-tool --resume {conversation} {farhelm_args}"),
             true,
         ),
@@ -1533,7 +1532,7 @@ pub(super) fn spec(which: Text, fields: &TemplateFields) -> TextSpec {
         Text::Field(Field::Name) => (
             "templates-session-name",
             "Session name",
-            "Session name: the name this template puts in the launcher",
+            "Name to give sessions started from this template",
             Some("review"),
             false,
         ),

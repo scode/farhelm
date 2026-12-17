@@ -123,7 +123,7 @@ pub(crate) fn shown_width(width: u32, expanded: bool, viewport: Pixels) -> u32 {
 const DIVIDER_WIDTH: Pixels = px(5.);
 
 /// The divider's hover help, the old handle's tooltip.
-const DIVIDER_HELP: &str = "Drag to resize the sidebar; double-click to reset";
+const DIVIDER_HELP: &str = "Drag to resize the sidebar, or double-click to reset";
 
 /// The sidebar view. The main view holds one for the window's life, around the session list it also holds.
 pub struct Sidebar {

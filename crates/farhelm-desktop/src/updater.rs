@@ -275,7 +275,7 @@ impl UpdaterHandle {
         })
         .map_err(|error| {
             tracing::warn!("updater: saving the automatic-updates setting: {error:#}");
-            "The choice could not be saved; the app's log has the reason".to_string()
+            "Couldn't save your setting. Check the app log for details.".to_string()
         })
     }
 
@@ -546,7 +546,7 @@ pub fn readout(state: &UpdaterState) -> farhelm_gui::update_readout::Readout {
     }
     if let Some(reason) = state.withdrawn_wait() {
         warnings.push(format!(
-            "The installed update, Farhelm {}, was withdrawn: {reason}. Manual recovery is required before restarting; an ordinary relaunch may open this withdrawn version. Farhelm will not replace it automatically.",
+            "The installed update (Farhelm {}) was withdrawn: {reason}. Reinstall manually before restarting — a normal relaunch may open the withdrawn version, and Farhelm won't replace it automatically.",
             state.installed.as_deref().unwrap_or_default()
         ));
     }
@@ -560,14 +560,13 @@ pub fn readout(state: &UpdaterState) -> farhelm_gui::update_readout::Readout {
         // else on screen would say so. The command goes last, as there.
         let lead = match kind {
             Interrupted::Install => format!(
-                "An install of Farhelm was interrupted or did not finish, so Farhelm does not update \
-                 itself until it is finished. {} Finish it by running this in a terminal: \
-                 {REINSTALL_COMMAND}",
+                "A previous Farhelm install didn't finish, so automatic updates are paused. {} \
+                 Finish installing by running this in a terminal: {REINSTALL_COMMAND}",
                 readout.tooltip
             ),
             Interrupted::Uninstall => format!(
-                "An uninstall of Farhelm was interrupted, so Farhelm does not update itself. {} \
-                 Run ~/.local/bin/farhelm uninstall again to finish it, or keep Farhelm by \
+                "A previous Farhelm uninstall didn't finish, so automatic updates are paused. {} \
+                 Run ~/.local/bin/farhelm uninstall again to finish removing it, or reinstall by \
                  running this in a terminal: {REINSTALL_COMMAND}",
                 readout.tooltip
             ),
@@ -584,8 +583,8 @@ pub fn readout(state: &UpdaterState) -> farhelm_gui::update_readout::Readout {
     // The command ends the hover so punctuation cannot be mistaken for part of it.
     let tooltip = match reason {
         ReinstallReason::Verification => format!(
-            "This Farhelm can no longer verify its updates, so it cannot update itself. {} \
-             Reinstall it by running this in a terminal: {REINSTALL_COMMAND}",
+            "Farhelm can no longer verify updates, so automatic updates are disabled. {} \
+             Reinstall by running this in a terminal: {REINSTALL_COMMAND}",
             readout.tooltip
         ),
         ReinstallReason::UpgradeFloor => upgrade_floor_reinstall_tooltip(&readout.tooltip),
@@ -607,9 +606,8 @@ pub fn readout(state: &UpdaterState) -> farhelm_gui::update_readout::Readout {
 fn activity_readout(state: &UpdaterState) -> farhelm_gui::update_readout::Readout {
     let ready = state.update_ready();
     let installed = state.installed.as_deref().unwrap_or_default();
-    let ready_text = format!(
-        "Farhelm {installed} is installed. Restart Farhelm to finish the update. Select this to open the menu for Restart to update or What's new."
-    );
+    let ready_text =
+        format!("Farhelm {installed} is ready. Click to restart and update, or see what's new.");
     let tooltip = match &state.activity {
         Activity::Checking => "Farhelm is checking for a newer version.".to_string(),
         Activity::Installing(version) => {
@@ -635,7 +633,7 @@ fn activity_readout(state: &UpdaterState) -> farhelm_gui::update_readout::Readou
             format!("Farhelm is up to date. Farhelm {latest} is the latest release.")
         }
         Activity::Idle if state.withdrawn_wait().is_some() => format!(
-            "This is Farhelm {}. Check for updates to refresh release information.",
+            "Running Farhelm {}. Check for updates to refresh release status.",
             state.running
         ),
         Activity::Idle => farhelm_gui::update_readout::idle_tooltip(&state.running, true),
@@ -1061,7 +1059,7 @@ impl Engine {
                 );
                 self.refresh_advisories();
                 return CheckResult::Busy(
-                    "another Farhelm install or uninstall is running; try again in a moment"
+                    "another Farhelm install or uninstall is running — try again in a moment"
                         .to_string(),
                 );
             }
@@ -1069,7 +1067,7 @@ impl Engine {
                 tracing::warn!("updater: reading the installation under its lock: {error}");
                 self.refresh_advisories();
                 return CheckResult::InstallFailed(format!(
-                    "Farhelm could not read its installation under the installation lock: {error}"
+                    "couldn't read the Farhelm installation: {error}"
                 ));
             }
         };
@@ -1085,7 +1083,7 @@ impl Engine {
                 if let Some(problem) = &snapshot.record_problem {
                     tracing::warn!("updater: the installation's record: {problem}");
                     return CheckResult::InstallFailed(format!(
-                        "Farhelm cannot read its own installation, so it does not update itself: \
+                        "couldn't read the Farhelm installation, so automatic updates are paused: \
                          {problem}"
                     ));
                 }
@@ -1112,12 +1110,10 @@ impl Engine {
             self.refresh_advisories();
             return CheckResult::Interrupted(match kind {
                 Interrupted::Install => {
-                    "an install of Farhelm was interrupted or did not finish; run the installer \
-                     again to finish it"
-                        .to_string()
+                    "a previous Farhelm install didn't finish — run the installer again".to_string()
                 }
                 Interrupted::Uninstall => {
-                    "an uninstall of Farhelm was interrupted; run it again, or run the installer"
+                    "a previous Farhelm uninstall didn't finish — run uninstall again or reinstall"
                         .to_string()
                 }
             });
@@ -1131,7 +1127,7 @@ impl Engine {
             Err(error) => {
                 tracing::info!("updater: checking for the latest release failed: {error:#}");
                 return CheckResult::ProbeFailed(
-                    "get.farhelm.io did not say which release is the latest".to_string(),
+                    "couldn't check get.farhelm.io for the latest release".to_string(),
                 );
             }
         };
@@ -1158,7 +1154,7 @@ impl Engine {
             let waiting = newer_installed(status.installed.as_deref(), &status.running);
             let refusal = if waiting && status.advisories.reason(&baseline).is_some() {
                 Some(format!(
-                    "the installed update, Farhelm {baseline}, was withdrawn; manual recovery is required before restarting"
+                    "the installed update (Farhelm {baseline}) was withdrawn — reinstall manually before restarting"
                 ))
             } else if build_is_newer(&latest, &baseline) {
                 // Only a release this check would install can be refused.
@@ -1168,7 +1164,7 @@ impl Engine {
                 // would be false, and the up-to-date path below must still
                 // clear a stale reinstall warning.
                 status.advisories.reason(&latest).map(|reason| {
-                    format!("Farhelm {latest} was withdrawn: {reason}; it was not installed")
+                    format!("Farhelm {latest} was withdrawn ({reason}) and was not installed")
                 })
             } else {
                 None
@@ -1206,7 +1202,7 @@ impl Engine {
                     "updater: the installer found the installation lock busy; trying again later"
                 );
                 return CheckResult::Busy(
-                    "another Farhelm install or uninstall is running; try again in a moment"
+                    "another Farhelm install or uninstall is running — try again in a moment"
                         .to_string(),
                 );
             }
@@ -1217,7 +1213,7 @@ impl Engine {
                     "updater: the installation changed during the check; trying again later"
                 );
                 return CheckResult::Busy(
-                    "Farhelm was changed by another install or uninstall; try again".to_string(),
+                    "another install or uninstall modified Farhelm — try again".to_string(),
                 );
             }
             if error.downcast_ref::<UnverifiableRelease>().is_some() {
@@ -1233,7 +1229,7 @@ impl Engine {
             if error.downcast_ref::<InstallerTooOld>().is_some() {
                 self.set_needs_reinstall(Some(ReinstallReason::UpgradeFloor));
                 return CheckResult::InstallFailed(format!(
-                    "Farhelm {latest} requires uninstalling this installation before reinstalling; the app's log has the details"
+                    "updating to Farhelm {latest} requires uninstalling and reinstalling first (see the app log for details)"
                 ));
             }
             tracing::warn!("updater: installing {latest} failed: {error:#}");
@@ -1266,7 +1262,7 @@ fn install_failure_message(latest: &str, error: Option<&anyhow::Error>) -> Strin
     // The installer's own output still goes only to the app's log, so a
     // failure keeps pointing there; the pointer is appended after the cap so a
     // long cause can never cut it off.
-    const LOG_POINTER: &str = " (the app's log has the details)";
+    const LOG_POINTER: &str = " (see the app log for details)";
     let (message, suffix) = match error {
         Some(error) => (
             format!("installing Farhelm {latest} failed: {error:#}"),
@@ -2636,12 +2632,12 @@ mod tests {
             (
                 InstallState::Installing,
                 Interrupted::Install,
-                "install of Farhelm was interrupted or did not finish",
+                "A previous Farhelm install didn't finish",
             ),
             (
                 InstallState::Removing,
                 Interrupted::Uninstall,
-                "uninstall of Farhelm was interrupted",
+                "A previous Farhelm uninstall didn't finish",
             ),
         ] {
             let mut rig = make_rig("1.0.0", Some("1.0.0"), Some("1.1.0"), true);
@@ -2732,7 +2728,7 @@ mod tests {
             if case == "unreadable record" {
                 assert!(
                     matches!(&state.activity, Activity::Failed(reason)
-                        if reason.contains("cannot read its own installation")),
+                        if reason.contains("couldn't read the Farhelm installation")),
                     "{case}: shown as a failed check: {:?}",
                     state.activity
                 );
@@ -3182,7 +3178,7 @@ mod tests {
                 let state = rig.published();
                 assert!(!state.update_ready());
                 let expected = if failed {
-                    "installing Farhelm 1.1.0 failed: fetching release archive: HTTP 404 (the app's log has the details)"
+                    "installing Farhelm 1.1.0 failed: fetching release archive: HTTP 404 (see the app log for details)"
                 } else {
                     "the installer finished without installing Farhelm 1.1.0"
                 };
@@ -3203,7 +3199,7 @@ mod tests {
             message.starts_with("installing Farhelm 1.1.0 failed: fetching archive: HTTP 404 ")
         );
         assert_eq!(message.chars().count(), 512);
-        assert!(message.ends_with("… (the app's log has the details)"));
+        assert!(message.ends_with("… (see the app log for details)"));
         assert!(!message.chars().any(|ch| ch.is_whitespace() && ch != ' '));
     }
 
@@ -3284,7 +3280,7 @@ mod tests {
         assert!(
             readout(&later)
                 .tooltip
-                .contains("did not say which release")
+                .contains("couldn't check get.farhelm.io for the latest release")
         );
         feedback.observe(&later.activity, later.notice_id);
         let mut fresh = farhelm_gui::update_readout::InlineFeedback::default();
@@ -3357,7 +3353,7 @@ mod tests {
         assert!(
             readout(&rig.published())
                 .tooltip
-                .contains("did not say which release")
+                .contains("couldn't check get.farhelm.io for the latest release")
         );
         assert_eq!(
             *rig.streak.lock().unwrap(),
@@ -4147,13 +4143,18 @@ mod tests {
                 let state = rig.published();
                 let shown = readout(&state);
                 assert!(!shown.update_ready && !state.update_ready() && !shown.user_update_ready);
-                assert!(shown.withdrawn && shown.tooltip.contains("Manual recovery is required"));
+                assert!(
+                    shown.withdrawn
+                        && shown
+                            .tooltip
+                            .contains("Reinstall manually before restarting")
+                );
                 assert!(!shown.tooltip.contains("Restart to update"));
                 assert!(state.reinstall.is_none());
                 assert_eq!(rig.shared.status.lock().unwrap().current, Activity::Idle);
                 if manual {
                     assert!(
-                        matches!(state.activity, Activity::Failed(ref reason) if reason.contains("manual recovery"))
+                        matches!(state.activity, Activity::Failed(ref reason) if reason.contains("reinstall manually before restarting"))
                     );
                 }
                 // A callback retained from an older menu must also be refused.
@@ -4368,7 +4369,7 @@ mod tests {
                     if installed == "1.2.0" { 2 } else { 1 }
                 );
                 if installed == "1.1.0" {
-                    assert!(shown.tooltip.contains("Manual recovery"));
+                    assert!(shown.tooltip.contains("Reinstall manually"));
                     assert!(!shown.tooltip.contains("Restart to update"));
                     assert!(!shown.tooltip.contains("Quit and reopen"));
                 }
@@ -4480,7 +4481,7 @@ mod tests {
         assert!(ready.update_ready);
         assert_eq!(
             ready.tooltip,
-            "Farhelm 1.1.0 is installed. Restart Farhelm to finish the update. Select this to open the menu for Restart to update or What's new."
+            "Farhelm 1.1.0 is ready. Click to restart and update, or see what's new."
         );
         assert_eq!(
             readout(&state(
@@ -4497,7 +4498,7 @@ mod tests {
             assert!(!plain.update_ready, "{installed:?}");
             assert_eq!(
                 plain.tooltip,
-                "This is Farhelm 1.0.0. When a newer version is installed, this turns red and opens the Restart to update / What's new menu."
+                "Farhelm 1.0.0. When a newer version is ready, this highlights so you can restart to update."
             );
         }
     }
@@ -4550,7 +4551,7 @@ mod tests {
         assert!(failed_with_update.update_ready);
         assert_eq!(
             failed_with_update.tooltip,
-            "The update check failed: offline. Farhelm 1.1.0 is installed. Restart Farhelm to finish the update. Select this to open the menu for Restart to update or What's new."
+            "The update check failed: offline. Farhelm 1.1.0 is ready. Click to restart and update, or see what's new."
         );
     }
 
@@ -4621,7 +4622,7 @@ mod tests {
             assert_eq!(
                 shown.tooltip,
                 format!(
-                    "This Farhelm can no longer verify its updates, so it cannot update itself. {activity_text} Reinstall it by running this in a terminal: {REINSTALL_COMMAND}"
+                    "Farhelm can no longer verify updates, so automatic updates are disabled. {activity_text} Reinstall by running this in a terminal: {REINSTALL_COMMAND}"
                 )
             );
         }

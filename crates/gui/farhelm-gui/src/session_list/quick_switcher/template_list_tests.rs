@@ -447,7 +447,7 @@ fn a_partial_template_opens_new_with_its_choices_applied(cx: &mut TestAppContext
     );
     assert_eq!(
         label(main.cx, "launcher-banner").as_deref(),
-        Some("partial needs more choices before it can launch. Complete it above.")
+        Some("partial needs a few more settings before it can launch. Fill them in above.")
     );
     keys(main.cx, CHORD);
     assert!(!switcher_drawn(main.cx), "no list over New");

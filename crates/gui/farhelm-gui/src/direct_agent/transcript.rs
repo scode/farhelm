@@ -1170,8 +1170,12 @@ impl Transcript {
                 Mark::None,
                 Tone::Dim,
                 match omitted {
-                    Some(n) => format!("{n} events lost here; the transcript above is incomplete"),
-                    None => "Events lost here; the transcript above is incomplete".to_owned(),
+                    Some(n) => {
+                        format!("{n} updates missed here — earlier transcript is incomplete")
+                    }
+                    None => {
+                        "Some updates missed here — earlier transcript is incomplete".to_owned()
+                    }
                 },
             )),
             Item::TurnStarted { turn } => rows.push(Row::app(
@@ -1597,7 +1601,7 @@ fn stop_words(reason: StopReason) -> &'static str {
         StopReason::EndTurn => "",
         StopReason::MaxTokens => "The turn ended at the model's output limit",
         StopReason::MaxTurnRequests => "The turn ended at the agent's request limit",
-        StopReason::Refusal => "The model refused to go on",
+        StopReason::Refusal => "The model refused to continue",
         StopReason::Cancelled => "Turn cancelled",
         StopReason::Error => "The turn failed",
     }

@@ -157,7 +157,7 @@ fn a_switcher_pick_opens_new_with_the_template_and_never_launches(cx: &mut TestA
     );
     assert_eq!(
         banner(cx).as_deref(),
-        Some("partial needs more choices before it can launch. Complete it above.")
+        Some("partial needs a few more settings before it can launch. Fill them in above.")
     );
     test_support::advance(cx, BANNER_SHOWS_FOR - Duration::from_millis(100));
     assert!(
@@ -181,7 +181,7 @@ fn a_switcher_picks_refusals_are_the_old_switchers_words(cx: &mut TestAppContext
     pick(cx, "gone");
     assert_eq!(
         note(cx).as_deref(),
-        Some("No template is named \"gone\"; it may have been deleted")
+        Some("No template named \"gone\" was found. It may have been deleted.")
     );
     crate::test_support::keys(cx, "escape");
     assert!(!any_open(cx), "the premise: Escape closed it");
@@ -209,7 +209,7 @@ fn a_switcher_picks_refusals_are_the_old_switchers_words(cx: &mut TestAppContext
     pick(cx, "go");
     assert_eq!(
         note(cx).as_deref(),
-        Some("Couldn't load templates: busy; search tl: and retry")
+        Some("Couldn't load templates: busy. Try searching tl: again.")
     );
     assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
 }
@@ -232,7 +232,7 @@ fn new_stays_editable_after_a_picks_refusal(cx: &mut TestAppContext) {
     pick(cx, "go");
     assert_eq!(
         note(cx).as_deref(),
-        Some("Couldn't load templates: busy; search tl: and retry"),
+        Some("Couldn't load templates: busy. Try searching tl: again."),
         "the premise: the pick was refused"
     );
     crate::test_support::click(cx, "launcher-name");
@@ -299,9 +299,7 @@ fn the_quick_launch_row_before_the_preferences_arrive_says_mark_a_template_and_r
     assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
     assert_eq!(
         note(cx).as_deref(),
-        Some(
-            "Not launched. Couldn't prepare quick launch: the shortcut bindings have not arrived yet"
-        )
+        Some("Not launched. Couldn't prepare quick launch: shortcuts are still loading")
     );
 }
 
@@ -376,6 +374,6 @@ fn a_pick_applies_its_template_once_the_catalog_is_read(cx: &mut TestAppContext)
     );
     assert_eq!(
         banner(cx).as_deref(),
-        Some("model-only needs more choices before it can launch. Complete it above.")
+        Some("model-only needs a few more settings before it can launch. Fill them in above.")
     );
 }

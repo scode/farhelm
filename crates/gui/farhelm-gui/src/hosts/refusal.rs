@@ -52,11 +52,11 @@ const DESTINATION_MARGIN: f32 = 16.;
 const BODY_GAP: f32 = 20.;
 
 /// The help of both Close controls, the old dialog's.
-const CLOSE_HELP: &str = "Close this refusal";
+const CLOSE_HELP: &str = "Close this dialog";
 
 /// Remove's help, the old dialog's.
 const REMOVE_HELP: &str =
-    "Remove this host from Farhelm's list; its supervisor and sessions keep running";
+    "Remove this host from your list. Its supervisor and sessions keep running.";
 
 /// What the dialog shows, frozen when it opens.
 #[derive(Clone)]
@@ -221,7 +221,7 @@ impl Render for RefusalDialog {
                     .mt(px(6.))
                     .text_size(metrics::TEXT_SM)
                     .text_color(theme::color(palette.danger))
-                    .child("Farhelm refused this action"),
+                    .child("Couldn't complete this action"),
             );
         let body = div()
             .flex()

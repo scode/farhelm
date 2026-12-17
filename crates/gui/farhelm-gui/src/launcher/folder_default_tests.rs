@@ -131,7 +131,7 @@ fn new_waits_for_the_hosts_last_folder_and_starts_there(cx: &mut TestAppContext)
     test_support::click(cx, "launcher-launch");
     assert_eq!(
         shown_refusal(cx).as_deref(),
-        Some("Not launched. Wait for this host's last folder before launching")
+        Some("Not launched. Wait for this host's default folder to load before launching")
     );
     for command in reads {
         if command.path.starts_with("/api/launch-history") {
@@ -334,7 +334,7 @@ fn hook_setup_during_folder_history(
         assert_eq!(
             name_of(cx, "launcher-hook-setup-saved").as_deref(),
             Some(
-                "Restart setup was saved. The launch changed. Review it, then press Launch again."
+                "Restart setup saved, but your session settings changed while saving. Review them and press Launch again."
             ),
         );
         assert!(
@@ -503,8 +503,8 @@ fn a_quick_launch_without_the_hosts_history_shows_new(cx: &mut TestAppContext) {
     assert_eq!(
         name_of(cx, "launcher-note").as_deref(),
         Some(
-            "Couldn't prepare quick launch: this host's recent setups could not be read, so its last folder is \
-             unknown; check the folder and launch"
+            "Couldn't quick-launch because this host's last folder couldn't be loaded. Check the folder below and \
+             launch manually."
         )
     );
     assert!(
@@ -516,7 +516,7 @@ fn a_quick_launch_without_the_hosts_history_shows_new(cx: &mut TestAppContext) {
 // ---- A folder's installation ---------------------------------------------------------------------------------------
 
 /// The refusal of a folder taken on an installation the host row no longer names, the old launcher's words.
-const MOVED: &str = "The remembered folder belongs to a different installation; choose the host or folder again before launching";
+const MOVED: &str = "This host now connects to a different machine or Farhelm setup than the one that folder came from. Choose the host or folder again before launching.";
 
 /// Push the registry's hosts at `positions` (host-list fixture rows) with host `key`'s row on a new connection, and,
 /// when `retarget` is set, retargeted onto another installation (a new recorded identity), as the helm pushes either.

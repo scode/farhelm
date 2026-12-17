@@ -141,7 +141,7 @@ impl ProviderUi {
                 ready: "Ready",
                 not_built: "Not built; builds on first launch",
                 cleanup_pending: "Previous image cleanup is unfinished",
-                rebuild_help: "Rebuild this recipe at this place; existing environments retain their files",
+                rebuild_help: "Rebuild this recipe on this host. Existing containers keep their files.",
             }),
         }
     }
@@ -211,8 +211,8 @@ impl ProviderUi {
     /// provider's machine.
     pub(crate) fn host_suspend_help(self) -> &'static str {
         match self.0 {
-            ProviderKind::Tensorlake => "Suspend: pause this sandbox until it is resumed",
-            ProviderKind::Podman => "Suspend: pause this container until it is resumed",
+            ProviderKind::Tensorlake => "Pause this sandbox until you resume it",
+            ProviderKind::Podman => "Pause this container until you resume it",
         }
     }
 
@@ -259,33 +259,33 @@ impl ProviderUi {
                 failed_lead: "Resuming the host failed: ",
                 diagnosed,
                 removed: "The host was removed while resuming",
-                unasked: "Farhelm could not ask the host to resume",
+                unasked: "Farhelm couldn't send the resume request for this host",
                 suspended_again: "The host was suspended again while it was waking; resume it and launch again",
                 unconnected: "The host resumed but did not connect within 60 seconds; try again when it connects",
-                checkout_unconnected: "The host resumed, but this window did not see it connect within 60 seconds. \
-                                       The session was not launched; try again.",
+                checkout_unconnected: "The host resumed, but didn't connect within 60 seconds. \
+                                       The session wasn't started — try again.",
             },
             (ProviderKind::Podman, false) => WakeWords {
                 status: "Resuming ",
                 failed_lead: "Resuming the host failed: ",
                 diagnosed,
                 removed: "The host was removed while resuming",
-                unasked: "Farhelm could not ask the host to resume",
+                unasked: "Farhelm couldn't send the resume request for this host",
                 suspended_again: "The host was suspended again while it was waking; resume it and launch again",
                 unconnected: "The host resumed but did not connect within 60 seconds; try again when it connects",
-                checkout_unconnected: "The host resumed, but this window did not see it connect within 60 seconds. \
-                                       The session was not launched; try again.",
+                checkout_unconnected: "The host resumed, but didn't connect within 60 seconds. \
+                                       The session wasn't started — try again.",
             },
             (ProviderKind::Podman, true) => WakeWords {
                 status: "Starting ",
                 failed_lead: "Starting the host failed: ",
                 diagnosed,
                 removed: "The host was removed while starting",
-                unasked: "Farhelm could not ask the host to start",
+                unasked: "Farhelm couldn't send the start request for this host",
                 suspended_again: "The host was stopped again while it was starting; start it and launch again",
                 unconnected: "The host started but did not connect within 60 seconds; try again when it connects",
-                checkout_unconnected: "The host started, but this window did not see it connect within 60 seconds. \
-                                       The session was not launched; try again.",
+                checkout_unconnected: "The host started, but didn't connect within 60 seconds. \
+                                       The session wasn't started — try again.",
             },
         }
     }
@@ -299,11 +299,11 @@ impl ProviderUi {
             }
             (ProviderKind::Podman, false) => "Farhelm is deleting this container and its files",
             (ProviderKind::Tensorlake, true) => {
-                "Farhelm could not finish deleting this sandbox and its snapshots; some of them may remain and bill. \
-                 Retry finishes the deletion"
+                "Couldn't finish deleting this sandbox and its snapshots — some may still exist and keep billing. \
+                 Click Retry to try again"
             }
             (ProviderKind::Podman, true) => {
-                "Farhelm could not finish deleting this container; it may remain. Retry finishes the deletion"
+                "Couldn't finish deleting this container — it may still exist. Click Retry to try again"
             }
         }
     }
@@ -320,10 +320,10 @@ impl ProviderUi {
     pub(crate) fn segment_help(self) -> &'static str {
         match self.0 {
             ProviderKind::Tensorlake => {
-                "Create a disposable Tensorlake sandbox from a built recipe"
+                "Start this session in a new Tensorlake sandbox from a recipe"
             }
             ProviderKind::Podman => {
-                "Create a disposable container from a recipe on one of your hosts"
+                "Start this session in a new container on one of your Linux hosts"
             }
         }
     }
@@ -383,14 +383,14 @@ impl ProviderUi {
     pub(crate) fn launch_help(self) -> &'static str {
         match self.0 {
             ProviderKind::Tensorlake => {
-                "A new Tensorlake sandbox for this session. It bills while running. Suspend stops CPU and memory \
-                 billing; snapshot storage still bills. Deleting its last session removes the sandbox and its files. \
-                 After Farhelm disconnects, Tensorlake suspends it after 30 minutes without activity."
+                "Creates a new Tensorlake sandbox for this session. It bills while running (suspending stops CPU and \
+                 memory billing, though snapshot storage still bills) and suspends automatically after 30 minutes \
+                 idle without a Farhelm connection. Deleting the last session removes the sandbox and its files."
             }
             ProviderKind::Podman => {
-                "A new container for this session, built from the recipe on its container host. The checkout and files \
-                 live inside it. Suspend freezes processes while keeping memory in use; deleting its last session \
-                 removes the container and its files."
+                "Creates a new container for this session on the chosen host, with your checkout and files inside it. \
+                 Suspending freezes processes while keeping memory in use. Deleting the last session removes the \
+                 container and its files."
             }
         }
     }
@@ -579,7 +579,7 @@ impl ProviderUi {
                     link_label: "Tensorlake pricing",
                     link_url: "https://www.tensorlake.ai/pricing",
                     link_help: "Open Tensorlake's pricing page in your browser",
-                    cancel_help: "Cancel: create no sandbox and keep the launcher open",
+                    cancel_help: "Don't create a sandbox and stay in the launcher",
                     confirm_label: "Create and launch",
                     confirm_help: "Create a billed Tensorlake sandbox from this recipe and launch the session in it",
                 })
@@ -645,10 +645,8 @@ impl ProviderUi {
     /// The environment mark's hover help, the old marks' `data-tooltip`.
     pub(crate) fn mark_help(self) -> &'static str {
         match self.0 {
-            ProviderKind::Tensorlake => "Sandbox: runs in its own disposable Tensorlake sandbox",
-            ProviderKind::Podman => {
-                "Container: runs in its own disposable container on one of your hosts"
-            }
+            ProviderKind::Tensorlake => "Runs in its own Tensorlake sandbox",
+            ProviderKind::Podman => "Runs in its own container on one of your Linux hosts",
         }
     }
 
@@ -678,12 +676,12 @@ impl ProviderUi {
                 "This session's container is being deleted, so its actions are unavailable"
             }
             (ProviderKind::Tensorlake, true) => {
-                "Deleting this session's sandbox failed, so its actions are unavailable. Retry in Hosts finishes the \
-                 deletion"
+                "Deleting this session's sandbox failed, so its actions are unavailable. Open Hosts to retry \
+                 deleting it."
             }
             (ProviderKind::Podman, true) => {
-                "Deleting this session's container failed, so its actions are unavailable. Retry in Hosts finishes \
-                 the deletion"
+                "Deleting this session's container failed, so its actions are unavailable. Open Hosts to retry \
+                 deleting it."
             }
         }
     }
@@ -695,15 +693,14 @@ impl ProviderUi {
     pub(crate) fn session_delete_consequence(self) -> &'static str {
         match self.0 {
             ProviderKind::Tensorlake => {
-                "Delete this session and its checkout? This stops any processes still running in the session and \
-                 closes its terminal tabs. A checkout another session still uses stays. If this is the last session \
-                 in its sandbox, the sandbox goes too, with every process and file in it and its snapshots. This \
-                 cannot be undone."
+                "Delete this session and its checkout? Running processes will stop and terminal tabs will close (if \
+                 another session uses the same checkout, the files stay). If this is the last session in the sandbox, \
+                 the entire sandbox, its files, and its snapshots will be permanently deleted."
             }
             ProviderKind::Podman => {
-                "Delete this session and its checkout? This stops any processes still running in the session and \
-                 closes its terminal tabs. A checkout another session still uses stays. If this is the last session \
-                 in its container, the container goes too, with every process and file in it. This cannot be undone."
+                "Delete this session and its checkout? Running processes will stop and terminal tabs will close (if \
+                 another session uses the same checkout, the files stay). If this is the last session in the \
+                 container, the entire container and its files will be permanently deleted."
             }
         }
     }
@@ -736,16 +733,16 @@ impl ProviderUi {
     pub(crate) fn whole_delete_warning(self) -> &'static str {
         match self.0 {
             ProviderKind::Tensorlake => {
-                "Farhelm cannot ask this sandbox's own Farhelm to delete just this session, so this deletes the whole \
-                 sandbox: every session, running process, file, checkout, unpushed change and snapshot in it, \
-                 including sessions Farhelm does not list because they were started while it was not connected. This \
-                 cannot be undone. Resuming or updating the sandbox first lets Farhelm delete just this session."
+                "Farhelm can't reach this sandbox to delete just this session, so deleting now will permanently \
+                 remove the entire sandbox — all sessions (including any started while disconnected), processes, \
+                 files, unpushed changes, and snapshots. Resume or update the sandbox first if you only want to \
+                 delete this session."
             }
             ProviderKind::Podman => {
-                "Farhelm cannot ask this container's own Farhelm to delete just this session, so this deletes the \
-                 whole container: every session, running process, file, checkout and unpushed change in it, \
-                 including sessions Farhelm does not list because they were started while it was not connected. This \
-                 cannot be undone. Resuming or updating the container first lets Farhelm delete just this session."
+                "Farhelm can't reach this container to delete just this session, so deleting now will permanently \
+                 remove the entire container — all sessions (including any started while disconnected), processes, \
+                 files, and unpushed changes. Resume or update the container first if you only want to delete this \
+                 session."
             }
         }
     }
@@ -870,11 +867,11 @@ impl ProviderUi {
     pub(crate) fn starting_help(self) -> &'static str {
         match self.0 {
             ProviderKind::Tensorlake => {
-                "Starting the sandbox; this view reconnects when it is ready."
+                "Starting the sandbox. This session will reconnect when it's ready."
             }
             ProviderKind::Podman => {
-                "Starting the container again; sessions that were running come back ended, or interrupted if its \
-                 host restarted, with Restart where a conversation was captured."
+                "Starting the container again. Running sessions will come back exited (or interrupted if the host \
+                 rebooted), and you can use Restart to resume their conversations."
             }
         }
     }
@@ -884,7 +881,12 @@ impl ProviderUi {
         if stopped {
             self.starting_help()
         } else {
-            "Resume this environment; preserved processes continue"
+            match self.0 {
+                ProviderKind::Tensorlake => {
+                    "Resume this sandbox and continue its running processes"
+                }
+                ProviderKind::Podman => "Resume this container and continue its running processes",
+            }
         }
     }
 
@@ -930,18 +932,18 @@ impl ProviderUi {
     pub(crate) fn suspend_cancel(self, stops: Option<StopTarget>) -> String {
         match stops {
             Some(StopTarget::ProgramWithoutTabs(program)) => {
-                format!("Cancel: keep the {program} and the {} running", self.noun())
+                format!("Keep the {program} and {} running", self.noun())
             }
             Some(StopTarget::ProgramWithTabs(program)) => format!(
-                "Cancel: keep the {program}, its terminal tabs and the {} running",
+                "Keep the {program}, its terminal tabs, and {} running",
                 self.noun()
             ),
             Some(StopTarget::Tabs) => format!(
-                "Cancel: leave the terminal tabs open and keep the {} running",
+                "Leave the terminal tabs open and keep the {} running",
                 self.noun()
             ),
             Some(StopTarget::EndedWithoutTabs) | None => {
-                format!("Cancel: keep the {} running", self.noun())
+                format!("Keep the {} running", self.noun())
             }
         }
     }
@@ -1008,9 +1010,9 @@ pub(crate) fn skip_session_confirmations_help() -> &'static str {
     // The scrutinee only gives the match a value; what matters is the arm's pattern, which must name every provider.
     match ProviderKind::Tensorlake {
         ProviderKind::Tensorlake | ProviderKind::Podman => {
-            "Stop, delete, replace, restart and close terminal tabs on the first click. Deleting a single session \
-             that has terminal tabs open, or any sandbox or container session, still asks. YOLO, host, trash and \
-             configuration-import confirmations follow their own rules."
+            "Stop, delete, replace, restart, and close terminal tabs on the first click. Deleting a session with \
+             open terminal tabs, or any sandbox or container session, still asks to confirm. Other prompts (YOLO \
+             mode, hosts, trash, and config imports) aren't affected."
         }
     }
 }

@@ -312,15 +312,9 @@ impl Render for HostMenu {
             let (menu, host) = (cx.weak_entity(), self.host);
             // On a failed deletion Retry deletes again, and says so in the words the row's details use for it.
             let (help, description) = if super::remedies::deletes_again(&view.state) {
-                (
-                    "Retry: finish deleting this host's machine",
-                    "Finish the deletion",
-                )
+                ("Try deleting this host again", "Finish the deletion")
             } else {
-                (
-                    "Retry: try this host's connection again now",
-                    "Try the connection again",
-                )
+                ("Reconnect to this host now", "Try the connection again")
             };
             MenuItem::new(
                 "host-menu-retry",
@@ -377,8 +371,7 @@ impl Render for HostMenu {
                     Icon::Adopt,
                     "Adopt",
                     HoverHelp::tooltip(
-                        "Adopt: accept the identity shown; this host's five permissions go back to asking and any \
-                         credentials chosen in its settings are cleared",
+                        "Accept this host's new ID. Resets its permissions to ask and clears its saved credentials.",
                     ),
                     Role::MenuItem,
                 )
@@ -499,10 +492,12 @@ impl Render for HostMenu {
             "host-menu-settings",
             Icon::Settings,
             "Settings",
-            HoverHelp::tooltip("Settings: this host's connection, appearance and permissions"),
+            HoverHelp::tooltip(
+                "Edit this host's connection, appearance, checkouts, and permissions",
+            ),
             Role::MenuItem,
         )
-        .description("Edit this host's connection")
+        .description("Connection, appearance, and permissions")
         .disabled(!offered.settings_enabled)
         .focus(&self.settings_focus)
         .on_click(move |_, window, cx| {
@@ -641,10 +636,11 @@ fn header(view: &HostView, name: &HostText) -> MenuHeader {
         Some(destination) => summary.mono(&HostText::from_host(destination.as_str())),
         None => summary.text("Local host"),
     };
-    summary = summary.text(" · Farhelm ");
     summary = match phase::reported_build(&view.state) {
-        Some(build) => summary.mono(&HostText::from_host(build)),
-        None => summary.text("not connected"),
+        Some(build) => summary
+            .text(" · Farhelm ")
+            .mono(&HostText::from_host(build)),
+        None => summary.text(" · Not connected"),
     };
     MenuHeader::new(name, summary)
 }

@@ -270,7 +270,9 @@ fn ask(
         format!("Set up Restart for {}?", agent.name()),
         Answer::new(
             "Set up and launch",
-            HoverHelp::tooltip("Turn on hook setup for this agent on all hosts and launch"),
+            HoverHelp::tooltip(
+                "Turn on automatic Restart setup for this agent on all hosts, then launch.",
+            ),
             Tier::Primary,
         ),
         HookAnswer {
@@ -388,7 +390,7 @@ fn save(
         crate::settings::dismiss_hook_setup_command(answer.agent)
     };
     let (Some(operations), Ok(command)) = (session::current_operations(cx), command) else {
-        attempt.failed("The setting change could not be sent.", cx);
+        attempt.failed("Couldn't save the setting.", cx);
         return;
     };
     let mark = Mark::take(cx);
@@ -436,7 +438,7 @@ fn save(
                 crate::operations::NotStarted::Busy(_) => {
                     crate::operations::NotStarted::BUSY_REASON
                 }
-                _ => "The setting change could not be sent.",
+                _ => "Couldn't save the setting.",
             },
             cx,
         );

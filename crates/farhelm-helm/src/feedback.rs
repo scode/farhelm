@@ -99,7 +99,7 @@ impl FeedbackForwarder {
     /// "Couldn't send feedback:".
     async fn forward(&self, submission: &FeedbackSubmission) -> Result<(), String> {
         let Some(client) = &self.client else {
-            return Err("this helm cannot make outbound connections".to_string());
+            return Err("outbound connections are disabled".to_string());
         };
         let response = client
             .post(&self.endpoint)
@@ -116,7 +116,7 @@ impl FeedbackForwarder {
                 let cause = format!("{:#}", anyhow::Error::new(error));
                 tracing::warn!(%cause, "feedback request failed");
                 if timed_out {
-                    "the feedback service did not answer in time".to_string()
+                    "the feedback service timed out".to_string()
                 } else {
                     "the feedback service could not be reached".to_string()
                 }
@@ -126,7 +126,7 @@ impl FeedbackForwarder {
             Ok(())
         } else {
             Err(format!(
-                "the feedback service refused it (HTTP {})",
+                "the feedback service returned an error (HTTP {})",
                 status.as_u16()
             ))
         }
@@ -367,7 +367,7 @@ mod tests {
         assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
         assert_eq!(
             text(response).await,
-            "Couldn't send feedback: the feedback service refused it (HTTP 503)."
+            "Couldn't send feedback: the feedback service returned an error (HTTP 503)."
         );
         assert_eq!(endpoint.received.lock().unwrap().len(), 1, "no retry");
     }
@@ -407,7 +407,7 @@ mod tests {
         assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
         assert_eq!(
             text(response).await,
-            "Couldn't send feedback: the feedback service did not answer in time."
+            "Couldn't send feedback: the feedback service timed out."
         );
         assert_eq!(
             endpoint.received.lock().unwrap().len(),
@@ -429,7 +429,7 @@ mod tests {
         assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
         assert_eq!(
             text(response).await,
-            "Couldn't send feedback: the feedback service refused it (HTTP 307)."
+            "Couldn't send feedback: the feedback service returned an error (HTTP 307)."
         );
         assert_eq!(
             endpoint.received.lock().unwrap().len(),

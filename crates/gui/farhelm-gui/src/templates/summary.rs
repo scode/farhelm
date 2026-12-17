@@ -123,8 +123,8 @@ pub fn parts(fields: &TemplateFields) -> Vec<Part> {
         summary.words("Command");
     }
     match &fields.container {
-        Some(Some(_)) => summary.words("Retired containerized setting"),
-        Some(None) => summary.words("Retired containerized reset"),
+        Some(Some(_)) => summary.words("Old container setting"),
+        Some(None) => summary.words("Old container reset"),
         None => {}
     }
     if let Some(yolo) = fields.yolo {
@@ -186,7 +186,7 @@ pub(crate) fn permission_label(
     let Some(harness) = agent else {
         return match permission {
             Some(_) => permission_display(permission).to_owned(),
-            None => "Agent-dependent mode".to_owned(),
+            None => "Agent default".to_owned(),
         };
     };
     if harness.is_shell() {
@@ -213,7 +213,7 @@ fn unavailable_permission_label(
 ) -> Option<String> {
     let (agent, mode) = (agent?, permission?);
     (!agent.is_shell() && !agent.offers_permission(mode))
-        .then(|| format!("{} (not offered)", permission_display(Some(mode))))
+        .then(|| format!("{} (not supported)", permission_display(Some(mode))))
 }
 
 /// The parts collected so far, with the separator put in between fields.

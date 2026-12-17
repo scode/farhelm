@@ -229,7 +229,7 @@ pub(crate) fn draw(
             .on_click(move |_, window, cx| perform(command, window, cx))
         };
     let (zoom_icon, zoom_label, zoom_help) = if maximized {
-        (Icon::Restore, "Restore", "Restore the window's size")
+        (Icon::Restore, "Restore", "Restore window")
     } else {
         (Icon::Maximize, "Maximize", "Maximize the window")
     };

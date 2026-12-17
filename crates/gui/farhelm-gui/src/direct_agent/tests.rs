@@ -1581,7 +1581,7 @@ fn a_retraction_with_files_meeting_a_draft_says_to_attach_them_again(cx: &mut Te
     );
     assert!(h.read(|view, _| view.chips().is_empty()));
     let note = named_text(HandedBack::Retracted, 0, 3);
-    assert!(note.contains("attach its 3 files again"), "{note}");
+    assert!(note.contains("re-attach its 3 files"), "{note}");
     assert_eq!(
         test_support::label(h.cx, NOTE_ID),
         Some(format!("{note}review these"))
@@ -2066,7 +2066,7 @@ fn a_prompt_handed_back_for_another_reason_keeps_it_in_the_note(cx: &mut TestApp
         )
     );
     assert!(
-        note.contains("not taken by the agent's host"),
+        note.contains("rejected by the host"),
         "the reason is said: {note}"
     );
 }
@@ -3004,7 +3004,7 @@ fn clearing_the_editor_leaves_the_notes_naming_prompts_never_put_back(cx: &mut T
     h.fake().drop_proven_link();
     settle(h.cx);
     h.attach(snapshot(Vec::new(), None, Vec::new()));
-    let uncertain = "Delivery uncertain for the prompt before /clear — same";
+    let uncertain = "Not sure if this prompt went through before /clear: same";
     let named = format!("{UNSENT_NAMED_TEXT}check");
     let notes = |h: &mut Harness<'_>| {
         (
@@ -3775,7 +3775,7 @@ impl Harness<'_> {
         let line = self
             .read(|view, _| view.status_line())
             .expect("the stream error shows");
-        assert_eq!(line.words, "Agent stream error: an undecodable message");
+        assert_eq!(line.words, "Agent stream error: unreadable stream data");
         assert!(line.offers_reconnect);
         assert!(!self.read(|view, _| view.reconnecting()));
         let opened = self.opened.count.get();
@@ -7746,8 +7746,8 @@ fn the_status_line_names_the_menus_keys_while_the_menu_is_open(cx: &mut TestAppC
 
 // ---- The attachment bound ------------------------------------------------------------------------------------------
 
-const ONE_REFUSED: &str = "1 file not uploaded. 0 of 32 slots were free.";
-const TWO_REFUSED: &str = "2 files not uploaded. 0 of 32 slots were free.";
+const ONE_REFUSED: &str = "1 file couldn't be attached — only 0 of 32 attachment slots left.";
+const TWO_REFUSED: &str = "2 files couldn't be attached — only 0 of 32 attachment slots left.";
 
 impl Harness<'_> {
     /// Keep a draft of `text` with `count` chips for session `s1` and mount a view on it, which opens with them.
@@ -7841,7 +7841,7 @@ fn a_drop_must_fit_beside_chips_and_outstanding_uploads(cx: &mut TestAppContext)
         src.join("actions.rs"),
     ];
     h.drop_files(&refused);
-    h.assert_attachment_note("3 files not uploaded. 2 of 32 slots were free.");
+    h.assert_attachment_note("3 files couldn't be attached — only 2 of 32 attachment slots left.");
     h.assert_uploads_done();
     assert_eq!(h.read(|view, _| view.chips()), paths);
 
@@ -7892,11 +7892,11 @@ fn a_starting_agent_can_reuse_a_failed_uploads_slot(cx: &mut TestAppContext) {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let pair = [src.join("lib.rs"), src.join("actions.rs")];
     h.drop_files(&pair);
-    h.assert_attachment_note("2 files not uploaded. 1 of 32 slots was free.");
+    h.assert_attachment_note("2 files couldn't be attached — only 1 of 32 attachment slots left.");
     held.answer(Err(TransferError::File("read error".into())));
     settle(h.cx);
     h.assert_uploads_done();
-    h.assert_attachment_note("2 files not uploaded. 1 of 32 slots was free.");
+    h.assert_attachment_note("2 files couldn't be attached — only 1 of 32 attachment slots left.");
     assert!(
         test_support::label(h.cx, STRIP_ID)
             .unwrap()
@@ -7935,13 +7935,13 @@ fn a_queued_directory_holds_its_slot_until_it_fails(cx: &mut TestAppContext) {
     paths.push("/srv/up/Cargo.toml".into());
     h.assert_uploads_done();
     assert_eq!(h.read(|view, _| view.chips()), paths);
-    let failure = "src is a directory — this version attaches files only, so nothing was uploaded";
+    let failure = "src is a folder — only files can be attached, so nothing was uploaded";
     assert_eq!(
         test_support::label(h.cx, STRIP_ID).as_deref(),
         Some(failure)
     );
     h.drop_files(&[refused.clone(), refused]);
-    h.assert_attachment_note("2 files not uploaded. 1 of 32 slots was free.");
+    h.assert_attachment_note("2 files couldn't be attached — only 1 of 32 attachment slots left.");
     assert_eq!(
         test_support::label(h.cx, STRIP_ID).as_deref(),
         Some(failure)
@@ -7989,7 +7989,7 @@ fn paste_shares_the_attachment_limit_and_removing_a_chip_frees_a_slot(cx: &mut T
     h.cx.write_to_clipboard(files(vec![real_file(), real_file()]));
     h.cx.dispatch_action(crate::actions::Paste);
     settle(h.cx);
-    h.assert_attachment_note("2 files not uploaded. 1 of 32 slots was free.");
+    h.assert_attachment_note("2 files couldn't be attached — only 1 of 32 attachment slots left.");
     h.assert_uploads_done();
 
     h.cx.write_to_clipboard(files(vec![real_file()]));
@@ -8349,7 +8349,9 @@ fn submitting_leaves_outstanding_uploads_for_the_next_draft(cx: &mut TestAppCont
     h.send_chips("first", paths.clone());
     // The pending upload is the only thing that keeps this entire batch from fitting the empty editor.
     h.drop_files(&vec![real_file(); 32]);
-    h.assert_attachment_note("32 files not uploaded. 31 of 32 slots were free.");
+    h.assert_attachment_note(
+        "32 files couldn't be attached — only 31 of 32 attachment slots left.",
+    );
     h.type_in("second");
     held.answer(Ok("/srv/up/Cargo.toml".into()));
     settle(h.cx);
@@ -11872,7 +11874,7 @@ fn clear_leaves_a_missing_send_out_of_an_empty_editor(cx: &mut TestAppContext) {
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
     assert_eq!(
         test_support::label(h.cx, UNCERTAIN_ID).as_deref(),
-        Some("Delivery uncertain for the prompt before /clear — same")
+        Some("Not sure if this prompt went through before /clear: same")
     );
     assert!(h.sent().is_empty());
     assert!(h.editor_focused());
@@ -11914,7 +11916,7 @@ fn an_uncertain_send_of_attachments_alone_is_named_by_its_file(cx: &mut TestAppC
     h.attach(snapshot(Vec::new(), None, Vec::new()));
     assert_eq!(
         test_support::label(h.cx, UNCERTAIN_ID).as_deref(),
-        Some("Delivery uncertain for the prompt before /clear — Cargo.toml")
+        Some("Not sure if this prompt went through before /clear: Cargo.toml")
     );
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
     assert!(h.read(|view, _| view.chips().is_empty()));
@@ -11942,7 +11944,7 @@ fn an_uncertain_send_starting_with_a_blank_line_is_named_by_its_words(cx: &mut T
     h.attach(snapshot(Vec::new(), None, Vec::new()));
     assert_eq!(
         test_support::label(h.cx, UNCERTAIN_ID).as_deref(),
-        Some("Delivery uncertain for the prompt before /clear — deploy it")
+        Some("Not sure if this prompt went through before /clear: deploy it")
     );
     assert!(h.sent().is_empty());
 }
@@ -11977,7 +11979,7 @@ fn a_setting_change_keeps_the_note_about_a_send_before_clear(cx: &mut TestAppCon
         snapshot(Vec::new(), None, Vec::new()),
         settings(),
     ));
-    let uncertain = "Delivery uncertain for the prompt before /clear — same";
+    let uncertain = "Not sure if this prompt went through before /clear: same";
     assert_eq!(
         test_support::label(h.cx, UNCERTAIN_ID).as_deref(),
         Some(uncertain),
@@ -12113,7 +12115,7 @@ fn an_uncertain_send_stays_visible_beside_an_upload_failure() {
         assert!(h.sent().is_empty());
         assert_eq!(
             test_support::label(h.cx, UNCERTAIN_ID).as_deref(),
-            Some("Delivery uncertain for the prompt before /clear — /evil<U+202E>cmd")
+            Some("Not sure if this prompt went through before /clear: /evil<U+202E>cmd")
         );
         assert!(
             test_support::label(h.cx, STRIP_ID)
@@ -12775,7 +12777,7 @@ fn a_setting_the_agent_advertises_later_retires_the_note_that_it_was_missing(
     assert!(h.sent().is_empty(), "the premise: nothing was sent");
     assert_eq!(
         test_support::label(h.cx, REFUSAL_ID).as_deref(),
-        Some("This agent offers no effort setting, so /effort has nothing to change."),
+        Some("This agent doesn't have an effort setting."),
         "the premise: the missing-setting note"
     );
     keys(h.cx, "escape");
@@ -12821,7 +12823,7 @@ fn a_value_command_the_agent_does_not_offer_is_refused_with_a_note(cx: &mut Test
     assert_eq!(h.read(|view, cx| view.draft(cx)), Some("/effort".into()));
     assert_eq!(
         test_support::label(h.cx, REFUSAL_ID).as_deref(),
-        Some("This agent offers no effort setting, so /effort has nothing to change.")
+        Some("This agent doesn't have an effort setting.")
     );
     h.send(DirectAgentOutput::SessionMetaUpdated(settings()));
     keys(
@@ -12833,7 +12835,7 @@ fn a_value_command_the_agent_does_not_offer_is_refused_with_a_note(cx: &mut Test
     assert!(h.sent().is_empty());
     assert_eq!(
         test_support::label(h.cx, REFUSAL_ID).as_deref(),
-        Some("This agent offers no model called nope<U+202E>x. Type /model to see its choices.")
+        Some("Unknown model 'nope<U+202E>x'. Type /model to see available choices.")
     );
     assert!(h.editor_focused());
     keys(h.cx, "ctrl-c");
@@ -12855,8 +12857,7 @@ fn a_value_command_the_agent_does_not_offer_is_refused_with_a_note(cx: &mut Test
 #[gpui::test]
 fn a_setting_with_no_choices_is_refused_with_a_note_and_no_retry_hint(cx: &mut TestAppContext) {
     use super::slash::{Builtin, Entry};
-    const NO_CHOICES: &str =
-        "This agent lists no choices for its model setting, so /model has nothing to change.";
+    const NO_CHOICES: &str = "This agent doesn't list any model choices.";
     let mut h = harness(cx);
     h.attach(advertising(
         snapshot(Vec::new(), None, Vec::new()),
@@ -13118,7 +13119,7 @@ fn a_refused_setting_leaves_the_note_about_a_prompt_that_may_not_have_gone(
     assert!(h.sent().is_empty(), "no setting changed");
     assert_eq!(
         test_support::label(h.cx, REFUSAL_ID).as_deref(),
-        Some("This agent offers no model called nope. Type /model to see its choices.")
+        Some("Unknown model 'nope'. Type /model to see available choices.")
     );
     assert_eq!(
         test_support::label(h.cx, NOTE_ID).as_deref(),
@@ -13213,8 +13214,7 @@ fn the_note_and_a_long_refusal_both_fit_beside_the_editor_and_outlast_a_setting_
         keys(h.cx, "enter");
         assert!(h.sent().is_empty(), "no setting changed");
 
-        let refusal =
-            format!("This agent offers no model called {value}. Type /model to see its choices.");
+        let refusal = format!("Unknown model '{value}'. Type /model to see available choices.");
         let nodes = test_support::frame(h.cx);
         let note = check_warning(
             &nodes,
@@ -13228,7 +13228,7 @@ fn the_note_and_a_long_refusal_both_fit_beside_the_editor_and_outlast_a_setting_
             REFUSAL_ROW_ID,
             REFUSAL_ID,
             &refusal,
-            "This agent offers no model called ultra",
+            "Unknown model 'ultra",
         );
         let bounds = |id: &str| within(&nodes, id)[0].bounds;
         let (pane, editor) = (bounds(VIEW_ID), bounds(COMPOSER_ID));
@@ -14868,7 +14868,7 @@ fn a_menu_left_empty_by_the_agent_reads_the_draft_as_typed(cx: &mut TestAppConte
     assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/Cargo.toml"]);
     assert_eq!(
         test_support::label(h.cx, REFUSAL_ID).as_deref(),
-        Some("This agent offers no model called pro. Type /model to see its choices.")
+        Some("Unknown model 'pro'. Type /model to see available choices.")
     );
 }
 
@@ -16156,7 +16156,7 @@ fn a_choice_completed_by_tab_stays_the_pick_when_the_agent_withdraws_it(cx: &mut
     assert_eq!(h.read(|view, cx| view.draft(cx)), Some("/model pro".into()));
     assert_eq!(
         test_support::label(h.cx, REFUSAL_ID).as_deref(),
-        Some("This agent offers no model called pro. Type /model to see its choices.")
+        Some("Unknown model 'pro'. Type /model to see available choices.")
     );
 }
 
@@ -17448,7 +17448,7 @@ fn a_refused_click_after_a_withdrawn_pick_retires_the_note_and_never_highlights_
     h.click_row(&super::slash::row_id(&Entry::Builtin(Builtin::Model)));
     assert_eq!(
         test_support::label(h.cx, REFUSAL_ID).as_deref(),
-        Some("This agent offers no model setting, so /model has nothing to change."),
+        Some("This agent doesn't have a model setting."),
         "the premise: the click ran /model and the agent refused it"
     );
     assert_eq!(
@@ -21968,7 +21968,9 @@ fn a_value_command_waits_for_a_ready_agent_rather_than_being_refused(cx: &mut Te
         "{labels:?}"
     );
     assert!(
-        !labels.iter().any(|label| label.contains("offers no model")),
+        !labels
+            .iter()
+            .any(|label| label.contains("doesn't have a model")),
         "{labels:?}"
     );
     h.send(DirectAgentOutput::SessionMetaUpdated(settings()));
@@ -22119,7 +22121,7 @@ fn a_refused_drop_and_an_unsent_prompt_stay_visible_as_the_last_upload_finishes(
         assert!(at.y > test_support::bounds(h.cx, super::slash::MENU_ID).bottom());
         h.drop_files_at(&[real_file(), real_file(), real_file()], at);
 
-        let refusal = "3 files not uploaded. 0 of 32 slots were free.";
+        let refusal = "3 files couldn't be attached — only 0 of 32 attachment slots left.";
         // The title scrolls with the details. Even if only its first line fits, all three answers
         // and the hint must stay in the bar.
         let check_pane = |nodes: &[gpui::DriverNode]| {

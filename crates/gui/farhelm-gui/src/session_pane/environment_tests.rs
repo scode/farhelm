@@ -52,7 +52,7 @@ fn left(cx: &mut gpui::VisualTestContext, id: &str) -> f32 {
 /// pending Resume survives switching and excludes its competing actions"). Specified: for a connected sandbox session,
 /// Suspend is drawn just left of Stop with the provider's help, and Stop's help is "The sandbox keeps running and
 /// billing until you suspend or delete it."; once suspended the control reads Resume with the help "Resume this
-/// environment; preserved processes continue", a click on the plain Stop, Restart or Replace opens and sends
+/// sandbox and continue its running processes", a click on the plain Stop, Restart or Replace opens and sends
 /// nothing while Delete still asks. Resume sends `POST /api/hosts/2/resume` with no
 /// question, on the session's key, the control is named "Resuming…" with its label still
 /// "Resume", and Delete and Clone open nothing while it is pending; after the helm's 504 at its bound, with the host
@@ -87,7 +87,7 @@ fn the_header_suspends_and_resumes_beside_stop(cx: &mut TestAppContext) {
     assert_eq!(label_of(cx, control).as_deref(), Some("Resume"));
     assert_eq!(
         hover_help(cx, "session-header-environment").as_deref(),
-        Some("Resume this environment; preserved processes continue")
+        Some("Resume this sandbox and continue its running processes")
     );
     for frozen in [
         "session-header-stop",
@@ -180,7 +180,7 @@ fn a_suspend_question_waiting_on_activity_does_not_follow_the_selection(cx: &mut
 
 /// The header's Suspend is the row menu's: the same activity read and question, here under its own button. Specified:
 /// with running a open on a connected container, the header's Suspend reads `GET /api/sessions?host=2`, whose answer
-/// lists running a, so it asks "Suspend container?" with Cancel's help "Cancel: keep the container running"; the
+/// lists running a, so it asks "Suspend container?" with Cancel's help "Keep the container running"; the
 /// answer sends `POST /api/hosts/2/suspend`; with the host pushed suspending, the control is named "Suspending…" and is
 /// unavailable (a click reads nothing).
 #[gpui::test]
@@ -198,7 +198,7 @@ fn the_headers_suspend_asks_after_its_read(cx: &mut TestAppContext) {
     );
     assert_eq!(
         hover_help(cx, "prompt-cancel").as_deref(),
-        Some("Cancel: keep the container running")
+        Some("Keep the container running")
     );
     test_support::click(cx, "prompt-confirm");
     let (suspend, _) = one(&mut fake, Method::Post, "/api/hosts/2/suspend");
@@ -274,7 +274,7 @@ fn the_suspended_replacement_caret_offers_the_launcher(cx: &mut TestAppContext) 
 /// bar showed the host's phase in the age's place. The Delete shortcut is the header's Delete, so it must refuse too, or
 /// it would send the helm a Delete it can only refuse. Specified: with idle a open on a container whose deletion failed,
 /// the hover help of Stop, Clone and Delete is "Deleting this session's container failed, so its actions are
-/// unavailable. Retry in Hosts finishes the deletion"; the details bar draws "Deleting failed" with the same help and
+/// unavailable. Open Hosts to retry deleting it."; the details bar draws "Delete failed" with the same help and
 /// no age; a click on Suspend, Stop, Restart, Replace, either caret, Clone or Delete, and the Delete shortcut, opens
 /// nothing and sends nothing; once the host is connected, the age is back and the Delete shortcut and the header's
 /// Delete each ask.
@@ -283,8 +283,8 @@ fn every_header_action_is_refused_while_the_environment_is_being_deleted(cx: &mu
     let host = environment_host(Provider::Container, deleting(Some("podman rm failed")));
     let (mut fake, cx) = open(cx, &[(idle("a"), 0)], false, &host);
     pending(&mut fake);
-    let reason = "Deleting this session's container failed, so its actions are unavailable. Retry in Hosts \
-                  finishes the deletion";
+    let reason = "Deleting this session's container failed, so its actions are unavailable. Open Hosts to retry \
+                  deleting it.";
     for action in [
         "session-header-stop",
         "session-header-clone",
@@ -296,10 +296,7 @@ fn every_header_action_is_refused_while_the_environment_is_being_deleted(cx: &mu
             "{action} says why"
         );
     }
-    assert_eq!(
-        label_of(cx, DELETING_ID).as_deref(),
-        Some("Deleting failed")
-    );
+    assert_eq!(label_of(cx, DELETING_ID).as_deref(), Some("Delete failed"));
     assert_eq!(hover_help(cx, DELETING_ID).as_deref(), Some(reason));
     assert!(!drawn(cx, AGE_ID), "the phase takes the age's place");
 
@@ -403,8 +400,8 @@ fn the_suspended_card_says_so_and_resumes(cx: &mut TestAppContext) {
 /// ordinary host's card offers Resume host. Specified: an ordinary suspended host keeps "Session unavailable — host
 /// suspended" and offers a Resume of host 2 with no provider; a stopped container reads "Session unavailable —
 /// environment stopped" and offers its own Resume; one that is starting again reads "Session unavailable — starting
-/// environment" with "Starting the container again; sessions that were running come back ended, or interrupted if its
-/// host restarted, with Restart where a conversation was captured." (R-XNR62's two cases, not the old card's "return as
+/// environment" with "Starting the container again. Running sessions will come back exited (or interrupted if the host
+/// rebooted), and you can use Restart to resume their conversations." (R-XNR62's two cases, not the old card's "return as
 /// interrupted") and offers none; a suspended sandbox's Tensorlake failure leads its diagnostics.
 #[test]
 fn the_cards_words_and_resume_follow_the_host() {
@@ -437,7 +434,7 @@ fn the_cards_words_and_resume_follow_the_host() {
         waiting_for_place: false,
     };
     let (heading, _, _, resume) = words(environment_host(Provider::Container, stopped));
-    assert_eq!(heading, "Session unavailable — environment stopped");
+    assert_eq!(heading, "Session unavailable — host stopped");
     assert_eq!(resume, Some((2, true)));
 
     let starting = HostStateView::TensorlakeChanging {
@@ -446,11 +443,11 @@ fn the_cards_words_and_resume_follow_the_host() {
         requested_at: 0,
     };
     let (heading, explanation, _, resume) = words(environment_host(Provider::Container, starting));
-    assert_eq!(heading, "Session unavailable — starting environment");
+    assert_eq!(heading, "Session unavailable — starting host");
     assert_eq!(
         explanation,
-        "Starting the container again; sessions that were running come back ended, or interrupted if its host \
-         restarted, with Restart where a conversation was captured."
+        "Starting the container again. Running sessions will come back exited (or interrupted if the host rebooted), \
+         and you can use Restart to resume their conversations."
     );
     assert_eq!(resume, None);
 

@@ -452,9 +452,9 @@ fn each_problem_has_its_words_and_healthy_hosts_have_none() {
             HostStateView::Retired {
                 reason: "gone".into(),
             },
-            "Retired",
+            "Disconnected",
         ),
-        (skew(30, 29), "Too new; update the helm"),
+        (skew(30, 29), "Host is on a newer version — update Farhelm"),
         (skew(28, 29), "Needs update"),
     ];
     for (state, expected) in cases {
@@ -507,7 +507,7 @@ fn environment_phases_have_their_rows_and_routine_ones_none() {
     };
     let cases = [
         (stopped(), "Stopped"),
-        (deleting(Some("quota exceeded")), "Deleting failed"),
+        (deleting(Some("quota exceeded")), "Delete failed"),
         (failed_resume, "Resume failed"),
     ];
     for (state, expected) in cases {

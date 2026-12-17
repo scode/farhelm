@@ -6,7 +6,7 @@ use super::{card, choices, configured};
 use crate::hook_setup::HookAgent;
 
 pub(super) const LABEL: &str = "Set up conversation hooks on all hosts";
-pub(super) const TOOLTIP: &str = "Let Farhelm install its conversation hooks in this agent's configuration whenever it starts the agent";
+pub(super) const TOOLTIP: &str = "Automatically install Farhelm's conversation hooks in this agent's configuration when starting a session";
 
 /// The switch keeps its focus target stable while the radio group, read, or save changes.
 pub(super) struct HookSwitch {
@@ -55,7 +55,7 @@ pub(super) fn row(
         )
         .children(configured::failure(
             agent.error_id(),
-            "Could not save or read hook setup: ".into(),
+            "Could not load or save hook setup: ".into(),
             &switch.state,
             cx,
         ))

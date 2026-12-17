@@ -123,7 +123,7 @@ impl WelcomeContent {
                 }
             });
         let guide = self
-            .link("get-started", "Read Get started ↗", &self.guide)
+            .link("get-started", "Get started guide ↗", &self.guide)
             .on_click(|_, _, cx| cx.open_url(GET_STARTED_URL));
         let feedback = self
             .link("feedback", "Send feedback", &self.feedback)

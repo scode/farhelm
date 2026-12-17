@@ -19,7 +19,7 @@ parts.
 - R-5RMR8: Help's Chat on Discord, Documentation and Release notes open fixed URLs in the system browser; Keyboard
   shortcuts opens its dialog (URLs in detail).
 - R-KRCD6: After the helm has shown an announcement, Help lists Announcements directly after Release notes, described
-  "Shows previously shown announcements again".
+  "Past announcements from Farhelm".
 - R-CZ05J: The installed desktop app's ? menu adds Check for updates as the last item.
 - R-9F8FY: Help's Welcome item opens the Welcome dialog.
 - R-7HEVW: Opening Release notes from Help does not advance the What's new in Farhelm dialog's own release record.
@@ -102,7 +102,7 @@ parts.
 
 **The remembered contact**
 
-- R-5HNH1: While the contact field is not blank, the feedback dialog shows "Re-use for future feedback", checked by
+- R-5HNH1: While the contact field is not blank, the feedback dialog shows "Reuse for future feedback", checked by
   default, with hover text.
 - R-5X29S: A successful send remembers exactly the sent contact when reuse is checked and clears it otherwise, in a
   separate best-effort preference write; a failed send changes nothing.
@@ -413,13 +413,13 @@ opener as the Help menu item.
 
 enforced_by: test:crates/gui/farhelm-gui/src/feedback/tests.rs::chat_on_discord_opens_the_invite_and_keeps_the_draft
 
-### R-5HNH1: The Re-use checkbox
+### R-5HNH1: The Reuse checkbox
 
 enforced_by: review
 
 ### R-5X29S: What a send remembers
 
-A successful send remembers exactly the contact sent when **Re-use for future feedback** is checked. When it is
+A successful send remembers exactly the contact sent when **Reuse for future feedback** is checked. When it is
 unchecked, or when the user emptied a prefilled contact field, a successful send clears the remembered contact. A failed
 send changes nothing. The remembering is a preference write of its own that nothing retries (R-8B8DK), and each new
 dialog starts from the contact in the preferences the helm pushes, so a contact remembered once seeds every later

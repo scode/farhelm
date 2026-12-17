@@ -120,11 +120,11 @@ impl Section {
     /// The page description belongs in the pinned heading so it remains available on long or scrolled forms.
     fn description(&self) -> gpui::SharedString {
         let description = match self {
-            Self::Sessions => "How session commands and quick launches behave",
+            Self::Sessions => "Confirmations, quick-launch naming, and terminal frames",
             Self::Appearance => "The interface colors",
             Self::Terminal => "Links and files clicked in a terminal",
             Self::Notifications => "Sounds, push alerts and Farhelm announcements",
-            Self::App => "This Farhelm app's version and updates",
+            Self::App => "Version and automatic updates",
             Self::Hosts => "Updating, adding and removing hosts",
             Self::Checkouts => "Where managed checkouts go and how they start",
             Self::Containers => "Podman hosts and leftover containers",
@@ -134,15 +134,15 @@ impl Section {
                 TrustAgent::for_harness(*harness),
                 harness.agent_kind().offers_persistent_hooks(),
             ) {
-                (Some(_), true) => "Workspace trust and conversation hooks",
+                (Some(_), true) => "Folder trust and hooks for Restart",
                 (Some(agent), false) => agent.page_description(),
-                (None, true) => "Conversation hooks for Restart",
+                (None, true) => "Hooks for resuming sessions on Restart",
                 (None, false) => "",
             },
             Self::Credentials => "Secrets Farhelm hands to hosts for you",
             Self::Transfer => "Move this Farhelm's configuration to another machine",
             Self::CustomAgent(id) => return format!("Custom agent · ID {id}").into(),
-            Self::AddCustomAgent => "Register an agent command for this helm",
+            Self::AddCustomAgent => "Add a custom agent command to this helm",
         };
         description.into()
     }

@@ -220,20 +220,20 @@ impl Editor {
         let (words, confirm) = if forget_missing_captures {
             (
                 format!(
-                    "Delete recipe {name} anyway? Farhelm couldn't confirm an image save. \
-                     The image could still appear on a container host after Delete and need cleanup."
+                    "Delete recipe {name} anyway? Farhelm couldn't confirm whether a container image finished saving, \
+                     so an extra image may be left behind on a container host and need manual cleanup."
                 ),
                 answer(
                     "Delete anyway",
-                    "Forget the unfinished image capture and delete this recipe",
+                    "Delete this recipe without waiting for the unfinished container image",
                     Tier::Danger,
                 ),
             )
         } else {
             (
                 format!(
-                    "Delete recipe {name}? Running builds are cancelled and Farhelm's images and snapshots for this \
-                 recipe are deleted. Images in use must be released first."
+                    "Delete recipe {name}? Any running builds will be cancelled, and snapshots and images built for \
+                     this recipe will be deleted. If a container is still using an image, delete that container first."
                 ),
                 answer("Delete", "Delete this recipe", Tier::Danger),
             )

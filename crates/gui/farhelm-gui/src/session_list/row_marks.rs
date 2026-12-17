@@ -190,8 +190,8 @@ impl Description {
             // no mode. The status line's best-effort caveat is left out because a protocol report is not a sampled
             // reading; the launch help that follows still warns that in-session switches can loosen a launch.
             Some(ObservedYolo::Protocol) => paragraphs.push(said(
-                "YOLO observed: over its protocol, the agent reported switching to a mode that can act without \
-                 asking, or was asked to switch to one and some of its output was lost."
+                "YOLO observed: the agent switched to a mode that can act without asking (or was asked to switch \
+                 before some output was lost)."
                     .to_owned(),
             )),
             None => {}
@@ -237,7 +237,7 @@ impl Description {
                 // own model or effort when it does not offer the one asked for (`ProtocolSettings`).
                 if let Some(protocol) = crate::permission::ProtocolSettings::of(launch) {
                     let mut paragraph =
-                        vec![Piece::Words("Requested through the agent's protocol: model ".to_owned())];
+                        vec![Piece::Words("Requested at launch: model ".to_owned())];
                     paragraph.push(match protocol.model {
                         Some(model) => Piece::Value(model),
                         None => Piece::Words("default".to_owned()),
@@ -251,11 +251,9 @@ impl Description {
             SessionLaunch::Command(command_launch) => {
                 let name = command_launch.agent.map_or("Command", harness::name);
                 let assertion = if command_launch.yolo {
-                    "YOLO, as asserted when the command was launched, by the user or by an agent — not checked by \
-                     Farhelm"
+                    "Marked YOLO at launch (not verified by Farhelm)"
                 } else {
-                    "Not YOLO, as asserted when the command was launched, by the user or by an agent — not checked \
-                     by Farhelm"
+                    "Marked Not YOLO at launch (not verified by Farhelm)"
                 };
                 paragraphs.push(match registration {
                     Some(name) => vec![
@@ -269,8 +267,7 @@ impl Description {
             }
             SessionLaunch::Legacy { .. } => paragraphs.push(vec![
                 Piece::Words(format!(
-                    "{launched_as}Command — Unclassified — a command from before launch kinds, which Farhelm never \
-                     classified — "
+                    "{launched_as}Command — Unclassified (started with an older version of Farhelm) — "
                 )),
                 command,
             ]),

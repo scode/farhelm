@@ -249,11 +249,11 @@ fn hover_help(action: Action, row: &SessionRow, skipped: bool) -> HoverHelp {
         Action::Replace => replace::menu_help(row).to_owned(),
         Action::Clone => menu::CLONE_HELP.to_owned(),
         Action::Delete if skipped && !delete::asks_despite_skipping(row) => {
-            format!("Delete: remove this session and its state ({DELETE_SESSION_SHORTCUT_NAME})")
+            format!("Delete this session ({DELETE_SESSION_SHORTCUT_NAME})")
         }
-        Action::Delete => format!(
-            "Delete: remove this session and its state, after you confirm ({DELETE_SESSION_SHORTCUT_NAME})"
-        ),
+        Action::Delete => {
+            format!("Delete this session (asks to confirm) ({DELETE_SESSION_SHORTCUT_NAME})")
+        }
     };
     HoverHelp::tooltip(words)
 }
@@ -387,7 +387,7 @@ impl Choices {
                     with_description: reason.map_or_else(
                         || {
                             launcher_wait
-                                .unwrap_or("Resume this session's conversation with changed launch settings")
+                                .unwrap_or("Resume this conversation with different settings")
                                 .into()
                         },
                         Line::from,
@@ -1263,7 +1263,7 @@ impl Drawn<'_> {
         focus: &FocusHandle,
     ) -> IconButton {
         let help = if choices.none_available() {
-            "Neither option is available. Open the menu for the reasons.".to_owned()
+            "Neither option is available — open the menu to see why.".to_owned()
         } else {
             format!(
                 "{} options: use the current settings or edit them first",

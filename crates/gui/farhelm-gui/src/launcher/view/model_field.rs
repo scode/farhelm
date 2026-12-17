@@ -339,7 +339,7 @@ impl Launcher {
                 &self.model_input,
                 "Model",
                 HoverHelp::tooltip(
-                    "Model: type to filter, pick a family with its short name, or enter a custom model id",
+                    "Type to filter models, use a short family name, or enter a custom model ID.",
                 ),
             )
             .height(MODEL_ROW_CONTROL_HEIGHT)
@@ -495,7 +495,7 @@ fn row_words(
                 words
             }
         }
-        ModelOption::ShowAll if show_all => words.text("Show chosen harness's models"),
-        ModelOption::ShowAll => words.text("Show every harness's models"),
+        ModelOption::ShowAll if show_all => words.text("Show only this agent's models"),
+        ModelOption::ShowAll => words.text("Show models from all agents"),
     }
 }

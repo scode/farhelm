@@ -229,7 +229,7 @@ pub(crate) fn ask(
                                 operations.note(
                                     &op_key,
                                     Work::Replace,
-                                    HostText::from_host("This session changed while the question was open. Choose Replace again."),
+                                    HostText::from_host("This session changed while the dialog was open. Try Replace again."),
                                     cx,
                                 );
                             }

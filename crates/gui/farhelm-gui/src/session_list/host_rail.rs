@@ -171,7 +171,7 @@ const ACTION_GLYPH: f32 = 14.;
 
 /// The gear's hover help, the old app's words. The old app added ", and this app's automatic updates" when the desktop
 /// app's updater was active; this app has no updater yet, so the words stop where the old app's did without one.
-const SETTINGS_HELP: &str = "Settings: choices that apply to every host on this helm";
+const SETTINGS_HELP: &str = "Settings";
 
 impl SessionList {
     /// The user pressed Hosts: show the Hosts panel in place of the list's column, or Sessions again if it shows. The
@@ -315,7 +315,7 @@ pub(super) fn identity(host: &HostView, id: impl Into<gpui::ElementId>) -> HostS
 
 /// How a chosen host the registry no longer lists is named everywhere it shows.
 pub(super) fn unregistered(id: i64) -> String {
-    format!("Host {id} (no longer registered)")
+    format!("Host {id} (removed)")
 }
 
 /// Whether the registry was ever read: the hosts collection arrived and either is available or kept the hosts of an
@@ -530,7 +530,7 @@ pub(super) fn rail(
                     SharedString::from(format!("host-rail-removed-{missing}")),
                     unregistered(missing),
                     HoverHelp::tooltip(format!(
-                        "Host {missing} is no longer registered; choose All or another host"
+                        "Host {missing} was removed. Choose All or another host."
                     )),
                     Role::Button,
                 )

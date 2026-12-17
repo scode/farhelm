@@ -83,22 +83,20 @@ const REPOSITORY_LIST: &str = "launcher-repository-list";
 
 /// Host checkouts and checkouts inside disposable environments have different Delete behavior. A checkout inside an
 /// existing environment has no note: no launch starts one there (`Launcher::checkout_lifetime_note`).
-const HOST_CHECKOUT_LIFETIME: &str =
-    "New folder named after the session; it moves to the trash when its last session is deleted.";
-const ENVIRONMENT_CHECKOUT_LIFETIME: &str = "New folder named after the session, inside the new environment; \
-                                            deleting its last session removes it permanently.";
+const HOST_CHECKOUT_LIFETIME: &str = "Creates a new folder named after the session. It moves to the trash when its last session is deleted.";
+const ENVIRONMENT_CHECKOUT_LIFETIME: &str = "Creates a new folder named after the session inside the new container or \
+                                            sandbox. Deleting its last session removes it permanently.";
 /// The supervisor's words refusing a checkout name that is taken (its `NameError::Occupied`), found anywhere in the
 /// refusal since the helm passes them on whole.
 const OCCUPIED: &str = "a directory with that checkout name already exists";
 /// What a create the helm proves it never accepted adds after the helm's words, the old launcher's.
 pub(super) const NOTHING_ACCEPTED: &str =
-    "; nothing was accepted; review the refreshed preview and press Launch again";
+    ". Nothing was created. Review the updated folder path and press Launch again.";
 /// The note under the inline checkout-folder field, the old launcher's.
 const SETUP_NOTE: &str = "Sets the default checkout folder for every host without its own. ~ means each host's home \
                           folder. Change the default later in Settings → Checkouts, or set a host's own folder in its \
                           settings.";
-const STALE_PREVIEW: &str =
-    "The preview is stale or belongs to a different host installation; select the repository again";
+const STALE_PREVIEW: &str = "The checkout folder preview is out of date or for a different host. Pick the repository again.";
 
 // ---------------------------------------------------------------------------------------------------------------------
 // What the reads ask, one at a time, latest wins (`super::latest`)
@@ -820,7 +818,7 @@ impl Launcher {
             "launcher-destination",
             self.draft.destination_kind(),
             HoverHelp::tooltip(
-                "Where: an existing folder, or a new managed checkout of a repository",
+                "Choose an existing folder or create a new managed checkout of a repository",
             ),
             move |kind, window, cx| {
                 let _ = weak.update(cx, |launcher, cx| {
@@ -911,7 +909,7 @@ impl Launcher {
                 &self.checkout.repository,
                 "Repository",
                 HoverHelp::tooltip(
-                    "Repository: the GitHub owner/repo to clone; type to filter, then choose one",
+                    "GitHub repository to clone (owner/repo). Type to filter, then pick one.",
                 ),
             )
             .monospace()
@@ -1099,7 +1097,7 @@ impl Launcher {
                         metrics::TEXT_SM,
                     );
                 }
-                None => ("pending", "Waiting for a current checkout preview"),
+                None => ("pending", "Resolving checkout folder…"),
             }
         };
         (

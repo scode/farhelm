@@ -259,7 +259,7 @@ impl Launcher {
                 Button::new(
                     "launcher-escalation-undo",
                     "Undo",
-                    HoverHelp::tooltip("Undo: restore the draft from before this agent switch"),
+                    HoverHelp::tooltip("Revert to your settings from before switching agents"),
                     Role::Button,
                 )
                 .tier(Tier::Neutral)

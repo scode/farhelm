@@ -33,7 +33,7 @@ use crate::theme::{self, metrics};
 /// it sends only once the waiting add received the destination): the old dialog's words. Nothing is probed then, since
 /// only that receipt says the agent's add will go on with what the user approved.
 pub const NOT_CONFIRMED: &str =
-    "The host add answer did not confirm acceptance; no discovery was started";
+    "Couldn't confirm the host-add approval, so host setup didn't start.";
 
 /// An agent's host add request, as the Add host dialog holds it from the card's open until the dialog closes.
 ///

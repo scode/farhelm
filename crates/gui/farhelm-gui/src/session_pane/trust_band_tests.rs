@@ -839,13 +839,13 @@ fn a_dont_show_again_while_another_preference_save_is_out_says_why(cx: &mut Test
 // ---- Which agent asks -----------------------------------------------------------------------------------------------
 
 /// Muse's explanation after its lead (the old `AgentTrustBand`'s).
-const FLAG: &str = "Farhelm can answer it through a command-line flag. It's off by default \
-                    because repository hooks, settings and commands are then trusted.";
+const FLAG: &str = "Farhelm can answer it with a launch flag. It's off by default \
+                    because that trusts the repository's hooks, settings, and commands.";
 
 /// Codex's explanation after its lead. Its answer travels in the per-session profile Farhelm passes Codex rather than
 /// in a flag, so it no longer shares Muse's words.
-const PROFILE: &str = "Farhelm can answer it in the settings it gives Codex for each session. It's off by default \
-                       because repository hooks, settings and commands are then trusted.";
+const PROFILE: &str = "Farhelm can answer it in Codex's per-session settings. It's off by default \
+                       because that trusts the repository's hooks, settings, and commands.";
 
 /// The agent the band names decides whose switch it advertises and whose dismissal it stores, so a session must never
 /// borrow another agent's: the harness-neutral question flag says only that some agent asks (the old
@@ -1039,8 +1039,8 @@ fn antigravitys_band_shows_in_an_ordinary_directory(cx: &mut TestAppContext) {
         cx,
         ANTIGRAVITY,
         CODEX,
-        "Antigravity asks whether to trust this folder. Farhelm can skip this question for plain folders and managed \
-         checkouts. It's off by default because repository hooks, settings and commands are then trusted.",
+        "Antigravity asks whether to trust this folder. Farhelm can skip this question when starting sessions. \
+         It's off by default because that trusts the repository's hooks, settings, and commands.",
     );
 }
 

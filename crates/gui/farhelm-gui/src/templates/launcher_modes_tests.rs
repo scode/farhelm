@@ -209,7 +209,7 @@ fn replace_with_refuses_a_host_change_whole_and_takes_a_later_press(cx: &mut Tes
     number_key(cx, 9);
     assert_eq!(note(cx).as_deref(), Some("No template is bound to key 9"));
     assert!(
-        !text(cx).contains("Give a template a number key"),
+        !text(cx).contains("Assign a number shortcut"),
         "Templates did not open"
     );
 
@@ -442,7 +442,7 @@ fn restart_with_refuses_a_held_change_from_a_sequence_or_the_chord_whole(cx: &mu
     keys(cx, &format!("{SEQUENCE_PREFIX_CHORD} 1 2 enter"));
     let shown = note(cx).expect("the sequence refused");
     assert!(
-        shown.contains("its session name cannot change here"),
+        shown.contains("its session name can't be changed when restarting a session"),
         "{shown:?}"
     );
     assert_eq!(
@@ -454,7 +454,7 @@ fn restart_with_refuses_a_held_change_from_a_sequence_or_the_chord_whole(cx: &mu
     chord(cx);
     let shown = note(cx).expect("held-bolt refused");
     assert!(
-        shown.contains("its launch kind cannot change here"),
+        shown.contains("its launch kind can't be changed when restarting a session"),
         "{shown:?}"
     );
     assert_eq!(draft(cx).agent.effort, Some(LaunchEffort::High));

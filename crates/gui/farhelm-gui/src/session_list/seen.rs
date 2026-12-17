@@ -66,16 +66,16 @@ impl Toggle {
     /// The line the menu item shows under its label (the old item's description).
     pub(crate) fn description(self) -> &'static str {
         match self {
-            Toggle::Read(_) => "Treat the latest output as seen",
-            Toggle::Unread => "Show new output again",
+            Toggle::Read(_) => "Clear the unread indicator",
+            Toggle::Unread => "Mark as having unread output",
         }
     }
 
-    /// The menu item's hover help, worded like its neighbors' ("Rename: give this session a new title").
+    /// The menu item's hover help.
     pub(crate) fn help(self) -> &'static str {
         match self {
-            Toggle::Read(_) => "Mark read: treat the latest output as seen",
-            Toggle::Unread => "Mark unread: show new output again",
+            Toggle::Read(_) => "Clear the unread indicator",
+            Toggle::Unread => "Mark as having unread output",
         }
     }
 
@@ -206,8 +206,8 @@ mod tests {
             (unseen.label(), unseen.description(), unseen.help()),
             (
                 "Mark read",
-                "Treat the latest output as seen",
-                "Mark read: treat the latest output as seen"
+                "Clear the unread indicator",
+                "Clear the unread indicator"
             )
         );
         assert_eq!(
@@ -220,8 +220,8 @@ mod tests {
             (seen.label(), seen.description(), seen.help()),
             (
                 "Mark unread",
-                "Show new output again",
-                "Mark unread: show new output again"
+                "Mark as having unread output",
+                "Mark as having unread output"
             )
         );
         assert_eq!(

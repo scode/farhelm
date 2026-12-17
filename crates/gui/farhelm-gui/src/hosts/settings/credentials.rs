@@ -81,8 +81,8 @@ const SAVE: &str = "host-credentials-save";
 /// The endpoint URL fields' placeholder, the recipe editor's.
 const URL_PLACEHOLDER: &str = "http://127.0.0.1:8080";
 /// The words above the section's choices.
-const INTRO: &str = "Choose credentials saved in Settings → Credentials for this host. Farhelm writes them into its \
-                     own files on the host and leaves the agents' and Git's own configuration there alone.";
+const INTRO: &str = "Assign credentials from Settings → Credentials to this host. Farhelm stores them in its own \
+                     files and won't touch your existing agent or Git configs.";
 /// The help under the GitHub token picker: what an SSH host gets, which unlike an environment host is the token alone.
 const GITHUB_HELP: &str = "Sessions and terminals on this host get this token as GH_TOKEN. Farhelm does not change Git's \
                            configuration on the host.";
@@ -790,14 +790,16 @@ impl HostCredentialsSection {
             let mut sentence = HostSentence::new("host-credentials-error-text");
             sentence = match error {
                 Some(reason) => sentence.host(reason),
-                None => sentence.text("The host identity changed."),
+                None => {
+                    sentence.text("This host was replaced or reinstalled while settings were open.")
+                }
             };
             // Even an unrelated refusal can arrive after the identity push. The form still needs reopening.
             if self.identity_changed {
                 sentence = sentence.text(if shown.is_some() {
-                    " Reopen Host settings to review the current choices."
+                    " Reopen Host settings to review the current credentials."
                 } else {
-                    " Reopen Host settings to choose credentials for the current host identity."
+                    " Reopen Host settings to configure credentials for the current host."
                 });
             }
             lines.push(
@@ -835,16 +837,18 @@ impl HostCredentialsSection {
         };
         match shown {
             Some(Saved::Sent) => lines.push(status(if self.identity_changed {
-                "Your choices were saved. Delivery was confirmed for that save."
+                "Saved and delivered before the host changed."
             } else {
                 "Credentials saved and sent to this host"
             })),
             Some(Saved::Unconfirmed) => {
-                lines.push(status("Credentials saved. Delivery is unconfirmed."));
+                lines.push(status(
+                    "Credentials saved, but delivery to the host couldn't be confirmed.",
+                ));
             }
             Some(Saved::Warning(reason)) => {
                 let sentence = HostSentence::new("host-credentials-undelivered-text")
-                    .text("Your choices were saved. Farhelm couldn’t confirm delivery (")
+                    .text("Credentials saved, but delivery couldn't be confirmed (")
                     .host(reason)
                     .text(").");
                 lines.push(

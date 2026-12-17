@@ -22,7 +22,7 @@ use super::draft::harness_label;
 use super::words::HARNESS_SEARCH_ORDER;
 
 /// What Enter on a typed id says when no agent type is chosen to own it (the old launcher's words).
-pub(crate) const NEEDS_HARNESS: &str = "Choose a harness before a custom model id";
+pub(crate) const NEEDS_HARNESS: &str = "Choose an agent before entering a custom model ID.";
 
 /// The heading shared by model pickers and the composer's model search.
 pub(crate) const OLDER_MODELS: &str = "Older models";
@@ -242,9 +242,9 @@ pub(crate) fn owned_elsewhere_message(
     let chosen = harness_label(chosen);
     match owners {
         [owner] => format!(
-            "{chosen} has no {id} model; choose {} to use it.",
+            "{chosen} doesn't offer {id}. Switch to {} to use it.",
             harness_label(*owner)
         ),
-        _ => format!("{chosen} has no {id} model; choose an agent that offers it."),
+        _ => format!("{chosen} doesn't offer {id}. Switch to an agent that offers it."),
     }
 }

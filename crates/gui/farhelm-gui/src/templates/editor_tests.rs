@@ -264,7 +264,7 @@ fn a_kindless_template_opens_with_its_inferred_switch_unsaved(cx: &mut TestAppCo
     open_editor(&mut helm, "template-open-kindless", cx);
     let text = painted(cx);
     assert!(
-        text.contains("This stored template does not switch the launcher yet."),
+        text.contains("This older template doesn't set a launch mode yet."),
         "{text}"
     );
     assert!(text.contains("Unsaved changes"), "{text}");
@@ -400,7 +400,7 @@ fn save_refusals_come_in_the_old_order_and_send_nothing(cx: &mut TestAppContext)
     retype(cx, taken);
     click(cx, "templates-save");
     assert!(
-        painted(cx).contains("Type the session name, or remove its field"),
+        painted(cx).contains("Enter a session name, or remove this field"),
         "{}",
         painted(cx)
     );
@@ -453,7 +453,7 @@ fn a_new_name_is_refused_while_the_templates_are_unavailable(cx: &mut TestAppCon
     click(cx, "templates-save");
     let text = painted(cx);
     assert!(
-        text.contains("The template list could not be read, so Farhelm cannot check that no other template has this name"),
+        text.contains("Couldn't load the template list to check if this name is already taken"),
         "{text}"
     );
     assert!(saves(&mut helm).is_empty());
@@ -525,13 +525,11 @@ fn a_field_that_no_longer_fits_stays_and_refuses_saving(cx: &mut TestAppContext)
     assert_eq!(draft(cx).fields.model, Some(Some("gpt-6.1-sol".into())));
     assert!(drawn(cx, "templates-model-refusal"));
     assert!(drawn(cx, "templates-effort-refusal"));
-    assert!(
-        painted(cx).contains("Does not fit this launcher switch or agent type; remove it to save")
-    );
+    assert!(painted(cx).contains("Doesn't apply to this launch mode or agent. Remove it to save."));
     click(cx, "templates-save");
     assert!(
         painted(cx)
-            .contains("Model: does not fit this launcher switch or agent type; remove it to save")
+            .contains("Model: doesn't apply to this launch mode or agent. Remove it to save.")
     );
     assert!(saves(&mut helm).is_empty());
 }
@@ -554,9 +552,9 @@ fn a_generic_custom_command_template_cannot_be_saved_on_the_agent_tab(cx: &mut T
     click(cx, "templates-switch-Agent");
     assert_eq!(draft(cx).fields.agent, Some(LaunchHarness::Custom));
     assert!(drawn(cx, "templates-agent-refusal"));
-    assert!(painted(cx).contains("Custom (not offered)"));
+    assert!(painted(cx).contains("Custom (not supported)"));
     click(cx, "templates-save");
-    assert!(painted(cx).contains("Agent type: Generic Custom is only for Command templates"));
+    assert!(painted(cx).contains("Agent type: Plain \"Custom\" is only for Command templates"));
     assert!(saves(&mut helm).is_empty());
 }
 
@@ -580,7 +578,7 @@ fn a_direct_agent_switched_to_command_refuses_saving_until_replaced(cx: &mut Tes
     click(cx, "templates-switch-Command");
     assert_eq!(draft(cx).fields.agent, Some(LaunchHarness::AntigravityAcp));
     assert!(drawn(cx, "templates-agent-refusal"));
-    assert!(painted(cx).contains("Antigravity (ACP) (not offered)"));
+    assert!(painted(cx).contains("Antigravity (ACP) (not supported)"));
     click(cx, "templates-save");
     let painted_text = painted(cx);
     assert!(
@@ -696,8 +694,8 @@ fn a_saved_cursor_template_stays_visible_until_repaired(cx: &mut TestAppContext)
     open_editor(&mut helm, "template-open-old", cx);
     assert_eq!(draft(cx).fields.agent, Some(LaunchHarness::Cursor));
     assert!(drawn(cx, "templates-agent-refusal"));
-    assert!(painted(cx).contains("Cursor (not offered)"));
-    assert!(painted(cx).contains("Quick launch is still marked"));
+    assert!(painted(cx).contains("Cursor (not supported)"));
+    assert!(painted(cx).contains("Marked for quick launch, but it needs fixing"));
     click(cx, "templates-remove-model");
     assert_eq!(draft(cx).fields.model, None);
     click(cx, "templates-save");
@@ -736,9 +734,9 @@ fn an_old_grok_declaration_needs_explicit_repair(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_header(cx, &[saved], Some("old"));
     open_editor(&mut helm, "template-open-old", cx);
     assert_eq!(draft(cx).fields.agent, Some(LaunchHarness::Grok));
-    assert!(painted(cx).contains("Grok (old) (not offered)"));
+    assert!(painted(cx).contains("Grok (old) (not supported)"));
     assert!(drawn(cx, "templates-agent-refusal"));
-    assert!(painted(cx).contains("Quick launch is still marked"));
+    assert!(painted(cx).contains("Marked for quick launch, but it needs fixing"));
     click(cx, "templates-remove-yolo");
     assert_eq!(draft(cx).fields.yolo, None);
     click(cx, "templates-save");
@@ -791,7 +789,7 @@ fn a_retired_agent_refusal_keeps_the_other_template_fields(cx: &mut TestAppConte
     }
     assert!(frame(cx).iter().any(|node| {
         node.element_id.as_deref() == Some("templates-incompatible-permission-mode")
-            && node.label.as_deref() == Some("YOLO (reset)")
+            && node.label.as_deref() == Some("YOLO (reset to default)")
     }));
 
     click(cx, "templates-agent");
@@ -900,7 +898,9 @@ fn a_custom_command_template_can_repair_its_old_yolo_answer(cx: &mut TestAppCont
     );
     let (mut helm, cx) = open_header(cx, &[custom], None);
     open_editor(&mut helm, "template-open-custom-command", cx);
-    assert!(painted(cx).contains("Keeps safety checks (not offered)"));
+    assert!(painted(cx).contains(
+        "Custom agents always run in YOLO mode, so \"Keeps safety checks\" isn't supported."
+    ));
     click(cx, "templates-add");
     click(cx, "templates-add-resume");
     assert!(painted(cx).contains("Unsaved changes"));
@@ -1012,7 +1012,8 @@ fn an_escaped_name_saves_raw_until_replaced(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_header(cx, &sneaky, None);
     open_editor(&mut helm, "template-open-sneaky\u{200B}x", cx);
     assert!(
-        painted(cx).contains("This name contains invisible formatting, shown as escapes."),
+        painted(cx)
+            .contains("This name contains hidden formatting characters, shown as escape codes."),
         "{}",
         painted(cx)
     );
@@ -1122,7 +1123,7 @@ fn an_unknown_host_identity_is_kept_as_retained(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_header(cx, &gone, None);
     open_editor(&mut helm, "template-open-elsewhere", cx);
     assert!(
-        painted(cx).contains("Unavailable host (retained)"),
+        painted(cx).contains("Previously saved host (unavailable)"),
         "{}",
         painted(cx)
     );
@@ -1334,14 +1335,8 @@ fn retained_choices_and_an_unusable_only_host_stay_in_reach(cx: &mut TestAppCont
     let tl_image = recipe("tl-image", json!({"kind": "image", "image": "ubuntu"}));
     let (mut helm, cx) = open_fleet(cx, &[template("kept", kept)], &[1], vec![tl_image]);
     open_editor(&mut helm, "template-open-kept", cx);
-    assert_eq!(
-        value_of(cx, "templates-recipe"),
-        "Unavailable recipe (retained)"
-    );
-    assert_eq!(
-        value_of(cx, "templates-container-host"),
-        "Unavailable host (retained)"
-    );
+    assert_eq!(value_of(cx, "templates-recipe"), "Unavailable recipe");
+    assert_eq!(value_of(cx, "templates-container-host"), "Unavailable host");
     assert_eq!(target(cx), Some(environment("gone", Place::PodmanHost(9))));
 
     click(cx, "templates-runs-on-Existing host");
@@ -1812,7 +1807,7 @@ fn a_shell_template_shows_the_permissions_that_keep_it_from_saving(cx: &mut Test
         "the premise: a real edit to save"
     );
     click(cx, "templates-save");
-    assert!(painted(cx).contains("Approvals: does not fit this launcher switch or agent type"));
+    assert!(painted(cx).contains("Approvals: doesn't apply to this launch mode or agent"));
     assert!(
         helm.commands().is_empty(),
         "the incompatible template cannot save"
@@ -2287,8 +2282,8 @@ fn the_quick_launch_line_says_whether_the_template_holds_the_mark(cx: &mut TestA
     let (mut helm, cx) = open_header(cx, &list, Some("codex-deep"));
     open_editor(&mut helm, "template-open-codex-deep", cx);
     let marked = "starts a session from this saved template";
-    let unmarked = "Not the quick launch. The ⚡ in the list makes it one.";
-    let ineligible = "Can't be the quick launch";
+    let unmarked = "Not marked for quick launch. Click ⚡ in the list to mark it.";
+    let ineligible = "Can't be used for quick launch yet";
     let shown = painted(cx);
     assert!(
         shown.contains(marked) && !shown.contains(unmarked),
@@ -2510,7 +2505,7 @@ fn a_refused_mark_move_stops_the_rename_and_keeps_the_old_template(cx: &mut Test
     let text = painted(cx);
     assert!(
         text.contains(
-            "The new name was saved, but the quick launch mark could not be moved; the old template was kept"
+            "Saved under the new name, but couldn't move the ⚡ quick-launch mark. The old template was kept."
         ),
         "{text}"
     );
@@ -2545,7 +2540,7 @@ fn a_refused_key_move_stops_the_rename_and_keeps_the_old_template(cx: &mut TestA
     let text = painted(cx);
     assert!(
         text.contains(
-            "The new name was saved, but its number key could not be moved; the old template was kept"
+            "Saved under the new name, but couldn't move its number shortcut. The old template was kept."
         ),
         "{text}"
     );
@@ -2581,7 +2576,8 @@ fn unreadable_bindings_stop_the_rename_before_any_move(cx: &mut TestAppContext) 
     let text = painted(cx);
     assert!(
         text.contains(
-            "The new name was saved, but shortcut bindings could not be read; the old template was kept: database is locked"
+            "Saved under the new name, but couldn't load your shortcuts to move them, so the old template was kept: \
+             database is locked"
         ),
         "{text}"
     );

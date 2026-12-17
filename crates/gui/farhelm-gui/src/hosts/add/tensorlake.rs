@@ -76,8 +76,7 @@ use crate::theme;
 pub(in crate::hosts) const ACCOUNT_ROUTE: &str = "GET /api/tensorlake";
 
 /// What the body says when the account read could not be sent at all.
-const NOT_SENT: &str =
-    "Farhelm is not connected to its helm, so the Tensorlake settings could not be read";
+const NOT_SENT: &str = "Not connected to the helm — couldn't load Tensorlake settings.";
 
 /// The Recipe choice's option that opens the recipe editor rather than choosing a recipe. No recipe can be named this:
 /// the helm's rule allows no underscore in a recipe name (`farhelm_proto::recipes::check_recipe_name`).
@@ -86,11 +85,10 @@ const NEW_RECIPE: &str = "__new__";
 /// The provider for this form. Availability here is determined by recipe base alone.
 const TENSORLAKE: ProviderUi = ProviderUi(ProviderKind::Tensorlake);
 /// A retained choice can outlive the catalog entry it came from.
-const MISSING_RECIPE: &str = "This recipe is no longer in the recipe list; choose another";
+const MISSING_RECIPE: &str = "This recipe was removed. Choose another one.";
 
 /// What Continue says on hover: where it leads.
-const CONTINUE_HELP: &str =
-    "Continue: show the sandbox's size and billing before anything is created";
+const CONTINUE_HELP: &str = "Review sandbox size and billing before creating it";
 
 /// What the error line says when the plan arrived after the user moved on since Continue, so no confirmation opens.
 pub(super) const MOVED_ON: &str = "Press Continue again to see the sandbox's size and billing.";
@@ -519,7 +517,7 @@ impl TensorlakeForm {
         let mut recipe = Select::new(
             "add-tensorlake-recipe",
             "Recipe",
-            HoverHelp::tooltip("Recipe: the software and size the sandbox is created with"),
+            HoverHelp::tooltip("Software and machine size for the sandbox"),
             Role::ComboBox,
         )
         .placeholder("Choose a recipe")
@@ -553,7 +551,7 @@ impl TensorlakeForm {
         .options([SelectOption::new(
             NEW_RECIPE,
             "New recipe…",
-            HoverHelp::tooltip("New recipe…: make a recipe here, without leaving Add host"),
+            HoverHelp::tooltip("Create a new recipe without leaving Add host"),
         )])
         .focus(&self.recipe_choice)
         .disabled(self.busy(cx))
@@ -579,14 +577,14 @@ impl TensorlakeForm {
                     self.name.input(),
                     "Name",
                     HoverHelp::tooltip(
-                        "Name: how the host is shown in the rail and on session rows",
+                        "How this sandbox is labeled in the navigation rail and session list",
                     ),
                 )
                 .height(px(FIELD_HEIGHT)),
                 palette,
             ),
             help(
-                "Shown in the rail and on session rows. The sandbox is named farhelm-host-…",
+                "Shown in the navigation rail and session list. In Tensorlake, the sandbox is named farhelm-host-…",
                 palette,
             ),
             field("Recipe", recipe, palette),
@@ -627,9 +625,7 @@ impl TensorlakeForm {
                     Button::new(
                         "add-tensorlake-open-settings",
                         "Open Settings → Tensorlake",
-                        HoverHelp::tooltip(
-                            "Open Settings at Tensorlake, where the API key is saved",
-                        ),
+                        HoverHelp::tooltip("Open Tensorlake settings to add your API key"),
                         Role::Button,
                     )
                     .tier(Tier::Primary)
@@ -721,7 +717,7 @@ impl Render for TensorlakeForm {
                             Button::new(
                                 "add-tensorlake-account-retry",
                                 "Retry",
-                                HoverHelp::tooltip("Retry: read the Tensorlake settings again"),
+                                HoverHelp::tooltip("Try loading Tensorlake settings again"),
                                 Role::Button,
                             )
                             .tier(Tier::Neutral)

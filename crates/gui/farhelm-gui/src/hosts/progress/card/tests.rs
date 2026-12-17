@@ -247,8 +247,8 @@ fn the_connection_detail_follows_the_hosts_phase(cx: &mut TestAppContext) {
     assert_eq!(
         label(&nodes, "host-card-connection-2").as_deref(),
         Some(
-            "Attempt 2: waiting for the next connection attempt…; the last one failed: ssh: connect to host \
-             build-box port 22: Connection refused<U+202E>"
+            "Attempt 2: waiting for the next connection attempt… (last error: ssh: connect to host \
+             build-box port 22: Connection refused<U+202E>)"
         )
     );
     assert!(
@@ -278,7 +278,7 @@ fn the_connection_detail_follows_the_hosts_phase(cx: &mut TestAppContext) {
     assert_eq!(
         label(&nodes, "host-card-connection-2").as_deref(),
         Some(
-            "Attempt 3: waiting for the next connection attempt…; the last one failed: Host key verification failed"
+            "Attempt 3: waiting for the next connection attempt… (last error: Host key verification failed)"
         )
     );
     assert_eq!(
@@ -630,7 +630,7 @@ fn hovering_the_running_status_shows_the_card_beside_the_sidebar(cx: &mut TestAp
     test_support::advance(cx, layers::HOVER_DELAY);
     let nodes = frame(cx);
     let shown = tooltip(cx).expect("the status's help shows");
-    assert_eq!(shown.text.as_ref(), "Progress of the run on build-box");
+    assert_eq!(shown.text.as_ref(), "Progress on build-box");
     assert_eq!(shown.side(), TooltipSide::Beside, "beside the sidebar");
     assert_eq!(
         label(&nodes, "host-card-count-2").as_deref(),

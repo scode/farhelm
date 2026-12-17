@@ -269,7 +269,7 @@ pub fn idle_tooltip(running: &str, has_updater: bool) -> String {
     } else if has_updater {
         let running = escaped_or_placeholder(running);
         format!(
-            "This is Farhelm {running}. When a newer version is installed, this turns red and opens the Restart to update / What's new menu."
+            "Farhelm {running}. When a newer version is ready, this highlights so you can restart to update."
         )
     } else {
         let running = escaped_or_placeholder(running);
@@ -289,11 +289,13 @@ pub fn version_tooltip(running: &str, reported: Option<&str>, updater: Option<&R
         let helm = escaped_or_placeholder(reported);
         if farhelm_proto::is_development_build(running) {
             return format!(
-                "The helm runs Farhelm {helm}; this window is a development build of Farhelm."
+                "The helm is running Farhelm {helm}, while this window is a development build."
             );
         }
         let window = escaped_or_placeholder(running);
-        return format!("The helm runs Farhelm {helm}; this window was built as Farhelm {window}.");
+        return format!(
+            "The helm is running Farhelm {helm}, while this window is Farhelm {window}."
+        );
     }
     if farhelm_proto::is_development_build(running) {
         return idle_tooltip(running, false);
@@ -309,9 +311,9 @@ pub fn version_tooltip(running: &str, reported: Option<&str>, updater: Option<&R
 /// someone reading it from the hover and typing it into a terminal.
 pub fn upgrade_floor_reinstall_tooltip(activity: &str) -> String {
     format!(
-        "This installation cannot update to the newer release. Stop local sessions and their terminal tabs, quit \
-         Farhelm, and run farhelm uninstall first; your data stays on disk but may not carry over cleanly. {activity} \
-         Reinstall it by running this in a terminal: {REINSTALL_COMMAND}"
+        "This installation can't update directly to the newer release. Stop your local sessions and terminal tabs, \
+         quit Farhelm, and run farhelm uninstall first (your data stays on disk, though it may not carry over \
+         cleanly). {activity} Reinstall by running this in a terminal: {REINSTALL_COMMAND}"
     )
 }
 
@@ -475,15 +477,15 @@ mod tests {
     fn a_build_mismatch_names_the_helm_and_the_window() {
         assert_eq!(
             version_tooltip("1.2.3", Some("1.2.4"), None),
-            "The helm runs Farhelm 1.2.4; this window was built as Farhelm 1.2.3."
+            "The helm is running Farhelm 1.2.4, while this window is Farhelm 1.2.3."
         );
         assert_eq!(
             version_tooltip("0.0.0-unreleased", Some("1.2.4"), None),
-            "The helm runs Farhelm 1.2.4; this window is a development build of Farhelm."
+            "The helm is running Farhelm 1.2.4, while this window is a development build."
         );
         assert_eq!(
             version_tooltip("1.2.3", Some("1.2.4\u{202e}"), None),
-            "The helm runs Farhelm 1.2.4<U+202E>; this window was built as Farhelm 1.2.3."
+            "The helm is running Farhelm 1.2.4<U+202E>, while this window is Farhelm 1.2.3."
         );
     }
 
@@ -503,7 +505,7 @@ mod tests {
         };
         assert_eq!(
             version_tooltip("1.2.3", None, Some(&state)),
-            "This is Farhelm 1.2.3. When a newer version is installed, this turns red and opens the Restart to update / What's new menu."
+            "Farhelm 1.2.3. When a newer version is ready, this highlights so you can restart to update."
         );
         assert_eq!(
             version_tooltip("1.2.3", Some("1.2.3"), Some(&state)),
@@ -511,7 +513,7 @@ mod tests {
         );
         assert_eq!(
             version_tooltip("1.2.3", Some("1.2.4"), Some(&state)),
-            "The helm runs Farhelm 1.2.4; this window was built as Farhelm 1.2.3."
+            "The helm is running Farhelm 1.2.4, while this window is Farhelm 1.2.3."
         );
     }
 

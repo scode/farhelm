@@ -44,7 +44,7 @@ pub(crate) fn template_base(draft: &LaunchDraft) -> Option<(String, bool)> {
 pub(crate) fn pill(palette: &Palette, window: &mut Window, cx: &mut App) -> AnyElement {
     let id = SharedString::from("launcher-name-policy");
     let help = HoverHelp::tooltip(
-        "This template supplies a base name; Farhelm adds a number when its managed-checkout folder is already taken",
+        "Uses the template's base name, or adds a number if that managed checkout folder is already taken.",
     );
     let pill = div()
         .id(id.clone())
@@ -76,7 +76,7 @@ pub(crate) fn taken_note(
 ) -> AnyElement {
     let id = SharedString::from("launcher-name-taken");
     let help = HoverHelp::tooltip(
-        "The template's base checkout name is already taken; this launch uses the first available numbered name",
+        "That base name is already taken, so Farhelm picked the next available number.",
     );
     let sentence = HostSentence::new("launcher-name-taken-text")
         .text("(")

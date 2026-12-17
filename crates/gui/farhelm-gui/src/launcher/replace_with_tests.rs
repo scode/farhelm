@@ -245,7 +245,7 @@ fn replace_with_warns_about_a_running_source_and_sends_its_guard(cx: &mut TestAp
     let warning = name_of(cx, "launcher-source-warning").unwrap_or_default();
     // The fixture's row lists one open tab, which the warning names first, as plain Replace's question does.
     assert!(
-        warning.contains("still running — replacing kills the agent")
+        warning.contains("Still running — replacing kills the agent")
             && warning.ends_with("the session launched here takes its place."),
         "{warning}"
     );
@@ -468,7 +468,10 @@ fn replace_ignores_a_click_on_codex_after_a_template_selected_bash(cx: &mut Test
     let (mut helm, cx) = with_shell_template(cx, session("a"));
     answer_catalog(&mut helm, cx, None);
     assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::Codex));
-    assert!(launch_help(cx).unwrap().starts_with("Replace:"));
+    assert_eq!(
+        launch_help(cx).as_deref(),
+        Some("Start this session, then delete the old one and its state")
+    );
     test_support::show_next_frame(cx);
     let at = test_support::center(cx, "launcher-launch");
     cx.update(|window, cx| {
@@ -549,7 +552,10 @@ fn replace_from_hook_setup_waits_for_the_applied_template(cx: &mut TestAppContex
     assert_eq!(name_of(cx, ANSWER).as_deref(), Some("Launch without"));
     assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::GrokBuild));
     assert_eq!(draft(cx).active_prompt(), None);
-    assert!(launch_help(cx).unwrap().starts_with("Replace:"));
+    assert_eq!(
+        launch_help(cx).as_deref(),
+        Some("Start this session, then delete the old one and its state")
+    );
     test_support::show_next_frame(cx);
 
     let at = test_support::center(cx, ANSWER);
@@ -863,7 +869,7 @@ fn with_busy_source(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContex
     assert!(any_open(cx), "the launcher stays");
     let said = name_of(cx, "launcher-refusal").unwrap_or_default();
     assert!(
-        said.contains("Wait for this session's other operation to finish"),
+        said.contains("Wait for the current action on this session to finish"),
         "{said}"
     );
     test_support::show_next_frame(cx);
@@ -907,7 +913,7 @@ fn replace_ignores_a_click_on_the_busy_source_before_redraw(cx: &mut TestAppCont
     settle(cx);
     assert_eq!(
         launch_help(cx).as_deref(),
-        Some("Wait for this session's other operation to finish")
+        Some("Wait for the current action on this session to finish")
     );
     test_support::show_next_frame(cx);
     let at = test_support::center(cx, "launcher-launch");
@@ -938,7 +944,7 @@ fn replace_on_the_selected_chip_waits_for_the_source_to_appear_ready(cx: &mut Te
     assert!(
         shown_refusal(cx)
             .unwrap()
-            .contains("Wait for this session's other operation to finish")
+            .contains("Wait for the current action on this session to finish")
     );
 
     // Let GPUI draw the newly available action, keeping the next-frame callbacks pending for Enter.

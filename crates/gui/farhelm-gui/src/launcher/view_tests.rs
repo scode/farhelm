@@ -264,8 +264,8 @@ fn hook_setup_launch_waits_for_consent_and_keeps_the_one_off_answer(cx: &mut Tes
     settle(cx);
     let consent = name_of(cx, "hook-setup-consent").expect("the first pick asks for consent");
     assert!(consent.contains("Grok Build 2.x"), "{consent}");
-    assert!(consent.contains("outside Farhelm"), "{consent}");
-    assert!(consent.contains("every machine"), "{consent}");
+    assert!(consent.contains("Outside Farhelm"), "{consent}");
+    assert!(consent.contains("every host"), "{consent}");
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
     assert_eq!(
         name_of(cx, "prompt-confirm").as_deref(),
@@ -657,7 +657,7 @@ fn the_footer_keeps_launch_primary_and_reset_quiet(cx: &mut TestAppContext) {
     let (_helm, cx) = launcher_on(cx, draft);
     assert_eq!(
         launch_help(cx).as_deref(),
-        Some("Launch: start the session"),
+        Some("Start the session"),
         "the premise: Launch is available"
     );
     click_in_body(cx, "launcher-folder");
@@ -928,13 +928,13 @@ fn a_refused_press_says_why_beside_the_main_action(cx: &mut TestAppContext) {
     let (_helm, cx) = launcher_on(cx, LaunchDraft::new(Some(1), "~".into(), None));
     assert_eq!(
         launch_help(cx).as_deref(),
-        Some("Choose a structured harness before launching")
+        Some("Choose an agent or shell before launching")
     );
     assert_eq!(shown_refusal(cx), None, "nothing is said before a press");
     test_support::click(cx, "launcher-launch");
     assert_eq!(
         shown_refusal(cx).as_deref(),
-        Some("Not launched. Choose a structured harness before launching")
+        Some("Not launched. Choose an agent or shell before launching")
     );
     click_in_body(cx, "launcher-folder");
     assert!(
@@ -956,7 +956,7 @@ fn a_refused_press_says_why_beside_the_main_action(cx: &mut TestAppContext) {
     );
     assert_eq!(
         launch_help(cx).as_deref(),
-        Some("Launch: start the session"),
+        Some("Start the session"),
         "a complete draft gets Launch's own help back"
     );
 }
@@ -1452,7 +1452,7 @@ fn loading_custom_registration_stays_visible_beside_a_host_refusal(cx: &mut Test
     assert_eq!(draft(cx).host, None);
     assert_eq!(
         name_of(cx, "launcher-custom-registration-status").as_deref(),
-        Some("Loading custom agent registrations")
+        Some("Loading custom agents…")
     );
     test_support::click(cx, "launcher-launch");
     assert_eq!(
@@ -1461,7 +1461,7 @@ fn loading_custom_registration_stays_visible_beside_a_host_refusal(cx: &mut Test
     );
     assert_eq!(
         name_of(cx, "launcher-custom-registration-status").as_deref(),
-        Some("Loading custom agent registrations")
+        Some("Loading custom agents…")
     );
     assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
 }
@@ -1525,13 +1525,13 @@ fn assert_missing_custom_on_both_tabs(cx: &mut TestAppContext, availability: Opt
         };
         assert_eq!(choice.as_deref(), Some("acme-code"));
         let reason = match availability {
-            None => "Loading custom agent registrations",
-            Some(Availability::Unavailable { .. }) => "Could not read custom agent registrations",
+            None => "Loading custom agents…",
+            Some(Availability::Unavailable { .. }) => "Couldn't load custom agents",
             Some(Availability::Available) if tab == Tab::Agent => {
                 "The selected custom agent is no longer registered"
             }
             Some(Availability::Available) => {
-                "The custom agent registration was deleted. Choose Custom to keep using this command."
+                "This custom agent was deleted. Choose Custom to keep running this command."
             }
         };
         if availability != Some(Availability::Available) {
@@ -2053,7 +2053,7 @@ fn a_failed_catalog_read_says_so_and_retry_reads_it_again(cx: &mut TestAppContex
     let (mut helm, cx) = launcher_on(cx, LaunchDraft::new(Some(1), "~".into(), None));
     answer_catalog(&mut helm, cx, None);
     let said = name_of(cx, "launcher-catalog-error").unwrap_or_default();
-    assert!(said.starts_with("Model catalog unavailable: "), "{said}");
+    assert!(said.starts_with("Couldn't load model list: "), "{said}");
     test_support::click(cx, "launcher-catalog-retry");
     assert!(
         !has_node(cx, "launcher-catalog-error"),
@@ -2230,8 +2230,7 @@ fn a_carried_effort_the_model_does_not_offer_stays_offered(cx: &mut TestAppConte
     assert_eq!(
         shown_refusal(cx).as_deref(),
         Some(
-            "Not launched. This saved choice is no longer supported by the current catalog; choose a compatible \
-             model or effort"
+            "Not launched. The saved model or effort is no longer supported. Choose a different one before launching."
         )
     );
     assert!(
@@ -2459,7 +2458,7 @@ fn enter_on_typed_text_applies_a_custom_id_or_says_who_owns_it(cx: &mut TestAppC
     );
     assert_eq!(
         name_of(cx, "launcher-model-error").as_deref(),
-        Some("Codex has no sonnet model; choose Claude to use it.")
+        Some("Codex doesn't offer sonnet. Switch to Claude to use it.")
     );
     keys(
         cx,
@@ -3158,17 +3157,17 @@ fn the_model_field_explains_wrong_agent_choices_and_applies_grok_under_pi(cx: &m
     click_in_body(cx, "launcher-model");
     assert!(has_node(cx, "launcher-model-list"));
     for (query, instruction) in [
-        ("fable", "choose Claude to use it."),
-        ("claude-fable-5", "choose Claude to use it."),
-        ("grok", "choose an agent that offers it."),
-        ("x-ai/grok-4.6", "choose an agent that offers it."),
+        ("fable", "Switch to Claude to use it."),
+        ("claude-fable-5", "Switch to Claude to use it."),
+        ("grok", "Switch to an agent that offers it."),
+        ("x-ai/grok-4.6", "Switch to an agent that offers it."),
     ] {
         test_support::select_all_text(cx);
         cx.simulate_input(query);
         settle(cx);
         assert_eq!(model_text(cx), query);
         keys(cx, "enter");
-        let expected = format!("Codex has no {query} model; {instruction}");
+        let expected = format!("Codex doesn't offer {query}. {instruction}");
         assert_eq!(
             name_of(cx, "launcher-model-error").as_deref(),
             Some(expected.as_str())
@@ -3211,7 +3210,7 @@ fn a_family_word_waits_for_the_release_catalog(cx: &mut TestAppContext) {
     keys(cx, "enter");
     assert_eq!(
         name_of(cx, "launcher-model-show-all").as_deref(),
-        Some("Show chosen harness's models")
+        Some("Show only this agent's models")
     );
     answer_catalog(
         &mut helm,
@@ -3269,7 +3268,7 @@ fn show_all_keeps_its_highlight_when_the_catalog_answers(cx: &mut TestAppContext
     assert!(has_node(cx, "launcher-model-list"));
     assert_eq!(
         name_of(cx, "launcher-model-show-all").as_deref(),
-        Some("Show chosen harness's models")
+        Some("Show only this agent's models")
     );
 }
 
@@ -3327,7 +3326,7 @@ fn enter_on_a_highlighted_model_that_left_the_list_says_so(cx: &mut TestAppConte
     assert!(has_node(cx, "launcher-model-list"), "the list stays open");
     assert_eq!(
         name_of(cx, "launcher-model-error").as_deref(),
-        Some("That choice is no longer available; choose a current result")
+        Some("That option is no longer available. Pick another from the list.")
     );
 }
 
@@ -3345,7 +3344,7 @@ fn prompt_and_conversation_rows_follow_the_agents_capabilities(cx: &mut TestAppC
     let warns = |cx: &mut VisualTestContext| {
         crate::session_list::tests::painted(&test_support::frame(cx))
             .iter()
-            .any(|text| text.contains("Farhelm will not capture"))
+            .any(|text| text.contains("Farhelm won't be able to track"))
     };
     // OpenCode goes last so the Command switch has both fields and the warning to hide.
     for (button, agent, prompt, warns_on_named_start) in [
@@ -3408,7 +3407,7 @@ fn a_custom_id_with_no_agent_says_to_choose_one(cx: &mut TestAppContext) {
     keys(cx, "x y z enter");
     assert_eq!(
         name_of(cx, "launcher-model-error").as_deref(),
-        Some("Choose a harness before a custom model id")
+        Some("Choose an agent before entering a custom model ID.")
     );
     assert_eq!(draft(cx).agent.model, None);
 }
@@ -3515,10 +3514,7 @@ fn launch_refuses_after_the_chosen_host_disappears(cx: &mut TestAppContext) {
     test_support::click(cx, "launcher-host-option-9");
     assert_eq!(read(cx, |launcher, _, _| launcher.draft.host), Some(9));
     assert!(name_of(cx, "launcher-host").is_some_and(|name| name.contains("host9")));
-    assert_eq!(
-        launch_help(cx).as_deref(),
-        Some("Launch: start the session")
-    );
+    assert_eq!(launch_help(cx).as_deref(), Some("Start the session"));
     assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
 
     helm.push(farhelm_proto::ui_channel::CollectionChanges {

@@ -454,7 +454,7 @@ fn a_failed_read_keeps_the_rows_it_had_and_says_so(cx: &mut TestAppContext) {
     let nodes = frame(cx);
     assert_eq!(
         label(&nodes, "hosts-load-error"),
-        "Showing the last state this client read; the refresh failed: registry locked"
+        "Showing the last known host list. Refresh failed: registry locked"
     );
     for id in 1..=3 {
         assert!(
@@ -473,7 +473,7 @@ fn a_failed_read_keeps_the_rows_it_had_and_says_so(cx: &mut TestAppContext) {
     let nodes = frame(cx);
     assert_eq!(
         label(&nodes, "hosts-load-error"),
-        "The hosts list could not be loaded: registry locked"
+        "Couldn't load the hosts list: registry locked"
     );
     assert!(node(&nodes, "host-row-1").is_none());
 }
@@ -604,13 +604,13 @@ fn details_open_and_close_every_row(cx: &mut TestAppContext) {
     assert!(details_switch(&nodes));
     assert_eq!(
         details(&nodes, 1),
-        ["Farhelm 0.0.0-unreleased; identity 7a6052f7-5897-4a34-b2c7-f0c9e9ea6c89; 3 sessions"]
+        ["Farhelm 0.0.0-unreleased · ID 7a6052f7-5897-4a34-b2c7-f0c9e9ea6c89 · 3 sessions"]
     );
     assert_eq!(
         details(&nodes, 2),
         [
             "Destination: dev@build-box",
-            "Farhelm 0.0.0-unreleased; identity c1182bd3-a604-4d1e-855d-ccbf6c992b0b; 1 session",
+            "Farhelm 0.0.0-unreleased · ID c1182bd3-a604-4d1e-855d-ccbf6c992b0b · 1 session",
         ]
     );
     assert_eq!(details(&nodes, 3).len(), 2);
@@ -791,10 +791,7 @@ fn a_running_setup_opens_its_row_once_and_collapse_folds_it(cx: &mut TestAppCont
     );
     let nodes = frame(cx);
     assert!(!details_switch(&nodes), "the premise: Details is off");
-    assert_eq!(
-        label(&nodes, "host-run-title-3"),
-        "Setup provisioning Running"
-    );
+    assert_eq!(label(&nodes, "host-run-title-3"), "Host setup Running");
     let steps: Vec<String> = (0..3)
         .map(|n| label(&nodes, &format!("host-step-3-{n}")))
         .collect();
@@ -903,10 +900,7 @@ fn a_failed_setup_opens_its_row_with_the_step_and_the_reason(cx: &mut TestAppCon
         Some("step 2 (install-farhelm) failed: disk full; rerun provisioning to continue".into());
     push_run(&mut fake, &failed, cx);
     let nodes = frame(cx);
-    assert_eq!(
-        label(&nodes, "host-run-title-3"),
-        "Setup provisioning Failed"
-    );
+    assert_eq!(label(&nodes, "host-run-title-3"), "Host setup Failed");
     assert_eq!(
         label(&nodes, "host-step-3-1"),
         "Install the farhelm binary: Failed"
@@ -1000,10 +994,7 @@ fn an_accepted_setups_host_appears_with_its_run_and_its_menu_waits_for_it(cx: &m
     push(&mut fake, hosts(&listed), cx);
     push(&mut fake, progress(std::slice::from_ref(&setup)), cx);
     assert_eq!(label(&frame(cx), "host-row-4"), "new-box");
-    assert_eq!(
-        label(&frame(cx), "host-run-title-4"),
-        "Setup provisioning Running"
-    );
+    assert_eq!(label(&frame(cx), "host-run-title-4"), "Host setup Running");
     test_support::click(cx, "host-menu-toggle-4");
     let nodes = frame(cx);
     assert!(node(&nodes, "host-menu-update").is_none());
@@ -1311,7 +1302,7 @@ fn the_local_host_without_a_supervisor_opens_its_row_to_say_what_to_do(cx: &mut 
         details(&nodes, 1),
         [
             LOCAL_DIAL_FAILURE,
-            "Quit Farhelm and open it again; it starts this machine's supervisor when it opens"
+            "Quit and reopen Farhelm to start the local supervisor."
         ]
     );
 
@@ -1362,7 +1353,7 @@ fn host_text_is_drawn_escaped(cx: &mut TestAppContext) {
             .find(|line| line.starts_with("Attempt 1"))
             .unwrap_or_else(|| panic!("{raw:?}: no evidence line in {lines:?}"));
         assert!(
-            evidence.ends_with(&format!("the last one failed: {shown}")),
+            evidence.ends_with(&format!("(last error: {shown})")),
             "{raw:?}: {evidence:?}"
         );
         if raw != shown {

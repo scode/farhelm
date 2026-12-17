@@ -197,7 +197,7 @@ fn the_kind_choice_swaps_bodies_keeps_the_ssh_draft_and_starts_the_sandbox_afres
     click(cx, SSH_TAB);
     assert_eq!(destination(cx), "dev@box", "the SSH draft is as it was");
     assert!(drawn(cx, "add-host-submit") && !drawn(cx, "add-tensorlake-continue"));
-    assert!(shows(cx, "An SSH destination this helm can reach"));
+    assert!(shows(cx, "Connect to a machine reachable over SSH"));
 
     let again = choose_tensorlake(cx, &mut helm);
     helm.reply(again, 200, Some(account(true)));
@@ -395,7 +395,7 @@ fn the_recipe_choice_offers_the_catalog_shows_the_summary_and_keeps_a_vanished_c
     assert_eq!(recipe_shown(cx).as_deref(), Some("rust-dev"));
     assert!(shows(
         cx,
-        "2 CPU · 4 GB · 20 GB · base: your image team/devbox · 1 package"
+        "2 CPU · 4 GB RAM · 20 GB disk · base: your image team/devbox · 1 package"
     ));
 
     push_catalog(&mut helm, &[recipe("web", "team/web")], &["rust-dev"]);
@@ -407,7 +407,7 @@ fn the_recipe_choice_offers_the_catalog_shows_the_summary_and_keeps_a_vanished_c
     );
     assert!(!shows(
         cx,
-        "2 CPU · 4 GB · 20 GB · base: your image team/devbox · 1 package"
+        "2 CPU · 4 GB RAM · 20 GB disk · base: your image team/devbox · 1 package"
     ));
 }
 

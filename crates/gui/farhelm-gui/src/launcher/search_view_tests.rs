@@ -33,7 +33,7 @@ fn results_shown(cx: &mut VisualTestContext) -> bool {
 pub(super) fn assert_stale_choice(cx: &mut VisualTestContext, query: &str) {
     assert_eq!(
         name_of(cx, "launcher-search-refusal").as_deref(),
-        Some("That choice is no longer available; choose a current result")
+        Some("That option is no longer available. Pick another from the list.")
     );
     assert_eq!(search_text(cx), query);
     assert!(search_focused(cx));
@@ -234,7 +234,7 @@ fn unmatched_text_and_enter_name_the_session(cx: &mut TestAppContext) {
     keys(cx, "enter");
     assert_eq!(
         shown_refusal(cx).as_deref(),
-        Some("Not launched. Choose a structured harness before launching")
+        Some("Not launched. Choose an agent or shell before launching")
     );
 }
 
@@ -269,7 +269,7 @@ fn enter_on_an_empty_box_presses_launch_and_spaces_do_not(cx: &mut TestAppContex
     assert_eq!(shown_refusal(cx), None, "spaces are a query, not a press");
     assert_eq!(
         name_of(cx, "launcher-search-message").as_deref(),
-        Some("Type a search or clear the search box to launch")
+        Some("Type to filter options, or clear this box to launch")
     );
     keys(cx, "backspace backspace enter");
     assert_eq!(search_text(cx), "");
@@ -281,7 +281,7 @@ fn enter_on_an_empty_box_presses_launch_and_spaces_do_not(cx: &mut TestAppContex
     keys(cx, "enter");
     assert_eq!(
         shown_refusal(cx).as_deref(),
-        Some("Not launched. Choose a structured harness before launching")
+        Some("Not launched. Choose an agent or shell before launching")
     );
 }
 
@@ -733,7 +733,7 @@ fn restart_with_refuses_a_held_field_and_says_why(cx: &mut TestAppContext) {
     keys(cx, "enter");
     assert_eq!(
         name_of(cx, "launcher-search-refusal").as_deref(),
-        Some("Agent type cannot change here: this dialog keeps agent type fixed for restart")
+        Some("You can't change the agent type during a restart.")
     );
     assert_eq!(draft(cx), before, "nothing changed");
     assert_eq!(search_text(cx), "codex", "the box keeps its text");
@@ -746,7 +746,7 @@ fn restart_with_refuses_a_held_field_and_says_why(cx: &mut TestAppContext) {
     keys(cx, "enter");
     assert_eq!(
         name_of(cx, "launcher-search-refusal").as_deref(),
-        Some("Destination cannot change here: this dialog keeps destination fixed for restart")
+        Some("You can't change the destination during a restart.")
     );
     for _ in 0.."folder:/elsewhere".len() {
         keys(cx, "backspace");
@@ -755,7 +755,7 @@ fn restart_with_refuses_a_held_field_and_says_why(cx: &mut TestAppContext) {
     keys(cx, "enter");
     assert_eq!(
         name_of(cx, "launcher-search-refusal").as_deref(),
-        Some("Session name cannot change here: this dialog keeps session name fixed for restart")
+        Some("You can't change the session name during a restart.")
     );
     for _ in 0.."name:x".len() {
         keys(cx, "backspace");
@@ -922,7 +922,7 @@ fn assert_withdrawn_custom_registration(
     let reason = match availability {
         Availability::Available => "That custom agent is no longer registered",
         Availability::Unavailable { .. } => {
-            "Could not read custom agent registrations. The registration list could not be opened"
+            "Couldn't load custom agents. The registration list could not be opened"
         }
     };
     assert_eq!(
@@ -961,7 +961,7 @@ fn replace_with_refuses_a_host_row(cx: &mut TestAppContext) {
     keys(cx, "enter");
     assert_eq!(
         name_of(cx, "launcher-search-refusal").as_deref(),
-        Some("Host cannot change here: this dialog keeps host fixed for replace")
+        Some("You can't change the host during a replace.")
     );
     assert_eq!(draft(cx).host, Some(1), "the host stays");
     let nodes = test_support::frame(cx);
@@ -1454,9 +1454,7 @@ fn restart_with_template(
     assert_eq!(draft(cx).agent.permissions, Some(LaunchPermission::Guarded));
     assert_eq!(
         super::view_tests::launch_help(cx).as_deref(),
-        Some(
-            "Stop and restart: stop the working agent, then relaunch this session with these settings"
-        ),
+        Some("Stop the working agent, then relaunch this session with these settings"),
         "the edited draft must be ready to stop a working agent"
     );
     test_support::click(cx, "launcher-search-row");
@@ -1715,7 +1713,7 @@ fn enter_on_a_held_template_keeps_its_query_and_never_queues_the_edit(cx: &mut T
     assert_eq!(search_text(cx), "tl:nowhere");
     assert!(
         name_of(cx, "launcher-search-refusal")
-            .is_some_and(|words| words.contains("keeps the session's host"))
+            .is_some_and(|words| words.contains("keeps its current host"))
     );
     let replacement = LaunchTemplate {
         name: "nowhere".into(),
@@ -1758,7 +1756,7 @@ fn a_tl_row_that_escalates_raises_the_banner(cx: &mut TestAppContext) {
     );
     assert_eq!(
         super::escalation_tests::banner(cx).as_deref(),
-        Some("Permission changed: Guarded → YOLO, because OpenCode does not support Guarded.")
+        Some("Permissions changed: Guarded → YOLO (OpenCode doesn't support Guarded).")
     );
     assert_eq!(
         name_of(cx, "launcher-provenance-label").as_deref(),
@@ -1818,7 +1816,7 @@ fn a_tl_row_waiting_for_the_catalog_refuses_when_its_template_goes(cx: &mut Test
     assert_eq!(draft(cx).folder.value(), "~", "nothing applied");
     assert_eq!(
         name_of(cx, "launcher-note").as_deref(),
-        Some("No template is named \"partial\"; it may have been deleted")
+        Some("No template named \"partial\" was found. It may have been deleted.")
     );
 }
 
@@ -1847,7 +1845,7 @@ fn a_tl_row_waiting_for_the_catalog_refuses_when_the_templates_become_unavailabl
     assert_eq!(draft(cx).folder.value(), "~", "nothing applied");
     assert_eq!(
         name_of(cx, "launcher-note").as_deref(),
-        Some("Couldn't load templates: busy; search tl: and retry")
+        Some("Couldn't load templates: busy. Try searching tl: again.")
     );
 }
 
@@ -1992,7 +1990,7 @@ fn history_rows_are_refused_where_they_cannot_apply(cx: &mut TestAppContext) {
     keys(cx, "enter");
     assert_eq!(
         name_of(cx, "launcher-search-refusal").as_deref(),
-        Some("Destination cannot change here: this dialog keeps destination fixed for restart")
+        Some("You can't change the destination during a restart.")
     );
     assert_eq!(draft(cx), before, "nothing changed");
     for _ in 0.."recent:".len() {
@@ -2007,7 +2005,7 @@ fn history_rows_are_refused_where_they_cannot_apply(cx: &mut TestAppContext) {
     keys(cx, "enter");
     assert_eq!(
         name_of(cx, "launcher-search-refusal").as_deref(),
-        Some("Destination cannot change here: this dialog keeps destination fixed for restart")
+        Some("You can't change the destination during a restart.")
     );
     assert_eq!(draft(cx), before, "nothing changed");
 
@@ -2023,7 +2021,7 @@ fn history_rows_are_refused_where_they_cannot_apply(cx: &mut TestAppContext) {
     keys(cx, "enter");
     assert_eq!(
         name_of(cx, "launcher-search-refusal").as_deref(),
-        Some("Destination cannot change here: this dialog keeps destination fixed for replace")
+        Some("You can't change the destination during a replace.")
     );
     assert_eq!(
         draft(cx),
@@ -2037,7 +2035,7 @@ fn history_rows_are_refused_where_they_cannot_apply(cx: &mut TestAppContext) {
     keys(cx, "enter");
     assert_eq!(
         name_of(cx, "launcher-search-refusal").as_deref(),
-        Some("Destination cannot change here: this dialog keeps destination fixed for replace"),
+        Some("You can't change the destination during a replace."),
         "a saved folder is refused too"
     );
     assert_eq!(draft(cx), before);

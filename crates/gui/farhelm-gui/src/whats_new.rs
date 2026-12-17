@@ -227,7 +227,7 @@ impl Render for HighlightsDialog {
                 Button::new(
                     "whats-new-opt-out",
                     "Don't show again",
-                    HoverHelp::tooltip("Turn off upgrade highlights"),
+                    HoverHelp::tooltip("Stop showing What's new after updates"),
                     Role::Button,
                 )
                 .on_click(move |_, window, cx| dismiss(&opt_out, true, window, cx)),
@@ -242,7 +242,7 @@ impl Render for HighlightsDialog {
                 Button::new(
                     "whats-new-got-it",
                     "Got it",
-                    HoverHelp::tooltip("Close these highlights"),
+                    HoverHelp::tooltip("Close What's new"),
                     Role::Button,
                 )
                 .content(return_key_content("Got it", palette.on_accent_dim, palette))
@@ -261,8 +261,8 @@ impl Render for HighlightsDialog {
         .width(px(664.))
         .scroll_stop("Release highlights")
         .close(
-            "Close upgrade highlights",
-            HoverHelp::tooltip("Close these highlights"),
+            "Close What's new",
+            HoverHelp::tooltip("Close What's new"),
             false,
             move |_, window, cx| dismiss(&weak, false, window, cx),
         )

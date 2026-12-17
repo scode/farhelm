@@ -84,8 +84,7 @@ const REFUSED: &str = "ntfy";
 /// The route the form reads and saves, as a refusal without words names it.
 const ROUTE: &str = "/api/ntfy-alerts";
 /// The priority segments' hover help, the old buttons' `data-tooltip`, which the group repeats as its own.
-pub(super) const PRIORITY_HELP: &str =
-    "Priority used for session alerts; Save applies the selected priority";
+pub(super) const PRIORITY_HELP: &str = "Notification priority for session alerts";
 pub(super) const PRIORITY_LABEL: &str = "Priority";
 /// The ntfy alerts card's note, under its heading: the app's disclosure of what an alert sends to the ntfy server,
 /// where anyone who knows an ntfy.sh topic can read it.
@@ -95,26 +94,25 @@ pub(super) const PRIORITY_LABEL: &str = "Priority";
 /// (R-0880Z, R-645Y8, and the security part's rule on ntfy alerts, which requires every such disclosure). Settings
 /// search indexes this note under each switch of the ntfy alerts card, so a word added here makes all of them match
 /// it; "ntfy" in particular would stop a search for "send ntfy" from landing on the master switch alone.
-pub(super) const INTRO: &str = "Send a session's title and host when it waits for you. A blocked alert also sends \
-     the agent's own reason for being blocked, which may include paths, commands or anything else it wrote. In the \
-     desktop app, keep the window open.";
+pub(super) const INTRO: &str = "Sends the session title and host when a session waits for you. Blocked alerts also \
+     include the reason the agent wrote, which may contain paths, commands, or other output. Keep the Farhelm window \
+     open to receive alerts.";
 pub(super) const TOPIC_HELP: &str =
     "Anyone who knows an ntfy.sh topic can read its alerts. Choose a hard-to-guess topic.";
 pub(super) const TOKEN_HELP: &str =
-    "Optional server access token; leave blank to preserve the saved token";
+    "Optional server access token. Leave blank to keep the saved token.";
 pub(super) const TOKEN_CLEAR_HELP: &str = "The saved access token will be cleared when you save";
-pub(super) const TOKEN_CHANGED_HELP: &str =
-    "Optional token for this server; leaving it blank clears the previous server's saved token";
+pub(super) const TOKEN_CHANGED_HELP: &str = "Optional token for this server. Leaving it blank clears the saved token from the previous server.";
 /// The grace period segments' id, shared with Settings search; each segment is drawn under `ntfy-grace-<its label>`.
 pub(super) const GRACE_ID: &str = "ntfy-grace";
 /// The grace period segments' caption.
 pub(super) const GRACE_LABEL: &str = "Grace period";
 /// The grace period segments' hover help, which every segment repeats, as the priority segments do.
-pub(super) const GRACE_HELP: &str = "How long an alert waits before it is sent; Save applies it";
+pub(super) const GRACE_HELP: &str = "How long to wait before sending an alert";
 /// What the grace period does, under its segments: the per-session awareness rule (R-8XZ82, R-46MDH) in the
 /// user's terms. Window focus is deliberately not in it, since focus alone withdraws nothing.
-pub(super) const GRACE_NOTE: &str = "An alert waits this long before it is sent. It is not sent if you switch to the \
-     session, type, click or scroll in it, or it stops waiting first. Off sends alerts at once.";
+pub(super) const GRACE_NOTE: &str = "Wait this long before sending an alert. Nothing is sent if you switch to the \
+     session, type, click, or scroll in it, or if the session stops waiting first. Off sends alerts immediately.";
 /// The grace periods offered, in seconds, shortest first: Off, then a few steps up to two minutes. The helm takes up
 /// to ten minutes (`farhelm_proto::ntfy::MAX_GRACE_PERIOD_SECS`); a stored value not in this list is offered as an
 /// extra segment ([`grace_choices`]), so the form never shows nothing chosen.
@@ -142,9 +140,8 @@ fn grace_choices(current: u32) -> Vec<u32> {
 
 /// The quiet hours note, under their switch: whose clock they follow, how the range reads, and that Send test still
 /// proves the connection when they send nothing (R-ZWP0Q, R-YAFDH).
-pub(super) const QUIET_NOTE: &str = "Uses the clock of the machine this helm runs on. From the start hour up to the \
-     end hour, which can run past midnight, alerts go out at the priority below, or not at all with Off. Send test \
-     still sends.";
+pub(super) const QUIET_NOTE: &str = "Uses the helm machine's local time. Between the start and end hours (ranges can \
+     cross midnight), alerts use the priority below, or are silenced if set to Off. Send test still sends.";
 /// The quiet hours selects' and segments' ids, shared with Settings search.
 pub(super) const QUIET_START_ID: &str = "ntfy-quiet-start";
 pub(super) const QUIET_END_ID: &str = "ntfy-quiet-end";
@@ -154,13 +151,12 @@ pub(super) const QUIET_START_LABEL: &str = "Quiet hours start";
 /// The quiet hours end select's accessible name; the form captions it "End".
 pub(super) const QUIET_END_LABEL: &str = "Quiet hours end";
 /// The hour selects' hover help.
-pub(super) const QUIET_HOURS_HELP: &str =
-    "An hour on the clock of the machine this helm runs on; Save applies it";
+pub(super) const QUIET_HOURS_HELP: &str = "Local hour on the helm's machine";
 /// The quiet hours priority segments' caption and accessible name.
 pub(super) const QUIET_PRIORITY_LABEL: &str = "Quiet hours priority";
 /// The quiet hours priority segments' hover help.
 pub(super) const QUIET_PRIORITY_HELP: &str =
-    "Priority for alerts during quiet hours, or Off to send none; Save applies it";
+    "Alert priority during quiet hours, or Off to silence alerts";
 
 /// An hour as the selects show it: `07:00`.
 pub(super) fn hour_label(hour: u8) -> String {
@@ -192,7 +188,7 @@ pub(super) fn tested_line(outcome: Option<TestOutcome>) -> String {
         QuietHoursNow::Inactive => format!("Test alert sent ({priority})"),
         QuietHoursNow::Active => format!("Test alert sent ({priority} \u{2014} quiet hours)"),
         QuietHoursNow::Silenced => format!(
-            "Test alert sent ({priority} \u{2014} quiet hours active and set to Off; real alerts are silenced)"
+            "Test alert sent ({priority} \u{2014} quiet hours are active and set to Off, so real alerts are silenced)"
         ),
     }
 }
@@ -337,7 +333,7 @@ pub(super) fn waiting_agents() -> String {
     let trust = named(WaitingAlertSupport::WorkspaceTrustOnly);
     if !trust.is_empty() {
         words.push(format!(
-            "In {}, only the question about trusting a folder.",
+            "In {}, only folder-trust prompts.",
             and_list(&trust)
         ));
     }
@@ -357,9 +353,9 @@ fn and_list(names: &[&str]) -> String {
 /// What the ntfy blocked switch covers, shown under it: the alert an agent asks for with `farhelm agent notify`,
 /// while the session list shows that session as waiting whatever the switch says. It points at the Blocked agents
 /// card, since this switch alone no longer asks Farhelm's agents to run the command.
-pub(super) const BLOCKED_HELP: &str = "Sent when an agent runs farhelm agent notify. Ask agents to notify when \
-     blocked, above, decides whether Farhelm asks its agents to. The session list shows that session as waiting \
-     whether or not this is on.";
+pub(super) const BLOCKED_HELP: &str = "Sent when an agent runs farhelm agent notify. Use \"Ask agents to notify when \
+     blocked\" above to control whether Farhelm tells agents to do this. Blocked sessions still show as waiting in the \
+     session list even when this is off.";
 
 /// The Blocked agents card's note, under its heading: what a blocked agent's report does in the app, which is the same
 /// with or without ntfy.
@@ -367,8 +363,8 @@ pub(super) const BLOCKED_INTRO: &str = "When an agent says it is blocked, its se
      switch to it or type into it.";
 
 /// The criteria field's help: what it is for and what leaving it empty does.
-pub(super) const CRITERIA_HELP: &str = "Your own description of when an agent should tell you it is blocked; leave it \
-     empty to use Farhelm's, shown below";
+pub(super) const CRITERIA_HELP: &str = "Describe when an agent should report that it's blocked. Leave blank to use \
+     Farhelm's default wording below.";
 
 /// What "Ask agents to notify when blocked" asks of the agents Farhelm starts, worded from each built-in agent's
 /// `AgentKind::supports_instruction_injection` (pinned by the supervisor against what each launch actually carries), so
@@ -380,8 +376,8 @@ pub(super) fn blocked_agents() -> String {
         .map(|harness| harness.display_name())
         .collect();
     format!(
-        "Farhelm asks {} to run farhelm agent notify when they are blocked, in sessions started or restarted after \
-         you save. Other agents only do so if you tell them to.",
+        "In sessions started or restarted after you save, Farhelm tells {} to run farhelm agent notify when blocked. \
+         Other agents won't unless you tell them to.",
         and_list(&named)
     )
 }
@@ -395,8 +391,8 @@ pub(super) const UNSAVED_LINE: &str =
 pub(super) const OFF_LINE: &str = "ntfy alerts are off, so none are sent. Send test still sends one: a test arriving does not mean alerts are on.";
 /// [`UNSAVED_LINE`]'s counterpart for saved settings with both event switches off, the waiting one and the blocked one:
 /// then no session sends an alert, whatever the master switch says.
-pub(super) const EVENTS_OFF_LINE: &str = "Waiting and blocked alerts are both off. Send test still sends one, but no \
-     session sends an alert.";
+pub(super) const EVENTS_OFF_LINE: &str = "Waiting and blocked alerts are both off. Send test still works, but sessions \
+     won't send alerts.";
 
 /// The form's text fields, each bound to its part of the [`Form`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -435,7 +431,7 @@ impl Field {
             Self::Topic => (
                 "ntfy-topic",
                 "Topic",
-                "Topic to publish alerts to; subscribe to the same topic in your ntfy client",
+                "Topic to publish alerts to. Subscribe to the same topic in your ntfy app.",
             ),
             Self::Token => ("ntfy-token", "Access token (optional)", TOKEN_HELP),
             Self::Criteria => (
@@ -482,17 +478,17 @@ impl Switch {
             Self::Enabled => (
                 "ntfy-enabled",
                 "Enable ntfy alerts",
-                "Send ntfy alerts from this helm, for the events switched on below; Save applies it",
+                "Send ntfy alerts from this helm for the events enabled below",
             ),
             Self::Waiting => (
                 "ntfy-waiting",
                 "Agent is waiting for an answer",
-                "Alert when a session waits for your answer; Save applies it",
+                "Send an alert when a session waits for your answer",
             ),
             Self::Blocked => (
                 "ntfy-blocked",
                 "Agent is blocked",
-                "Alert when an agent says it cannot finish what you asked; Save applies it",
+                "Send an alert when an agent reports that it's blocked",
             ),
             Self::ClearToken => (
                 "ntfy-clear-token",
@@ -502,13 +498,12 @@ impl Switch {
             Self::AskAgents => (
                 "blocked-ask-agents",
                 "Ask agents to notify when blocked",
-                "Ask the agents Farhelm starts to run farhelm agent notify instead of stopping silently; Save \
-                 applies it",
+                "Tell supported agents to run farhelm agent notify instead of stopping silently",
             ),
             Self::QuietHours => (
                 "ntfy-quiet-hours",
                 "Quiet hours",
-                "During a daily range of hours, send alerts at another priority or not at all; Save applies it",
+                "Change alert priority or silence alerts during scheduled hours each day",
             ),
         }
     }
@@ -990,9 +985,7 @@ impl NtfyAlerts {
                 Button::new(
                     "ntfy-criteria-reset",
                     "Reset to default",
-                    HoverHelp::tooltip(
-                        "Empty the field so agents get Farhelm's own wording; Save applies it",
-                    ),
+                    HoverHelp::tooltip("Clear your custom text and use Farhelm's default wording"),
                     Role::Button,
                 )
                 .tier(Tier::Neutral)
@@ -1332,7 +1325,7 @@ impl Render for NtfyAlerts {
             "ntfy-send-test",
             "Send test",
             HoverHelp::tooltip(
-                "Send one alert using the saved settings, including while alerts are switched off",
+                "Send a test alert using your saved settings (works even while alerts are off)",
             ),
             Role::Button,
         )
@@ -1421,8 +1414,11 @@ impl Render for NtfyAlerts {
                     .justify_between()
                     .gap(px(FIELD_GAP))
                     .child(
-                        choices::help("Send test sends one alert using the saved settings.", cx)
-                            .min_w_0(),
+                        choices::help(
+                            "Sends a test alert using your currently saved settings.",
+                            cx,
+                        )
+                        .min_w_0(),
                     )
                     .child(div().flex_none().child(send_test)),
             )
@@ -1562,11 +1558,8 @@ mod tests {
             "{words}"
         );
         assert!(
-            words.contains(
-                "In Muse Code and Antigravity, only the question about trusting a folder."
-            ) || words.contains(
-                "In Antigravity and Muse Code, only the question about trusting a folder."
-            ),
+            words.contains("In Muse Code and Antigravity, only folder-trust prompts.")
+                || words.contains("In Antigravity and Muse Code, only folder-trust prompts."),
             "{words}"
         );
         let named: Vec<&str> = words
@@ -1710,7 +1703,7 @@ mod tests {
         );
         assert_eq!(
             line(Priority::High, QuietHoursNow::Silenced),
-            "Test alert sent (High \u{2014} quiet hours active and set to Off; real alerts are silenced)"
+            "Test alert sent (High \u{2014} quiet hours are active and set to Off, so real alerts are silenced)"
         );
     }
 

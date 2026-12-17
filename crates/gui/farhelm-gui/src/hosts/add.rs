@@ -131,7 +131,7 @@ const FIELD_HEIGHT: f32 = 36.;
 const TILE_MARK: f32 = 24.;
 
 /// What Cancel and the header's close control say on hover, the old dialog's words.
-const CANCEL_HELP: &str = "Cancel: close without adding a host";
+const CANCEL_HELP: &str = "Close without adding a host";
 
 /// The helm's limit on an alias's length, in characters (its `validate_alias`, which the old app mirrored).
 const ALIAS_MAX_CHARS: usize = 64;
@@ -233,11 +233,11 @@ impl NotOpened {
     pub fn reason(self) -> Option<&'static str> {
         match self {
             NotOpened::AnotherDialog => {
-                Some("Another dialog is open. Close it, then open this request's Add host again.")
+                Some("Another dialog is open. Close it first, then try opening Add host again.")
             }
-            NotOpened::HostChangeInFlight => Some(
-                "Another host change is still in progress. Open this request's Add host again once it has finished.",
-            ),
+            NotOpened::HostChangeInFlight => {
+                Some("Wait for the current host change to finish, then try opening Add host again.")
+            }
             NotOpened::Nothing => None,
         }
     }
@@ -472,9 +472,9 @@ fn refused_before_contact<'a>(
         .find(|host| host.destination.as_deref() == Some(destination))?;
     Some(
         error_line()
-            .text("this host is already added as \"")
+            .text("This host is already in your list as \"")
             .host(&display_name(twin))
-            .text("\"; set it up again from that host's own row"),
+            .text("\". To set it up again, open its menu in Hosts."),
     )
 }
 
@@ -529,7 +529,7 @@ pub(super) enum Problem {
 }
 
 /// What [`Problem::Unreadable`] says before the decoder's words.
-const UNREADABLE: &str = "The helm accepted the host probe, but its reply could not be read: ";
+const UNREADABLE: &str = "Couldn't read the helm's response while checking this host: ";
 
 impl Problem {
     /// The problem appended to the empty `line`, each host value its own part.
@@ -624,10 +624,10 @@ pub(crate) fn ask_takeover(
             _ => (elapsed / 86400, "day"),
         };
         if count == 0 {
-            "That Farhelm connected less than a minute ago.".to_string()
+            "It was last connected less than a minute ago.".to_string()
         } else {
             format!(
-                "That Farhelm connected {count} {unit}{} ago.",
+                "It was last connected {count} {unit}{} ago.",
                 if count == 1 { "" } else { "s" }
             )
         }
@@ -646,8 +646,8 @@ pub(crate) fn ask_takeover(
     let question = Question::new("Take over host", confirm, ())
         .summary(summary)
         .line(concat!(
-            "Taking over makes this Farhelm the host's manager. ",
-            "The other Farhelm loses access to the host and its sessions until it takes it back."
+            "Taking over hands management of this host to this Farhelm. ",
+            "The other Farhelm will lose access to the host and its sessions unless it takes it back."
         ))
         .width(px(WIDTH))
         .starts_on_cancel()
@@ -1526,7 +1526,7 @@ impl Render for AddHostDialog {
             )
             .tab(TabOption::new(
                 "SSH",
-                HoverHelp::tooltip("Connect a machine through its SSH destination"),
+                HoverHelp::tooltip("Connect to a remote machine over SSH"),
                 Kind::Ssh,
             ))
             .tab(TabOption::new(
@@ -1573,7 +1573,7 @@ impl Render for AddHostDialog {
                 Button::new(
                     "add-host-submit",
                     if probing { "Checking…" } else { "Add" },
-                    HoverHelp::tooltip("Add: check the SSH destination, then add the host"),
+                    HoverHelp::tooltip("Check the SSH connection and add this host"),
                     Role::Button,
                 )
                 .tier(Tier::Primary)
@@ -1583,7 +1583,7 @@ impl Render for AddHostDialog {
                 .on_click(move |_, window, cx| {
                     let _ = add_weak.update(cx, |dialog, cx| dialog.add(window, cx));
                 }),
-                "An SSH destination this helm can reach",
+                "Connect to a machine reachable over SSH",
             ),
         };
         // The recipe editor's answers take the footer while it is open, as the old dialog's did.
@@ -1609,7 +1609,7 @@ impl Render for AddHostDialog {
                     "Cancel adding host"
                 },
                 HoverHelp::tooltip(if answering {
-                    "Cancel this SSH sign-in and keep the draft"
+                    "Cancel SSH sign-in and keep what you entered"
                 } else {
                     CANCEL_HELP
                 }),
@@ -1663,7 +1663,7 @@ impl AddHostDialog {
                 .child(help(TAILSCALE_HELP, palette)))
             .children(self.sign_in.as_ref().and_then(|sign_in| sign_in.form.as_ref()).map(|(_, form)| {
                 div().flex().flex_col().gap(px(LABEL_GAP))
-                    .child("Sign in for checking and setting up")
+                    .child("Sign in to check and set up this host")
                     .child(help("Farhelm signs in once to check and set up the host, then again for sessions.", palette))
                     .child(form.clone())
             }))

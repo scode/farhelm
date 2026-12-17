@@ -144,7 +144,7 @@ impl Fact {
         match self {
             Fact::Host { .. } => "Host",
             Fact::Checkout { .. } => "Checkout",
-            Fact::Directory(_) => "Directory",
+            Fact::Directory(_) => "Folder",
             Fact::Started(_) => "Started",
             Fact::LastActive(_) => "Last active",
         }

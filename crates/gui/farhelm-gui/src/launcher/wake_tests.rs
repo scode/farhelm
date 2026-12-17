@@ -279,7 +279,7 @@ fn stop_asking_then_host_changes(
     );
     assert!(
         name_of(cx, "launcher-yolo-setting-saved").is_some_and(|words| words.contains(
-            "now starts YOLO sessions without asking. The launch changed while the setting was saved."
+            "will now start YOLO sessions without asking. Your session settings changed while saving, so review them before launching."
         )),
         "the saved setting is reported although nothing launched"
     );
@@ -331,7 +331,7 @@ fn a_yolo_refusal_from_an_earlier_installation_cannot_ask(cx: &mut TestAppContex
     assert!(
         shown_refusal(cx)
             .unwrap()
-            .contains("original host installation")
+            .contains("verify that this is still the same host")
     );
     assert!(wake_commands(&mut helm, cx).is_empty());
     let fresh = press_yolo_create(&mut helm, cx, &host);
@@ -372,7 +372,7 @@ fn an_unverified_yolo_answer_cannot_wake_a_host(cx: &mut TestAppContext) {
     assert!(
         shown_refusal(cx)
             .unwrap()
-            .contains("original host installation")
+            .contains("verify that this is still the same host")
     );
 }
 
@@ -413,7 +413,7 @@ fn a_stale_yolo_answer_cannot_wake_a_replacement_installation(cx: &mut TestAppCo
     assert!(
         shown_refusal(cx)
             .unwrap()
-            .contains("original host installation")
+            .contains("verify that this is still the same host")
     );
     assert!(wake_commands(&mut helm, cx).is_empty());
 }
@@ -445,7 +445,7 @@ fn replacing_the_installation_during_wake_retires_yolo_consent(cx: &mut TestAppC
     assert!(
         shown_refusal(cx)
             .unwrap()
-            .contains("different installation")
+            .contains("different machine or Farhelm setup")
     );
     assert!(wake_commands(&mut helm, cx).is_empty());
     let fresh = press_yolo_create(&mut helm, cx, &host);
@@ -637,7 +637,7 @@ fn source_refusal_after_retarget(
     assert!(
         shown_refusal(cx)
             .unwrap()
-            .contains("original host installation")
+            .contains("verify that this is still the same host")
     );
     assert!(source_commands(&mut helm, cx, route).is_empty());
 }

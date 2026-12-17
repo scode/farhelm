@@ -263,7 +263,7 @@ fn the_button_opens_the_list_of_names_and_summaries(cx: &mut TestAppContext) {
     let text = painted(cx);
     for expected in [
         "Templates",
-        "Saved edits to combine in the session launcher",
+        "Saved setups to apply or combine in the session launcher",
         "2 templates",
     ] {
         assert!(
@@ -284,7 +284,7 @@ fn the_button_opens_the_list_of_names_and_summaries(cx: &mut TestAppContext) {
         );
     }
     assert!(
-        !text.contains("Give a template a number key"),
+        !text.contains("Assign a number shortcut"),
         "no hint without a shortcut"
     );
 }
@@ -357,7 +357,7 @@ fn a_shortcut_opens_the_dialog_with_its_hint(cx: &mut TestAppContext) {
     assert!(any_open(cx));
     let text = painted(cx);
     assert!(
-        text.contains("Give a template a number key with the key button beside its ⚡;"),
+        text.contains("Assign a number shortcut with the key button next to ⚡."),
         "{text}"
     );
 }
@@ -816,7 +816,7 @@ fn unreadable_bindings_refuse_a_key_or_mark_write(cx: &mut TestAppContext) {
     let text = painted(cx);
     assert!(
         text.contains(
-            "The number key was not saved; shortcut bindings could not be read: database is locked"
+            "Couldn't save the number shortcut because your shortcuts couldn't be loaded: database is locked"
         ),
         "{text}"
     );
@@ -826,7 +826,7 @@ fn unreadable_bindings_refuse_a_key_or_mark_write(cx: &mut TestAppContext) {
     let text = painted(cx);
     assert!(
         text.contains(
-            "The quick-launch mark was not saved; shortcut bindings could not be read: database is locked"
+            "Couldn't save the quick-launch mark because your shortcuts couldn't be loaded: database is locked"
         ),
         "{text}"
     );
@@ -838,7 +838,10 @@ fn unreadable_bindings_refuse_a_key_or_mark_write(cx: &mut TestAppContext) {
         body,
         serde_json::json!({"quick_launch_template": "my-codex"})
     );
-    assert!(!painted(cx).contains("not saved"), "the refusal is gone");
+    assert!(
+        !painted(cx).contains("Couldn't save"),
+        "the refusal is gone"
+    );
 }
 
 /// Before the preferences arrive the store holds no number keys at all, and a key write built from that empty map
@@ -860,8 +863,7 @@ fn bindings_that_never_arrived_refuse_a_key_write(cx: &mut TestAppContext) {
     let text = painted(cx);
     assert!(
         text.contains(
-            "The number key was not saved; shortcut bindings could not be read: the shortcut bindings have not \
-             arrived yet"
+            "Couldn't save the number shortcut because your shortcuts couldn't be loaded: shortcuts are still loading"
         ),
         "{text}"
     );

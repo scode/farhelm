@@ -312,9 +312,9 @@ fn fixing_the_destination_instead_is_the_host_settings_dialog(cx: &mut TestAppCo
     settle(cx);
     let remedy = label(cx, "host-detail-2-2").unwrap_or_default();
     assert!(
-        remedy.contains("or fix the destination")
-            && remedy.contains("all five of this host's permissions")
-            && remedy.contains("clears any credentials chosen in its settings"),
+        remedy.contains("fix its SSH destination")
+            && remedy.contains("resets this host's permissions to ask")
+            && remedy.contains("clears its saved credentials"),
         "{remedy}"
     );
     click(cx, "host-menu-toggle-2");

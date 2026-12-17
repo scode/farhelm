@@ -254,7 +254,7 @@ fn a_plan_opens_the_setup_confirmation_in_place_of_add_host(cx: &mut TestAppCont
         "Existing shared directories keep their permissions.",
         "Upload the farhelm binary",
         "Copy plan",
-        "Undo \"don't ask again\" with the gear at the foot of the navigation rail",
+        "Change \"don't ask again\" anytime in Settings (the gear at the bottom of the navigation rail).",
     ] {
         assert!(text.contains(shown), "{shown:?} is drawn: {text}");
     }

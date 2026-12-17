@@ -59,35 +59,40 @@ impl Notice {
     pub fn text(&self) -> SharedString {
         match self {
             Notice::ConnectionLost => {
-                "The connection to the helm was lost; something you did just before may or may \
-                                       not have happened."
+                "Lost connection to the helm. Anything you did right before may or may not have \
+                 gone through."
                     .into()
             }
             Notice::LaunchNotStarted => {
-                "Not launched. Open the launcher to see why; it still holds your settings.".into()
+                "Session didn't start. Open the session launcher to see why — your settings are \
+                 still there."
+                    .into()
             }
             Notice::LateAnswer { always: false } => {
-                "Your answer arrived after its request had stopped waiting, so it did not take effect.".into()
+                "That approval request had already closed before your answer arrived, so nothing \
+                 changed."
+                    .into()
             }
             Notice::LateAnswer { always: true } => {
-                "Your answer arrived after its request had stopped waiting, so it did not take effect. The \
-                 host's permission for this kind of request may still have been turned on; its settings show \
-                 whether it was."
+                "That approval request had already closed before your answer arrived, so nothing \
+                 ran. Always-allow for this kind of request may still have been turned on — check \
+                 the host's settings to be sure."
                     .into()
             }
             Notice::LaunchMayStillStart => {
-                "A launch timed out, so the session may still start. Open the launcher to see the reply; it still holds \
-                 your settings."
+                "Starting the session timed out, so it may still come up. Open the session \
+                 launcher to see the details — your settings are still there."
                     .into()
             }
             Notice::EnvironmentLaunchUnknown => {
-                "Farhelm could not learn how a launch into a new environment ended. Check Hosts before launching again; \
-                 the launcher still holds your settings."
+                "Farhelm couldn't tell whether the new sandbox or container finished starting. \
+                 Check Hosts before trying again — your settings are still in the session \
+                 launcher."
                     .into()
             }
             Notice::InterruptedUpload(upload) => upload.sentence().accessible_name(),
             Notice::UpgradeHighlightsOptOutFailed => {
-                "Could not turn off upgrade highlights. Try again under App in Settings.".into()
+                "Couldn't turn off What's new popups. Try again under Settings → App.".into()
             }
         }
     }
@@ -142,8 +147,8 @@ impl InterruptedUploads {
             sentence = sentence.text(" to ").host(title);
         }
         sentence.text(match (self.sent, count == 1) {
-            (true, true) => " was interrupted — whether it was attached cannot be told.",
-            (true, false) => " was interrupted — whether they were attached cannot be told.",
+            (true, true) => " was interrupted, so Farhelm can't tell whether it went through.",
+            (true, false) => " was interrupted, so Farhelm can't tell whether they went through.",
             (false, true) => " was interrupted before it was sent, so nothing was uploaded.",
             (false, false) => " was interrupted before they were sent, so nothing was uploaded.",
         })

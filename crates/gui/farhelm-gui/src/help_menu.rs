@@ -127,14 +127,14 @@ impl Item {
     /// The description line under the label, the old `BarMenuItem::description`.
     fn description(self) -> &'static str {
         match self {
-            Item::SendFeedback => "Privately, to Farhelm's maintainer",
+            Item::SendFeedback => "Private message to Farhelm's maintainer",
             Item::ChatOnDiscord => "Opens Farhelm's Discord in your browser",
             Item::Documentation => "Opens farhelm.io/docs in your browser",
-            Item::KeyboardShortcuts => "Shows keys and your template bindings",
+            Item::KeyboardShortcuts => "App shortcuts and your template keys",
             Item::ReleaseNotes => "Opens the release notes in your browser",
-            Item::Announcements => "Shows previously shown announcements again",
+            Item::Announcements => "Past announcements from Farhelm",
             Item::Welcome => "Shows the introduction and first steps",
-            Item::CheckForUpdates => "Installs a newer Farhelm if there is one",
+            Item::CheckForUpdates => "Checks for a newer version and installs it",
             Item::OpenSourceNotices => "Licenses of the code and fonts in this app",
         }
     }
@@ -143,32 +143,24 @@ impl Item {
     /// every bar menu item one, although a described item may go without (see `MenuItem`'s module docs).
     fn help(self) -> &'static str {
         match self {
-            Item::SendFeedback => {
-                "Send feedback: a private message to Farhelm's maintainer, not a public issue"
-            }
+            Item::SendFeedback => "Send a private message to the maintainer (not a public issue)",
             Item::ChatOnDiscord => {
-                "Chat on Discord: open Farhelm's Discord in your browser, to talk with the maintainer and other users in the open"
+                "Open Farhelm's Discord in your browser to talk with the maintainer and other users"
             }
-            Item::Documentation => {
-                "Documentation: open the Farhelm documentation at farhelm.io/docs in your browser"
-            }
+            Item::Documentation => "Open the docs at farhelm.io/docs in your browser",
             Item::KeyboardShortcuts => {
-                "Keyboard shortcuts: show this client's keys and current template bindings"
+                "View Farhelm's keyboard shortcuts and your assigned template keys"
             }
-            Item::ReleaseNotes => {
-                "Release notes: open Farhelm's release notes at farhelm.io/docs in your browser, each release with what changed"
-            }
+            Item::ReleaseNotes => "Open Farhelm's release notes at farhelm.io/docs in your browser",
             Item::Announcements => {
-                "Announcements: show the announcements Farhelm has shown you before, newest first, such as serious changes you needed to act on"
+                "Review past announcements from Farhelm, such as important changes or notices that need action"
             }
-            Item::Welcome => {
-                "Welcome: open the introduction with links to the first-session guide and feedback"
-            }
+            Item::Welcome => "Open the Welcome dialog with quick links to get started",
             Item::CheckForUpdates => {
-                "Check for updates: look for a newer Farhelm release now and install it in the background; the version readout shows how it went"
+                "Check for a newer release and install it in the background. Progress shows next to the version number."
             }
             Item::OpenSourceNotices => {
-                "Open-Source Notices: show the licenses of the open-source code and fonts this app includes"
+                "View licenses for the open-source code and fonts included in Farhelm"
             }
         }
     }
@@ -229,9 +221,9 @@ fn items(updater: bool, announced: bool, linux: bool) -> Vec<Item> {
 /// The `?` button's hover help, naming what the menu offers, as the old toggle's did.
 fn button_help(updater: bool) -> &'static str {
     if updater {
-        "Help: send feedback, open the documentation or release notes, chat on Discord, show Welcome, or check for updates"
+        "Help, docs, feedback, shortcuts, and updates"
     } else {
-        "Help: send feedback, open the documentation or release notes, chat on Discord, or show Welcome"
+        "Help, docs, feedback, and shortcuts"
     }
 }
 

@@ -316,7 +316,7 @@ pub(super) fn follow(slot: &mut LaunchSlot, cx: &mut Context<LaunchSlot>) {
     let advance = match host {
         None => Advance::Fail(wake.words.removed),
         Some(host) if Install::of(host) != wake.install => Advance::Fail(
-            "The host now points to a different installation; choose it again before launching",
+            "This host now connects to a different machine or Farhelm setup. Choose it again before launching.",
         ),
         Some(host) if wake.wait.phase == Phase::Ready => {
             if matches!(host.state, HostStateView::Connected { .. }) {

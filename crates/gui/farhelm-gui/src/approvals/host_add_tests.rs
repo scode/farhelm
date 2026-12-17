@@ -402,7 +402,7 @@ fn each_refused_open_says_why_in_its_own_words() {
         .expect("a host change says why");
     assert!(dialog.starts_with("Another dialog is open."), "{dialog}");
     assert!(
-        change.starts_with("Another host change is still in progress."),
+        change.starts_with("Wait for the current host change to finish,"),
         "{change}"
     );
     assert_eq!(NotOpened::Nothing.reason(), None);

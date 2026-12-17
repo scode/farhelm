@@ -748,7 +748,7 @@ fn undo_refuses_a_taken_name_and_keeps_a_spaced_one(cx: &mut TestAppContext) {
     click(cx, "templates-undo");
     let text = painted(cx);
     assert!(
-        text.contains("Another template is now named") && text.contains("cannot be restored"),
+        text.contains("Can't restore") && text.contains("already uses that name"),
         "{text}"
     );
     assert!(helm.commands().is_empty());
@@ -807,7 +807,7 @@ fn check_permanent_deletion(cx: &mut TestAppContext, retired: farhelm_proto::Lau
     let (mut helm, cx) = open_header(cx, &[saved], None);
     open_editor(&mut helm, "template-open-old", cx);
     assert!(drawn(cx, "templates-agent-refusal"));
-    assert!(painted(cx).contains(&format!("{} (not offered)", retired.display_name())));
+    assert!(painted(cx).contains(&format!("{} (not supported)", retired.display_name())));
     click(cx, "templates-remove-agent");
     assert_eq!(draft(cx).fields.agent, None);
     assert_eq!(draft(cx).fields.command.as_deref(), Some(command));
@@ -1049,7 +1049,7 @@ fn deleting_a_template_deleted_elsewhere_sends_nothing(cx: &mut TestAppContext) 
     open_editor(&mut helm, "template-open-codex-deep", cx);
     push_removal(&mut helm, &without("codex-deep"), "codex-deep", cx);
     click(cx, "templates-delete");
-    assert!(painted(cx).contains("This template is no longer stored"));
+    assert!(painted(cx).contains("This template has already been deleted."));
     assert!(helm.commands().is_empty());
 }
 
@@ -1065,7 +1065,7 @@ fn a_later_save_clears_an_undo_refusal(cx: &mut TestAppContext) {
     push(&mut helm, &templates(), Availability::Available, cx);
     click(cx, "templates-undo");
     assert!(
-        painted(cx).contains("cannot be restored"),
+        painted(cx).contains("Can't restore"),
         "the premise: Undo was refused"
     );
     click(cx, "templates-command");
@@ -1075,7 +1075,7 @@ fn a_later_save_clears_an_undo_refusal(cx: &mut TestAppContext) {
     let (id, _) = one(&mut helm, Method::Put, "/api/templates/webbuilder");
     helm.reply(id, 200, None);
     settle(cx);
-    assert!(!painted(cx).contains("cannot be restored"));
+    assert!(!painted(cx).contains("Can't restore"));
 }
 
 /// A rename is four writes (the new name, the mark, the key, the old name's deletion), and leaving through the
@@ -1202,7 +1202,7 @@ fn a_repaired_draft_of_a_template_failing_save_rules_still_deletes_permanently(
     );
     let help = crate::session_list::host_rail::tests::hover_help(cx, "templates-delete")
         .expect("the premise: Delete's help is showing");
-    assert!(help.contains("undo is not available"), "{help}");
+    assert!(help.contains("Undo isn't available"), "{help}");
     let remaining: Vec<LaunchTemplate> = list[..2].to_vec();
     delete_open(&mut helm, "webbuilder", &remaining, cx);
     assert!(!drawn(cx, "templates-undo-notice"), "no Undo is offered");

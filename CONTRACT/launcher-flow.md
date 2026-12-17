@@ -240,9 +240,9 @@ enforced_by: review
 
 A folder the user took from a host's history (a recent setup, a saved folder), and New's folder from the open session or
 the history, stays bound to the installation it came from. Once that host row names another installation, a folder the
-user took is refused at Launch with "The remembered folder belongs to a different installation; choose the host or
-folder again before launching", said under the host too, until the user chooses the host or a folder again. New's
-folder, while untouched, is instead decided again for the new installation.
+user took is refused at Launch with "This host now connects to a different machine or Farhelm setup than the one that
+folder came from. Pick the host or folder again before launching.", said under the host too, until the user chooses the
+host or a folder again. New's folder, while untouched, is instead decided again for the new installation.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/folder_default_tests.rs::a_recent_setups_folder_refuses_launch_on_a_retargeted_host,

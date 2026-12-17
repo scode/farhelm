@@ -31,18 +31,16 @@ use crate::test_support::{self, focused_id, meta};
 // ---- Fixtures ------------------------------------------------------------------------------------------------------
 
 /// The session lane's question line for a sandbox: its consequence, then the environment's name.
-const SANDBOX_SESSION_LINE: &str = "Delete this session and its checkout? This stops any processes still running in \
-                                    the session and closes its terminal tabs. A checkout another session still uses \
-                                    stays. If this is the last session in its sandbox, the sandbox goes too, with \
-                                    every process and file in it and its snapshots. This cannot be undone. sandbox: \
-                                    owned-environment";
+const SANDBOX_SESSION_LINE: &str = "Delete this session and its checkout? Running processes will stop and terminal \
+                                    tabs will close (if another session uses the same checkout, the files stay). If \
+                                    this is the last session in the sandbox, the entire sandbox, its files, and its \
+                                    snapshots will be permanently deleted. sandbox: owned-environment";
 
 /// The whole lane's question line for a sandbox: its warning, then the environment's name.
-const SANDBOX_WHOLE_LINE: &str = "Farhelm cannot ask this sandbox's own Farhelm to delete just this session, so this \
-                                  deletes the whole sandbox: every session, running process, file, checkout, unpushed \
-                                  change and snapshot in it, including sessions Farhelm does not list because they \
-                                  were started while it was not connected. This cannot be undone. Resuming or \
-                                  updating the sandbox first lets Farhelm delete just this session. sandbox: \
+const SANDBOX_WHOLE_LINE: &str = "Farhelm can't reach this sandbox to delete just this session, so deleting now will \
+                                  permanently remove the entire sandbox — all sessions (including any started while \
+                                  disconnected), processes, files, unpushed changes, and snapshots. Resume or update \
+                                  the sandbox first if you only want to delete this session. sandbox: \
                                   owned-environment";
 
 /// The session lane's help, and its answer's, for a sandbox.
@@ -290,10 +288,9 @@ fn a_containers_count_retires_when_it_is_deleted_and_its_notice_stays(cx: &mut T
     assert_eq!(
         label_of(cx, "session-delete-consequence-a").as_deref(),
         Some(
-            "Delete this session and its checkout? This stops any processes still running in the session and closes \
-             its terminal tabs. A checkout another session still uses stays. If this is the last session in its \
-             container, the container goes too, with every process and file in it. This cannot be undone. container: \
-             owned-environment"
+            "Delete this session and its checkout? Running processes will stop and terminal tabs will close (if \
+             another session uses the same checkout, the files stay). If this is the last session in the container, \
+             the entire container and its files will be permanently deleted. container: owned-environment"
         )
     );
     test_support::click(cx, "prompt-confirm");
@@ -388,11 +385,10 @@ fn a_paused_containers_row_asks_the_whole_container_delete(cx: &mut TestAppConte
     assert_eq!(
         label_of(cx, "session-delete-consequence-a").as_deref(),
         Some(
-            "Farhelm cannot ask this container's own Farhelm to delete just this session, so this deletes the \
-             whole container: every session, running process, file, checkout and unpushed change in it, including \
-             sessions Farhelm does not list because they were started while it was not connected. This cannot be \
-             undone. Resuming or updating the container first lets Farhelm delete just this session. container: \
-             owned-environment"
+            "Farhelm can't reach this container to delete just this session, so deleting now will permanently remove \
+             the entire container — all sessions (including any started while disconnected), processes, files, and \
+             unpushed changes. Resume or update the container first if you only want to delete this session. \
+             container: owned-environment"
         )
     );
     assert_eq!(

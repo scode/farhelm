@@ -55,7 +55,7 @@ pub(in crate::terminal) const COPY_MAX_BYTES: u64 = 10_000_000;
 pub(super) const SKIPPED: &str = "Copy skipped: a newer copy was started";
 
 /// Why an image cannot be copied on Linux, whether the hover's path or the read's says so.
-const LINUX_IMAGE_REFUSAL: &str = "only text can be copied here; images can be copied on macOS";
+const LINUX_IMAGE_REFUSAL: &str = "only text can be copied on Linux (image copy is macOS-only)";
 
 /// The raster image extensions a copy recognizes, lower case. Each names one of GPUI's clipboard image formats
 /// ([`image_format`]); SVG is not here because it is text and copies as such, and AVIF is not because GPUI cannot put it
@@ -150,7 +150,7 @@ pub(super) fn classify(path: &str, bytes: Vec<u8>, platform: Platform) -> Result
         }
         if !has_signature(format, &bytes) {
             return Err(format!(
-                "the file is named as {} but its contents are not one",
+                "the file has {} extension, but its contents don't match",
                 format_name(format)
             ));
         }
@@ -164,18 +164,18 @@ pub(super) fn classify(path: &str, bytes: Vec<u8>, platform: Platform) -> Result
         .map_err(|_| "the file is not text or a supported image".into())
 }
 
-/// A format's name in a refusal, as the user knows it.
+/// A format's name with its article, as it reads before "extension" in a refusal.
 fn format_name(format: ImageFormat) -> &'static str {
     match format {
-        ImageFormat::Png => "a PNG image",
-        ImageFormat::Jpeg => "a JPEG image",
-        ImageFormat::Webp => "a WebP image",
-        ImageFormat::Gif => "a GIF image",
-        ImageFormat::Bmp => "a BMP image",
-        ImageFormat::Tiff => "a TIFF image",
-        ImageFormat::Ico => "an icon",
-        ImageFormat::Svg => "an SVG image",
-        ImageFormat::Pnm => "a Netpbm image",
+        ImageFormat::Png => "a PNG",
+        ImageFormat::Jpeg => "a JPEG",
+        ImageFormat::Webp => "a WebP",
+        ImageFormat::Gif => "a GIF",
+        ImageFormat::Bmp => "a BMP",
+        ImageFormat::Tiff => "a TIFF",
+        ImageFormat::Ico => "an ICO",
+        ImageFormat::Svg => "an SVG",
+        ImageFormat::Pnm => "a Netpbm",
     }
 }
 

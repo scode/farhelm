@@ -155,8 +155,8 @@ pub(crate) fn verification_note(info: &SessionInfo) -> &'static str {
     }
     match info.agent_kind.restart_readiness() {
         Some(RestartReadiness::GrokBuild) => {
-            " Farhelm must verify the saved records and the reporting process. Changes to Grok’s database or process \
-             layout can keep Restart unavailable until Farhelm supports them."
+            " Restart stays unavailable until Farhelm can confirm Grok's saved conversation. Updates to Grok can \
+             occasionally break this until Farhelm is updated."
         }
         None
         | Some(
@@ -186,7 +186,7 @@ pub(crate) fn offer_clause(
     // can actually take, even when the reason for the missing conversation is the same as on a newer session.
     let legacy = row.info.launch.launch_kind() == LaunchKind::Legacy;
     let words = match row.info.restart_offer {
-        RestartOffer::Resume => "restarting resumes this session's own conversation",
+        RestartOffer::Resume => "restarting resumes this conversation",
         RestartOffer::NotCaptured => {
             return not_captured_clause(
                 sentence,
@@ -201,22 +201,22 @@ pub(crate) fn offer_clause(
             );
         }
         RestartOffer::NoConversationReporting if legacy => {
-            "Farhelm has no conversation reporting for this session's agent. Use Replace with… to start it over"
+            "Farhelm can't resume conversations for this agent. Use Replace with… to start over"
         }
         RestartOffer::NoResumeCommand if legacy => {
-            "this session has no stored resume command. Use Replace with… to start it over"
+            "this session can't be resumed. Use Replace with… to start over"
         }
         RestartOffer::NoConversationReporting if row.info.launch.is_shell() => {
             "this shell has no conversation to resume, so Replace starts a fresh shell"
         }
         RestartOffer::NoConversationReporting => {
-            "Farhelm has no conversation reporting for this session's agent, so Replace starts it over"
+            "Farhelm can't resume conversations for this agent, so Replace starts over"
         }
         RestartOffer::NoResumeCommand if row.info.launch.launch_kind() == LaunchKind::Agent => {
-            "this agent launch has no stored resume command, so Replace starts it over"
+            "this session can't be resumed, so Replace starts over"
         }
         RestartOffer::NoResumeCommand => {
-            "this command launch did not opt into Resume, so it has no resume command and Replace starts it over"
+            "this command isn't configured for Resume, so use Replace to start over"
         }
     };
     if capitalize {
@@ -258,7 +258,7 @@ fn not_captured_clause(
             |name| format!("this {name} session"),
         );
         format!(
-            "Farhelm has no conversation it can resume for {session}; {pointer}, and {start_over}"
+            "Farhelm doesn't have a conversation to resume for {session}. {pointer}, or {start_over}"
         )
     } else {
         let readiness = kind
@@ -326,9 +326,8 @@ fn restart_with_pointer(kind: AgentKind) -> Option<&'static str> {
     match kind.stream_kind() {
         StreamKind::Grid => None,
         StreamKind::DirectAgent => Some(
-            "Restart with… in the Restart menu can restart this session on a conversation you name by ID, with a \
-             launch whose agent can continue it (if a start or Restart could not continue a conversation, its \
-             error names the ID)",
+            "Open the Restart menu and choose Restart with… to enter a conversation ID with an agent that can continue \
+             it (if an earlier start or restart failed, its error message includes the ID)",
         ),
     }
 }
@@ -412,7 +411,7 @@ pub(crate) struct Frozen {
 /// help says what it keeps.
 fn question(key: &str) -> Question<Frozen> {
     Question::new(
-        "Restart confirmation",
+        "Restart session",
         Answer::new(
             "Confirm restart",
             HoverHelp::tooltip(
@@ -584,7 +583,7 @@ mod tests {
         let running = json!({"state": "running"});
         assert_eq!(
             hover_help(&row(running.clone(), "resume", "claude")),
-            "Resume conversation — restarting resumes this session's own conversation."
+            "Resume conversation — restarting resumes this conversation."
         );
         assert_eq!(
             hover_help(&row(running.clone(), "not_captured", "codex")),
@@ -610,20 +609,19 @@ mod tests {
         );
         assert_eq!(
             hover_help(&row(running, "no_conversation_reporting", "generic")),
-            "Restart unavailable — Farhelm has no conversation reporting for this session's agent, so Replace starts \
-             it over."
+            "Restart unavailable — Farhelm can't resume conversations for this agent, so Replace starts over."
         );
         assert_eq!(
             hover_help(&row(json!({"state": "interrupted"}), "resume", "claude")),
             "Resume conversation — interrupted by a host reboot or a Farhelm update — restarting resumes this \
-             session's own conversation."
+             conversation."
         );
     }
 
     /// The words [`restart_with_pointer`] puts before Replace, as they read inside the explanation.
-    const POINTER: &str = "Restart with… in the Restart menu can restart this session on a conversation you name by \
-                           ID, with a launch whose agent can continue it (if a start or Restart could not continue \
-                           a conversation, its error names the ID), and Replace starts the session over";
+    const POINTER: &str = "Open the Restart menu and choose Restart with… to enter a conversation ID with an agent \
+                           that can continue it (if an earlier start or restart failed, its error message includes \
+                           the ID), or Replace starts the session over";
 
     /// A directly integrated agent's session whose plain Restart is not offered may keep a conversation that only
     /// Restart with, naming it on a launch whose agent can continue it, can get back to; an explanation that sent the
@@ -644,7 +642,7 @@ mod tests {
         let running = json!({"state": "running"});
         let exited = json!({"state": "exited", "exit_code": 0});
         let reason = format!(
-            "Farhelm has no conversation it can resume for this Antigravity (ACP) session; {POINTER}. (If you \
+            "Farhelm doesn't have a conversation to resume for this Antigravity (ACP) session. {POINTER}. (If you \
              expected Restart here, please send feedback from the Help (?) menu.)"
         );
         for state in [running.clone(), exited.clone()] {
@@ -768,7 +766,7 @@ mod tests {
             "ID at startup",
             "after the first reply",
             "on load",
-            "database or process layout",
+            "confirm Grok's saved conversation",
         ] {
             assert!(installed.contains(words), "{installed}");
         }

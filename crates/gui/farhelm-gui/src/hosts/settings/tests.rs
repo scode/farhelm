@@ -1359,7 +1359,7 @@ fn saves_on_the_host_wait_for_each_other_without_locking_the_folder(cx: &mut Tes
 /// same host without asking.
 #[gpui::test]
 fn each_permissions_help_follows_its_switch(cx: &mut TestAppContext) {
-    const ASKS: &str = "Farhelm asks you to confirm each of these launches on this host.";
+    const ASKS: &str = "Farhelm asks you to confirm each YOLO launch on this host.";
     let (mut helm, cx) = open_build_box(cx);
     // Words only that state's help reads, short of each help's whole text.
     let states: [(Stores, &[&str]); 3] = [
@@ -1367,8 +1367,8 @@ fn each_permissions_help_follows_its_switch(cx: &mut TestAppContext) {
             |_| {},
             &[
                 ASKS,
-                "does not let agents",
-                "also includes these session actions",
+                "must ask before managing sessions on this same host",
+                "(Already covered when \"Run farhelm commands without asking\" is on.)",
             ],
         ),
         (
@@ -1377,9 +1377,8 @@ fn each_permissions_help_follows_its_switch(cx: &mut TestAppContext) {
                 host.commands_without_asking = true;
             },
             &[
-                "start on this host without asking you to confirm",
-                "already covers these session actions",
-                "this switch keeps its own saved value",
+                "YOLO sessions on this host start without asking.",
+                "(Already covered because \"Run farhelm commands without asking\" is on.)",
             ],
         ),
         (
@@ -1388,7 +1387,7 @@ fn each_permissions_help_follows_its_switch(cx: &mut TestAppContext) {
                 host.commands_without_asking = true;
                 host.own_sessions_without_asking = true;
             },
-            &["rename, clone and delete sessions on this same host without asking you"],
+            &["can manage sessions on this same host without asking."],
         ),
     ];
     for (n, (stores, words)) in states.into_iter().enumerate() {
@@ -1669,7 +1668,7 @@ fn credentials_follow_permissions_on_an_ssh_host_only(cx: &mut TestAppContext) {
     let text = painted(cx);
     assert!(
         text.contains(
-            "Checkout folder and credentials save with Save; other changes save as you make them"
+            "Most changes save immediately. Click Save to apply checkout folder or credential changes."
         ),
         "{text}"
     );
@@ -1679,8 +1678,8 @@ fn credentials_follow_permissions_on_an_ssh_host_only(cx: &mut TestAppContext) {
     assert!(!drawn(cx, "host-settings-credentials"));
     assert!(
         painted(cx)
-            .contains("Checkout folder saves with Save; other changes save as you make them"),
-        "the local host keeps the old note"
+            .contains("Most changes save immediately. Click Save to apply a new checkout folder."),
+        "the local host keeps the non-credentials note"
     );
 }
 
@@ -1838,7 +1837,7 @@ fn save_report_after_first_contact(
 fn first_contact_before_a_save_reply_keeps_the_confirmation(cx: &mut TestAppContext) {
     assert_eq!(
         save_report_after_first_contact(cx, true, HostCredentialDelivery::Confirmed),
-        "Your choices were saved. Delivery was confirmed for that save."
+        "Saved and delivered before the host changed."
     );
 }
 
@@ -1847,7 +1846,7 @@ fn first_contact_before_a_save_reply_keeps_the_confirmation(cx: &mut TestAppCont
 fn first_contact_before_an_offline_save_reply_keeps_the_confirmation(cx: &mut TestAppContext) {
     assert_eq!(
         save_report_after_first_contact(cx, false, HostCredentialDelivery::Unconfirmed),
-        "Credentials saved. Delivery is unconfirmed."
+        "Credentials saved, but delivery to the host couldn't be confirmed."
     );
 }
 
@@ -1860,7 +1859,7 @@ fn first_contact_before_a_save_reply_keeps_the_delivery_warning(cx: &mut TestApp
             true,
             HostCredentialDelivery::Failed("the supervisor\u{202e} refused".into()),
         ),
-        "Your choices were saved. Farhelm couldn’t confirm delivery (the supervisor<U+202E> refused)."
+        "Credentials saved, but delivery couldn't be confirmed (the supervisor<U+202E> refused)."
     );
 }
 
@@ -1927,28 +1926,28 @@ fn a_done_save_says_whether_the_host_received_it(cx: &mut TestAppContext) {
             Some("the reconnect failed to deliver credentials"),
             HostCredentialDelivery::Unconfirmed,
             "host-credentials-saved",
-            "Credentials saved. Delivery is unconfirmed.",
+            "Credentials saved, but delivery to the host couldn't be confirmed.",
         ),
         (
             false,
             None,
             HostCredentialDelivery::Unconfirmed,
             "host-credentials-saved",
-            "Credentials saved. Delivery is unconfirmed.",
+            "Credentials saved, but delivery to the host couldn't be confirmed.",
         ),
         (
             true,
             None,
             HostCredentialDelivery::Unconfirmed,
             "host-credentials-saved",
-            "Credentials saved. Delivery is unconfirmed.",
+            "Credentials saved, but delivery to the host couldn't be confirmed.",
         ),
         (
             true,
             None,
             HostCredentialDelivery::Failed("the supervisor\u{202e} refused".into()),
             "host-credentials-undelivered",
-            "Your choices were saved. Farhelm couldn’t confirm delivery (the supervisor<U+202E> refused).",
+            "Credentials saved, but delivery couldn't be confirmed (the supervisor<U+202E> refused).",
         ),
     ] {
         // Each pass starts from nothing chosen, so its choices differ from what is stored and Save has work to do.
@@ -2001,7 +2000,7 @@ fn an_unreadable_save_reply_confirms_only_the_save(cx: &mut TestAppContext) {
     settle(cx);
     assert_eq!(
         label(cx, "host-credentials-saved").as_deref(),
-        Some("Credentials saved. Delivery is unconfirmed.")
+        Some("Credentials saved, but delivery to the host couldn't be confirmed.")
     );
     assert_eq!(drafted(cx), chosen());
 }

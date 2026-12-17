@@ -87,7 +87,7 @@ use crate::prompt::{self, Answer, Question};
 use crate::{session, theme, ticker};
 
 /// What a second tunnel action says while the session's first is still in flight (the old app's words).
-const BUSY: &str = "Another tunnel action is still waiting";
+const BUSY: &str = "Another tunnel action is already in progress";
 
 /// The notice's element id, and the bridge's selector for it.
 pub(crate) const NOTICE_ID: &str = "terminal-tunnel-notice";
@@ -893,8 +893,8 @@ fn save_consent(cx: &mut App, done: impl FnOnce(Result<(), HostText>, &mut App) 
 fn not_saved(not_started: Option<&NotStarted>) -> HostText {
     let reason = match not_started {
         Some(NotStarted::Busy(_)) => NotStarted::BUSY_REASON,
-        Some(NotStarted::Retired) => "the connection to the helm was reset. Try again.",
-        Some(NotStarted::Path(_)) => "Farhelm could not build the request.",
+        Some(NotStarted::Retired) => "connection reset. Try again.",
+        Some(NotStarted::Path(_)) => "couldn't send the request.",
         None => "Farhelm is disconnected from the helm. Try again after it reconnects.",
     };
     HostText::from_host(format!("Not saved: {reason}"))
@@ -992,7 +992,9 @@ fn refusal_line(reason: &HostText) -> HostSentence {
 pub(crate) fn consent_question() -> Question<()> {
     let allow = Answer::new(
         "Allow tunnels",
-        HoverHelp::tooltip("Allow tunnels from remote sessions; Settings can turn them off again"),
+        HoverHelp::tooltip(
+            "Allow tunnels from remote sessions. You can turn them off anytime in Settings.",
+        ),
         Tier::Primary,
     );
     // A plain string paints the words but gives GPUI no accessibility node. Give each paragraph its own label,
@@ -1002,12 +1004,12 @@ pub(crate) fn consent_question() -> Question<()> {
     Question::new("Allow tunnels from remote sessions?", allow, ())
         .summary(paragraph(
             "tunnel-trust",
-            "Remote pages share this Mac's local browser trust",
+            "Tunneled pages run as local sites on this Mac",
         ))
         .line(paragraph(
             "tunnel-cookies",
             "A remote page opened through a tunnel runs at 127.0.0.1 on this Mac. It can read cookies set by other \
-             services on 127.0.0.1; different ports do not keep those cookies separate.",
+             services on 127.0.0.1, because browsers share cookies across ports.",
         ))
         .line(paragraph(
             "tunnel-local-access",
@@ -1052,14 +1054,14 @@ pub(crate) fn assert_accessible_warning(cx: &mut gpui::VisualTestContext) {
         (
             "tunnel-trust",
             Role::Label,
-            "Remote pages share this Mac's local browser trust",
+            "Tunneled pages run as local sites on this Mac",
         ),
         ("prompt-body-stop", Role::Region, "Tunnel risks"),
         (
             "tunnel-cookies",
             Role::Label,
             "A remote page opened through a tunnel runs at 127.0.0.1 on this Mac. It can read cookies set by other \
-             services on 127.0.0.1; different ports do not keep those cookies separate.",
+             services on 127.0.0.1, because browsers share cookies across ports.",
         ),
         (
             "tunnel-local-access",
@@ -1163,7 +1165,7 @@ fn notice_element(
                 Button::new(
                     "terminal-tunnel-notice-dismiss",
                     "Dismiss",
-                    place_help(HoverHelp::tooltip("Put this message away")),
+                    place_help(HoverHelp::tooltip("Dismiss this message")),
                     Role::Button,
                 )
                 .on_click(move |_, _, cx| {
@@ -1352,7 +1354,7 @@ impl Render for TunnelList {
                 div()
                     .text_size(px(11.))
                     .text_color(theme::color(palette.fg_1))
-                    .child("Local listeners stay open while the host is offline"),
+                    .child("Open tunnels stay active even if the host goes offline"),
             );
         let rows = listeners.iter().map(|listener| {
             let sentence = HostSentence::new(format!("session-tunnel-mapping-{}", listener.id))
@@ -1401,7 +1403,7 @@ impl Render for TunnelList {
             CLOSE_ALL_ID,
             Icon::Close,
             if closing { "Closing…" } else { "Close all" },
-            HoverHelp::tooltip("Close every tunnel listed here, one after another").beside_menu(),
+            HoverHelp::tooltip("Close all open tunnels").beside_menu(),
             // A button drawn as a menu command, as the old one was: the list is a group, not a menu.
             Role::Button,
         )

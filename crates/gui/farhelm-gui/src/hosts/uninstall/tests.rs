@@ -202,7 +202,7 @@ fn work(cx: &mut VisualTestContext) -> Option<Work> {
 }
 
 /// The full sentence the removal notice names `build-box`'s removal with: its accessible name and hover.
-const NOTICE: &str = "Farhelm was removed from build-box; its data remains in /home/dev/.local/state/farhelm on \
+const NOTICE: &str = "Farhelm was removed from build-box. Its data is still in /home/dev/.local/state/farhelm on \
                       that host.";
 
 // ---- The whole path --------------------------------------------------------------------------------------------------
@@ -269,7 +269,7 @@ fn the_menus_uninstall_plans_asks_runs_and_leaves_a_notice(cx: &mut TestAppConte
     );
     assert_eq!(
         label(cx, "host-run-title-2").as_deref(),
-        Some("Uninstall provisioning Running"),
+        Some("Host uninstall Running"),
         "the running row opens once"
     );
     assert_eq!(
@@ -417,9 +417,7 @@ fn a_plan_without_its_steps_opens_nothing_and_says_it_could_not_be_read(cx: &mut
     assert!(!any_open(cx), "no confirmation");
     let line = label(cx, "host-error-2").unwrap_or_default();
     assert!(
-        line.starts_with(
-            "the helm's answer to POST /api/hosts/[host]/uninstall could not be read: "
-        ),
+        line.starts_with("Couldn't read the helm's response to POST /api/hosts/[host]/uninstall: "),
         "{line}"
     );
 }
@@ -550,7 +548,7 @@ fn a_failed_run_withdraws_the_notice_and_uninstall_continues_it(cx: &mut TestApp
     settle(cx);
     assert_eq!(
         label(cx, "host-run-title-2").as_deref(),
-        Some("Uninstall provisioning Failed")
+        Some("Host uninstall Failed")
     );
 
     let confirm = confirm_uninstall(&mut helm, cx);
@@ -570,7 +568,7 @@ fn a_failed_run_withdraws_the_notice_and_uninstall_continues_it(cx: &mut TestApp
     settle(cx);
     assert_eq!(
         label(cx, "host-run-title-2").as_deref(),
-        Some("Uninstall provisioning Failed"),
+        Some("Host uninstall Failed"),
         "the premise: the store still shows the failed run while the continuation is owed its notice"
     );
     // The helm's order: the run is pushed before the reply that accepts it.

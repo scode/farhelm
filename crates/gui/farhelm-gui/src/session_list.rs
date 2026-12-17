@@ -1457,7 +1457,7 @@ const HEADING_ACTIONS_GAP: f32 = 4.;
 pub(crate) enum CountLine {
     /// "N" for a complete list, "N of M" for a narrowed one (N matched, M is the whole fleet).
     Count(String),
-    /// "Showing N of M sessions — could not read the list to the end".
+    /// "Showing N of M sessions (list truncated)".
     Cut(String),
 }
 
@@ -1470,11 +1470,11 @@ pub(crate) fn count_line(meta: &CollectionMeta, shown: usize) -> CountLine {
         (false, None) => CountLine::Count(complete_count(counts.total, None)),
         (false, Some(matching)) => CountLine::Count(complete_count(matching, Some(counts.total))),
         (true, None) => CountLine::Cut(format!(
-            "Showing {shown} of {} sessions — could not read the list to the end",
+            "Showing {shown} of {} sessions (list truncated)",
             counts.total
         )),
         (true, Some(matching)) => CountLine::Cut(format!(
-            "Showing {shown} of {matching} matching sessions ({} in all) — could not read the list to the end",
+            "Showing {shown} of {matching} matching sessions ({} total; list truncated)",
             counts.total
         )),
     }

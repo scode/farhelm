@@ -135,7 +135,9 @@ pub(crate) fn build_placement_controls(
         let mut group = RadioGroup::new(
             "templates-runs-on",
             "Runs on",
-            HoverHelp::tooltip("Runs on: an existing host, or a new disposable environment for each session from this template"),
+            HoverHelp::tooltip(
+                "Run on an existing host, or create a new container or sandbox for each session.",
+            ),
             Role::Group,
         )
         .option(RadioOption::new(
@@ -174,7 +176,7 @@ pub(crate) fn build_placement_controls(
         return controls;
     };
     let words = ProviderUi(target.provider());
-    let help = HoverHelp::tooltip("Recipe: the software and credentials for the new environment");
+    let help = HoverHelp::tooltip("Software and credentials for the new container or sandbox.");
     let options = recipes.iter().map(|recipe| {
         let (listing, refusal) = match mode {
             PlacementMode::Authoring => (None, words.base_refusal(recipe)),
@@ -207,7 +209,7 @@ pub(crate) fn build_placement_controls(
     )
     .options(options)
     .placeholder("Choose a recipe")
-    .retained("Unavailable recipe (retained)", help)
+    .retained("Unavailable recipe", help)
     .on_choose(move |value, window, cx| {
         edit_recipe(PlacementEdit::Recipe(value.to_string()), window, cx);
     });
@@ -220,9 +222,7 @@ pub(crate) fn build_placement_controls(
     controls.recipe = Some(recipe.compact());
 
     if let Some(chosen) = target.place().container_host() {
-        let help = HoverHelp::tooltip(
-            "Container host: rootless Podman creates the container on this machine",
-        );
+        let help = HoverHelp::tooltip("The host where Podman will create and run this container.");
         let options = container_hosts.into_iter().map(|(host, reason)| {
             let mut label = HostSentence::new(format!("{prefix}-container-host-option"))
                 .host(&display_name(host));
@@ -246,7 +246,7 @@ pub(crate) fn build_placement_controls(
         )
         .options(options)
         .chosen(chosen.to_string())
-        .retained("Unavailable host (retained)", help)
+        .retained("Unavailable host", help)
         .on_choose(move |value, window, cx| {
             if let Ok(host) = value.parse() {
                 edit(PlacementEdit::ContainerHost(host), window, cx);
@@ -276,7 +276,7 @@ pub(crate) fn destination_choice(
         .option(
             RadioOption::new(
                 "Folder",
-                HoverHelp::tooltip("Folder: start in an existing folder on this host"),
+                HoverHelp::tooltip("Start in an existing folder on this host"),
                 DestinationKind::Folder,
             )
             .icon(Icon::Folder),
@@ -285,7 +285,7 @@ pub(crate) fn destination_choice(
             RadioOption::new(
                 "Managed checkout",
                 HoverHelp::tooltip(
-                    "Managed checkout: Farhelm clones a repository into a new folder for this session",
+                    "Farhelm clones a repository into a new folder for this session",
                 ),
                 DestinationKind::Checkout,
             )

@@ -132,10 +132,7 @@ fn a_delete_whose_checkout_was_not_archived_shows_the_helms_words_in_the_band(
         .expect("the band draws its Dismiss");
     assert_eq!(dismiss.label.as_deref(), Some("Dismiss"));
     assert_eq!(dismiss.role, Some(gpui::Role::Button));
-    assert_eq!(
-        hover_help(cx, DISMISS_ID).as_deref(),
-        Some("Dismiss: hide this notice")
-    );
+    assert_eq!(hover_help(cx, DISMISS_ID).as_deref(), Some("Dismiss"));
 }
 
 /// A Delete with nothing to report must not put up an empty band: the band exists for the one outcome R-74JV4 says

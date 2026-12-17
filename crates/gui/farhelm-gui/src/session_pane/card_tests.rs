@@ -272,8 +272,7 @@ fn a_direct_agents_recovery_card_points_to_restart_with_before_replace(cx: &mut 
         row.value["restart_offer"] = json!("not_captured");
     }
     let main = open_main(cx, state);
-    let lead = "A host reboot or a Farhelm update ended this session's agent. Farhelm will wait for you to choose \
-                Replace — ";
+    let lead = "A host reboot or a Farhelm update ended this session's agent. Choose Replace to continue — ";
     let invitation =
         " (If you expected Restart here, please send feedback from the Help (?) menu.)";
     assert_eq!(
@@ -284,10 +283,10 @@ fn a_direct_agents_recovery_card_points_to_restart_with_before_replace(cx: &mut 
     assert_eq!(
         label_of(main.cx, CARD),
         Some(format!(
-            "{lead}Farhelm has no conversation it can resume for this Antigravity (ACP) session; Restart with… in the \
-             Restart menu can restart this session on a conversation you name by ID, with a launch whose agent can \
-             continue it (if a start or Restart could not continue a conversation, its error names the ID), and \
-             Replace starts the session over.{invitation}"
+            "{lead}Farhelm doesn't have a conversation to resume for this Antigravity (ACP) session. Open the Restart \
+             menu and choose Restart with… to enter a conversation ID with an agent that can continue it (if an \
+             earlier start or restart failed, its error message includes the ID), or Replace starts the session \
+             over.{invitation}"
         ))
     );
     assert!(
@@ -455,7 +454,7 @@ fn missing_terminal_opens_on_recovery_until_the_host_reports_one(cx: &mut TestAp
     assert!(
         label_of(main.cx, CARD)
             .unwrap()
-            .starts_with("This session's terminal is gone")
+            .starts_with("This session's terminal is no longer running")
     );
     assert_eq!(focused_id(main.cx).as_deref(), Some(CARD));
     assert!(drawn(main.cx, "session-card-restart"));
@@ -1094,7 +1093,7 @@ fn cursor_recovery_requires_replace_with(cx: &mut TestAppContext) {
     );
     for (row, cause) in [
         ("session-row-a", "host reboot"),
-        ("session-row-b", "terminal is gone"),
+        ("session-row-b", "terminal is no longer running"),
     ] {
         test_support::click(main.cx, row);
         let explanation =
@@ -1153,7 +1152,7 @@ fn old_grok_recovery_explains_both_restart_refusals(cx: &mut TestAppContext) {
     );
     for (row, cause) in [
         ("session-row-a", "host reboot"),
-        ("session-row-b", "terminal is gone"),
+        ("session-row-b", "terminal is no longer running"),
     ] {
         test_support::click(main.cx, row);
         let explanation =
@@ -1198,7 +1197,7 @@ fn a_saved_cursor_launch_needs_an_edit_in_the_row_and_header(cx: &mut TestAppCon
     assert!(drawn(main.cx, CARD));
     let help = hover(main.cx, "session-header-restart").expect("an unavailable action says why");
     assert!(
-        help.contains("no longer offers") && help.contains("Replace with"),
+        help.contains("no longer supports") && help.contains("Replace with"),
         "{help}"
     );
     test_support::click(main.cx, "session-header-restart");
@@ -1211,13 +1210,13 @@ fn a_saved_cursor_launch_needs_an_edit_in_the_row_and_header(cx: &mut TestAppCon
     ] {
         let help = hover(main.cx, item).expect("the disabled menu item gives a way out");
         assert!(
-            help.contains("no longer offers") && help.contains("Replace with"),
+            help.contains("no longer supports") && help.contains("Replace with"),
             "{help}"
         );
         assert!(!takes_clicks(main.cx, item), "{item}");
     }
     test_support::keys(main.cx, "escape");
-    check_cannot_copy(&mut main, "no longer offers");
+    check_cannot_copy(&mut main, "no longer supports");
 }
 
 /// A captured conversation and resume command allow Restart but can't reconstruct a fresh launch. Plain
@@ -1232,7 +1231,7 @@ fn a_resumable_legacy_session_offers_restart_but_only_edited_replacement(cx: &mu
     assert!(takes_clicks(main.cx, "session-card-restart"));
     assert!(takes_clicks(main.cx, "session-card-replace-with"));
     assert!(!drawn(main.cx, "session-card-replace"));
-    check_cannot_copy(&mut main, "before launch kinds");
+    check_cannot_copy(&mut main, "older version of Farhelm");
     test_support::keys(main.cx, "escape");
     assert!(!drawn(main.cx, "session-menu"));
     test_support::click(main.cx, "session-card-restart");
@@ -1298,7 +1297,7 @@ fn a_legacy_sessions_card_offers_replace_with_in_place_of_replace(cx: &mut TestA
     let help =
         hover(main.cx, "session-header-restart").expect("Restart points to an available action");
     assert!(
-        help.contains("no stored resume command") && help.contains("Replace with"),
+        help.contains("can't be resumed") && help.contains("Replace with"),
         "{help}"
     );
 }

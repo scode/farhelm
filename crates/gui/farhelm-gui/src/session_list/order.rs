@@ -84,11 +84,11 @@ use crate::theme::{self, metrics};
 pub(crate) const TITLE_ID: &str = "session-order";
 
 /// The title's hover help, the old toggle's `data-tooltip`.
-pub(crate) const TITLE_HELP: &str = "Sort: the order of the session list, shared by every client";
+pub(crate) const TITLE_HELP: &str = "Sort order and row density (synced across windows)";
 
 /// The menu's header, the old `MenuHeader`'s words: the orders and Compact, the density.
 pub(crate) const MENU_TITLE: &str = "Session list";
-pub(crate) const MENU_SUMMARY: &str = "Order and density, shared by every client";
+pub(crate) const MENU_SUMMARY: &str = "Order and density (synced across windows)";
 
 /// The Compact item's element id, label and description (which is its hover help too), the old `Choice::Compact`'s.
 pub(crate) const COMPACT_ID: &str = "session-order-compact";

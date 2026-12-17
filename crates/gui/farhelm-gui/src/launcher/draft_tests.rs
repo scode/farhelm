@@ -220,7 +220,7 @@ fn switching_to_an_agent_without_the_shown_mode_raises_the_banner() {
     assert_eq!(escalation.after, Some(LaunchPermission::Yolo));
     assert_eq!(
         escalation.message(),
-        "Permission changed: Guarded → YOLO, because Pi does not support Guarded."
+        "Permissions changed: Guarded → YOLO (Pi doesn't support Guarded)."
     );
     assert_eq!(*escalation.undo, before);
 }
@@ -291,7 +291,7 @@ fn the_first_agent_escalates_only_a_deliberate_choice() {
     assert_eq!(
         edit.notice.as_deref(),
         Some(
-            "The selected permission is unavailable for this harness, so it was replaced by YOLO, this harness's default"
+            "Permissions switched to YOLO (this agent's default) because the previous mode isn't available."
         ),
         "the first agent still says what it did to a deliberate choice"
     );
@@ -364,7 +364,7 @@ fn a_switch_clears_what_the_new_agent_cannot_use_and_says_so() {
     assert_eq!(draft.agent.model, None);
     assert_eq!(
         edit.notice.as_deref(),
-        Some("The selected model is not in this harness's Farhelm offering, so it was cleared")
+        Some("Cleared model because this agent doesn't support it.")
     );
 
     let mut unread = new_draft();
@@ -384,7 +384,7 @@ fn a_switch_clears_what_the_new_agent_cannot_use_and_says_so() {
 fn an_agent_switch_lands_on_a_permission_the_new_agent_offers() {
     use LaunchHarness::{Goose, Pi};
     use LaunchPermission::{Approve, Chat, SmartApprove, Yolo};
-    const REPLACED: &str = "The selected permission is unavailable for this harness, so it was replaced by YOLO, this harness's default";
+    const REPLACED: &str = "Permissions switched to YOLO (this agent's default) because the previous mode isn't available.";
     let pi_model = |id: &str| LaunchCatalogModel {
         id: id.into(),
         family: id.into(),
@@ -599,9 +599,7 @@ fn model_choices_follow_their_owning_agent() {
     assert_eq!(draft.agent.effort, None, "Claude's model offers only High");
     assert_eq!(
         edit.notice.as_deref(),
-        Some(
-            "The selected effort is not in Farhelm's offering for that model or harness, so it was cleared"
-        ),
+        Some("Cleared effort because this agent doesn't support it."),
         "the picked model is kept, so only the effort is reported"
     );
 
@@ -622,7 +620,7 @@ fn model_choices_follow_their_owning_agent() {
     );
     assert_eq!(
         pick.notice.as_deref(),
-        Some("The selected effort is not in Farhelm's offering for that model, so it was cleared")
+        Some("Cleared effort because that model doesn't support it.")
     );
     draft.choose_effort(Some(LaunchEffort::High));
     draft.choose_default_model();
@@ -799,7 +797,7 @@ fn restart_with_refuses_to_switch_agents() {
     let edit = draft.choose_harness(LaunchHarness::Claude, None, None);
     assert_eq!(
         edit.notice.as_deref(),
-        Some("Agent type cannot change here: this dialog keeps the session's agent type")
+        Some("Restart keeps the session's current agent.")
     );
     assert!(!edit.switched_agent);
     let catalog = catalog();

@@ -1205,13 +1205,13 @@ impl SettingsDialog {
         .line(unsaved)
         .cancel_answer(Answer::new(
             "Keep editing",
-            HoverHelp::tooltip("Stay in Settings with this draft"),
+            HoverHelp::tooltip("Stay in Settings and keep editing"),
             Tier::Neutral,
         ))
         .alternative(
             Answer::new(
                 "Discard",
-                HoverHelp::tooltip("Close Settings without saving the drafts"),
+                HoverHelp::tooltip("Close Settings without saving your changes"),
                 Tier::Ghost,
             ),
             move |approved, window, cx| {

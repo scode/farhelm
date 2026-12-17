@@ -92,8 +92,8 @@ impl Agent {
                 url: "Claude Code base URL",
                 token: "Claude Code endpoint token",
                 token_id: "recipe-claude-token",
-                help: "Farhelm supplies the recipe's credentials to new sessions and terminals on this host. Restart a \
-                       running session to pick up a replacement.",
+                help: "Applied to new Claude Code sessions and terminals. Restart a running session to pick up \
+                       changes.",
             },
             Agent::Codex => AgentWords {
                 label: "Codex",
@@ -104,8 +104,7 @@ impl Agent {
                 url: "Codex base URL",
                 token: "Codex endpoint token",
                 token_id: "recipe-codex-token",
-                help: "Farhelm supplies API endpoint credentials when it launches a Codex session. Restart a running \
-                       session to pick up a replacement.",
+                help: "Applied when starting a Codex session. Restart a running session to pick up changes.",
             },
         }
     }
@@ -367,7 +366,7 @@ impl Editor {
                         words.url,
                         format!("{}-url", words.id),
                         &choice.url,
-                        "The endpoint's base URL; a tunnel's sandbox port works here",
+                        "Endpoint base URL (can point to a tunnel port, such as http://127.0.0.1:8080)",
                         true,
                         self.host.has_back() && choice.url.text(cx) != saved_endpoint.base_url,
                         cx,
@@ -440,8 +439,8 @@ impl Editor {
                 .flex_col()
                 .gap(px(LABEL_GAP))
                 .child(choices::help(
-                    "Choose how each agent authenticates. An API endpoint's base URL can point at a tunnel's sandbox \
-                     port, such as http://127.0.0.1:8080. Saved tokens are in Settings → Credentials.",
+                    "Choose how each agent signs in. An API endpoint URL can point to a tunnel port, such as \
+                     http://127.0.0.1:8080.",
                     cx,
                 ))
                 .children(Agent::ALL.map(|agent| self.agent_block(agent, cx)))

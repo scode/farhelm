@@ -64,9 +64,9 @@ pub(crate) fn words(state: &HostStateView) -> &'static str {
         HostStateView::TensorlakeChanging { direction, .. } => changing_words(*direction),
         HostStateView::Suspended { .. } => "Suspended",
         HostStateView::Stopped { .. } => "Stopped",
-        HostStateView::Retired { .. } => "Retired",
+        HostStateView::Retired { .. } => "Disconnected",
         HostStateView::Deleting { failure: None } => "Deleting…",
-        HostStateView::Deleting { failure: Some(_) } => "Deleting failed",
+        HostStateView::Deleting { failure: Some(_) } => "Delete failed",
     }
 }
 
@@ -97,7 +97,7 @@ pub(crate) fn asked_ago(host: &HostView, now: SystemTime) -> Option<String> {
     });
     let seconds = now.saturating_sub(requested_at).max(0) / 1_000;
     Some(format!(
-        "asked {} {seconds} s ago",
+        "asked {} {seconds}s ago",
         ProviderUi(provider).lifecycle_asked()
     ))
 }
@@ -238,9 +238,8 @@ pub(crate) fn hover(state: &HostStateView) -> SharedString {
             .text("This host runs Farhelm ")
             .host(&pushed(build_version))
             .text(format!(
-                ", which is newer than this helm's {} (both speak protocol {}); update the helm",
+                ", which is newer than your helm ({}). Update Farhelm on this machine.",
                 farhelm_proto::BUILD_VERSION,
-                farhelm_proto::PROTOCOL_VERSION,
             ))
             .accessible_name(),
         HostStateView::VersionSkew {
@@ -253,10 +252,12 @@ pub(crate) fn hover(state: &HostStateView) -> SharedString {
             .text("This host runs Farhelm ")
             .host(&pushed(peer_build))
             .text(format!(
-                " (protocol {peer_protocol}), which is newer than this helm's "
+                " (protocol {peer_protocol}), which is newer than your helm ("
             ))
             .host(&pushed(our_build))
-            .text(format!(" (protocol {our_protocol}); update the helm"))
+            .text(format!(
+                ", protocol {our_protocol}). Update Farhelm on this machine."
+            ))
             .accessible_name(),
         _ => words(state).into(),
     }
@@ -400,7 +401,7 @@ fn tunnel_lines<'a>(
             reason: Some(reason),
             delay_secs,
         } => line(0)
-            .text(format!("Tunnels failed; retrying in {delay_secs}s: "))
+            .text(format!("Tunnels failed (retrying in {delay_secs}s): "))
             .host(&pushed(reason)),
         TunnelState::Retrying { reason: None, .. } => line(0).text("Tunnels connecting…"),
     };
@@ -444,7 +445,7 @@ pub(crate) fn host_evidence(
             },
             Some(provider),
         ) => line.text(format!(
-            "Asked {} to {} at {}; waiting for confirmation",
+            "Asked {} to {} at {}. Waiting for confirmation.",
             ProviderUi(provider).lifecycle_asked(),
             lifecycle_infinitive(direction, *starting),
             local_time::stamp(requested_at / 1000, zone)
@@ -486,15 +487,13 @@ pub(crate) fn evidence(
                 ConnectionStage::WaitingForHello => "waiting for the supervisor to answer…",
                 ConnectionStage::SettingUp => "finishing connection setup…",
             };
-            let lead = if *attempt == 0 {
-                format!("The first connection attempt: {progress}")
-            } else {
-                format!("Attempt {attempt}: {progress}")
-            };
+            let attempt = (*attempt).max(1);
+            let lead = format!("Attempt {attempt}: {progress}");
             match last_error {
                 Some(error) => line
-                    .text(format!("{lead}; the last one failed: "))
-                    .host(&pushed(error)),
+                    .text(format!("{lead} (last error: "))
+                    .host(&pushed(error))
+                    .text(")"),
                 None => line.text(lead),
             }
         }
@@ -523,16 +522,16 @@ pub(crate) fn evidence(
         } => {
             let line = line.text("Farhelm ").mono(&pushed(build_version));
             let line = match identity {
-                Some(identity) => line.text("; identity ").mono(&install_id(identity)),
-                None => line.text("; no identity reported"),
+                Some(identity) => line.text(" · ID ").mono(&install_id(identity)),
+                None => line.text(" · no ID reported"),
             };
-            let line = line.text("; ");
+            let line = line.text(" · ");
             match refresh {
-                RefreshView::Pending => line.text("the first session refresh is still in flight"),
+                RefreshView::Pending => line.text("loading sessions…"),
                 RefreshView::Ok { sessions: 1 } => line.text("1 session"),
                 RefreshView::Ok { sessions } => line.text(format!("{sessions} sessions")),
                 RefreshView::Failed { error } => line
-                    .text("the last session refresh failed, so its sessions are last-known: ")
+                    .text("couldn't refresh sessions (showing last known list): ")
                     .host(&pushed(error)),
             }
         }
@@ -543,17 +542,19 @@ pub(crate) fn evidence(
             our_build,
             ..
         } => line
-            .text(format!("The host speaks protocol {peer_protocol} (Farhelm "))
+            .text("Host runs Farhelm ")
             .mono(&pushed(peer_build))
-            .text(format!("); this helm speaks {our_protocol} (Farhelm "))
+            .text(format!(
+                " (protocol {peer_protocol}), but this helm runs Farhelm "
+            ))
             .mono(&pushed(our_build))
-            .text(")"),
+            .text(format!(" (protocol {our_protocol}).")),
         HostStateView::IdentityMismatch { recorded, reported } => line
-            .text("Recorded as install ")
+            .text("Expected host ID ")
             .host(&install_id(recorded))
-            .text("; the destination now reports ")
+            .text(", but this address now reports ")
             .host(&install_id(reported))
-            .text(", so nothing is connected until this is decided"),
+            .text(". Farhelm won't connect until you adopt the new host or fix the address."),
         HostStateView::OwnedElsewhere { owner, .. } => {
             let line = line.text("Helm ").mono(&pushed(&owner.tag));
             if owner.connected {
@@ -564,38 +565,40 @@ pub(crate) fn evidence(
         }
         HostStateView::IdentityUnverified { recorded } => line
             .text(
-                "The host answered without an identity, so this helm cannot confirm it is still the install \
-                 recorded as ",
+                "This host didn't report a host ID, so Farhelm can't verify it matches the expected host (",
             )
-            .host(&install_id(recorded)),
+            .host(&install_id(recorded))
+            .text(")."),
         HostStateView::Duplicate { twin: id, identity } => {
-            let line = line.text("This entry reaches install ").host(&install_id(identity));
             let line = match twin(*id) {
                 Some(name) => line
-                    .text(", which the entry ")
-                    .host(&name)
-                    .text(" already holds"),
-                None => line.text(format!(", which another entry (host {id}) already holds")),
+                    .text("This address points to the same machine as ")
+                    .host(&name),
+                None => line.text(format!(
+                    "This address points to the same machine as host {id}"
+                )),
             };
-            line.text(", so nothing is connected through this one")
+            line.text(" (host ID ")
+                .host(&install_id(identity))
+                .text("), so Farhelm didn't connect it again.")
         }
         HostStateView::Retired { reason } => {
             if reason.trim().is_empty() {
-                line.text("No connection actor is running for this entry")
+                line.text("Farhelm stopped trying to connect to this host.")
             } else {
                 line.host(&pushed(reason))
             }
         }
-        HostStateView::SignInNeeded => line.text("SSH sign-in ended while the host was asking for an answer"),
+        HostStateView::SignInNeeded => {
+            line.text("SSH sign-in ended before you answered the host's prompt.")
+        }
         // A host with a provider gets its provider's words ([`host_evidence`]); these are the old app's words without
         // one, for the unavailable session card, which words its host's phase from the state alone.
-        HostStateView::Deleting { failure: None } => {
-            line.text("Farhelm is deleting this host's environment")
-        }
+        HostStateView::Deleting { failure: None } => line.text("Deleting this host…"),
         HostStateView::Deleting {
             failure: Some(reason),
         } => line
-            .text("Deleting this host's environment failed: ")
+            .text("Failed to delete this host: ")
             .host(&pushed(reason)),
         HostStateView::Suspended {
             observed_at,
@@ -603,11 +606,11 @@ pub(crate) fn evidence(
             resume_failed,
         } => {
             let line = line.text(format!(
-                "Suspension {} at {}",
+                "{} at {}",
                 if suspended_by_farhelm_at.is_some() {
-                    "completed from Farhelm"
+                    "Suspended by Farhelm"
                 } else {
-                    "noticed"
+                    "Found suspended"
                 },
                 local_time::stamp(suspended_by_farhelm_at.unwrap_or(*observed_at) / 1000, zone)
             ));
@@ -621,7 +624,7 @@ pub(crate) fn evidence(
             requested_at,
             ..
         } => line.text(format!(
-            "Asked the environment provider to {} at {}; waiting for confirmation",
+            "Requested {} at {}. Waiting for confirmation.",
             lifecycle_infinitive(direction, false),
             local_time::stamp(requested_at / 1000, zone)
         )),
@@ -630,9 +633,9 @@ pub(crate) fn evidence(
             waiting_for_place,
         } => {
             let line = line.text(if *waiting_for_place {
-                "The environment is stopped; waiting for its container host to reconnect."
+                "Container is stopped. Waiting for its container host to reconnect."
             } else {
-                "The environment is stopped. Resume starts it again; its files remain."
+                "Container is stopped. Resume to start it again — your files are kept."
             });
             match start_failed {
                 Some(reason) => line.text(" Start failed: ").host(&pushed(reason)),
@@ -660,10 +663,10 @@ pub(crate) fn remedy(
 ) -> Option<HostSentence> {
     match state {
         HostStateView::Connecting { stage: ConnectionStage::WaitingForSignIn, .. } => {
-            Some(line.text("The host is waiting for an answer to its SSH sign-in question"))
+            Some(line.text("Answer the SSH sign-in prompt to continue."))
         }
         HostStateView::Unreachable { cause, .. } if cause == LOCAL_SUPERVISOR_NOT_RUNNING => {
-            Some(line.text("Quit Farhelm and open it again; it starts this machine's supervisor when it opens"))
+            Some(line.text("Quit and reopen Farhelm to start the local supervisor."))
         }
         HostStateView::Unreachable { .. }
         | HostStateView::Connecting { .. }
@@ -677,27 +680,31 @@ pub(crate) fn remedy(
             (!remediation.trim().is_empty()).then(|| line.host(&pushed(remediation)))
         }
         HostStateView::IdentityMismatch { .. } => Some(line.text(
-            "Adopt the identity the host reports, or fix the destination; adopting resets all five of this host's \
-             permissions to asking and clears any credentials chosen in its settings",
+            "Choose Adopt from this host's menu, or fix its SSH destination in Host settings. Adopting resets \
+             this host's permissions to ask and clears its saved credentials.",
         )),
         HostStateView::OwnedElsewhere { .. } => Some(line.text(
             "Use Take over in Hosts to manage this host and its sessions from this Farhelm.",
         )),
         HostStateView::IdentityUnverified { .. } => Some(line.text(
-            "Fix the host so it reports its identity, or retarget or remove this entry — it is re-probed meanwhile, \
-             so a host that starts identifying itself again recovers on its own",
+            "Fix or update Farhelm on this host, change its SSH destination, or remove it. Farhelm keeps \
+             retrying and will reconnect automatically once it reports its ID again.",
         )),
         HostStateView::Duplicate { twin: id, .. } => Some(match twin(*id) {
             Some(name) => line
                 .text("Remove ")
                 .host(&name)
-                .text(" or change this entry's destination, then press Retry"),
-            None => line.text("Remove the other entry or change this entry's destination, then press Retry"),
+                .text(" or change this host's SSH destination, then choose Retry."),
+            None => line.text(
+                "Remove the other host or change this host's SSH destination, then choose Retry.",
+            ),
         }),
         HostStateView::Retired { .. } => {
-            Some(line.text("Retry to start a fresh connection actor for this entry"))
+            Some(line.text("Choose Retry from this host's menu to reconnect."))
         }
-        HostStateView::SignInNeeded => Some(line.text("Retry in Hosts to start another SSH sign-in")),
-        HostStateView::Deleting { failure: Some(_) } => Some(line.text("Retry to delete it again")),
+        HostStateView::SignInNeeded => Some(line.text("Choose Retry in Hosts to sign in again.")),
+        HostStateView::Deleting { failure: Some(_) } => {
+            Some(line.text("Choose Retry to try deleting it again."))
+        }
     }
 }

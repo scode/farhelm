@@ -209,9 +209,9 @@ fn remove_asks_naming_the_host_its_destination_and_what_removal_keeps(cx: &mut T
     for shown in [
         "Connected · Farhelm 0.0.0-unreleased",
         "dev@build-box",
-        "Farhelm will forget this host. Its supervisor and sessions keep running, and adding the destination again \
-         finds them.",
-        "Undo \"don't ask again\" with the gear at the foot of the navigation rail",
+        "Farhelm will remove this host from your list. Its supervisor and sessions keep running, and you can add \
+         the host again anytime to reconnect.",
+        "Change \"don't ask again\" anytime in Settings (the gear at the bottom of the navigation rail).",
     ] {
         assert!(text.contains(shown), "{shown:?} is drawn: {text}");
     }
@@ -399,7 +399,7 @@ fn a_refused_removal_keeps_the_question_up_with_the_reason(cx: &mut TestAppConte
     assert!(any_open(cx), "the question stayed up");
     assert_eq!(
         label(cx, "host-remove-refused"),
-        Some(format!("Farhelm refused this action: {BUSY}"))
+        Some(format!("Couldn't remove this host: {BUSY}"))
     );
     // Focus is on Cancel because this test clicked it while the removal was out (a click focuses a control under the
     // Linux click rule), so the refusal leaves it there; the refusal's own move to Cancel is pinned by
@@ -489,7 +489,7 @@ fn a_refusal_after_the_user_moved_on_leaves_focus_where_they_put_it(cx: &mut Tes
         assert!(any_open(cx), "{how}: the question stayed up");
         assert_eq!(
             label(cx, "host-remove-refused"),
-            Some(format!("Farhelm refused this action: {BUSY}")),
+            Some(format!("Couldn't remove this host: {BUSY}")),
             "{how}: the reason shows in the question"
         );
         assert_eq!(
@@ -658,7 +658,7 @@ fn a_permanent_answer_whose_removal_the_helm_refuses_keeps_the_question_up(
     assert!(any_open(cx), "the question stayed up");
     assert_eq!(
         label(cx, "host-remove-refused"),
-        Some(format!("Farhelm refused this action: {BUSY}"))
+        Some(format!("Couldn't remove this host: {BUSY}"))
     );
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
     assert_eq!(sent(&mut helm), [], "nothing withdrew the preference");
@@ -704,7 +704,7 @@ fn with_the_preference_on_remove_goes_without_asking(cx: &mut TestAppContext) {
 
 /// What the Hosts panel's line says when a session launch held a Remove back.
 const LAUNCH_REFUSAL: &str =
-    "Remove build-box: not started, a session launch is in progress; try again when it finishes";
+    "Remove build-box: can't start while a session is launching. Try again once it finishes.";
 
 /// The migration's rule (decided 2026-11-14, after the old app refused a host change during a launch): a host's removal
 /// is refused, with a reason, while a session launch is in flight, and the launcher refuses its side while a host

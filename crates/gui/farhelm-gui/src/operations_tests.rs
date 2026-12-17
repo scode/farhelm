@@ -1689,14 +1689,14 @@ fn a_reads_answer_decodes_and_its_refusal_is_worded_as_an_operations() {
     assert_eq!(decoded(404, None), refused("GET /api/x: 404"));
     assert_eq!(decoded(500, Some(json!(""))), refused("GET /api/x: 500"));
     let wrong_shape = decoded(200, Some(json!({ "x": 1 })));
-    let prefix = "the helm's answer to GET /api/x could not be read: ";
+    let prefix = "Couldn't read the helm's response to GET /api/x: ";
     assert!(
         matches!(&wrong_shape, Err(words) if words.raw().starts_with(prefix)),
         "an answer of the wrong shape says so: {wrong_shape:?}"
     );
     assert_eq!(
         decoded(204, None),
-        refused("the helm sent no answer to GET /api/x")
+        refused("The helm returned an empty response to GET /api/x")
     );
     assert_eq!(
         operations::decode::<Vec<String>>(

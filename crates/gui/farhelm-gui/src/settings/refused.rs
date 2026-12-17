@@ -31,11 +31,10 @@ use crate::operations::NotStarted;
 pub(crate) struct Refused(Option<SharedString>);
 
 impl Refused {
-    /// What the line says: this area's lead-in for a save, "Not saved: ", and then [`NotStarted::BUSY_REASON`], written
-    /// out as one literal and held to the store's reason by a test. Also the words of the host setup and host removal
-    /// questions' permanent answers when their preference save meets another (`hosts::setup` and `hosts::remove`), so
-    /// one refusal reads the same wherever it is shown.
-    pub(crate) const WORDS: &str = "Not saved: another operation was in progress. Try again.";
+    /// What the line says when a save press meets another save already in flight on the same key. Also used by the
+    /// host setup and host removal questions' permanent answers when their preference save meets another
+    /// (`hosts::setup` and `hosts::remove`), so one save refusal reads the same wherever it is shown.
+    pub(crate) const WORDS: &str = "Not saved: another change was already saving. Try again.";
 
     /// Record how a press on `control` (its element id) went: a started save clears the line, a busy key moves it to
     /// `control`, and any other refusal (no UI session, a path that does not build) leaves it as it is, for the caller
@@ -85,15 +84,13 @@ mod tests {
     use super::*;
     use crate::operations::Work;
 
-    /// The busy reason is the operation store's so that every area says it the same way, and [`Refused::WORDS`] spells
-    /// it out as a literal, which would drift from the store's unseen without this. Specified: the words are the
-    /// lead-in `Not saved: ` followed by [`NotStarted::BUSY_REASON`], nothing more. The lead-in is typed out here
-    /// rather than shared, so that changing it fails the test too.
+    /// Save-refusal wording stays prefixed with `Not saved: ` and avoids leaking internal operation-store phrasing.
+    /// Specified: [`Refused::WORDS`] matches the user-facing busy-save refusal line.
     #[test]
-    fn the_words_are_the_lead_in_then_the_stores_reason() {
+    fn the_words_name_the_busy_save_refusal() {
         assert_eq!(
             Refused::WORDS,
-            format!("Not saved: {}", NotStarted::BUSY_REASON)
+            "Not saved: another change was already saving. Try again."
         );
     }
 

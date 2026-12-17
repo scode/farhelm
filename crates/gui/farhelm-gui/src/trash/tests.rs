@@ -606,7 +606,7 @@ fn the_can_is_outlined_when_empty_and_open_with_a_count_when_full(cx: &mut TestA
     let (mut helm, button, cx) = open_button(cx, vec![hosts(&[local(), remote(), down()])]);
     assert_eq!(
         button_name(cx),
-        "Checkout trash, 0 known archived checkouts, some entries or hosts unchecked"
+        "Checkout trash, 0 trashed checkouts found (some entries or hosts couldn't be checked)"
     );
     assert!(
         !snapshot(&button, cx).summary().0,
@@ -627,7 +627,7 @@ fn the_can_is_outlined_when_empty_and_open_with_a_count_when_full(cx: &mut TestA
         }
     });
     test_support::settle(cx);
-    assert_eq!(button_name(cx), "Checkout trash, 3 archived checkouts");
+    assert_eq!(button_name(cx), "Checkout trash, 3 trashed checkouts");
     let shown = snapshot(&button, cx);
     assert!(shown.summary().0, "the open-lid can");
     assert_eq!(shown.count(), (3, false));
@@ -728,7 +728,7 @@ fn the_list_heading_places_trash_before_templates(cx: &mut TestAppContext) {
     );
     assert_eq!(
         test_support::label(cx, BUTTON_ID).as_deref(),
-        Some("Checkout trash, 1 archived checkout")
+        Some("Checkout trash, 1 trashed checkout")
     );
 }
 

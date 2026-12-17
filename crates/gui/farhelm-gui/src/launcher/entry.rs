@@ -360,7 +360,7 @@ fn restart_with_reason_from_catalog(
 }
 
 /// Restart with's fallback wording when there is no conversation it can resume and no more specific explanation.
-const NO_CAPTURED_CONVERSATION: &str = "No captured conversation to resume";
+const NO_CAPTURED_CONVERSATION: &str = "No saved conversation to resume";
 
 /// Name the declared agent in the shared refusal. Each launch kind determines when this refusal applies.
 fn unsupported_resume_reason(harness: LaunchHarness) -> String {
@@ -399,7 +399,7 @@ pub(super) fn restart_with_reason(row: &SessionRow) -> Option<HostSentence> {
             // tracking without gaining a resume command, which needs recreating, not a claim about capture.
             if offer == RestartOffer::NoResumeCommand || selection.harness.uses_custom_catalog() {
                 Some(
-                    "This agent launch has no resume command, so it cannot be restarted; use Clone or Replace with"
+                    "This session doesn't have a way to resume, so it can't be restarted. Use Clone or Replace with… instead."
                         .to_owned(),
                 )
             } else if selection.harness.agent_kind().restart_readiness().is_none() {
@@ -413,7 +413,7 @@ pub(super) fn restart_with_reason(row: &SessionRow) -> Option<HostSentence> {
         SessionLaunch::Command(command) => {
             if command.agent.is_none() || command.resume.is_none() {
                 return Some(restart_with_menu_reason(
-                    "This command launch has no resume command, so it cannot be restarted; use Replace with…",
+                    "This command has no resume command, so it can't be restarted. Use Replace with… instead.",
                 ));
             }
             match offer {
@@ -426,7 +426,7 @@ pub(super) fn restart_with_reason(row: &SessionRow) -> Option<HostSentence> {
             }
         }
         SessionLaunch::Legacy { .. } => Some(
-            "This session was created before launch kinds, so its launch cannot be changed; use Replace with…"
+            "This session was created with an older version of Farhelm, so its settings can't be edited on restart. Use Replace with… instead."
                 .to_owned(),
         ),
     };
@@ -471,16 +471,16 @@ fn not_captured_reason(info: &SessionInfo) -> HostSentence {
             readiness.clause(ReadinessWording::ToTheUser)
         ),
         (None, false) => {
-            "Restart with becomes available once Farhelm captures this session's conversation"
+            "Restart with… becomes available once Farhelm records this session's conversation"
                 .to_owned()
         }
         (Some((name, _)), true) if info.launch.reports_before_records() => {
-            format!("Farhelm could not verify a saved conversation for this {name} session")
+            format!("Farhelm couldn't find a saved conversation to resume for this {name} session")
         }
         (Some((name, _)), true) => {
-            format!("Farhelm never captured this {name} session's conversation")
+            format!("Farhelm has no saved conversation for this {name} session")
         }
-        (None, true) => "Farhelm never captured this session's conversation".to_owned(),
+        (None, true) => "Farhelm has no saved conversation for this session".to_owned(),
     };
     finish(sentence.text(reason))
 }
@@ -489,8 +489,8 @@ fn not_captured_reason(info: &SessionInfo) -> HostSentence {
 /// another machine, gone from the registry, or in an identity mismatch), or names a host a sandbox or container owns
 /// with no environment to carry ([`environment_of`]): the old launcher's words, which it showed for an install
 /// mismatch. They fit the last case poorly; the launcher area chose one note for every host not carried (2026-11-16).
-pub(super) const HOST_NOT_CARRIED: &str = "The source session reports a different installation now, so its host was \
-     not carried over here — check the host below";
+pub(super) const HOST_NOT_CARRIED: &str =
+    "Couldn't reuse the original session's host — check the host selected below.";
 
 /// The fresh environment a session's own environment stands for: the recipe and place of the sandbox or container that
 /// owns the host `row` runs on (R-QFTN1 and R-AZ03K for Clone, R-WF938 for New beside it: each makes a new one from

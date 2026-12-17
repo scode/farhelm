@@ -99,10 +99,10 @@ impl Hidden {
     pub(crate) const fn link_words(self) -> &'static str {
         match self {
             Self::NotVisible => {
-                "cannot open: full link details are not visible; enlarge the window and hover again"
+                "Can't open link: the full link preview isn't visible. Enlarge the window and hover again."
             }
             Self::Covered => {
-                "cannot open: full link details are covered by another Farhelm surface; move the pointer and hover again"
+                "Can't open link: the link preview is covered by another panel. Move the pointer and hover again."
             }
         }
     }
@@ -112,16 +112,16 @@ impl Hidden {
     pub(crate) const fn file_words(self, action: ClickAction) -> &'static str {
         match (self, action) {
             (Self::NotVisible, ClickAction::Download | ClickAction::Open) => {
-                "cannot download: full file details are not visible; enlarge the window and hover again"
+                "Can't download file: the full file preview isn't visible. Enlarge the window and hover again."
             }
             (Self::Covered, ClickAction::Download | ClickAction::Open) => {
-                "cannot download: full file details are covered by another Farhelm surface; move the pointer and hover again"
+                "Can't download file: the file preview is covered by another panel. Move the pointer and hover again."
             }
             (Self::NotVisible, ClickAction::Copy) => {
-                "cannot copy: full file details are not visible; enlarge the window and hover again"
+                "Can't copy file: the full file preview isn't visible. Enlarge the window and hover again."
             }
             (Self::Covered, ClickAction::Copy) => {
-                "cannot copy: full file details are covered by another Farhelm surface; move the pointer and hover again"
+                "Can't copy file: the file preview is covered by another panel. Move the pointer and hover again."
             }
         }
     }

@@ -702,7 +702,7 @@ fn enter_with_an_unbound_key_opens_templates_with_its_hint(cx: &mut TestAppConte
     assert_ended(&mut main, "after Enter");
     assert!(test_support::any_open(main.cx), "Templates opened");
     let text = main.text();
-    assert!(text.contains("Give a template a number key"), "{text:?}");
+    assert!(text.contains("Assign a number shortcut"), "{text:?}");
 }
 
 /// R-KD04V: an armed sequence starts over after a reset. A capture that outlived it would go on eating keys behind the

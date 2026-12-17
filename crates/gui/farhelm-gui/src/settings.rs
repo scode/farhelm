@@ -191,7 +191,7 @@ const SECTION_GAP: f32 = 14.;
 /// NOTE: "and for this device" described the old app, which kept appearance and the status sounds per device. In this
 /// app they are helm preferences (the maintainer's decision of 2026-11-13), so only the desktop app's automatic-update
 /// choice (Settings → App) is this device's.
-const SUMMARY_WITH_APP: &str = "For every host on this helm, and for this device";
+const SUMMARY_WITH_APP: &str = "For every host on this helm, plus this app";
 
 /// The header's summary where App is not listed (no updater runs: Linux, and dev or agent builds), where nothing in the
 /// dialog belongs to this device. The migration's orchestrator decided on 2026-11-15 that the words follow whether App
@@ -200,13 +200,13 @@ const SUMMARY_WITH_APP: &str = "For every host on this helm, and for this device
 const SUMMARY: &str = "For every host on this helm";
 
 /// The footer explains why forms and ordinary switches behave differently.
-const FOOTER_NOTE: &str = "Switches save at once; forms save with Save below.";
+const FOOTER_NOTE: &str = "Switches save right away. Form changes wait for Save.";
 
 /// Both close buttons and Escape go through the same draft check.
-const CLOSE_HELP: &str = "Close Settings. Unsaved changes ask first.";
+const CLOSE_HELP: &str = "Close Settings. Farhelm asks first if you have unsaved changes.";
 const SOUNDS_ID: &str = "settings-sounds";
 const SOUNDS_LABEL: &str = "Sounds";
-const SOUNDS_HELP: &str = "The session open in an active window stays quiet.";
+const SOUNDS_HELP: &str = "No sound plays for the session you're currently viewing.";
 
 /// Open Settings at Sessions with focus on its first switch, on top of everything else in `window`: the gear's entry
 /// point (R-7GS15: "The gear always opens the Sessions section and focuses its first switch").
@@ -605,17 +605,16 @@ fn preferences(collections: &farhelm_helm_client::Collections) -> Option<&Prefer
     collections.get::<Preferences>(PREFERENCES_KEY)
 }
 
-const NO_AGENT_SETTINGS: &str = "There are no settings to configure for this agent.";
+const NO_AGENT_SETTINGS: &str = "This agent has no settings.";
 const NO_AGENT_SETTINGS_ID: &str = "settings-agent-empty";
 
 /// What an experimental integration's own Agents page says (R-X7A0R: "their own Settings → Agents page"): that it is
 /// experimental, what that means for the session, and why it needs none of the hook or workspace-trust setup the
 /// terminal agents' pages offer. Farhelm drives it through its protocol, so there is no terminal program to trust a
 /// folder in or to install a hook for.
-const EXPERIMENTAL_AGENT: &str = "Experimental. Farhelm runs this agent through its protocol and draws its sessions \
-     itself, as a terminal-styled transcript with a prompt editor, instead of showing the agent's own terminal. It \
-     needs no hook or workspace-trust setup: Farhelm reads the agent's status and approval requests from the protocol \
-     directly. The integration may still change.";
+const EXPERIMENTAL_AGENT: &str = "Experimental. Farhelm draws these sessions itself with a transcript and prompt \
+     editor instead of the agent's terminal UI. Because Farhelm talks to the agent directly, no hook or folder-trust \
+     setup is needed. Details may still change.";
 /// The element id of the [`EXPERIMENTAL_AGENT`] note, which settings search jumps to.
 const EXPERIMENTAL_AGENT_ID: &str = "settings-agent-experimental";
 /// The name settings search lists the [`EXPERIMENTAL_AGENT`] note under; the note itself draws no heading.
@@ -1859,8 +1858,8 @@ impl SettingsDialog {
             }
             Section::Credentials => {
                 let conflict = self.key_conflict.then(|| {
-                    let message = "You entered two different Tensorlake keys. Save the one you want to use. \
-                                   If that key is already saved, discard the draft.";
+                    let message = "You entered two different Tensorlake keys. Save the one you want to use, \
+                                   or discard the extra change if the right key is already saved.";
                     choices::outcome_line(
                         "settings-key-conflict",
                         Role::Alert,

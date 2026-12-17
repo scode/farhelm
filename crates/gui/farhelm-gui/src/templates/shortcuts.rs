@@ -130,7 +130,7 @@ pub enum Unread {
 
 impl Unread {
     /// The app's words for [`Unread::NotArrived`], ending a refusal's sentence.
-    pub const NOT_ARRIVED: &str = "the shortcut bindings have not arrived yet";
+    pub const NOT_ARRIVED: &str = "shortcuts are still loading";
 
     /// `sentence` with the reason appended: the helm's words as host text, the app's own as words.
     pub fn appended_to(&self, sentence: HostSentence) -> HostSentence {
@@ -195,6 +195,11 @@ pub fn may_mark(template: &LaunchTemplate) -> bool {
 /// even when the saved choice prevents launching (R-MMHY4).
 pub fn bolt_help(marked: bool, eligible: bool, refusal: Option<&str>) -> String {
     let chord = super::QUICK_LAUNCH_SHORTCUT_NAME;
+    if !marked && !eligible && refusal.is_none() {
+        return format!(
+            "Can't mark for quick launch ({chord}). Choose a built-in or registered custom agent, or enter a command."
+        );
+    }
     let behavior = match refusal {
         Some(reason) if marked => {
             format!("{chord} is set to this template but can't launch it. {reason}")
@@ -206,19 +211,17 @@ pub fn bolt_help(marked: bool, eligible: bool, refusal: Option<&str>) -> String 
             } else {
                 "the ⚡ template"
             };
-            format!("{chord} starts a session from {source} right away, without opening New.")
+            format!("{chord} starts {source} right away without opening the session launcher.")
         }
     };
     let state = if marked {
         "Click to turn off."
     } else if refusal.is_some() {
         "Can't mark this one."
-    } else if eligible {
-        "Click to mark this one."
     } else {
-        "Can't mark this one. Agent needs a built-in or registered custom agent. Command needs a nonblank command."
+        "Click to mark this one."
     };
-    format!("{behavior} Only one template can hold ⚡. {state}")
+    format!("{behavior} Only one template can be marked ⚡. {state}")
 }
 
 /// A partial template can be combined with others. A refused one cannot even be applied, but its
@@ -227,23 +230,22 @@ pub fn key_help(launchable: bool, bound: Option<&str>, refusal: Option<&str>) ->
     let behavior = if let Some(reason) = refusal {
         format!("A number shortcut can't apply or launch this template. {reason}")
     } else if launchable {
-        "A number shortcut starts a session from this template right away, without opening New."
-            .to_owned()
+        "Starts this template right away without opening the session launcher.".to_owned()
     } else {
         format!(
-            "This template cannot launch on its own. Its key opens New with it applied; {} starts a sequence to \
-             combine it with other templates.",
+            "Can't launch on its own. Its shortcut opens the session launcher with this template applied, or press {} \
+             to combine it with other templates.",
             super::SEQUENCE_PREFIX_NAME
         )
     };
     let state = match bound {
         Some(key) => format!(
-            "{} is set; click to change or remove it.",
+            "{} is set. Click to change or remove it.",
             super::number_key_name(key)
         ),
         None => "Click to give this template a number key.".to_owned(),
     };
-    format!("{behavior} Only one template can hold each key. {state}")
+    format!("{behavior} {state}")
 }
 
 /// The fixed-width cap shows a digit on Linux and Cmd plus the digit on macOS. The plus opens the same menu

@@ -1018,7 +1018,7 @@ fn a_replacement_sends_only_the_secret_and_shows_the_hosts_it_did_not_reach(
     assert!(!drawn(cx, "credential-editor"));
     assert_eq!(
         label_of(cx, "credentials-undelivered-0").as_deref(),
-        Some("Saved; not delivered to Example host: could not install the agent settings")
+        Some("Saved, but couldn't deliver to Example host: could not install the agent settings")
     );
     let (id, _, _, _) = one_command(&mut helm);
     helm.reply(id, 200, Some(json!([replaced.clone()])));
@@ -1126,7 +1126,7 @@ fn the_editor_checks_the_name_and_the_secret_before_sending(cx: &mut TestAppCont
     assert!(
         label_of(cx, "credential-error")
             .unwrap()
-            .starts_with("Use lowercase letters")
+            .starts_with("Use up to 32 lowercase letters")
     );
 
     // Save's reach scrolled Name out of view, so Shift+Tab back to it, which scrolls it in, and retype it.
@@ -1326,7 +1326,7 @@ fn back_and_cancel_wait_for_a_save_or_delete(cx: &mut TestAppContext) {
     assert!(!drawn(cx, "credential-editor"), "the done save closes it");
     assert_eq!(
         label_of(cx, "credentials-undelivered-0").as_deref(),
-        Some("Saved; not delivered to Example host: could not install the agent settings"),
+        Some("Saved, but couldn't deliver to Example host: could not install the agent settings"),
         "and its delivery failures reach the overview"
     );
     let (read, _, _, _) = one_command(&mut helm);

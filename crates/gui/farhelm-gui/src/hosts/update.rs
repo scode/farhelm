@@ -325,14 +325,14 @@ pub(crate) fn urgency(state: &HostStateView) -> Option<Urgency> {
 /// version, in the old `host_update_title`'s words. Host builds are host text. A connected host's helm build is this
 /// build's, as for the Too new hover (`identity::phase::hover`).
 pub(crate) fn hover(state: &HostStateView) -> Option<HostSentence> {
-    const CLICK: &str = "; click to update this host to the helm's version";
-    let sentence = HostSentence::new("host-update-help").text("This host runs Farhelm ");
+    const CLICK: &str = " — click to update.";
+    let sentence = HostSentence::new("host-update-help").text("Host runs Farhelm ");
     match (state, urgency(state)?) {
         (HostStateView::Connected { build_version, .. }, Urgency::Optional) => Some(
             sentence
                 .host(&HostText::from_host(build_version.as_str()))
                 .text(format!(
-                    "; this helm runs {}; update optional{CLICK}",
+                    ", helm runs {}. Update is optional{CLICK}",
                     farhelm_proto::BUILD_VERSION
                 )),
         ),
@@ -348,10 +348,10 @@ pub(crate) fn hover(state: &HostStateView) -> Option<HostSentence> {
         ) => Some(
             sentence
                 .host(&HostText::from_host(peer_build.as_str()))
-                .text(format!(" (protocol {peer_protocol}); this helm runs "))
+                .text(format!(" (protocol {peer_protocol}), helm runs "))
                 .host(&HostText::from_host(our_build.as_str()))
                 .text(format!(
-                    " (protocol {our_protocol}); update required{CLICK}"
+                    " (protocol {our_protocol}). Update required{CLICK}"
                 )),
         ),
         _ => None,

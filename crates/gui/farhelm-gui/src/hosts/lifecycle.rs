@@ -61,13 +61,13 @@ use crate::session;
 use crate::session_list::environment::{self, CARRIES_ON};
 
 /// Suspend checks the host's activity, including shell sessions, and preserves its processes for Resume.
-const SUSPEND_ASKS: &str = " is working, or its status could not be checked. Suspend preserves running processes. \
-                            They continue when you resume the host.";
+const SUSPEND_ASKS: &str = " is still active, or Farhelm couldn't check its status. Suspending freezes running \
+                            processes so they pick up where they left off when you resume.";
 
 /// What a host's row says when its Suspend's activity read answered after the user moved on, so no question opened
 /// (the module docs), in the words of Uninstall's late plan (`super::uninstall::MOVED_ON`).
-pub(super) const MOVED_ON: &str = "Farhelm checked this host's sessions after you moved on. Choose Suspend again to \
-                                   see the question.";
+pub(super) const MOVED_ON: &str =
+    "Session check finished in the background. Choose Suspend again to confirm.";
 
 /// The refusal dialog's action for `verb`, the old app's.
 fn action(verb: Lifecycle) -> &'static str {

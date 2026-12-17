@@ -109,7 +109,7 @@ fn refusals_name_the_first_thing_to_fix() {
     draft.host = Some(1);
     assert_eq!(
         draft.refusal(target(&hosts, None), None).as_deref(),
-        Some("Choose a structured harness before launching")
+        Some("Choose an agent or shell before launching")
     );
     draft.choose_harness(LaunchHarness::Codex, None, None);
     draft.choose_permissions(Some(LaunchPermission::Custom));
@@ -216,7 +216,7 @@ fn the_command_tab_needs_a_command_and_a_yolo_answer() {
     draft.edit_command("run '{cwd}'".into());
     assert_eq!(
         draft.refusal(target(&hosts, None), None).as_deref(),
-        Some("Say whether this command runs in YOLO mode (YOLO) before launching")
+        Some("Choose whether this command runs in YOLO mode before launching")
     );
     draft.choose_command_yolo(false);
     let rule = draft
@@ -250,7 +250,7 @@ fn a_catalog_misfit_refuses_only_against_a_read_catalog() {
             .refusal(target(&hosts, Some(&catalog)), None)
             .as_deref(),
         Some(
-            "This saved choice is no longer supported by the current catalog; choose a compatible model or effort"
+            "The saved model or effort is no longer supported. Choose a different one before launching."
         )
     );
 }
@@ -794,7 +794,7 @@ fn restart_with_refuses_a_missing_conversation_and_a_changed_launch() {
         draft
             .refusal(target(&hosts, None), Some(&launch))
             .as_deref(),
-        Some("Enter a conversation to restart")
+        Some("Enter a conversation ID to restart")
     );
     draft.edit_conversation("0123".into());
     assert_eq!(draft.refusal(target(&hosts, None), Some(&launch)), None);
@@ -805,7 +805,7 @@ fn restart_with_refuses_a_missing_conversation_and_a_changed_launch() {
         draft
             .refusal(target(&hosts, None), Some(&agent_launch(changed)))
             .as_deref(),
-        Some("This session's launch settings changed; close and reopen restart with")
+        Some("This session's settings changed. Close this dialog and open Restart with… again.")
     );
 }
 
@@ -869,14 +869,16 @@ fn restart_with_names_its_command_and_host_problems() {
         draft
             .refusal(target(&hosts, None), Some(&launch))
             .as_deref(),
-        Some("The source host is unavailable; wait for it to reconnect before restarting")
+        Some("This session's host is unavailable. Wait for it to reconnect before restarting.")
     );
     draft.host = Some(99);
     assert_eq!(
         draft
             .refusal(target(&hosts, None), Some(&launch))
             .as_deref(),
-        Some("The source host installation cannot be confirmed; close and reopen restart with")
+        Some(
+            "Couldn't confirm this session's host. Close this dialog and open Restart with… again."
+        )
     );
 }
 
@@ -898,7 +900,7 @@ fn the_initial_prompt_is_checked_before_launch() {
     draft.edit_conversation("0123".into());
     assert_eq!(
         draft.refusal(target(&hosts, None), None).as_deref(),
-        Some("This agent cannot combine an initial prompt with a named conversation")
+        Some("This agent can't take an initial prompt when resuming a conversation.")
     );
 }
 

@@ -208,7 +208,7 @@ fn each_host_card_shows_its_archives_and_an_unreachable_host_offers_nothing(
     assert_eq!(label(&nodes, "trash-entry-repository-1-a"), "acme/web");
     assert_eq!(
         label(&nodes, "trash-entry-archived-1-a"),
-        "Archived 2026-11-13 09:40"
+        "Trashed 2026-11-13 09:40"
     );
     assert_eq!(
         label(&nodes, "trash-folder-1-0"),
@@ -220,7 +220,7 @@ fn each_host_card_shows_its_archives_and_an_unreachable_host_offers_nothing(
     ));
     assert_eq!(
         label(&nodes, "trash-unreachable-3"),
-        "Not reachable, so they can't be checked or deleted"
+        "This host isn't reachable, so its trashed checkouts can't be checked or deleted."
     );
     assert!(
         !nodes.iter().any(|node| node
@@ -480,8 +480,8 @@ fn a_refused_delete_stays_visible_on_the_next_opening(cx: &mut TestAppContext) {
     test_support::settle(cx);
     answer_reads(&mut helm, archives);
     test_support::advance(cx, SETTLE);
-    let notice = "The cleanup reply could not be confirmed; some folders may already be deleted. Rechecking the \
-                  trash: the host timed out; its cleanup goes on";
+    let notice = "Couldn't confirm whether deletion finished — some folders may already be gone. Rechecking Trash: \
+                  the host timed out; its cleanup goes on";
     assert_eq!(label(&frame(cx), "trash-notice-1-0-message"), notice);
     assert!(
         snapshot(&button, cx)
@@ -596,7 +596,7 @@ fn deletes_wait_for_a_readable_registry_and_say_why(cx: &mut TestAppContext) {
     let nodes = frame(cx);
     assert_eq!(
         label(&nodes, "trash-hosts-error"),
-        "Host reachability could not be refreshed. Cleanup is disabled until it can be checked: registry locked"
+        "Couldn't check which hosts are reachable. Deletion is disabled until hosts can be checked: registry locked"
     );
     for control in ["trash-entry-delete-1-a", "trash-entry-delete-2-c"] {
         assert!(!enabled(&nodes, control), "{control}");
@@ -688,7 +688,7 @@ fn the_archive_list_has_its_own_stop_while_every_action_is_unavailable(cx: &mut 
     test_support::settle(cx);
     assert_eq!(
         test_support::label(cx, "checkout-trash-dialog-body-stop").as_deref(),
-        Some("Archived checkouts")
+        Some("Trashed checkouts")
     );
     test_support::keys(cx, "shift-tab");
     assert_eq!(
@@ -746,7 +746,7 @@ fn delete_all_sends_one_frozen_delete_per_reachable_host(cx: &mut TestAppContext
     test_support::click(cx, "trash-delete-all");
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
     let asked =
-        "Delete 3 archived checkouts (46.0 MiB measured · partial) on this machine, build-box?";
+        "Delete 3 trashed checkouts (46.0 MiB measured · partial) on this machine, build-box?";
     let nodes = frame(cx);
     assert_eq!(label(&nodes, "trash-confirm-checkouts"), asked);
     assert_eq!(
@@ -829,7 +829,7 @@ fn a_hosts_delete_all_asks_inside_its_card_and_deletes_only_there(cx: &mut TestA
     let nodes = frame(cx);
     assert_eq!(
         label(&nodes, "trash-confirm-checkouts"),
-        "Delete 1 archived checkout (46.0 MiB) on build-box?"
+        "Delete 1 trashed checkout (46.0 MiB) on build-box?"
     );
     let bounds = |id: &str| match node(&nodes, id) {
         Some(node) => node.bounds,
@@ -1391,8 +1391,8 @@ fn a_known_archive_time_alone_is_drawn_in_the_monospace_face() {
         .unwrap();
 
     for (words, mono_at) in [
-        ("Archived 2026-11-13 17:40", Some("2026")),
-        ("Archive time unknown", None),
+        ("Trashed 2026-11-13 17:40", Some("2026")),
+        ("Trashed time unknown", None),
     ] {
         let lines: Vec<&DriverText> = nodes
             .iter()

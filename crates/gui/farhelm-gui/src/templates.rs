@@ -96,9 +96,9 @@ use crate::session;
 
 pub use dialog::Hint;
 
-/// The session name's two kinds explained, under the name and in the control's hover help.
-const NAME_KIND_HELP: &str = "Base name: used as-is when free, otherwise numbered (app-review-2, -3, …). \
-                             Fixed name: used exactly; a clash is reported.";
+/// The session name's two kinds explained, under the name.
+const NAME_KIND_HELP: &str = "Base name: uses this name as-is, or adds -2, -3, … if it's taken (app-review-2, -3, …). \
+                             Fixed name: uses this exact name and reports a conflict if it's taken.";
 
 /// The shared session-name choice. Base name is stored as an absent kind. Each surface gives the control its own
 /// identity and attaches the edit to its own draft.
@@ -115,13 +115,17 @@ fn name_kind_control(
         RadioGroup::new(
             id,
             "Session name kind",
-            HoverHelp::tooltip(format!("Session name kind. {NAME_KIND_HELP}")),
+            HoverHelp::tooltip(
+                "Choose whether to number the session name when taken or require an exact match.",
+            ),
             Role::Group,
         ),
         |group, (value, text)| {
             group.option(RadioOption::new(
                 text,
-                HoverHelp::tooltip(format!("Session name: {text}. {NAME_KIND_HELP}")),
+                HoverHelp::tooltip(format!(
+                    "Use {text} when naming sessions from this template."
+                )),
                 value,
             ))
         },

@@ -231,9 +231,9 @@ impl Run {
     /// The step list's title (the old "<operation> provisioning").
     fn title(self) -> &'static str {
         match self {
-            Run::Setup => "Setup provisioning",
-            Run::Update => "Update provisioning",
-            Run::Uninstall => "Uninstall provisioning",
+            Run::Setup => "Host setup",
+            Run::Update => "Host update",
+            Run::Uninstall => "Host uninstall",
         }
     }
 }
@@ -495,7 +495,7 @@ pub(super) fn described(status: &Status) -> bool {
 /// only for the next showing.
 fn card_help(id: i64, name: &HostText) -> HoverHelp {
     let text = HostSentence::new(SharedString::from(format!("host-progress-card-help-{id}")))
-        .text("Progress of the run on ")
+        .text("Progress on ")
         .host(name);
     HoverHelp::card_with(card::WIDTH, move |_, cx| card::view(id, cx).into(), text).beside()
 }

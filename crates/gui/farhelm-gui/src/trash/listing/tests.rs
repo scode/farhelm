@@ -302,11 +302,11 @@ fn the_confirmation_names_counts_size_and_hosts_and_warns() {
     assert_eq!(
         words(&both),
         [
-            "Delete 2 archived checkouts (2.0 KiB measured · partial) on this machine, build<U+202E>box?",
+            "Delete 2 trashed checkouts (2.0 KiB measured · partial) on this machine, build<U+202E>box?",
             "Work in them that was never committed or pushed is lost permanently.",
-            "Attempt cleanup of 1 unchecked entry on this machine.",
-            "Farhelm deletes any of these it can verify when cleanup runs; work in them that was never committed or \
-             pushed is lost permanently. The rest stay in place and may be forgotten from the trash.",
+            "Also try to delete 1 unchecked entry on this machine.",
+            "Farhelm will delete any of these it can verify, permanently losing any uncommitted or unpushed work in \
+             them. Anything it can't verify stays on disk and may disappear from Trash.",
         ]
     );
     let only_unchecked = [host(
@@ -317,7 +317,7 @@ fn the_confirmation_names_counts_size_and_hosts_and_warns() {
     )];
     assert_eq!(
         words(&only_unchecked)[0],
-        "Attempt cleanup of 2 unchecked entries on this machine."
+        "Also try to delete 2 unchecked entries on this machine."
     );
     assert_eq!(words(&only_unchecked).len(), 2);
 }
@@ -506,12 +506,12 @@ fn the_summary_and_help_say_what_the_trash_holds_and_who_frees_space() {
         hosts: vec![empty.hosts[0].clone(), freeing, gone],
         ..Snapshot::default()
     };
-    assert_eq!(full.summary(), (true, "2 archived checkouts".to_owned()));
+    assert_eq!(full.summary(), (true, "2 trashed checkouts".to_owned()));
     assert!(full.emptying());
     assert_eq!(
         full.help().accessible_name().as_ref(),
-        "Emptying the trash: freeing space on build<U+202E>box. Trash: 2 archived checkouts. A managed checkout moves \
-         here when the last session using it is deleted. Click to see them, or to delete them for good."
+        "Emptying the trash: freeing space on build<U+202E>box. Trash: 2 trashed checkouts. Managed checkouts move \
+         here when their last session is deleted. Click to review or permanently delete them."
     );
 
     full.hosts[1].notices.push(Notice {
@@ -534,12 +534,12 @@ fn the_summary_and_help_say_what_the_trash_holds_and_who_frees_space() {
         waiting.summary(),
         (
             false,
-            "0 known archived checkouts, some entries or hosts unchecked".to_owned()
+            "0 trashed checkouts found (some entries or hosts couldn't be checked)".to_owned()
         )
     );
     assert_eq!(
         waiting.help().accessible_name().as_ref(),
-        "Emptying the trash. Trash: 0 known archived checkouts, some entries or hosts unchecked. Click to see what \
-         is known."
+        "Emptying the trash. Trash: 0 trashed checkouts found (some entries or hosts couldn't be checked). Click to \
+         open."
     );
 }

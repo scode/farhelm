@@ -63,7 +63,7 @@ pub(crate) const ERROR_ID: &str = "claude-trust-band-error";
 
 /// The failure line's words after the helm refused Don't show again (a press refused because another preference save
 /// was out says [`busy`] instead).
-pub(crate) const ERROR: &str = "Could not save hiding this trust hint. Try again.";
+pub(crate) const ERROR: &str = "Couldn't save your preference. Try again.";
 
 /// `.claude-trust-band`: 10 by 14 pixels of padding, 12-pixel text at `line-height: 1.5`, the actions 8 pixels apart and
 /// 8 below the explanation, and the 3-pixel info rule down the left edge (an inset `box-shadow` there).
@@ -498,7 +498,7 @@ fn actions(
         HoverHelp::tooltip("Hide this note for this question only").below(),
         Role::Button,
     )
-    .accessible_name("Hide this trust hint for this occurrence")
+    .accessible_name("Hide this hint for now")
     .tier(Tier::Neutral)
     .on_click(move |_, _, cx| {
         let _ = hiding.update(cx, |band, cx| {

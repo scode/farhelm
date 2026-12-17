@@ -352,8 +352,8 @@ fn delete_asks_then_deletes_under_the_recipes_key(cx: &mut TestAppContext) {
     assert_eq!(
         question(cx),
         Some((
-            "Delete recipe rust-dev? Running builds are cancelled and Farhelm's images and snapshots for this \
-             recipe are deleted. Images in use must be released first."
+            "Delete recipe rust-dev? Any running builds will be cancelled, and snapshots and images built for \
+             this recipe will be deleted. If a container is still using an image, delete that container first."
                 .to_owned(),
             vec!["Cancel".into(), "Delete".into()]
         ))
@@ -443,7 +443,10 @@ fn an_unconfirmed_recipe_capture_requires_delete_anyway(cx: &mut TestAppContext)
         );
         settle(cx);
         let (warning, answers) = question(cx).expect("missing capture asks in the footer");
-        assert!(warning.contains("could still appear"), "{warning}");
+        assert!(
+            warning.contains("may be left behind on a container host"),
+            "{warning}"
+        );
         assert_eq!(answers, ["Cancel", "Delete anyway"]);
         assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
         assert_eq!(recipe_key(cx, "rust-dev"), (None, None));

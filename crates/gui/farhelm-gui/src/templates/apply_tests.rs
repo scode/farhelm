@@ -273,7 +273,7 @@ fn template_switch_to_builtin_reconciles_the_custom_effort() {
         let cleared = applied
             .notice
             .flatten()
-            .is_some_and(|notice| notice.contains("selected effort"));
+            .is_some_and(|notice| notice.contains("Cleared effort"));
         assert_eq!(cleared, expected.is_none(), "{word}");
     }
 }
@@ -1134,11 +1134,8 @@ fn a_repository_destination_chooses_that_repository() {
 fn a_destination_that_is_not_a_repository_is_refused() {
     let fixture = Fixture::new();
     for (text, reason) in [
-        ("not a repo", "Enter a GitHub repository as owner/repo"),
-        (
-            "a/b/c",
-            "Enter a valid GitHub owner/repo pair without a URL or branch suffix",
-        ),
+        ("not a repo", "expected owner/repo"),
+        ("a/b/c", "use owner/repo without a URL or branch"),
     ] {
         let mut draft = new_draft();
         let before = draft.clone();
@@ -1300,7 +1297,7 @@ fn replace_with_drops_an_equal_folder_and_refuses_another_destination() {
         let refusal = fixture.apply(&mut draft, &[moving]).unwrap_err();
         assert!(
             refusal.contains(
-                "its destination cannot change here: this dialog keeps the session's folder"
+                "its destination can't be changed because this session keeps its current folder"
             ),
             "{name}: {refusal}"
         );
@@ -1377,8 +1374,7 @@ fn restart_with_refuses_a_change_to_a_held_field() {
                 .apply(&mut draft, &[template("held", fields)])
                 .unwrap_err(),
             format!(
-                "Template \"held\" was not applied: its {field} cannot change here: this dialog keeps {field} fixed \
-                 for restart"
+                "Template \"held\" was not applied: its {field} can't be changed when restarting a session"
             )
         );
         assert_eq!(draft, before, "{field}: nothing applied");
@@ -1620,7 +1616,7 @@ fn restart_with_refuses_clearing_a_commands_resume() {
     );
     let refusal = fixture.apply(&mut draft, &[reset]).unwrap_err();
     assert!(
-        refusal.contains("its resume choice cannot change here"),
+        refusal.contains("its resume choice can't be changed when restarting a session"),
         "{refusal}"
     );
     assert_eq!(draft, before);

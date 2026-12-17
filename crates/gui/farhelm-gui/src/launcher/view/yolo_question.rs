@@ -201,11 +201,11 @@ fn answer(label: &'static str, help: &'static str, tier: Tier) -> Answer {
 /// "May still ask": a refusal can also be a lost reply to a write that went through, so the host's state is not known.
 fn stop_asking_failed(host_name: &HostText, words: &HostText) -> HostSentence {
     HostSentence::new("yolo-stop-asking-failed")
-        .text("Could not stop asking for ")
+        .text("Couldn't update YOLO settings for ")
         .host(host_name)
         .text(": ")
         .host(words)
-        .text(". This answer started nothing; ")
+        .text(". Nothing was started, and ")
         .host(host_name)
         .text(" may still ask before YOLO launches.")
 }
@@ -379,7 +379,7 @@ impl Launcher {
 /// Both answers explain a changed host in the same words. Only a current answer can consent for an installation.
 fn yolo_installation_refusal() -> HostSentence {
     HostSentence::new("launcher-yolo-installation-changed")
-        .text("The original host installation could not be verified. Launch again to confirm the current host.")
+        .text("Couldn't verify that this is still the same host. Press Launch again to confirm.")
 }
 
 /// The immediate answer refers to the first dispatch. The permanent answer saves a setting and checks its own shown
@@ -479,8 +479,8 @@ impl Owner {
                     HostSentence::new("launcher-yolo-setting-saved-words")
                         .host(&ask.host_name)
                         .text(
-                            " now starts YOLO sessions without asking. The launch changed while the setting was saved. \
-                             Review the form before launching again.",
+                            " will now start YOLO sessions without asking. Your session settings changed while \
+                             saving, so review them before launching.",
                         ),
                 );
             } else if !ask
@@ -498,7 +498,7 @@ impl Owner {
             } else {
                 launcher.note = Some(super::Note::WakeRefusal(
                     HostSentence::new("launcher-yolo-launch-changed")
-                        .text("The launch changed. Review the current setup and launch again."),
+                        .text("Your session settings changed. Review them and press Launch again."),
                 ));
             }
             cx.notify();
@@ -605,12 +605,9 @@ fn question(ask: &YoloAsk, guarded: Option<GuardedAction>, owner: Owner) -> Ques
     )
     .summary(
         HostSentence::new("yolo-consequence")
-            .text(
-                "YOLO means the agent bypasses its safety checks: no person, classifier, AI reviewer or sandbox stops \
-                 its actions on ",
-            )
+            .text("In YOLO mode, the agent runs on ")
             .host(&ask.host_name)
-            .text(" without asking you."),
+            .text(" without approval prompts, classifiers, AI reviewers, or sandbox checks."),
     )
     // Its own element, so the reason can be found by its id (the question's plain lines carry none).
     .line(ask.reason.clone())
@@ -633,7 +630,7 @@ fn question(ask: &YoloAsk, guarded: Option<GuardedAction>, owner: Owner) -> Ques
         .fallible_alternative(
             answer(
                 "Start, and don't ask again on this host",
-                "Start it, and start YOLO sessions on this host without asking from now on",
+                "Start this session and stop asking before YOLO launches on this host",
                 Tier::DangerOutline,
             ),
             move |ask: YoloAsk, attempt: Attempt, window, cx| {

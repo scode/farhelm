@@ -169,7 +169,7 @@ fn containers_lists_the_pushed_container_hosts_reads_the_leftovers_once_and_chec
         !shown.contains("sandbox-host"),
         "a sandbox is not a container host: {shown}"
     );
-    assert!(shown.contains("Reading container leftovers…"), "{shown}");
+    assert!(shown.contains("Checking for other containers…"), "{shown}");
 
     helm.reply(first.leftovers, 200, Some(json!([])));
     settle(cx);
@@ -199,7 +199,7 @@ fn a_pushed_result_changes_the_row_with_no_request_sent(cx: &mut TestAppContext)
     show_containers_with(&mut helm, cx, &[7, 8], json!([]));
     let shown = painted_words(cx);
     assert!(
-        shown.contains("build-box this host needs a Podman check gpu-1 Ready"),
+        shown.contains("build-box Needs a Podman check gpu-1 Ready"),
         "{shown}"
     );
     assert!(
@@ -218,7 +218,7 @@ fn a_pushed_result_changes_the_row_with_no_request_sent(cx: &mut TestAppContext)
     );
     let shown = painted_words(cx);
     assert!(
-        shown.contains("build-box this host needs a Podman check · Refreshing…"),
+        shown.contains("build-box Needs a Podman check · Refreshing…"),
         "{shown}"
     );
     let not_installed = Some((200, Some("Podman is not installed on this host")));
@@ -271,7 +271,7 @@ fn a_host_added_or_moved_while_shown_is_checked_once(cx: &mut TestAppContext) {
 
     let gpu = container_host(8, "gpu-1", false, None);
     push_hosts(&mut helm, &[build_box.clone(), gpu.clone()], cx);
-    assert!(painted_words(cx).contains("build-box Ready gpu-1 this host needs a Podman check"));
+    assert!(painted_words(cx).contains("build-box Ready gpu-1 Needs a Podman check"));
     assert_eq!(
         sent_paths(&mut helm),
         checks_of(&[8]),
@@ -767,7 +767,9 @@ fn an_import_is_refused_while_a_leftover_delete_question_is_open(cx: &mut TestAp
     settle(cx);
     let line = label_of(cx, super::transfer::OUTCOME_ID).expect("the refusal's line");
     assert!(
-        line.starts_with("Not imported: a Delete on Containers or Tensorlake is still open"),
+        line.starts_with(
+            "Not imported: a container or sandbox deletion is still waiting for confirmation or running."
+        ),
         "{line}"
     );
     assert_eq!(sent(&mut helm), [], "nothing is sent");
@@ -909,7 +911,7 @@ fn an_older_rounds_leftovers_answering_after_a_refresh_are_dropped(cx: &mut Test
         !shown.contains("stale-leftover"),
         "the old round's leftovers are dropped"
     );
-    assert!(shown.contains("Reading container leftovers…"), "{shown}");
+    assert!(shown.contains("Checking for other containers…"), "{shown}");
 
     helm.reply(reads[0].0, 200, Some(json!([])));
     settle(cx);

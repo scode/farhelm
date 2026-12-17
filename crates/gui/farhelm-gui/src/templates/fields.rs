@@ -262,7 +262,9 @@ impl Field {
             && fields.kind == Some(LauncherKind::Agent)
             && fields.custom_agent.as_ref().is_none_or(Option::is_none)
         {
-            return Some("Generic Custom is only for Command templates. Choose a registered or built-in agent.".into());
+            return Some(
+                "Plain \"Custom\" is only for Command templates. Choose a built-in or registered custom agent.".into(),
+            );
         }
         // A template can supply only the effort. Apply the custom grammar until a built-in agent is set.
         if custom || (self == Field::Effort && fields.agent.is_none()) {
@@ -299,7 +301,7 @@ impl Field {
         };
         if !fits {
             return Some(
-                "does not fit this launcher switch or agent type; remove it to save".to_owned(),
+                "doesn't apply to this launch mode or agent. Remove it to save.".to_owned(),
             );
         }
         if self == Field::Permissions
@@ -309,7 +311,7 @@ impl Field {
                 .any(|(value, _)| *value == Some(chosen))
         {
             return Some(
-                "this agent type does not offer these approvals; change or remove them".to_owned(),
+                "this agent doesn't support this approval mode. Change or remove it.".to_owned(),
             );
         }
         if self == Field::Effort
@@ -323,7 +325,7 @@ impl Field {
             })
         {
             return Some(
-                "this agent type or model does not offer this effort; change or remove it"
+                "this agent or model doesn't support this effort level. Change or remove it."
                     .to_owned(),
             );
         }
@@ -405,7 +407,10 @@ pub fn permission_options(agent: Option<LaunchHarness>) -> Vec<(Option<LaunchPer
     if agent.is_some_and(|agent| agent.is_shell() || agent.is_retired()) {
         return Vec::new();
     }
-    let mut options = vec![(None, format!("{} (reset)", permission_label(agent, None)))];
+    let mut options = vec![(
+        None,
+        format!("{} (reset to default)", permission_label(agent, None)),
+    )];
     options.extend(
         LaunchPermission::ALL
             .iter()
@@ -500,7 +505,7 @@ impl Draft {
                 Err(reason) => capitalize_validation(reason),
                 // The text parses now but has not reached the fields yet; the editor writes it there on every edit,
                 // so this is a race the user can resolve by looking again.
-                Ok(_) => "Wrapper prefix changed while saving; review it and try again".to_owned(),
+                Ok(_) => "Wrapper prefix changed while saving. Review it and try again.".to_owned(),
             });
         }
         if let Err(reason) = farhelm_proto::check_permission_flags(
@@ -544,8 +549,8 @@ impl Draft {
             ("destination", destination),
         ] {
             if value == Some("") {
-                let verb = if label == "host" { "Choose" } else { "Type" };
-                return Some(format!("{verb} the {label}, or remove its field"));
+                let verb = if label == "host" { "Choose" } else { "Enter" };
+                return Some(format!("{verb} a {label}, or remove this field"));
             }
         }
         None
@@ -588,14 +593,14 @@ pub fn taken_refusal(name: &str, names: Option<&[&str]>) -> Option<HostSentence>
     let sentence = HostSentence::new("template-name-refusal");
     match names {
         None => Some(sentence.text(
-            "The template list could not be read, so Farhelm cannot check that no other template has this name; \
-             save again once it is back",
+            "Couldn't load the template list to check if this name is already taken. Try saving again once templates \
+             are available.",
         )),
         Some(names) => names.contains(&name).then(|| {
             sentence
                 .text("A template named \"")
                 .host(&HostText::from_host(name))
-                .text("\" already exists; edit that one, or choose another name")
+                .text("\" already exists. Edit that one or choose another name.")
         }),
     }
 }

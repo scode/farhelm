@@ -43,8 +43,8 @@ keyboard-focus part, and how a question freezes what it showed is in the prompt'
   making at most one connection attempt at a time.
 - R-J5DDH: Once reconnected, everything the window held from the helm is discarded and rebuilt from what the helm
   reports now; terminals re-attach and replay as on any reconnect.
-- R-SWM7Z: One generic notice covers a reset: "The connection to the helm was lost; something you did just before may or
-  may not have happened."
+- R-SWM7Z: One generic notice covers a reset: "Lost connection to the helm. Anything you did right before may or may not
+  have gone through."
 - R-2N7QS: No action tracks its own fate across a reset, and there is no per-action report that an outcome is unknown.
 - R-YDC47: Work the helm already accepted carries on through a reset, and the session list shows its result.
 - R-EYM56: A file transfer still in flight when the window resets is covered by the generic notice.

@@ -153,7 +153,7 @@ const PROMPT_SPELLED_OUT: &str =
 /// [`Launcher::source_busy`]): the old app disabled Launch without a reason while its page-wide operation token was
 /// held, and this sentence is worded as the host change's (`launch::HOST_CHANGE_IN_FLIGHT`), since it is the same kind
 /// of wait.
-const SOURCE_BUSY: &str = "Wait for this session's other operation to finish";
+const SOURCE_BUSY: &str = "Wait for the current action on this session to finish";
 
 /// Why Launch waits while the Save as template panel is open, the old launcher's words: the panel saves a template, and
 /// a launch beside it would start a session the user had not finished choosing to keep.
@@ -381,7 +381,7 @@ pub fn prepare_unseen(
 
 /// Why a quick launch prepared out of sight opened New instead of launching into an untouched folder: the host's
 /// history could not be read, so the folder it would start in is a stand-in `~`. The old launcher's words.
-const QUICK_LAUNCH_FOLDER_UNREAD: &str = "Couldn't prepare quick launch: this host's recent setups could not be read, so its last folder is unknown; check the folder and launch";
+const QUICK_LAUNCH_FOLDER_UNREAD: &str = "Couldn't quick-launch because this host's last folder couldn't be loaded. Check the folder below and launch manually.";
 
 impl Launcher {
     /// Stage golden queries through GPUI Kit's real edit event and the launcher's normal input subscription.
@@ -2230,7 +2230,7 @@ impl Launcher {
                             Button::new(
                                 "launcher-clear-prompt",
                                 "Clear initial prompt",
-                                HoverHelp::tooltip("Clear initial prompt: remove this first message from the draft"),
+                                HoverHelp::tooltip("Remove the initial prompt"),
                                 Role::Button,
                             )
                             .tier(Tier::Neutral)
@@ -2262,7 +2262,7 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let name = HostSentence::new("launcher-catalog-error-name")
-            .text("Model catalog unavailable: ")
+            .text("Couldn't load model list: ")
             .host(error)
             .accessible_name();
         div()
@@ -2279,14 +2279,14 @@ impl Launcher {
                     .aria_label(name)
                     .flex()
                     .min_w_0()
-                    .child("Model catalog unavailable: ")
+                    .child("Couldn't load model list: ")
                     .child(host_text::element(error)),
             )
             .child(
                 Button::new(
                     "launcher-catalog-retry",
                     "Retry",
-                    HoverHelp::tooltip("Retry: fetch Farhelm's model catalog again"),
+                    HoverHelp::tooltip("Try loading the model list again"),
                     Role::Button,
                 )
                 .tier(Tier::Neutral)
@@ -2307,9 +2307,7 @@ impl Launcher {
                     "launcher-command",
                     &self.command,
                     "Agent command",
-                    HoverHelp::tooltip(
-                        "Agent command: the command line Farhelm runs through Bash, as written",
-                    ),
+                    HoverHelp::tooltip("The command line Farhelm runs in Bash, exactly as written"),
                 )
                 .monospace(),
                 palette,
@@ -2353,23 +2351,23 @@ impl Launcher {
                 RadioGroup::new(
                     "launcher-yolo",
                     "Runs in YOLO mode",
-                    HoverHelp::tooltip("Whether this command bypasses its safety checks; Farhelm believes your answer"),
+                    HoverHelp::tooltip(
+                        "Whether this command skips safety checks. Farhelm trusts your answer and doesn't inspect the command.",
+                    ),
                     Role::RadioGroup,
                 )
                 .radios()
                 .option(RadioOption::new(
                     "Yes (YOLO)",
                     HoverHelp::tooltip(
-                        "Yes: you assert this command bypasses human, classifier and sandbox safety checks; Farhelm \
-                         marks it YOLO and does not check",
+                        "This command skips approval prompts and safety checks. Farhelm marks it as YOLO without inspecting it.",
                     ),
                     true,
                 ))
                 .option(RadioOption::new(
                     "No",
                     HoverHelp::tooltip(
-                        "No: you assert this command retains a safety check that may refuse or ask you; Farhelm does \
-                         not check",
+                        "This command keeps safety checks or approval prompts enabled. Farhelm doesn't verify this.",
                     ),
                     false,
                 ).disabled(self.draft.command.agent.is_some_and(LaunchHarness::uses_custom_catalog)))
@@ -2399,7 +2397,7 @@ impl Launcher {
                 NO_AGENT,
                 "None",
                 HoverHelp::tooltip(
-                    "None: declare no agent type; Farhelm does not track or resume the command's agent",
+                    "Don't associate an agent — Farhelm won't track or resume conversations for this command.",
                 ),
             ))
             .chain(
@@ -2417,7 +2415,7 @@ impl Launcher {
             )
             .chain(std::iter::once(SelectOption::new(
                 harness_label(LaunchHarness::Custom), "Custom",
-                HoverHelp::tooltip("Declare a custom agent with the command you supplied"),
+                HoverHelp::tooltip("Treat this command as a custom agent"),
             )))
             .chain(collections.ordered::<CustomAgent>().into_iter()
                 .map(|agent| {
@@ -2426,7 +2424,7 @@ impl Launcher {
                     SelectOption::new(
                         format!("custom:{}", agent.id),
                         label.accessible_name(),
-                        HoverHelp::tooltip(format!("Declare custom agent {}", agent.id)),
+                        HoverHelp::tooltip(format!("Treat this command as custom agent {}", agent.id)),
                     ).mark(crate::assets::Icon::HarnessCustom)
                 }));
             let chosen = self.draft.command.custom_agent.as_ref().map_or_else(
@@ -2454,7 +2452,7 @@ impl Launcher {
             let agent_select =
                 if let Some(agent) = self.draft.command.agent.filter(|agent| agent.is_retired()) {
                     let label = harness_label(agent);
-                    let remedy = "Choose another agent type or None to clear the declaration.";
+                    let remedy = "Choose another agent, or pick None.";
                     agent_select.options([SelectOption::new(
                         label,
                         format!("{label} (not offered)"),
@@ -2464,7 +2462,7 @@ impl Launcher {
                 } else if let Some(id) = self.draft.command.custom_agent.as_deref()
                     && let Some(help) = choices::custom_registration_help(
                         &self.draft.command.custom_registration,
-                        "Choose Custom to run this command without the deleted registration",
+                        "Choose Custom to run this command without the deleted custom agent.",
                     )
                 {
                     agent_select.retained(
@@ -2558,8 +2556,7 @@ impl Launcher {
                             &self.resume,
                             "Resume command",
                             HoverHelp::tooltip(
-                                "Resume command: how Farhelm restarts this command on its conversation; needs \
-                                 {conversation} and {farhelm_args}",
+                                "Command used to resume a conversation on restart. Include {conversation} and {farhelm_args}.",
                             ),
                         )
                         .monospace(),
@@ -2694,7 +2691,7 @@ impl Render for Launcher {
                         &self.folder,
                         "Folder",
                         HoverHelp::tooltip(
-                            "Folder: an existing directory on the host, absolute or starting with ~",
+                            "An existing folder on the host (an absolute path or starting with ~).",
                         ),
                     )
                     .embedded()
@@ -2745,7 +2742,7 @@ impl Render for Launcher {
                             &self.name,
                             "Name (optional)",
                             HoverHelp::tooltip(
-                                "Name: the session's title; left empty, Farhelm names it",
+                                "Optional session name. Leave blank to let Farhelm name it.",
                             ),
                         )
                         .height(ADDRESS_HEIGHT),
@@ -2975,9 +2972,7 @@ impl Render for Launcher {
             .underlined()
             .tab(TabOption::new(
                 "Agent",
-                HoverHelp::tooltip(
-                    "Start a supported agent with its launch choices, or a Bash or Zsh shell",
-                ),
+                HoverHelp::tooltip("Start a supported agent, or a Bash or Zsh shell"),
                 Tab::Agent,
             ))
             .tab(TabOption::new(
@@ -3111,9 +3106,9 @@ impl Render for Launcher {
         let hook_saved = self.hook_setup_saved.map(|launch_changed| {
             let action = self.verb(cx);
             let words = if launch_changed {
-                format!("Restart setup was saved. The launch changed. Review it, then press {action} again.")
+                format!("Restart setup saved, but your session settings changed while saving. Review them and press {action} again.")
             } else {
-                format!("Restart setup was saved. Press {action} when the draft is ready.")
+                format!("Restart setup saved. Press {action} when you're ready.")
             };
             help_line_container(palette)
                 .id("launcher-hook-setup-saved")
@@ -3187,7 +3182,7 @@ impl Render for Launcher {
             Button::new(
                 "launcher-cancel",
                 "Cancel",
-                HoverHelp::tooltip("Cancel: close without starting anything"),
+                HoverHelp::tooltip("Close without starting anything"),
                 Role::Button,
             )
             .tier(Tier::Neutral)
@@ -3201,10 +3196,9 @@ impl Render for Launcher {
                     "launcher-reset",
                     "Reset choices",
                     HoverHelp::tooltip(if restart {
-                        "Reset choices: restore the session's stored settings and clear the conversation selector"
+                        "Restore the session's current settings and clear the conversation ID."
                     } else {
-                        "Reset choices: clear the agent, model and effort; remember permissions and the next agent's \
-                         wrapper prefix"
+                        "Clear the agent, model, and effort, restoring your saved default permissions and wrapper prefix."
                     }),
                     Role::Button,
                 )
@@ -3227,13 +3221,13 @@ impl Render for Launcher {
             None => HoverHelp::tooltip(match self.draft.mode {
                 // The old stop-first wording while the agent works, so the help never contradicts "Stop and restart".
                 Mode::RestartWith(_) if self.source_working(cx) => {
-                    "Stop and restart: stop the working agent, then relaunch this session with these settings"
+                    "Stop the working agent, then relaunch this session with these settings"
                 }
-                Mode::RestartWith(_) => "Restart: relaunch this session with these settings",
+                Mode::RestartWith(_) => "Relaunch this session with these settings",
                 Mode::ReplaceWith { .. } => {
-                    "Replace: start this session, then delete the old one and its state"
+                    "Start this session, then delete the old one and its state"
                 }
-                Mode::New | Mode::Clone => "Launch: start the session",
+                Mode::New | Mode::Clone => "Start the session",
             }),
         };
         answers.push(
@@ -3275,7 +3269,7 @@ impl Render for Launcher {
             .flat_margin_when_wide()
             .close(
                 "Close session launcher",
-                HoverHelp::tooltip("Close: discard this session setup"),
+                HoverHelp::tooltip("Discard this session setup"),
                 closing_held,
                 on_launcher(weak.clone(), Launcher::cancel),
             );

@@ -442,7 +442,7 @@ fn a_new_container_is_refused_with_the_old_reasons() {
     unroutable.choose_container_host(3);
     assert_eq!(
         with(unroutable, listed).as_deref(),
-        Some("this host cannot run containers"),
+        Some("This host cannot run containers"),
         "host3 carries no Podman check"
     );
     let mut gone = in_container();

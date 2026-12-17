@@ -333,7 +333,7 @@ fn a_deletion_the_helm_answers_at_its_bound_shows_in_the_question(cx: &mut TestA
     assert!(any_open(cx), "the question stays up");
     assert_eq!(
         label(cx, "host-remove-refused"),
-        Some(format!("Farhelm refused this action: {words}"))
+        Some(format!("Couldn't remove this host: {words}"))
     );
 }
 
@@ -433,8 +433,8 @@ fn retry_on_a_failed_deletion_deletes_again_and_a_late_answer_is_a_refusal(
     assert_eq!(
         label(cx, "host-detail-4-2").as_deref(),
         Some(
-            "Farhelm could not finish deleting this sandbox and its snapshots; some of them may remain and bill. \
-             Retry finishes the deletion: Tensorlake refused the termination"
+            "Couldn't finish deleting this sandbox and its snapshots — some may still exist and keep billing. \
+             Click Retry to try again: Tensorlake refused the termination"
         )
     );
     click(cx, "host-menu-toggle-4");
@@ -685,7 +685,7 @@ fn a_changing_row_counts_the_seconds_since_farhelm_asked(cx: &mut TestAppContext
     settle(cx);
     assert_eq!(label(cx, "host-status-4").as_deref(), Some("Resuming…"));
     assert!(
-        painted(cx).contains("Resuming… asked Tensorlake 12 s ago"),
+        painted(cx).contains("Resuming… asked Tensorlake 12s ago"),
         "{}",
         painted(cx)
     );
@@ -702,7 +702,7 @@ fn a_changing_row_counts_the_seconds_since_farhelm_asked(cx: &mut TestAppContext
         .flat_map(|node| node.texts.iter().map(|text| text.text.to_string()))
         .collect::<Vec<_>>()
         .join(" ");
-    assert!(drawn.contains("asked Tensorlake 13 s ago"), "{drawn}");
+    assert!(drawn.contains("asked Tensorlake 13s ago"), "{drawn}");
 }
 
 /// Why this matters: R-6HA0W, R-8AHAF: a changing machine shows its words "with a spinner" until the provider
@@ -742,7 +742,7 @@ fn the_inline_resume_carries_the_providers_help(cx: &mut TestAppContext) {
     let (_helm, cx) = panel(cx, suspended(), Vec::new());
     assert_eq!(
         hover_help(cx, "host-resume-4").as_deref(),
-        Some("Resume this environment; preserved processes continue")
+        Some("Resume this sandbox and continue its running processes")
     );
 }
 
@@ -1016,8 +1016,8 @@ fn suspend_asks_when_a_session_works_or_its_activity_is_unknown(cx: &mut TestApp
         assert_eq!(
             label(cx, "host-suspend-line").as_deref(),
             Some(
-                "A session on gpubox is working, or its status could not be checked. Suspend preserves running \
-                 processes. They continue when you resume the host."
+                "A session on gpubox is still active, or Farhelm couldn't check its status. Suspending freezes \
+                 running processes so they pick up where they left off when you resume."
             ),
             "{why}"
         );
@@ -1210,7 +1210,7 @@ fn a_pending_launch_holds_its_hosts_lifecycle_controls(cx: &mut TestAppContext) 
     click(cx, "host-menu-toggle-4");
     assert_eq!(
         hover_help(cx, "host-menu-suspend").as_deref(),
-        Some("A launch on this host is in progress; try again once it finishes")
+        Some("A session is still starting on this host. Try again once it finishes.")
     );
     click(cx, "host-menu-suspend");
     assert!(
@@ -1238,7 +1238,7 @@ fn a_pending_launch_holds_its_hosts_lifecycle_controls(cx: &mut TestAppContext) 
     );
     assert_eq!(
         hover_help(cx, "host-resume-4").as_deref(),
-        Some("A launch on this host is in progress; try again once it finishes")
+        Some("A session is still starting on this host. Try again once it finishes.")
     );
     click(cx, "host-resume-4");
     assert!(

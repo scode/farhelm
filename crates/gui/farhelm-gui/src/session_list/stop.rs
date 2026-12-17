@@ -172,7 +172,7 @@ pub(crate) fn question(
         None => consequence(row),
     };
     let question = Question::new(
-        "Stop confirmation",
+        "Stop session",
         Answer::new(
             "Confirm stop",
             HoverHelp::tooltip(confirm_help),
@@ -320,8 +320,8 @@ fn notice(body: Option<&Value>) -> Option<String> {
     match serde_json::from_value::<SessionStopOutcome>(body.clone()) {
         Ok(outcome) => outcome.notice,
         Err(error) => Some(format!(
-            "Stop completed, but its reply could not be read ({error}), so a notice about terminal tabs left open may \
-             have been lost."
+            "Session stopped, but Farhelm couldn't read the host's response ({error}). Some terminal tabs may still be \
+             open."
         )),
     }
 }
@@ -389,9 +389,12 @@ mod tests {
         );
         let unread = notice(Some(&json!({"notice": 7}))).unwrap();
         assert!(
-            unread.starts_with("Stop completed, but its reply could not be read ("),
+            unread.starts_with("Session stopped, but Farhelm couldn't read the host's response ("),
             "{unread}"
         );
-        assert!(unread.ends_with("may have been lost."), "{unread}");
+        assert!(
+            unread.ends_with("Some terminal tabs may still be open."),
+            "{unread}"
+        );
     }
 }

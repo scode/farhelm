@@ -312,7 +312,7 @@ fn a_path_that_is_not_utf8_is_refused_before_anything_is_sent(cx: &mut TestAppCo
         settle(cx);
         assert!(fake.take().is_empty(), "{button}: nothing is sent");
         let line = label_of(cx, OUTCOME_ID).expect("the refusal's line");
-        assert!(line.contains("not valid UTF-8"), "{button}: {line}");
+        assert!(line.contains("isn't valid UTF-8"), "{button}: {line}");
     }
 }
 
@@ -405,8 +405,8 @@ fn a_refused_import_keeps_the_question_open_with_the_helms_reason(cx: &mut TestA
 
 /// R-5YFKT and R-D49ES: importing a file another version wrote is unsupported, so the user must see that plainly, and
 /// only the answer under that warning may tell the helm to accept the mismatch. Specified: an inspection whose versions
-/// differ opens "Replace configuration from a different version?" with the unsupported-version banner, focus on Cancel,
-/// and the confirming answer Try to import it anyway, which sends `allow_version_mismatch: true`.
+/// differ opens "Import configuration from a different version?" with the version-mismatch banner, focus on Cancel,
+/// and the confirming answer Import anyway, which sends `allow_version_mismatch: true`.
 #[gpui::test]
 fn a_version_mismatch_warns_bluntly_and_only_its_answer_accepts_the_mismatch(
     cx: &mut TestAppContext,
@@ -415,11 +415,11 @@ fn a_version_mismatch_warns_bluntly_and_only_its_answer_accepts_the_mismatch(
     import_and_inspect(&mut fake, cx, inspection("1.1.0", "1.2.3"));
     assert_eq!(
         label_of(cx, "prompt").as_deref(),
-        Some("Replace configuration from a different version?")
+        Some("Import configuration from a different version?")
     );
     let banner = label_of(cx, "settings-import-mismatch").expect("the unsupported-version banner");
     assert!(
-        banner.starts_with("Unsupported version — undefined behavior may result."),
+        banner.starts_with("Version mismatch — importing is not supported."),
         "{banner}"
     );
     assert!(
@@ -429,7 +429,7 @@ fn a_version_mismatch_warns_bluntly_and_only_its_answer_accepts_the_mismatch(
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
     assert_eq!(
         label_of(cx, "prompt-confirm").as_deref(),
-        Some("Try to import it anyway")
+        Some("Import anyway")
     );
     click(cx, "prompt-confirm");
     settle(cx);
@@ -512,7 +512,10 @@ fn moving_on_while_the_file_is_checked_opens_no_question(cx: &mut TestAppContext
     settle(cx);
     assert!(label_of(cx, "prompt").is_none(), "no question opens");
     let line = label_of(cx, OUTCOME_ID).expect("the page says why");
-    assert!(line.starts_with("Not imported: you went on"), "{line}");
+    assert!(
+        line.starts_with("Import cancelled because you moved"),
+        "{line}"
+    );
 }
 
 // ---- What refuses an import and what it holds -----------------------------------------------------------------------
@@ -642,19 +645,19 @@ fn search_finds_export_and_import_by_what_it_is_for(cx: &mut TestAppContext) {
 
 /// R-0CP42 and R-HXPNJ: Skip session confirmations never skips the configuration import question, and its help must
 /// say so, or someone who turned it on could expect an import to replace everything without asking. Specified: the
-/// switch's help names configuration-import confirmations in both states, and searching those words finds the switch.
+/// switch's help names config imports in both states, and searching those words finds the switch.
 #[gpui::test]
 fn the_skip_confirmations_help_names_configuration_import(cx: &mut TestAppContext) {
     for on in [false, true] {
         assert!(
             Choice::SkipSessionConfirmations
                 .help(on)
-                .contains("configuration-import confirmations"),
+                .contains("config imports"),
             "help with the switch {on}"
         );
     }
     let (_fake, cx) = open_transfer(cx);
-    search(cx, "configuration-import");
+    search(cx, "config imports");
     let result = format!(
         "settings-result-sessions-{}",
         Choice::SkipSessionConfirmations.id()
@@ -698,7 +701,7 @@ fn an_import_that_may_have_replaced_the_configuration_says_so_and_closes_the_que
                 // Ends with a full stop, as the helm's sentences do: the line must not double it.
                 message: "the hosts could not be reconnected.".to_owned(),
             },
-            "the hosts could not be reconnected. Settings shows",
+            "the hosts could not be reconnected. Review your current settings",
         ),
         (
             TransferError::Lost("the connection closed".to_owned()),
@@ -843,7 +846,7 @@ fn a_blocker_the_user_must_delete_withholds_the_confirming_answer(cx: &mut TestA
     assert!(
         group
             .iter()
-            .any(|label| label.contains("cannot run until these are deleted")),
+            .any(|label| label.contains("Cancel, delete these first")),
         "{group:?}"
     );
     click(cx, "prompt-confirm");

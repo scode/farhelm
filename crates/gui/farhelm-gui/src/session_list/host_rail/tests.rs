@@ -407,7 +407,7 @@ fn help_button_tooltip_gives_the_open_help_menu_room(cx: &mut TestAppContext) {
     cx.simulate_mouse_move(point(px(1180.), px(350.)), None, Modifiers::none());
     test_support::settle(cx);
     assert!(
-        hover_help(cx, "app-help-toggle").is_some_and(|words| words.starts_with("Help:")),
+        hover_help(cx, "app-help-toggle").is_some_and(|words| words.starts_with("Help, ")),
         "the open menu still lets the button receive a new hover"
     );
     assert!(
@@ -772,10 +772,7 @@ fn a_removed_chosen_host_keeps_a_pressed_inert_placeholder(cx: &mut TestAppConte
     cx.run_until_parked();
     let nodes = frame(cx);
     let placeholder = node(&nodes, "host-rail-removed-3").expect("the placeholder is drawn");
-    assert_eq!(
-        placeholder.label.as_deref(),
-        Some("Host 3 (no longer registered)")
-    );
+    assert_eq!(placeholder.label.as_deref(), Some("Host 3 (removed)"));
     assert_eq!(placeholder.toggled, Some(Toggled::True));
     assert!(
         !placeholder.flags.focusable && !placeholder.flags.click,
@@ -783,7 +780,7 @@ fn a_removed_chosen_host_keeps_a_pressed_inert_placeholder(cx: &mut TestAppConte
     );
     assert_eq!(
         label(&nodes, "host-filter-chip"),
-        "Filtered to host Host 3 (no longer registered); remove filter"
+        "Filtered to host Host 3 (removed); remove filter"
     );
     test_support::click(cx, "host-rail-removed-3");
     assert_eq!(queries(&mut fake).len(), 0);
@@ -1076,14 +1073,8 @@ fn the_foot_holds_hosts_above_the_settings_gear_with_their_names_and_help(cx: &m
     );
     assert_eq!(hosts.top(), px(700. - 168.));
     assert_eq!(bell.top(), px(700. - 208.));
-    assert_eq!(
-        hover_help(cx, HOSTS).as_deref(),
-        Some("Hosts: show host management")
-    );
-    assert_eq!(
-        hover_help(cx, GEAR).as_deref(),
-        Some("Settings: choices that apply to every host on this helm")
-    );
+    assert_eq!(hover_help(cx, HOSTS).as_deref(), Some("Manage hosts"));
+    assert_eq!(hover_help(cx, GEAR).as_deref(), Some("Settings"));
 }
 
 /// R-7GS15: "The gear always opens the Sessions section and focuses its first switch", and R-JAXZF: closing Settings
@@ -1749,10 +1740,9 @@ fn behind_remote_hosts_show_the_update_badge_and_hosts_counts_them(cx: &mut Test
     assert_eq!(
         label(&nodes, "host-rail-host-4"),
         format!(
-            "dev@build-box.invalid: Too new; This host runs Farhelm 9.0.0, which is newer than this helm's {} (both \
-             speak protocol {}); update the helm",
+            "dev@build-box.invalid: Too new; This host runs Farhelm 9.0.0, which is newer than your helm ({}). \
+             Update Farhelm on this machine.",
             farhelm_proto::BUILD_VERSION,
-            farhelm_proto::PROTOCOL_VERSION,
         )
     );
     for (badge, shown) in [
@@ -1770,7 +1760,7 @@ fn behind_remote_hosts_show_the_update_badge_and_hosts_counts_them(cx: &mut Test
     assert!(drawn(cx, "hosts-panel-toggle-update"));
     assert_eq!(
         hover_help(cx, "hosts-panel-toggle").as_deref(),
-        Some("Hosts: 2 hosts have updates; show host management")
+        Some("Hosts: 2 hosts have updates — manage hosts")
     );
 }
 
@@ -1793,7 +1783,7 @@ fn hosts_names_one_update_and_drops_its_arrow_when_none_is_left(cx: &mut TestApp
     assert!(!drawn(cx, "host-rail-update-2"));
     assert_eq!(
         hover_help(cx, "hosts-panel-toggle").as_deref(),
-        Some("Hosts: show host management")
+        Some("Manage hosts")
     );
 }
 
@@ -1972,7 +1962,7 @@ fn a_failed_registry_refresh_names_the_avatars_state_as_last_read(cx: &mut TestA
     test_support::settle(cx);
     assert_eq!(
         label(&frame(cx), "host-rail-host-2"),
-        "dev@build-box.invalid: Connected; last state read, host list refresh failed"
+        "dev@build-box.invalid: Connected (showing last known status — host refresh failed)"
     );
 
     push_hosts(&mut fake, &listed, cx);
@@ -2002,7 +1992,7 @@ fn state_words_keep_the_old_tooltips_order() {
     );
     assert_eq!(
         words,
-        "Old version; update available; last state read, host list refresh failed; setup or update needs \
+        "Old version; update available (showing last known status — host refresh failed); setup or update needs \
          attention; open Hosts for details"
     );
 }

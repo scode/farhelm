@@ -409,9 +409,9 @@ impl Refusal {
             }
             Refusal::AmbiguousWord { word, candidates } => {
                 let mut parts = vec![
-                    words("Template word \""),
+                    words("\""),
                     host(word),
-                    words("\" is ambiguous: "),
+                    words("\" matches multiple templates: "),
                 ];
                 for (index, candidate) in candidates.iter().enumerate() {
                     if index > 0 {
@@ -458,7 +458,8 @@ impl Refusal {
 }
 
 /// The old launcher's sentence for a sequence it could not resolve as a whole.
-const SEQUENCE_UNBOUND_OR_MISSING: &str = "A template in this sequence is unbound or missing";
+const SEQUENCE_UNBOUND_OR_MISSING: &str =
+    "A shortcut in this sequence isn't assigned or its template is missing";
 
 /// The launcher's wording for an unbound reference: by name when the sequence was that reference alone.
 fn unbound_sentence(binding: &Binding) -> Vec<Part> {

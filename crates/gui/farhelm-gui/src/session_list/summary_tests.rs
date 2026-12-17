@@ -111,7 +111,7 @@ fn a_running_sessions_card_names_its_agent_host_folder_and_times() {
         facts(&summary),
         [
             ("Host", "Local (this machine)".to_owned()),
-            ("Directory", "/home/user/src/a".to_owned()),
+            ("Folder", "/home/user/src/a".to_owned()),
             ("Started", "2025-07-02 00:59:58".to_owned()),
             ("Last active", "2m · 2025-07-02 01:57:58".to_owned()),
         ]
@@ -211,7 +211,7 @@ fn a_managed_checkouts_card_names_the_repository_and_the_checkouts_folder() {
         [
             ("Host", "Local (this machine)".to_owned()),
             ("Checkout", "octo/widgets · widgets".to_owned()),
-            ("Directory", "/home/user/src/widgets/api".to_owned()),
+            ("Folder", "/home/user/src/widgets/api".to_owned()),
             ("Started", "2025-07-02 00:59:58".to_owned()),
             ("Last active", "2m · 2025-07-02 01:57:58".to_owned()),
         ]
@@ -234,10 +234,7 @@ fn a_card_leaves_out_what_the_session_does_not_say() {
         .stale();
     let collections = collections(vec![listing(&["e"], std::slice::from_ref(&row))]);
     let summary = Summary::of("e", &row.row(), &collections, None, VIEWER);
-    assert_eq!(
-        facts(&summary),
-        [("Directory", "/home/user/src/e".to_owned())]
-    );
+    assert_eq!(facts(&summary), [("Folder", "/home/user/src/e".to_owned())]);
     assert!(summary.stale);
     assert_eq!(summary.status, Some(CardStatus::Live(Live::Running)));
 
@@ -247,7 +244,7 @@ fn a_card_leaves_out_what_the_session_does_not_say() {
         facts(&summary),
         [
             ("Host", "unplaced-host".to_owned()),
-            ("Directory", "/home/user/src/e".to_owned()),
+            ("Folder", "/home/user/src/e".to_owned()),
         ]
     );
     assert!(matches!(summary.facts[0], Fact::Host { mark: None, .. }));
@@ -337,7 +334,7 @@ fn local_card_words(key: &str) -> Vec<String> {
         "Codex · YOLO · Model: gpt-5 · Effort: High",
         "Host",
         "Local (this machine)",
-        "Directory",
+        "Folder",
         &format!("/home/user/src/{key}"),
         "Started",
         "2025-07-01 17:59:58",
@@ -565,7 +562,7 @@ fn row_controls_show_help_beside_the_sidebar_with_a_ring(cx: &mut TestAppContext
     let (accent, on_fill) = ring_inks(cx);
     let square = px(0.);
     let button_radius = metrics::RADIUS_SM - px(1.);
-    let bell = "Notifications: 1 unread; click to list them";
+    let bell = "Notifications (1 unread). Click to view.";
     for (target, words, radius, bordered) in [
         ("session-seen-b", "Running — Mark unread", square, false),
         (
@@ -644,7 +641,7 @@ fn a_compact_row_shows_the_same_card_with_its_hidden_folder(cx: &mut TestAppCont
     assert!(
         words
             .windows(2)
-            .any(|pair| pair == ["Directory", "/home/user/src/x"]),
+            .any(|pair| pair == ["Folder", "/home/user/src/x"]),
         "the hidden folder in full: {words:?}"
     );
     for (target, words) in [
@@ -786,7 +783,7 @@ fn tab_onto_a_rows_open_control_shows_its_card_until_focus_moves_on(cx: &mut Tes
 /// the user is on, so its own help must show rather than the card of the open control around it; that help sits beside
 /// the sidebar like the pointer's, or it would cover the rows below. Specified, over the open session `a` and a running
 /// local session `b` with one unread notification: Tab onto b's open control shows its card; Tab onto b's bell shows
-/// the bell's own help (`Notifications: 1 unread; click to list them`) at once, beside the sidebar with the accent ring
+/// the bell's own help (`Notifications (1 unread). Click to view.`) at once, beside the sidebar with the accent ring
 /// square on the bell, and b's card is no longer painted; Tab onto b's actions button shows its own help (`Session
 /// actions: …`) with the ring following the button's corners inside its edge.
 #[gpui::test]
@@ -816,7 +813,7 @@ fn a_focused_row_mark_shows_its_own_help_beside_the_sidebar_not_the_card(cx: &mu
     for (target, words, radius, bordered) in [
         (
             "session-bell-b",
-            "Notifications: 1 unread; click to list them",
+            "Notifications (1 unread). Click to view.",
             px(0.),
             false,
         ),

@@ -179,9 +179,7 @@ impl Launcher {
             Button::new(
                 "launcher-save-template",
                 "Save as template",
-                HoverHelp::tooltip(
-                    "Save as template: keep choices from this setup for another launch",
-                ),
+                HoverHelp::tooltip("Save these settings as a reusable template"),
                 Role::Button,
             )
             .busy(holding || self.save_panel.is_some())

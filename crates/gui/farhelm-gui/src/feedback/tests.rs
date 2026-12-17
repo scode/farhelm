@@ -225,7 +225,7 @@ fn a_refusal_is_shown_in_plain_words() {
     assert_eq!(failure_words(&refusal(UNREACHABLE, 502)).raw(), UNREACHABLE);
     assert_eq!(
         failure_words(&refusal("length limit exceeded", 413)).raw(),
-        "Couldn't send feedback: Farhelm could not take the request (HTTP 413)."
+        "Couldn't send feedback: the request failed (HTTP 413)."
     );
 }
 
@@ -450,8 +450,8 @@ fn a_failed_send_says_so_and_keeps_the_text_for_a_retry(cx: &mut TestAppContext)
     assert_eq!(
         label(cx, "feedback-failure").as_deref(),
         Some(
-            "Couldn't send feedback: Farhelm could not take the request (HTTP 413). Your text is still here, so you \
-             can try again or copy it."
+            "Couldn't send feedback: the request failed (HTTP 413). Your text is still here, so you can try again or \
+             copy it."
         )
     );
 

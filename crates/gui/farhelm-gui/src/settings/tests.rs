@@ -484,11 +484,11 @@ fn creating_and_deleting_a_custom_agent_follows_the_catalog(cx: &mut TestAppCont
     assert_eq!(notice.role, Some(Role::Status));
     assert_eq!(
         notice.label.as_deref(),
-        Some("This registration was deleted. Register it again to keep these edits.")
+        Some("This custom agent was deleted. Save it again to keep your edits.")
     );
     assert_eq!(
         label(cx, "custom-agent-save-custom-example-code").as_deref(),
-        Some("Register again")
+        Some("Save again")
     );
     click(cx, "custom-agent-save-custom-example-code");
     let (register, recovered) = one_command(&mut helm, Method::Post, "/api/custom-agents");
@@ -1108,7 +1108,7 @@ fn a_discard_after_a_draft_changed_under_the_close_question_shows_that_draft(
 /// registration could not be edited at all, while the helm accepts the edit (R-7K330).
 ///
 /// Specified: an edit of a registration stored under a now-reserved ID sends its PUT; once the helm has deleted that
-/// registration, Register again (a create) is refused in the editor with the helm's reservation reason and sends
+/// registration, Save again (a create) is refused in the editor with the helm's reservation reason and sends
 /// nothing.
 #[gpui::test]
 fn a_registration_whose_id_became_a_built_in_word_saves_edits_but_is_not_registered_again(
@@ -1194,7 +1194,7 @@ fn check_reserved_registration(
     click_nav(cx, nav);
     assert_eq!(
         label(cx, save).as_deref(),
-        Some("Register again"),
+        Some("Save again"),
         "the premise: the next Save is a create"
     );
     click(cx, save);
@@ -1696,8 +1696,7 @@ fn the_app_switch_writes_the_apps_own_setting_and_shows_only_what_was_saved(
     );
     assert_eq!(switch_on(cx, super::app::ID), Some(false));
     assert!(painted(cx).contains(
-        "Farhelm installs a new release only when you check for updates (above, from the version in the sidebar, the ? \
-         menu or this machine's update item) or run the installer yourself."
+        "Farhelm only installs updates when you check manually or run the installer yourself."
     ));
     assert!(!drawn(cx, super::app::ERROR_ID));
 
@@ -1768,24 +1767,24 @@ fn the_app_switch_writes_while_a_preference_save_is_unanswered(cx: &mut TestAppC
     assert!(sent(&mut helm).is_empty());
 }
 
-/// The header's "and for this device" is true only where App is listed, since App's switch is the one setting in the
-/// dialog that belongs to this device; elsewhere it would claim device settings the dialog does not have (the
+/// The header's "plus this app" is true only where App is listed, since App's switch is the one setting in the
+/// dialog that belongs to this app; elsewhere it would claim local settings the dialog does not have (the
 /// migration's orchestrator decided on 2026-11-15 that the words follow whether App is listed). Specified: with no
-/// updater the header reads "For every host on this helm" without "and for this device"; once an updater is kept and
-/// Settings opens again, it reads "For every host on this helm, and for this device".
+/// updater the header reads "For every host on this helm" without "plus this app"; once an updater is kept and
+/// Settings opens again, it reads "For every host on this helm, plus this app".
 #[gpui::test]
 fn the_header_says_this_device_only_where_app_is_listed(cx: &mut TestAppContext) {
     let (_helm, cx, _gear) = open_rail(cx, &Preferences::default());
     open_settings(cx);
     let without = painted(cx);
     assert!(without.contains("For every host on this helm"));
-    assert!(!without.contains("and for this device"));
+    assert!(!without.contains("plus this app"));
     keys(cx, "escape");
     assert!(!any_open(cx), "the premise: Settings closed");
 
     keep_updater(cx, true, &Rc::default(), &Rc::default());
     open_settings(cx);
-    assert!(painted(cx).contains("For every host on this helm, and for this device"));
+    assert!(painted(cx).contains("For every host on this helm, plus this app"));
 }
 
 /// R-JAXZF: when Settings closes, focus returns to where it was before Settings opened (R-DK175), so to the gear only
@@ -2593,11 +2592,11 @@ fn an_open_dialog_follows_a_change_made_elsewhere_with_its_help(cx: &mut TestApp
     let remove = Choice::SkipHostRemoveConfirmation.id();
     let asks = [
         "Farhelm shows what setup will change on a new host and asks before doing it.",
-        "Farhelm asks before forgetting a host. Its sessions keep running.",
+        "Farhelm asks before removing a host from your list. Its sessions keep running.",
     ];
     let skips = [
         "Farhelm sets up a new host as soon as it has checked it, without asking.",
-        "Farhelm forgets a host as soon as you choose remove. Its sessions keep running.",
+        "Farhelm removes a host from your list immediately without asking. Its sessions keep running.",
     ];
     let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
     open_settings(cx);
@@ -2662,9 +2661,9 @@ fn link_chosen(cx: &mut VisualTestContext) -> Option<&'static str> {
 
 /// The three link options' element ids: the group's id and each option's label (`RadioGroup::new`), spelled out
 /// because the harness finds elements by `'static` ids.
-const INTERCEPT: &str = "settings-terminal-links-Open in Farhelm, don't pass the click on";
-const BOTH: &str = "settings-terminal-links-Open in Farhelm and also pass the click on";
-const PROGRAM: &str = "settings-terminal-links-Pass the click on only";
+const INTERCEPT: &str = "settings-terminal-links-Open in Farhelm only";
+const BOTH: &str = "settings-terminal-links-Open in Farhelm and pass click to program";
+const PROGRAM: &str = "settings-terminal-links-Pass click to program only";
 
 /// The preference row storing `word` as its terminal link choice.
 fn link_row(word: &str) -> Preferences {
@@ -2724,7 +2723,7 @@ fn the_terminal_section_offers_the_link_choices_with_their_risks(cx: &mut TestAp
     let text = painted(cx);
     for risk in [
         "A program that opens links itself may open a second tab.",
-        "without mouse reporting, clicking a link does nothing.",
+        "clicking a link does nothing if the program doesn't use mouse reporting.",
     ] {
         assert!(text.contains(risk), "the risk is explained: {risk}: {text}");
     }
@@ -2746,8 +2745,8 @@ fn the_terminal_section_offers_the_link_choices_with_their_risks(cx: &mut TestAp
     );
     assert!(
         text.contains(
-            "Open a remote session's localhost links through this Mac. Turning this off closes every open tunnel. \
-             The next tunnel asks again."
+            "Open localhost links from remote sessions through this Mac. Turning this off closes all open tunnels, \
+             and Farhelm will ask again next time."
         ),
         "the switch's help is on screen: {text}"
     );
@@ -2812,7 +2811,7 @@ fn a_refused_link_choice_shows_the_stored_choice_and_a_failure_line(cx: &mut Tes
         failure,
         Some((
             Some(Role::Alert),
-            Some("Could not save how terminal links are clicked. Try again.".to_string())
+            Some("Could not save the terminal link setting. Try again.".to_string())
         ))
     );
     assert!(
@@ -3467,15 +3466,15 @@ fn agent_trust_reads_each_agent_once_when_shown_and_waits_for_the_answer(cx: &mu
     assert_eq!(switch_on(cx, TrustAgent::Claude.id()), Some(true));
     assert!(accessible_help_contains(
         cx,
-        "persistent hosts created with Add host"
+        "on local and remote hosts, including sessions an agent asks to start"
     ));
     assert!(accessible_help_contains(
         cx,
-        "a session's own sandbox or container"
+        "Sandbox and container sessions trust their folder by default"
     ));
     assert!(accessible_help_contains(
         cx,
-        "can rarely undo Farhelm's edit"
+        "can occasionally overwrite Farhelm's edit"
     ));
     assert!(!drawn(cx, TrustAgent::Codex.id()));
 
@@ -3497,7 +3496,7 @@ fn agent_trust_reads_each_agent_once_when_shown_and_waits_for_the_answer(cx: &mu
     assert_eq!(switch_on(cx, TrustAgent::Codex.id()), Some(false));
     assert!(accessible_help_contains(
         cx,
-        "persistent hosts created with Add host"
+        "on local and remote hosts, including sessions an agent asks to start"
     ));
     assert!(!drawn(cx, TrustAgent::Claude.id()));
     click(cx, TrustAgent::Codex.id());
@@ -3624,7 +3623,7 @@ fn trust_failure(cx: &mut VisualTestContext, agent: TrustAgent) -> Option<String
 /// a refusal restores the choice read before with the helm's reason beside it (R-ZAXXN).
 /// Specified: Codex's switch sends `PUT /api/checkout-agent-trust/codex` with `{"enabled": true}` under the preference
 /// row's key and shows on while it is in flight, then stays on once the helm answers. In a later opening Antigravity
-/// sends `{"enabled": true}` to its route and a refusal restores off with "Could not save or read Antigravity trust settings:" and
+/// sends `{"enabled": true}` to its route and a refusal restores off with "Could not load or save Antigravity trust settings:" and
 /// the helm's words. While the user still sees on, Space must not grant trust again. Only a fresh press after the
 /// switch shows off can retry the save.
 /// The Antigravity help names the scope of consent before the press because an agent can choose the folder and launch
@@ -3658,15 +3657,15 @@ fn a_trust_switch_saves_through_its_route_and_a_refusal_restores_it(cx: &mut Tes
     open_trust_at(&mut helm, cx, &gear, TrustAgent::Antigravity);
     assert!(accessible_help_contains(
         cx,
-        "a folder the agent chooses for a request Farhelm approves without asking"
+        "including sessions an agent asks to start"
     ));
     assert!(accessible_help_contains(
         cx,
-        "repository hooks, settings and commands are then trusted"
+        "repository's hooks, settings, and commands run just as if you approved them yourself"
     ));
     assert!(accessible_help_contains(
         cx,
-        "replaces Antigravity's saved list of trusted folders"
+        "overrides Antigravity's saved list of trusted folders"
     ));
     keys(cx, "space");
     let (attempt, body) = one_put(&mut helm, TRUST_PATHS[4]);
@@ -3679,7 +3678,7 @@ fn a_trust_switch_saves_through_its_route_and_a_refusal_restores_it(cx: &mut Tes
     assert_eq!(switch_on(cx, switch), Some(false), "restored");
     assert_eq!(
         trust_failure(cx, TrustAgent::Antigravity).as_deref(),
-        Some("Could not save or read Antigravity trust settings: fixture trust save refused")
+        Some("Could not load or save Antigravity trust settings: fixture trust save refused")
     );
     assert_eq!(preference_work(cx), None);
     assert_eq!(focused_id(cx).as_deref(), Some(switch));
@@ -3709,7 +3708,7 @@ fn a_failed_trust_read_leaves_the_switch_unavailable_with_its_reason(cx: &mut Te
     assert_eq!(sent(&mut helm), [], "no toggle over an unknown choice");
     assert_eq!(
         trust_failure(cx, TrustAgent::Claude).as_deref(),
-        Some("Could not save or read Claude trust settings: fixture trust read refused")
+        Some("Could not load or save Claude trust settings: fixture trust read refused")
     );
     click_section(cx, Section::Agent(LaunchHarness::Codex));
     let reads = sent_reads(&mut helm);
@@ -4443,8 +4442,8 @@ fn a_folder_save_in_flight_holds_settings_open_until_done(cx: &mut TestAppContex
 /// The spare switch follows Agent trust's rules: a failed read never counts as off, a flip saves at once through its
 /// own route, and a refusal restores the stored choice with the helm's reason (the old "prepared checkout settings
 /// preserve saved choices across reads, refusals and close"). R-A4C2C also has the help link "the full earlier-clone
-/// caveats". Specified: a refused read leaves the switch taking no click, with "Could not save or read prepared
-/// checkout settings:" and the helm's words; in a new opening, read on, the documentation link is drawn as a link; a
+/// caveats". Specified: a refused read leaves the switch taking no click, with "Could not load or save the cached
+/// checkout setting:" and the helm's words; in a new opening, read on, the documentation link is drawn as a link; a
 /// click sends `PUT /api/checkout-spare` with `{"enabled": false}` under the preference row's key and shows off while
 /// it is in flight; the helm's refusal shows on again with the reason; the next click, done, shows off.
 #[gpui::test]
@@ -4471,7 +4470,7 @@ fn the_spare_switch_saves_through_its_route_and_a_refusal_restores_it(cx: &mut T
     assert_eq!(sent(&mut helm), [], "no toggle over an unknown choice");
     assert_eq!(
         label_of(cx, super::checkouts::SPARE_ERROR_ID).as_deref(),
-        Some("Could not save or read prepared checkout settings: fixture spare read refused")
+        Some("Could not load or save the cached checkout setting: fixture spare read refused")
     );
 
     keys(cx, "escape");
@@ -4484,7 +4483,7 @@ fn the_spare_switch_saves_through_its_route_and_a_refusal_restores_it(cx: &mut T
         link,
         Some((
             Some(Role::Link),
-            Some("How prepared checkouts differ from a fresh clone ↗".to_owned())
+            Some("How cached checkouts differ from a fresh clone ↗".to_owned())
         ))
     );
     click(cx, super::checkouts::SPARE_ID);
@@ -4505,7 +4504,7 @@ fn the_spare_switch_saves_through_its_route_and_a_refusal_restores_it(cx: &mut T
     );
     assert_eq!(
         label_of(cx, super::checkouts::SPARE_ERROR_ID).as_deref(),
-        Some("Could not save or read prepared checkout settings: fixture spare save refused")
+        Some("Could not load or save the cached checkout setting: fixture spare save refused")
     );
     click(cx, super::checkouts::SPARE_ID);
     let (id, _) = one_put(&mut helm, "/api/checkout-spare");
@@ -6420,7 +6419,7 @@ fn quiet_hours_save_with_the_form_and_send_test_says_what_they_did(cx: &mut Test
     for (outcome, line) in [
         (
             json!({ "priority": "high", "quiet_hours": "silenced" }),
-            "Test alert sent (High \u{2014} quiet hours active and set to Off; real alerts are silenced)",
+            "Test alert sent (High \u{2014} quiet hours are active and set to Off, so real alerts are silenced)",
         ),
         (
             json!({ "priority": "low", "quiet_hours": "active" }),

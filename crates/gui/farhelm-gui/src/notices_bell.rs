@@ -164,10 +164,7 @@ pub(crate) fn bell_label(title: &HostText, unread: usize) -> String {
 
 /// The bell's hover help, the old tooltip: the count, then what a click does.
 pub(crate) fn bell_help(unread: usize) -> String {
-    format!(
-        "Notifications: {}; click to list them",
-        unread_phrase(unread)
-    )
+    format!("Notifications ({}). Click to view.", unread_phrase(unread))
 }
 
 /// `notifications` newest first, by sequence number, which only grows: the list's order (R-ACM8Z: the list "is newest
@@ -566,7 +563,7 @@ impl Render for NotificationList {
         let clear = Button::new(
             CLEAR_ID,
             "Clear all",
-            HoverHelp::tooltip("Clear: remove these notifications").beside_menu(),
+            HoverHelp::tooltip("Remove all notifications for this session").beside_menu(),
             Role::Button,
         )
         .busy(self.clearing)
@@ -599,7 +596,7 @@ impl Render for NotificationList {
                     .text_color(theme::color(palette.danger_strong))
                     .child(
                         HostSentence::new(CLEAR_REFUSAL_ID)
-                            .text("Clear notifications: ")
+                            .text("Couldn't clear notifications: ")
                             .host(refusal),
                     )
             }))
@@ -794,8 +791,7 @@ fn docs_link(id: String, url: &str) -> impl IntoElement {
         Button::new(
             id,
             url.to_owned(),
-            HoverHelp::tooltip("Open this page of Farhelm's documentation in your browser")
-                .beside_menu(),
+            HoverHelp::tooltip("Open this docs page in your browser").beside_menu(),
             Role::Link,
         )
         .tier(Tier::Link)

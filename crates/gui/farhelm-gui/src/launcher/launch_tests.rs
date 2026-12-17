@@ -343,7 +343,7 @@ fn a_second_press_after_a_refusal_launches_the_fixed_draft(cx: &mut gpui::TestAp
 fn a_refusal_after_the_host_moved_installation_is_generic(cx: &mut gpui::TestAppContext) {
     assert_eq!(
         after_the_host_moved(cx, 409).as_deref(),
-        Some("Not launched. A launch for an earlier setup was refused")
+        Some("Not launched. The previous launch was refused before the host changed.")
     );
 }
 
@@ -356,7 +356,7 @@ fn a_refusal_after_the_host_moved_installation_is_generic(cx: &mut gpui::TestApp
 fn a_timeout_after_the_host_moved_installation_is_generic(cx: &mut gpui::TestAppContext) {
     assert_eq!(
         after_the_host_moved(cx, 504).as_deref(),
-        Some("A launch for an earlier setup timed out; its outcome is unknown")
+        Some("The previous launch timed out before the host changed, so it may still start.")
     );
 }
 

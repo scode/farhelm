@@ -356,26 +356,26 @@ use crate::{render_count, theme, ticker};
 // ---- Words and ids -------------------------------------------------------------------------------------------------
 
 /// The experimental notice, the transcript's dim first line in an experimental integration's session (R-X7A0R).
-pub(crate) const EXPERIMENTAL_NOTICE: &str = "Experimental: Farhelm drives this agent through its protocol \
-     instead of showing its own terminal, and the integration may still change.";
+pub(crate) const EXPERIMENTAL_NOTICE: &str = "Experimental: Farhelm renders this Antigravity (ACP) \
+     session directly instead of in a terminal. Behavior may still change.";
 
 /// What the pane says before the first snapshot arrives, the terminal's placeholder in this surface's words.
 pub(crate) const CONNECTING_TEXT: &str = "Connecting — catching up on this agent's transcript…";
 
 /// The calm line in the editor's place once the agent ended (R-0HQSX: the transcript stays).
-pub(crate) const ENDED_TEXT: &str = "The agent has ended. Its transcript stays here.";
+pub(crate) const ENDED_TEXT: &str = "The agent exited. You can still read the transcript above.";
 
 /// The calm line in the editor's place once the run failed (`DirectAgentPhase::Failed`), its process still running.
 /// True of a start that failed and of a `/clear` whose new conversation could not be set up, which reads the same; it
 /// names no remedy, since whether Restart or Restart with can help depends on why it failed (R-0HQSX).
 pub(crate) const FAILED_TEXT: &str =
-    "The agent could not be set up to take prompts. Its transcript stays here.";
+    "The agent couldn't start taking prompts. The transcript above is still available.";
 
 /// The calm line in the editor's place once the agent's protocol stream ended while its process still ran
 /// (`DirectAgentPhase::SessionLost`). It says what Farhelm knows, not why: an agent that hangs with its stream open
 /// stays ready, so this is never "stopped responding" (R-0HQSX).
 pub(crate) const LOST_TEXT: &str =
-    "Farhelm lost its connection to the agent. Its transcript stays here.";
+    "Lost connection to the agent. The transcript above is still available.";
 
 /// One turn-header state that is no turn (see [`DirectAgentView::turn_header`]): the glyph drawn before its words, if
 /// any, and the words. Each glyph is paired with words, so the state never rests on its color or its glyph alone
@@ -462,33 +462,32 @@ pub(crate) const TOO_LONG_TEXT: &str = "This prompt is too long to send. Shorten
 /// asked for minutes ago may no longer be what the user wants. The draft and its chips stay, so sending again once the
 /// agent is back is one key.
 pub(crate) const NOT_CONNECTED_TEXT: &str =
-    "The agent is not connected right now, so this was not sent. Try again once it is back.";
+    "Not connected to the agent, so this wasn't sent. Try again once it reconnects.";
 
 /// A prompt refused because the supervisor already holds [`DIRECT_AGENT_MAX_QUEUED_PROMPTS`] for the agent, so it
 /// would refuse this one too ([`DirectAgentView::queue_would_refuse`]). Said here, before the editor clears, so the
 /// draft is kept.
 pub(crate) const QUEUE_FULL_TEXT: &str =
-    "Too many prompts are waiting for the agent. Send this once some of them have gone.";
+    "Too many prompts are queued. Wait for some to finish and try again.";
 
 /// A prompt refused because the prompts the supervisor holds and this one would take more than
 /// [`DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES`], so it would refuse it too. One escape-heavy prompt can do that alone, and
 /// a prompt the agent takes at once never waits, hence the advice.
 pub(crate) const QUEUE_TOO_LARGE_TEXT: &str =
-    "The prompts waiting for the agent are too large. Send this once the turn ends.";
+    "Queued prompts exceed the size limit. Try again once the current turn finishes.";
 
 /// The note left when a reattach's replay does not hold the prompt that was on its way (see the module docs).
 pub(crate) const UNSENT_TEXT: &str =
-    "The connection dropped before this prompt was confirmed; it is back in the editor.";
+    "Connection dropped before this prompt was received. It's back in the editor.";
 
 /// The note left when the supervisor refused a prompt (the warning in the transcript says why) and the view put it
 /// back in the editor: a later prompt of ours settling first is how the view knows ([`HandedBack::Refused`]).
-pub(crate) const REFUSED_TEXT: &str =
-    "The agent's host did not take this prompt; it is back in the editor.";
+pub(crate) const REFUSED_TEXT: &str = "The host rejected this prompt. It's back in the editor.";
 
 /// The note left when a taken-back prompt went back in the editor and others handed back in the same delivery went
 /// to the prompt history, which only the count that follows names. A lone taken-back prompt needs no note: the user
 /// asked for it.
-pub(crate) const RETRACTED_TEXT: &str = "Taken back from the queue; it is back in the editor.";
+pub(crate) const RETRACTED_TEXT: &str = "Removed from the queue and restored to the editor.";
 
 /// Said after a put-back or named prompt's note when more prompts than it were handed back at once (`more`): the one
 /// named or put back (handed back because of `lead`) is the oldest, and the rest went to the prompt history, so the
@@ -543,7 +542,7 @@ fn others_unsent_text(more: More) -> String {
 fn handed_back_text(why: HandedBack) -> &'static str {
     match why {
         HandedBack::Retracted => "taken back from the queue",
-        HandedBack::Refused => "not taken by the agent's host",
+        HandedBack::Refused => "rejected by the host",
         HandedBack::CutOff => "unconfirmed when the connection dropped",
     }
 }
@@ -574,7 +573,7 @@ pub(crate) const RETRACTED_NAMED_TEXT: &str = "Taken back from the queue (Up rec
 
 /// The note naming a prompt the supervisor refused while the editor already held a new draft: its text went to the
 /// prompt history instead.
-pub(crate) const REFUSED_NAMED_TEXT: &str = "Not taken by the agent's host (Up recalls it): ";
+pub(crate) const REFUSED_NAMED_TEXT: &str = "Rejected by the host (Up recalls it): ";
 
 /// The note naming a prompt of unknown fate when the editor already held a new draft, or one that may have gone to
 /// the agent already and so is never put back in the editor. Keep the prefix short enough to show the start of the
@@ -598,13 +597,13 @@ pub(crate) fn named_text(why: HandedBack, more: usize, files: usize) -> String {
     let files = files_text(files);
     match why {
         HandedBack::Retracted => {
-            format!("Taken back from the queue (Up recalls it; attach {whose}{files} again): ")
+            format!("Removed from the queue (press Up to recall, and re-attach {whose}{files}): ")
         }
         HandedBack::Refused => {
-            format!("Not taken by the agent's host (Up recalls it; attach {whose}{files} again): ")
+            format!("Rejected by the host (press Up to recall, and re-attach {whose}{files}): ")
         }
         HandedBack::CutOff => {
-            format!("Connection dropped before confirmation (attach {whose}{files} again): ")
+            format!("Connection dropped before confirmation (re-attach {whose}{files}): ")
         }
     }
 }
@@ -620,8 +619,7 @@ const PICK_GONE_TEXT: &str = "That command is no longer shown. Choose again.";
 /// runs the highlighted command or choice, Tab completes it into the draft, and Escape closes the menu, never the turn
 /// (R-P8XKC, R-QHC43). Shift+Enter still breaks the line, which ends the one-line `/` draft the menu reads, so the hint
 /// leaves it out.
-pub(super) const SLASH_KEYS_TEXT: &str =
-    "Enter runs the highlighted row · Tab completes it · Esc closes the menu";
+pub(super) const SLASH_KEYS_TEXT: &str = "Enter runs · Tab completes · Esc closes";
 
 /// The note naming the first prompt the agent's exit left unsent (see "Prompts and the queue").
 pub(crate) const ENDED_UNSENT_TEXT: &str = "The agent ended before this prompt was sent: ";
@@ -633,8 +631,7 @@ pub(crate) const CLOSED_UNSENT_TEXT: &str =
 
 /// The note naming the first prompt a replaced run left unsent: the session's agent is another run now, and nothing
 /// typed for the earlier one goes to it (see "Prompts and the queue").
-pub(crate) const REPLACED_UNSENT_TEXT: &str =
-    "The agent restarted, so this wasn't sent to the new run: ";
+pub(crate) const REPLACED_UNSENT_TEXT: &str = "The agent restarted, so this prompt wasn't sent: ";
 
 /// A command refused while the agent is still starting: like a prompt it needs a ready agent, but unlike one it is not
 /// queued (R-51AQN), since a setting or a new conversation asked for before the agent was up may no longer be wanted.
@@ -690,7 +687,7 @@ fn draft_stands_in_for(picked: &SharedString, typed: &Run) -> bool {
 pub(crate) const HELD_SUFFIX: &str = "  queued";
 
 /// A drawer head's hover help (R-4J7VJ: every clickable control says what it does).
-pub(crate) const DRAWER_HELP: &str = "Click to show or hide this entry's details";
+pub(crate) const DRAWER_HELP: &str = "Show or hide details";
 
 /// The transcript's scroll stop's accessible name.
 pub(crate) const TRANSCRIPT_STOP_LABEL: &str = "Transcript";
@@ -1935,14 +1932,7 @@ impl DirectAgentView {
         }
         let snapshot = matches!(output, DirectAgentOutput::Snapshot(_));
         if snapshot != self.awaiting_snapshot {
-            self.fail(
-                if snapshot {
-                    "a second snapshot in one attachment"
-                } else {
-                    "an event before the attachment's snapshot"
-                },
-                cx,
-            );
+            self.fail("unexpected protocol data from the agent stream", cx);
             return;
         }
         // A startup prompt can be history (R-6A50T). Consume the press on the next output, even if it is a warning
@@ -2326,7 +2316,7 @@ impl DirectAgentView {
         if let Some(first) = before_clear.first() {
             self.uncertain_before_clear = Some(with_prompt(
                 HostSentence::new(UNCERTAIN_ID)
-                    .text("Delivery uncertain for the prompt before /clear — "),
+                    .text("Not sure if this prompt went through before /clear: "),
                 &first.text,
                 first.names.iter().cloned(),
             ));
@@ -2430,7 +2420,7 @@ impl DirectAgentView {
             return;
         }
         if marker && self.awaiting_snapshot {
-            self.fail("the catch-up ended before its snapshot", cx);
+            self.fail("unexpected protocol data from the agent stream", cx);
             return;
         }
         self.caught_up = true;
@@ -4202,9 +4192,8 @@ impl DirectAgentView {
         let count = offered.len();
         if count > available {
             let files = if count == 1 { "file" } else { "files" };
-            let verb = if available == 1 { "was" } else { "were" };
             let mut words = format!(
-                "{count} {files} not uploaded. {available} of {DIRECT_AGENT_MAX_ATTACHMENTS} slots {verb} free."
+                "{count} {files} couldn't be attached — only {available} of {DIRECT_AGENT_MAX_ATTACHMENTS} attachment slots left."
             );
             if self.chips.len() > DIRECT_AGENT_MAX_ATTACHMENTS {
                 words.push_str(" Remove extra files.");
@@ -5191,7 +5180,7 @@ impl DirectAgentView {
             Button::new(
                 format!("{ASK_OPTION_ID}-{index}"),
                 sentence.accessible_name(),
-                HoverHelp::tooltip("Answer the agent with this choice"),
+                HoverHelp::tooltip("Send this answer to the agent"),
                 Role::Button,
             )
             // The key hint is drawn beside the label, outside the button's name: the name stays the agent's option.
@@ -5321,9 +5310,7 @@ impl DirectAgentView {
             COMPOSER_ID,
             &composer.state,
             "Prompt",
-            HoverHelp::tooltip(
-                "Type a prompt for the agent: Enter sends it, Shift+Enter starts a new line",
-            ),
+            HoverHelp::tooltip("Enter sends, Shift+Enter adds a new line"),
         )
         .monospace()
         .line_text_size(self.metrics.font_size())
@@ -5458,7 +5445,7 @@ impl DirectAgentView {
                     .text("Remove attachment ")
                     .host(&chip.name)
                     .accessible_name(),
-                HoverHelp::tooltip("Attached to the next prompt; press to remove it"),
+                HoverHelp::tooltip("Remove attachment from the next prompt"),
                 Role::Button,
             )
             // Leave the × visible even at the pane's 320 px floor, with room for the gutter and button padding.
@@ -6181,7 +6168,7 @@ impl Render for DirectAgentView {
                             1 => "↓ 1 new line".to_owned(),
                             count => format!("↓ {count} new lines"),
                         },
-                        HoverHelp::tooltip("Scroll to the newest rows"),
+                        HoverHelp::tooltip("Jump to latest output"),
                         Role::Button,
                     )
                     .tier(Tier::Neutral)

@@ -70,12 +70,12 @@ pub(crate) const fn permission_display(permission: Option<LaunchPermission>) -> 
 pub(crate) const fn permission_tooltip(permission: LaunchPermission) -> &'static str {
     match permission {
         LaunchPermission::Guarded => {
-            "Guarded: the agent can approve actions through a safety mechanism that may refuse or ask you"
+            "Guarded: the agent uses its built-in safety checks and may refuse actions or ask you"
         }
         LaunchPermission::Yolo => "YOLO: the agent bypasses its approval and sandbox safety checks",
         LaunchPermission::Custom => {
-            "Custom permission flags: your flags replace Farhelm's permission flags; Farhelm does not check them and \
-             treats this as YOLO"
+            "Custom permission flags: replaces Farhelm's permission flags with yours. Farhelm doesn't inspect them \
+             and treats the launch as YOLO."
         }
         LaunchPermission::Approve => "Approve: the agent asks before every tool action",
         LaunchPermission::SmartApprove => {
@@ -100,9 +100,7 @@ pub(crate) fn permission_help(
         Some(LaunchPermission::Guarded) => {
             guarded_mode(harness).unwrap_or(permission_tooltip(LaunchPermission::Guarded))
         }
-        Some(LaunchPermission::Yolo) => {
-            "YOLO: Farhelm treats this launch as bypassing approval and sandbox checks"
-        }
+        Some(LaunchPermission::Yolo) => "YOLO: runs with approval and sandbox checks bypassed",
         Some(value) => permission_tooltip(value),
         None => "Default permission mode",
     };
@@ -115,9 +113,9 @@ pub(crate) fn permission_help(
         help.push_str(&flags.join(" "));
     }
     help.push_str(
-        "\n\nFarhelm starts the agent with these choices, but can't guarantee how it behaves. Your own allow rules, \
-         hooks, plugins, always-allow answers, sandbox settings or switching modes inside the session can loosen it, \
-         and agents change between versions. See About permission modes in the agent documentation.",
+        "\n\nFarhelm starts the agent with this mode, but can't guarantee what it allows once it's running. Your own \
+         allow rules, hooks, plugins, sandbox settings, mode changes inside the session, or agent updates can all \
+         change the behavior. See \"About permission modes\" in the docs.",
     );
     help
 }
@@ -138,11 +136,10 @@ const fn guarded_mode(harness: LaunchHarness) -> Option<&'static str> {
         // settings into the session's per-launch Codex profile, which a trusted project's `.codex/config.toml` can
         // override (R-ANTM3, R-T7RS3).
         LaunchHarness::Codex => Some(
-            "Guarded · Codex workspace sandbox\nOn new launches this flag asks Codex to review approval requests for \
-             you in its workspace sandbox, even if you chose manual review in Codex. Codex can still refuse or ask \
-             you. The flag covers the conversation the launch opens. Farhelm also puts these settings in the \
-             session's Codex profile for later conversations, where a trusted project's own Codex settings can \
-             override them. Managed policy can limit review.",
+            "Guarded · Codex workspace sandbox\nCodex runs in its workspace sandbox and automatically reviews \
+             approval requests for you (even if your Codex default is manual review), though it can still refuse \
+             or ask. For later conversations in the same session, a trusted project's own Codex settings can \
+             override this, and managed policy can limit automatic review.",
         ),
         LaunchHarness::Grok => Some(
             "Guarded · Grok auto-review\nGrok's auto-review classifier approves or blocks actions instead of asking \
@@ -157,8 +154,8 @@ const fn guarded_mode(harness: LaunchHarness) -> Option<&'static str> {
              outside it. Where auto mode is unavailable on your account or host, it uses its default mode.",
         ),
         LaunchHarness::Muse => Some(
-            "Guarded · Muse auto-review\nMuse's AI reviewer approves eligible actions; workspace commands use its \
-             sandbox, and restricted actions may ask you.",
+            "Guarded · Muse auto-review\nMuse's AI reviewer handles routine approvals, runs workspace commands in \
+             its sandbox, and may still ask before restricted actions.",
         ),
         LaunchHarness::Omp => Some(
             "Guarded · OMP write mode\nOMP approves workspace edits on its own and asks before other actions.",
@@ -168,8 +165,9 @@ const fn guarded_mode(harness: LaunchHarness) -> Option<&'static str> {
         // summaries name a guarded choice for every harness that offers one, so it needs words even before the
         // direct surface exists.
         LaunchHarness::AntigravityAcp => Some(
-            "Guarded · Antigravity auto mode\nFarhelm sets Antigravity's auto mode over its protocol once it starts. \
-             Where auto mode is unavailable on your account or host, it uses its default mode.",
+            "Guarded · Antigravity auto mode\nFarhelm turns on Antigravity's auto mode when the session starts, \
+             running commands in its sandbox and evaluating requests outside it. If auto mode isn't available on \
+             your account or host, it falls back to its default mode.",
         ),
         LaunchHarness::Cursor
         | LaunchHarness::Goose

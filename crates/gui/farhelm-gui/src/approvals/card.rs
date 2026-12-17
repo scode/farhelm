@@ -647,9 +647,7 @@ fn long_text(card: &Card, index: usize, fact: &Fact, palette: &Palette) -> AnyEl
     let scroll = ScrollBox::new(
         SharedString::from(format!("approval-{}-box-{index}", card.id)),
         label.clone(),
-        HoverHelp::tooltip(format!(
-            "{label}: the whole text, scrolled from the keyboard once focused"
-        )),
+        HoverHelp::tooltip(format!("Full {label} (scroll to read more)")),
         Role::Region,
         lines,
     )

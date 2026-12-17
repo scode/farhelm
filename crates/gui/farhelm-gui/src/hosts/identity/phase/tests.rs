@@ -94,7 +94,7 @@ fn every_phase_has_its_words_and_tone() {
             HostStateView::Retired {
                 reason: String::new(),
             },
-            "Retired",
+            "Disconnected",
             Tone::Attention,
         ),
         (
@@ -150,7 +150,7 @@ fn every_phase_has_its_words_and_tone() {
             HostStateView::Deleting {
                 failure: Some("quota".into()),
             },
-            "Deleting failed",
+            "Delete failed",
             Tone::Attention,
         ),
     ];
@@ -179,10 +179,9 @@ fn a_newer_host_reads_too_new_with_both_versions_on_hover() {
     };
     let text = hover(&connected_newer);
     for expected in [
-        "This host runs Farhelm 9.0.0<U+202E>, which is newer than this helm's ",
+        "This host runs Farhelm 9.0.0<U+202E>, which is newer than your helm (",
         farhelm_proto::BUILD_VERSION,
-        &format!("(both speak protocol {})", farhelm_proto::PROTOCOL_VERSION),
-        "update the helm",
+        "Update Farhelm on this machine.",
     ] {
         assert!(
             text.contains(expected),
@@ -192,7 +191,7 @@ fn a_newer_host_reads_too_new_with_both_versions_on_hover() {
     assert!(!text.contains('\u{202E}'));
     assert_eq!(
         hover(&skew(3, 2)).as_ref(),
-        "This host runs Farhelm 9.0.0 (protocol 3), which is newer than this helm's 0.16.0 (protocol 2); update the helm"
+        "This host runs Farhelm 9.0.0 (protocol 3), which is newer than your helm (0.16.0, protocol 2). Update Farhelm on this machine."
     );
     assert_eq!(hover(&skew(1, 2)).as_ref(), "Needs update");
     assert_eq!(hover(&connected()).as_ref(), "Connected");
@@ -215,21 +214,19 @@ fn a_connected_hosts_detail_reports_its_version_identity_and_sessions() {
     let evidence = |words: &str| vec![(Kind::Evidence, words.to_owned())];
     assert_eq!(
         detail(Some("id-1"), RefreshView::Ok { sessions: 3 }),
-        evidence("Farhelm 0.16.0; identity id-1; 3 sessions")
+        evidence("Farhelm 0.16.0 · ID id-1 · 3 sessions")
     );
     assert_eq!(
         detail(Some("id-1"), RefreshView::Ok { sessions: 1 }),
-        evidence("Farhelm 0.16.0; identity id-1; 1 session")
+        evidence("Farhelm 0.16.0 · ID id-1 · 1 session")
     );
     assert_eq!(
         detail(None, RefreshView::Ok { sessions: 0 }),
-        evidence("Farhelm 0.16.0; no identity reported; 0 sessions")
+        evidence("Farhelm 0.16.0 · no ID reported · 0 sessions")
     );
     assert_eq!(
         detail(None, RefreshView::Pending),
-        evidence(
-            "Farhelm 0.16.0; no identity reported; the first session refresh is still in flight"
-        )
+        evidence("Farhelm 0.16.0 · no ID reported · loading sessions…")
     );
     assert_eq!(
         detail(
@@ -239,7 +236,7 @@ fn a_connected_hosts_detail_reports_its_version_identity_and_sessions() {
             }
         ),
         evidence(
-            "Farhelm 0.16.0; no identity reported; the last session refresh failed, so its sessions are last-known: \
+            "Farhelm 0.16.0 · no ID reported · couldn't refresh sessions (showing last known list): \
              list timed out"
         )
     );
@@ -255,14 +252,15 @@ fn a_connecting_hosts_detail_says_how_far_its_attempt_got() {
         lines_of(connecting(0, None)),
         [(
             Kind::Evidence,
-            "The first connection attempt: waiting for the next connection attempt…".to_owned()
+            "Attempt 1: waiting for the next connection attempt…".to_owned()
         )]
     );
     assert_eq!(
         lines_of(connecting(2, Some("connection refused"))),
         [(
             Kind::Evidence,
-            "Attempt 2: waiting for the next connection attempt…; the last one failed: connection refused".to_owned()
+            "Attempt 2: waiting for the next connection attempt… (last error: connection refused)"
+                .to_owned()
         )]
     );
     for (stage, phrase) in [
@@ -301,8 +299,7 @@ fn the_local_hosts_missing_supervisor_says_to_reopen_the_app() {
             ),
             (
                 Kind::Remedy,
-                "Quit Farhelm and open it again; it starts this machine's supervisor when it opens"
-                    .to_owned()
+                "Quit and reopen Farhelm to start the local supervisor.".to_owned()
             ),
         ]
     );
@@ -333,8 +330,7 @@ fn the_local_remedy_is_the_apps_sentence_alone_and_the_helms_detail_stays_eviden
             (Kind::Evidence, LOCAL_DIAL_FAILURE.to_owned()),
             (
                 Kind::Remedy,
-                "Quit Farhelm and open it again; it starts this machine's supervisor when it opens"
-                    .to_owned()
+                "Quit and reopen Farhelm to start the local supervisor.".to_owned()
             ),
         ]
     );
@@ -351,7 +347,7 @@ fn phases_that_wait_for_a_person_say_what_to_do() {
         [
             (
                 Kind::Evidence,
-                "The host speaks protocol 1 (Farhelm 9.0.0); this helm speaks 2 (Farhelm 0.16.0)"
+                "Host runs Farhelm 9.0.0 (protocol 1), but this helm runs Farhelm 0.16.0 (protocol 2)."
                     .to_owned()
             ),
             (Kind::Remedy, "update the host".to_owned()),
@@ -369,14 +365,14 @@ fn phases_that_wait_for_a_person_say_what_to_do() {
         [
             (
                 Kind::Evidence,
-                "Recorded as install old-id; the destination now reports new-id, so nothing is connected until \
-                 this is decided"
+                "Expected host ID old-id, but this address now reports new-id. Farhelm won't connect until you \
+                 adopt the new host or fix the address."
                     .to_owned()
             ),
             (
                 Kind::Remedy,
-                "Adopt the identity the host reports, or fix the destination; adopting resets all five of this host's \
-                 permissions to asking and clears any credentials chosen in its settings"
+                "Choose Adopt from this host's menu, or fix its SSH destination in Host settings. Adopting resets \
+                 this host's permissions to ask and clears its saved credentials."
                     .to_owned()
             ),
         ]
@@ -388,14 +384,13 @@ fn phases_that_wait_for_a_person_say_what_to_do() {
         [
             (
                 Kind::Evidence,
-                "The host answered without an identity, so this helm cannot confirm it is still the install \
-                 recorded as old-id"
+                "This host didn't report a host ID, so Farhelm can't verify it matches the expected host (old-id)."
                     .to_owned()
             ),
             (
                 Kind::Remedy,
-                "Fix the host so it reports its identity, or retarget or remove this entry — it is re-probed \
-                 meanwhile, so a host that starts identifying itself again recovers on its own"
+                "Fix or update Farhelm on this host, change its SSH destination, or remove it. Farhelm keeps \
+                 retrying and will reconnect automatically once it reports its ID again."
                     .to_owned()
             ),
         ]
@@ -410,13 +405,13 @@ fn phases_that_wait_for_a_person_say_what_to_do() {
         [
             (
                 Kind::Evidence,
-                "This entry reaches install id-9, which the entry gpu-1 already holds, so nothing is connected \
-                 through this one"
+                "This address points to the same machine as gpu-1 (host ID id-9), so Farhelm didn't connect it \
+                 again."
                     .to_owned()
             ),
             (
                 Kind::Remedy,
-                "Remove gpu-1 or change this entry's destination, then press Retry".to_owned()
+                "Remove gpu-1 or change this host's SSH destination, then choose Retry.".to_owned()
             ),
         ]
     );
@@ -425,13 +420,13 @@ fn phases_that_wait_for_a_person_say_what_to_do() {
         [
             (
                 Kind::Evidence,
-                "This entry reaches install id-9, which another entry (host 3) already holds, so nothing is \
-                 connected through this one"
+                "This address points to the same machine as host 3 (host ID id-9), so Farhelm didn't connect it \
+                 again."
                     .to_owned()
             ),
             (
                 Kind::Remedy,
-                "Remove the other entry or change this entry's destination, then press Retry".to_owned()
+                "Remove the other host or change this host's SSH destination, then choose Retry.".to_owned()
             ),
         ]
     );
@@ -442,11 +437,11 @@ fn phases_that_wait_for_a_person_say_what_to_do() {
         [
             (
                 Kind::Evidence,
-                "No connection actor is running for this entry".to_owned()
+                "Farhelm stopped trying to connect to this host.".to_owned()
             ),
             (
                 Kind::Remedy,
-                "Retry to start a fresh connection actor for this entry".to_owned()
+                "Choose Retry from this host's menu to reconnect.".to_owned()
             ),
         ]
     );
@@ -491,7 +486,7 @@ fn environment_times_read_in_the_viewers_zone() {
         lines_in(suspended, west),
         [(
             Kind::Evidence,
-            "Suspension noticed at 2023-11-14 17:13:20. Resume failed: quota".to_owned()
+            "Found suspended at 2023-11-14 17:13:20. Resume failed: quota".to_owned()
         )]
     );
     let asked = HostStateView::TensorlakeChanging {
@@ -501,7 +496,7 @@ fn environment_times_read_in_the_viewers_zone() {
     };
     assert_eq!(
         lines_in(asked, west)[0].1,
-        "Asked the environment provider to suspend at 2023-11-14 17:13:20; waiting for confirmation"
+        "Requested suspend at 2023-11-14 17:13:20. Waiting for confirmation."
     );
 }
 
@@ -523,7 +518,7 @@ fn install_ids_are_spelled_so_two_ids_never_look_alike() {
         refresh: RefreshView::Ok { sessions: 0 },
     });
     assert!(
-        connected[0].1.contains(&format!("identity {spelled};")),
+        connected[0].1.contains(&format!("ID {spelled} ·")),
         "{connected:?}"
     );
     let mismatch = lines_of(HostStateView::IdentityMismatch {
@@ -533,21 +528,22 @@ fn install_ids_are_spelled_so_two_ids_never_look_alike() {
     assert!(
         mismatch[0]
             .1
-            .starts_with("Recorded as install id-1; the destination now reports <U+0456>d-1,"),
+            .starts_with("Expected host ID id-1, but this address now reports <U+0456>d-1."),
         "{mismatch:?}"
     );
     let unverified = lines_of(HostStateView::IdentityUnverified {
         recorded: tricky.into(),
     });
-    assert!(unverified[0].1.ends_with(spelled), "{unverified:?}");
+    assert!(
+        unverified[0].1.ends_with(&format!("({spelled}).")),
+        "{unverified:?}"
+    );
     let duplicate = lines_of(HostStateView::Duplicate {
         twin: 3,
         identity: tricky.into(),
     });
     assert!(
-        duplicate[0]
-            .1
-            .starts_with(&format!("This entry reaches install {spelled},")),
+        duplicate[0].1.contains(&format!("(host ID {spelled}),")),
         "{duplicate:?}"
     );
 }
@@ -625,7 +621,7 @@ fn a_machines_details_name_it_and_its_forwards() {
                 reason: Some("remote port forwarding failed".into()),
                 delay_secs: 4,
             },
-            "Tunnels failed; retrying in 4s: remote port forwarding failed",
+            "Tunnels failed (retrying in 4s): remote port forwarding failed",
         ),
         (
             TunnelState::Retrying {
@@ -674,11 +670,14 @@ fn a_deletion_is_worded_for_the_hosts_provider() {
     };
     let failed = lines_for(&deleting);
     assert!(failed.iter().any(|(_, line)| line
-        == "Farhelm could not finish deleting this sandbox and its snapshots; some of them may remain and bill. \
-            Retry finishes the deletion: Tensorlake refused"));
+        == "Couldn't finish deleting this sandbox and its snapshots — some may still exist and keep billing. \
+            Click Retry to try again: Tensorlake refused"));
     assert_eq!(
         failed.last(),
-        Some(&(Kind::Remedy, "Retry to delete it again".to_owned()))
+        Some(&(
+            Kind::Remedy,
+            "Choose Retry to try deleting it again.".to_owned()
+        ))
     );
     let mut container = host(5, "podman", HostStateView::Deleting { failure: None });
     container.name = "crate-1".into();
@@ -877,7 +876,7 @@ fn a_change_names_whom_farhelm_asked() {
     };
     assert!(
         lines_for(&sandbox).iter().any(|(_, line)| line
-            == "Asked Tensorlake to resume at 2023-11-14 22:13:20; waiting for confirmation"),
+            == "Asked Tensorlake to resume at 2023-11-14 22:13:20. Waiting for confirmation."),
         "{:?}",
         lines_for(&sandbox)
     );
@@ -897,7 +896,7 @@ fn a_change_names_whom_farhelm_asked() {
         );
         let lines = lines_for(&container);
         let expected = format!(
-            "Asked the container host to {verb} at 2023-11-14 22:13:20; waiting for confirmation"
+            "Asked the container host to {verb} at 2023-11-14 22:13:20. Waiting for confirmation."
         );
         assert!(lines.iter().any(|(_, line)| line == &expected), "{lines:?}");
     }
@@ -908,8 +907,8 @@ fn a_change_names_whom_farhelm_asked() {
 /// `lifecycle_age_secs` clamped that rather than show a negative age. A host that is not changing, or has no provider,
 /// counts nothing.
 ///
-/// Specified: a sandbox asked 12 seconds before `now` reads "asked Tensorlake 12 s ago"; one asked 5 seconds after
-/// `now` reads "asked Tensorlake 0 s ago"; a container asked 3 seconds before reads "asked the container host 3 s
+/// Specified: a sandbox asked 12 seconds before `now` reads "asked Tensorlake 12s ago"; one asked 5 seconds after
+/// `now` reads "asked Tensorlake 0s ago"; a container asked 3 seconds before reads "asked the container host 3s
 /// ago"; a connected sandbox and a changing SSH host give nothing.
 #[test]
 fn the_count_since_farhelm_asked_clamps_and_names_whom_it_asked() {
@@ -931,16 +930,16 @@ fn the_count_since_farhelm_asked_clamps_and_names_whom_it_asked() {
     };
     assert_eq!(
         asked_ago(&asked("tensorlake", 999_988_000), now).as_deref(),
-        Some("asked Tensorlake 12 s ago")
+        Some("asked Tensorlake 12s ago")
     );
     assert_eq!(
         asked_ago(&asked("tensorlake", 1_000_005_000), now).as_deref(),
-        Some("asked Tensorlake 0 s ago"),
+        Some("asked Tensorlake 0s ago"),
         "a viewer clock behind the helm's"
     );
     assert_eq!(
         asked_ago(&asked("podman", 999_997_000), now).as_deref(),
-        Some("asked the container host 3 s ago")
+        Some("asked the container host 3s ago")
     );
     assert_eq!(asked_ago(&host(4, "tensorlake", connected()), now), None);
     assert_eq!(

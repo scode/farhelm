@@ -83,7 +83,8 @@ const DELETE_ERROR_ID: &str = "tensorlake-sandboxes-delete-error";
 
 /// The old words.
 pub(super) const HEADING: &str = "Sandboxes not on this helm";
-pub(super) const HELP: &str = "These Farhelm sandboxes have no host or snapshot build on this helm. Nothing is deleted automatically.";
+pub(super) const HELP: &str = "Farhelm sandboxes in your Tensorlake project that aren't tied to any host or running \
+                               build here. Nothing is deleted automatically.";
 
 /// Keep a sandbox's identity, state and cleanup failure together inside its row.
 const ROW_GAP: f32 = 4.;
@@ -337,7 +338,7 @@ impl Sandboxes {
         .line("Its files, sessions and snapshots will be deleted.")
         .cancel_answer(Answer::new(
             "Cancel",
-            HoverHelp::tooltip("Cancel: keep this sandbox"),
+            HoverHelp::tooltip("Keep this sandbox"),
             Tier::Neutral,
         ))
         // Deleting a sandbox cannot be undone, so focus starts on Cancel. No rule names this question's start; it
@@ -471,15 +472,15 @@ impl Sandboxes {
         let (label, help) = match row.cleanup {
             Some(OrphanCleanup::Running) => (
                 "Cleaning up…",
-                "Its cleanup is running; Refresh shows when it ends",
+                "Cleanup is running. Click Refresh to check if it finished.",
             ),
             Some(OrphanCleanup::Failed { .. }) => (
                 "Retry cleanup",
-                "Try this sandbox's cleanup again, after asking",
+                "Retry deleting this sandbox and its snapshots (asks to confirm)",
             ),
             None => (
                 "Delete",
-                "Delete this sandbox and its snapshots, after asking",
+                "Delete this sandbox and its snapshots (asks to confirm)",
             ),
         };
         let weak = cx.weak_entity();
@@ -553,9 +554,7 @@ impl Render for Sandboxes {
             Button::new(
                 format!("{ID}-refresh"),
                 "Refresh",
-                HoverHelp::tooltip(
-                    "Refresh: check Tensorlake again for sandboxes not on this helm",
-                ),
+                HoverHelp::tooltip("Check Tensorlake again for sandboxes not on this helm"),
                 Role::Button,
             )
             .tier(Tier::Neutral)

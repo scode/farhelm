@@ -386,7 +386,7 @@ impl Launcher {
         let chips = RadioGroup::new(
             "launcher-harness",
             "Harness",
-            HoverHelp::tooltip("Harness: the agent or shell this session starts"),
+            HoverHelp::tooltip("The agent or shell this session will run"),
             Role::GenericContainer,
         )
         .chips();
@@ -501,7 +501,7 @@ impl Launcher {
             .unwrap_or_default();
         let chosen = self.draft.agent.effort;
         let (on_change, on_enter) = (cx.weak_entity(), cx.weak_entity());
-        let help = HoverHelp::tooltip("Effort: how hard the agent reasons");
+        let help = HoverHelp::tooltip("How hard the agent reasons");
         let control = if efforts.len() + 1 > MAX_EFFORT_SEGMENTS {
             let options = std::iter::once(SelectOption::new(
                 "default",
@@ -580,7 +580,7 @@ impl Launcher {
         let mut group = RadioGroup::new(
             "launcher-permissions",
             "Permission mode",
-            HoverHelp::tooltip("Permissions: what the agent may do without asking you"),
+            HoverHelp::tooltip("What the agent may do without asking you"),
             Role::Group,
         );
         if harness.is_none_or(|harness| harness.offers_permission(LaunchPermission::Guarded)) {

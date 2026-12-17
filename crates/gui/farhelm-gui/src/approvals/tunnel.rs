@@ -75,7 +75,7 @@ impl Pressed {
     /// terminal's own tunnel actions, so a rewording changes both.
     pub fn reason(self) -> Option<&'static str> {
         match self {
-            Pressed::AnotherTunnelAction => Some("Another tunnel action is still waiting"),
+            Pressed::AnotherTunnelAction => Some("Another tunnel action is already in progress"),
             Pressed::Sent | Pressed::Asking | Pressed::Nothing => None,
         }
     }
