@@ -13,7 +13,7 @@ import unittest
 from unittest import mock
 
 from guest_operations import Operations, serve
-from guest_ui import NativeUI
+from guest_ui import NativeUI, tool_definition
 from test_guest_tester import task
 
 
@@ -58,6 +58,23 @@ class NativeUITests(unittest.TestCase):
             ui.prepare(ui_call(2, 'farhelm', 'typeText', [text]))
         with self.assertRaisesRegex(RuntimeError, 'documented arguments'):
             ui.prepare(ui_call(2, 'farhelm', 'eval', ['arbitrary code']))
+
+    def test_text_range_selection_is_finder_only(self):
+        """A writable Farhelm field can reject selection and end the whole attempt.
+
+        The provider's own docs still mention selectText, so check both what
+        the guest sees and what the bridge will send for a bound app.
+        """
+        methods = tool_definition()['inputSchema']['properties']['method']['enum']
+        self.assertNotIn('selectText', methods)
+        self.assertIn('finderSelectText', methods)
+        ui = NativeUI(self.operations)
+        ui.bound.update(('farhelm', 'finder'))
+        for method in ('selectText', 'finderSelectText'):
+            with self.subTest(method=method), self.assertRaisesRegex(RuntimeError, 'documented arguments'):
+                ui.prepare(ui_call(1, 'farhelm', method, [52, '~']))
+        request = ui.prepare(ui_call(2, 'finder', 'finderSelectText', [52, '~']))
+        self.assertEqual(request['params']['arguments']['code'], 'await brickFinder.selectText(52, "~");')
 
     def test_absent_farhelm_cannot_be_launched_by_native_binding(self):
         """Binding after a failed restart must not turn an absent app into an apparent successful return."""

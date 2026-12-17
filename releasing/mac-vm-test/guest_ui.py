@@ -14,7 +14,7 @@ from window_geometry import image_metadata
 
 
 METHODS = {'getAXState': (0, 1), 'getScreenshot': (0, 1), 'getAXStateAndScreenshot': (0, 1),
-           'click': (1, 2), 'drag': (2, 2), 'scroll': (2, 3), 'selectText': (2, 3),
+           'click': (1, 2), 'drag': (2, 2), 'scroll': (2, 3),
            'setValue': (2, 2), 'performSecondaryAction': (2, 2), 'paste': (1, 2),
            'pressKey': (1, 2)}
 
@@ -52,7 +52,12 @@ Use target finder or farhelm/method bind/args [] to bind that existing guest app
 Then use the documented app method name and a positional args array, e.g.
 {"target":"farhelm","method":"click","args":[8]} or getAXState with
 [{"disableDiffing":true}]. Each request performs one call; read fresh state after
-input. No JavaScript or arbitrary app names. Use paste for exact text entry;
+input. No JavaScript or arbitrary app names. Use paste for exact text entry.
+Farhelm fields can expose a writable value without a writable selection.
+Leave correct defaults alone. To replace a single line, triple-click it.
+Check a fresh screenshot for the full selection before pasting, then verify
+the resulting value. The native selectText method is available only as finderSelectText
+on target finder, with the same arguments.
 AX can list controls outside a scrollable dialog's viewport. Before clicking
 an element, inspect a fresh native screenshot and scroll it visibly into view;
 an AX index alone does not establish that a control is onscreen.
@@ -71,7 +76,8 @@ that is no captured image. Dismiss the menu normally and request the actual
 acceptance screenshot. Tool/permission failures stop the attempt.''',
         'inputSchema': {'type': 'object', 'properties': {
             'target': {'type': 'string', 'enum': ['desktop', 'finder', 'farhelm']},
-            'method': {'type': 'string', 'enum': sorted(set(METHODS) | {'getState', 'bind', 'restart', 'quit'})},
+            'method': {'type': 'string', 'enum': sorted(set(METHODS) | {
+                'getState', 'bind', 'restart', 'quit', 'finderSelectText'})},
             'args': {'type': 'array', 'items': {}}},
             'required': ['target', 'method', 'args'], 'additionalProperties': False}}
 
@@ -127,7 +133,13 @@ class NativeUI:
             # native image, avoiding another AX element lookup at teardown.
             code = f'await {variable}.click({json.dumps(point)});'
         else:
-            bounds = METHODS.get(method)
+            # The schema has one method list for both apps. Keep the Finder
+            # alias out of METHODS so neither spelling can reach Farhelm.
+            if target == 'finder' and method == 'finderSelectText':
+                method = 'selectText'
+                bounds = (2, 3)
+            else:
+                bounds = METHODS.get(method)
             if target == 'desktop' or target not in self.bound or bounds is None or not bounds[0] <= len(args) <= bounds[1]:
                 raise RuntimeError('native method needs a bound app and its documented arguments')
             code = f'await {variable}.{method}({", ".join(json.dumps(value) for value in args)});'
