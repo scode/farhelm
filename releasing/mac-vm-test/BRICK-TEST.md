@@ -1,5 +1,8 @@
 # Brick test a release
 
+For an explicit **`P0 trial vX.Y.Z`** request, follow [TRIAL.md](TRIAL.md). Only that separate rehearsal hands product
+UI to an operator through Tart. Never switch a release test to it or count trial evidence toward this gate.
+
 This file is the whole brick-test procedure, and the place the root flow index sends a **`brick test release vX.Y.Z`**
 request. "Release brick tests" holds the rules an agent running the test follows from its first action (it used to be a
 section of the root `AGENTS.md`); the sections after it are the procedure those rules refer to. Read the whole file
