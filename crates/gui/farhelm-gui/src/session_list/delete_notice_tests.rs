@@ -267,6 +267,10 @@ fn an_open_row_menu_stays_open_and_follows_its_button_when_the_band_appears(
     cx: &mut TestAppContext,
 ) {
     let (_fake, cx) = window(cx);
+    // Leave room for the whole menu below the notice. Otherwise the bottom edge can stop the menu a few pixels
+    // before the button stops moving, depending on how the menu descriptions wrap.
+    cx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(1100.)));
+    test_support::settle(cx);
     test_support::click(cx, "session-menu-a");
     assert_eq!(
         focused_id(cx).as_deref(),
