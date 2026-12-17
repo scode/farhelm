@@ -178,41 +178,44 @@ function siteMarkSvg(p) {
 // to survive a wide fallback face.
 const pillars = (p) => [
   {
-    title: "Sessions outlive everything",
+    title: "Sessions survive restarts",
     lines: [
-      "Quit Farhelm. Restart a host's supervisor.",
-      "Reboot the box the agent runs on.",
-      "It comes back where it left off.",
+      "Closing Farhelm or updating a host never",
+      "stops running agents. After a reboot, one",
+      "click resumes the conversation.",
     ],
     icon: `<path d="M6 20a14 14 0 1 1 4 9.9" fill="none" stroke="${p.accent}" stroke-width="2.5" stroke-linecap="round"/>
       <path d="M4 32v-8h8" fill="none" stroke="${p.accent}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
       <circle cx="20" cy="20" r="4" fill="${p.ok}"/>`,
   },
   {
-    title: "Every host, one screen",
-    lines: ["Your Mac plus any number of Linux boxes", "and Macs, all in one list, in one window."],
+    title: "Every host in one window",
+    lines: [
+      "Your Mac and any number of remote Linux",
+      "machines and Macs, in one session list.",
+    ],
     icon: `<rect x="3" y="6" width="14" height="10" rx="2" fill="none" stroke="${p.accent}" stroke-width="2.5"/>
       <rect x="23" y="6" width="14" height="10" rx="2" fill="none" stroke="${p.accent}" stroke-width="2.5"/>
       <rect x="13" y="26" width="14" height="10" rx="2" fill="none" stroke="${p.accent}" stroke-width="2.5"/>
       <path d="M10 16v5h20v-5M20 21v5" fill="none" stroke="${p.faint}" stroke-width="2"/>`,
   },
   {
-    title: "The real TUI",
+    title: "The agent's real terminal",
     lines: [
-      "You drive the agent itself, not a copy.",
-      "New agent features work the day they ship.",
-      "Paste a screenshot and the agent has it.",
+      "Interact directly with each agent's own",
+      "terminal UI, so new features work right",
+      "away. Paste images straight into it.",
     ],
     icon: `<rect x="3" y="6" width="34" height="28" rx="3" fill="none" stroke="${p.accent}" stroke-width="2.5"/>
       <path d="M10 15l6 5-6 5" fill="none" stroke="${p.fg}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
       <rect x="19" y="23" width="9" height="3" fill="${p.cursor}"/>`,
   },
   {
-    title: "Just ssh",
+    title: "Just SSH",
     lines: [
-      "If you can ssh to it, you can add it, and",
-      "Farhelm installs itself there for you.",
-      "Nothing to open, host, or sign up for.",
+      "Add any machine you can SSH into and",
+      "Farhelm sets itself up there, with no",
+      "inbound ports or relay servers needed.",
     ],
     icon: `<rect x="8" y="18" width="24" height="18" rx="3" fill="none" stroke="${p.accent}" stroke-width="2.5"/>
       <path d="M13 18v-5a7 7 0 0 1 14 0v5" fill="none" stroke="${p.accent}" stroke-width="2.5"/>
@@ -221,9 +224,9 @@ const pillars = (p) => [
   {
     title: "Blocked agents stand out",
     lines: [
-      "An agent waiting on you turns red and",
-      "rings a bell, on whichever host it runs.",
-      "No more checking tab after tab.",
+      "Sessions waiting for input turn red and",
+      "can send alerts from any host, so you",
+      "don't have to keep checking tabs.",
     ],
     icon: `<circle cx="9" cy="10" r="4" fill="${p.ok}"/><rect x="17" y="8" width="20" height="4" rx="2" fill="${p.faint}"/>
       <circle cx="9" cy="20" r="4" fill="${p.warn}"/><rect x="17" y="18" width="14" height="4" rx="2" fill="${p.faint}"/>
@@ -232,9 +235,9 @@ const pillars = (p) => [
   {
     title: "Any agent",
     lines: [
-      "Codex, Claude Code, Cursor, Pi and others",
-      "get built-in support, deeper for some.",
-      "Anything else runs as a plain command.",
+      "Built-in integration for Claude Code,",
+      "Codex, Cursor, Pi, and more (depth varies",
+      "by agent), plus any custom command.",
     ],
     icon: `<rect x="4" y="4" width="14" height="14" rx="3" fill="none" stroke="${p.accent}" stroke-width="2.5"/>
       <rect x="22" y="4" width="14" height="14" rx="3" fill="none" stroke="${p.accent}" stroke-width="2.5"/>
@@ -264,7 +267,7 @@ function pillarsSvg(p) {
     })
     .join("\n  ");
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${cols * cw} ${rh * 3}" width="${cols * cw}" role="img"
-  aria-label="What Farhelm gives you: durable sessions, every host on one screen, the agent's own TUI, nothing but ssh, blocked agents that stand out, any agent">
+  aria-label="What Farhelm gives you: sessions that survive restarts, every host in one window, each agent's real terminal, setup over plain SSH, blocked agents that stand out, and support for any agent">
   ${cells}
 </svg>
 `;
@@ -422,16 +425,16 @@ function howItWorksSvg(p) {
   const box1Y = 30;
   const box2Y = 30 + 44 + 3 * 32 + 30;
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" role="img"
-  aria-label="How Farhelm works: the helm runs on your laptop and shows every session from every host in one list; it reaches a supervisor on each remote box over ssh; the selected session's real terminal fills the pane.">
+  aria-label="How Farhelm works: the helm runs on your Mac and shows every session from every host in one list; it reaches a supervisor on each remote machine over SSH; the selected session's real terminal opens in the main view.">
   ${sshLink(p, lapX + 412, lapY + 110, boxX, box1Y + 60)}
   ${sshLink(p, lapX + 412, lapY + 170, boxX, box2Y + 50)}
   ${laptop(p, lapX, lapY)}
   ${remoteBox(p, boxX, box1Y, fleet[0])}
   ${remoteBox(p, boxX, box2Y, fleet[1])}
-  <text x="${lapX + 200}" y="${lapY + 300}" text-anchor="middle" font-family="${sans}" font-size="13" fill="${p.dim}">your laptop: the helm, its UI, and a local supervisor</text>
-  <text x="${lapX + 200}" y="${lapY + 320}" text-anchor="middle" font-family="${sans}" font-size="13" fill="${p.dim}">every host's sessions in one list, one real terminal</text>
-  <text x="${boxX + 125}" y="${H - 28}" text-anchor="middle" font-family="${sans}" font-size="13" fill="${p.dim}">any Linux box or Mac you can ssh to:</text>
-  <text x="${boxX + 125}" y="${H - 10}" text-anchor="middle" font-family="${sans}" font-size="13" fill="${p.dim}">a supervisor that owns its sessions' terminals</text>
+  <text x="${lapX + 200}" y="${lapY + 300}" text-anchor="middle" font-family="${sans}" font-size="13" fill="${p.dim}">your Mac: the Farhelm app (helm) and local supervisor</text>
+  <text x="${lapX + 200}" y="${lapY + 320}" text-anchor="middle" font-family="${sans}" font-size="13" fill="${p.dim}">every host's sessions in one list, one terminal view</text>
+  <text x="${boxX + 125}" y="${H - 28}" text-anchor="middle" font-family="${sans}" font-size="13" fill="${p.dim}">any Linux machine or Mac over SSH:</text>
+  <text x="${boxX + 125}" y="${H - 10}" text-anchor="middle" font-family="${sans}" font-size="13" fill="${p.dim}">a supervisor that keeps its sessions running</text>
 </svg>
 `;
 }

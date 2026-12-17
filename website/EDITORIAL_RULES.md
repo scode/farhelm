@@ -206,6 +206,9 @@ and the example that prompted it, with the date.
   design constraints. Explain _why_ a limitation exists only when the reason genuinely helps the reader understand what
   to do or expect. (Prompted by [Antigravity](/docs/agents/antigravity/), which repeated an internal hook rationale for
   why terminal Antigravity lacks automatic `farhelm agent` instructions, 2026-12-16.)
+- Keep hardware and architecture qualifiers (such as "Apple-silicon") on install and setup requirement pages rather than
+  repeating them in overview or general prose. (Prompted by the Overview intro's "remote Linux machines and
+  Apple-silicon Macs" → "remote Linux machines and Macs", 2026-12-17.)
 
 ## Learning from feedback
 

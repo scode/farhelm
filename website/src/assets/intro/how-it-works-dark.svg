@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" width="960" role="img"
-  aria-label="How Farhelm works: the helm runs on your laptop and shows every session from every host in one list; it reaches a supervisor on each remote box over ssh; the selected session's real terminal fills the pane.">
+  aria-label="How Farhelm works: the helm runs on your Mac and shows every session from every host in one list; it reaches a supervisor on each remote machine over SSH; the selected session's real terminal opens in the main view.">
   <line x1="462" y1="140" x2="660" y2="90" stroke="#7c8694" stroke-width="2"/>
     <rect x="539" y="104" width="44" height="22" rx="11" fill="#141920" stroke="#2a3340"/>
     <rect x="547" y="113" width="9" height="7" rx="1.5" fill="#7c8694"/>
@@ -55,8 +55,8 @@
       <path d="M685 281l2 2-2 2" fill="none" stroke="#7c8694" stroke-width="1.2"/>
       <circle cx="706" cy="283" r="3" fill="#7fd88f"/>
       <text x="716" y="287" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="12" fill="#e6ebf1">bench tokenizer</text>
-  <text x="250" y="330" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#b8c0cc">your laptop: the helm, its UI, and a local supervisor</text>
-  <text x="250" y="350" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#b8c0cc">every host's sessions in one list, one real terminal</text>
-  <text x="785" y="372" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#b8c0cc">any Linux box or Mac you can ssh to:</text>
-  <text x="785" y="390" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#b8c0cc">a supervisor that owns its sessions' terminals</text>
+  <text x="250" y="330" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#b8c0cc">your Mac: the Farhelm app (helm) and local supervisor</text>
+  <text x="250" y="350" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#b8c0cc">every host's sessions in one list, one terminal view</text>
+  <text x="785" y="372" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#b8c0cc">any Linux machine or Mac over SSH:</text>
+  <text x="785" y="390" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#b8c0cc">a supervisor that keeps its sessions running</text>
 </svg>
