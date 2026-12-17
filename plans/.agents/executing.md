@@ -205,11 +205,19 @@ that changes GitHub. A failed `path` or `push` stops the flow before that step, 
     rerun when required — adding the amended PR's own diff command only if later PRs reverted a path out of the net
     stack diff, and giving both commit ranges so one review covers both obligations without doubling shards). A finding
     tagged as needing the maintainer is a block (step 10), and an incomplete outcome is never delivered on: supply or
-    fix what it names and rerun the missing coverage, or block (step 10) when that cannot be done within the plan. Then
-    write the report (`plans/.agents/maintainer-writing.md`, "Writing for the maintainer"), saying what the review
+    fix what it names and rerun the missing coverage, or block (step 10) when that cannot be done within the plan. Next,
+    if the whole stack's net diff adds or modifies any user-visible in-app wording (GUI labels, headings, help text,
+    tooltips, dialogs, errors, notices, placeholders, menus, or end-user CLI output), run one holistic user-facing text
+    review over `<stack-base>..<tip>` per `.agents/user-facing-text-review.md` (hard-coded to `gemini-4-neon` at `high`
+    effort via Antigravity; never run per-PR at step 8). Fold accepted wording fixes back into their owning PRs, update
+    any affected hardcoded-string unit tests (and GUI goldens if rendered scenes changed), verify affected tests pass
+    and check `.agents/spec-compliance-review.md`, "Repeating a review" (pure UI-copy fixes close locally under Tier 0;
+    run Tier 1b `--since` only if a spec rule's scope changed). Then write the report
+    (`plans/.agents/maintainer-writing.md`, "Writing for the maintainer"), saying what the spec-compliance review
     concluded (distinguishing "reviewed clean at this revision", "reviewed, then verified via delta review", and
-    "reviewed, then corrected locally") and any record-only finding the maintainer should see, and have a sub-agent
-    cold-read it, asking whether the maintainer could approve or ask for a follow-up from it alone and whether it breaks
+    "reviewed, then corrected locally"), any record-only finding the maintainer should see, and what the user-facing
+    text review concluded (or that it was skipped because no user-facing text changed), and have a sub-agent cold-read
+    it, asking whether the maintainer could approve or ask for a follow-up from it alone and whether it breaks
     public-repo hygiene. Revise until it passes, write `delivering` to the executor log, push `plan/<slug>` and
     `executor`, and run `queue deliver <slug> --claim <id> --report <file>`. The plan is now `[complete]`, and the
     monitor lands it from there.

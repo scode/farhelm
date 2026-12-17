@@ -182,7 +182,8 @@ Then, for each `[complete]` plan in queue order:
    `website/src/content/docs/` (except `custom-agent-contract.md`) or `scripts/docs-shots/` (`website/AGENTS.md`,
    "Regular changes do not edit docs pages"). If a code/spec plan slipped unintended user-facing docs edits into a PR,
    strip them at landing (leaving an optional factual pointer note in `website/docs-notes.d/` if they surfaced a
-   non-obvious gotcha) rather than landing them.
+   non-obvious gotcha) rather than landing them. Do not re-run `.agents/user-facing-text-review.md` at landing unless
+   the landing rebase or fix itself introduces or edits user-visible in-app wording.
 4. Run the checks the rebase calls for, per `AGENTS.md`, "Tests and validation", and `.agents/validation.md`. Whatever
    else they are, they include `python3 -B scripts/spec-for check` on the rebased stack's tip, as a gate: nothing merges
    while it reports an error. Fix an error the rebase caused as part of the landing, and check any fix against

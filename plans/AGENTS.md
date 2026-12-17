@@ -199,6 +199,13 @@ defines when each pass is finished and whether follow-up fixes close locally, de
 `--since` delta review, or require a full rerun, including for older goal files that say "repeat as required". A plan's
 goal file cannot waive the review or override that repeat rule.
 
+The user-facing text review (`.agents/user-facing-text-review.md`) runs once at the very end of a plan whose stack adds
+or changes any user-visible in-app wording (`plans/.agents/executing.md`, "Executing one plan", step 11, right after the
+whole-stack spec-compliance review and before writing the report). Unlike the other sub-agents above, it is hard-coded
+to `gemini-4-neon` at `high` effort via Antigravity (`scode-harness-shellout`, or native subagent when already in
+Antigravity on `Gemini 4 Neon (High)`). It is exempt from a plan file's delegation ban and never routed through
+galaxy-brain.
+
 ## Flows and reading lists
 
 Each role in this section lists every file to read in full before its first action; a file that a listed file depends on
@@ -262,6 +269,8 @@ Before step 1 of `plans/.agents/executing.md`, "Executing one plan" (reading the
 - `.agents/test-evidence.md`
 - `.agents/spec-compliance-review.md` (the review steps 8 and 11 run, its "Repeating a review" rule, and what a finding
   that needs the maintainer means)
+- `.agents/user-facing-text-review.md` (the single final holistic wording review step 11 runs when the stack adds or
+  changes user-visible in-app text)
 - the `scode-build-goal` skill's "Placing the files" section, which `plans/.agents/outside-files.md` derives the
   watchdog status file's directory from
 
@@ -407,6 +416,19 @@ reading what it checks:
 
 Fence: read-only; findings go to the file the caller names; it asks the maintainer nothing, and a finding that needs the
 maintainer goes back to the calling flow (the planning questions page, or a block).
+
+### User-facing text review (sub-agent of the executor, `plans/.agents/executing.md`, "Executing one plan", step 11)
+
+The prompt gives the stack's git commit range (`<stack-base>..<stack-tip>`) and output scratch file, and tells the
+reviewer to read these in full before reading the diff:
+
+- `AGENTS.md`, if its harness did not load it
+- `.agents/user-facing-text-review.md`
+- `website/EDITORIAL_RULES.md`
+- the `scode-voice` skill (when available in the harness)
+
+Fence: hard-coded to `gemini-4-neon` (`high`) via Antigravity (never substitute another model); read-only; reviews
+user-visible in-app wording only; runs once at step 11, never per-PR at step 8.
 
 ## Old section names
 
