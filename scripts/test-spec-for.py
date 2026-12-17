@@ -3042,6 +3042,53 @@ class ReferenceChecksTest(unittest.TestCase):
             "implement"
         ])
 
+    def test_bookkeeping_paths_are_exempt_from_check_14_but_still_checked_by_check_6(self):
+        """Check 14 must not warn on `[[bookkeeping]]` notes that cite rules from other product parts.
+
+        Why: cross-cutting pointer notes (such as `website/docs-notes.d/` or `releasing/changelog.d/`) legitimately cite
+        product rule IDs outside their owning module; an undeclared-part warning there would falsely block Tier 0/1a
+        spec-compliance closes. Check 6 must still reject unknown IDs, and a shared file marked bookkeeping by only one
+        owner still warns.
+        """
+        files = bookkeeping_files()
+        self.assertEqual(check_errors(files), "", "premise: bookkeeping fixture is check-clean")
+        # Marked bookkeeping in crates/proto (does not implement `sessions`).
+        files["crates/proto/src/gen.txt"] = "// pointer to R-1SE55\n"
+        result = sf.run_checks(mapping_of(files))
+        self.assertEqual(result.errors, [])
+        self.assertEqual(result.warnings, [])
+        # Typos / unknown rule IDs in bookkeeping files still fail Check 6.
+        bad = dict(files)
+        bad["crates/proto/src/gen.txt"] = "// broken R-9BAD9\n"
+        bad_result = sf.run_checks(mapping_of(bad))
+        self.assertTrue(
+            any("crates/proto/src/gen.txt:1: cites R-9BAD9" in e for e in bad_result.errors),
+            bad_result.errors,
+        )
+        # Shared file marked bookkeeping by only one of its two owners is NOT bookkeeping and still warns.
+        shared = base_files()
+        shared["crates/proto/CONTRACT.md"] = shared["crates/proto/CONTRACT.md"].replace(
+            'summary = "Wire."',
+            'summary = "Wire."'
+            '\n\n[[owns]]\npath = "crates/helm/src/shared.rs"\ntag = "permanent"\nreason = "shared"\n'
+            'shared_with = ["crates/helm"]'
+            '\n\n[[bookkeeping]]\npath = "crates/helm/src/shared.rs"\nreason = "bookkeeping in proto only"',
+        )
+        shared["crates/helm/CONTRACT.md"] = shared["crates/helm/CONTRACT.md"].replace(
+            'exports = ["crates/helm/store"]',
+            'exports = ["crates/helm/store"]'
+            '\n\n[[owns]]\npath = "crates/helm/src/shared.rs"\ntag = "permanent"\nreason = "shared"\n'
+            'shared_with = ["crates/proto"]',
+        )
+        shared["crates/helm/src/shared.rs"] = "// cites R-2A1RT (alerts)\n"
+        shared_result = sf.run_checks(mapping_of(shared))
+        self.assertEqual(shared_result.errors, [])
+        self.assertIn(
+            "crates/helm/src/shared.rs (owned by crates/proto) cites rules of part alerts, which crates/proto does "
+            "not implement",
+            shared_result.warnings,
+        )
+
     def test_history_words_and_open_questions(self):
         """Checks 13 and 15 inform the reviewer without failing: a version number can be a live rule."""
         files = base_files()
@@ -4883,6 +4930,51 @@ class DiffSinceTest(unittest.TestCase):
         self.assertEqual(data["newly_routed"], [])
         paths = {e["path"] for e in data["entries"]}
         self.assertIn("plans/AGENTS.md", paths)
+
+    def test_bookkeeping_only_follow_up_does_not_mark_spec_routing_expanded(self):
+        """Adding a `[[bookkeeping]]` file after `<prev>` must not populate `newly_routed` for its owner's specs.
+
+        Why: leaving a docs-refresh pointer note (`website/docs-notes.d/`) or changelog fragment after a spec-compliance
+        review pulls in its bookkeeping-only owner's `CONTRACT.md`/`INTERNALS.md` at `SUMMARY` tier; treating that as
+        `newly_routed` would falsely block Tier 0 local close and Tier 1a deferral. Editing a real file in that same
+        module must still surface its specs in `newly_routed`.
+        """
+        repo = GitRepo(self)
+        files = bookkeeping_files()
+        files["website/CONTRACT.md"] = files["website/CONTRACT.md"].replace(
+            'reason = "an example"\n',
+            'reason = "an example"\n\n[[bookkeeping]]\npath = "website/docs-notes.d/"\n'
+            'reason = "docs-refresh pointer notes"\n',
+        )
+        files["website/docs-notes.d/README.md"] = "# Notes\n"
+        self.assertEqual(check_errors(files), "", "premise: bookkeeping fixture with docs-notes.d is check-clean")
+        repo.write(files)
+        base = repo.commit("base with bookkeeping")
+        # Pass 1 touches crates/helm (which depends on crates/proto at INDEX, and does not touch website).
+        repo.write({"crates/helm/src/lib.rs": "// pass 1\n"})
+        prev = repo.commit("pass 1 helm")
+        # Follow-up adds a bookkeeping note in unseen `website` AND a bookkeeping file in `crates/proto` (already INDEX).
+        repo.write({
+            "website/docs-notes.d/gotcha.md": "See R-1SE55.\n",
+            "crates/proto/src/gen.txt": "updated generated\n",
+        })
+        head_bk = repo.commit("add bookkeeping follow-ups")
+        code, out, err = repo.cli("--json", "--diff", f"{base}..{head_bk}", "--since", prev)
+        self.assertEqual(code, 0, err)
+        data = json.loads(out)
+        self.assertEqual(data["newly_routed"], [])
+        entries_by_path = {e["path"]: e for e in data["entries"]}
+        self.assertIn("website/CONTRACT.md", entries_by_path)
+        self.assertIn("website/INTERNALS.md", entries_by_path)
+        self.assertNotIn("newly routed since", entries_by_path["website/CONTRACT.md"]["reason"])
+        # Editing a non-bookkeeping file in `website` DOES promote `website` to a full owner and flags `newly_routed`.
+        repo.write({"website/src/app.ts": "// real website code\n"})
+        head_real = repo.commit("edit real website code")
+        code, out, err = repo.cli("--json", "--diff", f"{base}..{head_real}", "--since", prev)
+        self.assertEqual(code, 0, err)
+        data_real = json.loads(out)
+        self.assertIn("website/CONTRACT.md", data_real["newly_routed"])
+        self.assertIn("website/INTERNALS.md", data_real["newly_routed"])
 
     def test_empty_interdiff_and_shard_composition_and_usage_errors(self):
         """No-op interdiffs, `--shard` composition, error handling, and backward compatibility without `--since`.

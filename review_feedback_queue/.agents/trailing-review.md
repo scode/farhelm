@@ -50,9 +50,13 @@ subdirectory contracts, such as `crates/terminal-host/SPEC.md`.
 Repository workflow metadata is not a review target: plans and their reports, the review feedback queue, triage and
 decision ledgers, TODO and flake records, agent instructions, historical records, and similar descriptions of how work
 on the repository is organized. Ordinary documentation, release prose and other prose specifications are also excluded.
-These exclusions apply even when a metadata file contains code examples; they do not exclude executable maintainer
-scripts merely because those scripts operate the planning, review or release workflows. Classify changes by their
-purpose, not just their file extension or top-level directory.
+In particular, do not file findings that a code or spec change failed to update user-facing docs pages under
+`website/src/content/docs/` or `scripts/docs-shots/` (`website/AGENTS.md`, "Regular changes do not edit docs pages");
+stale user-facing docs are handled by dedicated docs refreshes, not per-PR edits (only `custom-agent-contract.md` when
+the CLI custom-agent contract changes, or a missing `website/CONTRACT.md` `[[docs]]` mapping, is in scope). These
+exclusions apply even when a metadata file contains code examples; they do not exclude executable maintainer scripts
+merely because those scripts operate the planning, review or release workflows. Classify changes by their purpose, not
+just their file extension or top-level directory.
 
 Excluded material may still be read selectively as context needed to judge an in-scope change, interpret its contract,
 or apply the recording coverage checks. Do not assign it mandatory review ranges, create review groups for it, or search

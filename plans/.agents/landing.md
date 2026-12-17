@@ -162,10 +162,10 @@ Then, for each `[complete]` plan in queue order:
    no unresolved findings or coverage gaps, (b) this plan is the only plan in the round, (c) since the stack's
    pre-rebase base, `main` gained only the shared bookkeeping files listed under `plans/.agents/executing.md`, "Picking:
    "pick a plan to execute", "execute the next plan"" (`TODO.md`, `TRIAGE_OUTCOMES.md`, `TRIAGE_OUTCOMES_ARCHIVE.md`,
-   `review_feedback_queue/`, `releasing/changelog.d/`, `plans/`), and (d) the rebase changed nothing in the stack's own
-   net diff (no conflict resolution, no schema or protocol renumbering and no edits, verified by comparing the
-   pre-rebase and rebased diffs). When all four hold, skip the landing spec-compliance review and record that basis in
-   the landing notes. Otherwise have the spec-compliance review run on the rebased stack
+   `review_feedback_queue/`, `releasing/changelog.d/`, `website/docs-notes.d/`, `plans/`), and (d) the rebase changed
+   nothing in the stack's own net diff (no conflict resolution, no schema or protocol renumbering and no edits, verified
+   by comparing the pre-rebase and rebased diffs). When all four hold, skip the landing spec-compliance review and
+   record that basis in the landing notes. Otherwise have the spec-compliance review run on the rebased stack
    (`.agents/spec-compliance-review.md`, one per shard when the routing is split, each told whether it is the lead, as
    its "Fan-out over shards" says), covering the whole rebased stack as well as what main gained since the stack's base
    and the round's other plans: give it the stack's pre-rebase base, the rebased range and the ranges of the round's
@@ -178,7 +178,11 @@ Then, for each `[complete]` plan in queue order:
    fixes, or run a Tier 2 full rerun on root/category 1/2 changes, broad redesigns or broken coverage). One that needs a
    design decision, and any finding tagged as needing the maintainer, blocks the plan (the paragraph after this list);
    `plans/.agents/landing.md`, "Answering blocks", then handles that block like any other.
-3. Confirm no PR in the stack touches `plans/`.
+3. Confirm no PR in the stack touches `plans/`, and that a code/spec plan does not edit user-facing docs pages under
+   `website/src/content/docs/` (except `custom-agent-contract.md`) or `scripts/docs-shots/` (`website/AGENTS.md`,
+   "Regular changes do not edit docs pages"). If a code/spec plan slipped unintended user-facing docs edits into a PR,
+   strip them at landing (leaving an optional factual pointer note in `website/docs-notes.d/` if they surfaced a
+   non-obvious gotcha) rather than landing them.
 4. Run the checks the rebase calls for, per `AGENTS.md`, "Tests and validation", and `.agents/validation.md`. Whatever
    else they are, they include `python3 -B scripts/spec-for check` on the rebased stack's tip, as a gate: nothing merges
    while it reports an error. Fix an error the rebase caused as part of the landing, and check any fix against

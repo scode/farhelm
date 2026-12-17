@@ -31,6 +31,10 @@ to recording time.
 - Filtered: do not record a finding from an automated review of committed code that fully matches a filter in
   `FILTER.md`. The filters never apply to findings about a change still under review, or to a problem a person reported
   or asked to have fixed.
+- Out-of-scope user-facing docs staleness: do not record a finding merely because a code or spec change left a
+  user-facing docs page under `website/src/content/docs/` or `scripts/docs-shots/` out of date (`website/AGENTS.md`,
+  "Regular changes do not edit docs pages"). Only `custom-agent-contract.md` (when the CLI custom-agent contract
+  changes) and missing `website/CONTRACT.md` `[[docs]]` mappings belong in regular code/spec work.
 
 When it is unclear whether a finding is covered, it is not covered: record it and name the rule ID or item that might
 cover it, so triage makes the call. When a person asked to have the finding recorded, do not drop it silently; tell them
@@ -122,8 +126,8 @@ The check has two steps: you state every drop in a register, then fresh agents j
 Run the check after every other decision about which findings to keep, so that it sees all of them. A register entry is
 any of these, for a finding that could be in the `highest` bucket (including one whose bucket is unclear):
 
-- a drop as covered or filtered, whether a reviewer proposed it or you did while checking coverage, deduplicating or
-  filtering;
+- a drop as covered, filtered or out of scope, whether a reviewer proposed it or you did while checking coverage,
+  deduplicating or filtering;
 - a finding a reviewer reported and later withdrew;
 - a finding whose consequence a reviewer later lowered out of the `highest` range. Its entry asks whether the finding is
   outside `highest`, not whether to drop it.

@@ -135,18 +135,12 @@ only as a searchable reference, never as prose the reader knows.
 
 ## Conventional Commits
 
-All commit messages and PR titles must use Conventional Commit format: `<type>: <short summary>`
+Commit messages and PR titles use `<type>[!]: <short summary>` (optional scope; `!` for breaking changes). Allowed
+types: `feat`, `fix`, `docs`, `perf`, `refactor`, `style`, `test`, `chore`, `ci`, `revert`.
 
-Allowed types: `feat`, `fix`, `docs`, `perf`, `refactor`, `style`, `test`, `chore`, `ci`, `revert`.
-
-Append `!` after the type for breaking changes (e.g. `feat!: remove legacy endpoint`). Scope is optional.
-
-Rules:
-
-- Type reflects the user-visible effect, not the implementation activity. A bug fix that requires heavy refactoring is
-  `fix`, not `refactor`. A new CLI flag is `feat`, not `chore`.
-- The summary after the colon is lowercase, imperative mood, no trailing period.
-- Keep the first line under 72 characters.
+- Type reflects the user-visible effect, not the work done (a bug fix with heavy refactoring is `fix`; a new CLI flag is
+  `feat`).
+- Summary: lowercase, imperative, no trailing period, first line under 72 characters.
 
 ## Changelog fragments
 
@@ -173,36 +167,32 @@ description, say), say so in the body so the curator verifies it.
 
 A repo-wide rename, sweep, refresh or cleanup leaves these alone; each changes only under a task that targets it:
 
-- `lore/`: historical records, never updated to track code changes (`lore/AGENTS.md`).
+- `lore/`: historical records, never updated for code changes (`lore/AGENTS.md`).
 - `spec-lore/frozen/` and `spec-lore/ledger/` (the old root specs and the migration ledger).
 - Published releases' `CHANGELOG.md` sections, `website/src/release-notes/*.json`, and the published release shots.
 - `TRIAGE_OUTCOMES.md` and `TRIAGE_OUTCOMES_ARCHIVE.md` records (an entry still graduates to the archive per
   `review_feedback_queue/AGENTS.md`, "Lifecycle"), `FLAKES.md` and `FLAKES_ARCHIVE.md` entries (a closed flake's still
   move to the archive), and `plans/`, which has its own editing rules (`plans/AGENTS.md`).
-- The captured agent screens under `crates/farhelm-supervisor/tests/fixtures/screens/`, which change only by re-capture
+- Captured agent screens under `crates/farhelm-supervisor/tests/fixtures/screens/`: re-capture only
   (`docs/agent-screen-fixtures.md`).
-- The README hero's and demo video's designs (scenarios, transcripts, `intent.md`) under `docs/readme-hero/` and
-  `docs/readme-video/`, which change only when the maintainer asks (`.agents/docs-media.md`).
-- The docs Overview page and the words in its intro SVGs, which mirror the README introduction (`website/AGENTS.md` has
-  the rule and its one exception).
-- The upstream code in `vendor/alacritty_terminal/` and `vendor/vte/`, which changes only together with its patch file
-  (`vendor/README.md`).
+- README hero and demo video designs (scenarios, transcripts, `intent.md`) under `docs/readme-hero/` and
+  `docs/readme-video/`: only when asked (`.agents/docs-media.md`).
+- Docs Overview page and its intro SVG words, mirroring the README intro (`website/AGENTS.md` has the rule and one
+  exception).
+- Upstream code in `vendor/alacritty_terminal/` and `vendor/vte/`: only with its patch file (`vendor/README.md`).
 
 ## Code rules
 
-Everything Farhelm does differently per agent harness is answered per harness in a few named places, not by comparing
-harnesses at the call site. The module docs of `crates/farhelm-supervisor/src/agent_kind/mod.rs` map them, layer by
-layer, and say where a new per-harness capability goes. Read that map before adding or changing harness-specific
-behavior, add to the places it names, and do not write `kind == X`, `matches!` over specific harnesses, or a `_` arm
-over harnesses in shared code: each of those hands a new harness whatever the branch does for the ones it does not name.
+Per-harness behavior lives in the places mapped by `crates/farhelm-supervisor/src/agent_kind/mod.rs` module docs — read
+that map before changing it. Never write `kind == X`, `matches!` over specific harnesses, or a `_` arm over harnesses in
+shared code (each silently misclassifies new harnesses).
 
 Vendored harness-mark geometry gets an entry in `THIRD_PARTY_NOTICES.md`.
 
-Every disposable-environment provider decision belongs in its implementation or an exhaustive method on the provider
-kind, place, binding, recipe base, recipe state, host kind or shared recipe projection. Read the module-doc map in
-`crates/farhelm-helm/src/environment/mod.rs` before changing provider behavior. Shared code must not compare individual
-providers, use `matches!` over providers or add a wildcard provider arm. UI wording, marks and help belong in one
-exhaustive UI module. Adding a provider must require an implementation and a decision at every exhaustive match.
+Disposable-environment provider decisions belong in the provider implementation or an exhaustive method on provider
+kind, place, binding, recipe base/state, host kind, or shared recipe projection (read the map in
+`crates/farhelm-helm/src/environment/mod.rs` first; UI wording, marks, and help belong in one exhaustive UI module).
+Never compare individual providers, use `matches!` over providers, or add a wildcard arm in shared code.
 
 ## TODO.md and FLAKES.md
 
@@ -279,7 +269,7 @@ Before creating, editing or deleting anything under these paths, read the file n
   `packaging/farhelm-desktop/dist.toml`, `.github/workflows/release.yml` (generated: never hand-edit it),
   `dist-workspace.toml`, `.github/dist-build-setup.yml`: `releasing/AGENTS.md`.
 - `review_feedback_queue/`, `TRIAGE_OUTCOMES.md`, `TRIAGE_OUTCOMES_ARCHIVE.md`: `review_feedback_queue/AGENTS.md`.
-- `website/`, `README.md`: `website/AGENTS.md`.
+- `website/` (except notes in `website/docs-notes.d/`), `README.md`: `website/AGENTS.md`.
 - `deflake/`: `deflake/AGENTS.md`.
 - `lore/`: `lore/AGENTS.md`.
 - `crates/gui/farhelm-gui/src/marks.rs`, `crates/gui/farhelm-gui/src/marks/`: `docs/harness-marks.md`.
@@ -334,9 +324,10 @@ Each entry: trigger phrases, the file to read in full before the first action, a
   queued item removes the item (or narrows it, if partial) in the same change.
 - **Trailing code review** ("perform trailing code review"): `review_feedback_queue/AGENTS.md`, "Trailing code review".
   Fence: unattended; see `review_feedback_queue/.agents/trailing-review.md`.
-- **Docs website** (writing or changing docs pages, "refresh the docs"): `website/AGENTS.md`. Fence: main docs work
-  starts the preview and hands over page links when reporting, unasked; unattended runs and incidental docs edits start
-  none and name the changed page.
+- **Docs website** (explicit docs tasks, "refresh the docs"): `website/AGENTS.md`. Fence: regular code/spec PRs and
+  plans never edit `website/src/content/docs/` (except `custom-agent-contract.md`) or `scripts/docs-shots/`; leave
+  optional gotcha notes in `website/docs-notes.d/` instead. Main docs work hands over preview links unasked; unattended
+  runs and non-docs co-changes start none.
 - **Screenshots, demo video, brand marks** ("refresh the README screenshot", "refresh the demo video", "refresh the docs
   screenshots", anything showing Farhelm's icon or name as a mark): `.agents/docs-media.md`. Fence: only the publish
   scripts push the screenshot refs; never commit captured media on main; never hand-edit the wordmark SVGs.

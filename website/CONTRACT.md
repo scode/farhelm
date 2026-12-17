@@ -165,6 +165,10 @@ page = "website/src/content/docs/docs/using/work-in-a-session.mdx"
 parts = ["session-view","terminal-core","terminal-tabs","keyboard-focus","terminal-links","file-links","open-url-and-tunnels","attachments","helm-connection","sessions-delete","destructive-consent","direct-agents","checkouts"]
 
 [[bookkeeping]]
+path = "website/docs-notes.d/"
+reason = "optional gotcha and context notes left by code or spec PRs for the next dedicated docs refresh; their content is no rule and not site prose, and the code change they describe routes on its own"
+
+[[bookkeeping]]
 path = "website/src/release-notes/"
 reason = "per-release lists of which highlighted entry shows which screenshot on the Release notes page and in the app's What's new dialog: an editorial choice the release-notes procedure (website/.agents/release-notes.md) governs and R-T9XA9 freezes once published; no dependency, product part or shared contract limits which entries get one, and the generator that reads them routes on its own"
 +++

@@ -145,8 +145,9 @@ the manifest itself rather than re-routing unchanged dependencies or unchanged-r
 `spec-lore/**/HISTORY.md` edit as its owning module's CONTRACT and INTERNALS plus that history file — and unions every
 entry newly routed, tier-escalated, remapped, or given a new trigger or manifest routing edge between `<base>..<prev>`
 and `<base>..<head>`. Spurious `depends on changed <module>` entries caused solely by a front-matter-only CONTRACT
-touch since `<prev>` are excluded. Newly routed entries are marked `(newly routed since <prev>)`, listed in JSON as
-`newly_routed`, and summarized in a top note so callers can tell mechanically whether routing expanded.
+touch since `<prev>` are excluded, as are module specs pulled in solely by `[[bookkeeping]]` paths (they stay in the
+listing without marking spec routing as expanded). Newly routed entries are marked `(newly routed since <prev>)`, listed
+in JSON as `newly_routed`, and summarized in a top note so callers can tell mechanically whether routing expanded.
 
 Budgets and summary caps
 ------------------------
@@ -225,7 +226,8 @@ open questions are input for the spec-compliance review.
     longer exists is a warning, so the allowlist cannot outlive what it excuses;
 13. (warning) history words in current rules;
 14. (warning) owned code citing a part's rules when its module neither implements that part nor pins those rules in
-    `implements_rules`;
+    `implements_rules` (paths marked `[[bookkeeping]]` in every owner are exempt; check 6 still checks that cited IDs
+    exist);
 15. (listed) every `open-question:`, for `--list-open-questions`;
 16. (warning) a rule's summary, title or detail prose names a repository file (backticked, outside code blocks, with
     check 9's path reading, `looks_like_path`) whose own routing does not list that rule: `resolve` for the file must
@@ -1854,6 +1856,9 @@ class Resolution:
     warnings: list[str]
     notes: list[str]
     base_owners: list[str] = dataclasses.field(default_factory=list)
+    # Owners reached by at least one non-bookkeeping path; omitted from JSON and used by `--since` so a
+    # bookkeeping-only follow-up (such as a changelog fragment or docs-refresh note) does not trip `newly_routed`.
+    full_owners: frozenset[str] = frozenset()
     part: str | None = None  # set by --part, which starts from a part instead of paths
     # Set by `finish` once the entry list is final: one reviewer's byte budget, and the shards the must-read set splits
     # into under it (a single shard holding everything when it fits). `shard` is the one `--shard N` selected, after
@@ -2418,7 +2423,10 @@ def resolve(
                         listed.detail_bytes = max(0, listed.bytes - listed.summary_bytes) if spec.kind != "index" else 0
     bind_legacy_specs(mapping, listing)
     warnings = list(dict.fromkeys(warnings + missing_targets(mapping, owners)))
-    return Resolution(paths, owners, claimed, list(listing.entries.values()), errors, warnings, notes)
+    return Resolution(
+        paths, owners, claimed, list(listing.entries.values()), errors, warnings, notes,
+        full_owners=frozenset(full_owners),
+    )
 
 
 def missing_targets(mapping: Mapping, modules: list[str]) -> list[str]:
@@ -2526,7 +2534,10 @@ def resolve_part(mapping: Mapping, name: str) -> Resolution:
         listing.add(history, f"history of {'the root' if module == '.' else module}", HISTORY)
     bind_legacy_specs(mapping, listing)
     warnings = list(dict.fromkeys(missing_targets(mapping, all_implementers)))
-    return Resolution([], all_implementers, [], list(listing.entries.values()), [], warnings, [], part=name)
+    return Resolution(
+        [], all_implementers, [], list(listing.entries.values()), [], warnings, [],
+        full_owners=frozenset(all_implementers), part=name,
+    )
 
 
 def merge_base(head: Resolution, base: Resolution, head_mapping: Mapping | None = None) -> Resolution:
@@ -2630,7 +2641,9 @@ def merge_base(head: Resolution, base: Resolution, head_mapping: Mapping | None 
                     kept, every_shard=kept.every_shard or entry.every_shard, also=also,
                 )
     base_owners = [o for o in base.owners if o not in head.owners]
-    return dataclasses.replace(head, entries=entries, base_owners=base_owners)
+    return dataclasses.replace(
+        head, entries=entries, base_owners=base_owners, full_owners=head.full_owners | base.full_owners,
+    )
 
 
 def size_warning(mapping_modules: dict[str, Module], resolution: Resolution) -> str | None:
@@ -3293,6 +3306,25 @@ def resolve_diff_since(
         return False
 
     prev_by_path = {e.path: e for e in r_prev.entries}
+    bookkeeping_only_owners = (set(r_head.owners) | set(r_head.base_owners)) - set(r_head.full_owners)
+
+    def is_bookkeeping_owner_reason(entry_path: str, reason: str) -> bool:
+        """True when `reason` comes solely from an owner reached only through `[[bookkeeping]]` paths."""
+        if not bookkeeping_only_owners:
+            return False
+        stripped = reason[:-len(" (base mapping)")] if reason.endswith(" (base mapping)") else reason
+        legacy_idx = stripped.find(" (nested legacy spec of ")
+        if legacy_idx != -1:
+            stripped = stripped[:legacy_idx]
+        if stripped == "owner":
+            owner_mod = owning_module(head_mapping.modules, entry_path)
+            if owner_mod == "." and base_mapping is not None and entry_path not in head_mapping.specs:
+                owner_mod = owning_module(base_mapping.modules, entry_path)
+            return owner_mod in bookkeeping_only_owners
+        if stripped.startswith("ancestor of "):
+            return stripped[len("ancestor of "):] in bookkeeping_only_owners
+        return False
+
     newly_routed: list[str] = []
     tag = f" (newly routed since {since_label})"
 
@@ -3316,7 +3348,19 @@ def resolve_diff_since(
         if not (is_new_path or is_escalated or is_remapped or is_pin_widened or new_reasons):
             continue
         has_new_routing_edge = any(r.startswith(NEW_ROUTING_REASON_PREFIXES) for r in new_reasons)
-        is_newly_routed = is_new_path or is_escalated or is_remapped or is_pin_widened or has_new_routing_edge
+        # An owner reached only via `[[bookkeeping]]` paths (such as `releasing/changelog.d/` or
+        # `website/docs-notes.d/`) still keeps its own CONTRACT/INTERNALS in the delta listing, but adding a
+        # bookkeeping file after `<prev>` must not falsely expand `newly_routed` or block Tier 0/1a deferral.
+        is_bookkeeping_only_expansion = (
+            bool(new_reasons)
+            and not is_remapped
+            and not is_pin_widened
+            and all(is_bookkeeping_owner_reason(entry.path, r) for r in new_reasons)
+        )
+        is_newly_routed = (
+            not is_bookkeeping_only_expansion
+            and (is_new_path or is_escalated or is_remapped or is_pin_widened or has_new_routing_edge)
+        )
         # Process instructions are not spec must-read, so they stay in the listing without marking spec routing as
         # expanded (otherwise a new test or bookkeeping file would falsely trip `newly_routed`).
         if is_newly_routed and entry.tier in (FULL, SUMMARY, INDEX, LEGACY, DOCS) and entry.path not in newly_routed:
@@ -5088,18 +5132,28 @@ def run_checks(mapping: Mapping) -> CheckResult:
                     pos = start
                     errors.append(f"{path}:{line_no}: cites {rule_id}, which is no rule and not retired")
             if cited and path not in mapping.specs and not child_of(path, SPEC_LORE):
-                for owner in owners_of(mapping, path).owners:
-                    if owner == ".":
-                        continue
-                    mod = mapping.modules[owner]
-                    implemented = set(mod.implements)
-                    pinned = set(mod.implements_rules)
-                    for part in sorted(
-                        {part_of[r] for r in cited if r in part_of and r not in pinned} - implemented - {GLOBAL_PART}
-                    ):
-                        warnings.append(
-                            f"{path} (owned by {owner}) cites rules of part {part}, which {owner} does not implement"
-                        )
+                ownership = owners_of(mapping, path)
+                # Bookkeeping notes (such as docs-refresh pointers or changelog fragments) cite rules from other parts
+                # by design; skip Check 14's undeclared-part warning when every owner marks the path as bookkeeping,
+                # while keeping Check 6's existence/retirement check above.
+                is_bookkeeping = (
+                    not ownership.error
+                    and bool(ownership.owners)
+                    and all(mapping.modules[o].bookkeeping_reason(path) for o in ownership.owners)
+                )
+                if not is_bookkeeping:
+                    for owner in ownership.owners:
+                        if owner == ".":
+                            continue
+                        mod = mapping.modules[owner]
+                        implemented = set(mod.implements)
+                        pinned = set(mod.implements_rules)
+                        for part in sorted(
+                            {part_of[r] for r in cited if r in part_of and r not in pinned} - implemented - {GLOBAL_PART}
+                        ):
+                            warnings.append(
+                                f"{path} (owned by {owner}) cites rules of part {part}, which {owner} does not implement"
+                            )
         if want_old:
             _scan_old_citations_file(path, text, queued_plans, partial_exempt, both_set, citation_errors)
 

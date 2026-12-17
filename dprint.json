@@ -16,6 +16,7 @@
     "plans/REPORTS.md",
     "CHANGELOG.md",
     "releasing/changelog.d/*.md",
+    "website/docs-notes.d/*.md",
     "vendor/alacritty_terminal/**",
     "vendor/vte/**",
     "vendor/gpui-pre/**",
