@@ -674,7 +674,8 @@ enforced_by: test:tests/protocol_codec.rs::version_one_bytes_match_the_golden_fi
 test:tests/protocol_codec.rs::every_message_has_a_golden_fixture_and_every_fixture_a_message,
 test:tests/protocol_codec.rs::rejection_reasons_error_codes_and_streams_have_their_permanent_numbers,
 test:tests/protocol_codec.rs::long_error_messages_are_cut_at_a_character_boundary,
-test:tests/host_lifecycle.rs::a_malformed_frame_closes_only_that_connection, review
+test:tests/host_lifecycle.rs::a_malformed_frame_closes_only_that_connection,
+test:tests/spec_bounds.rs::the_error_message_bound_in_contract_md_is_the_one_the_code_uses, review
 
 ### R-2EFTN: Input
 
@@ -767,7 +768,8 @@ each source.
 
 enforced_by: test:tests/protocol_codec.rs::malformed_frames_are_refused,
 test:tests/journal_model.rs::a_small_journal_streams_and_checkpoints_exactly,
-test:tests/journal_model.rs::the_journal_agrees_with_a_model_that_keeps_everything, review
+test:tests/journal_model.rs::the_journal_agrees_with_a_model_that_keeps_everything,
+test:tests/spec_bounds.rs::the_resource_bounds_in_contract_md_are_the_ones_the_code_uses, review
 
 ### R-6338B: Security
 

@@ -568,21 +568,25 @@ systemd or SSH substrate ran.
   `-E 'test(/measure_the_(attach|resize)_cost_at_the_scrollback_cap/)'`, the attach ones optionally with
   `FARHELM_GRID_MEASURE_OUT` naming a directory for their messages, each written as a 4-byte little-endian length and
   the message (passed with `--keep-farhelm-env`); they assert nothing.
-- Terminal host coverage, when the crate changes:
-  `cargo +nightly llvm-cov -p terminal-host --branch --summary-only -- --test-threads=1`, with cargo-llvm-cov 0.9.1
-  installed in your scratch directory (`cargo install --locked --root <scratch>/tools cargo-llvm-cov --version 0.9.1`,
-  then that `bin` on `PATH`) and `rustup component add llvm-tools-preview --toolchain nightly`. The bar is 95% of lines;
-  branches are reported, and the uncovered ones are system-call failure paths the maintainer accepted leaving uncovered
-  rather than adding fault injection (2026-10-31). Code between a fork and its exec is excluded with `coverage(off)`.
-  `crates/terminal-host/TESTING.md` has the current numbers and what is uncovered.
-- Terminal host mutation testing, when the crate changes:
-  `RUST_TEST_THREADS=1 cargo mutants -p terminal-host --timeout 120 --jobs 2` with cargo-mutants 27.1.0 installed the
-  same way (about two hours per 300 mutants with two jobs, since most of the event loop's mutants hang a test until the
-  timeout, and the crate has about 650; restrict a rerun to the functions a change touched with `--file` and `--re`),
-  Linux only, run inside its own CPU-capped `systemd-run --user --scope` as `crates/terminal-host/TESTING.md`, "Running
-  it without disturbing a shared machine", shows: loop-breaking mutants spin every test thread, and the hosts their
-  tests start outlive the killed tests. Every surviving mutant is killed by a test or listed with its reason in that
-  file.
+- Terminal host and agent host coverage, when the crate changes:
+  `cargo +nightly llvm-cov -p terminal-host --branch --summary-only -- --test-threads=1` (or `-p agent-host`), with
+  cargo-llvm-cov 0.9.1 installed in your scratch directory
+  (`cargo install --locked --root <scratch>/tools cargo-llvm-cov --version 0.9.1`, then that `bin` on `PATH`) and
+  `rustup component add llvm-tools-preview --toolchain nightly`. The bar is 95% of lines for each; branches are reported
+  only, and no fault-injection layer is added to force system-call failures (the maintainer's call, 2026-10-31 for the
+  terminal host, 2026-12-18 for the agent host). Code between a fork and its exec is excluded with `coverage(off)`.
+  `crates/terminal-host/TESTING.md` and `crates/agent-host/TESTING.md` have the current numbers and what is uncovered.
+- Terminal host and agent host mutation testing, when the crate changes:
+  `RUST_TEST_THREADS=1 cargo mutants -p terminal-host --timeout 120 --jobs 2` (or `-p agent-host`) with cargo-mutants
+  27.1.0 installed the same way (about two hours per 300 mutants with two jobs, since most of the event loop's mutants
+  hang a test until the timeout, and each crate has about 650 to 700; restrict a rerun to the functions a change touched
+  with `--file` and `--re`), Linux only, run inside its own CPU-capped `systemd-run --user --scope` as the crate's
+  `TESTING.md` shows: loop-breaking mutants spin every test thread, and the hosts their tests start outlive the killed
+  tests. For the agent host the scope also gets `-p TasksMax=512 -p MemoryMax=8G -p OOMPolicy=continue` (one mutant can
+  push a test past the memory cap, and the default policy then stops the whole run), and the two `delete -` mutants on
+  its `libc::kill` lines are excluded; check with `cargo mutants -p agent-host --list` first that the exclusion in
+  `crates/agent-host/TESTING.md`, "Running it", still matches exactly those two. Every surviving mutant is killed by a
+  test or listed with its reason in the crate's `TESTING.md`.
 - `python3 scripts/record-test-run.py --runner nextest --kind development --selection 'terminal emulator' --concurrency '4 nextest slots; retries 0' -- cargo nextest run -p farhelm-terminal-emulator`
   — the supervisor's terminal emulator (`crates/farhelm-terminal-emulator/`), run in-process with no pty or network:
   Farhelm's query-answer table, side effects by feed mode (live, replay of seen and of unseen output), the

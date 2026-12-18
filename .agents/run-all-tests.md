@@ -240,11 +240,13 @@ second clippy run on floating stable is needed.
   evidence, including cleanup of the prepared untested remote Mac pair after stopping at P0. The guest-only Swift helper
   separately needs SDK type-check and read-only runtime validation in an owned disposable guest. None establishes live
   release product checks. Report platform skips.
-- Terminal host coverage and mutation testing from `.agents/validation.md`
+- Terminal host and agent host coverage and mutation testing from `.agents/validation.md`
   (`cargo +nightly llvm-cov -p terminal-host --branch -- --test-threads=1`, and
-  `RUST_TEST_THREADS=1 cargo mutants -p terminal-host` run the contained way that entry gives; both on one test thread,
-  since the crate's fixtures do not support parallel libtest threads), compared with the baseline in
-  `crates/terminal-host/TESTING.md`: a drop in line coverage below 95% or a new surviving mutant is a finding.
+  `RUST_TEST_THREADS=1 cargo mutants -p terminal-host` run the contained way that entry gives; the same with
+  `-p agent-host`, whose mutation run also takes `MemoryMax=8G`, `TasksMax=512`, `OOMPolicy=continue` and the
+  `libc::kill` exclusion that entry names, checked against `cargo mutants -p agent-host --list` first; all on one test
+  thread, since neither crate's fixtures support parallel libtest threads), compared with the baseline in each crate's
+  `TESTING.md`: a drop in line coverage below 95% or a new surviving mutant is a finding.
 
 Deliberately not here: everything the sweep runs (workspace nextest including the e2e suite, desktop nextest, both
 doctest runs, the OMP reporter's JS harness, `test-install-sh.sh`, CentOS provisioning), the GPUI host text tests on a
