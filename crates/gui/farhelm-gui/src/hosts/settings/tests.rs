@@ -28,7 +28,7 @@ use farhelm_proto::ui_channel::{
 use gpui::{DriverNode, Entity, TestAppContext, Toggled, VisualTestContext, px, size};
 use serde_json::{Value, json};
 
-use super::{DISCARD_TITLE, FOLDER_NOTE, Field, HostSettingsDialog, Page};
+use super::{FOLDER_NOTE, Field, HostSettingsDialog, Page, Unsaved};
 use crate::focus;
 use crate::hosts::offers::HostKind;
 use crate::hosts::tests::{
@@ -843,13 +843,13 @@ fn escape_while_a_save_is_in_flight_keeps_the_field_open(cx: &mut TestAppContext
 
 /// Why this matters: the close controls reach the dialog's dismissal hook (R-KB711), which tells them from Escape only
 /// by the dialog's `closing` mark. Escape over an open field closes the field (the old dialog's), while a close control
-/// has always closed the dialog past an open field; but neither may close it while the field's save is out, or the
-/// helm's refusal would have nowhere to show (R-DBKX9, R-0GZCQ). A mark left set, or never set, would swap the two
-/// behaviors: one never set lets Close stop at the open field, and one left set by a close the hook held makes the next
-/// Escape close the dialog past an open field. Specified: with the destination's field open and no save out, the
-/// footer's Close closes the dialog; reopened, with the field's save of a typed destination out, the header's close
-/// control and the footer's Close each send nothing and leave the dialog and the field open; once the helm answers,
-/// Escape in the reopened field closes only the field, and then the footer's Close closes the dialog.
+/// closes the dialog past an open field holding nothing unsaved; but neither may close it while the field's save is
+/// out, or the helm's refusal would have nowhere to show (R-DBKX9, R-0GZCQ). A mark left set, or never set, would swap
+/// the two behaviors: one never set lets Close stop at the open field, and one left set by a close the hook held makes
+/// the next Escape close the dialog past an open field. Specified: with the destination's field open and untouched and
+/// no save out, the footer's Close closes the dialog; reopened, with the field's save of a typed destination out, the
+/// header's close control and the footer's Close each send nothing and leave the dialog and the field open; once the
+/// helm answers, Escape in the reopened field closes only the field, and then the footer's Close closes the dialog.
 #[gpui::test]
 fn the_close_controls_pass_an_open_field_but_not_its_save(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_build_box(cx);
@@ -2407,10 +2407,10 @@ fn a_reason_for_not_saving_lasts_only_while_it_applies(cx: &mut TestAppContext) 
 /// silently would lose what the user chose while the footer told them it still needed saving. The question must only
 /// come up for real unsaved changes, or every close would nag. Specified: with the GitHub token changed and not saved,
 /// Escape, the header's close control and the footer's Close each leave the dialog open under the question "Discard
-/// credential changes?", focus on Keep editing, sending nothing; Keep editing closes the question and keeps the dialog
-/// and the changed choice; Discard closes the dialog, sending nothing. Reopened, untouched choices close on Escape at
-/// once; a choice changed and put back as stored closes without asking; a saved choice closes without asking as soon as
-/// the save's reply is in, before the helm's push brings the saved choices to the store.
+/// unsaved changes in Credentials?", focus on Keep editing, sending nothing; Keep editing closes the question and keeps
+/// the dialog and the changed choice; Discard closes the dialog, sending nothing. Reopened, untouched choices close on
+/// Escape at once; a choice changed and put back as stored closes without asking; a saved choice closes without asking
+/// as soon as the save's reply is in, before the helm's push brings the saved choices to the store.
 #[gpui::test]
 fn unsaved_credential_choices_ask_before_a_close_discards_them(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_build_box_with_catalog(cx);
@@ -2436,7 +2436,7 @@ fn unsaved_credential_choices_ask_before_a_close_discards_them(cx: &mut TestAppC
         }
         assert_eq!(
             label(cx, "prompt").as_deref(),
-            Some(DISCARD_TITLE),
+            Some("Discard unsaved changes in Credentials?"),
             "{close} asked"
         );
         assert_eq!(
@@ -2523,9 +2523,9 @@ fn unsaved_credential_choices_ask_before_a_close_discards_them(cx: &mut TestAppC
 /// topmost layer, so Escape closes it (R-X7RG1) as its Cancel, which here is Keep editing: an Escape aimed at the
 /// question must not discard what the user chose. Specified: with the GitHub token changed and not saved and the
 /// destination's field open on Connection, Escape closes the field without asking, leaving the dialog and the changed
-/// choice; with the field open again, the header's close control and the footer's Close each ask "Discard credential
-/// changes?" and leave the field open; Escape on the question closes it and keeps the dialog, the open field and the
-/// changed choice; nothing is sent.
+/// choice; with the field open again, the header's close control and the footer's Close each ask "Discard unsaved
+/// changes in Credentials?" (the untouched field holds nothing to name) and leave the field open; Escape on the
+/// question closes it and keeps the dialog, the open field and the changed choice; nothing is sent.
 #[gpui::test]
 fn an_open_field_takes_escape_before_unsaved_choices_ask(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_build_box_with_catalog(cx);
@@ -2567,7 +2567,7 @@ fn an_open_field_takes_escape_before_unsaved_choices_ask(cx: &mut TestAppContext
         click(cx, close);
         assert_eq!(
             label(cx, "prompt").as_deref(),
-            Some(DISCARD_TITLE),
+            Some("Discard unsaved changes in Credentials?"),
             "{close} asked past the open field"
         );
         assert_eq!(
@@ -2859,10 +2859,10 @@ fn use_default_sits_on_the_checkouts_card_heading(cx: &mut TestAppContext) {
 
 /// Why this matters: R-DBKX9 has a close over an unsaved draft ask first, and the checkout folder now waits on the
 /// footer's Save as the credential choices do, so a close that dropped a typed folder silently would lose it; the
-/// question must name what a Discard drops (R-CYFE7). Specified: with a folder typed, Escape asks "Discard checkout
-/// folder changes?" with focus on Keep editing, which keeps the dialog and the typed folder; with a GitHub token chosen
-/// too, the footer's Close asks "Discard checkout folder and credential changes?", and Discard closes the dialog,
-/// sending nothing.
+/// question must name what a Discard drops (R-CYFE7). Specified: with a folder typed, Escape asks "Discard unsaved
+/// changes in Checkouts?" with focus on Keep editing, which keeps the dialog and the typed folder; with a GitHub token
+/// chosen too, the footer's Close asks "Discard unsaved changes in Checkouts and Credentials?", and Discard closes the
+/// dialog, sending nothing.
 #[gpui::test]
 fn an_unsaved_folder_asks_before_a_close_discards_it(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_build_box_with_catalog(cx);
@@ -2871,7 +2871,7 @@ fn an_unsaved_folder_asks_before_a_close_discards_it(cx: &mut TestAppContext) {
     keys(cx, "escape");
     assert_eq!(
         label(cx, "prompt").as_deref(),
-        Some("Discard checkout folder changes?")
+        Some("Discard unsaved changes in Checkouts?")
     );
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
     click(cx, "prompt-cancel");
@@ -2887,7 +2887,7 @@ fn an_unsaved_folder_asks_before_a_close_discards_it(cx: &mut TestAppContext) {
     click(cx, "host-settings-footer-close");
     assert_eq!(
         label(cx, "prompt").as_deref(),
-        Some("Discard checkout folder and credential changes?")
+        Some("Discard unsaved changes in Checkouts and Credentials?")
     );
     click(cx, "prompt-confirm");
     assert!(!any_open(cx), "Discard closed the dialog");
@@ -2991,13 +2991,14 @@ fn a_refused_field_survives_switches_between_other_pages(cx: &mut TestAppContext
     );
 }
 
-/// Why this matters: R-VJ0D4 records, as a known gap against R-DBKX9 left for a separate decision, that Escape on
-/// another page closes the dialog past a Connection field left open there by a refused save, dropping what was typed;
-/// this pins that behavior so a change to it is a deliberate one, and pins that such a field never takes Escape from a
-/// page where nobody can see it (R-48RSY). Specified: with a typed destination's save refused while Permissions is
-/// shown, Escape there closes the dialog and sends nothing more.
+/// Why this matters: a Connection field whose save the helm refused after the user switched away stays open, hidden,
+/// with what was typed (R-48RSY); Escape on the page the user is looking at must not cancel that hidden field, and must
+/// not close the dialog past it either, or the typing is lost without a word (R-DBKX9, R-VJ0D4). Specified: with a
+/// typed destination's save refused while Permissions is shown, Escape there asks "Discard unsaved changes in
+/// Connection?" and sends nothing; Keep editing leaves the dialog on Permissions with the hidden field still open and
+/// holding the typed destination; a second Escape asks again, and Discard closes the dialog, sending nothing.
 #[gpui::test]
-fn escape_on_another_page_passes_a_refused_field(cx: &mut TestAppContext) {
+fn escape_on_another_page_asks_about_a_refused_field(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_build_box(cx);
     click(cx, "host-settings-edit-destination");
     assert!(
@@ -3017,9 +3018,488 @@ fn escape_on_another_page_passes_a_refused_field(cx: &mut TestAppContext) {
     );
 
     keys(cx, "escape");
+    assert_eq!(
+        label(cx, "prompt").as_deref(),
+        Some("Discard unsaved changes in Connection?"),
+        "Escape asked about the hidden field"
+    );
+    click(cx, "prompt-cancel");
+    assert_eq!(shown_page(cx), Page::Permissions, "Keep editing stayed put");
+    assert_eq!(editing(cx), Some(Field::Destination), "the field is open");
+    let dialog = dialog(cx);
+    let typed = cx.update(|_, cx| dialog.read(cx).destination.draft().value().clone());
+    assert_eq!(typed, "newbox", "and holds the typed destination");
+
+    keys(cx, "escape");
+    assert_eq!(
+        label(cx, "prompt").as_deref(),
+        Some("Discard unsaved changes in Connection?"),
+        "a second Escape asked again"
+    );
+    click(cx, "prompt-confirm");
+    assert!(!any_open(cx), "Discard closed the dialog");
+    assert!(helm.commands().is_empty(), "nothing more was sent");
+}
+
+/// Why this matters: before this round a close control passed an open Destination or Alias field and dropped what was
+/// typed there without asking, the one draft in the dialog R-DBKX9's question did not cover. Asking about an open field
+/// that holds nothing to lose would nag instead: a field opened and left alone, or typed back to what the host stores,
+/// closes as before. Escape on Connection stays the field's Cancel. Specified: with the alias field open, "typed" in
+/// it, the header's close control asks "Discard unsaved changes in Connection?", focus on Keep editing; Keep editing
+/// keeps Connection shown and the field open with "typed"; Escape in the field closes only the field. Opened again and
+/// typed back to the stored alias, the footer's Close closes the dialog at once. Reopened and typed again, the footer's
+/// Close asks, and Discard closes the dialog. Nothing is sent throughout.
+#[gpui::test]
+fn a_close_control_asks_before_dropping_a_typed_connection_field(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box(cx);
+    let dialog = dialog(cx);
+    let alias = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| dialog.read(cx).alias.draft().value().clone())
+    };
+    click(cx, "host-settings-edit-alias");
+    assert!(
+        field_focused(cx, Field::Alias),
+        "the premise: Edit focused the field"
+    );
+    let stored = alias(cx);
+    select_all_text(cx);
+    keys(cx, "t y p e d");
+    assert_eq!(
+        alias(cx),
+        "typed",
+        "the premise: the typing reached the draft"
+    );
+
+    click(cx, "host-settings-close");
+    assert_eq!(
+        label(cx, "prompt").as_deref(),
+        Some("Discard unsaved changes in Connection?")
+    );
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    click(cx, "prompt-cancel");
+    assert_eq!(shown_page(cx), Page::Connection, "Keep editing stayed put");
+    assert_eq!(editing(cx), Some(Field::Alias), "the field stayed open");
+    assert_eq!(alias(cx), "typed", "with the typing");
+    // Clicking the close control took focus out of the field, so Tab back into it the way a keyboard user would.
+    for _ in 0..60 {
+        if field_focused(cx, Field::Alias) {
+            break;
+        }
+        keys(cx, "tab");
+    }
+    assert!(
+        field_focused(cx, Field::Alias),
+        "the premise: Tab put focus back in the field"
+    );
+    keys(cx, "escape");
+    assert!(any_open(cx), "Escape in the field left the dialog");
+    assert_eq!(editing(cx), None, "and closed the field");
+
+    click(cx, "host-settings-edit-alias");
+    assert!(
+        field_focused(cx, Field::Alias),
+        "the premise: Edit focused the field again"
+    );
+    select_all_text(cx);
+    keys(cx, "x");
+    assert_eq!(alias(cx), "x", "the premise: the field was changed first");
+    select_all_text(cx);
+    let retyped: String = stored.chars().map(|c| format!("{c} ")).collect();
+    keys(cx, retyped.trim_end());
+    let touched = cx.update(|_, cx| dialog.read(cx).alias.draft().is_touched());
+    assert!(
+        touched && alias(cx) == stored,
+        "the premise: typed into, and back to the stored alias"
+    );
+    click(cx, "host-settings-footer-close");
+    assert!(!any_open(cx), "an unchanged field closes at once");
+
+    open_from_menu(&mut helm, cx, "host-menu-toggle-2");
+    click(cx, "host-settings-edit-alias");
+    assert!(
+        field_focused(cx, Field::Alias),
+        "the premise: Edit focused the reopened field"
+    );
+    select_all_text(cx);
+    keys(cx, "t y p e d");
+    click(cx, "host-settings-footer-close");
+    assert_eq!(
+        label(cx, "prompt").as_deref(),
+        Some("Discard unsaved changes in Connection?")
+    );
+    click(cx, "prompt-confirm");
+    assert!(!any_open(cx), "Discard closed the dialog");
+    assert!(helm.commands().is_empty(), "nothing was sent");
+}
+
+/// Why this matters: the close question names sections from one wording pattern instead of a sentence per combination,
+/// and its Discard trusts the list it showed (R-CYFE7); a pattern that dropped a section, got its grammar wrong, or
+/// promised the host keeps its old values (a timed-out save may still apply after a Discard) would mislead on exactly
+/// the combinations nobody looks at. Specified, for all eight combinations of Connection, Checkouts and Credentials:
+/// none asks nothing; otherwise the title is "Discard unsaved changes in <names>?" with the names in sidebar order
+/// joined as English joins them, the line says "You have unsaved changes in <names>.", that Discarding closes Host
+/// settings and drops them, and that it does not cancel a save already sent, and promises
+/// nothing about what the host keeps; Discard's help names the same sections; and a question covers exactly the
+/// combinations whose sections it named.
+#[test]
+fn the_close_question_names_every_combination_of_unsaved_sections() {
+    let all: Vec<Unsaved> = (0..8)
+        .map(|bits| Unsaved {
+            connection: bits & 1 != 0,
+            checkouts: bits & 2 != 0,
+            credentials: bits & 4 != 0,
+        })
+        .collect();
+    let expected = [
+        "",
+        "Connection",
+        "Checkouts",
+        "Connection and Checkouts",
+        "Credentials",
+        "Connection and Credentials",
+        "Checkouts and Credentials",
+        "Connection, Checkouts and Credentials",
+    ];
+    for (unsaved, names) in all.iter().zip(expected) {
+        assert_eq!(unsaved.any(), !names.is_empty(), "{unsaved:?}");
+        if names.is_empty() {
+            continue;
+        }
+        assert_eq!(
+            unsaved.title(),
+            format!("Discard unsaved changes in {names}?")
+        );
+        assert_eq!(
+            unsaved.line(),
+            format!(
+                "You have unsaved changes in {names}. Discarding closes Host settings and drops these changes. It \
+                 does not cancel a save already sent."
+            )
+        );
+        assert!(
+            !unsaved.line().contains("keep"),
+            "{unsaved:?} promises nothing kept"
+        );
+        assert_eq!(
+            unsaved.answers_help().0,
+            format!("Close Host settings without saving changes in {names}")
+        );
+        for now in &all {
+            let inside = (!now.connection || unsaved.connection)
+                && (!now.checkouts || unsaved.checkouts)
+                && (!now.credentials || unsaved.credentials);
+            assert_eq!(unsaved.covers(*now), inside, "{unsaved:?} covers {now:?}");
+        }
+    }
+}
+
+/// Why this matters: the wording pattern is only as good as the dialog's reading of which sections are unsaved, and
+/// each section answers that differently (a typed field, a typed folder, changed choices); a section missing from the
+/// question, or one named that is not unsaved, would be the same bug the question exists to stop. Specified: for each
+/// of the eight combinations, `build-box`'s dialog with exactly those sections changed (an alias typed on Connection, a
+/// folder typed on Checkouts, a GitHub token chosen on Credentials) closes on the footer's Close at once when none are,
+/// and otherwise asks "Discard unsaved changes in <names>?" naming exactly those, and its Discard closes the dialog;
+/// nothing is sent.
+#[gpui::test]
+fn every_combination_of_unsaved_sections_asks_about_exactly_those(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box_with_catalog(cx);
+    for bits in 0..8u8 {
+        if bits > 0 {
+            open_with_catalog(&mut helm, cx, "host-menu-toggle-2", no_folder(), catalog());
+        }
+        let unsaved = Unsaved {
+            connection: bits & 1 != 0,
+            checkouts: bits & 2 != 0,
+            credentials: bits & 4 != 0,
+        };
+        if unsaved.checkouts {
+            show(cx, Page::Checkouts);
+            type_folder(cx, "/srv/unsaved");
+        }
+        if unsaved.credentials {
+            show(cx, Page::Credentials);
+            choose(
+                cx,
+                "host-credentials-github",
+                "host-credentials-github-option-ci-token",
+            );
+        }
+        // Last, since leaving Connection cancels an idle open field.
+        show(cx, Page::Connection);
+        if unsaved.connection {
+            click(cx, "host-settings-edit-alias");
+            assert!(
+                field_focused(cx, Field::Alias),
+                "{unsaved:?}: the premise: Edit focused the field"
+            );
+            select_all_text(cx);
+            keys(cx, "t y p e d");
+        }
+        click(cx, "host-settings-footer-close");
+        if !unsaved.any() {
+            assert!(!any_open(cx), "{unsaved:?}: nothing unsaved closes at once");
+            continue;
+        }
+        assert_eq!(
+            label(cx, "prompt").as_deref(),
+            Some(unsaved.title().as_str()),
+            "{unsaved:?}"
+        );
+        click(cx, "prompt-confirm");
+        assert!(!any_open(cx), "{unsaved:?}: Discard closed the dialog");
+    }
+    assert!(helm.commands().is_empty(), "nothing was sent");
+}
+
+/// One observation of the destination field taken from inside an operation-store notification: which field is open,
+/// whether its draft is touched or saving, whether its text differs from the stored value, and whether the dialog's
+/// close check counts Connection as unsaved.
+type Observed = (Option<Field>, bool, bool, bool);
+
+/// Why this matters: a save the helm accepts clears its field's touched mark at once, while the field itself closes a
+/// moment later, once the save's completion has returned (`leave_editor_later`); the push bringing the saved value may
+/// come later still. A dirty check that read the open field alone, or compared its text with the stored value without
+/// the touched mark, would ask to discard a change that is already saved if a close landed in between. Specified: with
+/// a typed destination saved and answered 200 before any push, an observer of the operation store, which runs before
+/// the deferred close of the field, sees the field still open, untouched, holding a value the store does not hold yet,
+/// and Connection not unsaved; once settled the field is closed and the footer's Close closes the dialog at once.
+#[gpui::test]
+fn a_close_between_a_done_save_and_its_field_closing_does_not_ask(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box(cx);
+    click(cx, "host-settings-edit-destination");
+    assert!(
+        field_focused(cx, Field::Destination),
+        "the premise: Edit focused the field"
+    );
+    select_all_text(cx);
+    keys(cx, "n e w b o x enter");
+    let (id, _, _) = one_command(&mut helm);
+    let dialog = dialog(cx);
+    let seen: Rc<std::cell::RefCell<Vec<Observed>>> = Rc::default();
+    let _watch = cx.update(|_, cx| {
+        let operations = session::current_operations(cx).expect("a session");
+        let (seen, dialog) = (seen.clone(), dialog.clone());
+        cx.observe(&operations, move |_, cx| {
+            let dialog = dialog.read(cx);
+            let draft = dialog.destination.draft();
+            let stored = dialog
+                .view(cx)
+                .and_then(|view| view.destination.clone())
+                .unwrap_or_default();
+            seen.borrow_mut().push((
+                dialog.editing,
+                draft.is_touched() || draft.is_saving(),
+                *draft.value() != stored,
+                dialog.close_state(cx).1.connection,
+            ));
+        })
+    });
+
+    helm.reply(id, 200, None);
+    settle(cx);
+    let window = seen
+        .borrow()
+        .iter()
+        .copied()
+        .find(|(editing, busy, differs, _)| {
+            *editing == Some(Field::Destination) && !busy && *differs
+        });
+    let (_, _, _, unsaved) =
+        window.expect("the premise: an observer ran in the window before the field closed");
+    assert!(!unsaved, "a done save holds nothing unsaved in that window");
+    assert_eq!(editing(cx), None, "the field closed");
+    click(cx, "host-settings-footer-close");
+    assert!(!any_open(cx), "the close did not ask");
+}
+
+/// Why this matters: a save that times out (the helm answers 504 while the host's lock is held) leaves the change
+/// pending in the helm, where it can still apply after the dialog closed, so the close question must not promise the
+/// host keeps its old value, and a push showing the value applied while the question is open leaves nothing to drop.
+/// Specified: with a typed destination's save answered 504, the footer's Close asks "Discard unsaved changes in
+/// Connection?" with a line that promises nothing kept and says Discard does not cancel a save already sent; a push
+/// storing the typed destination arrives under the open question; Discard then closes the dialog, sending nothing.
+#[gpui::test]
+fn a_timed_out_save_applied_under_the_question_still_discards(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box(cx);
+    let dialog = dialog(cx);
+    click(cx, "host-settings-edit-destination");
+    assert!(
+        field_focused(cx, Field::Destination),
+        "the premise: Edit focused the field"
+    );
+    select_all_text(cx);
+    keys(cx, "n e w b o x enter");
+    let (id, _, _) = one_command(&mut helm);
+    helm.reply(
+        id,
+        504,
+        Some(json!("timed out waiting for the host's lock")),
+    );
+    settle(cx);
+    assert_eq!(
+        editing(cx),
+        Some(Field::Destination),
+        "the premise: refused, open"
+    );
+
+    click(cx, "host-settings-footer-close");
+    assert_eq!(
+        label(cx, "prompt").as_deref(),
+        Some("Discard unsaved changes in Connection?")
+    );
+    let painted = painted(cx);
+    assert!(
+        painted.contains(
+            "You have unsaved changes in Connection. Discarding closes Host settings and drops these changes. It \
+             does not cancel a save already sent."
+        ),
+        "the question's line: {painted}"
+    );
+
+    push_build_box(
+        &mut helm,
+        |host| host.destination = Some("newbox".into()),
+        cx,
+    );
+    assert!(
+        drawn(cx, "prompt"),
+        "the premise: the push left the question open"
+    );
+    let (stored, typed, unsaved) = cx.update(|_, cx| {
+        let dialog = dialog.read(cx);
+        (
+            dialog.view(cx).and_then(|view| view.destination.clone()),
+            dialog.destination.draft().value().clone(),
+            dialog.close_state(cx).1,
+        )
+    });
+    assert_eq!(stored.as_deref(), Some("newbox"), "the store took the push");
+    assert_eq!(
+        editing(cx),
+        Some(Field::Destination),
+        "the field is still open"
+    );
+    assert_eq!(typed, "newbox", "holding what was typed");
+    assert_eq!(
+        unsaved,
+        Unsaved::default(),
+        "so nothing is unsaved any more"
+    );
+    click(cx, "prompt-confirm");
+    assert!(!any_open(cx), "Discard closed the dialog");
+    assert!(helm.commands().is_empty(), "nothing more was sent");
+}
+
+/// Why this matters: the window can deliver a press on the frame it presented after a close opened the question and
+/// before the question is drawn, so a press on the footer's Save there starts a save under the question. The
+/// question's Discard was consent to drop drafts with nothing sent; left open, a Discard pressed once that save settled
+/// would close the dialog over its outcome, a refusal included, and focus would stay on the Save under the question
+/// (R-CYFE7, R-DBKX9). Specified: with a folder typed on Checkouts and its footer presented, the footer's Close and
+/// then a real click on the spot of the footer's Save land before the next frame; the close opened the question first,
+/// the save goes out with the typed folder, and the question is gone with the dialog still on Checkouts (the harness's
+/// check that focus is in the topmost layer passing throughout); the helm refuses the folder and its words stay drawn;
+/// the footer's Close then closes the dialog at once, the refused draft being gone, and nothing more is saved.
+#[gpui::test]
+fn a_save_started_under_the_question_takes_the_question_away(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box_with_catalog(cx);
+    show(cx, Page::Checkouts);
+    type_folder(cx, "~another-user/work");
+    crate::test_support::show_next_frame(cx);
+    let at = crate::test_support::center(cx, "checkout-folder-save");
+    let dialog = dialog(cx);
+    let weak = dialog.downgrade();
+    let asked = cx.update(|window, cx| {
+        HostSettingsDialog::close(&weak, window, cx);
+        let asked = dialog
+            .read(cx)
+            .discard_question
+            .is_some_and(|question| crate::layers::is_open(question, window, cx));
+        crate::test_support::click_before_redraw(at, window, cx);
+        asked
+    });
+    assert!(
+        asked,
+        "the premise: the close opened the question before the click"
+    );
+    settle(cx);
+    let (id, body) = one_folder_command(&mut helm, Method::Put);
+    assert_eq!(
+        body,
+        json!({ "root": "~another-user/work" }),
+        "the presented Save sent the folder"
+    );
+    assert!(!drawn(cx, "prompt"), "the save took the question away");
+    assert!(drawn(cx, "host-settings"), "and left the dialog");
+    assert_eq!(shown_page(cx), Page::Checkouts, "on Checkouts");
+
+    let refusal =
+        "checkout root must be an absolute path (or ~, ~/...), not ~user (fixture refusal)";
+    helm.reply(id, 400, Some(json!(refusal)));
+    settle(cx);
+    assert_eq!(
+        label(cx, "checkout-folder-error").as_deref(),
+        Some(refusal),
+        "the refusal stays readable"
+    );
+    click(cx, "host-settings-footer-close");
     assert!(
         !any_open(cx),
-        "Escape closed the dialog past the hidden field"
+        "with nothing unsaved left, the next close closes at once"
+    );
+    assert!(
+        helm.commands()
+            .iter()
+            .all(|sent| sent.method == Method::Get),
+        "nothing more was saved: {:?}",
+        helm.commands()
+    );
+}
+
+/// Why this matters: the window can deliver input on the frame it presented after a close opened the question and
+/// before the question is drawn, and typing there reaches the field that still has focus. The question's Discard was
+/// consent to drop what it listed; closing past a section it did not name would drop that section silently
+/// (R-CYFE7). The race is driven through the handlers real input runs (the footer Close's
+/// [`HostSettingsDialog::close`] and the field's change event) in one update with no frame between. Specified: with a
+/// GitHub token chosen and the alias field open on Connection, a close and then typing into the field land before the
+/// next frame; the question names Credentials alone; Discard keeps the dialog open; the next close asks about
+/// Connection and Credentials.
+#[gpui::test]
+fn discard_declines_what_the_question_did_not_cover(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box_with_catalog(cx);
+    show(cx, Page::Credentials);
+    choose(
+        cx,
+        "host-credentials-github",
+        "host-credentials-github-option-ci-token",
+    );
+    show(cx, Page::Connection);
+    click(cx, "host-settings-edit-alias");
+    crate::test_support::show_next_frame(cx);
+    let dialog = self::dialog(cx);
+    let weak = dialog.downgrade();
+    cx.update(|window, cx| {
+        HostSettingsDialog::close(&weak, window, cx);
+        let input = dialog.read(cx).alias.input().clone();
+        input.edit_for_golden("typed", window, cx);
+    });
+    settle(cx);
+    assert_eq!(
+        label(cx, "prompt").as_deref(),
+        Some("Discard unsaved changes in Credentials?"),
+        "the premise: the question named Credentials alone"
+    );
+    let now = cx.update(|_, cx| dialog.read(cx).close_state(cx).1);
+    assert!(
+        now.connection,
+        "the premise: the typing made Connection unsaved"
+    );
+    click(cx, "prompt-confirm");
+    assert!(drawn(cx, "host-settings"), "Discard kept the dialog");
+    click(cx, "host-settings-footer-close");
+    assert_eq!(
+        label(cx, "prompt").as_deref(),
+        Some("Discard unsaved changes in Connection and Credentials?"),
+        "the next close asks about both"
     );
     assert!(helm.commands().is_empty(), "nothing more was sent");
 }

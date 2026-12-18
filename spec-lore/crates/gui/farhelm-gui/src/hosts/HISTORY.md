@@ -11,3 +11,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   dialog's pinned footer and is asked about on close like credentials (still Keep editing and Discard, with no Save),
   which closes the known gap where closing the dialog dropped an unsaved folder draft without asking; source: maintainer
   decision 2026-12-18 on the planning questions page of `redesign-host-settings-dialog`
+- 2026-12-18 (R-VJ0D4): the maintainer decided to close the remaining known gap, where the close controls (and Escape on
+  another section past a field whose save was refused) dropped a typed Destination or Alias without asking: closing now
+  asks about it together with Checkouts and Credentials in one question naming every unsaved section, worded only as
+  dropping local changes (a timed-out Destination save can still apply after Discard), and Discard declines to close
+  when a save started or a section it did not name became unsaved; source: maintainer follow-up decision 2026-12-18 on
+  `redesign-host-settings-dialog` after reviewing its first report

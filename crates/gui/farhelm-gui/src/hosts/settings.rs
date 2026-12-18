@@ -66,12 +66,13 @@
 //!   nothing. It closes by itself when the registry no longer lists the host. A save in flight goes on after it closed,
 //!   except that Escape and both close controls leave the dialog open while an open field's save, the folder's save or
 //!   the credentials' save is out (R-DBKX9, R-KB711): the close controls go through the dialog's dismissal hook
-//!   ([`dismissed`]), which holds the dialog for any of them, though an open field with no save out holds only Escape,
-//!   and only on Connection. An unsaved checkout folder or unsaved credential choices hold every dismissal too: the
-//!   dialog asks once whether to discard them, naming which (Keep editing or Discard). An open field's typed draft
-//!   still goes without asking when a close control closes the dialog, or when Escape on another page closes it past
-//!   a field left open there by a refused save: a known gap against R-DBKX9, not intended behavior, left for a
-//!   separate decision (R-VJ0D4).
+//!   ([`dismissed`]), which holds the dialog for any of them. Escape with a field open on Connection closes only the
+//!   field, as its Cancel does. Unsaved changes hold every other dismissal: typing in an open Destination or Alias
+//!   field that differs from what the host stores, an unsaved checkout folder, or unsaved credential choices. The
+//!   dialog asks once whether to discard them, naming those sections (Keep editing or Discard), and its Discard closes
+//!   the dialog only while that list still covers everything unsaved and no save is out. A save that starts under the
+//!   question anyway (a press that reached Save before the question was drawn) closes the question, as Keep editing
+//!   would, so its outcome stays readable (R-VJ0D4).
 //!
 //! NOTE: The old dialog disabled every control while any host write ran and while a field was open, the checkout folder
 //! included (its `disabled: busy || editing.is_some()`). That lock is not ported, the folder's included: here only the
@@ -153,9 +154,6 @@ const FOLDER_NOTE: &str = "Leave blank to use the default from Settings → Chec
 const CLOSE_HELP: &str = "Close host settings";
 /// The appearance picker's name for [`Refused`], the stem of its line ids (`-error`, `-busy`).
 const APPEARANCE: &str = "host-settings-appearance";
-/// The title of the question a dismissal asks over unsaved credential choices alone
-/// ([`HostSettingsDialog::ask_discard`], [`Unsaved::title`]).
-const DISCARD_TITLE: &str = "Discard credential changes?";
 
 /// Open host `host`'s settings dialog on top of everything else in `window`: the entry point the host menu's Settings
 /// calls. `opener` is the control the user opened it from (the menu's toggle), which the dialog names
@@ -239,18 +237,18 @@ pub(super) fn gone(store: &HelmStore, key: &str) -> bool {
         && collections.get::<HostView>(key).is_none()
 }
 
-/// The dialog's dismissal hook, for Escape and, through [`HostSettingsDialog::close`], its two close controls (R-KB711).
-/// R-DBKX9 decides, in this order:
+/// The dialog's dismissal hook, for Escape and, through [`HostSettingsDialog::close`], its two close controls
+/// (R-KB711). R-DBKX9 decides, in this order:
 ///
 /// 1. While an open field's save, the checkout folder's save or the credentials' save is out the dialog stays,
 ///    whichever was pressed (an editor whose save is in flight stays, shown or not).
 /// 2. Escape with a field open on the shown Connection page closes the field rather than the dialog (the old dialog's
-///    Escape followed its field's Cancel), while a close control goes on past an open field, as it always did: the
-///    field's draft is dropped, a known gap against R-DBKX9 left for a separate decision (R-VJ0D4). A field left open
-///    on a page that is not shown (its save failed after the user switched away) is not Escape's to close, so Escape
-///    goes on as if no field were open, and the field's draft is dropped with it, the same known gap.
-/// 3. With an unsaved checkout folder or credential choices the user changed and has not saved, the dialog stays and
-///    asks once whether to discard them, naming which ([`HostSettingsDialog::ask_discard`]).
+///    Escape followed its field's Cancel), dropping what was typed there as Cancel does. A close control goes on past
+///    an open field to the next step, as does Escape on another page past a field left open there (its save was
+///    refused after the user switched away): that field is not Escape's to close where nobody can see it.
+/// 3. With unsaved changes in Connection (an open field's typing, [`HostSettingsDialog::connection_unsaved`]),
+///    Checkouts or Credentials, the dialog stays and asks once whether to discard them, naming those sections
+///    ([`HostSettingsDialog::ask_discard`]).
 /// 4. Otherwise the dialog closes.
 fn dismissed(
     dialog: &WeakEntity<HostSettingsDialog>,
@@ -262,21 +260,12 @@ fn dismissed(
     };
     let (editing, saving, by_close, unsaved) = {
         let dialog = dialog.read(cx);
-        let field_saving = dialog
-            .editing
-            .is_some_and(|field| dialog.input(field).draft().is_saving());
-        let section = dialog.credentials.as_ref().map(|section| section.read(cx));
-        let folder = dialog.checkout.read(cx).edit_state();
+        let (saving, unsaved) = dialog.close_state(cx);
         (
             dialog.editing.filter(|_| dialog.page == Page::Connection),
-            field_saving
-                || folder == EditState::Saving
-                || section.is_some_and(|section| section.saving()),
+            saving,
             dialog.closing.get(),
-            Unsaved {
-                checkouts: folder == EditState::Dirty,
-                credentials: section.is_some_and(|section| section.unsaved(cx)),
-            },
+            unsaved,
         )
     };
     dialog.read(cx).closing.set(false);
@@ -295,9 +284,13 @@ fn dismissed(
     Dismissal::Close
 }
 
-/// Which pages hold unsaved drafts a dismissal would drop: what [`HostSettingsDialog::ask_discard`] names.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Which sections hold unsaved changes a dismissal would drop: what [`HostSettingsDialog::ask_discard`] names, and the
+/// question's frozen value, which its Discard checks the dialog against (R-CYFE7).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Unsaved {
+    /// The open Destination or Alias field holds typing that differs from what the host stores
+    /// ([`HostSettingsDialog::connection_unsaved`]).
+    connection: bool,
     /// The checkout folder field holds a typed folder that is not saved.
     checkouts: bool,
     /// The Credentials section holds changed choices that are not saved.
@@ -307,52 +300,64 @@ struct Unsaved {
 impl Unsaved {
     /// Whether a dismissal has a draft to ask about at all.
     fn any(self) -> bool {
-        self.checkouts || self.credentials
+        self.connection || self.checkouts || self.credentials
     }
 
-    /// The question's title, naming what a Discard drops.
-    fn title(self) -> &'static str {
-        match (self.checkouts, self.credentials) {
-            (true, false) => "Discard checkout folder changes?",
-            (false, _) => DISCARD_TITLE,
-            (true, true) => "Discard checkout folder and credential changes?",
+    /// Whether every section `now` names, this one named too: whether a Discard that answered a question about this one
+    /// may drop what `now` holds. A section that became unsaved since the question opened was never put to the user.
+    fn covers(self, now: Unsaved) -> bool {
+        (self.connection || !now.connection)
+            && (self.checkouts || !now.checkouts)
+            && (self.credentials || !now.credentials)
+    }
+
+    /// The unsaved sections by their sidebar names, in the sidebar's order, as English lists them: "Connection",
+    /// "Checkouts and Credentials", "Connection, Checkouts and Credentials". One wording for every combination, so a
+    /// section the dialog later learns to protect needs a field here, not three more sentences.
+    fn names(self) -> String {
+        let names: Vec<&str> = [
+            (self.connection, Page::Connection),
+            (self.checkouts, Page::Checkouts),
+            (self.credentials, Page::Credentials),
+        ]
+        .into_iter()
+        .filter(|(unsaved, _)| *unsaved)
+        .map(|(_, page)| page.label())
+        .collect();
+        match names.split_last() {
+            None => String::new(),
+            Some((last, [])) => (*last).to_owned(),
+            Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
         }
     }
 
-    /// The question's line: what is unsaved, and that Discard keeps what the host has stored.
-    fn line(self) -> &'static str {
-        match (self.checkouts, self.credentials) {
-            (true, false) => {
-                "You have unsaved checkout folder changes. Discarding closes Host settings and keeps this host's \
-                 current checkout folder."
-            }
-            (false, _) => {
-                "You have unsaved credential changes. Discarding closes Host settings and keeps this host's current \
-                 credentials."
-            }
-            (true, true) => {
-                "You have unsaved checkout folder and credential changes. Discarding closes Host settings and keeps \
-                 this host's current checkout folder and credentials."
-            }
-        }
+    /// The question's title, naming the sections a Discard drops changes in.
+    fn title(self) -> String {
+        format!("Discard unsaved changes in {}?", self.names())
+    }
+
+    /// The question's line: which sections hold unsaved changes and what Discard does to them. It promises nothing
+    /// about what the host keeps: a save the helm answered with a timeout may still be applied there after a Discard
+    /// (R-MBSGY), so the line says only that Discard drops what was not saved and cancels nothing already sent.
+    /// Addressed to the user rather than opening with the section names, because "Checkouts has" and "Credentials has"
+    /// read as broken agreement.
+    fn line(self) -> String {
+        format!(
+            "You have unsaved changes in {}. Discarding closes Host settings and drops these changes. It does not \
+             cancel a save already sent.",
+            self.names()
+        )
     }
 
     /// The hover help of the question's Discard and Keep editing.
-    fn answers_help(self) -> (&'static str, &'static str) {
-        match (self.checkouts, self.credentials) {
-            (true, false) => (
-                "Close Host settings without saving checkout folder changes",
-                "Stay in Host settings with these changes",
+    fn answers_help(self) -> (String, &'static str) {
+        (
+            format!(
+                "Close Host settings without saving changes in {}",
+                self.names()
             ),
-            (false, _) => (
-                "Close Host settings without saving the credential choices",
-                "Stay in Host settings with these credential choices",
-            ),
-            (true, true) => (
-                "Close Host settings without saving checkout folder or credential changes",
-                "Stay in Host settings with these changes",
-            ),
-        }
+            "Stay in Host settings with these changes",
+        )
     }
 }
 
@@ -437,9 +442,9 @@ const LINKS_HELP: &str = "Allow agents on this host to open public web links in 
 const LOCAL_LINKS_HELP: &str = "Allow agents on this host to open localhost and private-network links in your browser without asking.";
 
 /// The command that sets host `host` to start YOLO sessions without asking: exactly what this dialog's "Start YOLO
-/// sessions without asking" switch sends when turned on. The launcher's YOLO question sends it for its "don't ask again"
-/// answer (R-W3WBW: it "sets the host exactly as its settings would"), so the two can never send different requests.
-/// It is [`Work::Save`] on the host's own key, as the switch's is.
+/// sessions without asking" switch sends when turned on. The launcher's YOLO question sends it for its "don't ask
+/// again" answer (R-W3WBW: it "sets the host exactly as its settings would"), so the two can never send different
+/// requests. It is [`Work::Save`] on the host's own key, as the switch's is.
 pub(crate) fn start_yolo_without_asking_command(host: i64) -> Result<Command, PathError> {
     Permission::Yolo.command(host, true)
 }
@@ -544,8 +549,8 @@ impl Permission {
     }
 
     /// The help under the switch, explaining the behavior the shown values give (`shown` reads any switch's): the old
-    /// dialog's `yolo_help`, `own_sessions_help` and `commands_help`. The two agent-command grants overlap, so each one's
-    /// help also says what the other one shown covers.
+    /// dialog's `yolo_help`, `own_sessions_help` and `commands_help`. The two agent-command grants overlap, so each
+    /// one's help also says what the other one shown covers.
     fn help(self, shown: impl Fn(Permission) -> bool) -> String {
         let on = shown(self);
         match self {
@@ -744,14 +749,16 @@ pub(crate) struct HostSettingsDialog {
     /// tell it from Escape ([`dismissed`]); the hook clears it. A cell, because the hook only reads the dialog: it runs
     /// outside the dialog's own update, and a close control's handler must not be inside one when it dismisses.
     closing: std::cell::Cell<bool>,
-    /// The question asking whether to discard unsaved credential choices, while it may be open
-    /// ([`HostSettingsDialog::ask_discard`]): a defensive guard against asking twice, which no input is expected to
-    /// reach (see there).
+    /// The question asking whether to discard unsaved changes, while it may be open
+    /// ([`HostSettingsDialog::ask_discard`]): what a save starting under it closes
+    /// ([`HostSettingsDialog::retire_question_under_a_save`]), and a defensive guard against asking twice, which no
+    /// input is expected to reach (see there).
     discard_question: Option<LayerId>,
     /// The store's pushes, which an open field follows while untouched.
     _pushes: Subscription,
     /// The folder field's and the Credentials section's changes, which the sidebar's unsaved dots and the footer read:
-    /// both are views of their own, so their redraws alone would not redraw the dialog.
+    /// both are views of their own, so their redraws alone would not redraw the dialog. A change that starts a save
+    /// also takes an open discard question away ([`HostSettingsDialog::retire_question_under_a_save`]).
     _children: Vec<Subscription>,
 }
 
@@ -780,12 +787,16 @@ impl HostSettingsDialog {
         let credentials = HostKind::of(view).offers_credentials().then(|| {
             cx.new(|cx| credentials::HostCredentialsSection::new(view, store, window, cx))
         });
-        let mut children = vec![cx.observe(&checkout, |_, _, cx| cx.notify())];
-        children.extend(
-            credentials
-                .iter()
-                .map(|section| cx.observe(section, |_, _, cx| cx.notify())),
-        );
+        let mut children = vec![cx.observe_in(&checkout, window, |dialog, _, window, cx| {
+            dialog.retire_question_under_a_save(window, cx);
+            cx.notify();
+        })];
+        children.extend(credentials.iter().map(|section| {
+            cx.observe_in(section, window, |dialog, _, window, cx| {
+                dialog.retire_question_under_a_save(window, cx);
+                cx.notify();
+            })
+        }));
         HostSettingsDialog {
             host: view.id,
             page: Page::Connection,
@@ -968,6 +979,7 @@ impl HostSettingsDialog {
         );
         // Other work on the host may be in flight, which the row then says; the draft is untouched.
         self.refused.record(field.control(), &started);
+        self.retire_question_under_a_save(window, cx);
         if let Err(not_started) = started {
             tracing::debug!(?field, ?not_started, "host setting not saved");
         }
@@ -976,8 +988,8 @@ impl HostSettingsDialog {
 
     /// Save `value` into the draft `field` reaches at once, with `command`, under the host's key: what a switch or a
     /// picker choice does on a click. A press while that draft's own save is in flight, or while other work on the host
-    /// is (the operation store refuses the key), sends nothing: the draft, not saving, goes on showing the stored value,
-    /// and `control`, the element id the press was on, says why ([`Refused`]).
+    /// is (the operation store refuses the key), sends nothing: the draft, not saving, goes on showing the stored
+    /// value, and `control`, the element id the press was on, says why ([`Refused`]).
     fn save_now<T: Clone + PartialEq + std::fmt::Debug + 'static>(
         &mut self,
         control: impl Into<SharedString>,
@@ -1051,7 +1063,8 @@ impl HostSettingsDialog {
     }
 
     /// Close the dialog from either close control, through its dismissal hook (R-KB711), which keeps it open while a
-    /// save the hook holds for is out ([`dismissed`]). An open field with no save out does not hold it.
+    /// save the hook holds for is out, and asks first about unsaved changes ([`dismissed`]). An open field with no save
+    /// out holds it only when it holds unsaved typing.
     ///
     /// Takes the dialog weakly, outside its own update: the hook reads the dialog, which GPUI refuses during one.
     fn close(dialog: &WeakEntity<Self>, window: &mut Window, cx: &mut App) {
@@ -1069,16 +1082,62 @@ impl HostSettingsDialog {
         }
     }
 
-    /// Ask whether to discard the unsaved checkout folder or credential choices `unsaved` names, for a dismissal the
-    /// hook held for them ([`dismissed`], R-DBKX9). Keep editing (Cancel, and Escape on the question) leaves the dialog
-    /// and every draft as they were; Discard closes the dialog directly, past the hook, and the drafts go with it. The
-    /// question names what was unsaved when it opened, and its answers act on that (R-CYFE7): Discard closes the dialog
-    /// whatever changed since.
+    /// What a dismissal reads now (R-DBKX9): whether a save the dialog waits for is out (an open field's, shown or not,
+    /// the checkout folder's or the credentials'), and which sections hold unsaved changes.
+    fn close_state(&self, cx: &App) -> (bool, Unsaved) {
+        let field_saving = self
+            .editing
+            .is_some_and(|field| self.input(field).draft().is_saving());
+        let section = self.credentials.as_ref().map(|section| section.read(cx));
+        let folder = self.checkout.read(cx).edit_state();
+        (
+            field_saving
+                || folder == EditState::Saving
+                || section.is_some_and(|section| section.saving()),
+            Unsaved {
+                connection: self.connection_unsaved(cx),
+                checkouts: folder == EditState::Dirty,
+                credentials: section.is_some_and(|section| section.unsaved(cx)),
+            },
+        )
+    }
+
+    /// Whether the open Destination or Alias field holds typing a close would drop: the user touched it and its text
+    /// differs from what the store holds for it now. An open field alone is not enough, which is why this never reads
+    /// `editing` by itself: a field opened and left alone, one typed back to the stored value, and one whose save the
+    /// helm just accepted hold nothing to lose. The last matters because a done save clears the touched mark at once
+    /// while the field itself closes a moment later ([`leave_editor_later`]), and a close in between must not ask. A
+    /// field whose save the helm refused keeps its mark and asks, the stored value then being the one the push brought,
+    /// so a value the helm applied after all (a timeout's, R-MBSGY) no longer counts once its push arrives. `false`
+    /// once the store no longer lists the host, when the dialog closes by itself anyway.
+    fn connection_unsaved(&self, cx: &App) -> bool {
+        let Some(field) = self.editing else {
+            return false;
+        };
+        let draft = self.input(field).draft();
+        draft.is_touched()
+            && self
+                .view(cx)
+                .is_some_and(|view| draft.value() != field.stored(&view).unwrap_or_default())
+    }
+
+    /// Ask whether to discard the unsaved changes `unsaved` names, for a dismissal the hook held for them
+    /// ([`dismissed`], R-DBKX9). Keep editing (Cancel, and Escape on the question) leaves the dialog, the shown page
+    /// and every draft as they were; Discard closes the dialog directly, past the hook, and the drafts go with it.
+    ///
+    /// The question names what was unsaved when it opened, and its Discard acts on that (R-CYFE7): if by then a save
+    /// the hook waits for is out, or a section the question did not name holds unsaved changes (a press that reached
+    /// the dialog before the question was drawn, say), Discard closes only the question and the dialog stays for a
+    /// fresh close to ask again. A save that starts under the question takes the question away at once
+    /// ([`Self::retire_question_under_a_save`]), so the save-out case only guards a Discard that races that. Consent to
+    /// drop what the question listed is not consent to drop something else, and a save out must be allowed to report. A
+    /// section that stopped being unsaved since (a push brought the typed value, a refused save's timeout having
+    /// applied it after all, R-MBSGY) is simply nothing more to drop.
     ///
     /// The question offers no Save, unlike the Settings and template editors' leave questions. What a save says
-    /// (whether the host received the credentials, or why not; why a folder was refused) shows on the page, which a
-    /// save-and-close would take away before it could be read; Keep editing leaves the user one press from the page's
-    /// Save instead. Focus starts on Keep editing, since a discarded draft cannot be had back.
+    /// (whether the host received the credentials, or why not; why a folder or a destination was refused) shows on the
+    /// page, which a save-and-close would take away before it could be read; Keep editing leaves the user one press
+    /// from the page's Save instead. Focus starts on Keep editing, since a discarded draft cannot be had back.
     fn ask_discard(&mut self, unsaved: Unsaved, window: &mut Window, cx: &mut Context<Self>) {
         // Defensive: never stack a second question over the first. No input is expected to get here while the question
         // is open: it is centered over a veil of its own (R-0WP18), so the veil takes presses on the close controls,
@@ -1097,7 +1156,7 @@ impl HostSettingsDialog {
         let question = Question::new(
             unsaved.title(),
             Answer::new("Discard", HoverHelp::tooltip(discard_help), Tier::Danger),
-            (),
+            unsaved,
         )
         .line(unsaved.line())
         .cancel_answer(Answer::new(
@@ -1107,16 +1166,52 @@ impl HostSettingsDialog {
         ))
         .starts_on_cancel();
         let mark = Mark::take(cx);
+        let dialog = cx.weak_entity();
         // The question is opened from the dialog, so it closes with it if the host goes meanwhile (the layer manager's
         // descendants rule), and needs no subject of its own.
         self.discard_question = prompt::ask(
             question,
             None,
             &mark,
-            move |(), window, cx| layers::close(layer, window, cx),
+            move |asked: Unsaved, window, cx| {
+                let Some(dialog) = dialog.upgrade() else {
+                    return;
+                };
+                let (saving, now) = dialog.read(cx).close_state(cx);
+                if !saving && asked.covers(now) {
+                    layers::close(layer, window, cx);
+                }
+            },
             window,
             cx,
         );
+    }
+
+    /// Close the discard question once a save the dismissal hook waits for has started under it, as Keep editing would,
+    /// leaving the dialog, the shown page and the drafts. The question is modal, but a press that reached a footer Save
+    /// before the question was drawn can still start one (R-CYFE7). Its Discard was consent to drop drafts with nothing
+    /// sent, and a Discard pressed after that save settled would close the dialog over its outcome, a refusal included;
+    /// with the question gone, the outcome stays on its page and the next close asks afresh. Called wherever such a
+    /// save starts: the inline field's Save, and any change of the folder field or the Credentials section, which
+    /// covers their Save and Use default. Deferred, because the observers run inside updates the layer manager must not
+    /// re-enter.
+    ///
+    /// Where focus lands is the layer manager's. The question goes before it was ever drawn, so the manager cannot tell
+    /// that focus was inside it: focus stays on a Save the click focused, or, where a click focuses nothing (macOS),
+    /// falls to the dialog itself rather than back to the control it came from. Closing it only after the next frame
+    /// was tried; the test harness settles without drawing, so that close never ran there. A press before the question
+    /// is drawn that starts no save the hook waits for (a Save refused before sending, or a switch, whose save goes
+    /// out without holding the dialog) leaves the question open with focus under it; such a press acts as delivered (R-5NHH8), and a question that was never shown gets no focus return of its
+    /// own (R-DK175 covers what the user was shown; R-RW94D's exception for a layer closed before its first frame).
+    fn retire_question_under_a_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(question) = self.discard_question else {
+            return;
+        };
+        if !layers::is_open(question, window, cx) || !self.close_state(cx).0 {
+            return;
+        }
+        self.discard_question = None;
+        window.defer(cx, move |window, cx| layers::close(question, window, cx));
     }
 
     /// Show `page`. Switching away from Connection cancels an open field whose save is not out, as Cancel would but
@@ -2015,8 +2110,8 @@ fn help(text: impl Into<SharedString>, palette: &Palette) -> Div {
 }
 
 /// The helm's words for a refused save, under the setting that made it (`.host-settings-outcome`), as an alert drawn
-/// under `id` so tests and the test bridge find it beside its control. The words may quote host values, so they are host
-/// text, one labelled node.
+/// under `id` so tests and the test bridge find it beside its control. The words may quote host values, so they are
+/// host text, one labelled node.
 fn failure_line(id: SharedString, refusal: &HostText, palette: &Palette) -> Div {
     div()
         .text_size(metrics::TEXT_SM)
