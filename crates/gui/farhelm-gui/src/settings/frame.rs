@@ -173,38 +173,100 @@ impl Section {
         }
     }
 
-    /// Use the same glyph and role in the 20px section tile and the 32px page tile.
-    /// The selected tile gets inverse ink so it stays legible on the accent fill.
+    /// Use the same glyph and role in the 20px section tile and the 32px page tile, tinted by the section's group.
     fn tile(&self, large: bool, selected: bool, palette: &theme::Palette) -> Div {
-        let (side, corner, glyph) = if large {
-            (32., 6., 17.)
-        } else {
-            (20., 4., 13.)
-        };
         let hue = Group::of(self).hue(palette);
-        let tile_ink = theme::color(if selected { palette.on_fill } else { hue });
         // Group color belongs to the tile. Agent glyphs keep the same ink as their marks in the session list.
-        let glyph_ink = theme::color(match self {
-            _ if selected => palette.on_fill,
+        let glyph = match self {
             Self::Agent(harness) => crate::harness::ink(crate::harness::glyph(*harness), palette)
                 .unwrap_or(palette.fg_1),
             _ => hue,
-        });
-        div()
-            .flex_none()
-            .size(px(side))
-            .rounded(px(corner))
-            .bg(tile_ink.opacity(if selected { 0.20 } else { 0.24 }))
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
-                svg()
-                    .path(self.icon().path())
-                    .size(px(glyph))
-                    .text_color(glyph_ink),
-            )
+        };
+        tile(self.icon(), hue, glyph, large, selected, palette)
     }
+}
+
+/// The navigation column's width. Host settings uses the same column so its sidebar lines up with Settings'.
+pub(crate) const SIDEBAR_WIDTH: f32 = 178.;
+
+/// A section's icon on a tinted square: 20px in a navigation row (`large` false), 32px beside a page heading. `hue`
+/// tints the square and `glyph` inks the icon; a selected row draws both in inverse ink so the tile stays legible on
+/// the accent fill of a pressed navigation button. Settings and host settings share it so the two dialogs' sections
+/// look alike.
+pub(crate) fn tile(
+    icon: Icon,
+    hue: theme::Token,
+    glyph: theme::Token,
+    large: bool,
+    selected: bool,
+    palette: &theme::Palette,
+) -> Div {
+    let (side, corner, glyph_size) = if large {
+        (32., 6., 17.)
+    } else {
+        (20., 4., 13.)
+    };
+    let tile_ink = theme::color(if selected { palette.on_fill } else { hue });
+    let glyph_ink = theme::color(if selected { palette.on_fill } else { glyph });
+    div()
+        .flex_none()
+        .size(px(side))
+        .rounded(px(corner))
+        .bg(tile_ink.opacity(if selected { 0.20 } else { 0.24 }))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            svg()
+                .path(icon.path())
+                .size(px(glyph_size))
+                .text_color(glyph_ink),
+        )
+}
+
+/// A page's pane beside the navigation column: the pinned `heading` above a viewport that scrolls `content` on
+/// `scroll`. The heading and the viewport are siblings, so revealing a focused control scrolls only the viewport and
+/// never hides the control under the heading. The viewport is a [`focus::scroll_region`], which Tab reveal scrolls, and
+/// opts in to Page Up, Page Down, Home and End from a control inside it ([`scroll_from_controls`], R-4QMTF). `id`
+/// names the viewport, for tests and the test bridge. Settings and host settings share it so the two dialogs' pages
+/// have the same ground, padding and gaps.
+pub(crate) fn page_pane(
+    id: &'static str,
+    heading: impl IntoElement,
+    content: impl IntoIterator<Item = AnyElement>,
+    scroll: &ScrollHandle,
+    palette: &theme::Palette,
+) -> Div {
+    let viewport = div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .flex_1()
+        .min_h_0()
+        .min_w_0()
+        .overflow_y_scroll()
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .px(px(20.))
+                .pt(px(10.))
+                .pb(px(16.))
+                .gap(px(SECTION_GAP))
+                .children(content),
+        );
+    div()
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .bg(theme::color(palette.settings_page))
+        .child(heading)
+        .child(focus::scroll_region(
+            scroll_from_controls(viewport, scroll),
+            scroll,
+        ))
 }
 
 impl SettingsDialog {
@@ -267,7 +329,7 @@ impl SettingsDialog {
             .role(Role::Navigation)
             .aria_label("Settings sections")
             .flex_none()
-            .w(px(178.))
+            .w(px(SIDEBAR_WIDTH))
             .min_h_0()
             .flex()
             .flex_col()
@@ -353,37 +415,10 @@ impl SettingsDialog {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let palette = theme::palette(cx);
-        let scroll = div()
-            .id("settings-body")
-            .debug_selector(|| "settings-body".into())
-            .flex_1()
-            .min_h_0()
-            .min_w_0()
-            .overflow_y_scroll()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .min_w_0()
-                    .px(px(20.))
-                    .pt(px(10.))
-                    .pb(px(16.))
-                    .gap(px(SECTION_GAP))
-                    .children(self.body(self.shown.clone(), preferences, window, cx)),
-            );
-        div()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .bg(theme::color(palette.settings_page))
-            .child(self.page_heading(window, cx))
-            .child(focus::scroll_region(
-                scroll_from_controls(scroll, &self.page_scroll),
-                &self.page_scroll,
-            ))
-            .into_any_element()
+        // The body is built before the heading, in the order this method built them before the pane was shared.
+        let body = self.body(self.shown.clone(), preferences, window, cx);
+        let heading = self.page_heading(window, cx);
+        page_pane("settings-body", heading, body, &self.page_scroll, palette).into_any_element()
     }
 
     /// The scope tells readers where the controls apply without repeating that information under each switch.
@@ -472,8 +507,9 @@ impl SettingsDialog {
     }
 }
 
-/// Search and ordinary pages keep the same pinned edge above their own scroll viewports.
-pub(super) fn heading_band(scroll: &ScrollHandle, palette: &theme::Palette) -> gpui::Div {
+/// Search and ordinary pages keep the same pinned edge above their own scroll viewports. Host settings' page heading
+/// uses it too. The rule under it shows once `scroll` has moved the page under the heading.
+pub(crate) fn heading_band(scroll: &ScrollHandle, palette: &theme::Palette) -> gpui::Div {
     div()
         .relative()
         .flex_none()

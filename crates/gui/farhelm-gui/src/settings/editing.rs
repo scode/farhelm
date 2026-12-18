@@ -40,7 +40,7 @@ use crate::session;
 use crate::theme;
 
 /// An unsaved marker uses inverse ink inside the selected row and accent ink anywhere else.
-pub(super) fn dot(selected: bool, palette: &theme::Palette) -> Div {
+pub(crate) fn dot(selected: bool, palette: &theme::Palette) -> Div {
     div()
         .flex_none()
         .size(px(6.))
@@ -64,14 +64,14 @@ pub(super) fn caption(text: &'static str, edited: Option<&theme::Palette>) -> Di
 
 /// Saving counts as unsaved until the operation settles, even if the draft matches the last loaded value.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum EditState {
+pub(crate) enum EditState {
     Clean,
     Dirty,
     Saving,
 }
 
 impl EditState {
-    pub(super) fn of(saving: bool, dirty: bool) -> Self {
+    pub(crate) fn of(saving: bool, dirty: bool) -> Self {
         if saving {
             Self::Saving
         } else if dirty {

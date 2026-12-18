@@ -24,7 +24,7 @@ pub(super) fn agent_mark(agent: LaunchHarness, cx: &App) -> Svg {
 }
 
 /// Draw the section's content on the card ground, one line of padding per row and a hairline between rows.
-pub(super) fn rows<T: IntoElement>(rows: impl IntoIterator<Item = T>, cx: &App) -> Div {
+pub(crate) fn rows<T: IntoElement>(rows: impl IntoIterator<Item = T>, cx: &App) -> Div {
     let palette = theme::palette(cx);
     surface(cx).children(rows.into_iter().enumerate().map(|(index, row)| {
         div()
@@ -54,7 +54,7 @@ pub(super) fn surface(cx: &App) -> Div {
 }
 
 /// A card's title, optional note and action share a heading. The action stays at the end as the note wraps.
-pub(super) fn heading(
+pub(crate) fn heading(
     title: impl IntoElement,
     note: Option<&'static str>,
     action: Option<AnyElement>,
@@ -93,7 +93,7 @@ pub(super) fn heading(
 }
 
 /// Keep field captions below the card heading in the type hierarchy. The unsaved dot still belongs to the caption.
-pub(super) fn caption(label: &'static str, edited: bool, palette: &theme::Palette) -> Div {
+pub(crate) fn caption(label: &'static str, edited: bool, palette: &theme::Palette) -> Div {
     div()
         .text_size(metrics::TEXT_SM)
         .line_height(px(17.))
@@ -110,7 +110,7 @@ pub(super) fn help_style(cx: &App) -> Div {
 }
 
 /// Keep the visible help readable in the accessibility tree. Label values supply the text to platform adapters.
-pub(super) fn help(
+pub(crate) fn help(
     id: impl Into<ElementId>,
     description: impl Into<SharedString>,
     cx: &App,
@@ -125,7 +125,15 @@ pub(super) fn help(
 
 /// A switch title and its visible description share a wrapping column. Keep the type scale the same across cards
 /// whether the toggle owns the whole row or stands beside a separate preview control.
-pub(super) fn switch_copy(title: impl IntoElement, description: &'static str, cx: &App) -> Div {
+///
+/// The description may be built at render time (host settings' permission help changes with the switches shown), so
+/// it takes any shared string rather than only a literal. An empty description draws no help line.
+pub(crate) fn switch_copy(
+    title: impl IntoElement,
+    description: impl Into<SharedString>,
+    cx: &App,
+) -> Div {
+    let description = description.into();
     div()
         .flex()
         .flex_col()
