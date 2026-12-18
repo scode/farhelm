@@ -125,3 +125,66 @@ What changed for the user:
   overstated where focus goes on macOS, and code comments now cite the rules on a timed-out save landing later and on
   early input.
 - User-facing text review: one wording fix, the question's line above.
+
+### Landing
+
+#### What else landed
+
+Since this PR's base, main gained the plan's own queue bookkeeping and #5706, which only edits two TODO entries (the
+Tailscale status lookup and showing failure details in the GUI). Neither touches code or specs, so nothing could
+interact. This was the round's only plan.
+
+#### The landing's spec review
+
+Skipped, on the clean-rebase rule. The executor's final spec review covered this PR in full, with its findings corrected
+locally. This was the only plan in the round, main gained only bookkeeping since the PR's base (the queue files and a
+TODO-list edit, both of which the skip rule counts as bookkeeping), and the rebased diff is byte-for-byte the delivered
+one.
+
+#### Fixes the landing made
+
+One wording fix. The landing's cross-plan review found it: a fresh reviewer reading the diffs before anything merges,
+which runs even when the spec review is skipped. It found no fault in the behavior. The fix was closed locally, with no
+delta review, since only rule wording and one code comment changed; the spec check reports no errors on the touched
+files.
+
+The internal rule for the close question said Discard closes Host settings only while "no save has started". The code is
+narrower. Discard waits only for the saves that already hold the dialog open: a Destination or Alias, the checkout
+folder, or credentials. A Permissions, Appearance or Tailscale switch also saves at once, but its save has never held a
+close. So if a click on such a switch lands in the instant before the question is drawn, Discard still closes the dialog
+while that save is out. The rule now names the saves Discard waits for and says a switch's save is not one of them, and
+one code comment that gave "a switch" as a press that "starts no save" now says the same.
+
+This narrows how your decision's "Discard refuses to close if a save started" reads: it means a save that holds Host
+settings open, not a switch's. Read "if a save started" in the report the same way, both in your decision and under what
+changed for the user. No behavior changed at landing: the code was already like this when the executor's reviews passed
+it, and before this plan the close button could already close the dialog while a switch's save was out. In the
+instant-before-the-question case, the switch's save carries on after the dialog closes; what the user sees if the helm
+then refuses it was not checked. If you want Discard to wait for switch saves too, that is a follow-up. I did not take
+it on at landing because it changes behavior the close button already has.
+
+#### Checks
+
+Checks run now, on the rebased PR before the landing fix:
+
+- `python3 -B scripts/spec-for check` (0 errors), `cargo fmt --check`, `dprint check` on the changed files,
+  `python3 releasing/check-changelog.py format` and `python -B scripts/check-test-sleeps.py` (322 delays inspected, none
+  lacking a rationale).
+- The desktop app's screenshot goldens, locally (`python3 scripts/check-gui-goldens.py`, recorder run
+  6746a61b-0c21-47ef-84bb-cc9b9cecba40): every picture matched, the first round's Host settings scenes included.
+- On the test worker (Linux): `cargo clippy -p farhelm-gui --all-targets -- -D warnings`, clean; and through the
+  recorder, `cargo nextest run -p farhelm-gui --lib -E 'test(/^hosts::/) | test(/^settings::/)'`
+  (e044583b-dc14-4491-9f58-2947f227bf1f, 658 passed), which covers this PR's Host settings tests and the Settings dialog
+  whose footer it mirrors.
+
+These include the Settings tests and the screenshot comparisons the report skipped.
+
+After the landing fix, which changes only spec text and one code comment: `python3 -B scripts/spec-for check --warnings`
+on the two touched files (0 errors, no warning naming them), `dprint check` on the spec file and `cargo fmt --check`.
+The runs above still cover the landed code, since the fix changes no code.
+
+Reused: the executor's runs listed in the report, made on the PR before the rebase. The rebase changed nothing in the
+PR's diff, and main gained only bookkeeping and a TODO-list edit, so they still apply.
+
+Skipped: the workspace-wide battery and the desktop end-to-end smoke, for the report's reasons: the change is confined
+to one dialog's event handling, which the tests above cover, and touches no helm, supervisor or wire code.
