@@ -2989,7 +2989,7 @@ pub struct HelmStore {
     )]
     schema_version: i64,
     /// Whether the stored ntfy configuration sends waiting alerts, seeded when the store opens and updated inside each
-    /// save's database call (`save_ntfy_config`). It exists so a host's refresh can ask without awaiting the
+    /// save's database call (`save_ntfy_config_noting_switch_on`). It exists so a host's refresh can ask without awaiting the
     /// database: R-9HCZM keeps database and network waits off that path.
     ntfy_waiting: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// The sessions `session_blocked` may hold a mark for, seeded when the store opens and changed only inside
@@ -6216,8 +6216,8 @@ impl HelmStore {
         Self::open_inner(path, Some("0.0.0-unreleased")).await
     }
 
-    /// Whether waiting-for-answer alerts go out under the stored ntfy configuration ([`Self::save_ntfy_config`] keeps
-    /// it current). Cheap and synchronous, for the host refresh path.
+    /// Whether waiting-for-answer alerts go out under the stored ntfy configuration
+    /// ([`Self::save_ntfy_config_noting_switch_on`] keeps it current). Cheap and synchronous, for the host refresh path.
     pub(crate) fn waiting_alerts_enabled(&self) -> bool {
         self.ntfy_waiting.load(std::sync::atomic::Ordering::Relaxed)
     }

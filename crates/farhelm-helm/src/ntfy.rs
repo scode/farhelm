@@ -1144,26 +1144,27 @@ impl HelmStore {
             .await
     }
 
-    /// Bind token preservation to the stored server inside one database operation.
-    /// A stale client supplies no secret, so its origin change must clear the
-    /// current token even if that token was saved after the form loaded.
-    ///
-    /// The store's cache of whether waiting alerts go out
-    /// ([`HelmStore::waiting_alerts_enabled`]) is updated inside the same
-    /// database call, so two saves racing each other leave it agreeing with
-    /// whichever row the database kept.
+    /// Test convenience wrapper over [`Self::save_ntfy_config_noting_switch_on`]
+    /// when a test does not inspect whether waiting alerts turned on.
+    #[cfg(test)]
     pub(crate) async fn save_ntfy_config(&self, save: SaveSettings) -> Result<Settings, SaveError> {
         self.save_ntfy_config_noting_switch_on(save)
             .await
             .map(|(settings, _)| settings)
     }
 
-    /// [`Self::save_ntfy_config`], also saying whether this save is the one
-    /// that turned waiting alerts on. The answer comes from swapping the cache
-    /// inside the database call, where saves are serialized, so of two racing
-    /// saves exactly the one the database applied last over an "off" sees the
-    /// switch; a read of the cache before the save could miss an off-then-on
-    /// pair and skip the refresh that takes the new baseline.
+    /// Bind token preservation to the stored server inside one database operation,
+    /// also saying whether this save is the one that turned waiting alerts on.
+    /// A stale client supplies no secret, so its origin change must clear the
+    /// current token even if that token was saved after the form loaded.
+    ///
+    /// The store's cache of whether waiting alerts go out
+    /// ([`HelmStore::waiting_alerts_enabled`]) is swapped inside the same
+    /// database call, where saves are serialized. Two saves racing each other
+    /// leave the cache agreeing with whichever row the database kept, and
+    /// exactly the save applied last over an "off" sees the switch; a read of
+    /// the cache before the save could miss an off-then-on pair and skip the
+    /// refresh that takes the new baseline.
     pub(crate) async fn save_ntfy_config_noting_switch_on(
         &self,
         save: SaveSettings,
