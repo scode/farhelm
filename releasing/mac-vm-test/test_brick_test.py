@@ -568,7 +568,11 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(len([c for c in self.model.calls if c[1] == 'clone']), 1)
 
     def test_wrong_guest_account_retains_failure_and_live_children(self):
-        """A mismatched SSH account is a fixture failure before authorizing remote key setup."""
+        """A wrong SSH account stops setup, but its guests need only stay until investigation ends.
+
+        Releasing both clones must leave the unavailable verdict intact and
+        the journal must distinguish this from cleanup after verified checks.
+        """
         self.model.account = 'differentguest'
         children = []
         with self.run.locked(), self.assertRaisesRegex(Refused, 'account differs'):
@@ -577,7 +581,15 @@ class WorkflowTests(unittest.TestCase):
         self.assertTrue(all(child.poll() is None for child in children))
         with self.run.locked():
             self.assertEqual(self.run.verdict(self.run.selected('fresh')), 'could not run')
+            # Cleanup must still distinguish an unfinished investigation
+            # from a failed pass whose disks can now be released.
+            with self.assertRaisesRegex(Refused, 'then run cleanup with --discard-failed'):
+                self.run.cleanup('fresh')
             self.run.cleanup('fresh', discard_failed=True)
+            self.assertEqual(self.run.selected('fresh')['phase'], 'deleted')
+            self.assertEqual(self.run.verdict(self.run.selected('fresh')), 'could not run')
+        journal = Path(self.profile.values['journal']).read_text()
+        self.assertIn('working clones deleted after incomplete or failed pass', journal)
         self.assertTrue(all(child.poll() == 0 for child in children))
 
     def test_one_active_pair_fences_the_next_upgrade(self):
@@ -1103,8 +1115,8 @@ P1 and P2 report their own named results from the same pair.
         """A broken fresh install says nothing about upgrades, so the next P0 pair may still run.
 
 Within the failed pair nothing else may be recorded, earlier checks included.
-The next pair waits only for the failed one to be released, which needs the
-maintainer's retention decision (`--discard-failed`); bonus work stays fenced.
+The next pair waits only for cleanup of the failed one after investigation
+(`--discard-failed`); bonus work stays fenced.
 """
         for status, expected in (('fail', 'fail'), ('could-not-run', 'could not run')):
             with self.subTest(status=status):
@@ -1624,8 +1636,7 @@ released it, the next P0 pair may, while bonus work stays fenced.
                 self.run.require_priority('fresh')
             self.assertEqual(self.run.report()['p0']['checks']['click-to-upgrade'], 'could not run')
         # The installer pair then runs P0 and P1; its send can never run, so
-        # it is recorded as skipped and the pair cleans up normally without a
-        # retention decision.
+        # it is recorded as skipped and the pair cleans up normally.
         children = self.complete_p0('p0-installer-upgrade', through='remote-host-uninstall')
         with self.run.locked():
             send = self.run.selected('p0-installer-upgrade')['results']['p2-feedback-send']
@@ -1640,7 +1651,7 @@ released it, the next P0 pair may, while bonus work stays fenced.
 
 Discovery cannot run on a deleted fixture. Without a recorded failure the
 installer pair's send stays undispatchable all the same, and its pair must
-clean up normally rather than ask for a second retention decision.
+clean up normally without requiring --discard-failed.
 """
         self.enable_p0()
         self.complete_p0('p0-fresh')
@@ -1719,8 +1730,8 @@ clean up normally rather than ask for a second retention decision.
         """Ordinary cleanup needs retained bytes behind a nonpass, and no unresolved automation failure.
 
 A hand-made unavailable send with no evidence, or a send whose import failed
-in the harness, may still need the live guests; only the maintainer's
-retention decision (`--discard-failed`) releases them.
+in the harness, may still need the live guests during investigation.
+Afterwards `--discard-failed` releases them.
 """
         for case in ('no evidence', 'automation failure', 'missing P1 retry'):
             with self.subTest(case=case):

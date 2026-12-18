@@ -24,12 +24,12 @@ bonus coverage after the tiered checks. Preserve failed attempts and repair safe
 and continue"; keep working toward the requested brick-test coverage instead of ending the task at the first obstacle. A
 P0 failure stops the rest of its pair. A P1 failure stops later P1 checks on the same pair. Neither a P1 nor a P2
 failure invalidates P0, blocks cleanup or fences bonus passes; each is reported promptly with its own verdict. A request
-to **stop after P0 checks** ends after recording P0 evidence and cleaning up its successful fixtures; no old sessions
-are checked, no feedback is sent and no bonus fixture starts. **Stop after P1 checks** ends after P0 and P1 evidence and
-the last fixture's cleanup, without the send. **Stop after P2 checks** ends after P0, P1 and P2 and the last fixture's
-cleanup. Answer **did P0 checks succeed?** from the separate P0 verdict and seven results, naming anything incomplete,
-and **did P1 checks succeed?** and **did P2 checks succeed?** from their own verdicts and named checks. The full verdict
-includes P1 and P2; whether their failure blocks promotion is the maintainer's call for that release. Resolve missing
+to **stop after P0 checks** ends after recording P0 evidence and cleaning up its fixtures; no old sessions are checked,
+no feedback is sent and no bonus fixture starts. **Stop after P1 checks** ends after P0 and P1 evidence and the last
+fixture's cleanup, without the send. **Stop after P2 checks** ends after P0, P1 and P2 and the last fixture's cleanup.
+Answer **did P0 checks succeed?** from the separate P0 verdict and seven results, naming anything incomplete, and **did
+P1 checks succeed?** and **did P2 checks succeed?** from their own verdicts and named checks. The full verdict includes
+P1 and P2; whether their failure blocks promotion is the maintainer's call for that release. Resolve missing
 prerequisites from evidence and existing authorization; ask only when a needed binding, permission or consequential
 decision cannot be established. A test request does not authorize publication or release promotion.
 
@@ -45,10 +45,13 @@ interactions handled by the guest tester.
 For full or stop-after-P2 scope, resolve authorization during setup for the live feedback send to farhelm.io, which
 creates an issue in the private inbox. Stop-after-P0 and stop-after-P1 scopes do not authorize or require that send.
 
+Keep the reusable bases and private host evidence. Working clones are disposable. A brick-test request authorizes clean
+shutdown and deletion of its working clones once their checks and any investigation finish, including on failure,
+interruption or early stop. Retaining an attempt means keeping its evidence. Keep a clone beyond the run only on
+explicit request or when safe cleanup is blocked. Follow "Record evidence and finish" before reporting the run over.
+
 Before creating a new test pair, inspect live Tart state and reconcile leftover brick-test guests using their original
-ownership manifests and journal. The new test request authorizes clean shutdown of abandoned previous test pairs without
-asking again, preserving their disks and evidence. Do not interrupt an active operator, delete retained data, force-stop
-guests or touch unrelated VMs. Verify the earlier pair is stopped and its foreground owner has exited. Follow
+ownership manifests and journal. Never interrupt an active operator, force-stop guests or touch unrelated VMs. Follow
 `releasing/mac-vm-test/BRICK-TEST.md`, "Reconcile guests and prepare coverage", for the startup reconciliation
 procedure. Host Tart window binding is needed only during fixture setup; actual product computer use binds apps directly
 inside the guest.
@@ -105,10 +108,10 @@ A release that cannot resume old sessions but still installs, upgrades and start
 The seven named P0 results are fresh install, click-to-upgrade, installer upgrade, the two supervisor upgrades and the
 two new agents. Each supervisor's upgrade is observed on its own, before any new agent runs on it, so a flaky agent turn
 cannot obscure whether a supervisor came back. The P0 pairs do not depend on each other's results: once a failed pair is
-released (with `--discard-failed` after the maintainer decides its retention, also for a pair stopped by an automation
-failure), the next P0 pair still runs, so a broken updater cannot hide a bricked supervisor. Pause dependent checks
-while repairing a failure or unavailable prerequisite under "Repair and continue". Broader functionality and
-historical-version coverage are bonus work after P0, P1 and P2, never prerequisites inserted between them.
+released after investigation (also for an automation failure), the next P0 pair still runs, so a broken updater cannot
+hide a bricked supervisor. Pause dependent checks while repairing a failure or unavailable prerequisite under "Repair
+and continue". Broader functionality and historical-version coverage are bonus work after P0, P1 and P2, never
+prerequisites inserted between them.
 
 `old-sessions` has to come before the relaunch but runs on the previous release, so nothing it sees is a candidate
 failure: a fail reported there is kept as could not run, and it stops only P1 on that pair. The five named P1 results
@@ -140,12 +143,12 @@ explanation in `p0.unavailable_checks` and include the installer upgrade and Res
 P2 and bonus blockers their own plain-language causes.
 
 **Stop after P0 checks** means record that scope with `init vX.Y.Z --stop-after-p0`, complete P0, export its evidence,
-clean up its successful fixtures, and end the session before P1, P2 or bonus work; no old sessions are started and no
-feedback is sent. If requested during a run, persist the scope with `brick_test.py stop-after-p0 "$test_run"`, finish
-only the remaining P0 work and cleanup, and retain the request in the private working log. If later work already began,
-stop that work and preserve its partial evidence; the scope command fences future checkpoints and fixtures but does not
-itself cancel GUI actions or shut down guests. A P0 pass does not claim that P1, P2, bonus checks or every historical
-upgrade ran.
+clean up its fixtures, and end the session before P1, P2 or bonus work; no old sessions are started and no feedback is
+sent. If requested during a run, persist the scope with `brick_test.py stop-after-p0 "$test_run"`, finish only the
+remaining P0 work and cleanup, and retain the request in the private working log. If later work already began, stop that
+work and preserve its partial evidence; the scope command fences future checkpoints and fixtures but does not itself
+cancel GUI actions or shut down guests. A P0 pass does not claim that P1, P2, bonus checks or every historical upgrade
+ran.
 
 **Stop after P1 checks** (`init vX.Y.Z --stop-after-p1`, or `brick_test.py stop-after-p1 "$test_run"` mid-run) finishes
 P0 and P1, including the separate Mac pair when planned, and cleans up the last pair before stopping. It needs no
@@ -353,14 +356,12 @@ guest tester handles them without changing confirmation preferences. In P0-only 
 ### Reconcile guests and prepare coverage
 
 Before initializing a new run or cloning guests, inspect live `tart list`, the external journal and previous run
-manifests under the profile's evidence root. Reconcile any running brick-test pair first. A new brick-test request
-authorizes clean guest shutdown of an abandoned previous test pair, with its disks, manifests and evidence preserved; no
-additional confirmation is needed for that shutdown. Establish ownership from the original manifest and unchanged VM
-identities, and use that run's journaled `control.py shutdown` for each guest. Verify both stopped states and the old
-foreground owner's exit before starting the new pair. Do not delete retained clones or evidence, force-stop a guest,
-touch frozen bases or unrelated VMs, or interrupt another active operator's test. If ownership or active use is unclear,
-resolve it with the maintainer before cloning. A pending evidence-export approval does not require an abandoned guest to
-remain running: retain its disk and record where the unexported evidence lives.
+manifests under the profile's evidence root. Check stopped clones too. A crash can leave disks behind even after both
+guests shut down. A new brick-test request authorizes finishing missed cleanup for an abandoned brick test. Use the
+original run's coordinator, profile, journal and manifest. Confirm the run is abandoned, the identities still match and
+nobody requested retention. Reconcile any outstanding tester claim, then follow "Record evidence and finish" for that
+run. Never infer ownership from a name or stopped state. If ownership, active use or an explicit hold is unclear,
+resolve it with the maintainer before touching the pair. Never prune the machine's inventory.
 
 This check belongs at startup because ownership and storage accounting still depend on Tart. Product computer use binds
 directly to apps inside the guest, so an actual test never needs to locate or type through a host Tart window. Host
@@ -416,10 +417,10 @@ run cannot prove discovery by the old app's updater, and a failed discovery cann
 The coordinator runs the P0 fixtures in their planned order without making one depend on another's result, fences bonus
 work on every P0 check passing with valid evidence, stops a pair's remaining P0 and P1 checks after one of its P0 checks
 fails or is unavailable, stops the later P1 checks after a P1 one does, holds P2 until every P0 check of the run passed,
-and prevents adding extra feature checks to P0. Export and record each successful fixture, then clean it up before
+and prevents adding extra feature checks to P0. Export and record each fixture's results, then clean it up before
 starting the next. Retain the installer pair for its in-scope P1 and P2 checks. When P1 is in scope, start
-`p1-remote-mac` once all P0 pairs have been cleaned up, including any failed pair released after a retention decision.
-The two Mac guests belong to this one working pair. Never provision frozen bases.
+`p1-remote-mac` once all P0 pairs have been cleaned up, including any failed pair released after investigation. The two
+Mac guests belong to this one working pair. Never provision frozen bases.
 
 The candidate shows Welcome inline in the empty main pane, so neither its first open after a fresh install nor its
 relaunch after an upgrade has a Welcome card to dismiss. A previous release used as an upgrade baseline may still open a
@@ -732,15 +733,23 @@ cleanup requires a result for every in-scope P1 checkpoint. Out-of-scope tiers n
 any tests on a prepared pair, that pair no longer needs a native preflight receipt. A pair with any in-scope check or
 existing result, preflight or tester record still needs its preflight evidence. A P1 or P2 product failure can use
 ordinary cleanup. Its verdict and evidence are preserved while the pair is cleaned normally. Other failed or incomplete
-checks, and any automation failure, keep the retention rule below. Every recorded P1 and P2 result still requires intact
+checks, and any automation failure, use the procedure below. Every recorded P1 and P2 result still requires intact
 exported evidence, and a failed or unavailable one must have some; changed or missing captures must be recovered before
 ordinary cleanup.
 
-Failure or interruption preserves partial manifests and live supervision. Inspect `status`, actual Tart state and the
-journal before acting again; preparation is never replayed automatically. Agree failed-clone retention with the
-maintainer. Only after that agreement use `cleanup ... --discard-failed`; it preserves the failure verdict and still
-requires ownership and clean shutdown. A manifest with an interrupted clone cannot be guessed into deletion authority.
-Do not kill a Tart process or force-stop a guest to get around a failed check.
+On failure or interruption, keep the pair under supervision while diagnosing it or making a supported retry. Inspect
+`status`, live Tart state and the journal. Never replay preparation automatically. Once finished with the pair,
+including when the maintainer stops the test, finish or reconcile the tester, export the available evidence and record
+any gaps. For a failed or incomplete pair run
+`python3 -B releasing/mac-vm-test/brick_test.py cleanup "$test_run" <pass> --discard-failed` without asking about
+retention. This releases the disks while preserving the verdict, manifests and host evidence. Never use it to cut short
+a running check or skip recoverable evidence collection.
+
+Before ending the test, check every pair started across all attempts, including failed setup and superseded runs. Wait
+for each `serve` owner to exit and verify the owned clones are absent in `tart list`. If explicitly asked to keep a
+clone, record the hold in the journal and shut it down cleanly. If cleanup is blocked (for example, an interrupted clone
+without verified ownership or a guest that won't shut down), report the remaining VM and why. Never guess ownership,
+kill Tart or force-stop a guest. Keep the reusable bases stopped and unchanged.
 
 After every planned pass, run `status` and inspect its saved report. **P0 pass** requires all seven critical checks; a
 **P1 pass** requires every planned continuity and remote menu result, a **P2 pass** both its planned checks, and a
