@@ -333,10 +333,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 ## Near term
 
-- **Redesign the host settings dialog.** Redesign the host settings dialog, which is now a very long scrollable thing
-  that's annoying. It needs to be much more structured. Details are TBD during planning. Plan:
-  `plans/queue/redesign-host-settings-dialog.md`.
-
 - **Decide the testing bar for `agent-host` wire compatibility.** Running `agent-host` processes outlive Farhelm
   upgrades just like `terminal-host` (`R-1JM4B` in `crates/agent-host/INTERNALS.md`). Decide whether `agent-host` should
   adopt `terminal-host`'s full bar (at least 95% line coverage, mutation testing, and running in the focused macOS CI

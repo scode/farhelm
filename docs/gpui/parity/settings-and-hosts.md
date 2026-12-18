@@ -1064,8 +1064,9 @@ The host settings dialog draws the shared folder field (`settings::CheckoutField
 The field's own tests in `crates/gui/farhelm-gui/src/settings/tests.rs` cover the rest:
 `a_host_folder_shows_the_default_as_placeholder_and_use_default_clears_it` counts the field's `Saved` event (the old
 `on_saved`, the launcher's hook), one for the done save and none for a refused one, and an empty field clearing the
-override is the same code as the default folder's, tested in the `tests/settings.spec.ts` section above. The goldens
-`host-settings-dialog` and `host-settings-dialog-end` show the section.
+override is the same code as the default folder's, tested in the `tests/settings.spec.ts` section above. No golden shows
+the section since host settings became a split dialog: `host-settings-dialog` shows the Connection page and
+`host-settings-dialog-end` the Credentials page.
 
 The launch preview reaching the host's folder (the spec's launcher half, and its later default change reaching the
 preview): the launcher shows the path the helm's checkout preview answers, the launcher's

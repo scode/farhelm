@@ -2393,13 +2393,15 @@
     },
     {
       "id": "app-host-settings-dialog-end",
-      "title": "The host settings dialog's body wheeled to its end (the bridge has no scroll-to-end, and the last help line has no element of its own to scroll into view): the Permissions switches with their help, the last one's ending above the footer",
+      "title": "The host settings dialog's Permissions page, chosen from its sidebar, wheeled to its end (the bridge has no scroll-to-end, and the last help line has no element of its own to scroll into view): the Permissions switches with their help, the last one's ending above the footer. The reference's single column reached them by scrolling the whole body",
       "reference": "host-settings-dialog-end",
       "mockup": false,
       "start": ["--sessions", "1", "--scripted-hosts"],
       "steps": [
+        ["click", "id:host-settings-section-permissions"],
+        ["wait", "--text", "Open local-network links without asking"],
         ["scroll", "down", "3000", "--on", "id:host-settings-body"],
-        ["wait", "--text", "Agents on this host may make your browser load addresses"],
+        ["wait", "--text", "Allow agents on this host to open localhost and private-network links"],
         ["hover", "id:host-settings-status"],
         ["wait", "500"]
       ]
@@ -2412,7 +2414,7 @@
       "start": ["--sessions", "1", "--scripted-hosts"],
       "steps": [
         ["press", "escape"],
-        ["wait", "--gone", "Agents on this host may make your browser load addresses"],
+        ["wait", "--gone", "Allow agents on this host to open localhost and private-network links"],
         ["press", "enter"],
         ["wait", "--text", "Edit this host's connection"],
         ["press", "down"],
@@ -3332,7 +3334,7 @@
     },
     {
       "golden": "host-settings-dialog",
-      "title": "The host settings dialog as its menu opens it: the header with the host's mark, name, phase and build, then Connection and Appearance (no Checkouts section yet)",
+      "title": "The host settings dialog as its menu opens it: the header with the host's mark, name, phase and build, the section sidebar, and the Connection page",
       "reference": "host-settings-dialog"
     },
     {
@@ -3342,7 +3344,7 @@
     },
     {
       "golden": "host-settings-dialog-end",
-      "title": "The host settings dialog scrolled to its end: the Permissions switches with their help",
+      "title": "The host settings dialog's last page, Credentials, with nothing chosen",
       "reference": "host-settings-dialog-end"
     },
     {
