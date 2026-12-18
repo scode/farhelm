@@ -261,15 +261,17 @@ enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_questions_tile_n
 
 ### R-DQ0GN: Ignored options fail loudly
 
-The four centered-only options (body, header tile, footer note, width), the loud look (inline only) and the empty-click
-and Escape-home rules (the layers only; an inline question leaves both to its owner's dialog) fail a debug build when
-set on a question asked a way that ignores them, so a question moved to another presentation fails a debug run, and its
-tests, instead of losing an option unseen.
+The four centered-only options (body, header tile, footer note, width), the loud look (inline only) and the empty-click,
+Escape-home, and named-control return (`Question::returns_to`) rules (the layers only; an inline question leaves empty
+space and Escape to its owner's dialog and returns focus via its own opener) fail a debug build when set on a question
+asked a way that ignores them, so a question moved to another presentation fails a debug run, and its tests, instead of
+losing an option unseen.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_centered_question_with_an_option_it_ignores_fails_a_debug_build,
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::an_anchored_question_with_an_option_it_ignores_fails_a_debug_build,
-test:crates/gui/farhelm-gui/src/prompt_tests.rs::an_inline_question_with_an_option_it_ignores_fails_a_debug_build
+test:crates/gui/farhelm-gui/src/prompt_tests.rs::an_inline_question_with_an_option_it_ignores_fails_a_debug_build,
+test:crates/gui/farhelm-gui/src/prompt_tests.rs::an_inline_question_that_names_a_control_to_return_to_fails_a_debug_build
 
 ### R-0WP18: Three presentations, one set of rules
 
@@ -284,7 +286,10 @@ test:crates/gui/farhelm-gui/src/prompt_tests.rs::the_yolo_question_does_not_open
 
 An inline question is not a layer: its owner decides where it is drawn, and the prompt decides how it looks and answers.
 It takes focus on its starting answer when it opens, unless the user has moved on, and an answer returns focus to what
-held it before, inside the owner's dialog.
+held it before, inside the owner's dialog. By default it records the currently focused control;
+`ask_inline_returning_to` lets a caller pass the return focus handle explicitly (for example, a pre-press focus handle
+in a dialog whose empty space takes focus, or a carried-forward handle when replacing an open inline question), and
+passing `None` stores no return target (`Question::returns_to` stays rejected on inline questions, R-DQ0GN).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::an_inline_question_answers_once_and_returns_focus_inside_its_dialog,

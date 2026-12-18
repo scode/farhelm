@@ -113,18 +113,18 @@
 //! when its owner stops drawing it), and Tab passes through it as through the rest of the owner's dialog. Where it is
 //! drawn is the owner's; how it looks and answers are the prompt's. Focus moves into it when it opens, onto its
 //! starting answer, unless the user has moved on since `mark` (then it shows and waits), and an answer pressed while
-//! focus is inside it, or clicked, returns focus to what held it when it opened, inside the owner's dialog. A click
-//! counts wherever focus is when the answer runs: on macOS a click focuses no button, so its press falls through to the
-//! owning dialog's empty-space rule, and in a dialog whose empty space takes focus (Templates, Trash) focus is on the
-//! dialog itself by then. Inside a dialog both moves go through the focus coordinator's [`focus::focus_in_layer`],
-//! which waits for the frame that first draws the starting answer and scrolls it into view as Tab would, so the owner
-//! scrolls nothing itself; on the page they go through [`focus::focus_control`]. Escape while focus is in it means
-//! Cancel and is taken there, so the owning dialog stays open; Escape anywhere else in the dialog is the dialog's.
-//! Enter presses the focused answer; the question holds no focus of its own, so a press on its empty space does what
-//! the owning dialog's empty-space rule says. It draws in one of two looks: plain text and answers
-//! (`.templates-departure` in the old app), on whatever band its owner puts it in, or loud ([`Question::loud`]), the
-//! old YOLO confirmation's red-edged, red-washed block with its title as a red heading (`.yolo-confirmation`). Decided
-//! by the migration's orchestrator on 2026-11-14.
+//! focus is inside it, or clicked, returns focus to what held it when it opened, inside the owner's dialog (or to the
+//! control its owner named instead, [`ask_inline_returning_to`]). A click counts wherever focus is when the answer
+//! runs: on macOS a click focuses no button, so its press falls through to the owning dialog's empty-space rule, and in
+//! a dialog whose empty space takes focus (Templates, Trash) focus is on the dialog itself by then. Inside a dialog
+//! both moves go through the focus coordinator's [`focus::focus_in_layer`], which waits for the frame that first draws
+//! the starting answer and scrolls it into view as Tab would, so the owner scrolls nothing itself; on the page they go
+//! through [`focus::focus_control`]. Escape while focus is in it means Cancel and is taken there, so the owning dialog
+//! stays open; Escape anywhere else in the dialog is the dialog's. Enter presses the focused answer; the question holds
+//! no focus of its own, so a press on its empty space does what the owning dialog's empty-space rule says. It draws in
+//! one of two looks: plain text and answers (`.templates-departure` in the old app), on whatever band its owner puts it
+//! in, or loud ([`Question::loud`]), the old YOLO confirmation's red-edged, red-washed block with its title as a red
+//! heading (`.yolo-confirmation`). Decided by the migration's orchestrator on 2026-11-14.
 //!
 //! A question may carry one link ([`Question::link`]), drawn after its lines and before its answers in every
 //! presentation: R-1FQYB's sandbox question, asked inline in the launcher, links Tensorlake pricing there. It opens in
@@ -606,7 +606,8 @@ impl<T: Clone + 'static> Question<T> {
     ///
     /// An answer's own action may still move focus after the question has closed (the leave question's Discard opens
     /// where the user was heading). Not for an inline question, which returns focus to what held it inside its owner's
-    /// dialog ([`ask_inline`]; a debug build asserts it), and not together with [`Question::returns_home_on_escape`].
+    /// dialog, or to the control its owner passed to [`ask_inline_returning_to`] ([`ask_inline`]; a debug build asserts
+    /// it), and not together with [`Question::returns_home_on_escape`].
     pub fn returns_to(mut self, control: FocusHandle) -> Self {
         debug_assert!(
             self.returns_to == ReturnTo::Opener,
@@ -795,7 +796,8 @@ enum Shown {
     Centered,
     /// On the floating surface beside its anchor ([`ask_anchored`]).
     Anchored,
-    /// Inside its owner's surface, which draws it ([`ask_inline`] and [`ask_inline_fallible`]).
+    /// Inside its owner's surface, which draws it ([`ask_inline`], [`ask_inline_returning_to`] and
+    /// [`ask_inline_fallible`]).
     /// The prompt itself returns focus because it is part of its owner's surface.
     Inline,
 }
@@ -1435,6 +1437,18 @@ impl<T: Clone + 'static> Inline<T> {
         self.prompt.read(cx).in_flight
     }
 
+    /// Whether `handle` is one of this question's own controls: an answer (Cancel, Confirm or an extra one) or its
+    /// link, the same set whose focus an answer returns from ([`Prompt::close`]). An owner asking a new question in
+    /// place of an open one reads it to tell focus inside the question being replaced, which is about to go, from a
+    /// control of its own, so it can carry the replaced question's return target forward instead.
+    pub(crate) fn owns(&self, handle: &FocusHandle, cx: &App) -> bool {
+        let prompt = self.prompt.read(cx);
+        std::iter::once(&prompt.cancel_focus)
+            .chain(&prompt.alternative_focus)
+            .chain([&prompt.confirm_focus, &prompt.link_focus])
+            .any(|own| own == handle)
+    }
+
     /// Press Confirm, as its button does for a key ([`press`]).
     #[cfg(test)]
     pub(crate) fn confirm(&self, window: &mut Window, cx: &mut App) {
@@ -1632,8 +1646,38 @@ pub fn ask_inline<T: Clone + 'static>(
     window: &mut Window,
     cx: &mut App,
 ) -> Inline<T> {
+    let opener = window.focused(cx);
     ask_inline_inner(
         question,
+        opener,
+        mark,
+        Action::Once(Box::new(on_confirm)),
+        window,
+        cx,
+    )
+}
+
+/// Ask inline exactly as [`ask_inline`] does, except that an answer returns focus to `opener` rather than to whatever
+/// is focused now (R-4F46F). For an owner whose idea of "where focus was before the question opened" (R-DK175) is not
+/// the control focused at the call: a pre-press focus handle in a dialog whose empty space takes focus, which on macOS
+/// is where a click on a button leaves it ([`focus::focus_as_the_press_began`]), or a carried-forward handle when
+/// replacing an open inline question (Checkout Trash passes both). `None` stores no return target at all; it does not
+/// fall back to the focused control.
+///
+/// This is not [`Question::returns_to`], which names a control to return to from a layer and stays refused on inline
+/// questions (R-DQ0GN): the inline question keeps its own rule of returning focus only from an answer that holds it,
+/// or after a click on one the user has not moved on from ([`Prompt::close`]).
+pub fn ask_inline_returning_to<T: Clone + 'static>(
+    question: Question<T>,
+    opener: Option<FocusHandle>,
+    mark: &Mark,
+    on_confirm: impl FnOnce(T, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> Inline<T> {
+    ask_inline_inner(
+        question,
+        opener,
         mark,
         Action::Once(Box::new(on_confirm)),
         window,
@@ -1653,8 +1697,10 @@ pub fn ask_inline_fallible<T: Clone + 'static>(
     window: &mut Window,
     cx: &mut App,
 ) -> Inline<T> {
+    let opener = window.focused(cx);
     ask_inline_inner(
         question,
+        opener,
         mark,
         Action::Fallible(Rc::new(on_confirm)),
         window,
@@ -1662,16 +1708,18 @@ pub fn ask_inline_fallible<T: Clone + 'static>(
     )
 }
 
-/// Both inline variants remember the owner's focused control before moving focus into the question.
+/// Every inline variant: remember `opener`, where an answer returns focus, before moving focus into the question.
+/// [`ask_inline`] and [`ask_inline_fallible`] pass the control focused at the call; [`ask_inline_returning_to`] passes
+/// its caller's. Building the prompt moves no focus, so reading the focused control before it is the same as after.
 fn ask_inline_inner<T: Clone + 'static>(
     question: Question<T>,
+    opener: Option<FocusHandle>,
     mark: &Mark,
     on_confirm: Action<T>,
     window: &mut Window,
     cx: &mut App,
 ) -> Inline<T> {
     let (prompt, start) = build(question, Shown::Inline, on_confirm, window, cx);
-    let opener = window.focused(cx);
     prompt.update(cx, |prompt, _| {
         prompt.opener = opener.as_ref().map(FocusHandle::downgrade)
     });

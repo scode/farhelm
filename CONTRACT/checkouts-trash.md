@@ -60,7 +60,8 @@ consent for permanent deletion is in the destructive-consent part.
 - R-WWGDW: The Trash dialog pins a header (title, total, close) and a footer (Close, then Delete all); phone widths
   stack footer actions as full-width rows.
 - R-SD38R: The global confirmation sits in a bounded keyboard-scrollable region above the footer, focused on open;
-  cancelling refocuses Delete all; per-host ones stay in their section.
+  per-host ones stay in their section; cancelling or dismissing either returns focus to where it was before it opened
+  (R-DK175).
 - R-D9SQ8: Trash's initial focus is footer Close; Tab goes header close, archive body, then footer actions.
 
 **Deleting from the trash**
@@ -283,12 +284,20 @@ enforced_by: review
 
 ### R-SD38R: Where the confirmations sit
 
-The global confirmation's actions are brought into view and focused when it opens.
+The global confirmation's actions are brought into view and focused when it opens. Cancelling or dismissing an open
+global or per-host confirmation (via Cancel, Close, the header's close, or Escape) returns focus to where it was before
+the confirmation opened (R-DK175). A press that focuses no control (such as a macOS click on a button in this dialog,
+which is not listed in R-K8WN2) is judged by where focus was as the press began; when that confirmation replaces an
+already-open one while focus sits inside the replaced confirmation, the replaced confirmation's prior focus carries
+forward (if focus had moved outside the open confirmation before the press, that new control becomes the prior focus).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::page_keys_scroll_the_global_questions_region_from_its_focused_answer,
 test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::cancelling_returns_focus_to_delete_all_while_it_is_unavailable,
 test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::a_hosts_delete_all_asks_inside_its_card_and_deletes_only_there,
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::under_the_macos_click_rule_cancelling_returns_focus_where_it_was_before_the_press,
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::under_the_macos_click_rule_dismissing_a_question_returns_focus_where_it_was_before_the_press,
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::under_the_macos_click_rule_a_replacing_question_keeps_where_focus_was_before_the_first,
 review
 
 ### R-D9SQ8: Trash's focus order

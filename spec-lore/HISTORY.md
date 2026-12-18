@@ -832,6 +832,12 @@ retired: R-ZP6WB
   When capped output is only a few lines over the bound, the trailing lines already show everything past it, and the
   code adds no notice, as R-8SQ2T says; the approved guarantee that the failure reason still shows is unchanged; source:
   spec-compliance review at the landing of the `direct-agent-startup-and-replay` plan.
+- 2026-12-17 (R-SD38R, R-DK175): the maintainer confirmed amending the Trash confirmations' focus rule to follow the
+  general rule that closing returns focus to where it was before: cancelling or dismissing the global "Delete all" or a
+  host's "Delete all on" confirmation now returns focus there, judged from before the press for a click that focuses no
+  control, rather than always refocusing the button that asked (which on macOS had never held focus). Both the global
+  and the per-host confirmations changed together; source: the maintainer's planning answers of 2026-12-17 for the
+  `trash-delete-all-cancel-focus` plan.
 
 ## Sessions list and session view
 
