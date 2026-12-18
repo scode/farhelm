@@ -449,5 +449,15 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   empties the editor and so keeps the note. Source: the `clear-put-back-banner-on-replace` plan, resolving
   `trailing-setting-command-leaves-put-back-note.md`, `trailing-composer-pasted-walk-leaves-put-back-note.md` and
   `trailing-r-a70gf-summary-dropped-setting-changes.md`.
+- 2026-12-18 (R-F8PMQ, R-51AQN, R-P8XKC): leaving a history walk any way but stepping back out of it keeps a non-empty
+  set-aside draft in the view's prompt history, as Ctrl+C keeps a draft it clears. Before, sending a recalled prompt,
+  running a recalled built-in or Ctrl+C over a shown entry dropped the draft typed before Up for good. The maintainer
+  chose, on 2026-12-17, to cover all five exits (send, a built-in that ran, Ctrl+C over a non-empty shown entry, an edit
+  and a paste over a shown entry's escaped command name) and, for Ctrl+C, to keep the shown entry first and the
+  set-aside draft after it, so Up brings back the draft before that entry. The history's fixed order stays: prompts the
+  host holds or that are still on their way come after kept drafts, so with any of those the draft is a few Ups away
+  rather than the next. The draft keeps its intact completed command record but not a lost slash-menu pick or the chips,
+  and goes to the view's in-memory history only, never `drafts::PromptDrafts`. Source: the
+  `save-draft-on-history-walk-exit` plan, from a TODO entry raised in the `prompt-history-drafts` review.
 
 retired: R-89Q4W

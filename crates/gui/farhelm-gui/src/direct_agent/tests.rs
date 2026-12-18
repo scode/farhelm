@@ -3461,9 +3461,9 @@ fn a_refused_setting_change_keeps_the_note_over_a_put_back_prompt(cx: &mut TestA
 }
 
 /// Why: a setting change recalled from the prompt history runs from mid-walk, where the put-back prompt is the draft
-/// the walk set aside. Dispatching it ends the walk and leaves that draft behind (R-F8PMQ), so with no chips nothing in
-/// the editor is the prompt the note names, and the note must go (R-A70GF). Judging the set-aside draft instead, as a
-/// chip's removal mid-walk does, would keep a note over an editor that no longer holds the prompt.
+/// the walk set aside. Dispatching it ends the walk and moves that draft to the prompt history (R-F8PMQ), so with no
+/// chips nothing in the editor is the prompt the note names, and the note must go (R-A70GF). Judging the set-aside
+/// draft instead, as a chip's removal mid-walk does, would keep a note over an editor that no longer holds the prompt.
 ///
 /// Spec: on an agent advertising settings, `/model carbon` is typed and cleared into the prompt history; `deploy it`
 /// cut off by a reconnect comes back under the unconfirmed note. Up shows `/model carbon` with the note still there;
@@ -3495,7 +3495,7 @@ fn a_setting_recalled_mid_walk_retires_the_note_over_a_put_back_prompt(cx: &mut 
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
     assert!(
         !h.has_element(NOTE_ID),
-        "the dispatch ended the walk and left the put-back prompt behind"
+        "the dispatch ended the walk and moved the put-back prompt to the prompt history"
     );
 }
 
@@ -3613,10 +3613,10 @@ fn a_paste_over_a_walked_command_name_retires_the_note(cx: &mut TestAppContext, 
     assert!(h.sent().is_empty(), "nothing is resent");
 }
 
-/// Why: a paste over an escaped command name ends a history walk as an edit does (R-51AQN, R-F8PMQ), dropping the
-/// draft the walk set aside. When that draft was a prompt put back by a reconnect, the note claiming it is back in the
-/// editor must go. A paste of the very text it replaces raises no change event, so the view asks for the redraw itself
-/// (R-6A4K7) rather than counting on one. (In this harness the editor's own paste also redraws the window, so the test
+/// Why: a paste over an escaped command name ends a history walk as an edit does (R-51AQN, R-F8PMQ), moving the draft
+/// the walk set aside to the prompt history. When that draft was a prompt put back by a reconnect, the note claiming it
+/// is back in the editor must go. A paste of the very text it replaces raises no change event, so the view asks for the
+/// redraw itself (R-6A4K7) rather than counting on one. (In this harness the editor's own paste also redraws the window, so the test
 /// cannot tell the view's request from the editor's; a mutation check found that. What it pins is that the next frame,
 /// with no other input, draws no note.)
 ///
@@ -5748,6 +5748,489 @@ fn up_and_down_walk_the_prompt_history_back_to_the_draft(cx: &mut TestAppContext
 }
 
 impl Harness<'_> {
+    /// The prompt history's entries as the editor shows them, oldest first, read without walking it, so a test can
+    /// tell what a walk left behind without its own arrows changing it ([`DirectAgentView::history`]).
+    fn history(&mut self) -> Vec<String> {
+        self.read(|view, cx| view.history(cx))
+    }
+}
+
+/// Why: the TODO entry this guards: walking the prompt history sets the user's draft aside, and sending the entry the
+/// walk shows used to drop that draft for good. A long prompt half written, with no other copy, was gone because the
+/// user looked up an older one to send first. Leaving a walk that way now keeps the draft in the prompt history, as
+/// Ctrl+C keeps a draft it clears (R-F8PMQ).
+///
+/// Spec: with `first` in the transcript and `my draft` typed, Up shows `first` and Enter sends it. Once the host echoes
+/// it, the prompt history holds `first` then `my draft`, Up shows `my draft`, and the UI session keeps no draft, since
+/// the editor is empty.
+#[gpui::test]
+fn sending_a_recalled_prompt_keeps_the_set_aside_draft_in_the_history(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![user_prompt("first")], None, Vec::new()));
+    h.choose();
+    h.type_in("my draft");
+    keys(h.cx, "up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("first"),
+        "the premise: Up recalled the sent prompt"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt("first")]);
+    h.send(user_prompt("first"));
+    assert_eq!(
+        h.history(),
+        ["first", "my draft"],
+        "the draft the walk set aside is in the history, after the transcript's prompts"
+    );
+    assert_eq!(
+        h.cx.update(|_, cx| crate::drafts::prompt("s1", cx)),
+        None,
+        "the editor is empty, so the UI session keeps no draft"
+    );
+    keys(h.cx, "up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("my draft"),
+        "Up brings the set-aside draft back"
+    );
+}
+
+/// Why: a recalled built-in ends the walk just as a sent prompt does, and the TODO entry names running a recalled
+/// `/model` or `/clear` as one of the ways the draft used to go. Each of Farhelm's three built-ins that takes the
+/// editor's text runs through the same exit, so each is checked (R-F8PMQ).
+///
+/// Spec: with an idle agent advertising a model and an effort setting, for each of `/clear`, `/model carbon` and
+/// `/effort high`: the command typed and cleared with Ctrl+C, `draft for <command>` typed, Up recalling the command
+/// and Enter running it (a new conversation, or the setting's change). The prompt history then ends with the command
+/// and the draft, and Up from the emptied editor shows the draft; Down leaves that walk before the next command.
+#[gpui::test]
+fn running_a_recalled_built_in_keeps_the_set_aside_draft_in_the_history(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        settings(),
+    ));
+    h.choose();
+    let cases = [
+        ("/clear", (DirectAgentInput::NewConversation, true)),
+        ("/model carbon", set_config("model", "carbon")),
+        ("/effort high", set_config("effort", "high")),
+    ];
+    for (command, input) in cases {
+        let draft = format!("draft for {command}");
+        h.type_in(command);
+        keys(h.cx, "ctrl-c");
+        assert_eq!(
+            h.read(|view, cx| view.draft(cx)).as_deref(),
+            Some(""),
+            "the premise: Ctrl+C cleared {command}"
+        );
+        h.type_in(&draft);
+        keys(h.cx, "up");
+        assert_eq!(
+            h.read(|view, cx| view.draft(cx)).as_deref(),
+            Some(command),
+            "the premise: Up recalled {command}"
+        );
+        assert!(!h.menu_open(), "the premise: a walk opens no menu");
+        keys(h.cx, "enter");
+        assert_eq!(h.sent(), [input], "Enter ran {command}");
+        assert_eq!(
+            h.read(|view, cx| view.draft(cx)).as_deref(),
+            Some(""),
+            "{command} emptied the editor"
+        );
+        let history = h.history();
+        assert_eq!(
+            history[history.len() - 2..],
+            [command.to_owned(), draft.clone()],
+            "the history ends with {command} and the draft set aside for it"
+        );
+        keys(h.cx, "up");
+        assert_eq!(
+            h.read(|view, cx| view.draft(cx)),
+            Some(draft),
+            "Up after {command} brings the set-aside draft back"
+        );
+        keys(h.cx, "down");
+        assert_eq!(
+            h.read(|view, cx| view.draft(cx)).as_deref(),
+            Some(""),
+            "the premise: Down left the walk for the next command"
+        );
+    }
+}
+
+/// Why: Ctrl+C over a recalled entry clears the shown entry, which already went to the prompt history, and used to
+/// drop the draft the walk had set aside. Both now stay, and the maintainer chose the order (2026-12-17): the shown
+/// entry first, the set-aside draft after it, so Up brings back what the user was writing before the entry they
+/// cleared (R-F8PMQ, R-DBDAA).
+///
+/// Spec: with `first` and `second` in the transcript and `my draft` typed, Up twice shows `first` and Ctrl+C clears
+/// it without interrupting anything. The prompt history then holds `first`, `second`, `first`, `my draft`, and Up
+/// from the empty editor shows `my draft`, then `first`, then `second`.
+#[gpui::test]
+fn ctrl_c_over_a_recalled_entry_keeps_it_and_then_the_set_aside_draft(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        vec![user_prompt("first"), user_prompt("second")],
+        None,
+        Vec::new(),
+    ));
+    h.choose();
+    h.type_in("my draft");
+    keys(h.cx, "up up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("first"),
+        "the premise: Up twice recalled the older prompt"
+    );
+    keys(h.cx, "ctrl-c");
+    assert!(h.sent().is_empty(), "clearing text interrupts nothing");
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
+    assert_eq!(h.history(), ["first", "second", "first", "my draft"]);
+    for shown in ["my draft", "first", "second"] {
+        keys(h.cx, "up");
+        assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(shown));
+    }
+}
+
+/// Why: a gate review found that the case above is not the whole story. The history keeps a fixed order, with the
+/// prompts the host holds after the kept drafts, so after Ctrl+C over a held prompt that prompt still comes first on
+/// Up and the set-aside draft only after it. The order between the two entries Ctrl+C keeps is what the maintainer
+/// chose; the history's buckets stay as they were (R-F8PMQ).
+///
+/// Spec: with a turn running and the host holding `queued`, `mine` typed, Up shows `queued` and Ctrl+C clears it
+/// without interrupting the turn. The prompt history then holds `queued`, `mine`, `queued`, and Up from the empty
+/// editor shows the held `queued`, then `mine`, then the cleared `queued`.
+#[gpui::test]
+fn ctrl_c_over_a_held_prompt_keeps_the_draft_behind_the_prompts_still_held(
+    cx: &mut TestAppContext,
+) {
+    let mut h = harness(cx);
+    h.attach(holding(
+        snapshot(Vec::new(), turn_one(), Vec::new()),
+        &["queued"],
+    ));
+    h.choose();
+    h.type_in("mine");
+    keys(h.cx, "up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("queued"),
+        "the premise: Up shows the prompt the host holds"
+    );
+    keys(h.cx, "ctrl-c");
+    assert!(h.sent().is_empty(), "clearing text interrupts nothing");
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
+    assert_eq!(h.history(), ["queued", "mine", "queued"]);
+    for shown in ["queued", "mine", "queued"] {
+        keys(h.cx, "up");
+        assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(shown));
+    }
+}
+
+/// Why: an edit ends a walk where it stands, the edited entry becoming the draft (R-F8PMQ). The draft the walk had
+/// set aside used to be dropped then, so a stray key on a recalled prompt lost what the user had written before. It
+/// now goes to the prompt history.
+///
+/// Spec: with `first` in the transcript and `mine` typed, Up shows `first` with the caret at its start, and typing `!`
+/// makes the draft `!first`. The prompt history holds `first` then `mine`, Up shows `mine`, and Down returns to
+/// `!first`.
+#[gpui::test]
+fn an_edit_during_a_walk_keeps_the_set_aside_draft_in_the_history(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![user_prompt("first")], None, Vec::new()));
+    h.choose();
+    h.type_in("mine");
+    keys(h.cx, "up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("first"),
+        "the premise: Up recalled the sent prompt"
+    );
+    h.type_in("!");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("!first"),
+        "the premise: the edit went into the recalled entry"
+    );
+    assert_eq!(h.history(), ["first", "mine"]);
+    keys(h.cx, "up");
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("mine"));
+    keys(h.cx, "down");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("!first"),
+        "Down returns to the edited entry, the new draft"
+    );
+}
+
+/// Why: an empty editor has nothing to keep, and a blank history entry would be one more Up to press on every walk
+/// for nothing. Only a non-empty set-aside draft joins the history (R-F8PMQ).
+///
+/// Spec: with `first` in the transcript and the editor empty, Up shows `first` and Enter sends it; once the host
+/// echoes it, the prompt history holds `first` alone.
+#[gpui::test]
+fn a_walk_from_an_empty_editor_adds_no_blank_entry(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![user_prompt("first")], None, Vec::new()));
+    h.choose();
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some(""),
+        "the premise: the editor is empty"
+    );
+    keys(h.cx, "up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("first"),
+        "the premise: Up recalled the sent prompt"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt("first")]);
+    h.send(user_prompt("first"));
+    assert_eq!(h.history(), ["first"]);
+}
+
+/// Why: a draft the walk set aside can hold an agent command Tab completed, whose text alone reads as Farhelm's own
+/// `/clear`. Kept in the history, it has to keep its record too, or recalling it later would start a new conversation
+/// and discard what the host holds where the user picked the agent's command (R-51AQN, R-QHC43).
+///
+/// Spec: with a turn running, `keep` sent, a chip attached and the agent's `clear` completed by Tab, Escape closes the
+/// menu; Up shows `keep` and Enter sends it again with the chip. Up twice then shows `/clear`, and Enter sends it to
+/// the agent as a prompt, starting no new conversation.
+#[gpui::test]
+fn a_set_aside_completed_agent_command_keeps_its_record_in_the_history(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.complete_agent_clear();
+    keys(h.cx, "escape");
+    assert!(!h.menu_open(), "the premise: Escape closed the menu");
+    assert!(
+        h.sent().is_empty(),
+        "the premise: Escape interrupted nothing"
+    );
+    keys(h.cx, "up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("keep"),
+        "the premise: Up recalled the prompt on its way"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt_with("keep", &["/srv/keep"])]);
+    keys(h.cx, "up up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/clear"),
+        "the premise: the set-aside draft is in the history"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(
+        h.sent(),
+        [send_prompt("/clear")],
+        "it goes to the agent as the command Tab completed"
+    );
+}
+
+/// Why: the other side of the case above. A `/clear` the user typed is Farhelm's command, and keeping it in the
+/// history must not make it anything else: recalled, it still starts a new conversation (R-51AQN, R-P8XKC).
+///
+/// Spec: with an idle agent advertising its settings and `first` in the transcript, `/clear` typed and its menu closed
+/// with Escape, Up shows `first` and Enter sends it. Once the host echoes it, Up shows `/clear`, and Enter starts a new
+/// conversation.
+#[gpui::test]
+fn a_set_aside_typed_clear_still_runs_farhelms_clear(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(vec![user_prompt("first")], None, Vec::new()),
+        settings(),
+    ));
+    h.choose();
+    h.type_in("/clear");
+    keys(h.cx, "escape");
+    assert!(!h.menu_open(), "the premise: Escape closed the menu");
+    keys(h.cx, "up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("first"),
+        "the premise: Up recalled the sent prompt"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt("first")]);
+    h.send(user_prompt("first"));
+    keys(h.cx, "up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/clear"),
+        "the premise: the set-aside draft is in the history"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+}
+
+/// Why: a pick the menu lost with the link stands only over the draft it was lost over, and the history keeps text and
+/// its record alone. A set-aside draft keeps no lost pick, so once it is recalled from the history its typed `/clear`
+/// is Farhelm's again rather than a refusal or the agent's command (R-F8PMQ, R-51AQN).
+///
+/// Spec: with a turn running, `keep` sent, a chip attached and the agent's `clear` picked with Down over the draft
+/// `/clear`, the link is lost and regained, losing the pick. Up shows `keep` and Enter sends it again with the chip.
+/// Up twice shows `/clear` with no lost pick over it, and Enter starts a new conversation.
+#[gpui::test]
+fn a_set_aside_draft_keeps_no_lost_pick_in_the_history(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.pick_agent_command("clear", "/clear");
+    h.lose_and_regain_the_link();
+    assert_eq!(
+        h.read(|view, cx| view.lost_pick(cx)),
+        Some(agent_clear_row()),
+        "the premise: the close lost the pick"
+    );
+    keys(h.cx, "up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("keep"),
+        "the premise: Up recalled the prompt on its way"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt_with("keep", &["/srv/keep"])]);
+    keys(h.cx, "up up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/clear"),
+        "the premise: the set-aside draft is in the history"
+    );
+    assert_eq!(h.read(|view, cx| view.lost_pick(cx)), None);
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+}
+
+/// Why: stepping back out of a walk puts the set-aside draft back in the editor, so it must not also go to the
+/// history, or every look at an old prompt would leave a copy of the draft behind (R-F8PMQ).
+///
+/// Spec: with `first` in the transcript and `my draft` typed, Up shows `first` and Down brings back `my draft`; the
+/// prompt history still holds `first` alone.
+#[gpui::test]
+fn stepping_back_out_of_a_walk_adds_nothing_to_the_history(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![user_prompt("first")], None, Vec::new()));
+    h.choose();
+    h.type_in("my draft");
+    keys(h.cx, "up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("first"),
+        "the premise: Up recalled the sent prompt"
+    );
+    keys(h.cx, "down");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("my draft")
+    );
+    assert_eq!(h.history(), ["first"]);
+}
+
+/// Why: a send the view refuses sends nothing, so the walk has not ended and the set-aside draft is still the one Down
+/// brings back; moving it to the history there would leave it in two places (R-F8PMQ, R-ATSYP).
+///
+/// Spec: with `first` in the transcript and `mine` typed, Up shows `first`; with the link down, Enter sends nothing
+/// and says the agent is not connected. Down brings back `mine`, and the prompt history holds `first` alone.
+#[gpui::test]
+fn a_refused_send_keeps_the_walk_and_its_draft(cx: &mut TestAppContext) {
+    use super::view::NOT_CONNECTED_TEXT;
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![user_prompt("first")], None, Vec::new()));
+    h.choose();
+    h.type_in("mine");
+    keys(h.cx, "up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("first"),
+        "the premise: Up recalled the sent prompt"
+    );
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty());
+    assert_eq!(
+        test_support::label(h.cx, REFUSAL_ID).as_deref(),
+        Some(NOT_CONNECTED_TEXT),
+        "the premise: the send was refused"
+    );
+    assert_eq!(h.history(), ["first"]);
+    keys(h.cx, "down");
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("mine"));
+}
+
+/// Why: the built-in side of the refused send above. A recalled `/clear` refused because the agent is not ready runs
+/// nothing, so the walk goes on over it and Down still brings back the draft (R-F8PMQ, R-QHC43).
+///
+/// Spec: with the agent starting, `/clear` typed and cleared with Ctrl+C, `mine` typed and Up recalling `/clear`,
+/// Enter sends nothing and says the agent is not ready. The prompt history holds `/clear` alone, and Down brings back
+/// `mine`.
+#[gpui::test]
+fn a_refused_built_in_keeps_the_walk_and_its_draft(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(in_phase(
+        DirectAgentPhase::Starting,
+        advertising(snapshot(Vec::new(), None, Vec::new()), settings()),
+    ));
+    h.choose();
+    h.type_in("/clear");
+    keys(h.cx, "ctrl-c");
+    h.type_in("mine");
+    keys(h.cx, "up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/clear"),
+        "the premise: Up recalled the cleared `/clear`"
+    );
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty());
+    assert_eq!(
+        test_support::label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
+        Some(NOT_READY_TEXT),
+        "the premise: `/clear` was refused"
+    );
+    assert_eq!(h.history(), ["/clear"]);
+    keys(h.cx, "down");
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("mine"));
+}
+
+/// Why: Ctrl+C over a recalled entry that reads empty (a held prompt of attachments alone) has no text to clear, so it
+/// interrupts the turn instead, and the walk must go on: the set-aside draft is still in the editor's keeping, not the
+/// history's (R-DBDAA, R-F8PMQ).
+///
+/// Spec: with a turn running and the host holding a prompt of one file and no text, `mine` typed and Up showing the
+/// held prompt's empty text, Ctrl+C interrupts the turn. The prompt history still holds just that empty entry, and
+/// Down brings back `mine`.
+#[gpui::test]
+fn ctrl_c_over_an_empty_recalled_entry_keeps_the_walk(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(holding_prompts(
+        snapshot(Vec::new(), turn_one(), Vec::new()),
+        vec![farhelm_proto::direct_agent::QueuedPrompt {
+            id: 1,
+            text: String::new(),
+            attachments: vec!["/srv/up/f.txt".into()],
+        }],
+    ));
+    h.choose();
+    h.type_in("mine");
+    keys(h.cx, "up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some(""),
+        "the premise: Up shows the held prompt's empty text"
+    );
+    keys(h.cx, "ctrl-c");
+    assert_eq!(h.sent(), [(DirectAgentInput::CancelTurn, true)]);
+    assert_eq!(h.history(), [""]);
+    keys(h.cx, "down");
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("mine"));
+}
+
+impl Harness<'_> {
     /// Clear a typed `/model ` with Ctrl+C, so the prompt history holds it as a cleared draft, then attach one file and
     /// type `draft` beside it, and walk Up onto the cleared `/model `. Leaves the walk on that entry, with the menu
     /// closed, as a recalled bare setting command reachable without any agent text.
@@ -5788,8 +6271,9 @@ impl Harness<'_> {
 /// touching the kept draft).
 ///
 /// Spec: with `/model ` cleared by Ctrl+C, a chip attached and `my long draft` typed, Up recalls `/model ` and Enter
-/// fills it (nothing is sent); Down brings back `my long draft`, the UI session still keeps `my long draft` with the
-/// chip, and a view made again for the session, without another edit, opens on `my long draft` with the chip.
+/// fills it (nothing is sent); Down brings back `my long draft`, which the prompt history does not hold (the fill did
+/// not end the walk), the UI session still keeps `my long draft` with the chip, and a view made again for the session,
+/// without another edit, opens on `my long draft` with the chip.
 #[gpui::test]
 fn a_setting_filled_during_a_walk_leaves_the_kept_draft_alone(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -5828,6 +6312,11 @@ fn a_setting_filled_during_a_walk_leaves_the_kept_draft_alone(cx: &mut TestAppCo
         h.read(|view, cx| view.draft(cx)).as_deref(),
         Some("my long draft"),
         "Down past the newest entry brought the draft back"
+    );
+    assert_eq!(
+        h.history(),
+        ["/model "],
+        "the fill left the walk going, so the draft is not also in the history"
     );
     assert_eq!(
         kept(&mut h),
@@ -6129,7 +6618,7 @@ fn down_after_a_restart_brings_back_the_draft_a_failed_run_left_mid_walk(cx: &mu
 ///
 /// Spec: with a turn running and the host holding `queued prompt`, `my long draft` typed and Up showing `queued
 /// prompt`, the host's queue empties (another viewer took the prompt back). Down brings back `my long draft`, which
-/// the UI session keeps.
+/// the UI session keeps and the prompt history, now empty, does not hold.
 #[gpui::test]
 fn down_brings_back_the_draft_when_the_walked_held_prompt_goes(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -6157,6 +6646,46 @@ fn down_brings_back_the_draft_when_the_walked_held_prompt_goes(cx: &mut TestAppC
         "Down ended the walk and brought the user's draft back"
     );
     assert_eq!(h.kept_draft(), Some(("my long draft".into(), Vec::new())));
+    assert!(
+        h.history().is_empty(),
+        "stepping back put the draft in the editor, not the history"
+    );
+}
+
+/// Why: the Up side of the case above. With the history emptied under the walk, Up also steps back out to the draft,
+/// through its own branch of the walk, and must add nothing to the history either (R-F8PMQ).
+///
+/// Spec: with a turn running and the host holding `queued prompt`, `my long draft` typed and Up showing `queued
+/// prompt`, the host's queue empties. Up brings back `my long draft`, which the UI session keeps, and the prompt
+/// history stays empty.
+#[gpui::test]
+fn up_brings_back_the_draft_when_the_walked_held_prompt_goes(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(holding_prompts(
+        snapshot(Vec::new(), turn_one(), Vec::new()),
+        queue(&["queued prompt"], 1),
+    ));
+    h.choose();
+    h.type_in("my long draft");
+    keys(h.cx, "up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("queued prompt"),
+        "the premise: Up shows the prompt the host holds"
+    );
+    h.send(retracted(&[], 1, 1));
+    assert!(
+        h.history().is_empty(),
+        "the premise: the history emptied under the walk"
+    );
+    keys(h.cx, "up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("my long draft"),
+        "Up ended the walk and brought the user's draft back"
+    );
+    assert_eq!(h.kept_draft(), Some(("my long draft".into(), Vec::new())));
+    assert!(h.history().is_empty());
 }
 
 /// Why: the neighbor of the walk case above. With no walk the editor's own text is the draft, and a late upload after
@@ -14583,8 +15112,8 @@ fn a_paste_from_another_program_over_a_written_name_ends_its_record(cx: &mut Tes
 /// (R-F8PMQ: a walk never touches the kept draft).
 ///
 /// Spec: with `/evil` U+202E `cmd old` in the transcript and `mine` typed, Up shows `/evil<U+202E>cmd old`; select all,
-/// paste that same text, and Down: the walk has ended, so the editor keeps `/evil<U+202E>cmd old`, and a view made
-/// again opens on that same text.
+/// paste that same text, and Down: the walk has ended, so the editor keeps `/evil<U+202E>cmd old`, the prompt history
+/// holds the entry and then `mine` (R-F8PMQ), and a view made again opens on that same text.
 #[gpui::test]
 fn a_paste_over_a_walked_entry_ends_the_walk_as_an_edit_does(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -14614,6 +15143,11 @@ fn a_paste_over_a_walked_entry_ends_the_walk_as_an_edit_does(cx: &mut TestAppCon
         h.read(|view, cx| view.draft(cx)).as_deref(),
         Some(shown),
         "the paste ended the walk, so Down left the entry"
+    );
+    assert_eq!(
+        h.history(),
+        [shown, "mine"],
+        "the draft the walk set aside went to the history"
     );
     h.remount();
     h.attach(advertising(snapshot(Vec::new(), None, Vec::new()), meta));

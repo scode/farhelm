@@ -324,10 +324,10 @@ typed text either: until its leading name is edited or what is typed after it br
 sends it to the agent again as a prompt unless a drawn menu's highlighted row is run instead or Enter refuses the menu's
 pick as R-51AQN says (a hidden menu's arrow pick, a withdrawn pick Farhelm's `/clear` would stand in for, or an arrow's
 pick the agent withdrew before a shown frame drew it highlighted), even when its text is exactly `/clear` or names
-another built-in, with a command name it escaped read back as R-51AQN says; a draft cleared with Ctrl+C comes back as
-the text it was, typed unless Farhelm wrote its name (R-51AQN). Only with neither draft text nor completed attachments
-does Enter answer a waiting permission request with the option Up and Down picked (R-N40W8). A completed attachment
-alone is a prompt for Enter, sent as above.
+another built-in, with a command name it escaped read back as R-51AQN says; a draft cleared with Ctrl+C or saved on
+leaving a history walk comes back as the text it was, typed unless Farhelm wrote its name (R-51AQN). Only with neither
+draft text nor completed attachments does Enter answer a waiting permission request with the option Up and Down picked
+(R-N40W8). A completed attachment alone is a prompt for Enter, sent as above.
 
 enforced_by: test:tests.rs::enter_sends_and_shift_enter_breaks_the_line,
 test:tests.rs::a_hidden_agent_clear_never_runs_the_builtin,
