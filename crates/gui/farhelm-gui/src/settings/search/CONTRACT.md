@@ -1,6 +1,6 @@
 +++
 summary = "Settings search: live query filtering across Settings sections, controls, and keywords."
-depends = ["crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/desktop","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-input-mapping"]
+depends = ["crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/ntfy","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/desktop","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-input-mapping"]
 implements = ["settings-and-preferences","direct-agents","feedback-announcements-help","keyboard-focus","desktop-chrome-and-ui"]
 implements_rules = ["R-G9KB0"]
 

@@ -1,6 +1,6 @@
 +++
 summary = "The helm-supervisor wire protocol (hello and skew, framing, multiplexing and flow control, request/reply and upcall vocabulary, TCP relay and file-read channels, session identity types, the rule that every wire type exists once, here) and the disposable-environment vocabulary (ProviderKind static policy, recipe shapes and validation grammar)."
-exports = ["crates/farhelm-proto/src/grid","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
+exports = ["crates/farhelm-proto/src/grid","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/farhelm-proto/src/ntfy"]
 implements = ["durability-and-upgrades","hosts-connection","agent-cli-core","security","environments-recipes","environments-credentials","environments-containers","tensorlake-hosts","checkouts","open-url-and-tunnels","session-identity","hosts-ui","environments-sandbox-sessions","terminal-core","direct-agents","session-view","sessions-restart","sessions-lifecycle","session-list","session-status-row","sessions-delete","destructive-consent","harness-grok","agent-integration","notifications-notices","hosts-provisioning"]
 mixed = ["crates/farhelm-proto/src","crates/farhelm-proto/src/ui_channel"]
 
@@ -69,10 +69,10 @@ reason = "63 rule summaries come to 9.8 KB, over the 2.5 KB summary cap for a mo
 
 What the helm, the supervisor and the other crates may rely on from the shared protocol crate: the hello and version
 skew, framing and flow control on the one connection per host, the session identity types, the environment-host
-heartbeat, browser forwarding, and the recipe vocabulary. The grid stream, the direct-agent stream, the GUI's API types
-and the launch vocabulary are the exported children `src/grid`, `src/direct_agent`, `src/gui_api` and `src/launch`.
-Several rules here describe how the helm or the supervisor use the protocol; they live here because both ends must agree
-on them.
+heartbeat, browser forwarding, and the recipe vocabulary. The grid stream, the direct-agent stream, the GUI's API types,
+the launch vocabulary and the ntfy/blocked-agent instruction shapes are the exported children `src/grid`,
+`src/direct_agent`, `src/gui_api`, `src/launch` and `src/ntfy`. Several rules here describe how the helm or the
+supervisor use the protocol; they live here because both ends must agree on them.
 
 ## Summary
 

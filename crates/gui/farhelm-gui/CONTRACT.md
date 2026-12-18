@@ -1,6 +1,6 @@
 +++
 summary = "The GPUI desktop GUI: bootstrap and quit, window root and main view, sidebar frame, assets, the test harness and screenshot goldens; INTERNALS holds how the foundation children fit together and the GPUI cookbook."
-depends = ["crates/farhelm-helm-client","crates/farhelm-proto/src/gui_api","crates/gui/farhelm-grid-model","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-input-mapping"]
+depends = ["crates/farhelm-helm-client","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/ntfy","crates/gui/farhelm-grid-model","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-input-mapping"]
 wire_depends = ["crates/farhelm-helm/src/ui_channel"]
 exports = ["crates/gui/farhelm-gui/src/desktop"]
 implements = ["helm-connection","desktop-chrome-and-ui","security","keyboard-focus","session-view","hosts-ui","terminal-tabs","direct-agents","launcher-flow","terminal-core","templates-quick-launch"]

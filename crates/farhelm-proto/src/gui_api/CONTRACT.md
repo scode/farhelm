@@ -51,11 +51,6 @@ tag = "move"
 reason = "notice shape served and pushed to the GUI"
 
 [[owns]]
-path = "crates/farhelm-proto/src/ntfy.rs"
-tag = "move"
-reason = "ntfy settings read/write shapes"
-
-[[owns]]
 path = "crates/farhelm-proto/src/open_extensions.rs"
 tag = "move"
 reason = "download-opening allowlist shared by helm and settings UI"
