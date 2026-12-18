@@ -100,3 +100,78 @@ Skipped:
   Codex and let it answer." The old wording spoke of "the session's agent wrapper": that assumed every launch has a
   wrapper, and the launcher calls the field "Wrapper prefix". That was a text-only change, so the spec review was not
   repeated.
+
+### Landing
+
+#### What else landed, and how it met this plan
+
+The plan's one PR (#5684) merged second of three plans in this round. The other two, landed just before and just after
+it, both change the prompt box of a directly integrated agent session (when the back-in-the-editor warning goes away,
+and keeping an unsent draft when you leave history browsing). They share no code or rule with Codex custom-command
+launches. While the PR waited, main also gained plan-queue bookkeeping and two other PRs: #5682, which moved where the
+spec keeps the rules for ntfy notifications and changed no code, and #5683, which changed where focus goes when you
+cancel Checkout Trash's "Delete all" confirmation. Neither touches the supervisor's launch code or a rule this plan
+relies on. The rebase changed nothing in the PR's own code; only TODO.md needed both sides kept. Neither side changed
+the wire protocol or a database schema.
+
+#### Fixes the landing made
+
+One code comment, corrected. The comment on the supervisor function that finds a profile's Codex folder from the login
+shell still said only old development-build profiles reach it. After this plan, every Codex custom command does, so a
+reader trusting the comment could have removed the code that every Codex custom command now relies on for its
+conversation hooks and custom endpoint. It now names custom commands as the ordinary caller. It was closed locally, with
+no delta review: a comment-only change, after which the spec consistency check still showed 0 errors and no new
+warnings, and no file became subject to a new spec rule.
+
+#### Reviews at landing
+
+The spec-compliance review ran again at landing, because main had gained a spec change and the round has three plans.
+The rules this plan touches were split across three reviewers. Outcome: the one comment above to fix, otherwise
+compliant. Every rule edit is one the plan listed, and the ones that needed your approval match your 2026-12-17
+decisions, which the spec history records as replacing, for custom commands only, your 2026-12-14 decision that a Codex
+launch whose Codex folder cannot be asked fails visibly instead of falling back to the login shell's folder. Their notes
+needing no action:
+
+- The Codex docs page is still untrue about custom commands; the plan's docs note covers it for the next refresh.
+- Two optional wording tweaks: one sentence in the Codex rules still compares to "a home the probe does not see", which
+  no longer refers to anything, and another still describes where the profile goes in words that now fit only structured
+  launches. Both are still true as written.
+- The new end-to-end test could also be listed as covering the custom-command and session-creation rules.
+- The notice that a session's conversation hook has not reported tells custom-command users to check `{farhelm_args}`; a
+  moved `CODEX_HOME` is now another cause it does not mention. You accepted this gap without a warning.
+
+The landing monitor's own cross-plan review, and an independent second reviewer, found no interaction between this plan
+and the other two, #5682 or #5683.
+
+#### Things you should know
+
+Nothing in the report was made untrue by the landing. The landing's comment fix is the only thing its review added to
+the executor's clean spec review, which ran before the rebase. The landing changed no in-app wording, so the user-facing
+text review did not run again. The report's notes stand: the new accepted gap for custom commands that end up in a
+different Codex folder, the ordinary "command not found" exit for a missing program, and the docs page awaiting a
+refresh.
+
+#### Checks
+
+The round's three plans were checked together, stacked in landing order, so these checks cover each plan's own PR and
+the merged prompt-box code at the top of the stack.
+
+Checks run now, on the stacked PRs before and again after the landing fixes: `python3 -B scripts/spec-for check` (0
+errors), `cargo fmt --check`, `dprint check` on the changed files, `python3 releasing/check-changelog.py format`, and
+`python -B scripts/check-test-sleeps.py` (325 delays inspected, none lacking a rationale). On the test worker:
+`cargo clippy -p farhelm-gui --all-targets -- -D warnings` before the fixes, and
+`cargo clippy -p farhelm-gui -p farhelm-supervisor --all-targets -- -D warnings` after them (both clean); and the
+direct-agent tests of the desktop app through `python3 scripts/record-test-run.py`
+(`cargo nextest run -p farhelm-gui --lib -E 'test(/direct_agent::/)'`), which cover both prompt-box plans' tests on the
+hand-merged code: recorder run 25fe200f before the fixes and 13296a6b after them, 465 passed each time.
+
+Reused: the executors' test runs listed in each report. For `clear-put-back-banner-on-replace` and
+`codex-profile-custom-commands` the rebase changed nothing in their own code, what main gained touches neither the agent
+prompt box nor the supervisor's launch code, and the landing fixes changed only a rule sentence (the first prompt-box
+plan) and a code comment (the Codex plan), so those runs still cover them; the prompt-box plan's tests also ran again
+above. For `save-draft-on-history-walk-exit` the merge with the other prompt-box plan changed its code, so the
+direct-agent runs above replace its executor's run for the merged result.
+
+Skipped: every other Rust, JavaScript, desktop-bundle, installer and provisioning test, and the screenshot goldens. The
+prompt-box plans change one view's in-memory state, covered by its tests above, and draw nothing new; the Codex plan's
+launch path is covered by its executor's unit and end-to-end runs, which the landing's comment fix does not affect.
