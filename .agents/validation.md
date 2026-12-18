@@ -175,13 +175,14 @@ systemd or SSH substrate ran.
   failures, the terminal host's own client stopping it), in-process tests of its event loop and start, golden fixtures
   of every version-1 frame (`tests/golden/v1/`) with the shared connection frames compared byte for byte against the
   terminal host's codec and every other kind checked inside the agent host's reserved ranges and refused by every
-  terminal host version's codec, and property tests of the codec and of the journal against a model. Seconds (the
-  journal model's property test is the longest, about 20 s in a debug build). Part of the workspace nextest run. As for
-  the terminal host, run it under nextest, or under libtest with one test thread. Its entry in the CLI,
-  `farhelm internal agent-host` (no version lock held, a start while the version is held exclusively, the joined
-  `--socket=<path>` refused, and the test-state sweep ending a real agent host), is
-  `cargo nextest run -p farhelm --test agent_host_entry`, through the recorder the same way; part of the workspace
-  nextest run.
+  terminal host version's codec, property tests of the codec and of the journal against a model, and a check that the
+  resource table and the `Error` bound in `CONTRACT.md` match the code's constants (`tests/spec_bounds.rs`). Seconds
+  (the journal model's property test is the longest, about 20 s in a debug build). Part of the workspace nextest run;
+  the focused macOS CI job runs it too, in its terminal host step. As for the terminal host, run it under nextest, or
+  under libtest with one test thread. Its entry in the CLI, `farhelm internal agent-host` (no version lock held, a start
+  while the version is held exclusively, the joined `--socket=<path>` refused, and the test-state sweep ending a real
+  agent host), is `cargo nextest run -p farhelm --test agent_host_entry`, through the recorder the same way; part of the
+  workspace nextest run, and run by the focused macOS CI job beside the crate's suite.
 - `python3 scripts/record-test-run.py --runner nextest --kind development --selection 'terminal host spawning, client, discovery and cleanup' --concurrency '4 nextest slots; retries 0' -- cargo nextest run -p farhelm-supervisor -p farhelm-teststate -p farhelm --lib --test terminal_host_spawn --test terminal_host_client --test terminal_host_stop --test terminal_host_registry -E 'test(/^hosts::/) | binary(terminal_host_spawn) | binary(terminal_host_client) | binary(terminal_host_stop) | binary(terminal_host_registry)'`
   — the supervisor's side of terminal hosts and the harnesses' cleanup of them. The supervisor's `hosts::` unit tests
   cover the private socket directory, the socket path bound against macOS's 104-byte limit, the client tag's golden
@@ -1086,10 +1087,11 @@ systemd or SSH substrate ran.
   uninstall stop's own tests are part of `uninstall::` above). After the uninstall acceptance, in a step of its own that
   runs whatever the steps before it did (so that a host failure cannot hide that gate), it runs the terminal host's
   whole test suite, `cargo nextest run -p terminal-host`, the host's entry test in the CLI,
-  `cargo nextest run -p farhelm --test terminal_host_entry`, and the supervisor's spawning, its client, its host
-  terminal runtime, discovery, the test-state cleanup and the command that stops a state directory's hosts (the
-  `terminal host spawning, client, discovery and cleanup` selection above with `--test terminal_host_runtime` and
-  `| binary(terminal_host_runtime)` added).
+  `cargo nextest run -p farhelm --test terminal_host_entry`, the agent host's whole test suite and its entry test
+  (`cargo nextest run -p agent-host` and `cargo nextest run -p farhelm --test agent_host_entry`), and the supervisor's
+  spawning, its client, its host terminal runtime, discovery, the test-state cleanup and the command that stops a state
+  directory's hosts (the `terminal host spawning, client, discovery and cleanup` selection above with
+  `--test terminal_host_runtime` and `| binary(terminal_host_runtime)` added).
 - `scripts/test-provision-centos.sh` — the x86_64 Linux release gate boots a systemd CentOS Stream 9 container and makes
   the helm provision it over ssh, which is the only coverage of a helm installing onto a distribution other than its
   own. Needs docker and `musl-tools`: the payload it pushes is the release's musl-static `farhelm`, because the
