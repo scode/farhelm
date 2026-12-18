@@ -94,3 +94,78 @@ the direct-agent session pane's in-memory state.
   corrected locally. The review found the PR clean, with notes only. Acting on two of them, I updated a stale doc
   comment describing when the warning clears and shortened the changelog entry. Both were text changes, checked locally,
   and neither brought any new spec rule into scope, so no second review was needed.
+
+### Landing
+
+#### What else landed, and how it met this plan
+
+The plan's one PR (#5685) merged first of three plans in this round. The other two landed right after it:
+`codex-profile-custom-commands`, which changes how Codex custom commands launch and shares nothing with this plan, and
+`save-draft-on-history-walk-exit`, which changes the same moments this plan handles. Both plans act when you leave
+history browsing in a directly integrated agent's prompt box. This plan makes the back-in-the-editor warning go away
+then; the other keeps the draft you had typed before pressing Up in the prompt history instead of discarding it. Since
+this plan landed first, combining the two needed no change to its PR (beyond the landing's own rule fix below); the two
+were merged by hand in the other plan's PR (its landing notes say how).
+
+While the PR waited, main gained queue bookkeeping and two other changes: #5682, which reorganized the spec for
+notification settings and touched no code, and #5683, which changed where focus goes when you cancel Checkout Trash's
+"Delete all" confirmation. Neither touches the agent prompt box or a rule this plan relies on. The rebase changed
+nothing in the PR's own code; only TODO.md needed both sides kept. Neither side changed the wire protocol or a database
+schema.
+
+#### Fixes the landing made
+
+One sentence in the rule this plan rewrote (R-A70GF). It said the warning goes once the prompt box holds neither text
+nor attached files. During history browsing, though, the text that counts is the draft held aside, not the entry on
+screen: removing the last attached file mid-browse clears the warning only when that held-aside draft is empty, which is
+what the code and an existing test already do. The rule now says so. The fix was small enough that it needed no second
+review: the spec consistency check still showed 0 errors and no new warnings, and no file came under any new rule.
+
+#### Reviews at landing
+
+The spec-compliance review ran again at landing, because main had gained a spec change and the round has three plans.
+One reviewer covered the rebased PR, what main gained and the round's other two plans. Outcome: the one sentence above
+to fix, otherwise compliant. The rule edits match what you approved at planning, and the gap you accepted (replacing the
+whole returned prompt in one step outside history browsing keeps the warning) is recorded as decided. Its notes needing
+no action: the PR adds a size exception for the contract summary (the report explains it), and with the other prompt-box
+plan landed, a returned prompt held aside during browsing goes to the prompt history rather than being discarded, which
+breaks no rule here.
+
+The landing monitor's own cross-plan review, and an independent second reviewer, found no interaction with #5682, #5683
+or the Codex plan, and checked the hand merge with the other prompt-box plan (see that plan's notes).
+
+#### Things you should know
+
+One thing in the report became untrue in this same round. The report says that running a recalled `/model` or `/effort`
+from the history, or pasting over a recalled entry's escaped command name, discards the returned prompt held aside.
+Since `save-draft-on-history-walk-exit` landed, that prompt's text (not its attached files) goes to the prompt history
+instead, where Up brings it back, and the warning still goes away. Where the warning also counted other prompts handed
+back, the count that remains names only those others, not the returned prompt that just moved to the history. Ctrl+C
+over a returned prompt already behaved that way; no follow-up proposed.
+
+The report's other notes stand, including the untestable redraw safeguard after an identical paste.
+
+#### Checks
+
+The round's three plans were checked together, stacked in landing order, so these checks cover each plan's own PR and
+the merged prompt-box code at the top of the stack.
+
+Checks run now, on the stacked PRs before and again after the landing fixes: `python3 -B scripts/spec-for check` (0
+errors), `cargo fmt --check`, `dprint check` on the changed files, `python3 releasing/check-changelog.py format`, and
+`python -B scripts/check-test-sleeps.py` (325 delays inspected, none lacking a rationale). On the test worker:
+`cargo clippy -p farhelm-gui --all-targets -- -D warnings` before the fixes, and
+`cargo clippy -p farhelm-gui -p farhelm-supervisor --all-targets -- -D warnings` after them (both clean); and the
+direct-agent tests of the desktop app through `python3 scripts/record-test-run.py`
+(`cargo nextest run -p farhelm-gui --lib -E 'test(/direct_agent::/)'`), which cover both prompt-box plans' tests on the
+hand-merged code: recorder run 25fe200f before the fixes and 13296a6b after them, 465 passed each time.
+
+Reused: the executors' test runs listed in each report. For `clear-put-back-banner-on-replace` and
+`codex-profile-custom-commands` the rebase changed nothing in their own code, what main gained touches neither the agent
+prompt box nor the supervisor's launch code, and the landing fixes changed only a rule sentence (the first prompt-box
+plan) and a code comment (the Codex plan), so those runs still cover them; the prompt-box plan's tests also ran again
+above. For `save-draft-on-history-walk-exit` the merge with the other prompt-box plan changed its code, so the
+direct-agent runs above replace its executor's run for the merged result.
+
+Skipped: every other Rust, JavaScript, desktop-bundle, installer and provisioning test, and the screenshot goldens. The
+prompt-box plans change one view's in-memory state, covered by its tests above, and draw nothing new; the Codex plan's
+launch path is covered by its executor's unit and end-to-end runs, which the landing's comment fix does not affect.
