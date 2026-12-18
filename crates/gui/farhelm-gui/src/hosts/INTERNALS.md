@@ -57,8 +57,10 @@ these rules add to.
 - R-VJ0D4: Beyond R-WTKZZ, the Credentials section (`HostKind::offers_credentials`, after Permissions) and the checkout
   folder field live for the whole dialog, each with Discard and Save in the pinned footer acting only on the draft shown
   and an unsaved dot on its sidebar button; both save under the host key and hold close while saving, and a dismissal
-  asks naming the unsaved sections; Credentials binds saves to the opened host identity, updates only untouched choices
-  on push, and reports committed save separately from confirmed delivery (known gap in detail).
+  (other than Escape closing a field open on Connection) with unsaved changes (a typed Destination or Alias, a folder,
+  credential choices) asks once naming those sections, and its Discard closes only while no field, folder or credentials
+  save is out and nothing unnamed became unsaved; Credentials binds saves to the opened host identity, updates only
+  untouched choices on push, and reports committed save separately from confirmed delivery.
 
 **The local host without a supervisor**
 
@@ -216,20 +218,29 @@ the Checkouts card heading while the host has a folder of its own, keeping the f
 
 **Save** runs as `Work::Save` under the host's operation key and draws busy, not disabled, while it is out. While it
 runs, both of the dialog's close controls and Escape leave Host settings open: they go through the same dismissal hook
-as Escape (R-KB711, R-DBKX9) instead of removing the layer directly; the folder's save out holds them the same way. With
-no save out, a dismissal while the user has changed choices so that they differ from the stored ones, or has typed a
-checkout folder not yet saved, stays and asks once (R-DBKX9), naming Checkouts, Credentials or both as they stood when
-it opened (R-CYFE7): Keep editing keeps the dialog and its drafts, Discard closes it. The question offers no Save, so
-what a save says (delivery, or why a folder was refused) is read on its page. One other draft still goes without asking
-when the dialog closes: a close control passes an open Destination or Alias field and drops what was typed there, and so
-does Escape on another section when that field stayed open there because its save was refused after the user switched
-away (R-48RSY). That is a known gap against R-DBKX9 (an editor leaving an unsaved draft asks first), not intended
-behavior: the close-control case predates the Credentials section, and both are left for a separate decision. Each
-choice is its own draft, so a host push replaces the choices the user has not touched and keeps the ones they have
-(R-67WK1). While a save is out the drafts stay the ones being sent and its reply reloads them. The section sends as
-`expected_identity` the `HostView.identity` it opened with, never a later push's (R-KRECB). Once a push shows a
-different identity, Save sends nothing for the rest of that opening, even if the first identity returns, and the outcome
-line says to reopen Host settings; a save already out still reports its own result (R-97RYH).
+as Escape (R-KB711, R-DBKX9) instead of removing the layer directly; the folder's save out, and a Destination or Alias
+save out, hold them the same way. With no save out, Escape while a Destination or Alias field is open on the shown
+Connection section closes only that field. Any other dismissal while something is unsaved stays and asks once (R-DBKX9).
+Unsaved means a Destination or Alias field the user has typed into whose text differs from the stored value, choices
+changed so that they differ from the stored ones, or a checkout folder typed and not saved. An open field the user has
+not typed into, or whose text matches the stored value, is not unsaved and closes with the dialog. A field that stayed
+open on Connection because its save was refused after the user switched away (R-48RSY) still holds what was typed, so
+Escape on another section asks about it like a close control does. The question names Connection, Checkouts and
+Credentials, whichever were unsaved when it opened, in sidebar order through one pattern for every combination
+(R-CYFE7), and says that discarding closes Host settings and drops those changes but does not cancel a save already
+sent: a Destination save that timed out can still be applied by the helm afterwards (R-MBSGY), so the question never
+promises that the host keeps its current value. Keep editing keeps the dialog, the section shown and the drafts. Discard
+closes the dialog only while no Destination, Alias, folder or credentials save is out and nothing it did not name has
+become unsaved; otherwise the dialog stays open and the next dismissal asks again. A switch's save is not one the dialog
+waits for, as it never held a close. One of those saves that starts while the question is open (a press that reached a
+Save before the question was drawn) closes the question, leaving the dialog, the section shown and the drafts as Keep
+editing does, so its outcome, a refusal included, stays readable on its page. The question offers no Save, so what a
+save says (delivery, or why a folder or field was refused) is read on its page. Each choice is its own draft, so a host
+push replaces the choices the user has not touched and keeps the ones they have (R-67WK1). While a save is out the
+drafts stay the ones being sent and its reply reloads them. The section sends as `expected_identity` the
+`HostView.identity` it opened with, never a later push's (R-KRECB). Once a push shows a different identity, Save sends
+nothing for the rest of that opening, even if the first identity returns, and the outcome line says to reopen Host
+settings; a save already out still reports its own result (R-97RYH).
 
 Report a committed save separately from its delivery result (R-KRECB). Say sent only on confirmed delivery, show the
 reason when an attempt fails and leave pending or unconfirmed delivery explicit regardless of the current connection
@@ -251,7 +262,14 @@ test:settings/tests.rs::the_footers_discard_puts_back_what_the_host_stores,
 test:settings/tests.rs::a_press_held_across_a_page_switch_saves_and_discards_nothing,
 test:settings/tests.rs::an_unsaved_folder_asks_before_a_close_discards_it,
 test:settings/tests.rs::use_default_sits_on_the_checkouts_card_heading,
-test:settings/tests.rs::escape_on_another_page_passes_a_refused_field, review
+test:settings/tests.rs::escape_on_another_page_asks_about_a_refused_field,
+test:settings/tests.rs::a_close_control_asks_before_dropping_a_typed_connection_field,
+test:settings/tests.rs::the_close_question_names_every_combination_of_unsaved_sections,
+test:settings/tests.rs::every_combination_of_unsaved_sections_asks_about_exactly_those,
+test:settings/tests.rs::a_close_between_a_done_save_and_its_field_closing_does_not_ask,
+test:settings/tests.rs::a_timed_out_save_applied_under_the_question_still_discards,
+test:settings/tests.rs::discard_declines_what_the_question_did_not_cover,
+test:settings/tests.rs::a_save_started_under_the_question_takes_the_question_away, review
 
 ### R-PJQMQ: The app's sentence is the local host's only remedy
 
