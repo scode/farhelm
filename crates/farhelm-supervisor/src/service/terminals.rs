@@ -163,16 +163,16 @@ enum TabResolution {
 /// recovery card. Otherwise the refusal uses the row's terminal kind:
 ///
 /// - An entry marked [`LastOutcome::Interrupted`] (a host reboot, or an
-///   update that ended an old terminal) is told it ended while no
-///   supervisor was watching.
+///   earlier release's update that ended its old terminal) is told it ended
+///   while no supervisor was watching.
 /// - A host row's terminal host has ended (killed, or gone with the
 ///   machine), never started (a launch kept as a launching record), or may
 ///   run but is not held (an earlier host the claim-window fallback could
 ///   not read at this supervisor's start, or a replacement that could not
 ///   be confirmed ended). Where the host may run, a Restart may be refused
 ///   until the host is settled, or start without its history.
-/// - A row of the old kind ran in a tmux terminal an earlier release
-///   created, which this release ends at startup (`core::old_terminals`).
+/// - A direct agent's row has no agent host on this host, for the same
+///   reasons a terminal host row may have none.
 ///
 /// Each ends with the way out, per the session's own [`RestartOffer`]: a
 /// Restart of a session with no terminal starts the agent in a new
@@ -194,15 +194,11 @@ fn missing_terminal_message(
     match (outcome, kind) {
         (LastOutcome::Interrupted, _) => format!(
             "session {id} has no terminal: it ended while no supervisor was watching (a host \
-             reboot, or an update that ended an old terminal); {way_out}, in a new terminal"
+             reboot or a Farhelm update); {way_out}, in a new terminal"
         ),
         (_, TerminalKind::Host) => format!(
             "session {id} has no terminal on this host: its terminal host has ended, never \
              started, or could not be reached; {way_out}, in a new terminal"
-        ),
-        (_, TerminalKind::Tmux) => format!(
-            "session {id} has no terminal on this host: it ran in an old terminal, which an \
-             update of Farhelm ended; {way_out}, in a new terminal"
         ),
         (_, TerminalKind::AgentHost) => format!(
             "session {id}'s agent host is not on this host: it has ended, never started, or \
@@ -266,8 +262,8 @@ async fn agent_terminal(
     if let Some(terminal) = &entry.terminal {
         return Ok(terminal.clone());
     }
-    // The row's terminal kind words the refusal, taken as a host's when the
-    // row cannot be read (the wording that names no old terminal).
+    // The row's terminal kind words the refusal, taken as a terminal host's
+    // when the row cannot be read.
     let kind = sup
         .store
         .session(&entry.info.id)
@@ -530,10 +526,10 @@ mod tests {
     ///
     /// This is the sentence the browser shows when an interrupted session
     /// is opened, so its two claims are pinned: an `Interrupted` outcome
-    /// names its two causes (a host reboot, or an update that ended an old
-    /// terminal) and the restart-with-resume way forward, while every other
-    /// outcome says only that this host has no terminal, an old terminal's
-    /// with the same way forward. The
+    /// names its possible causes (a host reboot or a Farhelm update, as the
+    /// desktop card does, R-2DFP2) and the restart-with-resume way
+    /// forward, while every other outcome says only that this host has no
+    /// terminal. The
     /// negative assertion guards the regression this replaced — wording
     /// that stated the restart came "after the agent ended", an ordering
     /// R-RATX7 says the supervisor cannot know after a reboot.
@@ -543,10 +539,11 @@ mod tests {
             "s-1",
             &LastOutcome::Interrupted,
             RestartOffer::Resume,
-            TerminalKind::Tmux,
+            TerminalKind::Host,
         );
         assert!(
-            resumable.contains("host reboot") && resumable.contains("ended an old terminal"),
+            resumable.contains("a host reboot or a Farhelm update")
+                && !resumable.contains("old terminal"),
             "{resumable}"
         );
         assert!(
@@ -564,7 +561,7 @@ mod tests {
                 "s-1",
                 &LastOutcome::Interrupted,
                 offer,
-                TerminalKind::Tmux,
+                TerminalKind::Host,
             );
             assert!(text.contains("host reboot"), "{text}");
             assert!(
@@ -589,7 +586,7 @@ mod tests {
                 "s-1",
                 &other,
                 RestartOffer::NotCaptured,
-                TerminalKind::Tmux,
+                TerminalKind::Host,
             );
             assert!(
                 text.contains("has no terminal on this host"),
@@ -600,26 +597,13 @@ mod tests {
                 "{other:?} must not claim a reboot: {text}"
             );
         }
-        let old = missing_terminal_message(
-            "s-1",
-            &LastOutcome::Exited {
-                exit_code: Some(0),
-                annotation: None,
-            },
-            RestartOffer::Resume,
-            TerminalKind::Tmux,
-        );
-        assert!(
-            old.contains("old terminal") && old.contains("restart offers to resume"),
-            "an ended old session is told why and how to go on: {old}"
-        );
         for text in [
             resumable,
             missing_terminal_message(
                 "s-1",
                 &LastOutcome::Running,
                 RestartOffer::NotCaptured,
-                TerminalKind::Tmux,
+                TerminalKind::Host,
             ),
         ] {
             assert!(
@@ -643,7 +627,7 @@ mod tests {
     /// be reached, names no tmux, and offers to resume the conversation in
     /// a new terminal when the conversation was captured and points at
     /// replace otherwise; an `Interrupted` host session is told of a host
-    /// reboot as an old-kind one is.
+    /// reboot.
     #[farhelm_testtrace::test]
     fn a_host_session_without_a_terminal_is_told_its_host_ended() {
         for outcome in [

@@ -46,9 +46,8 @@ const BASE_PATH: [&str; 3] = ["/usr/local/bin", "/usr/bin", "/bin"];
 ///
 /// There is deliberately no tmux here. The supervisor runs every session in
 /// a terminal host and starts no tmux, so nothing the unit could name would
-/// be read. A unit an earlier release rendered still carries a
-/// `FARHELM_TMUX=` line until it is rendered again; the supervisor ignores
-/// it, and keeps it out of the sessions it starts.
+/// be read. A unit an earlier release rendered may still carry a
+/// `FARHELM_TMUX=` line until it is rendered again; nothing reads it.
 pub struct SupervisorUnitInputs<'a> {
     pub farhelm: &'a Path,
     pub state_dir: &'a Path,
@@ -69,9 +68,6 @@ pub struct SupervisorUnitInputs<'a> {
 /// own the durable sessions (each terminal's terminal host), and they live
 /// in the unit's control group, so restarting their manager must stop only
 /// the supervisor process rather than systemd's default whole control group.
-/// A private tmux server an earlier release left there survives a restart
-/// the same way, so the new supervisor's startup step can end it and sweep
-/// what it held (the supervisor's `service::core::old_terminals`).
 ///
 /// So is `UnsetEnvironment=` for the three session markers
 /// (`FARHELM_SESSION_ID`, `FARHELM_AGENT_ID`, `FARHELM_TAB_ID`). The kill

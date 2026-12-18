@@ -591,8 +591,9 @@ pub(crate) fn draw(
 // ---- Acting ----------------------------------------------------------------------------------------------------------
 
 /// The card sends Restart without stop consent. Its missing terminal gives the card no live process to ask about.
-/// The supervisor still checks for a live run, including a terminal published since the row was drawn. Failed cleanup
-/// of a legacy terminal can leave an untracked agent alive, the exception R-7DM9B accepts.
+/// The supervisor still checks for a live run, including a terminal published since the row was drawn.
+/// An agent still running in an earlier release's tmux server is invisible to that check
+/// (the accepted gap of R-A8JR4).
 /// The shown row supplies the guard while the current row still offers Restart on this card.
 fn restart_from_card(snapshot: Option<&ShownAction<menu::Actionable>>, cx: &mut App) {
     use session_list::environment::{self, Environment};

@@ -1,6 +1,6 @@
 +++
-summary = "Terminals across supervisor restarts: orderly-stop checkpoints, reload matching by tag and socket, unavailable handles, tab recovery, startup reclaim that never costs a live terminal after a database rollback, ending the old private tmux server."
-depends = ["crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store"]
+summary = "Terminals across supervisor restarts: orderly-stop checkpoints, reload matching by tag and socket, unavailable handles, tab recovery, startup reclaim that never costs a live terminal after a database rollback."
+depends = ["crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/store"]
 implements = ["durability-and-upgrades","terminal-core","terminal-tabs","direct-agents"]
 
 [[owns]]
@@ -14,41 +14,26 @@ tag = "move"
 reason = "startup reclaim of unattributed hosts; to service/core/host_handover/"
 
 [[owns]]
-path = "crates/farhelm-supervisor/src/service/core/old_terminals.rs"
-tag = "move"
-reason = "ending the old private tmux server at startup; to service/core/host_handover/"
-
-[[owns]]
 path = "crates/farhelm/tests/e2e/host_reclaim.rs"
-tag = "permanent"
-reason = "process-level test of this module through the real farhelm binary; stays in the CLI crate's tests"
-
-[[owns]]
-path = "crates/farhelm/tests/e2e/old_terminals.rs"
 tag = "permanent"
 reason = "process-level test of this module through the real farhelm binary; stays in the CLI crate's tests"
 
 [[allowance]]
 file = "INTERNALS.md"
 kind = "size"
-reason = "about 40 rules across three mechanisms (orderly stop and reload, re-adoption, startup reclaim, old tmux server) that move into this module later; splitting needs a module redesign"
+reason = "about 36 rules across three mechanisms (orderly stop and reload, re-adoption, startup reclaim) that move into this module later; splitting needs a module redesign"
 
 [[allowance]]
 file = "INTERNALS.md"
 kind = "summary"
-reason = "40 rule summaries come to 7.5 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
-
-[[allowance]]
-file = "CONTRACT.md"
-kind = "summary"
-reason = "16 rule summaries come to 3.1 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
+reason = "36 rule summaries come to 6.7 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 +++
 
 # Terminals across supervisor restarts
 
 What the rest of the supervisor and its users may rely on when a supervisor stops and another starts on the same state
-directory: which terminal history survives, what a host that cannot be used looks like, what the startup reclaim of
-orphaned hosts may and may not end, and what happens to sessions that ran in the old private tmux server.
+directory: which terminal history survives, what a host that cannot be used looks like, and what the startup reclaim of
+orphaned hosts may and may not end.
 
 ## Summary
 
@@ -84,18 +69,6 @@ orphaned hosts may and may not end, and what happens to sessions that ran in the
   the next start, and it never keeps the supervisor from starting.
 - R-2BBXB: A first stage that never finishes behind a wedged host can exceed the reclaim budget, so reclaiming it may
   take more than one start (known gap).
-
-**Sessions of the old private tmux server**
-
-- R-X6Y2C: A starting supervisor that holds its state directory's claim tries to end that directory's old private tmux
-  server (failures in R-VVMEA).
-- R-P7ADY: On reload every old-kind row has no terminal: a launching, running or stopping agent becomes interrupted (or
-  error by its sentinel) with one `OldTerminalEnded` notice (crash window in R-YWV5Y); an ended agent keeps its outcome.
-- R-YWV5Y: A timed-out sweep leaves the rest for Restart or Delete (the conversion commits anyway); a crash after the
-  commit can leave a row interrupted without its notice (accepted).
-- R-V5RB2: Every supervisor start marks every unresolved `old_terminal` notification resolved.
-- R-VVMEA: Any failure while ending the old terminals is logged and never fatal, so a Restart could start a second agent
-  beside one still running (accepted); the step's own work has one 15 s budget.
 
 ## Rules
 
@@ -233,50 +206,5 @@ review
 ### R-2BBXB: A wedged first stage can outlast the budget
 
 Its fence alone can take 40 seconds.
-
-enforced_by: review
-
-### R-X6Y2C: The old tmux server is ended
-
-The old private tmux server is from releases before terminal hosts. Removing the tmux build earlier releases installed
-is the provisioning area's.
-
-enforced_by:
-test:crates/farhelm/tests/e2e/old_terminals.rs::a_dead_old_agents_scoped_job_is_ended_and_the_session_restarts_in_a_host,
-test:crates/farhelm/tests/e2e/old_terminals.rs::with_no_server_the_old_rows_leftovers_and_files_are_cleaned_up
-
-### R-P7ADY: Old rows convert without looking their panes up
-
-The reload takes every old-kind row as having no terminal, in any state, without looking its recorded pane id up. A
-converted row is marked interrupted through `Transition::TerminalEnded`, beside the reboot conversion, unless its launch
-sentinel makes it an error; its launch artifacts are removed as a settled launch's are. Its `terminal_address` stays as
-stored, because the reservation settlement reads a recorded one as evidence that the launch happened.
-
-enforced_by:
-test:crates/farhelm/tests/e2e/old_terminals.rs::with_no_server_the_old_rows_leftovers_and_files_are_cleaned_up,
-test:crates/farhelm/tests/e2e/old_terminals.rs::a_dead_old_agents_scoped_job_is_ended_and_the_session_restarts_in_a_host
-
-### R-YWV5Y: The old-terminal conversion's windows
-
-A crash between the conversion's commit and the artifact removal and notice after it leaves the row interrupted without
-its notice, and its launch files for its Delete. It is startup-only and short, so accepted, like the reboot conversion's
-same window.
-
-enforced_by: review
-
-### R-V5RB2: Old-terminal warnings resolve at every start
-
-enforced_by:
-test:crates/farhelm/tests/e2e/old_terminals.rs::a_dead_old_agents_scoped_job_is_ended_and_the_session_restarts_in_a_host,
-test:crates/farhelm/tests/e2e/old_terminals.rs::with_no_server_the_old_rows_leftovers_and_files_are_cleaned_up
-
-### R-VVMEA: Ending the old terminals is never fatal
-
-The maintainer chose to start anyway and treat old sessions as ended, accepting that a Restart could then start a second
-agent beside one still running. The step's own work, the server's end and the sweeps (not the reload's host discovery
-between them), has one 15-second budget (`OLD_TERMINALS_DEADLINE`), half the 30 seconds the helm allows a supervisor it
-restarted during Update to come back (the helm provisioning's `ATTACH_TIMEOUT`).
-
-Why: the budget keeps a restarted supervisor well inside the time the helm waits for it to come back during Update.
 
 enforced_by: review

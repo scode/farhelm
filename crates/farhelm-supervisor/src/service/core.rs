@@ -68,12 +68,6 @@ pub(crate) use direct_agents::{
     check_failed_run, is_agent_launch_record, runs_direct, unreadable_direct_stop_refusal,
 };
 
-/// Ending the old terminals at startup: the private tmux server earlier
-/// releases ran sessions in, and what ran in it (see its own docs).
-mod old_terminals;
-
-use old_terminals::OldTerminals;
-
 /// The tracing target every event from this module and its `vendor` children
 /// uses: this module's own path.
 ///
@@ -4533,9 +4527,7 @@ async fn sweep_legacy_snapshots_dir(state_dir: &Path) {
 /// `supervisor.sock`, and `supervisor.lock` — none of which stage temp
 /// files this way — and `launch/` as a subdirectory; a prefix match keeps
 /// this sweep from ever needing to reason about entries that are not its
-/// concern at all. The old private tmux server's staged config writes
-/// beside it are the startup's ending of the old terminals to remove
-/// (`old_terminals`); earlier releases swept them here.
+/// concern at all.
 async fn sweep_running_version_temp_files(state_dir: &Path) {
     const TEMP_PREFIX: &str = ".running-version.tmp-";
     let mut entries = match tokio::fs::read_dir(state_dir).await {
@@ -4573,7 +4565,8 @@ async fn sweep_running_version_temp_files(state_dir: &Path) {
 /// `terminal` is `None` when this entry has no terminal this supervisor
 /// holds: reconstructed from a SQLite row whose host is gone or was never
 /// started (`Supervisor::reload_sessions`) — the restart-gap case
-/// PLAN_M2.md specifies — or whose old tmux terminal this start ended. A session created
+/// PLAN_M2.md specifies — including a row an earlier release ran in tmux,
+/// which the schema 42 upgrade left with no recorded terminal. A session created
 /// in this same process always gets `Some` immediately; nothing in a
 /// live process ever demotes an entry from `Some` to `None` after the
 /// fact — that would require noticing an already-open terminal died,
@@ -6727,16 +6720,6 @@ impl Supervisor {
         // Loaded once: only `seal_unless_other_sessions` sets the column,
         // through this same process's in-memory flag, and nothing clears it.
         let sealed = store.is_sealed().await?;
-        // The old terminals end here, before any session is reloaded: the
-        // private tmux server an earlier release ran sessions in is ended,
-        // and the reload below converts and sweeps the sessions that ran
-        // in it (`old_terminals`). Only the state directory's owner may
-        // end anything; one without the claim leaves it to the owner.
-        let old_terminals = if ownership.is_some() {
-            OldTerminals::end_private_server(&state_dir).await
-        } else {
-            OldTerminals::none()
-        };
 
         // Requests using `~` receive their own refusal when home is missing.
         // Identity reports can still work for the supervisor's other sessions.
@@ -6780,10 +6763,8 @@ impl Supervisor {
                 tabs: HashMap::new(),
                 direct: HashMap::new(),
             },
-            &old_terminals,
         )
         .await?;
-        drop(old_terminals);
 
         let work_start_seed = sessions
             .values()
@@ -6998,31 +6979,12 @@ impl Supervisor {
     /// bounded by the agent client's deadlines and waits for no first
     /// stage, and rows awaiting confirmation are rare, so they are looked
     /// up one after another.
-    ///
-    /// ## Old terminals
-    ///
-    /// A row whose agent ran in an old terminal (the private tmux server of
-    /// an earlier release) reloads with no terminal, in any state, and its
-    /// recorded address (a tmux pane id) is never looked up: the startup that
-    /// built `old` ended that server, or an earlier start did
-    /// (`old_terminals`). A live launch (launching, running, or with a stop
-    /// in flight) whose launch left no sentinel is converted to interrupted,
-    /// as a reboot converts it (`Transition::TerminalEnded`); one with a
-    /// sentinel takes the error, as anywhere else. Before the conversion
-    /// commits, `old` sweeps what those agents and the old tabs left; after
-    /// it, their launch artifacts are removed as a settled launch's are, each
-    /// gets its notice, and every old-terminal warning is resolved
-    /// ([`old_terminals::record_ended`]). An old row that had already ended
-    /// keeps its outcome and gets no notice; its last screen went with the
-    /// server. The recorded address stays: the reservation settlement below
-    /// reads a non-empty one as evidence that the launch happened.
     async fn reload_sessions_with_hosts(
         state_dir: &Path,
         store: &SessionStore,
         seams: &SupervisorSeams,
         may_write: bool,
         mut hosts: HostDiscovery,
-        old: &OldTerminals,
     ) -> anyhow::Result<(HashMap<String, Arc<SessionEntry>>, bool)> {
         // Startup-exclusive archive reconciliation (Design E): this runs
         // BEFORE any session is reloaded, so no runtime mutex — and in
@@ -7270,8 +7232,8 @@ impl Supervisor {
         let (mut row_hosts, earlier_hosts) =
             host_handover::attribute_host_rows(state_dir, hosts, &rows).await;
         // And every session's tabs in terminal hosts, whatever its agent's
-        // kind: a session whose old tmux agent this start ended can have
-        // them too. Each goes into its session's cell below. Tab hosts are
+        // kind: a session whose agent has no terminal can still have live
+        // tab hosts. Each goes into its session's cell below. Tab hosts are
         // never superseded: the rule looks at agent hosts only.
         let mut tab_hosts = host_tabs::adopt_tab_hosts(
             state_dir,
@@ -7279,10 +7241,6 @@ impl Supervisor {
             &rows.iter().map(|row| row.id.clone()).collect(),
         )
         .await;
-        // Old-kind rows this pass converts to interrupted, as `(session,
-        // generation, scoped)`, for the old terminals' sweep and notices
-        // (the docs' "Old terminals").
-        let mut converted: Vec<(String, i64, bool)> = Vec::new();
         // Two passes over the rows: decide every transition against the
         // freshly loaded outcomes, commit them together, then build the
         // map from what was COMMITTED (which may differ from what this
@@ -7322,10 +7280,6 @@ impl Supervisor {
             // even though their durable outcome skips reconciliation: an
             // existing host must remain reachable for Attach and for Delete.
             let found = match row.terminal_kind {
-                // An old terminal was ended at this start, or an earlier one
-                // (the docs' "Old terminals"): there is nothing to find, and
-                // its recorded address is never looked up.
-                TerminalKind::Tmux => None,
                 // A direct agent's runtime reads its host and decides its
                 // status itself (`direct_agents`); the reload infers
                 // nothing for it, and the observer records its exit.
@@ -7488,25 +7442,6 @@ impl Supervisor {
                         // the host.
                         if let Some(found) = found {
                             found_panes.insert(row.id.clone(), found);
-                        }
-                        continue;
-                    }
-                    // No sentinel, and an old terminal: a live launch is
-                    // interrupted, as a reboot interrupts it (the docs' "Old
-                    // terminals"); an ended one keeps its outcome.
-                    Ok(None) if row.terminal_kind == TerminalKind::Tmux => {
-                        if matches!(
-                            row.outcome,
-                            LastOutcome::Launching
-                                | LastOutcome::Running
-                                | LastOutcome::StopRequested
-                        ) {
-                            transitions.push((
-                                row.id.clone(),
-                                row.generation,
-                                Transition::TerminalEnded,
-                            ));
-                            converted.push((row.id.clone(), row.generation, row.launch_scoped));
                         }
                         continue;
                     }
@@ -7727,13 +7662,6 @@ impl Supervisor {
         // must survive for the next pass to retry against — cleaning them
         // up then would silently convert a real, still-unrecorded failure
         // into "no sentinel found" for good.
-        //
-        // What the old terminals left is swept first, so that a crash part
-        // way leaves the old rows live for the next start to convert and
-        // sweep again (`old_terminals`).
-        if may_write {
-            old.sweep(&seams.scopes, state_dir, &converted).await;
-        }
         let committed = if may_write && !transitions.is_empty() {
             match store.transition_many(transitions).await {
                 Ok(committed) => {
@@ -7763,21 +7691,6 @@ impl Supervisor {
         } else {
             HashMap::new()
         };
-        // The old rows this pass converted lose their launch artifacts, as a
-        // settled launch does, and get their notice; every old-terminal
-        // warning is resolved (`old_terminals::record_ended`).
-        if may_write {
-            let mut ended = Vec::new();
-            for (id, generation, _) in converted {
-                if committed.get(&id) == Some(&LastOutcome::Interrupted) {
-                    if cleanup_launch_artifacts(state_dir, store, &id, generation).await {
-                        cleaned_launches.insert(id.clone());
-                    }
-                    ended.push((id, generation));
-                }
-            }
-            old_terminals::record_ended(store, &ended).await;
-        }
         // Agent hosts a Restart replaced, which a crash left running (ended at
         // every reload, as decided during the terminal host's design on
         // 2026-11-02; `host_handover`'s "Superseded agent hosts"): judged on
@@ -7892,7 +7805,7 @@ impl Supervisor {
                         (None, Some(_)) => None,
                     }
                 }
-                TerminalKind::Tmux | TerminalKind::Host => None,
+                TerminalKind::Host => None,
             };
             sessions.insert(
                 row.id.clone(),
@@ -8147,15 +8060,7 @@ impl Supervisor {
             tabs: HashMap::new(),
             direct: HashMap::new(),
         };
-        Self::reload_sessions_with_hosts(
-            state_dir,
-            store,
-            seams,
-            may_write,
-            hosts,
-            &OldTerminals::none(),
-        )
-        .await
+        Self::reload_sessions_with_hosts(state_dir, store, seams, may_write, hosts).await
     }
 
     /// The options a reload adopts a host row's host with: reporting to the
@@ -8681,10 +8586,6 @@ impl Supervisor {
                 None => match self.store.session(&entry.info.id).await {
                     Ok(Some(row)) if row.generation == entry.generation => {
                         match row.terminal_kind {
-                            // This start ended the old terminals before the
-                            // reload (`old_terminals`): nothing of an old-kind
-                            // row runs any more.
-                            TerminalKind::Tmux => false,
                             // A direct agent's runtime says; without one
                             // nothing proves the agent ended.
                             TerminalKind::AgentHost => entry.direct.as_ref().is_none_or(|direct| {
@@ -8856,7 +8757,6 @@ impl Supervisor {
                     tabs,
                     direct,
                 },
-                &OldTerminals::none(),
             )
             .await?
         };
@@ -11076,9 +10976,9 @@ impl Supervisor {
     ///   from the session map, because the map is a snapshot taken at
     ///   reload: a create that completed after that snapshot (a cancelled
     ///   request whose work continued) is invisible to it and very visible
-    ///   to the host. A row of the old kind (a create an earlier release
-    ///   started in tmux) has no terminal to ask: this start ended the old
-    ///   terminals (`old_terminals`).
+    ///   to the host. (A create an earlier release started in tmux never
+    ///   gets here: the schema 42 step settled its reservation, so no
+    ///   pending one names its row.)
     ///
     /// A source that ERRORS is never read as absence: an unreadable
     /// sentinel or an unreachable host is exactly the situation in which a
@@ -11151,11 +11051,8 @@ impl Supervisor {
         // The terminal itself, asked where the row's kind says the launch
         // started it: the hosts' tags for a host row (the launching row
         // records its kind before anything starts), and for a row that is
-        // gone (which a pending reservation's row never is). An old-kind
-        // row's tmux terminal was ended at this supervisor's start
-        // (`old_terminals`), so nothing of it is left to find.
+        // gone (which a pending reservation's row never is).
         match kind {
-            Some(TerminalKind::Tmux) => LaunchEvidence::Absent,
             Some(TerminalKind::AgentHost) => {
                 self.direct_launch_evidence(&reservation.session_id).await
             }
@@ -11712,11 +11609,11 @@ impl Supervisor {
         // its tag), and a retried create takes over only a row of the same
         // kind (`SessionStore::restart_pending_launch`).
         //
-        // Every new launch is a host's. A retry keeps the kind its row
-        // already records, so that the takeover compares like with like: a
-        // row an older supervisor started in tmux that turns out to have
-        // launched is replayed as itself, and one the takeover claims is
-        // refused right after the takeover (`refuse_retried_tmux_launch`).
+        // A new launch runs in an agent host for a direct agent and in a
+        // terminal host otherwise. A retry keeps the kind its row already
+        // records, so that the takeover compares like with like: a retry
+        // whose kind differs from the crashed attempt's is replayed rather
+        // than taking the row over (R-FBJMY).
         let terminal_kind = match reserved {
             Reserved::Retry(reservation) => self
                 .store
@@ -11884,23 +11781,6 @@ impl Supervisor {
                 RetryClaim::Launched => return self.settle_and_replay(reservation).await,
             }
         }
-        // A takeover of a row an older supervisor started in tmux is refused
-        // here, before the checkout's allocation and every other side
-        // effect: this supervisor creates no tmux terminals, and the evidence
-        // that let the retry take the launch over was gathered for tmux, so
-        // starting it in a host instead would be a guess.
-        if terminal_kind == TerminalKind::Tmux {
-            return Err(self
-                .refuse_retried_tmux_launch(
-                    reserved,
-                    fresh_plan.as_ref(),
-                    retained_snapshot
-                        .as_ref()
-                        .expect("a retry's takeover keeps the row it took over"),
-                )
-                .await);
-        }
-
         // The durable launching record, committed BEFORE any external side
         // effect exists (PLAN_M3.md item 2). The ordering is the whole
         // point and it is the INVERSE of M2's, which inserted the row only
@@ -13941,9 +13821,8 @@ impl Supervisor {
                 // generation, as a create's goes in with its launching row:
                 // from here on a host may start for it, and a supervisor that
                 // dies before the confirmation must look for it by its host's
-                // tag. For an old-kind row (its tmux terminal ended at
-                // startup) this is where the row becomes a host row; a
-                // definitive failure's abort restores its old kind.
+                // tag. A definitive failure's abort restores the previous
+                // kind with the previous address.
                 Some(TerminalKind::Host),
                 // Restart with's launch goes into the row with the generation
                 // that runs it, before its program can report: report
@@ -15007,8 +14886,8 @@ impl Supervisor {
     /// a session whose agent terminal is a host of its first launch, which
     /// never had an old tmux tab. A later launch's session may have run in
     /// tmux before an earlier release's Restart moved it into a host, and a
-    /// session with no terminal may be one whose old terminal this release
-    /// ended at startup (`old_terminals`); the old tabs of either leave no
+    /// session with no terminal may be one whose old terminal an earlier
+    /// release ended at startup; the old tabs of either leave no
     /// inventory, and
     /// manager globs cannot fill that gap, since only scoped jobs leave
     /// units to discover.
@@ -16455,79 +16334,6 @@ impl Supervisor {
         }
     }
 
-    /// Refuse a retried create whose interrupted row, which the retry's
-    /// takeover just claimed, is an older supervisor's tmux launch: this
-    /// supervisor creates no tmux terminals. Called before any side effect
-    /// of the retry, so nothing was started or created on disk; the refusal
-    /// is settled against the intent key, so every later retry replays it.
-    ///
-    /// What happens to the row follows what already exists. With no fresh
-    /// checkout, or one still only planned, the row (and the plan) is rolled
-    /// back like any create that never launched. A fresh checkout the older
-    /// attempt had already allocated keeps its directory and becomes a
-    /// visible error row, as every refusal after an allocation does (Design
-    /// C): deleting the last ownership record would orphan the checkout.
-    async fn refuse_retried_tmux_launch(
-        &self,
-        reserved: &Reserved,
-        fresh_plan: Option<&crate::working_copies::PlannedWorkingCopy>,
-        row: &StoredSession,
-    ) -> anyhow::Error {
-        let id = reserved.session_id();
-        let refusal = anyhow::Error::new(RequestError::new(
-            ErrorKind::Conflict,
-            format!(
-                "session {} was being created in an old terminal (tmux) when an earlier \
-                 supervisor stopped, and this supervisor starts every terminal in a terminal \
-                 host, so the create was not retried; create the session again",
-                truncate_for_error(id)
-            ),
-        ));
-        let Some(plan) = fresh_plan else {
-            let settlement = reserved.settlement(ReservationOutcome::Failed {
-                kind: error_kind(&refusal),
-                message: format!("{refusal:#}"),
-            });
-            let keyed = settlement.is_some();
-            return match self.store.delete_session(id, settlement).await {
-                Ok(()) => refusal,
-                Err(e) => {
-                    self.publish_retained_stored_session(row, true).await;
-                    let removal = format!(
-                        "additionally, the launching record for session {id} could not be \
-                         removed ({e:#}); it will list as unknown until it is deleted"
-                    );
-                    if keyed {
-                        unrecorded_outcome(refusal, anyhow::anyhow!(removal))
-                    } else {
-                        refusal.context(removal)
-                    }
-                }
-            };
-        };
-        match self.store.origin_working_copy(id).await {
-            Ok(Some(plan_row))
-                if plan_row.allocation_state == crate::working_copies::AllocationState::Planned =>
-            {
-                self.abandon_fresh_pre_mkdir(reserved, &plan.id, refusal, row)
-                    .await
-            }
-            // Allocated by the older attempt, or unreadable: fail closed and
-            // keep every record of the checkout.
-            Ok(_) | Err(_) => {
-                self.retain_create_refusal(
-                    reserved,
-                    refusal.context(
-                        "the managed checkout an earlier attempt may have allocated is kept for \
-                         inspection and deletion",
-                    ),
-                    row,
-                )
-                .await
-            }
-        }
-    }
-
     /// Atomically roll back a FRESH create only when `mkdir` positively
     /// failed before creating anything. The plan, origin membership,
     /// launching row, and keyed Failed settlement share one transaction;
@@ -17594,21 +17400,11 @@ impl Supervisor {
     /// `procs::TerminalAnchor`): its agent host's child
     /// ([`Self::host_agent_anchor`]). No lifecycle lock: a reporting hook may
     /// be running inside the launch whose publication that lock protects.
-    ///
-    /// A row of the old kind ran its agent in a tmux terminal an earlier
-    /// release created, which this supervisor ended when it started
-    /// (`old_terminals`): nothing of it can report any more, and a report
-    /// still waiting from before is refused (`Conflict`, definitive).
     pub(crate) async fn owned_terminal_anchor(
         &self,
         row: &StoredSession,
     ) -> Result<crate::procs::TerminalAnchor, RequestError> {
         match row.terminal_kind {
-            crate::store::TerminalKind::Tmux => Err(RequestError::new(
-                ErrorKind::Conflict,
-                "the session's agent ran in an old terminal, which was ended when this \
-                 supervisor started",
-            )),
             crate::store::TerminalKind::Host => self.host_agent_anchor(row).await,
             // A direct agent reports over its protocol; no hook runs in it.
             crate::store::TerminalKind::AgentHost => Err(RequestError::new(
@@ -18978,7 +18774,7 @@ pub(crate) mod tests {
                     cwd: cwd.clone(),
                     launch: ordinary.clone(),
                     terminal_address: String::new(),
-                    terminal_kind: crate::store::TerminalKind::Tmux,
+                    terminal_kind: crate::store::TerminalKind::Host,
                     outcome: LastOutcome::Launching,
                     canonical_cwd: Some(cwd.clone()),
                     captured_conversation: None,
@@ -20234,7 +20030,7 @@ pub(crate) mod tests {
                             ]),
                         },
                         terminal_address: String::new(),
-                        terminal_kind: crate::store::TerminalKind::Tmux,
+                        terminal_kind: crate::store::TerminalKind::Host,
                         outcome: outcome.clone(),
                         canonical_cwd: Some(canonical.clone()),
                         captured_conversation: captured.clone(),
@@ -21551,7 +21347,7 @@ pub(crate) mod tests {
                         resume_template: None,
                     },
                     terminal_address: String::new(),
-                    terminal_kind: crate::store::TerminalKind::Tmux,
+                    terminal_kind: crate::store::TerminalKind::Host,
                     outcome: LastOutcome::Running,
                     canonical_cwd: None,
                     captured_conversation: None,
@@ -23463,7 +23259,7 @@ pub(crate) mod tests {
                         ]),
                     },
                     terminal_address: String::new(),
-                    terminal_kind: crate::store::TerminalKind::Tmux,
+                    terminal_kind: crate::store::TerminalKind::Host,
                     outcome: LastOutcome::Interrupted,
                     // An integrated kind must carry a conversation-bearing
                     // template, or reload refuses the row outright.
@@ -23529,7 +23325,7 @@ pub(crate) mod tests {
                         resume_template: integration.resume_template.clone(),
                     },
                     terminal_address: String::new(),
-                    terminal_kind: crate::store::TerminalKind::Tmux,
+                    terminal_kind: crate::store::TerminalKind::Host,
                     outcome: LastOutcome::Exited {
                         exit_code: Some(0),
                         annotation: None,
@@ -24079,7 +23875,7 @@ pub(crate) mod tests {
                     cwd: "/tmp".to_string(),
                     launch,
                     terminal_address: String::new(),
-                    terminal_kind: crate::store::TerminalKind::Tmux,
+                    terminal_kind: crate::store::TerminalKind::Host,
                     outcome: LastOutcome::Exited {
                         exit_code: Some(0),
                         annotation: None,
@@ -24135,7 +23931,7 @@ pub(crate) mod tests {
                         resume_template: integration.resume_template.clone(),
                     },
                     terminal_address: String::new(),
-                    terminal_kind: crate::store::TerminalKind::Tmux,
+                    terminal_kind: crate::store::TerminalKind::Host,
                     outcome: LastOutcome::Exited {
                         exit_code: Some(0),
                         annotation: None,
@@ -24389,12 +24185,16 @@ pub(crate) mod tests {
     }
 
     /// A report from an unattributable process against a pristine row is
-    /// refused and records nothing when the owned pane is absent.
+    /// not admitted and records nothing while the row has no published
+    /// terminal host to anchor it.
     ///
     /// A shape-valid report cannot establish an identity without an owned
-    /// pane, even when no earlier binding exists. This covers missing-pane
-    /// refusal; the live Codex e2e fixture separately covers child-first
-    /// ancestry with a real foreground and a valid child transcript.
+    /// host, even when no earlier binding exists. Without one the anchor
+    /// lookup answers `Internal`, which the report drain retries once the
+    /// launch's entry is published (`host_agent_anchor`), and that answer
+    /// must still write nothing. This covers the missing-host case; the
+    /// live Codex e2e fixture separately covers child-first ancestry with a
+    /// real foreground and a valid child transcript.
     #[farhelm_testtrace::test]
     async fn a_codex_report_without_an_owned_pane_changes_nothing() {
         let state = StateDir::new();
@@ -24423,11 +24223,12 @@ pub(crate) mod tests {
         let error = sup
             .admit_hook_report(&id, &row, report)
             .await
-            .expect_err("an unattributable reporter must be refused");
+            .expect_err("an unattributable reporter must not be admitted");
         assert_eq!(
             error.kind,
-            farhelm_proto::ErrorKind::Conflict,
-            "a failed proof is a conflict, never a partial write"
+            farhelm_proto::ErrorKind::Internal,
+            "no published host is a retry later, never a partial write: {}",
+            error.message
         );
         let row = sup
             .store
@@ -25309,7 +25110,7 @@ pub(crate) mod tests {
                             ]),
                         },
                         terminal_address: String::new(),
-                        terminal_kind: crate::store::TerminalKind::Tmux,
+                        terminal_kind: crate::store::TerminalKind::Host,
                         outcome: LastOutcome::Exited {
                             exit_code: Some(0),
                             annotation: None,
@@ -25403,7 +25204,7 @@ pub(crate) mod tests {
                         resume_template: integration.resume_template.clone(),
                     },
                     terminal_address: String::new(),
-                    terminal_kind: crate::store::TerminalKind::Tmux,
+                    terminal_kind: crate::store::TerminalKind::Host,
                     outcome: LastOutcome::Exited {
                         exit_code: Some(0),
                         annotation: None,
@@ -25513,7 +25314,7 @@ pub(crate) mod tests {
                         resume_template: integration.resume_template.clone(),
                     },
                     terminal_address: String::new(),
-                    terminal_kind: crate::store::TerminalKind::Tmux,
+                    terminal_kind: crate::store::TerminalKind::Host,
                     outcome: LastOutcome::Exited {
                         exit_code: Some(0),
                         annotation: None,
@@ -27794,7 +27595,7 @@ exit 1
                         resume_template: None,
                     },
                     terminal_address: String::new(),
-                    terminal_kind: crate::store::TerminalKind::Tmux,
+                    terminal_kind: crate::store::TerminalKind::Host,
                     outcome: LastOutcome::Exited {
                         exit_code: Some(0),
                         annotation: None,
@@ -27892,7 +27693,7 @@ exit 1
                         resume_template: None,
                     },
                     terminal_address: String::new(),
-                    terminal_kind: crate::store::TerminalKind::Tmux,
+                    terminal_kind: crate::store::TerminalKind::Host,
                     outcome: LastOutcome::Exited {
                         exit_code: Some(0),
                         annotation: None,
@@ -27957,7 +27758,7 @@ exit 1
                         resume_template: None,
                     },
                     terminal_address: "%0".to_string(),
-                    terminal_kind: crate::store::TerminalKind::Tmux,
+                    terminal_kind: crate::store::TerminalKind::Host,
                     outcome: LastOutcome::Running,
                     canonical_cwd: None,
                     captured_conversation: None,
@@ -28166,7 +27967,7 @@ exit 1
                         resume_template: None,
                     },
                     terminal_address: "%0".to_string(),
-                    terminal_kind: crate::store::TerminalKind::Tmux,
+                    terminal_kind: crate::store::TerminalKind::Host,
                     outcome: LastOutcome::Running,
                     canonical_cwd: None,
                     captured_conversation: None,
@@ -28705,6 +28506,12 @@ exit 1
     /// sticky) and wrong (the incumbent's agent is running), so the
     /// candidate classifies for its own map and writes nothing.
     ///
+    /// The row names no host at all (no address, no launch record). A
+    /// claimless candidate leaves every host it would have to read as
+    /// unknown, so a row that names one would classify as unknown and
+    /// prove nothing here; a row that names none is the one it can still
+    /// classify as ended without asking any host.
+    ///
     /// The incumbent is a bare `flock` on the lock file rather than
     /// another `Supervisor`, and that is the whole point: `flock`
     /// conflicts across open file descriptions even within one process, so
@@ -28755,8 +28562,8 @@ exit 1
                         agent_kind: farhelm_proto::AgentKind::Generic,
                         resume_template: None,
                     },
-                    terminal_address: "%0".to_string(),
-                    terminal_kind: crate::store::TerminalKind::Tmux,
+                    terminal_address: String::new(),
+                    terminal_kind: crate::store::TerminalKind::Host,
                     outcome: LastOutcome::Running,
                     canonical_cwd: None,
                     captured_conversation: None,
@@ -29853,8 +29660,10 @@ exit 1
         let store = SessionStore::open(&db, true).await.unwrap();
         {
             let conn = store.conn.lock();
-            // Schema 34 renamed `pane`; its values are kept under the new
-            // name.
+            // Schema 34 renamed `pane`, keeping its values under the new
+            // name; schema 42 then cleared the address of every row that
+            // ran in tmux, which every row here did. Every row is already
+            // ended, so schema 42 changes no outcome.
             let renamed = columns
                 .split(',')
                 .map(|column| match column {
@@ -29863,18 +29672,31 @@ exit 1
                 })
                 .collect::<Vec<_>>()
                 .join(",");
-            assert_eq!(historical_rows(&conn, &renamed), before);
+            let address = columns
+                .split(',')
+                .position(|column| column == "pane")
+                .expect("the v17 fixture has a pane column");
+            let expected = before
+                .iter()
+                .cloned()
+                .map(|mut row| {
+                    row[address] = Value::Text(String::new());
+                    row
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(historical_rows(&conn, &renamed), expected);
             assert_eq!(
                 conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
                     .unwrap(),
                 crate::store::SCHEMA_VERSION,
                 "the v17 fixture migrates through scan-column, profile-snapshot, launch-kind, \
                  session-notification, notification-resolution, launch-hook, boot-finality, \
-                 Codex-pin and terminal-kind changes, the terminal-host marker bump and the \
-                 tmux-name removal too"
+                 Codex-pin and terminal-kind changes, the terminal-host marker bump, the \
+                 tmux-name removal and the move off tmux too"
             );
-            // Every historical session ran in tmux, so the upgrade records
-            // each of them as a tmux session.
+            // Every historical session ran in tmux, so schema 32 recorded
+            // each of them as a tmux session and schema 42 rewrote each to
+            // a host row.
             let kinds: Vec<String> = conn
                 .prepare("SELECT terminal_kind FROM sessions ORDER BY id")
                 .unwrap()
@@ -29882,7 +29704,7 @@ exit 1
                 .unwrap()
                 .collect::<rusqlite::Result<_>>()
                 .unwrap();
-            assert_eq!(kinds, vec!["tmux"; 4]);
+            assert_eq!(kinds, vec!["host"; 4]);
             assert_eq!(
                 conn.query_row(
                     "SELECT COUNT(*) FROM sessions WHERE fresh_checkout_id IS NOT NULL",
@@ -30093,7 +29915,7 @@ exit 1
                         resume_template: None,
                     },
                     terminal_address: String::new(),
-                    terminal_kind: crate::store::TerminalKind::Tmux,
+                    terminal_kind: crate::store::TerminalKind::Host,
                     outcome: LastOutcome::Launching,
                     canonical_cwd: None,
                     captured_conversation: None,
@@ -30398,7 +30220,7 @@ exit 1
             cwd: checkout.preview.cwd.clone(),
             launch: launch.clone(),
             terminal_address: String::new(),
-            terminal_kind: crate::store::TerminalKind::Tmux,
+            terminal_kind: crate::store::TerminalKind::Host,
             outcome: LastOutcome::Launching,
             canonical_cwd: Some(checkout.preview.cwd.clone()),
             captured_conversation: None,
@@ -31193,7 +31015,7 @@ exit 1
                     canonical_cwd: None,
                     launch: SessionLaunch::plain_command("agent"),
                     terminal_address: String::new(),
-                    terminal_kind: crate::store::TerminalKind::Tmux,
+                    terminal_kind: crate::store::TerminalKind::Host,
                     outcome: LastOutcome::Launching,
                     conversation_source: None,
                     capture_ownership_version: 0,
@@ -31926,7 +31748,7 @@ exit 1
                         resume_template: None,
                     },
                     terminal_address: String::new(),
-                    terminal_kind: crate::store::TerminalKind::Tmux,
+                    terminal_kind: crate::store::TerminalKind::Host,
                     outcome: LastOutcome::Launching,
                     canonical_cwd: None,
                     captured_conversation: None,
@@ -32602,7 +32424,7 @@ exit 1
                         resume_template: None,
                     },
                     terminal_address: String::new(),
-                    terminal_kind: crate::store::TerminalKind::Tmux,
+                    terminal_kind: crate::store::TerminalKind::Host,
                     outcome: LastOutcome::Launching,
                     canonical_cwd: None,
                     captured_conversation: None,
@@ -33008,7 +32830,7 @@ exit 1
                         cwd: recorded.clone(),
                         launch: SessionLaunch::plain_command("agent --as-first-resolved"),
                         terminal_address: String::new(),
-                        terminal_kind: crate::store::TerminalKind::Tmux,
+                        terminal_kind: crate::store::TerminalKind::Host,
                         outcome: LastOutcome::Launching,
                         canonical_cwd: Some(
                             std::fs::canonicalize(&recorded)
@@ -33170,7 +32992,7 @@ exit 1
                         resume_template: None,
                     },
                     terminal_address: String::new(),
-                    terminal_kind: crate::store::TerminalKind::Tmux,
+                    terminal_kind: crate::store::TerminalKind::Host,
                     outcome: LastOutcome::Launching,
                     // What the crashed attempt resolved, and what capture
                     // would still identify as the authorized directory.
@@ -33474,7 +33296,7 @@ exit 1
                         resume_template: None,
                     },
                     terminal_address: String::new(),
-                    terminal_kind: crate::store::TerminalKind::Tmux,
+                    terminal_kind: crate::store::TerminalKind::Host,
                     outcome: LastOutcome::Launching,
                     canonical_cwd: Some(cwd.clone()),
                     captured_conversation: None,
@@ -39639,102 +39461,6 @@ exit 1
             (preparation.directory_device, preparation.directory_inode),
             (folder.dev(), folder.ino()),
             "the launcher must be handed the folder's current identity, not the recorded one"
-        );
-    }
-
-    /// A retried fresh-checkout create whose interrupted row is an older
-    /// supervisor's tmux launch is refused before the checkout is allocated:
-    /// no directory is made, and the row, plan and intent are rolled back
-    /// and settled together.
-    ///
-    /// Why: this supervisor creates no tmux terminals, so the retry is
-    /// refused (`refuse_retried_tmux_launch`); refusing it only after the
-    /// allocation would make a managed checkout on disk for a create it then
-    /// refuses, and report the refusal as a failed spec write. Spec: a keyed
-    /// fresh create interrupted after its launching row (plan `Planned`, no
-    /// directory), its row then written as a tmux row as an older
-    /// supervisor would have left it, is refused on retry with a conflict
-    /// naming the old terminal; the planned directory does not exist; the
-    /// row and its plan are gone; and the intent is settled `Failed`.
-    #[farhelm_testtrace::test(flavor = "multi_thread")]
-    async fn a_retried_fresh_checkout_interrupted_in_tmux_is_refused_before_its_mkdir() {
-        let state = StateDir::new();
-        let root = state.path().join("checkouts");
-        std::fs::create_dir_all(&root).unwrap();
-        let checkout = checkout_fixture(&root);
-        let claim = IntentClaim {
-            intent_key: "tmux-retry".into(),
-            fingerprint: checkout_fingerprint(&checkout),
-            dedup_scope: DedupScope::Permanent,
-        };
-        let sup = checkout_crash_supervisor(&state, CreateStage::AfterRecord).await;
-        let crash = fresh_create(&sup, &checkout, Some(claim.clone()))
-            .await
-            .expect_err("the first attempt crashes after its row");
-        assert!(crash.is::<SimulatedCrash>(), "{crash:#}");
-        let reservation = sup
-            .store
-            .reservation(&claim.intent_key)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(reservation.outcome, ReservationOutcome::Pending);
-        let original = sup
-            .store
-            .session(&reservation.session_id)
-            .await
-            .unwrap()
-            .unwrap();
-        let plan = sup
-            .store
-            .origin_working_copy(&original.id)
-            .await
-            .unwrap()
-            .expect("premise: the plan is recorded");
-        assert_eq!(
-            plan.allocation_state,
-            crate::working_copies::AllocationState::Planned,
-            "premise: the checkout is only planned"
-        );
-        assert!(
-            !std::path::Path::new(&original.cwd).exists(),
-            "premise: no directory yet"
-        );
-        sup.store
-            .set_terminal_for_test(&original.id, crate::store::TerminalKind::Tmux, "")
-            .await
-            .unwrap();
-
-        let refusal = fresh_create(&sup, &checkout, Some(claim.clone()))
-            .await
-            .expect_err("a create interrupted in tmux is not retried");
-        assert!(
-            format!("{refusal:#}").contains("old terminal (tmux)"),
-            "{refusal:#}"
-        );
-        assert!(
-            !std::path::Path::new(&original.cwd).exists(),
-            "the refused retry made no checkout directory"
-        );
-        assert!(sup.store.session(&original.id).await.unwrap().is_none());
-        assert!(
-            sup.store
-                .origin_working_copy(&original.id)
-                .await
-                .unwrap()
-                .is_none(),
-            "the plan is rolled back with its row"
-        );
-        let settled = sup
-            .store
-            .reservation(&claim.intent_key)
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(
-            matches!(settled.outcome, ReservationOutcome::Failed { .. }),
-            "{:?}",
-            settled.outcome
         );
     }
 

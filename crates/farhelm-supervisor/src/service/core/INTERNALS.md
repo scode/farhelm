@@ -11,8 +11,7 @@ where they add to one. Terminals across supervisor restarts are the child module
 
 **Tests and startup**
 
-- R-A91E5: Unit tests that need a real terminal run on real hosts (`tests::host_supervisor`); old-terminal tests build
-  an earlier release's tmux server by hand.
+- R-A91E5: Unit tests that need a real terminal run on real hosts (`tests::host_supervisor`).
 - R-151MA: A startup sweep deletes the `<state>/snapshots/` directory an older build wrote, so an upgrade does not
   strand captured frames on disk.
 - R-MS02T: Supervisor schema 35 stores the seal, and it is loaded at startup.
@@ -77,8 +76,7 @@ where they add to one. Terminals across supervisor restarts are the child module
 ### R-A91E5: Real hosts in unit tests
 
 Supervisor unit tests that need a real terminal run their sessions on real terminal hosts (`tests::host_supervisor` in
-`crates/farhelm-supervisor/src/service/core.rs`). The tests of ending the old (tmux) terminals build an earlier
-release's tmux server by hand rather than have the supervisor start one.
+`crates/farhelm-supervisor/src/service/core.rs`).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::a_unit_test_supervisor_creates_its_sessions_in_real_hosts, review

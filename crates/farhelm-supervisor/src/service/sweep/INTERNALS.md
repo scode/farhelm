@@ -363,9 +363,9 @@ test:crates/farhelm/tests/e2e/scoped_podman.rs::lifecycle_stops_containers_in_th
 
 The supervisor runs the Podman it resolves on its own PATH and strips the Farhelm markers and private tmux variables
 from its environment. Stops run concurrently with `podman stop --time 5`. Discovery, stops, removal and state checks
-share a 15-second deadline per reaper call. The startup pass uses one deadline shared across old terminals, leaving the
-last ten seconds of the startup cleanup budget for scope signals and the portable sweep. A failed or timed-out stop
-still counts as success if Podman reports the container absent or confirms it stopped.
+share a 15-second deadline per reaper call. The startup pass uses one deadline shared across pending restart scope
+cleanups, leaving the last ten seconds of the startup cleanup budget for scope signals and the portable sweep. A failed
+or timed-out stop still counts as success if Podman reports the container absent or confirms it stopped.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/sweep/podman/tests.rs::timed_out_stop_leaves_time_to_confirm_state,

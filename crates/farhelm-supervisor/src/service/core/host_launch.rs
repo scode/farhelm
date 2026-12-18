@@ -96,10 +96,6 @@ pub const SESSION_START_PATH_ENV: &str = "FARHELM_SESSION_START_PATH";
 ///   child is in neither. A supervisor started from inside the user's own
 ///   tmux has them; a child that inherited them would send a plain `tmux`
 ///   command to that server and believe it runs in one of its panes.
-/// - `FARHELM_TMUX` named the tmux program the supervisor ran its old
-///   terminals with. The supervisor runs no tmux any more, and the variable
-///   means nothing to anything a session runs; units an earlier release
-///   rendered keep setting it until their next setup or Update rewrites them.
 /// - `LISTEN_PID`, `LISTEN_FDS`, `LISTEN_FDNAMES`: systemd's socket
 ///   activation hand-off, which names descriptors given to the supervisor
 ///   process, not to the child.
@@ -109,10 +105,9 @@ pub const SESSION_START_PATH_ENV: &str = "FARHELM_SESSION_START_PATH";
 /// The terminal's own variables (`TERM`, `COLORTERM`, `TERM_PROGRAM`,
 /// `TERM_PROGRAM_VERSION`) are not here because [`host_child_env`] always
 /// sets them, which replaces whatever the supervisor's terminal left.
-const NOT_INHERITED: [&str; 7] = [
+const NOT_INHERITED: [&str; 6] = [
     "TMUX",
     "TMUX_PANE",
-    "FARHELM_TMUX",
     "LISTEN_PID",
     "LISTEN_FDS",
     "LISTEN_FDNAMES",
@@ -1154,18 +1149,17 @@ mod tests {
     ///
     /// Why: the child's environment is R-06JRG's "as if the user had
     /// SSHed in" contract, so the supervisor's own variables must pass
-    /// through; a terminal must not claim to be tmux or the terminal
+    /// through; and a terminal must not claim to be tmux or the terminal
     /// the supervisor happened to start from, since programs adapt to what
-    /// these variables say; and the tmux program the supervisor once ran its
-    /// old terminals with is nothing a session needs. Spec: from a
+    /// these variables say. Spec: from a
     /// supervisor environment holding `HOME`, `PATH`, a `FARHELM_` variable,
-    /// `FARHELM_TMUX`, an outer tmux's `TMUX`/`TMUX_PANE`, an outer
+    /// an outer tmux's `TMUX`/`TMUX_PANE`, an outer
     /// terminal's `TERM`, `TERM_PROGRAM`, `TERM_PROGRAM_VERSION` and
     /// `COLORTERM`, and systemd's `LISTEN_*`, the child gets `HOME`, `PATH`
     /// and the `FARHELM_` variable unchanged, `TERM=xterm-256color`,
     /// `COLORTERM=truecolor`, `TERM_PROGRAM=farhelm`, `TERM_PROGRAM_VERSION`
     /// set to this build's version, `SHELL` and `PWD` from the arguments, and
-    /// no `FARHELM_TMUX`, `TMUX`, `TMUX_PANE` or `LISTEN_*`; the result is
+    /// no `TMUX`, `TMUX_PANE` or `LISTEN_*`; the result is
     /// sorted by name.
     #[test]
     fn the_child_gets_the_supervisors_environment_in_farhelms_terminal() {
@@ -1174,7 +1168,6 @@ mod tests {
                 ("HOME", "/home/someone"),
                 ("PATH", "/opt/bin:/usr/bin"),
                 ("FARHELM_AGENT_HOOKS", "off"),
-                ("FARHELM_TMUX", "/opt/tmux"),
                 ("TMUX", "/tmp/tmux-1000/default,42,0"),
                 ("TMUX_PANE", "%3"),
                 ("TERM", "screen"),

@@ -1297,18 +1297,9 @@ pub(crate) fn launch_scope_unit(id: &str, generation: i64, scoped: bool) -> Opti
 /// is absent because it does not prove a unit ever existed. Keeping the two
 /// sets separate prevents a launch-glob result for the current generation
 /// from downgrading the row's stronger evidence.
-///
-/// `possible` sits between them: a unit whose launch may have been scoped,
-/// with nothing recorded either way. It earns the same one re-probe as a
-/// recorded unit, so a stale negative verdict cannot skip it, but if the
-/// manager is still unusable after that it is skipped like a derived name,
-/// because nothing distinguishes it from a launch on a host that never had
-/// a manager. Its one user is a terminal tab opened by a build that did not
-/// yet record its own scope selection.
 #[derive(Default)]
 pub(crate) struct ScopeUnits {
     recorded: Vec<String>,
-    possible: Vec<String>,
     derived: Vec<String>,
     /// Scope names also encode re-probe policy, so even a `recorded` name
     /// is not proof every target was contained (legacy tabs are inferred).
@@ -1334,16 +1325,6 @@ impl ScopeUnits {
         Self {
             needs_sweep: unit.is_none(),
             recorded: unit.into_iter().collect(),
-            ..Self::default()
-        }
-    }
-
-    /// Start with a unit whose launch may have used it, where nothing
-    /// recorded whether it did (see the type's docs).
-    pub(crate) fn possible(unit: Option<String>) -> Self {
-        Self {
-            possible: unit.into_iter().collect(),
-            needs_sweep: true,
             ..Self::default()
         }
     }
@@ -1564,7 +1545,7 @@ where
         validated.extend(validate_root_identity(Some(identity), session_id)?);
     }
 
-    if units.recorded.is_empty() && units.possible.is_empty() && units.derived.is_empty() {
+    if units.recorded.is_empty() && units.derived.is_empty() {
         debug!(
             session = %session_id,
             "no cgroup scope recorded for this teardown; the process-tree sweep is the \
@@ -1583,30 +1564,16 @@ where
     // scrubbed daemon, and nothing here can look. It becomes a scope error so
     // the caller's `ScopeKillFailure` policy decides, which for Stop, Restart,
     // Delete and tab close means failing visibly (R-TMNM3: believing there
-    // is no user manager does not excuse skipping a scope the launch had). That failure keeps the sweep. A
-    // `possible` unit also earns the re-probe, but is skipped when it fails.
+    // is no user manager does not excuse skipping a scope the launch had). That failure keeps the sweep.
     let mut needs_sweep = units.needs_sweep;
     let scope_only = units.scope_only;
     let mut scope_errors: Vec<String> = Vec::new();
-    let earns_reprobe = units.has_recorded() || !units.possible.is_empty();
+    let earns_reprobe = units.has_recorded();
     let hangup_main = units.hangup_main;
     let units: Vec<&String> =
         if scopes.available().await || (earns_reprobe && scopes.reprobe().await) {
-            units
-                .recorded
-                .iter()
-                .chain(&units.possible)
-                .chain(&units.derived)
-                .collect()
+            units.recorded.iter().chain(&units.derived).collect()
         } else {
-            if !units.possible.is_empty() {
-                debug!(
-                    session = %session_id, units = ?units.possible,
-                    "this host's systemd user manager is still not usable after a re-probe, and \
-                     nothing recorded whether these launches were scoped, so their scope names \
-                     are skipped; the process-tree sweep is the whole mechanism"
-                );
-            }
             if !units.derived.is_empty() {
                 debug!(
                     session = %session_id,

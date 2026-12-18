@@ -43,9 +43,6 @@ the activity throttle and its fleet-wide flush, the work-start write, and the st
 - R-JZAHN: Resolve statements match the exact captured conversation and generation on the session row.
 - R-2Q321: Unresolved non-resolving and earlier-launch warnings stay as history; helm clearing deletes nothing in
   supervisor.
-- R-JP0N2: Every supervisor start resolves all unresolved `old_terminal` rows in one unfenced update.
-- R-9Q1JR: Startup records `old_terminal_ended` (non-resolving) at the converted generation for each interrupted old
-  session.
 - R-RZNNN: `podman_stop_failed` records failed Podman cleanup on Stop/Restart/tab close (never resolving on capture);
   Delete returns it in its reply instead (detail).
 
@@ -232,28 +229,6 @@ out there.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/store.rs::notification_resolution_guards_recurrence_without_trimming_history, review
-
-### R-JP0N2: Every start resolves `old_terminal`
-
-Beyond R-E26TS (every supervisor start resolves any unresolved old-terminal warning): the old-terminal kind
-(`old_terminal`, `NotificationKind::OldTerminal`) is about the session rather than a launch. Every supervisor start
-resolves every unresolved row of it in one update fenced by neither session, generation nor conversation
-(`SessionStore::resolve_notifications_of_kind`).
-
-enforced_by:
-test:crates/farhelm/tests/e2e/old_terminals.rs::a_dead_old_agents_scoped_job_is_ended_and_the_session_restarts_in_a_host,
-test:crates/farhelm/tests/e2e/old_terminals.rs::with_no_server_the_old_rows_leftovers_and_files_are_cleaned_up
-
-### R-9Q1JR: `old_terminal_ended`
-
-Beyond R-D9GZB (a session whose agent the upgrade ended is told so, once): `old_terminal_ended`
-(`NotificationKind::OldTerminalEnded`) is recorded by the startup step in
-`crates/farhelm-supervisor/src/service/core/old_terminals.rs` that ends the old terminals, at the converted launch's
-generation, for each session whose agent that ending converted to interrupted. Nothing resolves it, so a later start,
-which resolves `old_terminal` rows, leaves it as it is. The capture pass touches neither kind.
-
-enforced_by:
-test:crates/farhelm/tests/e2e/old_terminals.rs::a_dead_old_agents_scoped_job_is_ended_and_the_session_restarts_in_a_host
 
 ### R-RZNNN: `podman_stop_failed`
 

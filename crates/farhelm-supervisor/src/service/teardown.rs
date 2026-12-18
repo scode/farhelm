@@ -480,7 +480,7 @@ impl Supervisor {
         // the load-bearing one. The session's tab runtimes cover
         // the ordinary case, but the case that matters here is a
         // tab whose host is already gone (or an old tab whose tmux
-        // server this release ended at startup): there is no tab
+        // server an earlier release ended at startup): there is no tab
         // left to read an id from, while a scrubbed tab daemon is
         // still running inside a cgroup that outlived it. So the
         // manager is also asked directly for every unit matching
@@ -1480,7 +1480,7 @@ mod tests {
                         resume_template: None,
                     },
                     terminal_address: String::new(),
-                    terminal_kind: crate::store::TerminalKind::Tmux,
+                    terminal_kind: crate::store::TerminalKind::Host,
                     outcome: LastOutcome::Running,
                     canonical_cwd: None,
                     captured_conversation: None,
@@ -2065,7 +2065,7 @@ mod tests {
                         resume_template: None,
                     },
                     terminal_address: String::new(),
-                    terminal_kind: crate::store::TerminalKind::Tmux,
+                    terminal_kind: crate::store::TerminalKind::Host,
                     outcome: LastOutcome::Running,
                     canonical_cwd: None,
                     captured_conversation: None,
@@ -2180,7 +2180,7 @@ mod tests {
                         resume_template: None,
                     },
                     terminal_address: String::new(),
-                    terminal_kind: crate::store::TerminalKind::Tmux,
+                    terminal_kind: crate::store::TerminalKind::Host,
                     outcome: LastOutcome::Running,
                     canonical_cwd: None,
                     captured_conversation: None,
@@ -2272,7 +2272,7 @@ mod tests {
                         resume_template: None,
                     },
                     terminal_address: String::new(),
-                    terminal_kind: crate::store::TerminalKind::Tmux,
+                    terminal_kind: crate::store::TerminalKind::Host,
                     outcome: LastOutcome::Running,
                     canonical_cwd: Some(cwd.to_string()),
                     captured_conversation: None,

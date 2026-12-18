@@ -2172,7 +2172,7 @@ mod tests {
                         cwd: cwd.display().to_string(),
                         launch: farhelm_proto::SessionLaunch::plain_command("exit 0"),
                         terminal_address: String::new(),
-                        terminal_kind: crate::store::TerminalKind::Tmux,
+                        terminal_kind: crate::store::TerminalKind::Host,
                         outcome: crate::store::LastOutcome::Exited {
                             exit_code: Some(0),
                             annotation: Some(farhelm_proto::STOP_ANNOTATION.into()),

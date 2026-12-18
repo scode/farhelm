@@ -28,3 +28,28 @@ removing a cited rule; nothing here is a current rule.
   later releases kept those old terminals running beside terminal hosts; source: I0280.1
 - undated (R-VVMEA): the maintainer chose to start anyway when ending the old terminals fails and treat old sessions as
   ended, accepting that a Restart could then start a second agent beside one still running; source: I0281.8
+- 2026-12-17 (R-X6Y2C, R-P7ADY, R-YWV5Y, R-V5RB2, R-VVMEA, R-ABT0Q, R-MZK4K, R-FJ0RX, R-VCHS6): the startup step that
+  ended the state directory's old private tmux server, swept what its terminals left, converted old-kind rows to
+  interrupted with one notice each, and resolved old-terminal warnings at every start was removed with the stored tmux
+  kind once the upgrade floor reached v0.39.0, the first release that ran it. The schema 42 upgrade (R-4XKDA) settles
+  any row still recorded as a tmux one instead. A tmux.sock or tmux.conf that a failed ending left stays in the state
+  directory, unread (R-A9FF3), and a server that survived such a failure is no longer looked for; source: the
+  maintainer's planning answers for the `remove-remaining-tmux-remnants` plan.
+
+retired: R-X6Y2C
+
+retired: R-P7ADY
+
+retired: R-YWV5Y
+
+retired: R-V5RB2
+
+retired: R-VVMEA
+
+retired: R-ABT0Q
+
+retired: R-MZK4K
+
+retired: R-FJ0RX
+
+retired: R-VCHS6

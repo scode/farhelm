@@ -69,8 +69,7 @@
 //! directory (`crate::hosts::registry`) and matches them to rows here, in
 //! [`attribute_host_rows`], the one place a supervisor learns which host
 //! belongs to which session. A host row's `terminal_address` column holds a
-//! socket name (the plan's D-14); an old-kind row's holds a tmux pane id,
-//! which nothing reads as a socket (`super::old_terminals`).
+//! socket name (the plan's D-14).
 //!
 //! What identifies a row's host, in order:
 //!
@@ -631,7 +630,7 @@ pub(super) struct HostDiscovery {
 
 /// Which host, if any, is each host row's agent terminal, adopting every
 /// usable one: [`RowHost`] for every row of `rows` whose terminal kind is
-/// [`TerminalKind::Host`], keyed by session id, and nothing for tmux rows.
+/// [`TerminalKind::Host`], keyed by session id, and nothing for agent host rows.
 /// The hosts are those in `state_dir`'s socket directory.
 ///
 /// This is where a supervisor learns a host's session, and the only place:
@@ -674,7 +673,7 @@ pub(super) async fn attribute_host_rows(
             TerminalKind::Host => true,
             // A direct agent's agent host is not a terminal host: its
             // runtime finds it (`direct_agents`).
-            TerminalKind::Tmux | TerminalKind::AgentHost => false,
+            TerminalKind::AgentHost => false,
         })
         .collect();
     if host_rows.is_empty() {
@@ -1823,7 +1822,8 @@ mod tests {
     /// the row is still launching with no `terminal_address` (the restart is
     /// unconfirmed), when the row's `terminal_address` names `OLDHOST1` itself
     /// (a restart that failed definitively put it back), when the row is at
-    /// generation 0 (it is the current host), when the row is a tmux row, when
+    /// generation 0 (it is the current host), when the row is an agent host's
+    /// (its later launch runs in no terminal host), when
     /// the tag names another session or a tab, or when no row exists (an
     /// orphan, not this rule's).
     #[test]
@@ -1856,9 +1856,9 @@ mod tests {
             old,
             Some(&row(0, "NEWHOST1", LastOutcome::Running))
         ));
-        let mut tmux = row(1, "%3", LastOutcome::Running);
-        tmux.terminal_kind = TerminalKind::Tmux;
-        assert!(!superseded(&tag, old, Some(&tmux)));
+        let mut agent_host = row(1, "NEWAGENT1", LastOutcome::Running);
+        agent_host.terminal_kind = TerminalKind::AgentHost;
+        assert!(!superseded(&tag, old, Some(&agent_host)));
         assert!(!superseded(
             &agent_tag("s2", 0),
             old,

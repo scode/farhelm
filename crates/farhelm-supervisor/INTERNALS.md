@@ -17,8 +17,8 @@ Rules for changing the supervisor crate as a whole: the state directory it keeps
 
 Besides `supervisor.sock` (R-55NEN) and the store, the supervisor keeps in the state directory:
 
-- `tmux.sock` and `tmux.conf`, only where an earlier release's private tmux server left them; they are removed at
-  startup once that server is gone.
+- `tmux.sock` and `tmux.conf`, only where an earlier release's private tmux server left them; nothing of this release
+  reads or removes them.
 - `<state_dir>/hosts/` (mode 0700), the terminal hosts' sockets.
 - `<state_dir>/agents/` (mode 0700), the agent hosts' sockets (the hosts module, R-9Q4QD).
 - `<state_dir>/repo-cache/`, the host-local repository objects and their permanent locks (the checkouts module).

@@ -274,6 +274,10 @@ user can delete it too if they accept losing it.
 
 Accepted gap: a kept data directory comes with no promise that the new release can use every feature's old data.
 
+Accepted gap: on a host whose earlier release ran sessions in its private tmux server, that server and any agents still
+in it outlive the remedy's stop of the service (R-YWC78) and keep running after the host is set up again; this release
+neither ends nor lists them, and, when the data directory was kept, shows those sessions as interrupted (R-4XKDA).
+
 enforced_by: test:crates/farhelm-helm/src/provisioning.rs::update_refuses_a_host_below_its_upgrade_floor,
 test:crates/farhelm-helm/src/provisioning.rs::upgrade_floor_advice_preserves_shared_directories_and_unknown_data
 
@@ -421,9 +425,10 @@ test:crates/farhelm-helm/src/provisioning/macos.rs::an_agents_directory_alone_ru
 
 ### R-YWC78: No tmux step in uninstall
 
-Stopping the supervisor's service ends whatever still runs under it, an earlier release's private tmux server included.
-The server that survives is one that outlived a supervisor stopped before uninstall: on a host never updated to a
-release that ends it at startup, or one whose startup ending failed and whose supervisor was later stopped.
+Uninstall's own stop of the supervisor's service ends whatever still runs under it, an earlier release's private tmux
+server included; an ordinary stop or restart of the service ends only the supervisor. The server that survives is one
+that outlived a supervisor stopped before uninstall: on a host never updated to the releases from v0.39.0 that ended it
+at startup, or one where that ending failed and whose supervisor was later stopped.
 
 enforced_by: review
 

@@ -151,8 +151,7 @@ pub const AGENT_ID_ENV_VAR: &str = "FARHELM_AGENT_ID";
 /// keeps a plain `tmux` command in the session behaving as it would in an
 /// SSH login, reaching the user's own server or saying none is running.
 /// Earlier releases ran every terminal in Farhelm's private tmux server,
-/// whose panes had both; that server is gone
-/// (`service::core::old_terminals`).
+/// whose panes had both; no release from 0.39.0 on runs one.
 pub const PRIVATE_TMUX_ENV_VARS: [&str; 2] = ["TMUX", "TMUX_PANE"];
 
 /// What the shim needs to launch the agent: written as JSON by the

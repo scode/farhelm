@@ -20,8 +20,10 @@ pane's other promises are the root product parts it implements.
 
 **The interrupted card**
 
-- R-A8JR4: Restart on the interrupted card runs on the user's one click, with no confirmation, and a legacy terminal
-  whose cleanup failed can leave a second agent beside a surviving one.
+- R-A8JR4: Restart on the interrupted card runs on the user's one click, with no confirmation; where an earlier
+  release's private tmux server still runs (its ending failed, or it outlived a host recovered from below the upgrade
+  floor), an agent there that the session's process markers and scopes do not reach keeps running beside the one Restart
+  starts (accepted gap).
 - R-CA47T: Replace on the interrupted card keeps its destructive confirmation inline and reuses the row's Replace; on
   success it opens the new session if the source is still the open one, and a refusal stays on the card. An open Replace
   confirmation keeps its trigger visibly pressed.
@@ -47,8 +49,14 @@ pane's other promises are the root product parts it implements.
 
 Beyond R-2DFP2: Restart on the interrupted card is the user's own choice; nothing restarts the agent unattended. The
 click is that choice: the card's Restart starts without a confirmation, since an interrupted agent never reads working
-(R-W0R12, R-ZHVGQ). If cleanup of a legacy terminal failed, a second agent can start beside a surviving one; that is the
-accepted exception for old terminals (R-7DM9B, R-XF4C5).
+(R-W0R12, R-ZHVGQ).
+
+Accepted gap: on a host where an earlier release failed to end the private tmux server older releases ran their
+terminals in (it logged the failure, started anyway and marked those sessions interrupted), or where that server
+outlived a host recovered from below the upgrade floor (R-KFY6N), an agent can still run in that server while its
+session shows this card, and nothing ends that server except the user or a reboot. The card's Restart first reaps what
+carries the session's agent markers or runs in its recorded scope (R-KSHJ6); an agent there beyond those keeps running
+beside the new one, since the supervisor does not track it.
 
 enforced_by: test:card_tests.rs::the_cards_restart_is_one_click_and_its_wait_and_refusal_show_in_the_card, review
 

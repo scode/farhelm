@@ -81,7 +81,7 @@ async fn seed_pin_session(sup: &Arc<Supervisor>, id: &str, case: PinCase) {
         cwd: "/tmp".into(),
         launch: launch.clone(),
         terminal_address: String::new(),
-        terminal_kind: crate::store::TerminalKind::Tmux,
+        terminal_kind: crate::store::TerminalKind::Host,
         outcome: LastOutcome::Running,
         canonical_cwd: None,
         captured_conversation: Some("historical-claude".into()),

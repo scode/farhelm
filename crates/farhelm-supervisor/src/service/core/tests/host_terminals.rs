@@ -537,8 +537,8 @@ async fn the_ticker_records_a_host_agents_exit_on_its_announcement() {
 /// Spec: for a host row of generation 0 whose entry holds that host, the
 /// anchor is the host's child with its start identity; with no entry, or an
 /// entry of another generation, the anchor is a transient `Internal`; for a
-/// row of the old kind, whose tmux terminal this release ended at startup,
-/// a definitive `Conflict`.
+/// directly integrated agent's row (an agent host, where no hook runs), a
+/// definitive `Conflict`.
 #[farhelm_testtrace::test]
 async fn a_host_agents_hook_anchor_is_its_child() {
     let state = StateDir::new();
@@ -577,15 +577,15 @@ async fn a_host_agents_hook_anchor_is_its_child() {
         .expect_err("another generation's entry");
     assert_eq!(other.kind, ErrorKind::Internal, "{}", other.message);
 
-    let old_kind = StoredSession {
-        terminal_kind: crate::store::TerminalKind::Tmux,
+    let agent_host = StoredSession {
+        terminal_kind: crate::store::TerminalKind::AgentHost,
         ..row.clone()
     };
-    let ended = sup
-        .owned_terminal_anchor(&old_kind)
+    let direct = sup
+        .owned_terminal_anchor(&agent_host)
         .await
-        .expect_err("a row of the old kind");
-    assert_eq!(ended.kind, ErrorKind::Conflict, "{}", ended.message);
+        .expect_err("an agent host's row");
+    assert_eq!(direct.kind, ErrorKind::Conflict, "{}", direct.message);
 }
 
 /// A session that can resume as soon as the supervisor drains its first
@@ -1448,12 +1448,11 @@ fn record_s1(state: &StateDir, socket: &Path) {
 }
 
 /// Publish `s1` with no agent terminal, as a reload that has not found it
-/// leaves a session, over a row whose agent ran in tmux, so that only its
-/// launch records name a terminal host.
-async fn terminal_less_tmux_s1(sup: &Arc<Supervisor>) {
+/// leaves a session, over a host row whose launch was never confirmed (no
+/// address), so that only its launch records name a terminal host.
+async fn terminal_less_unconfirmed_s1(sup: &Arc<Supervisor>) {
     let mut row = host_row("s1", Path::new("/nonexistent/hosts/ABCDEFGH"));
-    row.terminal_kind = crate::store::TerminalKind::Tmux;
-    row.terminal_address = "%1".to_string();
+    row.terminal_address = String::new();
     sup.store
         .insert_session(row, None)
         .await
@@ -1556,8 +1555,8 @@ async fn delete_roots_an_unreadable_hosts_child_and_keeps_the_session_if_the_hos
 /// process the connection named, with the verified signal, and never
 /// whatever answers the socket on a new connection. The stand-in's process
 /// is this test runner, which the verified signal never signals (its
-/// command line names no host socket). Spec: with `s1` terminal-less over a
-/// tmux row and a launch record naming a stand-in in the socket directory
+/// command line names no host socket). Spec: with `s1` terminal-less over an
+/// unconfirmed host row and a launch record naming a stand-in in the socket directory
 /// that answers only with a protocol no supervisor speaks (premise: its
 /// child runs), either an agent-exit or a no-tabs guard refuses
 /// because the recorded host cannot be read, and the child still runs; an
@@ -1581,7 +1580,7 @@ async fn check_unreadable_recorded_host(guard: farhelm_proto::DeleteGuard) {
     let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
         .await
         .expect("supervisor");
-    terminal_less_tmux_s1(&sup).await;
+    terminal_less_unconfirmed_s1(&sup).await;
     let socket = socket_in_state(&state);
     let test_host = start_test_host_at(&socket, Vec::new(), true);
     record_s1(&state, &socket);
@@ -1625,7 +1624,7 @@ async fn check_unreadable_recorded_host(guard: farhelm_proto::DeleteGuard) {
 /// as good as the socket still being the session's; a host whose tag names
 /// another session is someone else's terminal, which no Delete of this
 /// session may sweep, shut down or signal. Spec: with `s1` terminal-less
-/// over a tmux row and its launch record naming a stand-in tagged as `s2`'s
+/// over an unconfirmed host row and its launch record naming a stand-in tagged as `s2`'s
 /// agent (premise: its child runs), an unconditional Delete fails saying
 /// the socket serves a host for another terminal; the stand-in's child
 /// still runs, the stand-in received neither input nor Shutdown, and the
@@ -1636,7 +1635,7 @@ async fn a_record_naming_another_sessions_host_refuses_and_touches_nothing() {
     let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
         .await
         .expect("supervisor");
-    terminal_less_tmux_s1(&sup).await;
+    terminal_less_unconfirmed_s1(&sup).await;
     let socket = socket_in_state(&state);
     let other = start_test_host_at(&socket, agent_tag("s2"), false);
     record_s1(&state, &socket);
@@ -1681,7 +1680,7 @@ async fn a_record_naming_another_sessions_host_refuses_and_touches_nothing() {
 /// end that does not finish; it does not reproduce a process read stuck in
 /// the kernel, which no test can arrange (`hosts::process`, where such a
 /// read runs off the async workers behind the walk gate, says what then
-/// happens). Spec: with `s1` terminal-less over a tmux row, a launch record
+/// happens). Spec: with `s1` terminal-less over an unconfirmed host row, a launch record
 /// naming a stand-in tagged as `s1`'s agent, a gate that holds every host's
 /// end for good and a budget of one second, an unconditional Delete returns
 /// within ten seconds, failing with the host not confirmed ended within the
@@ -1704,7 +1703,7 @@ async fn deleting_a_sessions_hosts_gives_up_at_its_deadline_and_keeps_the_sessio
     )
     .await
     .expect("supervisor");
-    terminal_less_tmux_s1(&sup).await;
+    terminal_less_unconfirmed_s1(&sup).await;
     let socket = socket_in_state(&state);
     let _test_host = start_test_host_at(&socket, agent_tag("s1"), false);
     record_s1(&state, &socket);
@@ -1808,7 +1807,7 @@ async fn delete_leaves_the_record_of_the_runtimes_host_to_the_runtime() {
 /// look at that socket costs the refusal window before it reads as gone;
 /// Delete is the last moment anything comes back for this session's host.
 /// The removal judges the socket gone again first. Spec: with `s1`
-/// terminal-less over a tmux row and its launch record naming a socket file
+/// terminal-less over an unconfirmed host row and its launch record naming a socket file
 /// nothing listens on any more (premise: the file is there), an
 /// unconditional Delete succeeds, the socket file is gone, and so is the
 /// row.
@@ -1818,7 +1817,7 @@ async fn delete_removes_the_socket_file_a_killed_recorded_host_left() {
     let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
         .await
         .expect("supervisor");
-    terminal_less_tmux_s1(&sup).await;
+    terminal_less_unconfirmed_s1(&sup).await;
     let socket = socket_in_state(&state);
     drop(std::os::unix::net::UnixListener::bind(&socket).expect("bind, then leave the file"));
     record_s1(&state, &socket);
@@ -4729,7 +4728,7 @@ async fn closing_a_tab_whose_runtime_reads_gone_confirms_its_process_first() {
     let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
         .await
         .expect("supervisor");
-    terminal_less_tmux_s1(&sup).await;
+    terminal_less_unconfirmed_s1(&sup).await;
     let tab_id = "7d2e9f40-1c3b-4a5d-8e6f-0a1b2c3d4e5f";
     let socket = socket_in_state(&state);
     let tag = crate::hosts::HostTag {

@@ -15,8 +15,8 @@ The crate map, one line each (`scripts/spec-for --map` prints the full module tr
 - `crates/farhelm-helm-client`: the GUI's network I/O and its one async runtime.
 - `crates/farhelm-proto`: wire types and protocol version shared by both ends and by tests, plus the few HTTP tokens the
   GUI branches on and the bodies of HTTP routes it calls outside the UI channel.
-- `crates/farhelm-supervisor`: session management, ending the old terminals at startup, the terminal hosts' client and
-  runtimes, agent-kind integrations and SQLite state.
+- `crates/farhelm-supervisor`: session management, the terminal hosts' client and runtimes, agent-kind integrations and
+  SQLite state.
 - `crates/farhelm-terminal-emulator`: the supervisor's terminal emulator for terminals in terminal hosts and their
   snapshot format, over the patched crates in `vendor/`.
 - `crates/terminal-host`: the terminal host, with its own specification (`crates/terminal-host/SPEC.md`).
