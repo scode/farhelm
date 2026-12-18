@@ -81,10 +81,12 @@
 //! ([`DirectAgentView::put_back`]).
 //!
 //! The note over a prompt put back in the editor says it is back there, so it goes once that stops being true: when
-//! the user empties the editor of text and chips (typing, Ctrl+C, removing chips) or dispatches `/clear`, which
-//! empties it and leaves any chips to the next prompt. A count of others handed back with it stays, since those are
-//! still only in the prompt history ([`DirectAgentView::put_back_gone`]). Notes naming a prompt that never went into
-//! the editor keep their own lifetimes.
+//! the editor is left with no text and no chips (typing, Ctrl+C, removing chips, or dispatching `/model` or
+//! `/effort`), when the user dispatches `/clear`, which empties it and leaves any chips to the next prompt, or when an
+//! edit or a paste over an escaped command name ends a history walk with no chips, dropping the draft that walk set
+//! aside. A count of others handed back with it stays, since those are still only in the prompt history
+//! ([`DirectAgentView::put_back_gone`], R-A70GF). Notes naming a prompt that never went into the editor keep their own
+//! lifetimes.
 //!
 //! Farhelm's `/clear` discards the supervisor's queue (R-QHC43), which reports one count and empties every viewer's
 //! list with a live update; the view discards nothing and counts nothing of its own.
@@ -519,8 +521,8 @@ pub(crate) fn more_unsent_text(lead: HandedBack, more: More, files: bool) -> Str
     }
 }
 
-/// The note left for the prompts handed back to the prompt history beside one put back in the editor, once the user
-/// has emptied the editor of that one or dispatched `/clear` ([`Unsent::Others`]). The note can no longer lead with
+/// The note left for the prompts handed back to the prompt history beside one put back in the editor, once that one is
+/// gone from the editor ([`DirectAgentView::put_back_gone`], [`Unsent::Others`]). The note can no longer lead with
 /// "it is back in the editor", so it counts these on their own, with why they came back and how many attachments to
 /// add again, as [`more_unsent_text`] does after that lead.
 fn others_unsent_text(more: More) -> String {
@@ -917,9 +919,11 @@ enum Unsent {
     /// A handed-back prompt put back in the editor, attachments included; `more` others went to the prompt history
     /// without their attachments. Never left for a lone taken-back prompt, which the user asked for.
     ///
-    /// The note says the prompt "is back in the editor", so it lasts only while that can still be true: emptying the
-    /// editor of text and chips (an edit, Ctrl+C or a chip's removal) or dispatching `/clear` retires it
-    /// ([`DirectAgentView::put_back_gone`]), leaving [`Unsent::Others`] when `more` counts any others.
+    /// The note says the prompt "is back in the editor", so it lasts only while that can still be true: leaving the
+    /// editor with no text and no chips (an edit, Ctrl+C, a chip's removal, or a dispatched `/model` or `/effort`),
+    /// dispatching `/clear`, or an edit or a paste over an escaped command name ending a history walk with no chips
+    /// retires it ([`DirectAgentView::put_back_gone`], R-A70GF), leaving [`Unsent::Others`] when `more` counts any
+    /// others.
     Restored { why: HandedBack, more: More },
     /// What is left of [`Unsent::Restored`] once its prompt is gone from the editor: the others handed back with it are
     /// still only in the prompt history, so the note keeps counting them ([`others_unsent_text`]).
@@ -3180,14 +3184,15 @@ impl DirectAgentView {
         self.unsent = (more.count > 0).then_some(Unsent::Others(more));
     }
 
-    /// After the user's own change to the draft (an edit, Ctrl+C's clear, a chip's removal), retire the put-back note
-    /// once the editor holds nothing of the prompt it names: no text and no chips ([`Self::has_draft`]), the same
-    /// notion of empty that keeps a put-back out of an editor holding chips alone. A partly edited prompt, or its chips
-    /// left after its text went, is still what the note brought back, and Enter would send it. Mid-walk the editor
-    /// shows a history entry, so the text that counts is the draft the walk set aside ([`Browse::draft`]), which Down
-    /// brings back: a chip removed then leaves the note only while that draft holds text. (An edit ends the walk and
-    /// drops that draft first, which `composer_changed` handles itself.) Uploads still under way are the user's new
-    /// offer, not the put-back prompt, and do not hold the note.
+    /// After the user's own change to the draft (an edit, Ctrl+C's clear, a chip's removal, a dispatched `/model` or
+    /// `/effort`), retire the put-back note once the editor holds nothing of the prompt it names: no text and no chips
+    /// ([`Self::has_draft`]), the same notion of empty that keeps a put-back out of an editor holding chips alone. A
+    /// partly edited prompt, or its chips left after its text went, is still what the note brought back, and Enter
+    /// would send it. Mid-walk the editor shows a history entry, so the text that counts is the draft the walk set
+    /// aside ([`Browse::draft`]), which Down brings back: a chip removed then leaves the note only while that draft
+    /// holds text. (An edit, a paste over an escaped command name, or a dispatched command ends the walk and drops that
+    /// draft first; `composer_changed`, `composer_pasted` and `run_slash` each handle that themselves.) Uploads still
+    /// under way are the user's new offer, not the put-back prompt, and do not hold the note (R-A70GF, R-1S9PD).
     fn retire_put_back_if_emptied(&mut self, cx: &App) {
         let emptied = match &self.history {
             Some(walk) => self.chips.is_empty() && walk.draft.is_empty(),
@@ -3979,20 +3984,27 @@ impl DirectAgentView {
             self.jump = true;
         } else {
             // A setting change sends no prompt and settles none, so the notes naming a prompt that may not have gone
-            // stay (R-A70GF): either can be the only trace of it. Only the last refusal, which this command answers,
-            // goes.
+            // stay (R-A70GF): any of them can be the only trace of it. Only the last refusal, which this command
+            // answers, goes. (The put-back note is the one exception, below: it names what the editor holds.)
             self.refusal = None;
         }
         self.clear_refusal = None;
         handle.input(attachment, vec![input]);
         state.set_text("", window, cx);
+        // The walk ends before the put-back note is judged, so the editor that counts is the one now on screen, not a
+        // draft the walk set aside: dispatching a recalled command leaves that draft behind as an edit would (R-F8PMQ).
+        self.history = None;
         if clear {
             // The editor is empty now, and the chips it keeps belong to the next prompt (R-QHC43), so a note saying a
             // handed-back prompt is back in the editor would be false over the cleared conversation, even with that
             // prompt's chips still there. The notes naming prompts that never were in the editor stay (R-A70GF).
             self.put_back_gone();
+        } else {
+            // A dispatched setting change empties the editor as an edit could, and `set_text` raises no change, so the
+            // note saying a handed-back prompt is back in the editor goes here unless its chips remain: they are still
+            // that prompt, and the next Enter sends them (R-A70GF). Every other note stays, as said above.
+            self.retire_put_back_if_emptied(cx);
         }
-        self.history = None;
         self.keep_draft(cx);
         self.follow_slash(false, window, cx);
         cx.notify();
@@ -4260,11 +4272,12 @@ impl DirectAgentView {
     /// the name that does not spell it, such as an argument after Tab, keeps it, and a name the escaping left as it
     /// was keeps its record unless the paste edits it ([`slash::Completed::pasted_over`]). An old prompt's record of a
     /// stretch [`slash::put_back`] could not place hands over to its fallback instead of ending, as an edit's end of
-    /// it does ([`Self::follow_slash`]). Ending the record also ends a history walk, as an edit does. Only text handed
-    /// back counts: a paste dropped, or one that finds nothing to paste, inserts nothing and ends nothing. Where the
-    /// editor's own paste has to wait for another program's clipboard (Wayland), the record is settled before that
-    /// text arrives, since a paste of the very text it replaces raises no change to settle it by later; a paste the
-    /// editor then drops because the user moved on meanwhile has still ended it.
+    /// it does ([`Self::follow_slash`]). Ending the record also ends a history walk, as an edit does, and with no chips
+    /// left that retires a put-back note, even for a paste that changes no text (R-A70GF). Only text handed back
+    /// counts: a paste dropped, or one that finds nothing to paste, inserts nothing and ends nothing. Where the editor's
+    /// own paste has to wait for another program's clipboard (Wayland), the record is settled before that text arrives,
+    /// since a paste of the very text it replaces raises no change to settle it by later; a paste the editor then drops
+    /// because the user moved on meanwhile has still ended it.
     fn composer_pasted(
         &mut self,
         target: &PasteTarget,
@@ -4301,8 +4314,16 @@ impl DirectAgentView {
             // `composer_changed` would have it. A paste that leaves the text as it was raises no change, so this
             // cannot wait for that, or a walked entry would be kept as the draft while the walk went on and later
             // put the user's own draft back in the editor.
-            self.history = None;
+            let walked = self.history.take().is_some();
             self.keep_draft(cx);
+            // Ending the walk drops the draft it set aside, which held whatever was left of a put-back prompt's text,
+            // so with no chips left nothing in the editor is the prompt the note names, as `composer_changed` has it
+            // for an edit (R-A70GF). A paste that changes nothing raises no change to redraw the note by, so this one
+            // asks for the redraw itself (R-6A4K7).
+            if walked && self.chips.is_empty() {
+                self.put_back_gone();
+                cx.notify();
+            }
         }
     }
 

@@ -310,14 +310,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 ## Plan follow-ups
 
-- **Retire a direct-agent prompt box's put-back banner when `/model` or `/effort` empties it.** When a returned prompt
-  is showing its `"…; it is back in the editor."` banner and you select all, replace it with `/model` or `/effort`, and
-  press Enter (leaving the prompt box empty), the banner stays on screen claiming a prompt the prompt box no longer
-  holds because `R-A70GF` currently keeps unsent-prompt notes across setting changes. Retire the put-back banner when a
-  `/model` or `/effort` change empties the prompt box (and check the related select-all-and-type-over and
-  paste-over-recalled-prompt paths that can also leave the banner behind after the returned prompt is gone). (From
-  `direct-agent-surface-and-composer` review, 2026-12-15.) Plan: `plans/queue/clear-put-back-banner-on-replace.md`.
-
 - **Fix Codex profile launching for custom commands and wrappers.** After `codex-profile-launches` (#5402, #5406, #5411)
   started probing plain `codex` on the login shell's `PATH` via `app-server` to locate Codex's config directory, custom
   commands declared as Codex sessions fail to launch when Codex is invoked by full path or through a runner like `npx`
