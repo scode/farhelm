@@ -137,16 +137,31 @@ printf '%s\n' 'grok 1.0.106'
     /// Any test that starts a Codex session with Farhelm's per-session
     /// profile (hooks on, the default, are enough) needs this or its own
     /// equivalent, even when its agent is not one of this fixture's fakes.
-    /// Before such a launch the shim asks Codex where its home is, and a
-    /// custom command's question goes to plain `codex` on the login shell's
-    /// `PATH` (R-3E2NR). Without a fixture login shell that question reaches
-    /// whatever `codex` the developer's own login shell finds, real Codex
-    /// included, or none at all, and a question nobody answers fails the
-    /// launch. This fixture's fake `codex` answers it the way Codex does
+    /// A structured launch's shim first asks the session's own program where
+    /// Codex's home is, and a custom command declared as Codex is never asked
+    /// and has its profile written into the login shell's `$CODEX_HOME`
+    /// (R-3E2NR). Without a fixture login shell the developer's own startup
+    /// files could move that home into their real one, and a structured
+    /// launch running `codex` by name could reach their real Codex. This
+    /// fixture's fake `codex` answers the probe the way Codex does
     /// ([`CODEX_HOME_PROBE_ANSWER`]) and logs it
-    /// ([`Self::codex_home_probes`]), so a test can also show that the
-    /// question reached the fake.
-    pub(crate) fn login_shell_seams(&self, mut seams: SupervisorSeams) -> SupervisorSeams {
+    /// ([`Self::codex_home_probes`]), so a test can also show whether a probe
+    /// ran.
+    pub(crate) fn login_shell_seams(&self, seams: SupervisorSeams) -> SupervisorSeams {
+        self.login_shell_seams_with_setup(seams, "")
+    }
+
+    /// [`Self::login_shell_seams`] with `setup` appended to the fixture's
+    /// login profile, after it puts the fake executables on `PATH`.
+    ///
+    /// The login shell runs per launch (R-SRHNS), so a test may call this
+    /// once for its supervisor and then rewrite the profile between launches
+    /// with [`Self::rewrite_login_setup`].
+    pub(crate) fn login_shell_seams_with_setup(
+        &self,
+        mut seams: SupervisorSeams,
+        setup: &str,
+    ) -> SupervisorSeams {
         assert!(
             !seams
                 .launch_env
@@ -159,7 +174,7 @@ printf '%s\n' 'grok 1.0.106'
         seams.launch_env.extend([
             (
                 "HOME".to_string(),
-                self.login_home_with_fake_path()
+                self.login_home_with_setup(setup)
                     .to_string_lossy()
                     .into_owned(),
             ),
@@ -167,6 +182,12 @@ printf '%s\n' 'grok 1.0.106'
         ]);
         seams.launch_shell = Some(shell);
         seams
+    }
+
+    /// Replace the setup lines of the fixture's login profile, for sessions
+    /// launched from now on (see [`Self::login_shell_seams_with_setup`]).
+    pub(crate) fn rewrite_login_setup(&self, setup: &str) {
+        self.login_home_with_setup(setup);
     }
 
     /// Set up the target environment after the system login profile has run.
@@ -413,8 +434,9 @@ fi"#;
         let counter = bin.path().join(format!("{name}.generation"));
         // A version probe precedes the first real invocation. Counting it
         // as a launch would hide both missing and duplicate generations.
-        // Codex's is the home probe a launch with a per-launch profile runs
-        // first (`app-server --listen stdio://`, R-T7RS3): answered the way
+        // Codex's is the home probe a structured launch with a per-launch
+        // profile runs first (`app-server --listen stdio://`, R-T7RS3; a
+        // custom command is never probed): answered the way
         // Codex answers it, with the home Codex would resolve, so it neither
         // counts as a launch nor holds the probe until its deadline. Each
         // probe also leaves a line in `codex.home-probes`
@@ -1678,6 +1700,181 @@ async fn a_codex_that_cannot_be_asked_fails_to_start_and_says_why() {
         .delete_session(&created.id)
         .await
         .expect("delete the failed Codex session");
+}
+
+/// Spec: a custom command declared as Codex is never probed for Codex's
+/// home, so plain `codex` on the login shell's `PATH` is never run, and:
+/// (a) a command that runs Codex by full path launches with its
+/// per-session profile in the login shell's `$CODEX_HOME` (the value the
+/// login shell's startup files left, not the supervisor's own), and Delete
+/// removes it; (b) a command whose program is missing ends as an ordinary
+/// exit with Bash's 127, not as a launch error; (c) a login-shell
+/// `$CODEX_HOME` that cannot be created still fails the launch visibly,
+/// before Codex starts.
+///
+/// Why: the probe used to run plain `codex` for a custom command, because a
+/// command's text is never read (R-V7NRR), so every command that runs Codex
+/// by full path or through a runner like `npx`, with no plain `codex` on
+/// `PATH`, failed to launch (the maintainer's call of 2026-12-17 dropped the
+/// probe for commands, R-T7RS3). A plain `codex` cannot be taken off `PATH`
+/// on every machine (the system's own may be there), so a stub that fails
+/// like a missing program (`command not found`, 127) stands first on the
+/// login `PATH` instead: with the old probe all three launches ended in the
+/// probe's refusal. Bash's 127 for a missing program is R-0WZW2's promise,
+/// which the probe used to turn into an Error, and a home the shim cannot
+/// write must still be a visible failure (R-EM332, launch module R-R2YMX),
+/// since a silently missing profile is a session without its hooks.
+#[farhelm_testtrace::test]
+async fn a_codex_custom_command_is_not_probed_and_uses_the_login_shells_home() {
+    let fixture = fake_harness();
+    let stubs = farhelm_teststate::tempdir().expect("the plain-codex stub's directory");
+    let stub_log = stubs.path().join("plain-codex.runs");
+    std::fs::write(
+        stubs.path().join("codex"),
+        format!(
+            "#!/bin/sh\nprintf 'ran\\n' >> {}\necho 'codex: command not found' >&2\nexit 127\n",
+            shell_words::quote(&stub_log.to_string_lossy())
+        ),
+    )
+    .expect("write the plain-codex stub");
+    std::fs::set_permissions(
+        stubs.path().join("codex"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .expect("make the plain-codex stub executable");
+    let login_codex_home = farhelm_teststate::tempdir().expect("the login shell's Codex home");
+    let login_home = login_codex_home.path().join("codex");
+    let setup = |codex_home: &std::path::Path| {
+        format!(
+            "export PATH={}:$PATH\nexport CODEX_HOME={}",
+            shell_words::quote(&stubs.path().to_string_lossy()),
+            shell_words::quote(&codex_home.to_string_lossy()),
+        )
+    };
+    let h = harness_with_seams(
+        SupervisorTimeouts::default(),
+        fixture.login_shell_seams_with_setup(
+            SupervisorSeams {
+                agent_hooks: farhelm_supervisor::agent_kind::AgentHooks::All,
+                scopes: Arc::new(farhelm_supervisor::scope::ScopeManager::disabled()),
+                ..SupervisorSeams::default()
+            },
+            &setup(&login_home),
+        ),
+    )
+    .await;
+    let full_path =
+        shell_words::quote(&fixture.bin.path().join("codex").to_string_lossy()).into_owned();
+    // The premise, checked in the session's own shell before its program
+    // runs: plain `codex` there resolves to the stub, after the login
+    // profile and anything the shim puts on `PATH` itself. Otherwise the
+    // command exits 3 naming what it found, which (a) and (b) both catch,
+    // instead of passing on a plain `codex` that would have answered a probe.
+    let premise = format!(
+        "found=\"$(type -P codex)\"; [ \"$found\" = {stub} ] || {{ echo \"premise: plain codex is $found\"; exit 3; }};",
+        stub = shell_words::quote(&stubs.path().join("codex").to_string_lossy()),
+    );
+    let create = |command: String| {
+        let h = &h;
+        let work = fixture.work().to_string_lossy().into_owned();
+        async move {
+            h.client
+                .create_session_with_extras(
+                    &work,
+                    declared_command(&command, LaunchHarness::Codex, None),
+                    None,
+                    WIDE_COLS,
+                    ROWS,
+                    CreateExtras::default(),
+                )
+                .await
+                .expect("create a Codex custom command")
+        }
+    };
+    let assert_never_probed = |phase: &str| {
+        assert_eq!(fixture.codex_home_probes(), 0, "{phase}: probed");
+        assert!(
+            !stub_log.try_exists().unwrap(),
+            "{phase}: something ran plain `codex` on the login PATH"
+        );
+    };
+
+    // (a) Codex by full path: launches, with its profile in the login
+    // shell's home and none in the supervisor's own `CODEX_HOME`.
+    let created = create(format!("{premise} exec {full_path} {{farhelm_args}}")).await;
+    let name = format!("farhelm-{}-0", created.id);
+    let argv = observed_argv(&h, &created.id, 1).await;
+    assert_hooked_codex_tail(&shell_words::split(&argv).unwrap(), &[], &name);
+    assert_never_probed("full path");
+    assert_profile_hooks(&read_private_profile(&login_home, &name));
+    assert_eq!(
+        farhelm_profiles_in(&private_codex_home(h.state.path())),
+        Vec::<String>::new(),
+        "the profile follows the login shell's CODEX_HOME"
+    );
+    h.client
+        .delete_session(&created.id)
+        .await
+        .expect("delete the Codex custom command");
+    assert_eq!(
+        farhelm_profiles_in(&login_home),
+        Vec::<String>::new(),
+        "Delete removed the profile from the login shell's home"
+    );
+
+    // (b) A missing program inside the command line: Bash's own 127 (a
+    // failed premise would exit 3 instead).
+    let missing = fixture.work().join("no-such-codex");
+    assert!(
+        !missing.try_exists().unwrap(),
+        "premise: the program is absent"
+    );
+    let created = create(format!(
+        "{premise} {} {{farhelm_args}}",
+        shell_words::quote(&missing.to_string_lossy())
+    ))
+    .await;
+    wait_for_dead_agent(&h.sup, h.state.path(), &created.id).await;
+    h.sup.reconcile_for_test().await;
+    let ended = wait_for_exit_code(&h.client, &created.id, 127, 30).await;
+    assert!(
+        matches!(ended.status, SessionStatus::Exited { .. }),
+        "a missing program is an ordinary exit, not {:?}",
+        ended.status
+    );
+    assert_never_probed("missing program");
+    h.client
+        .delete_session(&created.id)
+        .await
+        .expect("delete the exited custom command");
+
+    // (c) A login-shell home under a regular file cannot be created, whoever
+    // runs the test: the launch fails before Codex starts.
+    let blocker = login_codex_home.path().join("not-a-directory");
+    std::fs::write(&blocker, b"").expect("write the blocking file");
+    fixture.rewrite_login_setup(&setup(&blocker.join("codex")));
+    let created = create(format!("{full_path} {{farhelm_args}}")).await;
+    let (status, terminal) = failed_launch(&h, &created.id).await;
+    let SessionStatus::Error { detail, .. } = status else {
+        panic!("an unwritable Codex home must end the launch in error, not {status:?}");
+    };
+    // Naming the blocked home shows the shim got as far as writing there,
+    // rather than failing some other profile step with the same opening.
+    let blocked_home = blocker.join("codex");
+    assert!(
+        detail.contains("could not write this launch's profile")
+            && detail.contains(blocked_home.to_str().expect("the blocked home is UTF-8")),
+        "the error says the profile could not be written in the blocked home: {detail}"
+    );
+    assert!(
+        !terminal.contains("STRUCTURED-LAUNCH-GENERATION:"),
+        "Codex must not start without its profile:\n{terminal}"
+    );
+    assert_never_probed("unwritable home");
+    h.client
+        .delete_session(&created.id)
+        .await
+        .expect("delete the failed custom command");
 }
 
 /// Spec: a Guarded Codex session compiled by the helm passes

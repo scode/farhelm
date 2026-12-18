@@ -51,9 +51,10 @@ conversations are captured and resumed is the sessions-restart part.
 - R-VPWKV: Farhelm-supplied integration must not make vendor configuration a condition of launching an agent, except
   that choosing an OpenCode model requires OPENCODE_CONFIG_CONTENT to be unset after any wrapper, and a Codex launch
   carrying non-empty Farhelm profile overrides (effort, workspace trust, Guarded, hooks, or custom API endpoint)
-  requires Codex to answer when the launch asks it for its home (a command launch asks plain `codex` on the session's
-  PATH), and that home to be writable. Leaving Model blank, or a plain Codex launch without those overrides, imposes no
-  such condition.
+  requires, for a structured launch, Codex to answer when asked for its home and that home to be writable, and for a
+  command launch declared as Codex (hooks or custom API endpoint), a usable, writable login-shell Codex home (valid
+  UTF-8 `$CODEX_HOME`, or when unset or empty a valid UTF-8 absolute `HOME`). Leaving Model blank, or a plain Codex
+  launch without those overrides, imposes no such condition.
 - R-KPPX6: Grok and Antigravity (TUI) hook setup is a helm-wide per-agent opt-in, off by default; when on, the
   supervisor installs or updates hooks before each start.
 - R-VH2PB: Installed hooks persist and run outside Farhelm, only answering the agent; turning setup off leaves them and
@@ -234,7 +235,9 @@ enforced_by: review
 
 ### R-VPWKV: Agents launch without Farhelm's configuration changes
 
-The Codex condition comes from its per-session profile (R-T7RS3), written into the home Codex reports when asked.
+The Codex condition comes from its per-session profile (R-T7RS3), written into the home Codex reports when asked for a
+structured launch, or the login shell's `$CODEX_HOME` (`$HOME/.codex` when unset or empty) for a command launch declared
+as Codex.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/persistent_hooks.rs::persistent_hook_install_failure_preserves_the_launch,
@@ -335,12 +338,13 @@ the flag.
 The OpenCode model guard is also an exception. It exits with a terminal diagnostic if OPENCODE_CONFIG_CONTENT is already
 set or it cannot run OpenCode.
 
-Codex's per-session profile (R-T7RS3) can also fail a launch visibly: an unwritable Codex home (or, without a probe, a
-non-UTF-8 `$CODEX_HOME`), a duplicate `-p`/`--profile` on a command launch carrying `{farhelm_args}` or among a
-structured launch's stored Custom permission words (new launches are refused those words, R-QTED7), a Codex outside
-R-J5SR4's support window rejecting `--profile`, `--enable hooks` or `--approve-for-me`, or Codex not answering when
-asked for its home. A home the profile does not reach does not fail the launch: Codex 0.177.1 ignores a profile name it
-finds no file for, so the session runs without the profile's settings (R-V0VJX).
+Codex's per-session profile (R-T7RS3) can also fail a launch visibly: an unwritable Codex home (or, for an unprobed
+launch such as a command launch declared as Codex, a non-UTF-8 `$CODEX_HOME` or an unset/empty `$CODEX_HOME` with `HOME`
+unset, empty, relative, or not valid UTF-8), a duplicate `-p`/`--profile` on a command launch carrying `{farhelm_args}`
+or among a structured launch's stored Custom permission words (new launches are refused those words, R-QTED7), a Codex
+outside R-J5SR4's support window rejecting `--profile`, `--enable hooks` or `--approve-for-me`, or, for a structured
+launch, Codex not answering when asked for its home. A home the profile does not reach does not fail the launch: Codex
+0.177.1 ignores a profile name it finds no file for, so the session runs without the profile's settings (R-V0VJX).
 
 enforced_by: test:crates/farhelm/tests/e2e/hook_identity.rs::a_hook_with_no_supervisor_is_silent_and_leaves_its_report,
 test:crates/farhelm/tests/e2e/hook_identity.rs::a_hook_outside_a_farhelm_session_does_nothing_silently,

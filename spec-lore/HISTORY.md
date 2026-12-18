@@ -1791,6 +1791,22 @@ retired: R-0TFT7
   wrapper or `codex` script that changes its behavior or `CODEX_HOME` between the two calls can leave the profile in a
   home the launch does not read, and Farhelm adds no defense against it. Source: the maintainer's instruction to the
   landing monitor while the `codex-profile-launches` plan was being built ("an accepted risk"), recorded at its landing.
+- 2026-12-17 (R-T7RS3, R-V0VJX, R-VPWKV, R-EM332, R-Q6EV7, R-AHMF8, R-158VX, R-32V9K, R-3E2NR, R-JNRYZ): the maintainer
+  decided that a custom command declared as Codex is no longer probed for Codex's home. Since a command's text is never
+  read, its probe ran plain `codex` on the session's `PATH`, so a command that runs Codex by full path or through a
+  runner such as `npx`, with no plain `codex` there, failed to launch. Its profile now goes into the login shell's
+  `$CODEX_HOME` (`$HOME/.codex` when unset or empty), as a profile without a probe always did; an unusable or unwritable
+  home still fails the launch, and a missing program inside the command line is Bash's 127 again. This supersedes the
+  2026-12-14 hard-failure decision above for command launches only; structured launches are still probed and still fail
+  visibly when Codex does not answer. The maintainer accepted the new silent gap this opens: a custom command whose
+  `codex` wrapper on `PATH` (or another program or runner) changes `CODEX_HOME` runs without its profile, with no
+  warning. A command launch carries no stored selection, so what it loses is the conversation hooks and any custom API
+  endpoint (R-V0VJX), never Guarded's settings, effort or workspace trust. The maintainer also confirmed directly the
+  two silent gaps the landing monitor accepted on their behalf on 2026-12-13 (a custom command that sets `CODEX_HOME`
+  inline or runs another program, and a wrapper that runs Codex in a container or sandbox with its own Codex folder), of
+  which only the Guarded sub-case of the container wrapper had been confirmed directly on 2026-12-13. Source: the
+  maintainer's planning answers of 2026-12-17 for the `codex-profile-custom-commands` plan ("Option C: Skip probe for
+  custom commands"; "Accept & document them; close the revisit TODO").
 - 2026-12-13 (R-ATSYP, R-QHC43): the maintainer approved, word for word, in round 3 of planning the
   `acp-supervisor-prompt-queue` plan, moving a directly integrated agent's prompt queue out of the desktop app into one
   queue on the session's host, the place round 2 chose: prompts typed in a connected session go to it at once and

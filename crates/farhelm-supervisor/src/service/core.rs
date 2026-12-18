@@ -3154,9 +3154,11 @@ fn wrapped_agent_shell_line(argv: &[String], prefix_words: usize) -> anyhow::Res
     ))
 }
 
-/// The argv a launch's home probe runs (`launch::HomeProbe`): the launch's own
-/// way of starting its agent, with the recipe's arguments in place of every
-/// argument the agent gets.
+/// The argv a structured launch's home probe runs (`launch::HomeProbe`,
+/// R-3E2NR): the launch's own way of starting its agent, with the recipe's
+/// arguments in place of every argument the agent gets. `Ok(None)` means the
+/// launch gets no probe and the shim resolves the profile's home from the
+/// login shell (launch module R-R2YMX).
 ///
 /// The point of the probe is to run whatever the session will run, so that a
 /// wrapper changing the agent's configuration home changes the probe's
@@ -3168,11 +3170,13 @@ fn wrapped_agent_shell_line(argv: &[String], prefix_words: usize) -> anyhow::Res
 ///   fills), directly when unwrapped, and behind the raw wrapper prefix
 ///   through `bash -c` when `wrapped`, exactly as [`wrapped_agent_shell_line`]
 ///   composes the real launch.
-/// - A command launch runs the recipe's `command_program` (Codex's plain
-///   `codex`). Its text is the user's and is never read (R-V7NRR), so a
-///   command that runs another program, or sets the home inline, is not
-///   followed; the session's `PATH` still resolves the program, wrappers
-///   there included.
+/// - A command launch gets no probe. Its text is the user's and is never read
+///   (R-V7NRR), so the probe could only guess the program, and guessing plain
+///   `codex` broke every custom command that runs Codex by full path or
+///   through a runner such as `npx` when no plain `codex` is on `PATH`. Such a
+///   launch carries no effort, trust or Guarded settings (only hooks and any
+///   custom endpoint), and a command that moves the home after the login
+///   shell runs without its profile, a gap R-T7RS3 accepts.
 /// - A legacy launch never has a profile, so `None` here gets no probe.
 ///
 /// The agent's own flags, its prompt and `{farhelm_args}` never reach the
@@ -3186,11 +3190,7 @@ fn home_probe_argv(
     wrapped: bool,
 ) -> anyhow::Result<Option<Vec<String>>> {
     match source {
-        Some(ShellSource::Command(_)) => Ok(Some(
-            std::iter::once(recipe.command_program.clone())
-                .chain(recipe.arguments.iter().cloned())
-                .collect(),
-        )),
+        Some(ShellSource::Command(_)) => Ok(None),
         Some(ShellSource::Agent(_)) => {
             let prefix_words = if wrapped { prefix_words } else { 0 };
             let program = argv
@@ -18386,22 +18386,26 @@ pub(crate) mod tests {
         }
     }
 
-    /// Spec: a published Codex profile carries a home probe that runs the
-    /// launch's own program with only `app-server --listen stdio://`: the
-    /// composed program word for an unwrapped structured launch, the same
-    /// word behind the raw wrapper prefix through `bash -c` for a wrapped
-    /// one, and plain `codex` for a command launch; the agent's own flags,
-    /// the prompt and `{farhelm_args}` never reach it, the request is
-    /// Codex's `initialize` naming Farhelm, the advice for a failed probe
-    /// names `app-server`, and a launch without a profile gets no probe.
+    /// Spec: a structured launch's published Codex profile carries a home
+    /// probe that runs the launch's own program with only
+    /// `app-server --listen stdio://`: the composed program word for an
+    /// unwrapped launch, and the same word behind the raw wrapper prefix
+    /// through `bash -c` for a wrapped one; the agent's own flags, the prompt
+    /// and `{farhelm_args}` never reach it, the request is Codex's
+    /// `initialize` naming Farhelm, and the advice for a failed probe names
+    /// `app-server`. A command launch declared as Codex still gets its
+    /// profile but no probe, and a launch without a profile gets neither.
     ///
     /// Why: the probe exists to learn the home the session's own command
     /// makes Codex read, so it must run that command's program and wrapper
     /// and nothing of the session itself; a prompt or `--profile` repeated
-    /// into a probe would be wrong, and a command launch's text is never
-    /// read (R-V7NRR), so it can only be probed as plain `codex`. A probe
-    /// that gets no answer fails the launch, and the advice is the only part
-    /// of that refusal telling the user what their wrapper must pass through.
+    /// into a probe would be wrong. A command launch's text is never read
+    /// (R-V7NRR), so a probe could only guess plain `codex`, which failed
+    /// every custom command that runs Codex by full path or through a runner
+    /// with no plain `codex` on `PATH`; it is left unprobed and the shim
+    /// resolves its home from the login shell (R-T7RS3). A probe that gets no
+    /// answer fails the launch, and the advice is the only part of that
+    /// refusal telling the user what their wrapper must pass through.
     #[farhelm_testtrace::test]
     async fn codex_profiles_carry_a_home_probe_of_the_launchs_own_program() {
         use crate::agent_kind::LaunchPhase;
@@ -18448,28 +18452,31 @@ pub(crate) mod tests {
         };
         let plain_probe = words(&["codex", "app-server", "--listen", "stdio://"]);
         let no_endpoint: Option<&crate::recipe_credentials::CodexEndpoint> = None;
+        // Each case's last field is the expected profile: `None` for no
+        // profile at all, `Some(None)` for a profile the shim writes into the
+        // login shell's home without asking, `Some(Some(argv))` for a probe.
         let cases = [
             (
                 "unwrapped",
                 codex(None, high.clone()),
                 no_endpoint,
-                Some(plain_probe.clone()),
+                Some(Some(plain_probe.clone())),
             ),
             (
                 "wrapped",
                 codex(Some(&["env", "CODEX_HOME=\"$HOME/work\""]), high.clone()),
                 None,
-                Some(words(&[
+                Some(Some(words(&[
                     "bash",
                     "-c",
                     "env CODEX_HOME=\"$HOME/work\" 'codex' 'app-server' '--listen' 'stdio://'",
-                ])),
+                ]))),
             ),
             (
                 "command",
                 declared_command("my-codex --flag {farhelm_args}", LaunchHarness::Codex, None),
                 Some(&endpoint),
-                Some(plain_probe),
+                Some(None),
             ),
             ("no-profile", codex(None, None), None, None),
         ];
@@ -18500,10 +18507,19 @@ pub(crate) mod tests {
                 assert_eq!(spec.profile, None, "{id}");
                 continue;
             };
-            let probe = spec
+            let profile = spec
                 .profile
-                .and_then(|profile| profile.home_probe)
-                .unwrap_or_else(|| panic!("{id}: a Codex profile needs a home probe"));
+                .unwrap_or_else(|| panic!("{id}: the launch needs a Codex profile"));
+            let Some(expected) = expected else {
+                assert_eq!(
+                    profile.home_probe, None,
+                    "{id}: a command launch is not probed"
+                );
+                continue;
+            };
+            let probe = profile
+                .home_probe
+                .unwrap_or_else(|| panic!("{id}: a structured Codex profile needs a home probe"));
             assert_eq!(probe.argv, expected, "{id}");
             for word in [
                 "PROMPT-TEXT",
@@ -18533,16 +18549,17 @@ pub(crate) mod tests {
 
     /// Spec: a structured launch's probe uses the program word the launch
     /// composed (`argv` at the prefix boundary), whatever it is spelled as,
-    /// rather than the recipe's command program; only a command launch uses
-    /// the recipe's, and a legacy launch has no probe.
+    /// unwrapped or behind its wrapper prefix; a command launch and a legacy
+    /// launch get no probe.
     ///
     /// Why: a custom program path, already expanded from `~/…` before the
     /// fills, is exactly what the session will run, so it is what the probe
-    /// must run too.
+    /// must run too. A command launch's text is never read (R-V7NRR), so its
+    /// program is unknown and guessing one broke launches; the shim resolves
+    /// its home from the login shell instead (R-T7RS3).
     #[farhelm_testtrace::test]
     fn home_probe_argv_runs_the_composed_program_word() {
         let recipe = crate::agent_kind::HomeProbeRecipe {
-            command_program: "codex".into(),
             arguments: vec!["app-server".into()],
             request: "{}".into(),
             home_pointer: "/home".into(),
@@ -18597,7 +18614,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             home_probe_argv(&recipe, Some(ShellSource::Command("x")), &argv, 0, false).unwrap(),
-            Some(vec!["codex".to_string(), "app-server".into()])
+            None
         );
         assert_eq!(
             home_probe_argv(&recipe, None, &argv, 0, false).unwrap(),

@@ -42,16 +42,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   multi-cursor paste bug or writing paste handling the library does not provide. Plan:
   `plans/queue/direct-agent-surface-and-composer.md`.
 
-- **Revisit accepting that two kinds of Codex launch silently run without Farhelm's profile.** On 2026-12-13 the landing
-  monitor answered the `codex-profile-launches` plan's landing block on your behalf. Farhelm now hands Codex its
-  per-launch settings (conversation hooks, effort, trust, custom endpoint, Guarded's settings for later conversations)
-  in a profile file written into Codex's folder. A wrapper that runs Codex in a container or sandbox with its own Codex
-  folder, and a custom command that sets `CODEX_HOME` inline or runs another program with a different folder, get none
-  of it and no warning; the container case worked before. The monitor accepted both gaps, documented in the docs and the
-  release note. The alternatives were warning when a session's conversation hooks never report, or keeping the
-  deprecated `-c` overrides for every wrapped and custom command launch until Codex removes them. Plan:
-  `plans/queue/codex-profile-custom-commands.md`.
-
 - **Revisit letting an automatic update whose sign-in you just answered run beside another host's automatic update.** On
   2026-12-13 the landing monitor answered the `host-provisioning-and-creds-ui` plan's block on your behalf. Automatic
   updates now run one host at a time in a slot of their own, so a host whose sign-in (password or second factor) you
@@ -309,14 +299,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 ## Immediate
 
 ## Plan follow-ups
-
-- **Fix Codex profile launching for custom commands and wrappers.** After `codex-profile-launches` (#5402, #5406, #5411)
-  started probing plain `codex` on the login shell's `PATH` via `app-server` to locate Codex's config directory, custom
-  commands declared as Codex sessions fail to launch when Codex is invoked by full path or through a runner like `npx`
-  (for example `/opt/codex/bin/codex {farhelm_args}`) without a plain `codex` on `PATH`. Also revisit wrapped launches
-  (containers/sandboxes with their own Codex folder) and inline `CODEX_HOME` custom commands that silently run without
-  Farhelm's profile (see the matching entry under "Plan decisions to revisit"). (From `codex-profile-launches` review,
-  2026-12-15.) Plan: `plans/queue/codex-profile-custom-commands.md`.
 
 - **Keep an unsent direct-agent draft in prompt history when leaving a history walk.** Pressing Up in a directly
   integrated agent's prompt box and then leaving the history walk any way other than pressing Down — sending a recalled

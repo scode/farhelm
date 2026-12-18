@@ -35,15 +35,15 @@ fn native_codex_image(dir: &std::path::Path) -> std::path::PathBuf {
 }
 
 /// Seams for a supervisor that launches these tests' Codex sessions:
-/// `seams` with `fixture`'s login shell, whose fake `codex` answers the
-/// question Farhelm asks Codex about its configuration home before every
-/// launch that carries a per-session profile.
+/// `seams` with `fixture`'s login shell, where the shim resolves the home
+/// of each launch's per-session profile.
 ///
-/// These sessions are custom commands declaring Codex, with hooks on, so
-/// each launch asks plain `codex` on the login shell's `PATH` (R-3E2NR);
-/// the native image the command itself runs is never asked. Without the
-/// fixture's login shell that question would go to whatever `codex` the
-/// developer has installed, or to none, which fails the launch
+/// These sessions are custom commands declaring Codex, with hooks on. A
+/// command launch is never asked for Codex's home (R-3E2NR), so its profile
+/// goes into the login shell's `$CODEX_HOME` (launch module R-R2YMX). The
+/// fixture's login shell keeps the developer's own startup files from
+/// pointing that home at their real one, and its fake `codex` logs any probe
+/// that does run
 /// ([`crate::structured_launches::FakeHarness::login_shell_seams`]).
 fn codex_seams(
     fixture: &crate::structured_launches::FakeHarness,
@@ -368,12 +368,11 @@ async fn resident_codex_launcher_captures_and_resumes_its_child() {
     );
     wait_for_marker_line(&mut stream, &mut seen, 0, "CODEX-LAUNCHER:").await;
     assert_resident_launcher(&h, &session.id, &seen).await;
-    // The launch's question about Codex's home went to the fixture's fake
-    // `codex`, not to one the developer has installed ([`codex_seams`]).
+    // A custom command is never probed for Codex's home ([`codex_seams`]).
     assert_eq!(
         fixture.codex_home_probes(),
-        1,
-        "the fake answered the probe"
+        0,
+        "a custom command is never probed"
     );
     let root = marker_id(&seen, "CODEX-CONVERSATION READY:");
     wait_for_offer(&h.client, &session.id, farhelm_proto::RestartOffer::Resume).await;
