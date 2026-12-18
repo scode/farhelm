@@ -126,6 +126,12 @@ jobs:
       # The host terminal runtime's tests run with them: the child's pinning
       # reads macOS's process identity, and its real-host tests drive macOS's
       # pty.
+      # The agent host's suite and its entry test run here too, for the same
+      # reason: a running agent host outlives every release just as a
+      # terminal host does (crates/agent-host/INTERNALS.md, R-1JM4B), and its
+      # child's process state, its pipes and its peer-credential calls read
+      # differently on macOS, where some of its process tests have macOS
+      # variants of their own.
       - name: macOS terminal host tests
         if: ${{ !cancelled() }}
         run: |
@@ -137,6 +143,14 @@ jobs:
             --runner nextest --kind development --selection 'macOS terminal host entry test' --concurrency '4 nextest slots; retries 0' \
             --output-root "$RUNNER_TEMP/test-run-evidence" \
             -- cargo nextest run -p farhelm --test terminal_host_entry || status=1
+          python3 scripts/record-test-run.py \
+            --runner nextest --kind development --selection 'macOS agent host tests' --concurrency '4 nextest slots; retries 0' \
+            --output-root "$RUNNER_TEMP/test-run-evidence" \
+            -- cargo nextest run -p agent-host || status=1
+          python3 scripts/record-test-run.py \
+            --runner nextest --kind development --selection 'macOS agent host entry test' --concurrency '4 nextest slots; retries 0' \
+            --output-root "$RUNNER_TEMP/test-run-evidence" \
+            -- cargo nextest run -p farhelm --test agent_host_entry || status=1
           python3 scripts/record-test-run.py \
             --runner nextest --kind development --selection 'macOS terminal host spawning, client, runtime, discovery and cleanup' --concurrency '4 nextest slots; retries 0' \
             --output-root "$RUNNER_TEMP/test-run-evidence" \

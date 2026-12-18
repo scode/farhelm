@@ -252,8 +252,8 @@ Mac from `.agents/validation.md` (CoreText shaping, which a Linux machine cannot
 them in step 4 with the rest of the GUI crates' and the desktop app's tests), and the macOS-only uninstall acceptance
 (the rehearsal's macOS leg runs it in step 4 too, including legacy upgrade-floor refusal with the old installation
 preserved and uninstall through an indirect Terminal link). The focused macOS CI job's terminal host step (the host
-crate, its entry test in the CLI, and the supervisor's spawning, its client, its host terminal runtime, discovery, the
-test-state cleanup and the stop command) runs only with
+crate, its entry test in the CLI, the agent host crate and its entry test, and the supervisor's spawning, its client,
+its host terminal runtime, discovery, the test-state cleanup and the stop command) runs only with
 `gh workflow run ci.yml --ref <branch> -f suite=uninstall-macos`; its Linux side is part of the sweep's workspace
 nextest. The same goes for that job's desktop supervisor record and stop tests and the stop's macOS process-exit check
 (`managed_supervisor::`, `procs::tests::finished_exiting`).
