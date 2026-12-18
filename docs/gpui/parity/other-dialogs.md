@@ -248,12 +248,18 @@ button's, `trash/listing/tests.rs` the rules'):
   the `trash-button-emptying` golden. Delete all waiting on every reachable host and skipping an unreachable one is
   `delete_all_waits_for_every_reachable_host`, and
   `delete_all_batches_every_reachable_host_and_waits_on_any_unsettled_one` in `trash/listing/tests.rs`; Cancel and
-  Escape returning focus to the button that asked, the band going with the question, are
-  `cancelling_returns_focus_to_the_asking_button_and_takes_the_band_away` and
-  `cancelling_returns_focus_to_delete_all_while_it_is_unavailable`; an open question holding the entries' Deletes and
-  Close, the header's close and Escape dismissing it before the dialog, with the settle pause restarting as it closes,
-  are `an_open_question_holds_the_dialog_and_close_or_escape_dismisses_it_first`; a confirmation refused at the press
-  sending nothing, leaving the dialog open and saying why is
+  Escape returning focus to where it was before the question opened, the band going with the question, are
+  `under_the_macos_click_rule_cancelling_returns_focus_where_it_was_before_the_press`,
+  `keyboard_activation_returns_focus_to_the_asking_button`,
+  `cancelling_returns_focus_to_delete_all_while_it_is_unavailable` and
+  `cancelling_after_the_earlier_focus_has_gone_keeps_focus_inside_trash`; a question asked in place of an open one
+  keeping where focus was before the first is
+  `under_the_macos_click_rule_a_replacing_question_keeps_where_focus_was_before_the_first`; an open question holding the
+  entries' Deletes and Close, the header's close and Escape dismissing it before the dialog, returning focus to where it
+  was before it opened, with the settle pause restarting as it closes, are
+  `an_open_question_holds_the_dialog_and_close_or_escape_dismisses_it_first` and
+  `under_the_macos_click_rule_dismissing_a_question_returns_focus_where_it_was_before_the_press`; a confirmation refused
+  at the press sending nothing, leaving the dialog open and saying why is
   `a_confirmation_on_a_reconnected_host_sends_nothing_and_says_why`,
   `a_confirmation_while_another_trash_delete_runs_sends_nothing_and_says_why`,
   `a_confirmation_while_its_host_is_busy_sends_nothing_and_says_why` and
@@ -554,11 +560,13 @@ Where the port does not match the old app, and why. Each stays until the work na
   That region scrolls beyond the frame's notices bound, about a quarter of the window's height, where the old one
   scrolled beyond about a third (`max-height: 32dvh`, and 24dvh only in a window under 480 pixels tall, which the app's
   minimum never is).
-- **Dismissing a host's question returns focus to its "Delete all on".** Close, the header's close and Escape with a
-  question open dismiss the question, as in the old dialog, and return focus to the button that asked it. The old dialog
-  returned focus to Delete all for the global question; for a host's it moved none, so focus left inside the band (its
-  Cancel, or Escape inside it) fell to the footer's Close, and stayed in place only for Close or Escape outside the
-  band. Cancel here does the same as dismissing, since the prompt returns focus to the button that asked.
+- **Closing a question returns focus to where it was before the question opened.** Close, the header's close and Escape
+  with a question open dismiss the question, as in the old dialog, and return focus to where it was before the question
+  opened (R-DK175), as Cancel and Escape inside the question do; for a click that focused no control (a macOS click on a
+  button here), that is where focus was as the press began, and a question asked in place of an open one from inside it
+  keeps the first question's. The old dialog returned focus to Delete all for the global question; for a host's it moved
+  none, so focus left inside the band (its Cancel, or Escape inside it) fell to the footer's Close, and stayed in place
+  only for Close or Escape outside the band.
 - **Each of the question's paragraphs is two lines.** The old band's paragraphs ran on after the host names ("… on this
   machine, build-box? Work in them …"); here each ends where the host names do, and the rest is a line of its own, in
   the same words. A host value is drawn as a block of its own, so the rest started a new line anyway, with the "?" alone

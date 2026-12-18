@@ -21,29 +21,30 @@
 //!   every entry's Delete is unavailable for [`SETTLE`] (the old app's `SETTLE_MS`, matching the approval cards'
 //!   answer pause).
 //! - **Each host's "Delete all on" and the footer's Delete all ask once, in place.** Both are inline questions of the
-//!   prompt ([`prompt::ask_inline`]), frozen as they open: each host's IDs and connection ([`listing::Batch`]), and the
-//!   counts, size and host names they name. The question is drawn in the prompt's plain look inside the old band, a
-//!   red-tinted strip under a red rule, for as long as it is open ([`Inline::is_open`], read while drawing). A host's
-//!   band is inside its card, under its header; the global one in the frame's bounded region above the footer's actions
-//!   ([`DialogFrame::notices`]), which scrolls on its own and is drawn only while that question is open. Page Up,
-//!   Page Down, Home and End scroll that region from an answer inside it ([`DialogFrame::notices_stop`]), so a warning
-//!   taller than the region stays readable by keyboard (R-SD38R: "a bounded keyboard-scrollable region above the
-//!   footer"). Focus starts on Delete permanently (R-YNKQ8: permanent trash deletion starts on its confirming answer),
-//!   scrolled into view by the focus coordinator; Cancel or Escape on the question returns focus to the button that
-//!   asked it, Delete all for the global one. That button is drawn busy rather than disabled while it is unavailable (a
-//!   re-read under the question, say), so it can still take focus back. Delete all waits until every reachable host's
-//!   listing is settled and skips unreachable hosts ([`Snapshot::global_batches`]). Confirming closes the dialog at
-//!   once and sends one request per host with its frozen IDs ([`TrashButton::delete_batches`]). A confirmation the
-//!   guards refuse when pressed (another trash delete of this window's running, a host reconnected or busy, the
-//!   registry unreadable) sends nothing, leaves the dialog open and says why above the footer's actions
-//!   ([`super::Refused`]), until another question opens or an entry's own Delete goes out (R-0GZCQ: a failed
-//!   operation surfaces its error). The settle pause does not hold these buttons: a question stands between them and a
-//!   delete.
+//!   prompt ([`prompt::ask_inline_returning_to`]), frozen as they open: each host's IDs and connection
+//!   ([`listing::Batch`]), and the counts, size and host names they name. The question is drawn in the prompt's plain
+//!   look inside the old band, a red-tinted strip under a red rule, for as long as it is open ([`Inline::is_open`],
+//!   read while drawing). A host's band is inside its card, under its header; the global one in the frame's bounded
+//!   region above the footer's actions ([`DialogFrame::notices`]), which scrolls on its own and is drawn only while
+//!   that question is open. Page Up, Page Down, Home and End scroll that region from an answer inside it
+//!   ([`DialogFrame::notices_stop`]), so a warning taller than the region stays readable by keyboard (R-SD38R: "a
+//!   bounded keyboard-scrollable region above the footer"). Focus starts on Delete permanently (R-YNKQ8: permanent
+//!   trash deletion starts on its confirming answer), scrolled into view by the focus coordinator; Cancel or Escape on
+//!   the question returns focus to where it was before the question opened (R-DK175, R-SD38R), read from before the
+//!   press for a click that focused nothing ([`TrashDialog::ask`]). The asking button is drawn busy rather than
+//!   disabled while it is unavailable (a re-read under the question, say), so it can still take focus back when it was
+//!   that control. Delete all waits until every reachable host's listing is settled and skips unreachable hosts
+//!   ([`Snapshot::global_batches`]). Confirming closes the dialog at once and sends one request per host with its
+//!   frozen IDs ([`TrashButton::delete_batches`]). A confirmation the guards refuse when pressed (another trash delete
+//!   of this window's running, a host reconnected or busy, the registry unreadable) sends nothing, leaves the dialog
+//!   open and says why above the footer's actions ([`super::Refused`]), until another question opens or an entry's own
+//!   Delete goes out (R-0GZCQ: a failed operation surfaces its error). The settle pause does not hold these buttons: a
+//!   question stands between them and a delete.
 //! - **An open question holds the rest of the dialog,** as the old band did: the entries' own Deletes are unavailable,
-//!   and Close, the header's close and Escape dismiss the question first, returning focus to the button that asked it,
-//!   rather than closing the dialog ([`TrashDialog::dismissed`]). The other Delete all buttons stay available, as in
-//!   the old dialog: one asks its own question in place of the open one. A host's question opening or closing moves the
-//!   rows under it, so either restarts the settle pause.
+//!   and Close, the header's close and Escape dismiss the question first, returning focus to where it was before the
+//!   question opened, rather than closing the dialog ([`TrashDialog::dismissed`]). The other Delete all buttons stay
+//!   available, as in the old dialog: one asks its own question in place of the open one. A host's question opening or
+//!   closing moves the rows under it, so either restarts the settle pause.
 //! - **Focus.** It starts on the footer's Close, and Tab goes header close, the archive list's controls (or, while none
 //!   of them is available, the list's own stop, "Archived checkouts"), then the footer's Close and Delete all
 //!   (R-D9SQ8). Close, the header's close and Escape are never unavailable, and closing never cancels a delete the helm
@@ -52,7 +53,8 @@
 //! NOTE: Deviations from the old dialog, recorded in the parity file: the old dialog stacked its footer's actions as
 //! full-width rows at phone widths, which the app's 720 by 560 minimum window never reaches, so that is not ported; the
 //! band's words are the prompt's plain 13-pixel text, which sets its own size, where the old band had the dialog's 12;
-//! and dismissing a host's question returns focus to its "Delete all on", where the old dialog left it in place.
+//! and closing a question returns focus to where it was before the question opened (R-DK175), which the old dialog did
+//! not do (the parity file says what it did for the global and the host questions).
 
 #[cfg(test)]
 pub(crate) mod tests;
@@ -67,7 +69,8 @@ use farhelm_proto::ArchivedCheckout;
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, FontWeight, Hsla, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, WeakEntity, Window, div, prelude::FluentBuilder as _, px, svg,
+    Styled as _, Subscription, WeakEntity, WeakFocusHandle, Window, div,
+    prelude::FluentBuilder as _, px, svg,
 };
 
 use super::listing::{self, Batch, HostSnapshot, Notice, Snapshot, Target};
@@ -104,16 +107,16 @@ pub(crate) struct TrashDialog {
     button: WeakEntity<TrashButton>,
     /// The footer's Close, where focus starts.
     close: FocusHandle,
-    /// The footer's Delete all, which a cancelled global question returns focus to.
+    /// The footer's Delete all.
     delete_all: FocusHandle,
-    /// Each host's "Delete all on" button, by registry id, which its cancelled question returns focus to.
+    /// Each host's "Delete all on" button, by registry id, kept while the host's card is drawn.
     host_deletes: HashMap<i64, FocusHandle>,
-    /// The question asked last while it is open: the host it is about (`None` for Delete all) and the question. Dropped
-    /// as the dialog draws once the question has closed, its host has left, or a settled listing proves its trash
-    /// empty. A newer question replaces it.
-    asked: Option<(Option<i64>, Inline<Vec<Target>>)>,
+    /// The question asked last while it is open. Dropped as the dialog draws once the question has closed, its host has
+    /// left, or a settled listing proves its trash empty. A newer question replaces it.
+    asked: Option<Asked>,
     /// The button that asked the latest question (a host's id, or `None` for Delete all), kept after the question
-    /// closes: a cancelled question returns focus to it, so it stays able to take focus while unavailable.
+    /// closes: when that button was where focus was before the question opened, closing the question returns focus to
+    /// it, so it stays able to take focus while unavailable (drawn busy rather than disabled).
     asked_by: Option<Option<i64>>,
     /// Why the last confirmation sent nothing ([`TrashButton::delete_batches`]), shown in the frame's notices region
     /// above the footer's actions, which the frame keeps in view whatever the body's scroll. The old band said nothing
@@ -132,6 +135,17 @@ pub(crate) struct TrashDialog {
     pause: Duration,
     /// Redraws the dialog whenever the button's reads change.
     _button: Subscription,
+}
+
+/// The dialog's open question and what closing it needs.
+struct Asked {
+    /// The host it is about: `Some` for a host's "Delete all on", `None` for the footer's Delete all.
+    host: Option<i64>,
+    question: Inline<Vec<Target>>,
+    /// Where focus was before the question opened ([`TrashDialog::prior_focus`]), which its answers return focus to
+    /// (the prompt keeps its own copy) and so does [`TrashDialog::dismissed`]. Weak, as the prompt's is: a control
+    /// gone since returns nothing, and a replacing question carries this forward only while it is still there.
+    prior: Option<WeakFocusHandle>,
 }
 
 impl TrashDialog {
@@ -159,30 +173,12 @@ impl TrashDialog {
         self.close.clone()
     }
 
-    /// Give focus to the button that owns this question, using the caller's
-    /// input mark so an older move cannot take focus from a newer action.
-    /// A dismissal takes a fresh mark only if the opener is still present.
-    fn focus_delete_opener(
-        &self,
-        host: Option<i64>,
-        mark: Option<Mark>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let opener = match host {
-            Some(id) => self.host_deletes.get(&id),
-            None => Some(&self.delete_all),
-        };
-        if let Some(opener) = opener {
-            let mark = mark.unwrap_or_else(|| Mark::take(cx));
-            focus::focus_in_layer(opener, &mark, window, cx);
-        }
-    }
-
     /// Ask to delete everything on `host` (its "Delete all on"), or on every reachable host (`None`, Delete all), as the
     /// state is now: nothing opens while the registry is unread, a trash delete of this window's runs, or the guards
-    /// leave nothing to delete. Returns whether a question opened. Cancelling returns focus to the opener, so it
-    /// takes focus first (a click on macOS leaves it unfocused). Visible to the crate for the screenshot goldens.
+    /// leave nothing to delete. Returns whether a question opened. Nothing moves focus to the asking button first:
+    /// closing the question returns focus to where it was before the question opened (R-DK175, R-SD38R), which this
+    /// reads at the press and hands to the question ([`prompt::ask_inline_returning_to`]) and keeps for
+    /// [`TrashDialog::dismissed`]. Visible to the crate for the screenshot goldens.
     pub(crate) fn ask(
         &mut self,
         host: Option<i64>,
@@ -208,12 +204,13 @@ impl TrashDialog {
         let Some(batches) = batches else {
             return false;
         };
+        let prior = self.prior_focus(window, cx);
         let mark = Mark::take(cx);
-        self.focus_delete_opener(host, Some(mark), window, cx);
         let dialog = cx.weak_entity();
         let button = self.button.clone();
-        let inline = prompt::ask_inline(
+        let inline = prompt::ask_inline_returning_to(
             confirmation(&batches),
+            prior.clone(),
             &mark,
             move |targets: Vec<Target>, window, cx| {
                 // R-3Q9K1: "Confirming a bulk trash delete closes the dialog and sends one request per host". A
@@ -238,27 +235,75 @@ impl TrashDialog {
             window,
             cx,
         );
-        self.asked = Some((host, inline));
+        self.asked = Some(Asked {
+            host,
+            question: inline,
+            prior: prior.as_ref().map(FocusHandle::downgrade),
+        });
         self.asked_by = Some(host);
         self.refused = None;
         cx.notify();
         true
     }
 
+    /// Where focus was before the question being asked now opened, in R-DK175's sense, for its answers and a
+    /// dismissal to return to.
+    ///
+    /// A click that focused no control is judged from before its press. On macOS a click on a button focuses nothing,
+    /// and this dialog's empty space takes focus on a press (it is not one of the dialogs R-K8WN2 lists), so by the time
+    /// the button's handler runs focus is on the dialog itself; the control in use is the one that held focus as the
+    /// press began, as the Templates dialog's leave question reads it. A press that focused its button (the Linux click
+    /// rule) and keyboard activation leave focus where it should be judged.
+    ///
+    /// A question asked in place of an open one, from inside it (a macOS click on another Delete all while the open
+    /// question's answer holds focus), would otherwise name a control of the question it replaces, which goes with it:
+    /// the replaced question's own return target carries forward instead. Focus the user took out of the open question
+    /// first (Tab to the new button, or a Linux click on it) is a control of the dialog's, and it is the new target.
+    fn prior_focus(&self, window: &Window, cx: &App) -> Option<FocusHandle> {
+        let focused = window.focused(cx);
+        let pressed = if layers::top_container(window, cx)
+            .is_some_and(|container| focused.as_ref() == Some(&container))
+        {
+            focus::focus_as_the_press_began(cx).or(focused)
+        } else {
+            focused
+        };
+        match self.open_question(cx) {
+            Some(open)
+                if pressed
+                    .as_ref()
+                    .is_some_and(|held| open.question.owns(held, cx)) =>
+            {
+                open.prior.as_ref().and_then(WeakFocusHandle::upgrade)
+            }
+            _ => pressed,
+        }
+    }
+
     /// The question asked last, while it is open.
-    fn open_question(&self, cx: &App) -> Option<&(Option<i64>, Inline<Vec<Target>>)> {
-        self.asked.as_ref().filter(|(_, inline)| inline.is_open(cx))
+    fn open_question(&self, cx: &App) -> Option<&Asked> {
+        self.asked
+            .as_ref()
+            .filter(|asked| asked.question.is_open(cx))
     }
 
     /// The user closed the dialog (Close, the header's close or Escape outside the question). An open question goes
     /// first, as the old dialog dismissed its band before closing: the question is dropped unanswered, focus goes back
-    /// to the button that asked it, and the dialog stays. Without one the dialog closes.
+    /// to where it was before the question opened (R-DK175, R-SD38R), and the dialog stays. Without one the dialog
+    /// closes.
+    ///
+    /// The move takes a fresh mark: the dismissal is the user's latest input. A return target gone since the question
+    /// opened moves nothing here, and focus left on the dropped question's answer goes to the closest control left in
+    /// the dialog, as for any control that goes away inside one (R-KR9GC).
     fn dismissed(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Dismissal {
-        let Some(host) = self.open_question(cx).map(|(host, _)| *host) else {
+        let Some(prior) = self.open_question(cx).map(|open| open.prior.clone()) else {
             return Dismissal::Close;
         };
         self.asked = None;
-        self.focus_delete_opener(host, None, window, cx);
+        if let Some(prior) = prior.as_ref().and_then(WeakFocusHandle::upgrade) {
+            let mark = Mark::take(cx);
+            focus::focus_in_layer(&prior, &mark, window, cx);
+        }
         cx.notify();
         Dismissal::Stay
     }
@@ -282,7 +327,7 @@ impl TrashDialog {
     /// Start the settle pause when `snapshot`'s layout differs from the one last drawn. Called while drawing, so the
     /// frame that first shows moved rows already draws their Deletes unavailable.
     fn fence(&mut self, snapshot: &Snapshot, cx: &mut Context<Self>) {
-        let question = self.asked.as_ref().map(|(host, _)| *host);
+        let question = self.asked.as_ref().map(|asked| asked.host);
         let layout = layout(snapshot, question);
         if self.drawn == Some(layout) {
             return;
@@ -487,7 +532,11 @@ impl Render for TrashDialog {
             )));
         }
         let global = match &self.asked {
-            Some((None, inline)) => Some(inline.clone()),
+            Some(Asked {
+                host: None,
+                question,
+                ..
+            }) => Some(question.clone()),
             _ => None,
         };
         for host in shown {
@@ -497,7 +546,11 @@ impl Render for TrashDialog {
                 .or_insert_with(|| cx.focus_handle().tab_stop(true))
                 .clone();
             let asked = match &self.asked {
-                Some((Some(id), inline)) if *id == host.id => Some(inline.clone()),
+                Some(Asked {
+                    host: Some(id),
+                    question,
+                    ..
+                }) if *id == host.id => Some(question.clone()),
                 _ => None,
             };
             let ask = HostAsk {
@@ -549,9 +602,9 @@ impl Render for TrashDialog {
         )
         .tier(Tier::Danger)
         .focus(&self.delete_all)
-        // Busy rather than disabled: a cancelled question returns focus to the button that asked it, which must still
-        // be able to take it when a re-read made it unavailable meanwhile. It sits in the footer, so the list's own
-        // stop is unaffected.
+        // Busy rather than disabled: a closed question returns focus to where it was before it opened, which may be
+        // this button (keyboard activation, or a click that focused it), and it must still be able to take focus when a
+        // re-read made it unavailable meanwhile. It sits in the footer, so the list's own stop is unaffected.
         .busy(!asks_allowed || snapshot.global_batches().is_none())
         .on_click(handles.ask(None));
         let mut frame = DialogFrame::new(
@@ -678,8 +731,9 @@ fn host_section(
     .content(delete_label)
     .focus(ask.focus)
     .on_click(handles.ask(Some(id)));
-    // While unavailable, the host that asked last stays able to take focus back from its question, as Delete all does;
-    // any other is disabled, so a list whose actions are all unavailable keeps its own stop.
+    // While unavailable, the host that asked last stays able to take focus back from its question when it held focus
+    // before the question opened, as Delete all does; any other is disabled, so a list whose actions are all
+    // unavailable keeps its own stop.
     let unavailable = !ask.allowed || host.batch().is_none();
     let delete = if ask.asker {
         delete.busy(unavailable)
@@ -794,7 +848,7 @@ fn host_section(
 /// button's focus handle, and the host's question while one is asked.
 struct HostAsk<'a> {
     allowed: bool,
-    /// Whether this host's button asked the dialog's latest question, which returns focus to it when cancelled.
+    /// Whether this host's button asked the dialog's latest question, which may return focus to it when closed.
     asker: bool,
     focus: &'a FocusHandle,
     asked: Option<Inline<Vec<Target>>>,

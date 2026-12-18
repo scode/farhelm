@@ -368,9 +368,10 @@ fn note_click(focused: Option<FocusHandle>, cx: &mut App) {
 /// For a question asked by a click whose press moved focus without giving it to any control, when "where it was before
 /// the question opened" is to mean before the click: on macOS a press on a button focuses nothing, so a dialog that
 /// takes focus on a press it does not keep ([`OnPress::Focus`], the dialogs R-K8WN2 does not list) takes it from the
-/// control in use, and what held focus as the question opens is the dialog itself. Only the Templates dialog's leave
-/// question asks here (R-1AB5B); other layers opened by such a click still name the dialog as their opener. The
-/// release that completes the click adds no input, so the answer holds through the click's own handler.
+/// control in use, and what held focus as the question opens is the dialog itself. The Templates dialog's leave
+/// question (R-1AB5B) and Checkout Trash's "Delete all" questions (R-SD38R) ask here; other layers opened by such a
+/// click still name the dialog as their opener. The release that completes the click adds no input, so the answer
+/// holds through the click's own handler.
 pub(crate) fn focus_as_the_press_began(cx: &App) -> Option<FocusHandle> {
     let moved = installed::<MovedOn>(cx)?;
     let (count, handle) = moved.press_began.as_ref()?;

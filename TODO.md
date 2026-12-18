@@ -318,12 +318,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   paste-over-recalled-prompt paths that can also leave the banner behind after the returned prompt is gone). (From
   `direct-agent-surface-and-composer` review, 2026-12-15.) Plan: `plans/queue/clear-put-back-banner-on-replace.md`.
 
-- **Return focus on cancel for Checkout Trash's "Delete all" confirmation.** Cancelling the global "Delete all"
-  confirmation in Checkout Trash currently always moves focus to the "Delete all" button (even after a macOS click that
-  never focused it), instead of returning focus to where it was before like every other confirmation (R-DK175, R-SD38R).
-  Make it restore prior focus on cancel. (From `settings-dialogs-and-focus` review, 2026-12-15.) Plan:
-  `plans/queue/trash-delete-all-cancel-focus.md`.
-
 - **Fix Codex profile launching for custom commands and wrappers.** After `codex-profile-launches` (#5402, #5406, #5411)
   started probing plain `codex` on the login shell's `PATH` via `app-server` to locate Codex's config directory, custom
   commands declared as Codex sessions fail to launch when Codex is invoked by full path or through a runner like `npx`

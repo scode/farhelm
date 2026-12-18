@@ -947,16 +947,24 @@ fn delete_all_waits_for_every_reachable_host(cx: &mut TestAppContext) {
     assert!(pressable(&frame(cx), "trash-delete-all"));
 }
 
-/// Why this matters: cancelling must leave the keyboard user where they were (R-SD38R: "cancelling refocuses Delete
-/// all"), also on macOS, where a click does not focus the button it presses, so the dialog has to put focus on the
-/// asking button itself, and the question's band must go with it. Specified, under the macOS click rule: Escape on the
-/// global question cancels it, keeps the dialog open and returns focus to Delete all, and the question and the footer's
-/// notices region are gone; a pointer click on Cancel in build-box's question, which under that rule focuses no button
-/// and leaves the press on the dialog, returns focus to its "Delete all on", and its band is gone.
+/// Why this matters: cancelling must leave the user where they were before the question opened (R-DK175, R-SD38R), also
+/// on macOS, where a click does not focus the button it presses: the old code pushed focus onto the asking button
+/// instead, so a user whose focus sat on Close ended up on Delete all after cancelling. The question's band must go
+/// with it. Specified, under the macOS click rule with focus on the footer's Close: Escape on the global question
+/// cancels it, keeps the dialog open and returns focus to Close, and the question and the footer's notices region are
+/// gone; a pointer click on Cancel in build-box's question, which under that rule focuses no button and leaves the
+/// press on the dialog, also returns focus to Close, and its band is gone.
 #[gpui::test]
-fn cancelling_returns_focus_to_the_asking_button_and_takes_the_band_away(cx: &mut TestAppContext) {
+fn under_the_macos_click_rule_cancelling_returns_focus_where_it_was_before_the_press(
+    cx: &mut TestAppContext,
+) {
     let (_helm, _, cx) = opened(cx);
     cx.update(|_, cx| focus::set_click_focuses_controls(false, cx));
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("trash-close"),
+        "the premise"
+    );
     test_support::click(cx, "trash-delete-all");
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
     assert!(
@@ -968,7 +976,7 @@ fn cancelling_returns_focus_to_the_asking_button_and_takes_the_band_away(cx: &mu
         test_support::any_open(cx),
         "Escape answered only the question"
     );
-    assert_eq!(focused_id(cx).as_deref(), Some("trash-delete-all"));
+    assert_eq!(focused_id(cx).as_deref(), Some("trash-close"));
     assert!(node(&frame(cx), "trash-confirm-checkouts").is_none());
     assert!(
         cx.debug_bounds("checkout-trash-dialog-notices").is_none(),
@@ -982,21 +990,250 @@ fn cancelling_returns_focus_to_the_asking_button_and_takes_the_band_away(cx: &mu
         "the premise: build-box's band is drawn"
     );
     // A macOS click focuses no button: the press lands on the dialog, which takes focus, so the answer must still
-    // return focus to the asking button.
+    // return focus to where it was before the question's own click.
     test_support::click(cx, "prompt-cancel");
-    assert_eq!(focused_id(cx).as_deref(), Some("trash-host-delete-2"));
+    assert_eq!(focused_id(cx).as_deref(), Some("trash-close"));
     assert!(cx.debug_bounds("trash-host-confirmation-2").is_none());
+}
+
+/// Why this matters: dismissing an open question without answering it (the footer's Close, the header's close, or
+/// Escape outside the question, each of which the dialog spends on the question first) is closing it too, so it must
+/// return focus where it was before the question opened (R-DK175, R-SD38R) and not to the asking button the macOS click
+/// never focused. Specified, under the macOS click rule: with focus on the footer's Close, the global question
+/// dismissed by the header's close and build-box's dismissed by the footer's Close each keep the dialog open, take the
+/// band away and leave focus on the footer's Close; with focus on the header's close, the global question dismissed by
+/// Escape after Tab took focus out of it to the footer's Close returns focus to the header's close.
+#[gpui::test]
+fn under_the_macos_click_rule_dismissing_a_question_returns_focus_where_it_was_before_the_press(
+    cx: &mut TestAppContext,
+) {
+    let (_helm, _, cx) = opened(cx);
+    cx.update(|_, cx| focus::set_click_focuses_controls(false, cx));
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("trash-close"),
+        "the premise"
+    );
+
+    test_support::click(cx, "trash-delete-all");
+    assert!(cx.debug_bounds("trash-global-confirmation").is_some());
+    test_support::click(cx, "checkout-trash-dialog-close");
+    assert!(
+        test_support::any_open(cx),
+        "the header's close dismissed only the question"
+    );
+    assert!(cx.debug_bounds("trash-global-confirmation").is_none());
+    assert_eq!(focused_id(cx).as_deref(), Some("trash-close"));
+
+    test_support::click(cx, "trash-host-delete-2");
+    assert!(cx.debug_bounds("trash-host-confirmation-2").is_some());
+    test_support::click(cx, "trash-close");
+    assert!(
+        test_support::any_open(cx),
+        "Close dismissed only the question"
+    );
+    assert!(cx.debug_bounds("trash-host-confirmation-2").is_none());
+    assert_eq!(focused_id(cx).as_deref(), Some("trash-close"));
+
+    // From the footer's Close, Tab goes to Delete all and then round to the header's close (R-D9SQ8).
+    test_support::keys(cx, "tab tab");
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("checkout-trash-dialog-close"),
+        "the premise: focus is on the header's close"
+    );
+    test_support::click(cx, "trash-delete-all");
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    test_support::keys(cx, "tab");
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("trash-close"),
+        "the premise: focus left the question for the footer's Close"
+    );
+    test_support::keys(cx, "escape");
+    assert!(
+        test_support::any_open(cx),
+        "Escape dismissed only the question"
+    );
+    assert!(cx.debug_bounds("trash-global-confirmation").is_none());
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("checkout-trash-dialog-close")
+    );
+}
+
+/// Why this matters: the other Delete all buttons stay available while a question is open, and pressing one asks its
+/// own question in place of the open one. Under the macOS click rule the press starts with focus on the open
+/// question's answer, which goes with the replaced question, so the new question must carry the replaced one's return
+/// target forward; a control the user moved to before pressing (Tab) is a new place to return to. Specified, under the
+/// macOS click rule with focus on the footer's Close: the global question replaced by build-box's, which then has
+/// focus on its Delete permanently, returns focus to Close on Escape; the global question replaced by itself (Delete
+/// all pressed again) does the same; and the global question left by Tab for the header's close, then replaced by
+/// build-box's, returns focus to the header's close on Escape.
+#[gpui::test]
+fn under_the_macos_click_rule_a_replacing_question_keeps_where_focus_was_before_the_first(
+    cx: &mut TestAppContext,
+) {
+    let (_helm, _, cx) = opened(cx);
+    cx.update(|_, cx| focus::set_click_focuses_controls(false, cx));
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("trash-close"),
+        "the premise"
+    );
+
+    test_support::click(cx, "trash-delete-all");
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    test_support::click(cx, "trash-host-delete-2");
+    assert!(
+        cx.debug_bounds("trash-host-confirmation-2").is_some()
+            && cx.debug_bounds("trash-global-confirmation").is_none(),
+        "the premise: build-box's question replaced the global one"
+    );
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    test_support::keys(cx, "escape");
+    assert!(test_support::any_open(cx));
+    assert_eq!(focused_id(cx).as_deref(), Some("trash-close"));
+
+    test_support::click(cx, "trash-delete-all");
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    // The replacing question draws the same element ids, so only the focused handle tells it from the first.
+    let first = cx.update(|window, cx| window.focused(cx));
+    test_support::click(cx, "trash-delete-all");
+    assert!(
+        cx.debug_bounds("trash-global-confirmation").is_some(),
+        "the premise: the global question is drawn"
+    );
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    let second = cx.update(|window, cx| window.focused(cx));
+    assert!(
+        first.is_some() && second.is_some() && first != second,
+        "the premise: a new question replaced the first, and its own answer holds focus"
+    );
+    test_support::keys(cx, "escape");
+    assert!(test_support::any_open(cx));
+    assert_eq!(focused_id(cx).as_deref(), Some("trash-close"));
+
+    test_support::click(cx, "trash-delete-all");
+    // From the global question's answer, Tab goes to the footer's Close, Delete all, then round to the header's close.
+    test_support::keys(cx, "tab tab tab");
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("checkout-trash-dialog-close"),
+        "the premise: focus left the question for the header's close"
+    );
+    assert!(
+        cx.debug_bounds("trash-global-confirmation").is_some(),
+        "the premise: the global question is still open"
+    );
+    test_support::click(cx, "trash-host-delete-2");
+    assert!(cx.debug_bounds("trash-host-confirmation-2").is_some());
+    test_support::keys(cx, "escape");
+    assert!(test_support::any_open(cx));
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("checkout-trash-dialog-close")
+    );
+}
+
+/// Why this matters: where the asking button itself held focus (it was reached by keyboard and pressed with Enter),
+/// that button is where focus was before the question opened, and closing the question must return there (R-DK175,
+/// R-SD38R). Specified: with Delete all focused by Tab and pressed with Enter, the
+/// global question opens on Delete permanently and Escape returns focus to Delete all; with the local host's "Delete
+/// all on" focused by Tab and pressed with Enter, a click on its question's Cancel returns focus to that button.
+#[gpui::test]
+fn keyboard_activation_returns_focus_to_the_asking_button(cx: &mut TestAppContext) {
+    let (_helm, _, cx) = opened(cx);
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("trash-close"),
+        "the premise"
+    );
+    test_support::keys(cx, "tab");
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("trash-delete-all"),
+        "the premise"
+    );
+    test_support::keys(cx, "enter");
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    assert!(cx.debug_bounds("trash-global-confirmation").is_some());
+    test_support::keys(cx, "escape");
+    assert!(test_support::any_open(cx));
+    assert_eq!(focused_id(cx).as_deref(), Some("trash-delete-all"));
+
+    // From Delete all, Tab goes round to the header's close and then the first host's "Delete all on" (R-D9SQ8).
+    test_support::keys(cx, "tab tab");
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("trash-host-delete-1"),
+        "the premise"
+    );
+    test_support::keys(cx, "enter");
+    assert!(cx.debug_bounds("trash-host-confirmation-1").is_some());
+    test_support::click(cx, "prompt-cancel");
+    assert!(cx.debug_bounds("trash-host-confirmation-1").is_none());
+    assert_eq!(focused_id(cx).as_deref(), Some("trash-host-delete-1"));
+}
+
+/// Why this matters: the control focus is to return to can go while the question is open (its host leaves the
+/// registry), and closing the question must then still keep focus inside Trash rather than drop it out of the dialog
+/// (R-KR9GC). Specified: build-box's "Delete all on" holds focus (its own question asked with a click and cancelled);
+/// under the macOS click rule, Delete all asks the global question, whose return target is build-box's button; the
+/// registry then drops build-box, taking its card away while the global question stays open; Escape cancels the
+/// question, the dialog stays open, and focus is on a control of the dialog with the invariants holding.
+#[gpui::test]
+fn cancelling_after_the_earlier_focus_has_gone_keeps_focus_inside_trash(cx: &mut TestAppContext) {
+    let (mut helm, _, cx) = opened(cx);
+    test_support::click(cx, "trash-host-delete-2");
+    test_support::keys(cx, "escape");
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("trash-host-delete-2"),
+        "the premise: build-box's button holds focus"
+    );
+    cx.update(|_, cx| focus::set_click_focuses_controls(false, cx));
+    test_support::click(cx, "trash-delete-all");
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+
+    drop_host(&mut helm, &[local(), down()], 2);
+    test_support::settle(cx);
+    assert!(
+        node(&frame(cx), "trash-host-2").is_none(),
+        "the premise: build-box's card is gone"
+    );
+    assert!(
+        cx.debug_bounds("trash-global-confirmation").is_some(),
+        "the premise: the global question is still open"
+    );
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("prompt-confirm"),
+        "the premise: Escape goes to the question, not to the dialog's dismissal"
+    );
+    test_support::keys(cx, "escape");
+    assert!(test_support::any_open(cx), "the dialog stays open");
+    assert!(cx.debug_bounds("trash-global-confirmation").is_none());
+    let focused = focused_id(cx);
+    assert!(
+        focused
+            .as_deref()
+            .is_some_and(|id| !id.starts_with("prompt-") && id != "trash-host-delete-2"),
+        "focus is on a control still in the dialog, not {focused:?}"
+    );
+    test_support::check(cx);
 }
 
 /// Why this matters: the old dialog held still while its band asked: no entry could be deleted under the question, and
 /// Close or Escape dismissed the band before the dialog, so a stray Escape never closed the dialog over an unanswered
 /// question; and a host's question closing moves the rows back, which must pause the entries' Deletes as any move
-/// does. Specified: with the global question open, past the settle pause, an entry's Delete is unavailable and a press
-/// on it sends nothing; the footer's Close dismisses the question, keeps the dialog open and returns focus to Delete
-/// all; the entries' Deletes stay unavailable for the settle pause that the closing started, and then are available;
-/// with build-box's question open the header's close does the same, focus going back to its "Delete all on"; with the
-/// global question open and focus moved off it to the footer's Close, Escape dismisses the question, not the dialog;
-/// with no question open, Escape closes the dialog.
+/// does. Specified, under the default click rule, where a click focuses the button it presses (so that button is where
+/// focus was before its question opened): with the global question open, past the settle pause, an entry's Delete is
+/// unavailable and a press on it sends nothing; the footer's Close dismisses the question, keeps the dialog open and
+/// returns focus to Delete all; the entries' Deletes stay unavailable for the settle pause that the closing started,
+/// and then are available; with build-box's question open the header's close does the same, focus going back to its
+/// "Delete all on"; with the global question open and focus moved off it to the footer's Close, Escape dismisses the
+/// question, not the dialog, and focus goes back to Delete all; with no question open, Escape closes the dialog.
 #[gpui::test]
 fn an_open_question_holds_the_dialog_and_close_or_escape_dismisses_it_first(
     cx: &mut TestAppContext,
@@ -1202,11 +1439,12 @@ fn a_confirmation_while_the_registry_is_unreadable_sends_nothing_and_says_why(
     confirm_refused(&mut helm, cx, Refused::Connection);
 }
 
-/// Why this matters: Delete all can become unavailable while its question is up, and a cancelled question returns
-/// focus to it; a button that could not take focus then would drop the keyboard user out of the dialog (the old app
-/// fell back to Close for this). Specified: with the global question open, a pushed trash epoch sends a read of the
-/// local host, which makes Delete all unavailable; Escape then cancels the question and focus is on Delete all, drawn
-/// busy, and stays there once the read is answered and Delete all is available again.
+/// Why this matters: Delete all can become unavailable while its question is up, and when it was where focus was before
+/// the question opened (here the default click rule focused it), a cancelled question returns focus to it; a button
+/// that could not take focus then would drop the keyboard user out of the dialog (the old app fell back to Close for
+/// this). Specified: with the global question open, a pushed trash epoch sends a read of the local host, which makes
+/// Delete all unavailable; Escape then cancels the question and focus is on Delete all, drawn busy, and stays there
+/// once the read is answered and Delete all is available again.
 #[gpui::test]
 fn cancelling_returns_focus_to_delete_all_while_it_is_unavailable(cx: &mut TestAppContext) {
     let (mut helm, _, cx) = opened(cx);
