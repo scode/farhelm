@@ -715,3 +715,62 @@ fn a_failure_after_binding_leaves_no_socket() {
         );
     }
 }
+
+/// A start that runs out of descriptors while setting up its readiness pipe
+/// fails with a one-line report, not a crash.
+///
+/// Why: the first stage renumbers both ends of that pipe above the standard
+/// descriptors, and a renumbering that fails is a failed start like any
+/// other: one line on stderr and exit 1 (CONTRACT.md, R-Q3EPQ), never a
+/// panic the starter has to make sense of. Spec (Linux, where the
+/// descriptors the start uses are numbered as counted here): with at most 5
+/// descriptors the pipe itself still fits, but renumbering it does not, and
+/// the start exits 1 naming the pipe and leaves no socket.
+#[cfg(target_os = "linux")]
+#[test]
+fn running_out_of_descriptors_for_the_readiness_pipe_is_reported() {
+    // 0 to 2 are the starter's stdio and the pipe takes 3 and 4, so moving
+    // its read end needs 5, which the limit of 5 excludes.
+    let (dir, started) = start_raw_with(
+        &encode_spawn(&spec(&["/bin/sleep", "60"])),
+        &["--socket", "{dir}/h"],
+        |command| {
+            // SAFETY: fcntl and setrlimit are async-signal-safe; they act
+            // only on the starter, not the test.
+            unsafe {
+                command.pre_exec(|| {
+                    // Only 3 and 4 can shift the numbering counted above, and
+                    // anything the test process holds there without
+                    // close-on-exec is marked so, not closed: closing would
+                    // also close the pipe that `spawn` reports a failed
+                    // exec through, if it sits there. An empty slot fails
+                    // with EBADF, which is fine.
+                    for fd in 3..5 {
+                        libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+                    }
+                    let limit = libc::rlimit {
+                        rlim_cur: 5,
+                        rlim_max: 5,
+                    };
+                    if libc::setrlimit(libc::RLIMIT_NOFILE, &limit) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+        },
+    );
+    assert_eq!(started.status, 1, "{}", started.stderr);
+    assert!(
+        started.stderr.contains("creating a pipe"),
+        "the report names the pipe: {}",
+        started.stderr
+    );
+    assert_eq!(
+        started.stderr.lines().count(),
+        1,
+        "one line: {}",
+        started.stderr
+    );
+    assert!(!dir.path().join("h").exists(), "a socket was left behind");
+}
