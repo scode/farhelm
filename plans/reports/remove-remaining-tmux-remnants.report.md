@@ -186,3 +186,102 @@ demand).
   were applied: the refusal for a create left pending in an old tmux terminal (PR 3, its test updated, run f758e406) and
   the context of a failed tab close, which said "reaping" (PR 6). The third, a rewrite of the interrupted session's
   missing-terminal explanation, was declined as pre-existing (see the follow-ups).
+
+### Landing
+
+#### What else landed, and how it met this plan
+
+The plan's six PRs (#5690, #5691, #5694, #5695, #5700, #5701) merged in order. This plan was the only one in the round.
+Since the stack was based, main gained the Host settings redesign (a split dialog with a section sidebar, with its
+screenshots), a cleanup of the release brick test's virtual machines, the agent host's test-coverage requirements and
+new tests, a new TODO entry and queue bookkeeping. Several files changed on both sides: the brick test's instructions
+and coordinator script, the desktop app's host screenshot list and scenes, two agent instruction files, the spec history
+and TODO.md. Each side changed different parts of them, the rebase met no conflict, and the stack's own changes were the
+same before and after it. The TODO.md conflict the report expected did not happen; the three entries this plan resolves
+are gone and main's entries are kept. Nothing main gained relies on tmux, the old v0.23.0 floor or the number of host
+setup steps, and main changed neither the database schema nor the wire protocol.
+
+#### Fixes the landing made
+
+Three wording fixes, each made in the PR whose text it corrects:
+
+- In the host setup spec (#5694), the uninstall rule said that stopping the supervisor's service ends whatever runs
+  under it, including an earlier release's private tmux server. Only uninstall's own stop does that; an ordinary stop or
+  restart ends only the supervisor. The new accepted gap for recovering a host from below the upgrade floor relies on
+  exactly that difference, so the rule now says it. The same gap also said those sessions show as interrupted, which
+  holds only when the user kept the host's data directory; it now says so. Both corrections follow from rules that
+  already state how the service is stopped. The landing checked them against those rules itself; no fresh reviewer
+  looked at this fix.
+- In the cleanup spec (#5700), the new accepted gap for Delete on a session once restarted out of an old tmux terminal
+  named only leftover programs that the earlier release's move out of tmux could not attach to any tab. It now also
+  names programs still running in an old tmux server that was never ended, the case the terminal-kind rule already
+  admits. A fresh review of that part of the specs covered this fix (below).
+- Two captions in the desktop app's screenshot list (#5691) still described the setup as nine steps; they now say eight,
+  and seven checked green for the failed setup. No picture changed.
+
+#### Reviews at landing
+
+The landing's spec-compliance review ran, since main had gained more than queue bookkeeping since the stack's base. It
+covered the rebased stack and what main gained, split across four reviewers. Two came back clean. One asked for the host
+setup wording fix above. One asked for the cleanup wording fix above, but its context was cut short partway through its
+reading, so its part of the review ran again in full, by a fresh reviewer, on the stack with all three fixes in; that
+run came back clean. Nothing needed your decision. The reviewers judged the two accepted gaps the stack adds beyond the
+plan's wording (the old tmux server on the terminal-kind and Restart rules) to follow directly from what you approved;
+they stay open for you as the report's first question.
+
+A separate check for interactions with what main gained (the cross-plan review) found none. It did find the two captions
+still saying nine steps, fixed above. No PR touches the plan queue or a published docs page.
+
+#### Things you should know
+
+Nothing else in the report was made untrue by the landing. The report's follow-up asking to clarify the uninstall rule's
+wording about stopping the service is done (the first fix above); its other open questions stand. Two reviewers added
+notes for the record that bear on them:
+
+- The spec history entry for your planning answers lists the terminal-kind rule without saying its accepted-gap
+  paragraph is the executor's wording; the report's second question proposes the one-line fix.
+- The rule for choosing a new upgrade floor says it is the first release of the previous upgrade epoch (the period
+  between two floor raises), which here would be v0.38.0, while the upgrade logic this raise relies on (ending the old
+  terminals at startup) first shipped in v0.39.0. You approved v0.39.0 by name, so this raise stands, but the formula
+  would pick too low a floor again in the same situation. Options: change the rule so the floor is the later of that
+  release and the first release containing the upgrade logic the raise relies on, or leave it and settle each raise by
+  hand. I recommend the first, since this raise had to override the formula. A possible follow-up.
+- The installer test that upgraded an installation record without the installation id later releases add now expects a
+  refusal, so the shell-level upgrade of such a record is no longer exercised; the unit tests still cover it. This is
+  the report's third question.
+
+`cargo clippy -D warnings` still fails on main because of the unused notification settings function the report names.
+The build stops at the helm crate, so the crates built after it, the CLI among them, are not linted that way; with only
+dead code allowed, the whole workspace is clean.
+
+#### Checks
+
+Checks run now, on the rebased stack before the landing fixes and again after them where noted:
+
+- `python3 -B scripts/spec-for check` (0 errors), `cargo fmt --check`, `dprint check` on the changed files,
+  `python3 releasing/check-changelog.py format`, `python -B scripts/check-test-sleeps.py` (322 delays inspected, none
+  lacking a rationale), `python3 scripts/check-agents-md.py` (0 errors) and
+  `python3 releasing/generate-workflow.py --check`, all on both revisions.
+- The brick-test coordinator's unit suite through `python3 scripts/record-test-run.py`
+  (`python3 -B -m unittest discover -s releasing/mac-vm-test -p 'test_*.py'`): 339 passed, recorder runs
+  12683cb7-10a7-488e-965d-4630bbc76650 (before the fixes) and da3753d1-90dd-440a-97ad-ccb370fb10c3 (after). It checks
+  that the coordinator's floor matches the code's v0.39.0.
+- The desktop app's screenshot goldens, locally, before the fixes (`python3 scripts/check-gui-goldens.py`, recorder run
+  4e1a9638-a893-4a45-af74-de6ff83539b2): every picture matched, including this plan's redrawn host setup scenes beside
+  main's new Host settings scenes. The later fixes change no picture.
+- On the test worker (Linux), before the fixes, which touch no code:
+  `cargo clippy --workspace --all-targets -- -D warnings` fails only on the existing unused function above, and passes
+  with `-A dead_code`; and through the recorder, `cargo nextest run -p farhelm-supervisor --lib`
+  (b5d2ecd7-6283-4e1a-b1c6-1391a0ffd095, 2089 passed, 12 skipped), `cargo nextest run -p farhelm-proto --lib`
+  (7a91c23b-e3ac-4dd7-a4eb-090f3b03c703, 370 passed), `cargo nextest run -p farhelm-helm --lib -E 'test(provisioning)'`
+  (7451cef6-8b6b-47fd-a96b-4695c0818d0e, 474 passed) and
+  `cargo nextest run -p farhelm-gui --lib -E 'test(/^hosts::/) | test(/^settings::/)'`
+  (248c903d-036e-4f67-a375-5aebb4fb876d, 651 passed).
+
+Reused: the executor's runs listed in the report, made on the stack before the rebase, among them the installer suite,
+the supervisor's end-to-end tests the stack changed and the schema 42 upgrade test. The rebase left the stack's own diff
+unchanged, main gained nothing in the supervisor, helm, protocol or installer, and the landing fixes are spec text and
+two captions, so they still cover the landed code.
+
+Skipped: the full battery, the desktop smoke, the brick test on a real Mac and provisioning on a real host, for the
+report's reasons; nothing main gained adds a risk only they would catch.
