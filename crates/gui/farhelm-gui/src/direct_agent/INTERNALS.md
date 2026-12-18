@@ -53,7 +53,8 @@ links are found and followed.
   beside the closed line unless inert (detail).
 - R-F8PMQ: The editor's draft and chips are kept per UI session and session key, with the command name Farhelm wrote
   into the draft and the slash-command menu's pick over it, and a view made again opens on them; a history walk keeps
-  the draft it set aside, never the entry it shows.
+  the draft it set aside, never the entry it shows, and leaving a walk without restoring it saves a non-empty set-aside
+  draft to the view's prompt history (detail).
 - R-NZ6AQ: Select whole rows and copy displayed sentences/stats via tracked clipboard write (on a Mac from anywhere in
   the surface, unless a drawn, focused editor has its own selection); drop selection on rebuild, fold, going inert, or
   edits up to the last selected row (detail).
@@ -462,33 +463,33 @@ hidden unless the arrows left the highlight on a pick the hidden-menu refusal ab
 row but Farhelm's own while the draft reads as Farhelm's `/clear`). A menu an edit opens over its intact name, drawn or
 not, highlights that name's row (none opens over a name that reads as a choice query, as after Tab), and Enter never
 refuses it as a missing pick: Enter sends it to the agent again, with the raw name while the agent advertises that
-command and as shown once it does not, never as Farhelm's `/clear` or another built-in. A draft cleared with Ctrl+C was
-never submitted and comes back as the text it was, so a `/clear` the user typed and cleared still runs Farhelm's
-`/clear`, unless Farhelm wrote its name (Tab, a history walk or a put-back). A history walk and a prompt put back after
-a reattach or a retraction show the whole leading command name, words after a space included, escaped once as Tab writes
-it, a literal `<U+` included, whether or not the agent still advertises the command, so a name read from the editor's
-record of the send or from an advertised command (below), if spelled in literal escape notation, never reads as the
-escaped name of one holding that character (the first-word readings escape nothing); that name, kept intact, is read
-back to the raw value when sent while the agent advertises it, as a name Tab inserted is, and what the user wrote after
-the name comes back as it was. The history keeps prompts that went out, which are raw, apart from drafts cleared with
-Ctrl+C, which hold the editor's own text and are never escaped again where they are already in its spelling, since
-escaping is not idempotent; such a draft is read back to the raw value when sent only when Farhelm wrote its name (Tab,
-a history walk or a put-back). Two entries that look the same but differ in that (a prompt sent with the raw name and
-one typed as its literal notation) are kept apart, each sent as it was. Where the name ends comes from the editor's
-record, kept with the drafts for the UI session (R-F8PMQ), of the agent command name each of a session's 64 most
-recently sent prompt texts last went out under, or that it last went out as typed, in which case it comes back exactly
-as it went; two sends of the same text share one record, the newer deciding. Older history without that record falls
-back to the commands advertised when it comes back: the longest one the prompt starts with is its name, so long as
-nothing hidden follows it in what a name could fill (to the first tab or control line break, at most 256 bytes, through
-U+2028 and U+2029, which a name may hold). Otherwise, with nothing hidden there, the prompt is read by its first word,
-as it was, and a record of that word keeps it a prompt when its arguments are edited away. With something hidden there,
-no command is assumed: that whole stretch goes in escaped, the user's own characters there included, and is sent as
-shown unless the agent advertises a command spelled exactly so; once an edit or a paste inside the stretch ends that,
-the first-word reading of the text as shown takes over, so it stays a prompt while its first word is intact, and that
-word is sent as shown, never read back raw. A cleared draft without a record of its own is the user's text: its first
-word is shown escaped only when it holds an invisible or direction-changing character, its arguments left as they were.
-Escape records a dismissal that holds until the next edit; the draft is not empty, so it never retracts a queued prompt
-or cancels the turn (R-DBDAA).
+command and as shown once it does not, never as Farhelm's `/clear` or another built-in. A draft kept in the prompt
+history (cleared with Ctrl+C or saved on leaving a history walk, R-F8PMQ) was never submitted and comes back as the text
+it was, so a `/clear` the user typed still runs Farhelm's `/clear`, unless Farhelm wrote its name (Tab, a history walk
+or a put-back). A history walk and a prompt put back after a reattach or a retraction show the whole leading command
+name, words after a space included, escaped once as Tab writes it, a literal `<U+` included, whether or not the agent
+still advertises the command, so a name read from the editor's record of the send or from an advertised command (below),
+if spelled in literal escape notation, never reads as the escaped name of one holding that character (the first-word
+readings escape nothing); that name, kept intact, is read back to the raw value when sent while the agent advertises it,
+as a name Tab inserted is, and what the user wrote after the name comes back as it was. The history keeps prompts that
+went out, which are raw, apart from drafts cleared with Ctrl+C or saved on leaving a history walk, which hold the
+editor's own text and are never escaped again where they are already in its spelling, since escaping is not idempotent;
+such a draft is read back to the raw value when sent only when Farhelm wrote its name (Tab, a history walk or a
+put-back). Two entries that look the same but differ in that (a prompt sent with the raw name and one typed as its
+literal notation) are kept apart, each sent as it was. Where the name ends comes from the editor's record, kept with the
+drafts for the UI session (R-F8PMQ), of the agent command name each of a session's 64 most recently sent prompt texts
+last went out under, or that it last went out as typed, in which case it comes back exactly as it went; two sends of the
+same text share one record, the newer deciding. Older history without that record falls back to the commands advertised
+when it comes back: the longest one the prompt starts with is its name, so long as nothing hidden follows it in what a
+name could fill (to the first tab or control line break, at most 256 bytes, through U+2028 and U+2029, which a name may
+hold). Otherwise, with nothing hidden there, the prompt is read by its first word, as it was, and a record of that word
+keeps it a prompt when its arguments are edited away. With something hidden there, no command is assumed: that whole
+stretch goes in escaped, the user's own characters there included, and is sent as shown unless the agent advertises a
+command spelled exactly so; once an edit or a paste inside the stretch ends that, the first-word reading of the text as
+shown takes over, so it stays a prompt while its first word is intact, and that word is sent as shown, never read back
+raw. Such a kept draft without a record of its own is the user's text: its first word is shown escaped only when it
+holds an invisible or direction-changing character, its arguments left as they were. Escape records a dismissal that
+holds until the next edit; the draft is not empty, so it never retracts a queued prompt or cancels the turn (R-DBDAA).
 
 A built-in (`/clear`, `/model <choice>`, `/effort <choice>`) runs only while the surface is live and connected (not
 ended, failed, lost or inert) and the agent is ready, and is never queued as a prompt is: while it is not, the draft
@@ -634,7 +635,9 @@ test:tests.rs::a_hidden_menu_refuses_an_arrow_pick_of_another_row_over_a_recalle
 test:tests.rs::the_arrows_never_end_a_recalled_prompt,
 test:tests.rs::enter_on_a_row_arrowed_to_over_a_recalled_prompt_runs_that_row,
 test:tests.rs::a_put_back_agent_clear_stays_a_prompt_in_a_view_made_again,
-test:tests.rs::the_not_ready_note_shows_beside_a_dropped_prompt_after_a_restart
+test:tests.rs::the_not_ready_note_shows_beside_a_dropped_prompt_after_a_restart,
+test:tests.rs::a_set_aside_completed_agent_command_keeps_its_record_in_the_history,
+test:tests.rs::a_set_aside_typed_clear_still_runs_farhelms_clear
 
 ### R-K1HWE: Where the answer keys are read
 
@@ -744,7 +747,15 @@ with the agent command name Farhelm wrote into it (Tab's completion, or a prompt
 is intact (R-51AQN), and the slash-command menu's pick (the open menu's highlighted row, or a pick it lost when it
 closed with the editor) while the draft is still the text it was picked over (R-51AQN); the editor is seeded from it
 when made. A reset makes a new UI session, which finds nothing (R-PFA82). A history walk shows entries without touching
-the kept draft, so leaving the walk restores what the user had typed.
+the kept draft; stepping back out of the walk (Down past the newest entry, or either arrow when the history emptied
+under the walk) restores the set-aside draft, its intact command record and its lost pick into the editor without adding
+it to the prompt history. Leaving a walk any other way — sending a prompt, running a built-in, clearing a non-empty
+shown entry with Ctrl+C, editing a shown entry, or pasting over a shown entry's escaped command name — appends a
+non-empty set-aside draft to the view's in-memory prompt history (not `drafts::PromptDrafts`, matching a draft cleared
+with Ctrl+C) with its intact completed command record and without attachment chips or a lost slash-menu pick. On Ctrl+C
+over a non-empty shown entry, the shown entry is appended first and the set-aside draft after it, so Up recalls the
+set-aside draft before that entry: next, unless prompts the host holds or that are still on their way, which the history
+lists after kept drafts, come first.
 
 enforced_by: test:tests.rs::up_and_down_walk_the_prompt_history_back_to_the_draft,
 test:tests.rs::a_remounted_view_opens_on_the_kept_draft, test:tests.rs::a_view_made_again_keeps_what_tab_completed,
@@ -760,7 +771,19 @@ test:tests.rs::a_late_upload_after_a_failed_setup_keeps_the_draft_a_walk_set_asi
 test:tests.rs::a_file_finishing_after_a_failed_setup_shows_a_removable_chip_beside_the_failed_line,
 test:tests.rs::down_after_a_restart_brings_back_the_draft_a_failed_run_left_mid_walk,
 test:tests.rs::down_brings_back_the_draft_when_the_walked_held_prompt_goes,
-test:tests.rs::a_late_paste_is_dropped_once_the_user_moved_on_and_one_that_lands_is_kept
+test:tests.rs::up_brings_back_the_draft_when_the_walked_held_prompt_goes,
+test:tests.rs::a_late_paste_is_dropped_once_the_user_moved_on_and_one_that_lands_is_kept,
+test:tests.rs::sending_a_recalled_prompt_keeps_the_set_aside_draft_in_the_history,
+test:tests.rs::running_a_recalled_built_in_keeps_the_set_aside_draft_in_the_history,
+test:tests.rs::ctrl_c_over_a_recalled_entry_keeps_it_and_then_the_set_aside_draft,
+test:tests.rs::ctrl_c_over_a_held_prompt_keeps_the_draft_behind_the_prompts_still_held,
+test:tests.rs::an_edit_during_a_walk_keeps_the_set_aside_draft_in_the_history,
+test:tests.rs::a_walk_from_an_empty_editor_adds_no_blank_entry,
+test:tests.rs::a_set_aside_draft_keeps_no_lost_pick_in_the_history,
+test:tests.rs::stepping_back_out_of_a_walk_adds_nothing_to_the_history,
+test:tests.rs::a_refused_send_keeps_the_walk_and_its_draft,
+test:tests.rs::a_refused_built_in_keeps_the_walk_and_its_draft,
+test:tests.rs::ctrl_c_over_an_empty_recalled_entry_keeps_the_walk
 
 ### R-NZ6AQ: A copy is the drawn text
 

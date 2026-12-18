@@ -300,13 +300,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 ## Plan follow-ups
 
-- **Keep an unsent direct-agent draft in prompt history when leaving a history walk.** Pressing Up in a directly
-  integrated agent's prompt box and then leaving the history walk any way other than pressing Down — sending a recalled
-  prompt, running a recalled `/model` or `/clear`, or pressing Ctrl+C — currently discards the draft typed before
-  walking history. Keep that set-aside draft in prompt history instead, matching what Ctrl+C already does for an
-  ordinary draft. (From `prompt-history-drafts` review, 2026-12-15.) Plan:
-  `plans/queue/save-draft-on-history-walk-exit.md`.
-
 - **Review the two-lane desktop channel before moving more commands.** Check how the shared queue limit, per-lane
   watchdog and operation keys interact, and verify the boundaries in `Work::lane()`. Connecting N hosts and opening
   Checkout Trash can send up to 2N reads in quick succession. Revisit the choice to wait for the pushed epoch after a
