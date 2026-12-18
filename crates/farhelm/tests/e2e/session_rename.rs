@@ -205,9 +205,9 @@ async fn the_rename_reply_reads_tabs_at_reply_time() {
 
 /// Rename and list must agree on a launch failure already observed in the background.
 ///
-/// A failed exec and an ordinary exit leave the same dead pane. Reconciliation
+/// A failed exec and an ordinary exit leave the same dead terminal. Reconciliation
 /// reads the launch shim's sentinel and records the distinction; replies must
-/// preserve that Error rather than replacing it with pane-derived Exited.
+/// preserve that Error rather than replacing it with terminal-derived Exited.
 /// The fixture has no timer, so it advances that observation explicitly before
 /// renaming and checks both replies against the durable record and cleanup.
 ///
@@ -225,7 +225,7 @@ async fn a_rename_reply_reports_the_launch_sentinel_error_a_list_would() {
     let mut seen = initial_replay;
     wait_for(&mut rx, &mut seen, "FAKE-AGENT READY", 20).await;
     h.client.send_keys(chan, b"quit\r".to_vec()).await;
-    // The sentinel path is only consulted for a pane that is dead or gone,
+    // The sentinel path is only consulted for a terminal that is dead or gone,
     // so the agent has to be genuinely finished before it means anything.
     wait_for_non_live_status(&h.client, &session.id, 30).await;
 
@@ -575,7 +575,7 @@ async fn two_concurrent_renames_both_succeed_and_agree_on_one_winner() {
 
 /// A rename changes nothing about a live attachment.
 ///
-/// A title is a label; the terminal stream is a pane. Nothing in an
+/// A title is a label; the terminal stream is the agent's screen. Nothing in an
 /// attachment depends on the session's name, so a rename must not detach,
 /// interrupt, or reset it — the user renaming a session from the session
 /// view is watching that terminal while they do it. The input round trip
@@ -856,7 +856,7 @@ async fn a_rename_whose_client_vanishes_still_lands() {
 }
 
 /// Corrupt launch evidence cannot break rename's cached-state reply.
-/// Rename keeps its durable title and describes pane liveness without running
+/// Rename keeps its durable title and describes terminal liveness without running
 /// reconciliation; the timer owns artifact failures and leaves them for retry.
 #[farhelm_testtrace::test]
 async fn a_rename_reply_ignores_corrupt_launch_evidence() {

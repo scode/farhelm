@@ -617,17 +617,16 @@ mod tests {
     /// never started, or could not be reached, and is given the way out a
     /// Restart now takes.
     ///
-    /// Why: a host session never ran in tmux, and its Restart with no
-    /// terminal starts a new host (`core::host_restart`), so the refusal
-    /// must neither name tmux nor send the user to Replace when Restart
-    /// would resume the conversation; and a host row is terminal-less also
-    /// while its host may run unreadable, so the text must not say it
-    /// ended. Spec: for a host row's outcomes other than `Interrupted`, the
-    /// text says its terminal host has ended, never started, or could not
-    /// be reached, names no tmux, and offers to resume the conversation in
-    /// a new terminal when the conversation was captured and points at
-    /// replace otherwise; an `Interrupted` host session is told of a host
-    /// reboot.
+    /// Why: a host session's Restart with no terminal starts a new host
+    /// (`core::host_restart`), so the refusal must not send the user to
+    /// Replace when Restart would resume the conversation; and a host row is
+    /// terminal-less also while its host may run unreadable, so the text
+    /// must not say it ended. Spec: for a host row's outcomes other than
+    /// `Interrupted`, the text says its terminal host has ended, never
+    /// started, or could not be reached, and offers to resume the
+    /// conversation in a new terminal when the conversation was captured
+    /// and points at replace otherwise; an `Interrupted` host session is
+    /// told of a host reboot.
     #[farhelm_testtrace::test]
     fn a_host_session_without_a_terminal_is_told_its_host_ended() {
         for outcome in [
@@ -643,8 +642,7 @@ mod tests {
             assert!(
                 resumable
                     .contains("terminal host has ended, never started, or could not be reached")
-                    && resumable.contains("restart offers to resume the conversation")
-                    && !resumable.contains("tmux"),
+                    && resumable.contains("restart offers to resume the conversation"),
                 "{outcome:?}: {resumable}"
             );
             let fresh = missing_terminal_message(

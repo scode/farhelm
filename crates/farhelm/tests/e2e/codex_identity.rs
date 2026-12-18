@@ -698,7 +698,7 @@ async fn a_shell_child_can_report_first_until_its_codex_parent_reports() {
 ///
 /// The first launch is deliberately stranded before publication. Its hook's
 /// report must wait on disk rather than be applied without an in-memory entry
-/// or recorded pane, and the replacement supervisor that publishes the session
+/// or recorded terminal address, and the replacement supervisor that publishes the session
 /// must apply it, through the full ownership contract, before the rest of the
 /// journey.
 /// Once B is bound, even another valid foreground report must not silently
@@ -801,7 +801,7 @@ async fn nested_native_codex_reports_cannot_replace_the_foreground_conversation(
     );
     assert!(
         row.terminal_address.is_empty(),
-        "the report must have been made before the pane was published"
+        "the report must have been made before the terminal was published"
     );
     assert_eq!(
         row.captured_conversation, None,

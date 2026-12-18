@@ -319,7 +319,7 @@ left in the chain. The terminal root ends the search even if it resembles a tram
 the emitter and records its ancestors through the root. Later reports can keep that binding from the same emitter or
 correct it from a recorded ancestor according to the vendor's record and event policy.
 
-enforced_by: test:crates/farhelm-supervisor/src/procs.rs::claude_stops_skipping_trampolines_at_the_pane_anchor,
+enforced_by: test:crates/farhelm-supervisor/src/procs.rs::claude_stops_skipping_trampolines_at_the_root_anchor,
 test:crates/farhelm-supervisor/src/procs.rs::claude_attributes_a_shelled_out_child_and_every_ancestor,
 test:crates/farhelm-supervisor/src/service/core/tests/claude_pin.rs::claude_pin_refuses_descendants_rivals_and_reused_pids
 
@@ -373,7 +373,7 @@ Beyond R-4425D (Claude's positional attribution): the chain is the report's anch
 (`procs::positional_corridor`); the anchor itself ends the search.
 
 enforced_by: test:crates/farhelm-supervisor/src/procs.rs::claude_attributes_a_shelled_out_child_and_every_ancestor,
-test:crates/farhelm-supervisor/src/procs.rs::claude_stops_skipping_trampolines_at_the_pane_anchor
+test:crates/farhelm-supervisor/src/procs.rs::claude_stops_skipping_trampolines_at_the_root_anchor
 
 ### R-HAQ7A: Claude's ancestor correction
 
@@ -434,7 +434,7 @@ test:crates/farhelm-supervisor/src/store.rs::admitting_a_proven_binding_commits_
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/claude_pin.rs::claude_pin_preserves_all_state_on_evidence_validation_and_write_failures,
-test:crates/farhelm-supervisor/src/service/core.rs::a_codex_report_without_an_owned_pane_changes_nothing
+test:crates/farhelm-supervisor/src/service/core.rs::a_codex_report_without_an_owned_host_changes_nothing
 
 ### R-SV9JJ: Passes share the gate
 

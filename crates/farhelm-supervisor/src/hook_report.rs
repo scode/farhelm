@@ -155,7 +155,7 @@ pub struct HookReport {
     /// Why ancestry collection stopped before running out of parents (an
     /// ancestor that could not be read, one that changed mid-walk), or
     /// `None` when it reached the top. Context for a refusal when the
-    /// session's pane is not in the chain; never a reason by itself.
+    /// session's terminal root is not in the chain; never a reason by itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ancestry_ended: Option<String>,
 }
@@ -181,7 +181,7 @@ impl HookReport {
     /// The file is input to the supervisor, so its evidence is bounded again
     /// rather than trusted to be what this build's hook wrote: at most
     /// [`procs::MAX_ATTRIBUTION_ANCESTORS`] links here, and anchoring at the
-    /// session's pane (`procs::anchor_chain`) refuses a chain with a link
+    /// session's terminal root (`procs::anchor_chain`) refuses a chain with a link
     /// over the per-process command-line budget or a slice over the walk
     /// budget. Collection never records such a link, so one can only come
     /// from a file this build did not write. `Ok(None)` is a report written
@@ -281,8 +281,8 @@ pub struct RecordedAncestry {
 
 /// Record the calling process's own ancestry for a report: the hook, its
 /// parents, and so on up to wherever collection stops (see
-/// `procs::collect_ancestry`). The hook does not know which pane the
-/// session runs in; the supervisor finds the pane in the chain later.
+/// `procs::collect_ancestry`). The hook does not know which process is the
+/// session's terminal root; the supervisor finds it in the chain later.
 pub fn record_own_ancestry() -> Result<RecordedAncestry, String> {
     let me = procs::ProcessIdentity::read(std::process::id())
         .ok_or_else(|| "this process's own identity could not be read".to_string())?;
@@ -391,8 +391,8 @@ impl std::fmt::Display for ReadError {
 /// many short arguments cost far more as base64 strings than they count
 /// against that budget; a file over the cap would be refused unread. The
 /// links that go are the ones furthest from the hook, above the session's
-/// pane in any real ancestry, and `ancestry_ended` says the chain was cut, so
-/// a report that loses its pane to this is refused with that reason.
+/// terminal root in any real ancestry, and `ancestry_ended` says the chain was
+/// cut, so a report that loses its root to this is refused with that reason.
 fn serialize_within_cap(report: &HookReport) -> std::io::Result<Vec<u8>> {
     let bytes = serde_json::to_vec(report)?;
     let Some(links) = report.ancestry.as_ref() else {
@@ -1145,11 +1145,11 @@ mod tests {
             cwd: None,
         }]);
         let chain = long.chain().expect("decodes").expect("has ancestry");
-        let pane = procs::TerminalAnchor {
+        let root = procs::TerminalAnchor {
             pid: 1,
             start: None,
         };
-        let error = procs::anchor_chain(&chain, None, pane).expect_err("over-budget argv refuses");
+        let error = procs::anchor_chain(&chain, None, root).expect_err("over-budget argv refuses");
         assert!(error.contains("per-process evidence budget"), "{error}");
     }
 }

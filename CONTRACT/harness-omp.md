@@ -121,7 +121,7 @@ Known gap: where `sh` is dash, an npm launch keeps its `sh -c` process resident 
 
 enforced_by: test:crates/farhelm-supervisor/src/procs.rs::a_nested_omp_runtime_is_refused,
 test:crates/farhelm-supervisor/src/procs.rs::a_node_executed_omp_entry_is_refused,
-test:crates/farhelm-supervisor/src/procs.rs::an_omp_launch_refuses_an_unreadable_runtime_pane_above_the_emitter,
+test:crates/farhelm-supervisor/src/procs.rs::an_omp_launch_refuses_an_unreadable_runtime_root_above_the_emitter,
 test:crates/farhelm-supervisor/src/procs.rs::an_interactive_shell_below_an_omp_runtime_is_refused, review
 
 ### R-KZNCQ: The OMP ownership proof's root leg

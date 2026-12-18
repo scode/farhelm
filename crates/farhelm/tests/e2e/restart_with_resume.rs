@@ -104,7 +104,7 @@ fn composed(selection: farhelm_proto::LaunchSelection) -> farhelm_proto::Session
     farhelm_helm::compile_agent_launch(selection).expect("the catalog composes the selection")
 }
 
-/// Malformed transient commands must be refused before the old pane is stopped.
+/// Malformed transient commands must be refused before the old agent is stopped.
 /// A live echo on the original attachment and an unchanged generation distinguish
 /// admission refusal from stopping and then failing to launch a replacement.
 #[farhelm_testtrace::test]
@@ -1014,8 +1014,8 @@ async fn restarting_a_working_session_without_consent_is_refused_and_kills_nothi
 /// session's next restart (or teardown) goes hunting for.
 ///
 /// The agent is killed directly rather than stopped, for the same reason
-/// `stop_kills_a_reparented_daemon_with_no_live_pane_to_walk_from` does it:
-/// a stop would already have reaped the daemon through the live-pane path,
+/// `stop_kills_a_reparented_daemon_with_no_live_root_to_walk_from` does it:
+/// a stop would already have reaped the daemon through the live-root path,
 /// proving nothing about the restart's own sweep. The daemon has fully
 /// reparented to init by then, so only the environment-marker scan can
 /// find it at all.

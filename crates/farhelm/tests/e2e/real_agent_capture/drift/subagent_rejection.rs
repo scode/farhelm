@@ -1333,8 +1333,10 @@ mod tests {
             ),
         ];
         assert_eq!(seen.len(), HARNESSES.len());
-        let elsewhere =
-            refused("the Claude report carries no process ancestry reaching this session's pane");
+        let elsewhere = refused(
+            "the Claude report carries no process ancestry reaching this session's \
+             terminal root process",
+        );
         for (harness, detail) in seen {
             let rule = subagent_spec(harness)
                 .expect("a covered harness")

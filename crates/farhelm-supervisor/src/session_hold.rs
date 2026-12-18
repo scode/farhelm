@@ -2,7 +2,7 @@
 //! (`SHARED/mac-bundle-layout.md`, and the race-free installer design it
 //! implements).
 //!
-//! A session's window must start the supervisor's own version (the launch
+//! A session's terminal must start the supervisor's own version (the launch
 //! shim reads a launch description only that version writes), so it does
 //! not go through the forwarder and nothing there claims the version. The
 //! gap that leaves is the login shell's startup: between the terminal host
@@ -10,7 +10,7 @@
 //! top of `main`), the user's startup files run for as long as they like,
 //! and an install could delete the version the shim is about to run.
 //!
-//! In the version layout the window therefore starts with a tiny hold step
+//! In the version layout the terminal therefore starts with a tiny hold step
 //! ([`held_window_command`]) that runs, in order:
 //!
 //! 1. the shared lock, taken by `main` exactly as every versioned program
@@ -18,7 +18,8 @@
 //! 2. a keeper ([`run_keeper`]), a detached `farhelm` that adopts that lock
 //!    and keeps it, started and confirmed ready before going on: a session
 //!    whose keeper cannot start fails to start, it never continues unheld;
-//! 3. the "held" mark, carrying the hold step's pid (the pane's pid);
+//! 3. the "held" mark, carrying the hold step's pid (the terminal root
+//!    process's pid);
 //! 4. `exec` of the login shell, which inherits neither the lock's
 //!    descriptor nor its variable, so nothing the startup files start can
 //!    keep the version pinned after the session moves on.
@@ -31,7 +32,7 @@
 //! ([`held_mark_path`], [`launched_mark_path`]), never in the status file,
 //! whose mere presence the supervisor reads as a failed launch.
 //!
-//! What stays open, by design: a window that has not reached "held" when
+//! What stays open, by design: a launch that has not reached "held" when
 //! its supervisor stops, or whose keeper is killed before the shim holds
 //! its own lock, is unprotected for that moment; an install that deletes
 //! its version then makes that session fail to start, visibly, and starting
@@ -53,20 +54,20 @@ use std::time::{Duration, Instant};
 /// How long the hold step waits for its keeper to report that it holds the
 /// lock and watches the shell. Starting a program and registering one
 /// kernel watch takes milliseconds; the bound only exists so a keeper that
-/// hangs fails the session's start visibly instead of wedging its window.
+/// hangs fails the session's start visibly instead of wedging its terminal.
 pub const KEEPER_READY_WAIT: Duration = Duration::from_secs(10);
 
 /// How often the keeper looks for the "launched" mark while shell startup
 /// is still young, and how often once it has run long. A shell whose
 /// startup files never reach the launch shim (one that `exec`s another
-/// shell, say) keeps its keeper until the window closes; the slower pace
+/// shell, say) keeps its keeper until the terminal closes; the slower pace
 /// keeps that case from waking the machine ten times a second for hours.
 const LAUNCHED_POLL_FAST: Duration = Duration::from_millis(100);
 const LAUNCHED_POLL_SLOW: Duration = Duration::from_secs(1);
 const LAUNCHED_FAST_FOR: Duration = Duration::from_secs(10);
 
-/// The window argv in the version layout: the hold step on `spec_path`,
-/// then, after `--`, the argv the window would otherwise run (the login
+/// The terminal's argv in the version layout: the hold step on `spec_path`,
+/// then, after `--`, the argv the terminal would otherwise run (the login
 /// shell and its `-c` payload, see `launch::window_command`).
 ///
 /// Only the supervisor's own versioned program may run the hold step, for
@@ -92,7 +93,8 @@ pub fn held_window_command(
 }
 
 /// Where the hold step records that the keeper holds this launch's version:
-/// `<state>/launch/<id>.<generation>.held`, holding the pane's pid.
+/// `<state>/launch/<id>.<generation>.held`, holding the hold step's own
+/// pid (for a launch in a terminal, the terminal root process).
 pub fn held_mark_path(spec_path: &Path) -> PathBuf {
     spec_path.with_extension("held")
 }
@@ -121,7 +123,7 @@ pub fn read_mark(path: &Path) -> Option<u32> {
 /// pid so the keeper can let go.
 ///
 /// Best effort on purpose. A mark that cannot be written only means the
-/// keeper keeps the version until the window's shell exits, which delays
+/// keeper keeps the version until the terminal's shell exits, which delays
 /// pruning and nothing else, whereas failing here would fail a launch that
 /// is fully protected by the shim's own lock.
 pub fn mark_launched(spec_path: &Path) {
@@ -140,13 +142,13 @@ pub fn record_start_failure(spec_path: &Path, report: String) -> String {
     )
 }
 
-/// `farhelm internal hold <spec> -- <window argv>`: the hold step. `main`
+/// `farhelm internal hold <spec> -- <terminal argv>`: the hold step. `main`
 /// has already taken this process's lock; this starts the keeper, marks
-/// "held" and becomes the window's argv. Returns only on failure, after
+/// "held" and becomes the terminal's argv. Returns only on failure, after
 /// recording it in the launch's status file.
 ///
 /// Without a lock (locks unsupported where the bundle lives) there is
-/// nothing to keep, and the window argv simply runs.
+/// nothing to keep, and the terminal's argv simply runs.
 pub fn run_hold(exe: &Path, spec_path: &Path, window: &[OsString]) -> anyhow::Error {
     let Some((program, args)) = window.split_first() else {
         let report = record_start_failure(spec_path, "the hold step got no command".to_string());
@@ -199,7 +201,7 @@ pub fn run_hold(exe: &Path, spec_path: &Path, window: &[OsString]) -> anyhow::Er
 /// during shell startup and the terminal's hangup never reach the keeper),
 /// forks the keeper and exits, and this process reaps it before going on,
 /// so the keeper is nobody's child under the agent. The keeper also gets
-/// `/dev/null` for its streams, so it never writes into the pane, and
+/// `/dev/null` for its streams, so it never writes into the terminal, and
 /// ignores the terminal's job-control and hangup signals. It carries the
 /// session's markers (as the shim sets them for the agent) so that stopping
 /// the session finds and ends it; the shell never sees those markers.
@@ -514,7 +516,7 @@ impl ExitWatch {
 mod tests {
     use super::*;
 
-    /// The hold step goes first and the window's own argv follows `--`
+    /// The hold step goes first and the terminal's own argv follows `--`
     /// untouched, so whatever the shell and its payload were, the hold step
     /// becomes exactly that after it has the version held.
     #[farhelm_testtrace::test]

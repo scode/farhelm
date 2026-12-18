@@ -434,7 +434,7 @@ enforced_by: test:crates/farhelm/tests/e2e/hook_identity.rs::a_hook_without_a_ve
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/handlers.rs::an_unattributed_claude_report_is_refused_and_changes_nothing,
-test:crates/farhelm-supervisor/src/service/core.rs::a_codex_report_without_an_owned_pane_changes_nothing, review
+test:crates/farhelm-supervisor/src/service/core.rs::a_codex_report_without_an_owned_host_changes_nothing, review
 
 ### R-C7SQB: A selector is a one-time start argument
 

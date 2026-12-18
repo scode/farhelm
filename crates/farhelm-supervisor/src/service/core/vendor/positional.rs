@@ -127,7 +127,8 @@ impl Supervisor {
             RequestError::new(
                 ErrorKind::Conflict,
                 format!(
-                    "the {name} report carries no process ancestry reaching this session's pane"
+                    "the {name} report carries no process ancestry reaching this session's \
+                     terminal root process"
                 ),
             )
         })?;

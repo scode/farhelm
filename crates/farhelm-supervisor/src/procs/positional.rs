@@ -62,7 +62,7 @@ fn is_custom_trampoline(exe: &[u8], argv: &[Vec<u8>]) -> bool {
         })
 }
 
-/// The emitter and every possible correcting ancestor through the pane anchor.
+/// The emitter and every possible correcting ancestor through the root anchor.
 /// Ancestors are nearest-first and exclude the emitter and hook trampolines
 /// below it. These vendors have no image rule, so every ancestor can correct a pin.
 #[derive(Debug, PartialEq, Eq)]
@@ -76,7 +76,7 @@ pub(crate) struct PositionalAttribution {
 /// Attribute an already-anchored chain by the position of the hook invocation.
 /// The reporter (first link) must be the supported hook invocation; narrow
 /// [`is_hook_trampoline`] shells immediately above it are skipped, and the
-/// next link is the process that ran the hook (the emitter). The pane anchor
+/// next link is the process that ran the hook (the emitter). The root anchor
 /// ends that search even if its argv resembles a trampoline.
 ///
 /// Resident launch wrappers may put the emitter at any depth. Every link
@@ -112,7 +112,7 @@ pub(crate) fn positional_corridor(
         }
     }
     let anchor = chain.len() - 1;
-    // The pane anchor ends the search by position even if its argv happens
+    // The root anchor ends the search by position even if its argv happens
     // to look like a trampoline: it is the owned foreground, whatever it is.
     let emitter = (1..=anchor)
         .find(|&index| {
@@ -122,7 +122,7 @@ pub(crate) fn positional_corridor(
                     .as_deref()
                     .is_some_and(|argv| grammar.is_trampoline(&chain[index].exe, argv))
         })
-        .ok_or_else(|| "the hook reporter is itself the pane process".to_string())?;
+        .ok_or_else(|| "the hook reporter is itself the terminal root process".to_string())?;
     let link = &chain[emitter];
     Ok(PositionalAttribution {
         emitter: ProcessIdentity {

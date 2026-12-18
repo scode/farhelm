@@ -889,7 +889,7 @@ impl Supervisor {
                 &tab.host,
                 &tab.tab_id,
                 tab.scoped,
-                TabReapAnchor::PaneIfLive,
+                TabReapAnchor::TerminalIfLive,
             )
             .await
         {
@@ -1062,7 +1062,7 @@ impl Supervisor {
         let anchor = if tab.end_failed {
             TabReapAnchor::MarkerOnly
         } else {
-            TabReapAnchor::PaneIfLive
+            TabReapAnchor::TerminalIfLive
         };
         let reaped = self
             .sweep_for_close(

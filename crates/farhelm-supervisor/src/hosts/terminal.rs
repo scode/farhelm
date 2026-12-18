@@ -728,8 +728,7 @@ pub enum HostEvidence {
     /// The host has ended, and with it the terminal.
     Absent,
     /// The host may run but cannot be read (D-16): neither liveness nor an
-    /// exit may be concluded from it, as for a pane under a name no session
-    /// answers to.
+    /// exit may be concluded from it.
     Unattributed,
 }
 
@@ -870,9 +869,9 @@ impl HostStatus {
         }
     }
 
-    /// The child's exit code, as a dead pane reports it: the status it
-    /// exited with, `None` while it runs and for a death by signal (which a
-    /// pane cannot express as a code either).
+    /// The child's exit code as the session records it: the status it
+    /// exited with, `None` while it runs and for a death by signal (which
+    /// has no exit code to give).
     pub fn exit_code(&self) -> Option<i32> {
         match &self.liveness {
             Liveness::Exited { exit } => exit_code(*exit),
@@ -883,8 +882,8 @@ impl HostStatus {
     /// Where a hook report's recorded process chain must end to be
     /// attributed to this terminal: the child, as `procs::TerminalAnchor`
     /// describes a terminal's root process. Kept after the child exits,
-    /// like a dead pane's, because a report written before the exit may
-    /// still be waiting to be applied; with the start identity read while
+    /// because a report written before the exit may still be waiting to be
+    /// applied; with the start identity read while
     /// the child lived, so a pid reused since cannot match. A child that
     /// had already exited when the runtime adopted its host was never
     /// pinned, and is anchored by its pid alone. `None` without a child
@@ -902,7 +901,7 @@ impl HostStatus {
     }
 }
 
-/// A child exit as a pane's exit code (see [`HostStatus::exit_code`]).
+/// A child exit as the session's exit code (see [`HostStatus::exit_code`]).
 fn exit_code(exit: ChildExit) -> Option<i32> {
     match exit {
         ChildExit::Code(code) => Some(code),

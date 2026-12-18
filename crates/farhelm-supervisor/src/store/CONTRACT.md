@@ -248,7 +248,8 @@ enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::reload_reports_
 
 ### R-HSF8C: An empty address means not confirmed
 
-enforced_by: test:crates/farhelm-supervisor/src/store.rs::confirming_a_launch_fills_in_the_pane_and_moves_the_outcome,
+enforced_by:
+test:crates/farhelm-supervisor/src/store.rs::confirming_a_launch_fills_in_the_terminal_address_and_moves_the_outcome,
 test:crates/farhelm-supervisor/src/store.rs::a_host_terminal_kind_round_trips_and_survives_an_aborted_relaunch
 
 ### R-D2PVJ: A relaunch and its abort carry the kind

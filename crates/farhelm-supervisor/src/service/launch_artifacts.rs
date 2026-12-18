@@ -155,7 +155,7 @@ fn launch_excerpt_of_text(text: &str) -> Option<String> {
 /// or `None` when this is not that shape (PLAN_M3.md item 10).
 ///
 /// The login shell and, on scoped launches, systemd wrapper run before the
-/// shim can write its sentinel. A dead pane with an unconsumed spec proves
+/// shim can write its sentinel. A dead terminal with an unconsumed spec proves
 /// neither reached the agent. The waypoint distinguishes those steps for
 /// new scoped commands; old scoped specs retain the two-suspect wording
 /// because absence of a marker they never wrote proves nothing.
@@ -168,16 +168,16 @@ fn launch_excerpt_of_text(text: &str) -> Option<String> {
 ///    was ended (a reboot, a stop) — which also strands an unconsumed spec,
 ///    from a launch that was merely interrupted rather than failed. Conflating the two
 ///    reported perfectly ordinary sessions as `error`; the distinction is
-///    what this classifier actually rests on. Callers pass `pane_dead`.
+///    what this classifier actually rests on. Callers pass `terminal_dead`.
 /// 2. **No sentinel.** The shim's own report outranks every inference,
 ///    including this one, so callers ask only after reading no sentinel.
 /// 3. **An unconsumed spec.** The shim unlinks its spec as soon as it has
-///    read it, so a spec still present under a dead pane means the shim
+///    read it, so a spec still present under a dead terminal means the shim
 ///    never ran at all.
 ///
 /// An unscoped command goes directly from the shell to the shim, so its
 /// unconsumed spec already identifies the shell, including on older builds.
-/// Callers keep pending and completed Stop outcomes and unattributed panes
+/// Callers keep pending and completed Stop outcomes and unattributed terminals
 /// outside this inference. A Stop's kill produces the same evidence shape,
 /// so it cannot identify a shell or wrapper failure. Exit codes explain the
 /// failed step; they never establish it.
@@ -190,10 +190,10 @@ pub(crate) async fn wrapper_failure_detail(
     id: &str,
     generation: i64,
     scoped: bool,
-    pane_dead: bool,
+    terminal_dead: bool,
     exit_code: Option<i32>,
 ) -> anyhow::Result<Option<String>> {
-    if !pane_dead {
+    if !terminal_dead {
         return Ok(None);
     }
     let artifacts = LaunchArtifacts::for_launch(state_dir, id, generation);
@@ -286,9 +286,9 @@ pub(crate) async fn read_launch_sentinel(
 /// everything else, INCLUDING `Interrupted` and an unannotated `Exited` —
 /// PLAN_M3.md item 3 requires a late-discovered sentinel to still
 /// supersede both, because neither is anything more than an inference
-/// from an ordinary dead-or-vanished pane, exactly the evidence class a
+/// from an ordinary dead-or-vanished terminal, exactly the evidence class a
 /// sentinel is defined to beat. Periodic observation also checks its
-/// generation-local negative-read latch: after owned pane death or a boot
+/// generation-local negative-read latch: after owned terminal death or a boot
 /// interruption, successful negative reads cannot acquire new shim evidence.
 pub(crate) fn sentinel_could_still_apply(outcome: &LastOutcome) -> bool {
     !matches!(
@@ -1521,7 +1521,7 @@ mod tests {
         );
     }
 
-    /// Only a dead, owned pane and an unconsumed spec identify a never-started
+    /// Only a dead, owned terminal and an unconsumed spec identify a never-started
     /// launch. This proof works without systemd; the compatibility bit and
     /// waypoint refine the failed step without changing the evidence threshold.
     #[farhelm_testtrace::test]
@@ -1560,7 +1560,7 @@ mod tests {
                 .await
                 .unwrap()
                 .is_some_and(|detail| detail.contains("never reached farhelm's exec shim")),
-            "a scoped launch whose spec was never consumed, under a dead pane, never started"
+            "a scoped launch whose spec was never consumed, under a dead terminal, never started"
         );
 
         // Per LAUNCH, like every other artifact keyed on the generation: a

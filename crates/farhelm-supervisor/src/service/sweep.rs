@@ -259,8 +259,8 @@ fn environ_markers(environ: &[u8], session_id: &str, tab_id: Option<&str>) -> En
 pub(crate) enum SweepTarget {
     /// The agent and everything under it: what `StopSession` and the
     /// restart's pre-relaunch reap claim. Three root sets — the agent
-    /// pane's PPID closure (supplied by the caller), this session's agent
-    /// marker, and the legacy bucket.
+    /// terminal root process's PPID closure (supplied by the caller), this
+    /// session's agent marker, and the legacy bucket.
     AgentOnly,
     /// Delete claims every process carrying the session marker. Its pinned
     /// tab children get a hangup even when their markers are unreadable.
@@ -381,15 +381,15 @@ fn environ_markers_of(pid: u32, session_id: &str, target: &SweepTarget) -> Optio
 ///
 /// Not a `bool` because the two callers differ on a safety property, not
 /// on an optimization: see [`Supervisor::reap_tab_tree`]'s `anchor` docs
-/// for the sibling-tab reap that asking about an already-destroyed pane
-/// produced.
+/// for the sibling-tab reap that asking about an already-destroyed tab
+/// terminal produced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TabReapAnchor {
-    /// Look the pane up and use its process as the closure's root when it
-    /// is alive — what a reap performed while the window still exists
-    /// does.
-    PaneIfLive,
-    /// Do not look the pane up at all: the caller knows it is gone.
+    /// Look the tab's terminal up and use its root process as the
+    /// closure's root when it is alive — what a reap performed while the
+    /// terminal still exists does.
+    TerminalIfLive,
+    /// Do not look the terminal up at all: the caller knows it is gone.
     MarkerOnly,
 }
 
@@ -600,8 +600,8 @@ fn expand_ppid_closure(
 }
 
 /// One enumeration for [`kill_process_tree`]: the transitive PPID closure
-/// expanded from EVERY root — the pane's process (`root_pid`, only ever
-/// meaningful on the very first call; see below), every process carrying
+/// expanded from EVERY root — the terminal root process (`root_pid`, only
+/// ever meaningful on the very first call; see below), every process carrying
 /// `session_id`'s environment marker, and every `(pid, starttime)`
 /// identity in `seeds` (everything a PREVIOUS round of this same kill
 /// already found).
@@ -652,7 +652,7 @@ fn enumerate_tree(
             found.insert(pid, starttime);
         }
     }
-    // The pane root, establishing its identity fresh on round one only.
+    // The terminal root, establishing its identity fresh on round one only.
     // Always admitted: it is the terminal this sweep was called FOR, named
     // by the caller rather than discovered by a marker.
     if let Some(pid) = root_pid
@@ -1112,16 +1112,17 @@ async fn poll_until_gone(
 /// See [`SweepTarget`] for the agent, whole session and tab selections and
 /// PLAN_M4.md item 2 for why they differ. The later cleanup phases are shared.
 ///
-/// `roots` are pane processes' `(pid, starttime)` pairs as their caller
-/// validated them: usually the one pane the operation is about, every live
-/// pane of the session for Delete. They are empty for a dead or absent
-/// pane, or a terminal-less (restart-gap) entry with no pane found: there
-/// is no live pid worth trusting in any of those cases (a dead pane's remembered pid may already be recycled),
+/// `roots` are terminal root processes' `(pid, starttime)` pairs as their
+/// caller validated them: usually the one terminal the operation is about,
+/// every live terminal of the session for Delete. They are empty for a dead
+/// or absent terminal, or a terminal-less (restart-gap) entry with no
+/// terminal found: there is no live pid worth trusting in any of those cases
+/// (a dead terminal's remembered root pid may already be recycled),
 /// but R-KSHJ6 still assigns reaping any leftover descendants of a PAST
 /// run to the session's next stop or delete — and the environment-marker
 /// scan is the only mechanism that can still find such a survivor once
-/// there is no live pane process to walk ancestry from at all. So this is
-/// called on every stop and delete, not only when the pane looks alive;
+/// there is no live root process to walk ancestry from at all. So this is
+/// called on every stop and delete, not only when the terminal looks alive;
 /// no roots simply means the PPID closure has nothing to seed itself with
 /// beyond the marker scan's own findings.
 ///
@@ -1177,11 +1178,11 @@ async fn kill_process_tree_with_grace(
     // validated exactly like every other carried-forward pid. The identities
     // were captured by the caller before anything was killed
     // (`reap_process_tree`), which matters now that a cgroup kill and its
-    // grace period can run first: a pane pid read before that window and
+    // grace period can run first: a root pid read before that window and
     // trusted after it could name a completely unrelated process by the
-    // time this walk starts. There is usually one root, the pane the
-    // operation is about; Delete passes one per pane its session still has,
-    // and the PPID closure expands from all of them alike.
+    // time this walk starts. There is usually one root, the terminal the
+    // operation is about; Delete passes one per terminal its session still
+    // has, and the PPID closure expands from all of them alike.
     let seed = ProcessTree {
         identities: roots.into_iter().collect(),
         parents: HashMap::new(),
@@ -1199,7 +1200,7 @@ async fn kill_process_tree_with_grace(
     // its terminal closing would have delivered. A shell reap hangs
     // up everything it holds, decided here rather than during
     // enumeration so the rule survives an enumeration failure, where the
-    // caller's seed (the pane root alone) stands in for the walk.
+    // caller's seed (the terminal root alone) stands in for the walk.
     let to_hang_up: HashMap<u32, u64> = match target {
         _ if hangup_main || matches!(target, SweepTarget::Tab(_)) => found.identities.clone(),
         _ => found
@@ -1445,14 +1446,16 @@ impl ScopeUnits {
 /// scope error for `scope_kill_failure` to judge, since that scope may still
 /// hold processes; the sweep runs either way.
 ///
-/// `roots` are pane process identities, each captured by the caller
-/// immediately after it observes a live pane and before any asynchronous
-/// teardown work. Most callers pass at most one (an `Option` is an iterator);
-/// Delete passes every live pane of the session, because when a pane's own
-/// process shows no marker (macOS platform binaries hide theirs) and no scope
-/// holds it, a walk from that pane is the only way to reach its descendants. This function validates each pair again before the process walk; a
-/// changed or vanished identity is dropped as a root while marker and scope
-/// discovery continue, but an unreadable one fails the sweep.
+/// `roots` are terminal root process identities, each captured by the
+/// caller immediately after it observes a live terminal and before any
+/// asynchronous teardown work. Most callers pass at most one (an `Option` is
+/// an iterator); Delete passes every live terminal of the session, because
+/// when a terminal's root process shows no marker (macOS platform binaries
+/// hide theirs) and no scope holds it, a walk from that root is the only way
+/// to reach its descendants. This function validates each pair again before
+/// the process walk; a changed or vanished identity is dropped as a root
+/// while marker and scope discovery continue, but an unreadable one fails
+/// the sweep.
 pub(crate) async fn reap_process_tree(
     scopes: &crate::scope::ScopeManager,
     units: ScopeUnits,
@@ -1536,10 +1539,11 @@ where
     F: FnOnce(Vec<(u32, u64)>) -> Fut,
     Fut: std::future::Future<Output = anyhow::Result<()>>,
 {
-    // The caller captured these pairs at its pane liveness boundary, before
-    // any asynchronous teardown work. Re-read each here before adopting its
-    // pane as a PPID root: if the pane exited and the kernel recycled its
-    // number during that gap, the replacement must never seed this sweep.
+    // The caller captured these pairs at its terminal liveness boundary,
+    // before any asynchronous teardown work. Re-read each here before
+    // adopting its root process as a PPID root: if that process exited and
+    // the kernel recycled its number during that gap, the replacement must
+    // never seed this sweep.
     let mut validated = Vec::new();
     for identity in roots {
         validated.extend(validate_root_identity(Some(identity), session_id)?);
@@ -1685,10 +1689,10 @@ pub(crate) fn capture_process_identity(pid: u32) -> anyhow::Result<Option<(u32, 
     }
 }
 
-/// Admit a carried pane identity only while the process table still reports
+/// Admit a carried root identity only while the process table still reports
 /// the same `(pid, start time)` pair. A missing or changed row deliberately
 /// returns `Ok(None)`, leaving marker and scope discovery to reap what it can
-/// without walking a recycled pane root. A row that cannot be read is an
+/// without walking a recycled root. A row that cannot be read is an
 /// `Err`: the root may still be running, and sweeping without it could report
 /// a clean result while its unmarked descendants live on (R-TMNM3:
 /// unexamined is unconfirmed, never gone).
@@ -1725,7 +1729,7 @@ fn root_from_read(
                 pid,
                 expected_starttime,
                 actual_starttime,
-                "pane process identity changed before reaping; refusing it as the sweep root"
+                "root process identity changed before reaping; refusing it as the sweep root"
             );
             Ok(None)
         }
@@ -1734,7 +1738,7 @@ fn root_from_read(
                 session = %session_id,
                 pid,
                 expected_starttime,
-                "pane process disappeared before reaping; relying on marker and scope discovery"
+                "root process disappeared before reaping; relying on marker and scope discovery"
             );
             Ok(None)
         }
@@ -2107,7 +2111,7 @@ impl StopFailure {
 ///   and a crash anywhere in there used to leave a session the next startup
 ///   read as a plain exit, silently converting "the user stopped this" into
 ///   "the agent finished on its own". With the intent recorded first,
-///   reload reconciles it: a dead pane means the stop landed (annotated
+///   reload reconciles it: a dead terminal means the stop landed (annotated
 ///   exit), a live one means it never did (intent cleared), and a reboot
 ///   straddling it interrupts like any other live session.
 /// - The outcome commits BEFORE the caller does anything else with its
@@ -2818,8 +2822,8 @@ mod tests {
         let mut child = spawn_marked_process(&session_id);
         let decoy = child.id();
         let root_identity = capture_process_identity(decoy)
-            .expect("the spawned pane fixture must be readable")
-            .expect("the spawned pane fixture must have a readable identity");
+            .expect("the spawned root fixture must be readable")
+            .expect("the spawned root fixture must have a readable identity");
 
         // Each recorded op carries whether the sweep's victim was still
         // alive when it happened.
@@ -3801,19 +3805,19 @@ mod tests {
     /// kill's own grace window let the kernel recycle.
     ///
     /// The window is real: `kill_scope` sends SIGTERM and waits up to
-    /// [`KILL_GRACE`], and the pane's process is precisely the one most
-    /// likely to die inside it. Passing a bare pid through that window and
+    /// [`KILL_GRACE`], and the terminal's root process is precisely the one
+    /// most likely to die inside it. Passing a bare pid through that window and
     /// then walking the PPID closure from it would mean sweeping — and
     /// signaling — a completely unrelated process tree that happened to
     /// inherit the number.
     ///
-    /// Reproduced without racing the kernel for a recycled pid: the pane pid
+    /// Reproduced without racing the kernel for a recycled pid: the root pid
     /// handed in is one that is ALREADY gone, so any implementation that
     /// trusts the number would seed from whatever now holds it, while one
     /// that captured `(pid, starttime)` first correctly finds no identity to
     /// carry at all.
     #[farhelm_testtrace::test]
-    async fn a_dead_pane_pid_is_never_seeded_into_the_sweep() {
+    async fn a_dead_root_pid_is_never_seeded_into_the_sweep() {
         let session_id = uuid::Uuid::new_v4().to_string();
         let mut gone = spawn_marked_process(&session_id);
         let gone_pid = gone.id();
@@ -3830,15 +3834,15 @@ mod tests {
             ScopeKillFailure::Warn,
         )
         .await
-        .expect("a dead pane pid must not fail the sweep");
+        .expect("a dead root pid must not fail the sweep");
     }
 
-    /// A pane identity captured before teardown remains eligible when the
+    /// A root identity captured before teardown remains eligible when the
     /// same process is still present at sweep entry. This pins the normal
     /// path so the recycled-pid guard does not accidentally disable a live
-    /// pane root.
+    /// terminal root.
     #[farhelm_testtrace::test]
-    fn matching_pane_identity_is_admitted_as_a_sweep_root() {
+    fn matching_root_identity_is_admitted_as_a_sweep_root() {
         let pid = std::process::id();
         let identity = capture_process_identity(pid)
             .expect("the test process must be readable")
@@ -3867,12 +3871,12 @@ mod tests {
         ));
     }
 
-    /// A changed start time must remove the pane root before enumeration can
+    /// A changed start time must remove the root before enumeration can
     /// walk its descendants. The marker and scope paths are exercised by the
     /// surrounding reap tests; this direct boundary test isolates the
     /// identity decision without signaling the test process.
     #[farhelm_testtrace::test]
-    fn changed_pane_identity_is_refused_as_a_sweep_root() {
+    fn changed_root_identity_is_refused_as_a_sweep_root() {
         let pid = std::process::id();
         let (_, actual_starttime, _) = procs::read_process(pid)
             .expect("the test process must be readable")

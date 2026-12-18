@@ -322,8 +322,8 @@ An installed `omp` launch has no launcher at its terminal's root. A direct `bun 
 from `bun x` and likewise has none.
 
 enforced_by: test:crates/farhelm-supervisor/src/procs.rs::a_launcher_above_an_installed_omp_launch_is_refused,
-test:crates/farhelm-supervisor/src/procs.rs::a_direct_bun_launch_refuses_an_unmatched_bun_pane_above_a_nested_omp,
-test:crates/farhelm-supervisor/src/procs.rs::every_omp_launch_refuses_an_unreadable_runtime_pane
+test:crates/farhelm-supervisor/src/procs.rs::a_direct_bun_launch_refuses_an_unmatched_bun_root_above_a_nested_omp,
+test:crates/farhelm-supervisor/src/procs.rs::every_omp_launch_refuses_an_unreadable_runtime_root
 
 ### R-T1EB8: The live OMP argv is re-read
 

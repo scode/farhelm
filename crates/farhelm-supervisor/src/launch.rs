@@ -179,7 +179,7 @@ pub struct LaunchSpec {
     /// Presence positively identifies a failed `exec`. Absence alone is
     /// not proof of success: the shim may not have attempted `exec` yet,
     /// or the sentinel write itself may have failed. Later status
-    /// classification must combine this evidence with pane/process state.
+    /// classification must combine this evidence with terminal/process state.
     pub status_file: PathBuf,
     /// This session's id, injected into the agent's environment as
     /// [`SESSION_ID_ENV_VAR`] — see that constant's docs for why.
@@ -1634,7 +1634,7 @@ pub fn exec_launch_spec_with_seam(
     // handed over by a restart — and R-YHMHC now forbids exactly that: a
     // frame with no process behind it looks live, accepts typing, and is
     // overwritten when the real program draws. The agent's own first byte
-    // is the first thing the relaunched pane shows.
+    // is the first thing the relaunched terminal shows.
     //
     // `exec` only returns on failure. `Command::env` adds to (never clears)
     // the shim's own inherited environment, so this joins the rc-file

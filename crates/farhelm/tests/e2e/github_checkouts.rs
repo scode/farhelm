@@ -1307,7 +1307,7 @@ fn hook_count(path: &Path, cwd: &str) -> usize {
         .count()
 }
 
-/// Distinguish replay from a second launch by inspecting the session's own pane.
+/// Distinguish replay from a second launch by inspecting the session's own terminal.
 async fn assert_one_agent_execution(stack: &CheckoutStack, case: &AcceptedCase) {
     let text = terminal_text_at(
         stack.supervisor.state.path(),

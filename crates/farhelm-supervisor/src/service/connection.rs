@@ -36,7 +36,7 @@ use tracing::{debug, warn};
 /// This bound is the supervisor half of PLAN_M2_5.md's "no unbounded
 /// queue remains on the terminal output path". It was an
 /// `unbounded_channel` through M2, which meant a helm slower than the
-/// panes it was watching grew this process's memory with no ceiling at
+/// terminals it was watching grew this process's memory with no ceiling at
 /// all — the debt this milestone exists to close.
 ///
 /// What the number buys: a bound at all, expressed in the only unit `mpsc`
@@ -461,7 +461,7 @@ where
                     // Route input only if this channel is still the live
                     // attachment of the TERMINAL it attached to: a client
                     // kicked by a takeover must not keep typing into a
-                    // pane it no longer owns, and the supervisor enforces
+                    // terminal it no longer owns, and the supervisor enforces
                     // that rather than trusting clients to stop. The
                     // route's own terminal is what makes the lookup exact
                     // now that one session can have several attached at

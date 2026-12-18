@@ -39,7 +39,8 @@ pub enum Script {
     FloodMemoryProducer,
     /// Enables mouse reporting on cue (`legacy` for DECSET 1000 alone,
     /// `sgr` to add DECSET 1006 on top), while hex-echoing every input
-    /// byte. The reattach-restoration fixture for `PaneModes`' mouse fields
+    /// byte. The reattach-restoration fixture for the grid's mouse mode
+    /// (`farhelm_proto::grid::TerminalState::mouse`)
     /// (PLAN_M6_5.md item 2) — see [`mouse_modes`]'s own docs for why the
     /// two cues are separate.
     MouseModes,
@@ -66,8 +67,9 @@ pub enum Script {
     /// that has happened (the child's own stdio is not connected to the
     /// terminal).
     SpawnerStubborn,
-    /// The PANE PROCESS ITSELF — not a spawned child, and it spawns none
-    /// — ignores SIGTERM and carries four extra sleeping threads. This is
+    /// The TERMINAL'S ROOT PROCESS ITSELF — not a spawned child, and it
+    /// spawns none — ignores SIGTERM and carries four extra sleeping
+    /// threads. This is
     /// the fixture for a systemd 255 quirk found by empirical
     /// reproduction on this project's own development host (Ubuntu,
     /// systemd 255.4, cgroup v2, kernel 6.8): `systemctl --user kill
@@ -78,7 +80,7 @@ pub enum Script {
     /// second — the kill worked; only its reported exit status lied. A
     /// single-threaded scope member does not trip this. See
     /// `stubborn_threads`'s own docs for the exact shape and why it must
-    /// be the PANE process rather than a descendant of it.
+    /// be the terminal's root process rather than a descendant of it.
     StubbornThreads,
     /// A doubly-forked daemon that reparents to init while still carrying
     /// the session's environment marker — see `spawner_reparent`'s docs.
@@ -94,7 +96,7 @@ pub enum Script {
     /// and keeps forking, straight through `kill_process_tree`'s grace
     /// period rather than dying to the very first signal OR to the
     /// SIGHUP cascade the kernel sends this process's whole foreground
-    /// group once the pane's session-leader process dies) and
+    /// group once the terminal's session-leader process dies) and
     /// continuously forks new marked grandchildren, each of which (also
     /// deliberately) outlives the sweep's own timing — the acceptance
     /// fixture for the SIGSTOP-quiesce phase: without it, a fork landing
@@ -199,14 +201,14 @@ pub enum Script {
     /// screen forever (or exit). The staging fixture for the README hero
     /// screenshot (`docs/readme-hero/SPEC.md`): each staged session runs
     /// this with a `--transcript` and a `--then` mode picked so that the
-    /// REAL supervisor classifies the pane as the status the scenario asks
+    /// REAL supervisor classifies the terminal as the status the scenario asks
     /// for — see [`ReplayThen`] for which shape produces which status.
     Replay,
 }
 
 /// What [`Script::Replay`] does once the transcript is on screen. Each
 /// variant is chosen for the status the supervisor's classifier assigns to
-/// a pane holding that shape, which is the whole reason the fixture exists.
+/// a terminal holding that shape, which is the whole reason the fixture exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum ReplayThen {
     /// Redraw one status line every second so the sampler keeps seeing a
@@ -350,7 +352,7 @@ pub fn run(
     }
 }
 
-/// Model Antigravity's manual callback and native selector from a real pane.
+/// Model Antigravity's manual callback and native selector in a real terminal.
 /// A typed event names the conversation and optionally the transcript the
 /// test prepared. Returning the marker after the real hook exits lets the
 /// test wait for that particular report's admission.
@@ -684,7 +686,7 @@ fn run_injected_hook() -> anyhow::Result<String> {
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         // Inherited on purpose: the hook's contract is that it writes
-        // NOTHING to stderr, and letting it reach the pane is what would
+        // NOTHING to stderr, and letting it reach the terminal is what would
         // make a violation visible in a test's transcript.
         .stderr(std::process::Stdio::inherit())
         .spawn()
@@ -1131,9 +1133,9 @@ fn option_after(args: impl Iterator<Item = String>, flag: &str) -> Option<String
 }
 
 /// Stand in for a shelled-out sub-agent reporting through its parent's
-/// session credential: the foreground fixture (the pane process) runs a
-/// shell, the shell runs a second copy of this fixture, and that copy runs
-/// the real hook for `conversation`.
+/// session credential: the foreground fixture (the terminal's root
+/// process) runs a shell, the shell runs a second copy of this fixture, and
+/// that copy runs the real hook for `conversation`.
 ///
 /// The ancestry is the whole point, so each link is pinned rather than
 /// assumed. The shell command ends in `; :` so the shell cannot `exec` the
@@ -1141,8 +1143,9 @@ fn option_after(args: impl Iterator<Item = String>, flag: &str) -> Option<String
 /// trampoline, so the report must be judged against the foreground's pin.
 /// The child prints its
 /// parent's image name (`NESTED-PARENT:`), so a test can see that a live
-/// shell, not the pane, ran it. Everything past the child is the same
-/// genuine hook, socket, and inherited credential [`hook_report`] uses.
+/// shell, not the terminal's root process, ran it. Everything past the
+/// child is the same genuine hook, socket, and inherited credential
+/// [`hook_report`] uses.
 ///
 /// Markers: the child's own `NESTED-PARENT:` and [`hook_report`] lines,
 /// replayed, then `NESTED-REPORT-DONE:<id>` once the shell has exited, or
@@ -1244,8 +1247,8 @@ fn report_once(shape: RecordShape, conversation: &str) -> anyhow::Result<()> {
 /// subprocesses below, and well inside the surrounding e2e deadlines: a
 /// fixture that blocked forever on `wait_with_output` would take its test's
 /// whole deadline and then fail with a transcript that says nothing about
-/// why, whereas a `HOOK-HUNG:` marker names the failure in the pane the test
-/// prints.
+/// why, whereas a `HOOK-HUNG:` marker names the failure in the terminal the
+/// test prints.
 const HOOK_CHILD_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Test-only hook budget passed to each real hook child. Keeping this on the
@@ -1823,15 +1826,15 @@ fn basic() -> anyhow::Result<()> {
 /// This is what makes `altscreen` a faithful stand-in for a real
 /// full-screen agent (claude, chiefly) rather than just an app that
 /// happens to draw on the alternate screen: claude's own SIGTERM handling
-/// leaves the alternate buffer before exiting, so a stopped agent's pane
+/// leaves the alternate buffer before exiting, so a stopped agent's terminal
 /// ends up back on the primary screen — the state R-7BF1B describes for
-/// a stopped full-screen program (its last frame is gone; the pane shows
+/// a stopped full-screen program (its last frame is gone; the terminal shows
 /// what the terminal itself still holds). Without this handler,
 /// `altscreen` under the default SIGTERM disposition would die
 /// mid-alt-screen instead, which is a different (also real) case.
 ///
 /// Only async-signal-safe operations happen here: a raw `write(2)`
-/// straight to the pane's stdout fd (bypassing Rust's buffered,
+/// straight to the terminal's stdout fd (bypassing Rust's buffered,
 /// lock-based `Stdout` entirely — safe to call from a signal handler,
 /// unlike anything that allocates or takes a lock) followed by `_exit`,
 /// which unlike `exit` never runs atexit handlers or flushes buffered
@@ -1857,7 +1860,7 @@ extern "C" fn restore_primary_screen_and_exit(_signal: libc::c_int) {
 /// (see `restore_primary_screen_and_exit`), exercising the graceful-
 /// alt-screen-exit case an ordinary `quit`-then-line does not need signal
 /// handling to reach. Lets tests assert alt-screen passthrough end to
-/// end and alt-screen replay on reattach of a LIVE pane.
+/// end and alt-screen replay on reattach of a LIVE terminal.
 ///
 /// Draws a SECOND row (`STATUS BAR`) whose background color is painted
 /// via `\x1b[K` (erase-to-end-of-line under the current SGR) rather than
@@ -2335,7 +2338,8 @@ impl CueScanner {
 
 /// Enable mouse reporting on cue, hex-echoing every input byte the whole
 /// time (via [`hex_echo_loop`]). The reattach-restoration fixture for the one
-/// `PaneModes` branch with no end-to-end coverage before this
+/// terminal-mode field (`farhelm_proto::grid::TerminalState::mouse`) with no
+/// end-to-end coverage before this
 /// (PLAN_M6_5.md item 2): mouse modes set by an agent must survive a
 /// client detaching and reattaching, exactly like bracketed paste already
 /// does.
@@ -2490,12 +2494,13 @@ fn spawn_and_echo(child_shell_cmd: &str, script_name: &str) -> anyhow::Result<()
     Ok(())
 }
 
-/// A multithreaded, SIGTERM-ignoring PANE PROCESS with no children at
-/// all — the acceptance fixture for [`Script::StubbornThreads`].
+/// A multithreaded, SIGTERM-ignoring TERMINAL ROOT PROCESS with no
+/// children at all — the acceptance fixture for
+/// [`Script::StubbornThreads`].
 ///
-/// The pane process itself is the fixture, unlike `SpawnerStubborn`'s
-/// child, because that is the shape a real agent has: `claude` and every
-/// other node-based agent IS the multithreaded pane process, with nothing
+/// The terminal's root process itself is the fixture, unlike
+/// `SpawnerStubborn`'s child, because that is the shape a real agent has: `claude` and every
+/// other node-based agent IS the multithreaded root process, with nothing
 /// forked underneath it that the quirk needs. Any multithreaded member of
 /// the scope would trip the same thread walk (the reproduction that
 /// established the quirk used a bare `systemd-run --scope python3` with
@@ -2532,7 +2537,7 @@ fn stubborn_threads() -> anyhow::Result<()> {
         libc::signal(libc::SIGTERM, libc::SIG_IGN);
     }
 
-    // Four idle threads: the whole point of this fixture is a pane
+    // Four idle threads: the whole point of this fixture is a root
     // process that is multithreaded when its scope is torn down. Each
     // thread's own sleep is bounded for tidiness; it is the MAIN thread's
     // cap below that actually bounds this process's self-expiry, since
@@ -2857,7 +2862,7 @@ enum TranscriptStep {
     /// output read as streaming in a video rather than appearing at once.
     Pace(u64),
     /// `##@ pause <ms>`: hold the screen still. Long enough pauses let the
-    /// supervisor's classifier call the pane idle, which a transcript may
+    /// supervisor's classifier call the terminal idle, which a transcript may
     /// want or must avoid; the directive itself does not care.
     Pause(u64),
     /// `##@ spin <seconds> [label]`: redraw a working status line once a
@@ -3051,10 +3056,10 @@ fn spin_line_labelled(label: &str, elapsed: u64) -> String {
 /// ("Esc to cancel"), the way the real agents end every question they ask,
 /// and the Codex reader additionally needs the selected option marked `›`
 /// with another numbered option below it (see [`ReplayDialect`]). Drop or
-/// reword the footer, or change the options, and the pane stops
+/// reword the footer, or change the options, and the terminal stops
 /// classifying as waiting.
 ///
-/// No colour escapes, on purpose: the supervisor samples the pane's
+/// No colour escapes, on purpose: the supervisor samples the terminal's
 /// rendered text, so escapes never reach the readers in production, but the
 /// unit test below feeds this string in directly and escapes would sit
 /// inside the footer there. Plain text keeps the test honest about what the
@@ -3080,7 +3085,7 @@ fn menu_block_asking(dialect: ReplayDialect, question: &str) -> String {
 }
 
 /// Sit on stdin until it closes, then exit cleanly. Used by the modes that
-/// must keep the pane alive without producing output: the supervisor
+/// must keep the terminal alive without producing output: the supervisor
 /// stops the session by killing the process, so the read simply never
 /// returns in practice.
 fn block_on_stdin() -> anyhow::Result<()> {
@@ -3473,7 +3478,7 @@ mod tests {
 
     /// The spin line is the only thing that changes between samples in the
     /// `running` mode, so consecutive seconds must render differently or
-    /// the pane would go idle under the classifier.
+    /// the terminal would go idle under the classifier.
     #[test]
     fn replay_spin_line_changes_every_second() {
         assert_ne!(spin_line(124), spin_line(125));

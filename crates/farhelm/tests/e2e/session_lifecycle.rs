@@ -142,7 +142,7 @@ async fn create_attach_and_roundtrip_input() {
 }
 
 /// A session's `last_activity_at` starts equal to its `created_at` and
-/// moves only once the supervisor has actually WATCHED the pane change.
+/// moves only once the supervisor has actually WATCHED the terminal change.
 ///
 /// The whole value of this field is as a sort key, and both halves of it
 /// are only real end to end. A seeded value that arrived as 0 (or as some
@@ -150,9 +150,9 @@ async fn create_attach_and_roundtrip_input() {
 /// scramble the order of a real session list; an advance that never
 /// happened would leave every session pinned at its creation forever, with
 /// nothing anywhere reporting a problem. `ticker`'s own unit tests do
-/// sample real panes, and some of them run a real ticker task; what is
+/// sample real terminals, and some of them run a real ticker task; what is
 /// only available here is the whole chain — a real create through the
-/// client, the pane it launched, the ticker `serve` started, and the
+/// client, the terminal it launched, the ticker `serve` started, and the
 /// `ListSessions` reply a UI would read — meeting in one process.
 ///
 /// The quantum is injected as zero because the production one is a whole
@@ -319,7 +319,7 @@ async fn wait_for_echo_activity(
         }
         assert!(
             tokio::time::Instant::now() < deadline,
-            "a pane echoing input every poll never had its activity dated ({})",
+            "a terminal echoing input every poll never had its activity dated ({})",
             why()
         );
         // sleep-ok: keep producing bounded input while the live ticker observes activity; return only when the listing advances.
@@ -424,7 +424,7 @@ async fn an_attach_under_a_different_lease_takes_over_and_silences_the_loser() {
     let transcript = String::from_utf8_lossy(&seen2);
     assert!(
         !transcript.contains("ghost-lease"),
-        "input from a lease that lost the takeover reached the pane:\n{transcript}"
+        "input from a lease that lost the takeover reached the terminal:\n{transcript}"
     );
 }
 
@@ -1885,8 +1885,6 @@ async fn exited_agent_lists_as_exited_with_its_exit_code() {
 /// client is connected yet, and every stream it later serves carries that
 /// exit record, so no setup step can lose the code. See
 /// `crates/terminal-host/SPEC.md`, "Child exit and end of output".
-/// (Earlier releases' tmux terminals could lose it, which is why this
-/// fixture used to sleep half a second before exiting.)
 #[farhelm_testtrace::test]
 async fn nonzero_exit_lists_with_its_precise_code() {
     let h = harness().await;
@@ -2039,7 +2037,7 @@ fn launch_shim_records_exec_failure_only_on_failure() {
     );
 }
 
-/// A client kicked by a takeover must not keep typing into the pane.
+/// A client kicked by a takeover must not keep typing into the terminal.
 ///
 /// The supervisor enforces this rather than trusting clients to stop, so
 /// deleting that check must fail a test — before this one, it did not.
@@ -2074,7 +2072,7 @@ async fn kicked_client_cannot_still_send_input() {
     let transcript = String::from_utf8_lossy(&seen2);
     assert!(
         !transcript.contains("ghost-input"),
-        "input from a kicked attachment reached the pane:\n{transcript}"
+        "input from a kicked attachment reached the terminal:\n{transcript}"
     );
 }
 
@@ -2129,7 +2127,7 @@ async fn input_from_a_kicked_connection_is_dropped() {
     let transcript = String::from_utf8_lossy(&seen2);
     assert!(
         !transcript.contains("ghost-xconn"),
-        "input from a kicked connection reached the pane:\n{transcript}"
+        "input from a kicked connection reached the terminal:\n{transcript}"
     );
 }
 
@@ -3140,7 +3138,7 @@ async fn stop_kills_the_whole_process_tree() {
 /// `systemctl kill`'s SIGKILL that end the child; without a manager it is
 /// `kill_process_tree`'s. The observables are the same either way. The
 /// child ignores HUP as well as TERM on purpose: before it did, on a
-/// manager host it died to the pty hangup moments after the pane process,
+/// manager host it died to the pty hangup moments after the root process,
 /// the scope retired inside the grace, and this test passed without any
 /// SIGKILL ever being sent.
 ///
@@ -3250,7 +3248,7 @@ async fn cheap_request_completes_before_a_slow_spawned_handler_in_flight() {
 
     assert!(
         observed_process_can_run(self_pid).await,
-        "test setup: the pane process must be alive before stop"
+        "test setup: the root process must be alive before stop"
     );
     assert!(
         observed_process_can_run(child_pid).await,
@@ -3270,7 +3268,7 @@ async fn cheap_request_completes_before_a_slow_spawned_handler_in_flight() {
         stop_done_writer.store(true, Ordering::SeqCst);
     });
 
-    // The pane process cannot exit normally during this test, so its death
+    // The root process cannot exit normally during this test, so its death
     // proves the server has started teardown (spawning the client task
     // proves nothing about server dispatch), while the stubborn child is
     // what keeps that teardown in flight. Keep both completion assertions:
@@ -3817,7 +3815,7 @@ async fn stop_does_not_disturb_the_existing_attachment() {
         "a takeover must carry the taken-over code: {detached}"
     );
     // The second attachment is otherwise ordinary — same session, same
-    // (now-dead) pane, still attachable.
+    // (now-dead) terminal, still attachable.
     let mut seen2 = rx2_replay;
     wait_for(&mut rx2, &mut seen2, "FAKE-AGENT READY", 15).await;
     h.client.detach(chan2).await;
@@ -3888,7 +3886,7 @@ async fn stop_takes_no_screen_capture_and_replays_none() {
     wait_for_non_live_status(&h.client, &session.id, 30).await;
 
     // `attach_live` already drained this attachment's ReplayComplete before
-    // returning. Its replay vector is therefore the whole dead-pane prefill;
+    // returning. Its replay vector is therefore the whole dead-terminal prefill;
     // keep the receiver alive through the assertions so this remains a real
     // attachment rather than a copied fixture transcript.
     let (_chan2, replay, _rx2) = h
@@ -4002,12 +4000,12 @@ async fn delete_after_its_terminal_was_ended_externally_succeeds() {
 /// The acceptance test for the environment-marker half of
 /// `kill_process_tree` (lore/2026-07-27-m2-process-tree-stop.md): a
 /// daemon that has fully reparented to init — no longer any descendant of
-/// the pane's process at all — must still be killed, because only the
+/// the terminal's root process at all — must still be killed, because only the
 /// `FARHELM_SESSION_ID` marker (never a PPID walk) can find it. This must
 /// fail if EITHER half of that mechanism is removed: marker injection at
 /// launch (`launch.rs`'s `SESSION_ID_ENV_VAR`) or marker enumeration
 /// during the sweep (`environ_has_marker`/`enumerate_tree`) — a bare PPID
-/// closure from the pane root would never reach this pid at all.
+/// closure from the terminal root would never reach this pid at all.
 /// Scopes are disabled and the stored launch must confirm that: a scope
 /// kill would otherwise hide a missing marker-discovery path.
 #[farhelm_testtrace::test]
@@ -4056,10 +4054,10 @@ async fn stop_kills_a_reparented_marked_daemon() {
 }
 
 /// The marker-only sweep must find and kill a REAL reparented survivor
-/// even when there is no live pane process at all to walk ancestry
+/// even when there is no live root process at all to walk ancestry
 /// from — not a hypothetical, but the exact scenario `kill_process_tree`'s
 /// `root_pid: None` handling exists for (see that function's docs). This
-/// must fail if stop ever goes back to SKIPPING the sweep when the pane
+/// must fail if stop ever goes back to SKIPPING the sweep when the terminal
 /// looks dead or absent, which is what the first cut of this code did.
 ///
 /// The agent is made dead by killing its process directly (not by calling
@@ -4069,8 +4067,8 @@ async fn stop_kills_a_reparented_marked_daemon() {
 /// status), exactly like
 /// `exited_agent_leaves_a_viewable_terminal` relies on elsewhere.
 #[farhelm_testtrace::test]
-async fn stop_kills_a_reparented_daemon_with_no_live_pane_to_walk_from() {
-    // A scope kill would reach the survivor even if the dead-pane sweep were
+async fn stop_kills_a_reparented_daemon_with_no_live_root_to_walk_from() {
+    // A scope kill would reach the survivor even if the dead-terminal sweep were
     // broken. Disable that competing mechanism and verify the stored launch.
     let h = harness_with_seams(
         SupervisorTimeouts::default(),
@@ -4700,7 +4698,7 @@ async fn a_recorded_scope_survives_a_supervisor_restart_and_still_kills() {
 /// what a real user experiences with a real multithreaded agent (every
 /// node-based one, `claude` chiefly) that does not exit within the
 /// SIGTERM grace period, on an affected host. The contract it pins:
-/// delete returns `Ok`, the pane process is gone, the row is gone, and
+/// delete returns `Ok`, the root process is gone, the row is gone, and
 /// the scope unit is collected — the manager's exit status for the kill
 /// never decides the outcome, the unit's disappearance does. On
 /// 0.6.0-rc.4 this exact sequence failed with `kill_scope`'s refusal
@@ -4739,7 +4737,7 @@ async fn a_multithreaded_sigterm_ignoring_agent_can_still_be_deleted_through_the
     let self_pid = extract_pid(&seen, "SELF-PID:");
     let _pid_cleanup = PidKillGuard::arm(self_pid);
 
-    // The fixture premise: a LIVE, multithreaded, SIGTERM-ignoring pane
+    // The fixture premise: a LIVE, multithreaded, SIGTERM-ignoring root
     // process under a recorded launch scope. Without both halves of this
     // holding at once, a pass here would prove nothing about the quirk
     // under test.
@@ -4870,7 +4868,7 @@ async fn a_systemd_255_sigkill_of_a_multithreaded_scope_member_still_tears_it_do
     }
     assert!(
         process_is_gone(pid),
-        "the SIGKILL must have actually reached the multithreaded pane process regardless of \
+        "the SIGKILL must have actually reached the multithreaded root process regardless of \
          what systemctl's exit status claimed (the kill call itself reported: {kill_result:?})"
     );
 
@@ -4928,7 +4926,7 @@ async fn wait_for_ready_on_stdout(stdout: tokio::process::ChildStdout, secs: u64
 /// The gap: every other launch failure is reported by farhelm's own exec
 /// shim, which writes a sentinel before dying. `systemd-run` runs BEFORE the
 /// shim, so a wrapper that fails (the user manager died since the probe, the
-/// unit was refused) exits the pane with no sentinel at all — leaving a
+/// unit was refused) exits the agent with no sentinel at all — leaving a
 /// session that reports "your agent ran and finished" about an agent that
 /// never started, and a launch spec holding its full command line on disk
 /// with nothing left to consume it.
@@ -4937,7 +4935,7 @@ async fn wait_for_ready_on_stdout(stdout: tokio::process::ChildStdout, secs: u64
 /// `a_planted_malformed_spec_sentinel_classifies_error_with_its_detail`
 /// plants its sentinel: making a real `systemd-run` fail from inside a test
 /// would mean sabotaging the host's user manager. What is planted is only
-/// the evidence — an unconsumed spec on a dead pane — while the scope
+/// the evidence — an unconsumed spec on a dead terminal — while the scope
 /// selection under it is the real one this host's real probe made.
 #[farhelm_testtrace::test]
 async fn a_failed_scope_wrapper_classifies_as_error_rather_than_a_plain_exit() {
@@ -4961,7 +4959,7 @@ async fn a_failed_scope_wrapper_classifies_as_error_rather_than_a_plain_exit() {
         waypoint.exists(),
         "fixture premise: this launch reached its wrapper"
     );
-    // Plant before death: an observer that sees the dead pane before this
+    // Plant before death: an observer that sees the dead terminal before this
     // spec could settle its negative reads and never revisit the evidence.
     // The real agent already passed the shim and cannot consume it again.
     std::fs::write(&spec, br#"{"scope_waypoint_expected":true}"#)
@@ -4970,13 +4968,13 @@ async fn a_failed_scope_wrapper_classifies_as_error_rather_than_a_plain_exit() {
     // Kill the agent outright so its terminal holds an exited agent with no
     // sentinel — the state a failed wrapper leaves, reached the only way a
     // test can.
-    let pane_pid = agent_pid(&h, &session.id).await;
+    let root_pid = agent_pid(&h, &session.id).await;
     // SAFETY: a real, currently-live pid this test just read from the
     // agent's terminal.
     unsafe {
-        libc::kill(pane_pid as libc::pid_t, libc::SIGKILL);
+        libc::kill(root_pid as libc::pid_t, libc::SIGKILL);
     }
-    wait_until_pid_gone(pane_pid, 10).await;
+    wait_until_pid_gone(root_pid, 10).await;
 
     let found = wait_for_reconciled_listing(
         &h.sup,
@@ -5101,7 +5099,7 @@ async fn an_unscoped_login_shell_startup_failure_classifies_as_error() {
         LastOutcome::Error {
             detail: detail.clone()
         },
-        "the quote must be durable, not only a live-pane diagnostic"
+        "the quote must be durable, not only a live-terminal diagnostic"
     );
     end_agent_terminal(Some(&h.sup), h.state.path(), &session.id).await;
     assert_eq!(
@@ -5115,7 +5113,7 @@ async fn an_unscoped_login_shell_startup_failure_classifies_as_error() {
 
 /// Stop during interactive startup is an intentional stop even though the
 /// launch spec remains unconsumed. The classifier must not later turn that
-/// same dead-pane shape into an error about a shell that failed on its own.
+/// same dead-terminal shape into an error about a shell that failed on its own.
 #[farhelm_testtrace::test]
 async fn stopping_during_login_shell_startup_keeps_the_stop_annotation() {
     assert_stop_during_login_shell_startup(false).await;
@@ -5281,7 +5279,7 @@ async fn without_a_user_manager_a_launch_records_the_fallback_and_stops_like_m2(
 
     h.client.stop_session(&session.id).await.expect("stop");
 
-    // Exactly M2's guarantee, unchanged: the pane's own process and the
+    // Exactly M2's guarantee, unchanged: the root process itself and the
     // reparented marked daemon both die to the sweep alone.
     wait_until_pid_gone(self_pid, 15).await;
     wait_until_pid_gone(daemon_pid, 15).await;
@@ -5690,7 +5688,7 @@ async fn attach_during_delete_race_ends_in_a_consistent_state() {
 /// fixture's forking loop process left to die to a plain `SIGTERM`,
 /// passed even with quiescing disabled: the loop's own death — and, it
 /// turned out, a `SIGHUP` cascade to its whole foreground process group
-/// once the pane's session-leader process died — stopped the storm
+/// once the terminal's session-leader process died — stopped the storm
 /// almost immediately either way, closing the race window before it
 /// could matter. That is why the fixture ignores both `TERM` and `HUP`.)
 /// The disabling change was reverted before this test was committed; it

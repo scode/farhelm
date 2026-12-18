@@ -731,7 +731,7 @@ async fn retry_after_a_crash_at(stage: CreateStage) -> CrashScene {
         vec![format!("fh-{}", session.id)],
         "exactly the session the retry handed back must have a running terminal"
     );
-    // The retry must own a live pane. This reloaded in-process supervisor
+    // The retry must own a live terminal. This reloaded in-process supervisor
     // has no serve-loop sampler, so cached status cannot prove that premise.
     wait_for_live_agent(&sup2, state.path(), &session.id, 30).await;
     // The retried session is a normal session: deleting it tears down
@@ -922,14 +922,14 @@ async fn a_reboot_does_not_turn_a_never_launched_intent_into_a_created_one() {
             .expect("the reservation survives")
             .outcome,
         ReservationOutcome::Pending,
-        "an interrupted row with no pane is no evidence a launch ever happened"
+        "an interrupted row with no terminal address is no evidence a launch ever happened"
     );
 
     let session = create_keyed(&client2, work.path(), "intent-reboot")
         .await
         .expect("the retry must perform the create the crash never did");
     // The session it hands back must be a real, running one — not the
-    // interrupted placeholder the reboot left. Inspect the pane directly:
+    // interrupted placeholder the reboot left. Inspect the terminal directly:
     // this in-process supervisor has no serve-loop status sampler.
     wait_for_live_agent(&sup2, state.path(), &session.id, 30).await;
     assert_eq!(

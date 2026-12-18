@@ -438,37 +438,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   the same fixes, and cheaper frames overlap with "Idle CPU of the GPUI desktop app". Asked for on 2026-11-14; narrowed
   to what remains on 2026-11-26.
 
-- **Remove the "Remove the bundled tmux" step from Add and Update.** Since tmux-drop-from-install (#3371 to #3374),
-  every Add and Update plan for a remote Linux host includes a step that deletes the tmux copy earlier releases
-  installed beside Farhelm. It is needed while Update can reach a host still carrying that copy: any release from 0.23.0
-  (the current upgrade floor) up to the one before tmux was dropped may have installed it. Remove the step, its
-  explanation, docs and tests once the upgrade floor passes the release that dropped tmux, or together with "phase 3"
-  (Mid term), whichever comes first; a host updated after the step is gone keeps an unused copy, which is harmless.
-  Decide the timing when this is picked up. Recorded by the maintainer on 2026-11-18 from the plan's review. Plan:
-  `plans/queue/remove-remaining-tmux-remnants.md`.
-
-- **Finish the tmux cleanup: the known leftovers and one final sweep.** tmux-drop-from-docs (#3381 to #3385) audited
-  every remaining tmux and xterm.js mention and left these, each with the plan's recommendation:
-  - The 65-second "agent has not reported its identity" notice skips Enters inside a paste by scanning typed input for
-    xterm.js-style paste markers. The desktop app sends pastes as separate messages, so the scan probably never matches
-    now; confirm and remove it.
-  - Delete runs an extra scan of every process on the host for every session that was ever restarted, because an earlier
-    release's Restart could leave tmux tabs nothing lists; its cost was never measured. Goes with "phase 3".
-  - The per-session terminal-kind tracking and the paths that read it, test fixtures that still create old-kind rows by
-    default, and about 3,000 lines of test tooling for real tmux servers that now serves only the startup step's four
-    tests. Goes with "phase 3".
-  - Test-only: a half-second pause before an agent exits in the session lifecycle tests, and an extra error an
-    Attach-racing-Delete test still accepts; both existed for tmux, and nobody has checked whether terminal hosts need
-    them. Check and remove with "phase 3".
-  - Renames when the code is next touched: the "pane" vocabulary across the supervisor and tests,
-    `PRIVATE_TMUX_ENV_VARS` (now about the user's own tmux), and test names saying "new terminals" or "never in tmux".
-  - Left as they are by the plan: status detection's 16-screen read budget per round and the 10-second prompt delivery
-    timeout, both sized for tmux; revisit only if a better value appears.
-
-  Then sweep the repository once more for tmux, xterm.js, pane and old-terminal mentions and remove or reword whatever
-  is left that does not belong to "phase 3". Recorded by the maintainer on 2026-11-18 from the plan's review. Plan:
-  `plans/queue/remove-remaining-tmux-remnants.md`.
-
 - **Reconsider how desktop app settings are stored (consider a separate SQLite database).** Right now, desktop-app-level
   settings outside the helm live in JSON files (`desktop-client.json`, `desktop-window.json`) largely for historical
   reasons rather than a deliberate design choice. Reassess moving desktop-app-level settings into a dedicated SQLite
@@ -702,16 +671,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   the user a structured question (multiple choice, say), presented like those artifacts rather than as plain text.
 
 - Initial version of agent2agent comms.
-
-- **Remove the startup shutdown of the old private tmux server ("phase 3").** The tmux removal plans
-  (`tmux-end-old-terminals` and its followers) keep one piece of tmux on purpose: a supervisor that finds the private
-  tmux server an older release left running turns it off at startup, marks the sessions that ran in it as interrupted
-  and tells the user. Once no installation can still hold such a server, remove that step and what exists only for it:
-  the startup code and its tests, the stored terminal-kind column and its reads (a schema change), the old-terminal
-  notification kinds, the scrub of `FARHELM_TMUX` from session environments, and the test fixtures that build a server
-  in the old layout. Asked for by the maintainer on 2026-11-11 while planning the removal. When that is safe (a release
-  count, or the upgrade floor passing the release that ended old terminals) is to be decided when this is picked up.
-  Plan: `plans/queue/remove-remaining-tmux-remnants.md`.
 
 - **Re-assess letting agents prompt running sessions.** `farhelm agent prompt` (an agent sending a message into another
   session's running Claude or Codex agent) landed and was turned off before any release: the helm refuses every such

@@ -215,7 +215,7 @@ without markers. A host never read to pin its child gives no root, so then only 
 Accepted gap: detached descendants Farhelm cannot identify escape cleanup on unscoped launches and tabs.
 
 enforced_by: test:crates/farhelm/tests/e2e/session_lifecycle.rs::stop_kills_a_reparented_marked_daemon,
-test:crates/farhelm/tests/e2e/session_lifecycle.rs::stop_kills_a_reparented_daemon_with_no_live_pane_to_walk_from,
+test:crates/farhelm/tests/e2e/session_lifecycle.rs::stop_kills_a_reparented_daemon_with_no_live_root_to_walk_from,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::stop_reaps_a_direct_agents_unmarked_tree_from_its_pinned_child,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::delete_reaps_the_unmarked_trees_of_the_runtimes_and_recorded_hosts,
 review

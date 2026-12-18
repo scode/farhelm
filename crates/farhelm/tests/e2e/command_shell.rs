@@ -151,7 +151,7 @@ async fn command_cwd_placeholder_does_not_execute_or_expand_its_value() {
 /// Bash finding no inner program is an ordinary exited command, not a shim error.
 ///
 /// Reconcile before checking status so an unread sentinel cannot masquerade
-/// as a plain dead pane. The retained terminal must carry Bash's diagnostic,
+/// as a plain dead terminal. The retained terminal must carry Bash's diagnostic,
 /// while the separate direct-agent tests keep proving exec-failure sentinels.
 #[farhelm_testtrace::test]
 async fn a_missing_command_program_exits_127_without_an_exec_failure_sentinel() {

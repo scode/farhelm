@@ -148,7 +148,7 @@ fn mark_pid(path: &Path) -> Option<u32> {
 /// The whole hand-off, in the order the design requires. While the shell's
 /// startup runs, the version is held although the shell itself holds no
 /// lock and was handed no lock variable, so only the keeper can be holding
-/// it; the "held" mark names the pane's process. Once the shell (standing
+/// it; the "held" mark names the terminal's root process. Once the shell (standing
 /// in for the launch shim) marks "launched" with its own pid, the keeper
 /// lets go while the shell is still running, which proves both that the
 /// keeper was the holder and that it reacts to the mark. A keeper that
@@ -200,7 +200,7 @@ fn the_keeper_holds_the_version_through_shell_startup_until_launched() {
     assert_eq!(
         mark_pid(&spec.with_extension("held")),
         Some(child.0.id()),
-        "the held mark names the pane's process"
+        "the held mark names the terminal's root process"
     );
     assert!(
         version_is_held(&program),
@@ -226,8 +226,8 @@ fn the_keeper_holds_the_version_through_shell_startup_until_launched() {
 }
 
 /// A shell that exits before anything marks "launched" (its startup files
-/// failed, or the window was closed) releases the version: the keeper
-/// watches the pane's process and goes away with it, rather than holding the
+/// failed, or the terminal was closed) releases the version: the keeper
+/// watches the root process and goes away with it, rather than holding the
 /// version until something else happens to kill it.
 #[farhelm_testtrace::test]
 fn the_keeper_lets_go_when_the_shell_exits_first() {
@@ -293,7 +293,7 @@ fn marked_processes(session: &str) -> Vec<u32> {
 /// The keeper is found by the session's stop sweep and survives the
 /// terminal: it carries the session's markers in its own environment (the
 /// shell does not), and it runs in a session of its own rather than as a
-/// child of the pane's process. Linux only, because it reads `/proc`; the
+/// child of the root process. Linux only, because it reads `/proc`; the
 /// detaching code is the same on every platform.
 #[cfg(target_os = "linux")]
 #[farhelm_testtrace::test]
@@ -326,19 +326,19 @@ fn the_keeper_is_detached_and_carries_the_session_markers() {
     );
     let keeper = keepers[0];
     let (keeper_parent, keeper_session) = parent_and_session(keeper);
-    let (_, pane_session) = parent_and_session(child.0.id());
+    let (_, root_session) = parent_and_session(child.0.id());
     assert_ne!(
         keeper_parent,
         child.0.id(),
-        "the keeper is not a child of the pane's process"
+        "the keeper is not a child of the root process"
     );
-    // The double fork's point: a session other than the pane's (so the
+    // The double fork's point: a session other than the root process's (so the
     // terminal's signals do not reach it), whose leader is the
     // intermediate process that exited, so the keeper can never acquire a
     // controlling terminal.
     assert_ne!(
-        keeper_session, pane_session,
-        "the keeper left the pane's session"
+        keeper_session, root_session,
+        "the keeper left the root process's session"
     );
     assert_ne!(
         keeper_session, keeper,
@@ -401,7 +401,7 @@ fn the_keeper_behind_the_protocol_pre_step_holds_no_protocol_pipe() {
     );
     let deadline = Instant::now() + DEADLINE;
     // The hold step starts the keeper before it becomes the shell, so once
-    // the keeper is there the pane's process (the pre-step's own, now the
+    // the keeper is there the root process (the pre-step's own, now the
     // hold step or the shell) holds the parked descriptors.
     let keeper = loop {
         let keepers = marked_processes(&session);
@@ -418,7 +418,7 @@ fn the_keeper_behind_the_protocol_pre_step_holds_no_protocol_pipe() {
     // What a process's descriptor `fd` refers to (`pipe:[inode]` for a
     // pipe), or `None` when it has none there or it cannot be read.
     let target = |pid: &str, fd: i32| std::fs::read_link(format!("/proc/{pid}/fd/{fd}")).ok();
-    let pane = child.0.id().to_string();
+    let root = child.0.id().to_string();
     let keeper = keeper.to_string();
     // The pipes the test holds the other ends of: the parked descriptors
     // must be exactly these, not whatever else might sit on 40 or 41.
@@ -439,9 +439,9 @@ fn the_keeper_behind_the_protocol_pre_step_holds_no_protocol_pipe() {
     for (parked, own) in ours {
         let pipe = target("self", own).expect("the test's end of the pipe");
         assert_eq!(
-            target(&pane, parked).as_ref(),
+            target(&root, parked).as_ref(),
             Some(&pipe),
-            "premise: the pane's process holds the protocol pipe parked on {parked}"
+            "premise: the root process holds the protocol pipe parked on {parked}"
         );
         assert_eq!(
             target(&keeper, parked),
