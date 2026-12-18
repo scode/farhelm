@@ -298,12 +298,11 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 ## Immediate
 
-- **Recover from login PATH lookup failure and force Tailscale CLI mode on macOS.** Twice after a macOS upgrade reboot,
-  a Tailscale SSH host stayed at “Unreachable, retrying” when Farhelm started at login. Manual retry didn't help the
-  first time. On 0.48.0-rc.2 the peer was online, advertised three SSH host keys and accepted TCP on port 22. An
-  ordinary SSH host connected. Details said
-  `Could not read the local Tailscale status: expected value at line 1 column 1`. This fails locally before SSH gets a
-  chance to connect.
+- **Recover from login PATH lookup failure on macOS.** Twice after a macOS upgrade reboot, a Tailscale SSH host stayed
+  at “Unreachable, retrying” when Farhelm started at login. Manual retry didn't help the first time. On 0.48.0-rc.2 the
+  peer was online, advertised three SSH host keys and accepted TCP on port 22. An ordinary SSH host connected. Details
+  said `Could not read the local Tailscale status: expected value at line 1 column 1`. This fails locally before SSH
+  gets a chance to connect.
 
   The desktop asks an interactive login shell for PATH once at startup (`crates/farhelm-desktop/src/lib.rs` and
   `login_path.rs`). A start failure, unusable result or five-second timeout leaves it using the inherited PATH for the
@@ -313,13 +312,20 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   warning. Distinguish the three failure cases and investigate recovery after a transient failure without blocking
   startup. Other tools outside the inherited PATH can disappear too. Restarting Farhelm gives the lookup another chance.
 
-  With that PATH, `crates/farhelm-helm/src/ssh/tailscale.rs` misses the working `/usr/local/bin/tailscale` wrapper and
-  falls back to the app executable. With Tailscale 1.106.7 already running, reproduce from a shell with
-  `env -i HOME="$HOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin /Applications/Tailscale.app/Contents/MacOS/Tailscale status --json </dev/null`.
-  It exits **zero** and prints
-  `The Tailscale GUI failed to start: Cannot run Tailscale GUI. Another instance is already running.` on stdout. That's
-  what the JSON parser trips over. The wrapper returned JSON in the same environment. So did the app executable with
-  either `TERM` or `TERM_PROGRAM` set, which makes this easy to miss in a terminal.
+  With that PATH, `crates/farhelm-helm/src/ssh/tailscale.rs` missed the working `/usr/local/bin/tailscale` wrapper and
+  fell back to the app executable (the separate `TAILSCALE_BE_CLI=1` fix makes that fallback work on its own, but login
+  PATH recovery still matters for other tools outside the inherited PATH). Give a useful diagnostic for a successful
+  exit with non-JSON output without dumping tailnet data (see also the GUI failure-details entry below). Verify recovery
+  without restarting the desktop. The retry timer already works. macOS logs matched `manager.rs` at roughly 0, 1, 3, 7,
+  15, 30 and 60 seconds, then every 45 seconds indefinitely. Each retry repeats the lookup with the same PATH, so
+  waiting or retrying by hand can't fix a missed PATH lookup.
+
+- **Force Tailscale CLI mode with `TAILSCALE_BE_CLI=1`.** With Tailscale 1.106.7 already running on macOS,
+  `env -i HOME="$HOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin /Applications/Tailscale.app/Contents/MacOS/Tailscale status --json </dev/null`
+  exits **zero** and prints
+  `The Tailscale GUI failed to start: Cannot run Tailscale GUI. Another instance is already running.` on stdout, which
+  the JSON parser trips over. The `/usr/local/bin/tailscale` wrapper returned JSON in the same environment, and so did
+  the app executable with either `TERM` or `TERM_PROGRAM` set, which makes this easy to miss in a terminal.
 
   Always set `TAILSCALE_BE_CLI=1` on the Tailscale child process, independently of the login-shell PATH fix. On a
   machine with only the GUI `Tailscale.app` installed, neither interactive nor noninteractive login shells have a
@@ -328,12 +334,9 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   https://snippets.scode.org/s/farhelm-tailscale-status-error/). Both the spec and the implementation must support
   running with only `Tailscale.app` installed, with no CLI wrapper present — do not treat the login-shell PATH recovery
   as a substitute for setting `TAILSCALE_BE_CLI=1`. Adding that one variable to the failing command returned valid JSON
-  with `BackendState` set to `Running`. Cover the userspace `tailscale nc` proxy too (this machine had `TUN=true` so
-  only the status lookup was exercised). Give a useful diagnostic for a successful exit with non-JSON output without
-  dumping tailnet data. Test with a missing wrapper and no terminal variables. Verify recovery without restarting the
-  desktop. The retry timer already works. macOS logs matched `manager.rs` at roughly 0, 1, 3, 7, 15, 30 and 60 seconds,
-  then every 45 seconds indefinitely. Each retry repeats the lookup with the same PATH, so waiting or retrying by hand
-  can't fix the choice of executable.
+  with `BackendState` set to `Running`. Cover the userspace `tailscale nc` proxy too (the observed machine had
+  `TUN=true` so only the status lookup was exercised), and test with a missing wrapper and no terminal variables. Plan:
+  `plans/queue/force-tailscale-cli-mode.md`.
 
 - **Expose actual host-connection and local-command failure details in the GUI.** Separate from the login PATH and
   `TAILSCALE_BE_CLI=1` entry above, hitting that failure on a new laptop (0.48.0-rc.2, macOS; write-up in
