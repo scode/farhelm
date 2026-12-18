@@ -966,17 +966,6 @@ mod tests {
             self.record("stop-supervisor")
         }
 
-        /// Recorded under the plan step's id, like the other operations:
-        /// the bundled tmux is the only file a plan removes this way.
-        async fn remove_file(
-            &self,
-            target: &ProvisioningTarget,
-            _path: &Path,
-        ) -> Result<ActionOutcome, BackendFailure> {
-            self.record_uninstall_peer("remove-bundled-tmux", target);
-            self.record("remove-bundled-tmux")
-        }
-
         async fn remove_directory(
             &self,
             target: &ProvisioningTarget,
@@ -1113,17 +1102,16 @@ mod tests {
         }
     }
 
-    /// An update removes the bundled tmux from Farhelm's own directory even
-    /// when the registered binary lives in a shared bin directory.
+    /// An update installs over the registered binary when it lives in a
+    /// shared bin directory, and still ensures Farhelm's private directory.
     ///
-    /// Why it matters: a registered binary can live in `~/.local/bin`.
-    /// Releases before 0.18.0 could install tmux there, but a user may have
-    /// put their own tmux beside it. The update targets the registered
-    /// Farhelm binary and removes only Farhelm's private
-    /// `~/.local/lib/farhelm/tmux`. Progress repeats the paths the plan
-    /// asks the user to authorize.
+    /// Why it matters: a registered binary can live in `~/.local/bin`, next
+    /// to the user's own programs. The update targets that registered
+    /// binary, ensures both its directory and Farhelm's private
+    /// `~/.local/lib/farhelm`, and progress repeats the paths the plan asks
+    /// the user to authorize.
     #[farhelm_testtrace::test]
-    fn update_plan_removes_the_bundled_tmux_from_the_private_directory_only() {
+    fn update_plan_installs_the_registered_binary_and_ensures_the_private_directory() {
         let root = tempfile::tempdir().unwrap();
         let home = root.path().join("home");
         let binary = home.join(".local/bin/farhelm");
@@ -1171,15 +1159,6 @@ mod tests {
             })
             .expect("the plan installs the payload");
         assert_eq!(installed, binary);
-        let removed: Vec<_> = plan
-            .actions
-            .iter()
-            .filter_map(|action| match action {
-                ProvisioningAction::RemoveBundledTmux { path } => Some(path.clone()),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(removed, [private.join("tmux")]);
         assert!(
             plan.actions.iter().any(|action| matches!(
                 action,
@@ -1225,14 +1204,6 @@ mod tests {
                 );
             }
         }
-        let removal = steps
-            .steps
-            .iter()
-            .find(|step| step.id == "remove-bundled-tmux")
-            .expect("the update removes the bundled tmux");
-        assert_eq!(removal.name, "Remove the bundled tmux");
-        assert_eq!(removal.paths.len(), 1);
-        assert_eq!(removal.paths[0].short, "~/.local/lib/farhelm/tmux");
         assert_plan_progress_matches(&plan, &steps);
     }
 
@@ -1298,10 +1269,6 @@ mod tests {
                     "- Enable lingering, to start at boot\n",
                     "  The supervisor starts at boot if linger succeeds; if lingering is refused, starts at login, not at boot\n",
                     "- Restart the supervisor\n",
-                    "- Remove the bundled tmux\n",
-                    "  {}\n",
-                    "  Earlier releases installed their own tmux here; Farhelm no longer uses it, ",
-                    "and tmux typed in a session afterwards no longer runs this copy.\n",
                     "- Connect to the supervisor\n",
                 ),
                 root.path().join("lib").display(),
@@ -1314,7 +1281,6 @@ mod tests {
                 unit_temp.display(),
                 unit,
                 unit_path.display(),
-                root.path().join("lib/tmux").display(),
             )
         );
         let steps = plan.steps();
@@ -3542,10 +3508,6 @@ mod tests {
                 "  The supervisor runs persistently under the systemd user manager\n",
                 "- Enable lingering, to start at boot\n",
                 "  The supervisor starts at boot if linger succeeds; if lingering is refused, starts at login, not at boot\n",
-                "- Remove the bundled tmux\n",
-                "  {}\n",
-                "  Earlier releases installed their own tmux here; Farhelm no longer uses it, ",
-                "and tmux typed in a session afterwards no longer runs this copy.\n",
                 "- Connect to the supervisor\n",
             ),
             root.path().join("lib").display(),
@@ -3558,7 +3520,6 @@ mod tests {
             unit_temp.display(),
             unit,
             unit_path.display(),
-            root.path().join("lib/tmux").display(),
         );
         assert_eq!(confirmation, expected);
         assert_eq!(
@@ -6721,100 +6682,6 @@ mod tests {
                 view.message.as_deref(),
                 refused.then_some("starts at login, not at boot")
             );
-        }
-    }
-
-    /// Why this matters: the bundled tmux is removed once the new supervisor
-    /// already runs, and nothing of the install needs the file, so a removal
-    /// that fails must not turn a working Add or Update into a failed run
-    /// that asks for a rerun. It must not pass unnoticed either, since `tmux`
-    /// typed in a session would keep finding that copy.
-    ///
-    /// Spec: with the removal failing on the host, Add and Update both
-    /// complete; the removal step is degraded with a message saying the
-    /// bundled tmux may have been left in place and carrying the host's
-    /// error; the connect step after it still runs; and the run's message
-    /// is that one line without the host's error, never the login-only
-    /// start that a refused linger reports. When the Add's linger is
-    /// refused too, the run's message names both warnings, linger's first,
-    /// each in its own words, joined by "; ".
-    #[farhelm_testtrace::test]
-    async fn a_failed_bundled_tmux_removal_warns_and_the_run_completes() {
-        let harness = harness().await;
-        let root = tempfile::tempdir().unwrap();
-        let backend = FakeBackend::absent(root.path().to_path_buf());
-        *backend.fail.lock().unwrap() = Some("remove-bundled-tmux".to_string());
-        // One-shot: only the Add's linger is refused, so the Update below
-        // shows the tmux warning alone.
-        *backend.linger.lock().unwrap() = Some(Err("permission denied".to_string()));
-        let service = service(&harness, backend.clone(), root.path());
-
-        let response = service
-            .probe(ProbeRequest {
-                target: ProbeDestination::Ssh {
-                    destination: "tmux-left-add.example".to_string(),
-                    tailscale: None,
-                },
-                remote_farhelm: None,
-                remote_state_dir: None,
-                new_entry: None,
-            })
-            .await
-            .unwrap();
-        let ProbeResponse::Provisionable { probe_id, .. } = response else {
-            panic!("expected plan")
-        };
-        let accepted = service
-            .start_add(ProvisionRequest { probe_id })
-            .await
-            .unwrap();
-        let added = wait_finished(&service, accepted.host_id).await;
-
-        let host = harness
-            .store
-            .add_ssh_host("tmux-left-update.example", None, None)
-            .await
-            .unwrap();
-        harness.manager.sync_registry().await.unwrap();
-        let plan = service.plan_update(host).await.unwrap();
-        let accepted = service
-            .start_update(
-                host,
-                ProvisionRequest {
-                    probe_id: plan.probe_id,
-                },
-            )
-            .await
-            .unwrap();
-        let updated = wait_finished(&service, accepted.host_id).await;
-
-        let tmux_summary = "the bundled tmux may have been left in place";
-        let add_summary = format!("starts at login, not at boot; {tmux_summary}");
-        for (operation, view, summary) in [
-            ("add", added, add_summary.as_str()),
-            ("update", updated, tmux_summary),
-        ] {
-            assert_eq!(view.status, RunStatus::Completed, "{operation}: {view:?}");
-            let step = |id: &str| {
-                view.steps
-                    .iter()
-                    .find(|step| step.step == id)
-                    .unwrap_or_else(|| panic!("{operation} has a {id} step: {view:?}"))
-            };
-            let removal = step("remove-bundled-tmux");
-            assert_eq!(removal.status, StepStatus::Degraded, "{operation}");
-            let message = removal.message.as_deref().unwrap_or_default();
-            assert!(
-                message.starts_with("the bundled tmux may have been left in place: ")
-                    && message.contains("planted failure in remove-bundled-tmux"),
-                "{operation}: {message}"
-            );
-            assert_eq!(
-                step("attach-supervisor").status,
-                StepStatus::Completed,
-                "{operation}"
-            );
-            assert_eq!(view.message.as_deref(), Some(summary), "{operation}");
         }
     }
 
@@ -12616,125 +12483,6 @@ if gate.exists():
         assert!(system.remove_directory(&local, &lib).await.is_err());
     }
 
-    /// Why this matters: Update and a repeated Add remove the tmux an
-    /// earlier release installed in Farhelm's private directory, and every
-    /// Linux plan carries that step whether or not the file is there. A
-    /// missing file must therefore never fail a run, while a removal that
-    /// did not happen must not read as done, and a symlink must not lead
-    /// the step to delete whatever it points at.
-    ///
-    /// Spec, on the real remote command over the ssh stand-in and on the
-    /// local transport: an existing file is removed (completed); an absent
-    /// one is a skip naming its path; a dangling symlink is removed (it
-    /// counts as present); a symlink to a file removes the link and keeps
-    /// its target; a directory at the path fails the step and stays; a file
-    /// whose parent directory cannot be searched fails the step with the
-    /// permission error and stays, rather than being reported already gone.
-    /// The last case is skipped as root, which searches any directory.
-    #[cfg(target_os = "linux")]
-    #[farhelm_testtrace::test]
-    async fn remove_file_removes_one_file_and_skips_an_absent_one() {
-        use std::os::unix::fs::PermissionsExt;
-
-        // Root searches directories whatever their mode, so the
-        // unsearchable-parent case cannot establish its premise there.
-        // SAFETY: geteuid has no preconditions and cannot fail.
-        let root_user = unsafe { libc::geteuid() } == 0;
-        let root = tempfile::tempdir().unwrap();
-        let home = root.path().join("home");
-        let bin = root.path().join("bin");
-        let lib = root.path().join("lib");
-        for dir in [&home, &bin, &lib] {
-            tokio::fs::create_dir_all(dir).await.unwrap();
-        }
-        let system = SystemBackend {
-            launcher: Arc::new(FixtureHomeLauncher { home, bin }),
-            ..test_system_backend(root.path())
-        };
-        let tmux = lib.join("tmux");
-        let kept = root.path().join("kept");
-        tokio::fs::write(&kept, b"not Farhelm's").await.unwrap();
-        for target in [
-            ProvisioningTarget::ssh("scripted.example"),
-            ProvisioningTarget::Local,
-        ] {
-            tokio::fs::write(&tmux, b"bundled tmux").await.unwrap();
-            assert!(matches!(
-                system.remove_file(&target, &tmux).await.unwrap(),
-                ActionOutcome::Completed
-            ));
-            assert!(!tmux.exists(), "{target:?} removes the file");
-            match system.remove_file(&target, &tmux).await.unwrap() {
-                ActionOutcome::Skipped(message) => {
-                    assert!(message.contains(tmux.to_str().unwrap()), "{message}")
-                }
-                other => panic!("{target:?}: an absent file is a skip, got {other:?}"),
-            }
-
-            tokio::fs::symlink(root.path().join("nowhere"), &tmux)
-                .await
-                .unwrap();
-            assert!(matches!(
-                system.remove_file(&target, &tmux).await.unwrap(),
-                ActionOutcome::Completed
-            ));
-            assert!(
-                tokio::fs::symlink_metadata(&tmux).await.is_err(),
-                "{target:?} removes a dangling link"
-            );
-
-            tokio::fs::symlink(&kept, &tmux).await.unwrap();
-            assert!(matches!(
-                system.remove_file(&target, &tmux).await.unwrap(),
-                ActionOutcome::Completed
-            ));
-            assert!(tokio::fs::symlink_metadata(&tmux).await.is_err());
-            assert_eq!(
-                tokio::fs::read(&kept).await.unwrap(),
-                b"not Farhelm's",
-                "{target:?} keeps the link's target"
-            );
-
-            tokio::fs::create_dir(&tmux).await.unwrap();
-            system
-                .remove_file(&target, &tmux)
-                .await
-                .expect_err("a directory at the path fails the step");
-            assert!(tmux.is_dir(), "{target:?} leaves the directory");
-            tokio::fs::remove_dir(&tmux).await.unwrap();
-
-            // A shell `-e` test answers false here as it does for a missing
-            // file, which would have skipped a removal that never happened.
-            if !root_user {
-                tokio::fs::write(&tmux, b"bundled tmux").await.unwrap();
-                let searchable = std::fs::Permissions::from_mode(0o755);
-                tokio::fs::set_permissions(&lib, std::fs::Permissions::from_mode(0o600))
-                    .await
-                    .unwrap();
-                let premise = tokio::fs::symlink_metadata(&tmux).await;
-                let outcome = system.remove_file(&target, &tmux).await;
-                // Restored before any assertion, so a failure still leaves a
-                // tree the temporary directory can delete.
-                tokio::fs::set_permissions(&lib, searchable).await.unwrap();
-                assert_eq!(
-                    premise.map_err(|error| error.kind()).err(),
-                    Some(std::io::ErrorKind::PermissionDenied),
-                    "the parent cannot be searched"
-                );
-                let failure = outcome.expect_err("an unsearchable parent fails the step");
-                assert!(
-                    failure.rendered().contains("Permission denied"),
-                    "{target:?} reports the lookup's own error: {}",
-                    failure.rendered()
-                );
-                assert!(tmux.exists(), "{target:?} leaves the file");
-                tokio::fs::remove_file(&tmux).await.unwrap();
-            } else {
-                eprintln!("SKIPPED: unsearchable-parent case needs a non-root user ({target:?})");
-            }
-        }
-    }
-
     /// Planning and confirmation share an inspection. Final removal checks
     /// again after the job is gone. Neither may let a failed listing clear
     /// the directory for removal. Even a listing that names other volumes
@@ -12931,78 +12679,6 @@ if gate.exists():
             assert_eq!(tokio::fs::read_link(&path).await.unwrap(), source);
             assert_eq!(tokio::fs::read_to_string(&source).await.unwrap(), "old");
             assert!(!temporary.exists());
-        }
-    }
-
-    /// Why this matters: the bundled tmux an earlier release installed may
-    /// still be what that release's running supervisor drives, so removing
-    /// it while that supervisor is up could break its sessions mid-update.
-    /// Spec: every Linux Add and Update plan removes `<lib>/tmux` exactly
-    /// once, after the step that starts the new supervisor (enabling and
-    /// starting it for Add, restarting it for Update) and as the step just
-    /// before connecting to it; the unit's `PATH` begins with the lib
-    /// directory holding `farhelm`.
-    #[farhelm_testtrace::test]
-    fn linux_plans_remove_the_bundled_tmux_once_the_new_supervisor_runs() {
-        let root = tempfile::tempdir().unwrap();
-        let reach = Reach {
-            home: root.path().join("home"),
-            user_unit_dir: root.path().join("home/.config/systemd/user"),
-            arch: PayloadTarget::LinuxX86_64,
-            distro_id: "ubuntu".to_string(),
-            launchd_domain: None,
-        };
-        // `starts` is the step after which the new supervisor runs; for Add,
-        // lingering comes between it and the removal.
-        for (operation, starts, before_removal) in [
-            (
-                ProvisioningOperation::Add,
-                "enable-supervisor",
-                "enable-linger",
-            ),
-            (
-                ProvisioningOperation::Update,
-                "restart-supervisor",
-                "restart-supervisor",
-            ),
-        ] {
-            let plan = layout(root.path())
-                .plan(operation, ProvisioningTarget::ssh("host"), &reach, "nonce")
-                .unwrap();
-            let labels = step_labels(&plan);
-            let position = |label: &str| {
-                labels
-                    .iter()
-                    .position(|step| *step == label)
-                    .unwrap_or_else(|| panic!("{operation:?} plans {label}: {labels:?}"))
-            };
-            assert!(
-                position(starts) < position("remove-bundled-tmux"),
-                "{operation:?}: the removal follows {starts}: {labels:?}"
-            );
-            assert_eq!(
-                &labels[labels.len() - 3..],
-                [before_removal, "remove-bundled-tmux", "attach-supervisor"],
-                "{operation:?}: {labels:?}"
-            );
-            let removed: Vec<_> = plan
-                .actions
-                .iter()
-                .filter_map(|action| match action {
-                    ProvisioningAction::RemoveBundledTmux { path } => Some(path.clone()),
-                    _ => None,
-                })
-                .collect();
-            assert_eq!(removed, [root.path().join("lib/tmux")], "{operation:?}");
-            let unit = plan
-                .actions
-                .iter()
-                .find_map(|action| match action {
-                    ProvisioningAction::WriteUnit { content, .. } => Some(content.clone()),
-                    _ => None,
-                })
-                .expect("every Linux plan writes the supervisor unit");
-            assert!(unit.contains(&format!("PATH={}:", root.path().join("lib").display())));
         }
     }
 

@@ -253,11 +253,6 @@ rule here that starts "Beyond R-..." adds to that product rule.
   stays single-use and the UI never replays a spent token.
 - R-2S9FC: Remote plans report binary upload and installation as separate actions, both digest-checked, from one staged
   payload snapshot; local plans keep one install action.
-- R-XSPRK: Every Linux Add and Update plan has a `remove-bundled-tmux` step after starting or restarting the supervisor
-  and before connecting; it targets only the private lib directory's `tmux`, a failed removal only warns (R-01CAY), and
-  Mac plans have none.
-- R-TP5QY: A personal tmux server started from the bundled copy keeps running from the deleted file after its removal
-  (known gap).
 
 **Signing in before provisioning**
 
@@ -524,23 +519,6 @@ Local plans keep a single install action because they do not transfer over the n
 
 enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::remote_install_rejects_tampering_after_upload,
 test:/crates/farhelm-helm/src/provisioning.rs::failed_remote_upload_stops_before_install_and_update_can_retry, review
-
-### R-XSPRK: The bundled-tmux removal step
-
-Beyond R-01CAY: the step is `remove-bundled-tmux` ("Remove the bundled tmux"). It sits between starting or restarting
-the supervisor and connecting to it, so that it never deletes a program an earlier supervisor that is still running may
-use. It is in every Linux plan whether or not the file exists, because planning does not inspect for it and a missing
-file is a skip. It always names the private lib directory's `tmux`, never a file beside a registered binary that lives
-elsewhere (a shared bin directory may hold the user's own `tmux`). A remote Mac never had one, and its plans have no
-such step.
-
-enforced_by:
-test:/crates/farhelm-helm/src/provisioning.rs::linux_plans_remove_the_bundled_tmux_once_the_new_supervisor_runs,
-test:/crates/farhelm-helm/src/provisioning.rs::update_plan_removes_the_bundled_tmux_from_the_private_directory_only
-
-### R-TP5QY: A personal tmux server outlives the removal
-
-enforced_by: review
 
 ### R-V13MW: The setup master's sign-in preflight
 
@@ -842,8 +820,8 @@ enforced_by: review
 
 ### R-ZD5TB: No tmux in the supervisor unit
 
-Beyond R-NBRP6 (setup and Update leave alone a tmux copy that an earlier update put in a shared folder): the supervisor
-itself runs no tmux, and the unit names none and puts no tmux directory on `PATH`. The unit is rendered by
+Beyond R-5E7BP (provisioning neither inspects, downloads, uploads nor installs any tmux): the supervisor itself runs no
+tmux, and the unit names none and puts no tmux directory on `PATH`. The unit is rendered by
 `farhelm_helm::units::render_supervisor_unit` (`crates/farhelm-helm/src/units.rs`).
 
 enforced_by: test:/crates/farhelm-helm/src/units.rs::the_supervisor_unit_renders_to_its_exact_reviewed_text,

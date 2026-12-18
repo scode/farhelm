@@ -1919,6 +1919,19 @@ retired: R-A39DB
   first on the PATH sessions start with, so a `tmux` typed in a session on such a host ran Farhelm's copy; releases
   before 0.18.0 could also put a copy beside `farhelm` in a shared folder such as ~/.local/bin, as 0.18.0's release
   notes said. This is why provisioning's removal step exists; source: P0024.2
+- 2026-12-17 (R-01CAY, R-NBRP6, R-5E7BP): every Linux setup and Update stopped removing ~/.local/lib/farhelm/tmux, and
+  the rule that left a shared folder's copy alone went with that step, once the upgrade floor reached v0.39.0 (R-Q1FGJ):
+  an installation at or above the floor normally ran the step on its update to v0.39.0. Where that removal failed with a
+  warning, or never ran, the copy stays in Farhelm's private directory. Where `farhelm` itself lives in that directory
+  (the default layout), it comes first on the unit's `PATH` and on the `PATH` a session starts with, so a `tmux` typed
+  in a session there still runs that copy until the user deletes it or uninstalls (R-D9RM5 removes it with the
+  directory); where the registered binary lives elsewhere, the directory is not on that `PATH`. A copy that an update
+  before 0.18.0 put in a shared folder is still left alone, now because nothing looks for it; source: the maintainer's
+  planning answers for the `remove-remaining-tmux-remnants` plan.
+
+retired: R-01CAY
+
+retired: R-NBRP6
 
 ## Retired designs
 

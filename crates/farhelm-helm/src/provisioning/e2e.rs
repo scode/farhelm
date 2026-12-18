@@ -521,17 +521,6 @@ impl ProvisioningBackend for E2eProvisioningBackend {
         self.action(target, "stop-supervisor").await
     }
 
-    /// Recorded under the plan step's id: the bundled tmux's removal is the
-    /// only file removal a plan makes through this method, and the suite's
-    /// `fail_action` names plan steps.
-    async fn remove_file(
-        &self,
-        target: &ProvisioningTarget,
-        _path: &Path,
-    ) -> Result<ActionOutcome, BackendFailure> {
-        self.action(target, "remove-bundled-tmux").await
-    }
-
     async fn remove_directory(
         &self,
         target: &ProvisioningTarget,

@@ -103,15 +103,9 @@ impl EnvironmentPreparer for InstallerSnapshotPreparer {
             // sandbox preparation; repeating the ordinary unprivileged action
             // can fail through polkit even while boot linger is enabled. The
             // final guard verifies actual linger and persistent enablement.
-            // The bundled tmux's removal is for hosts an earlier release set
-            // up. Preparation installs into a sandbox image with no Farhelm
-            // installation (it refuses copied supervisor state), so the
-            // image is not expected to carry such a tmux.
             if matches!(
                 action,
-                ProvisioningAction::AttachSupervisor
-                    | ProvisioningAction::EnableLinger { .. }
-                    | ProvisioningAction::RemoveBundledTmux { .. }
+                ProvisioningAction::AttachSupervisor | ProvisioningAction::EnableLinger { .. }
             ) {
                 continue;
             }

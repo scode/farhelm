@@ -123,7 +123,7 @@ fn painted(cx: &mut VisualTestContext) -> String {
 /// The helm's refusal of a plan it no longer holds.
 const USED: &str = "the provisioning plan is unknown or has already been used; probe again";
 
-/// The reference screens' plan (`host-add-setup-plan`): the setup of `dev@new-box` as the old app showed it, eight
+/// The reference screens' plan (`host-add-setup-plan`): the setup of `dev@new-box` the old app showed, now seven
 /// steps with their paths and explanations, for the screenshot golden.
 pub(crate) fn reference_offer(opener: gpui::FocusHandle, mark: crate::focus::Mark) -> super::Offer {
     let tmp = "farhelm-tmp-35ff1630-e1a5-4759-96d9-9303ddf6a2fa";
@@ -190,15 +190,6 @@ pub(crate) fn reference_offer(opener: gpui::FocusHandle, mark: crate::focus::Mar
                 Some(
                     "The supervisor starts at boot if linger succeeds; if lingering is refused, starts at login, \
                      not at boot",
-                ),
-            ),
-            step(
-                "remove-tmux",
-                "Remove the bundled tmux",
-                &["~/.local/lib/farhelm/tmux"],
-                Some(
-                    "Earlier releases installed their own tmux here; Farhelm no longer uses it, and tmux typed in a \
-                     session afterwards no longer runs this copy.",
                 ),
             ),
         ],

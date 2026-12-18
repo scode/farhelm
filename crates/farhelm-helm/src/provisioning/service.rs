@@ -66,14 +66,6 @@ const UNINSTALL_REFUSAL_NAMED_SESSIONS: usize = 10;
 
 const ATTACH_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// What a failed removal of the bundled tmux means for the host, as the
-/// run's own message says it. "May have", because a failure is not proof
-/// the file is still there: a command that timed out or lost its SSH
-/// connection may already have removed it. The step's own message adds the
-/// host's error; the run's message stays this one line, so a reader who
-/// sees both does not get the error twice.
-const BUNDLED_TMUX_MAY_REMAIN: &str = "the bundled tmux may have been left in place";
-
 const MAX_PENDING_PLANS: usize = 64;
 /// The fleet-wide bounds of R-WWEPC (`CONTRACT/host-operation-waits.md`):
 /// interactive runs (setup, manual Update, uninstall, Tensorlake setup and
@@ -3795,8 +3787,8 @@ impl ProvisioningService {
         };
         // A completed run can still carry warnings, and the run's own message
         // is the line a reader sees without opening the steps. Each degraded
-        // step adds what it means for the host, so a refused linger and a
-        // tmux left in place are both named and neither speaks for the other.
+        // step adds what it means for the host, so two degraded steps are
+        // both named and neither speaks for the other.
         let mut warnings = Vec::new();
         for (index, action) in plan.actions.iter().enumerate() {
             let index = offset + index;
@@ -3813,9 +3805,6 @@ impl ProvisioningService {
                             login_start_if_refused,
                             ..
                         } => login_start_if_refused.clone(),
-                        ProvisioningAction::RemoveBundledTmux { .. } => {
-                            BUNDLED_TMUX_MAY_REMAIN.to_string()
-                        }
                         _ => message.clone(),
                     });
                     (StepStatus::Degraded, Some(message))
@@ -3909,20 +3898,6 @@ impl ProvisioningService {
                     prepared,
                 )
                 .await
-            }
-            // By the time this runs the new supervisor is already up, and
-            // the file at stake is one Farhelm no longer uses, so a removal
-            // that fails leaves a working install. Failing the run would
-            // report Update or Add as failed and ask for a rerun that the
-            // install does not need; a warning on the step says what may be left.
-            ProvisioningAction::RemoveBundledTmux { path } => {
-                Ok(match self.backend.remove_file(&plan.target, path).await {
-                    Ok(outcome) => outcome,
-                    Err(error) => ActionOutcome::Degraded(format!(
-                        "{BUNDLED_TMUX_MAY_REMAIN}: {}",
-                        error.rendered()
-                    )),
-                })
             }
             ProvisioningAction::WriteLaunchAgent {
                 content,

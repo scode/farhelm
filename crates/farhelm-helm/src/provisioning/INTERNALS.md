@@ -23,8 +23,6 @@ payload cache and key files, and the one test that runs it against another distr
   inspection makes the same choice.
 - R-0DYAA: `EnsureDirectories` marks each directory dedicated (converged with `install -d -m`) or shared (`install -d`
   only when missing); the confirmation says an existing shared one keeps its permissions.
-- R-J9J9M: The bundled-tmux removal looks the file up with `stat` in the C locale; only known missing-path diagnostics
-  mean absent, so an unsearchable parent fails the lookup.
 
 **Command status records**
 
@@ -110,7 +108,6 @@ payload cache and key files, and the one test that runs it against another distr
   owns no manager, host row, delivery service or tunnel.
 - R-GYNR5: Every preparer SSH operation uses its own one-shot `SystemBackend`; ordinary host provisioning keeps its
   shared connection.
-- R-3MZ0B: Snapshot preparation skips the bundled-tmux removal, as it skips attachment and lingering.
 
 **Payloads and keys**
 
@@ -193,12 +190,6 @@ A dedicated directory converges on its mode with `install -d -m`, which changes 
 that is the point.
 
 enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::ensure_directories_leaves_existing_shared_directories_alone
-
-### R-J9J9M: Looking up the bundled tmux
-
-The lookup works like uninstall's stop step.
-
-enforced_by: review
 
 ### R-2TYD7: Status records
 
@@ -471,13 +462,6 @@ enforced_by: review
 ### R-GYNR5: A one-shot backend per preparer operation
 
 That covers inspection and uploads too.
-
-enforced_by: review
-
-### R-3MZ0B: No tmux removal in a prepared snapshot
-
-The sandbox image it installs into has no Farhelm installation (preparation refuses setup-managed installs and copied
-state), so it is not expected to carry an earlier tmux.
 
 enforced_by: review
 

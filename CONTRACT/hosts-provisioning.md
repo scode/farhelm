@@ -1,15 +1,15 @@
 +++
 kind = "area"
-scope = "Discovery-first Setup and Update, refusal rules, Update all, automatic remote updates, remote-host uninstall, legacy tmux removal step, payload size and stall timeouts, idempotent re-registration"
+scope = "Discovery-first Setup and Update, refusal rules, Update all, automatic remote updates, remote-host uninstall, no tmux, payload size and stall timeouts, idempotent re-registration"
 +++
 
 # Setting up, updating and uninstalling hosts
 
 This part covers how the helm puts a supervisor on a remote host and keeps it current: discovery-first setup, the plan
-it shows, Update and its refusals, Update all, automatic updates, removing the tmux copy earlier releases installed,
-uninstall, and how payload transfers are bounded. Which hosts and setups are supported is in part
-`hosts-supported-setup`; how the Hosts panel and the attention list show this work is in part `hosts-ui`; Tensorlake
-sandboxes add their own setup in part `tensorlake-hosts`.
+it shows, Update and its refusals, Update all, automatic updates, provisioning without tmux, uninstall, and how payload
+transfers are bounded. Which hosts and setups are supported is in part `hosts-supported-setup`; how the Hosts panel and
+the attention list show this work is in part `hosts-ui`; Tensorlake sandboxes add their own setup in part
+`tensorlake-hosts`.
 
 ## Summary
 
@@ -94,13 +94,9 @@ sandboxes add their own setup in part `tensorlake-hosts`.
   of their own (R-WWEPC), as long as the other hosts keep their interactive service; an update whose sign-in check has
   just succeeded (normally on the user's answer) may run beside it (in detail).
 
-**The tmux copy earlier releases installed**
+**No tmux**
 
 - R-5E7BP: Setting up or updating a remote Linux host neither needs nor installs tmux.
-- R-01CAY: Every Linux setup and Update plan removes ~/.local/lib/farhelm/tmux as its own step after the supervisor
-  starts; a failed removal only warns and the run completes.
-- R-NBRP6: A tmux copy that an update before 0.18.0 put beside `farhelm` in a shared folder such as ~/.local/bin is not
-  removed, since it may be the user's own.
 
 **Uninstall**
 
@@ -392,27 +388,12 @@ test:crates/farhelm-helm/src/provisioning.rs::automatic_updates_run_one_at_a_tim
 
 ### R-5E7BP: No tmux
 
-Provisioning neither inspects, downloads, uploads nor installs any tmux.
+Provisioning neither inspects, downloads, uploads nor installs any tmux. A tmux an earlier release left in Farhelm's
+private lib directory is not removed by setup or Update (uninstall removes it with the directory, R-D9RM5). Where
+`farhelm` also lives in that directory, it comes first on the `PATH` sessions start with, so a `tmux` typed in a session
+there runs that copy rather than the user's own (accepted gap).
 
 enforced_by: review
-
-### R-01CAY: Removing the old bundled tmux
-
-After the step a `tmux` typed in a session does not run that copy. A host without the file finds the step already done.
-A failed removal ends the step with a warning that the file may have been left in place (a command that timed out or
-lost its connection may still have removed it).
-
-Why: the new supervisor already runs and the install does not depend on the file, so a failed removal need not fail the
-run.
-
-enforced_by:
-test:crates/farhelm-helm/src/provisioning.rs::linux_plans_remove_the_bundled_tmux_once_the_new_supervisor_runs,
-test:crates/farhelm-helm/src/provisioning.rs::a_failed_bundled_tmux_removal_warns_and_the_run_completes
-
-### R-NBRP6: A shared folder's tmux stays
-
-enforced_by:
-test:crates/farhelm-helm/src/provisioning.rs::update_plan_removes_the_bundled_tmux_from_the_private_directory_only
 
 ### R-GW9SV: Uninstall is a host action
 

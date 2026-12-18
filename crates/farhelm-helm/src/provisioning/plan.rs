@@ -265,29 +265,6 @@ pub(crate) enum ProvisioningAction {
     RestartSupervisor {
         unit: String,
     },
-    /// Delete the tmux that releases before this one installed in Farhelm's
-    /// private lib directory on a Linux host whose own tmux was too old.
-    /// Farhelm no longer uses it, but its directory comes first on sessions'
-    /// `PATH`, so left in place it would keep answering `tmux` typed in a
-    /// session. Every Linux Add and Update plans it, because the upgrade
-    /// floor still lets Update reach hosts that carry one and an Add may run
-    /// over an earlier install; an absent file is a skip, so a host that
-    /// never had one passes it untouched. It runs once the new supervisor
-    /// is running (after the start or restart), never while an earlier
-    /// supervisor that may still drive that tmux is up.
-    ///
-    /// A removal that fails degrades the step rather than failing the run.
-    /// The new supervisor already runs by then and nothing of the install
-    /// depends on the file, so reporting Update or Add as failed, and asking
-    /// for a rerun, would misstate a working host; the step's warning says
-    /// the file may have been left in place instead (a timeout or a lost
-    /// connection may still have removed it). Snapshot preparation skips the
-    /// step: the sandbox image it installs into has no Farhelm installation
-    /// (preparation refuses copied supervisor state), so it is not expected
-    /// to carry an earlier tmux.
-    RemoveBundledTmux {
-        path: PathBuf,
-    },
     AttachSupervisor,
     /// UNINSTALL's first host change: stop the user manager from starting
     /// the supervisor at boot or login, while leaving it running. Keeping it
@@ -348,7 +325,6 @@ impl ProvisioningAction {
             Self::EnableSupervisor { .. } => "enable-supervisor",
             Self::EnableLinger { .. } => "enable-linger",
             Self::RestartSupervisor { .. } => "restart-supervisor",
-            Self::RemoveBundledTmux { .. } => "remove-bundled-tmux",
             Self::AttachSupervisor => "attach-supervisor",
             Self::DisableSupervisor { .. } => "disable-supervisor",
             Self::RemoveUnit { .. } => "remove-unit",
@@ -447,15 +423,6 @@ impl ProvisioningAction {
                 )),
             ),
             Self::RestartSupervisor { .. } => ("Restart the supervisor", vec![], None),
-            Self::RemoveBundledTmux { path } => (
-                "Remove the bundled tmux",
-                vec![path],
-                Some(
-                    "Earlier releases installed their own tmux here; Farhelm no longer uses it, \
-                     and tmux typed in a session afterwards no longer runs this copy."
-                        .to_string(),
-                ),
-            ),
             Self::AttachSupervisor => ("Connect to the supervisor", vec![], None),
             Self::DisableSupervisor { .. } => ("Disable the supervisor", vec![], None),
             Self::RemoveUnit { destination, .. } => {
@@ -767,8 +734,7 @@ impl PlanLayout {
                 name.to_string_lossy()
             ))
         };
-        // `lib_dir` is Farhelm's private directory, where earlier releases
-        // also put their private tmux. An UPDATE may install the farhelm binary
+        // `lib_dir` is Farhelm's private directory. An UPDATE may install the farhelm binary
         // elsewhere (the registered path, often a shared bin directory on the
         // user's PATH); that directory is ensured too, but nothing else of
         // Farhelm's is placed in it, which is why it is `shared` and never
@@ -874,9 +840,6 @@ impl PlanLayout {
                 unit: self.unit_name.clone(),
             });
         }
-        actions.push(ProvisioningAction::RemoveBundledTmux {
-            path: lib_dir.join("tmux"),
-        });
         actions.push(ProvisioningAction::AttachSupervisor);
         Ok(ProvisioningPlan {
             operation,
@@ -1168,13 +1131,8 @@ impl PlanLayout {
                         ),
                     )));
                 }
-                // Only the binary's own path follows the registration: the
-                // bundled tmux an earlier release left is removed from
-                // Farhelm's private directory, where every release since
-                // 0.18.0 put it, never from beside a registered binary that
-                // may live in a shared bin directory next to the user's own
-                // (where releases before 0.18.0 put theirs, deliberately
-                // left alone since then).
+                // Only the binary's own path follows the registration; the
+                // private lib directory stays where the layout puts it.
                 layout.override_farhelm_path = Some(PathBuf::from(farhelm));
             }
             if let Some(state_dir) = &row.remote_state_dir {
@@ -1221,8 +1179,7 @@ mod macos_plan_tests {
     }
 
     /// Setup/Update must expose the same frozen native actions in question
-    /// and progress, with no hidden systemd work or reboot promise. A Mac
-    /// never had a bundled tmux, so its plans carry no step removing one.
+    /// and progress, with no hidden systemd work or reboot promise.
     #[test]
     fn mac_actions_are_explicit_and_linux_serialization_is_preserved() {
         assert_eq!(
