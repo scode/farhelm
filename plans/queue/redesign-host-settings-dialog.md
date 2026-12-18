@@ -419,3 +419,48 @@ local text and spec corrections do not restart ordinary code review, scope reass
 ## Release note
 
 No release note needed.
+
+## Decisions
+
+### 2026-12-18: follow-up after review
+
+Maintainer's decision on 2026-12-18 (from landed-plan review):
+
+> The options aren't listed on this page for some reason, but let's go ahead and fix it. The executor should block the
+> plan if it turns out that there is significantly more complexity than the plan is calling for. Do not put an arbitrary
+> line number limit.
+
+Restatement and scope for this follow-up round (incorporating the GPT 6.3 Astra medium and Gemini 4 Neon high complexity
+consults):
+
+- Implement the one-question close/Escape fix: protect a changed `Destination` or `Alias` field whenever the Host
+  settings dialog would close through the header close button, footer **Close**, or `Escape` from another section. Keep
+  existing behavior for `Escape` on `Connection` (cancels the inline field only), inline **Cancel**, and leaving
+  `Connection` (cancels an idle field; leaves an in-flight save alone). Preserve the existing save-first ordering
+  (`Dismissal::Stay` while any inline, checkout-folder, or credential save is in flight).
+- Replace the growing static match with a single parameterized/generated-list wording template that names every affected
+  section from `Connection`, `Checkouts`, and `Credentials` (7 non-empty combinations, 4 new), updating existing
+  exact-title tests as needed. Keep the wording strictly about dropping **local drafts**: do not promise "keeps this
+  host's current …" for `Connection`, because a 504 timeout while the host lock is held leaves the edit pending in the
+  helm where it can still apply after clicking **Discard**. State that discarding closes Host settings, drops local
+  drafts, and does not cancel a save already sent.
+- Define `Connection` dirty strictly as `is_touched() && raw != stored` on the single input currently selected by
+  `editing` (when the host view is present) — never bare `editing.is_some()` — so untouched opens, reverted edits,
+  retained hidden inputs, and the sub-frame `Outcome::Done` defer window (where `saving`/`touched` clear synchronously
+  before `editing` clears in `cx.defer`) do not trigger phantom prompts.
+- Freeze the dirty section set as the prompt payload so **Discard** declines to close (leaving the dialog open for a
+  fresh close) if a protected save has started or a newly dirty section is not covered by the prompt. Do not silently
+  widen consent across background store pushes.
+- Keep sidebar unsaved dots limited to `Checkouts` and `Credentials` (preserving the 2026-12-18 two-dot decision in
+  `R-VJ0D4`) and keep **Keep editing** on the current page (preserving `R-DK175` focus return) rather than importing
+  `Settings`'s close coordinator or adding a second close state machine. Leave helm and wire protocol unchanged.
+- Update `R-VJ0D4` (summary, detail, enforcing tests, and spec history) to remove both closed gaps, update the
+  unreleased changelog fragment (`releasing/changelog.d/host-settings-sidebar.md`), and run the mandatory user-facing
+  text review on the new copy. Cover all 8 dirty-section combinations, the `Outcome::Done` defer window, a 504 timeout +
+  push under the open prompt, and probe the reverse-order pre-redraw `Save` click race (using the existing pre-redraw
+  test helper technique). No GUI golden churn is expected.
+- **Complexity block gate (no arbitrary line-number limit):** Expected scope is roughly 4–5 files, one derived dirty
+  bit, zero new persistent states, one reusable wording pattern, 7–10 new or revised tests, and one substantive spec
+  edit (`R-VJ0D4`). Block the plan if the implementation turns out to require significantly more complexity than this
+  (for example, changing `Settings`'s close coordinator, introducing a second close state machine, helm/protocol
+  changes, or broad `R-48RSY`/focus rewrites). Do not block on any arbitrary line-count threshold.
