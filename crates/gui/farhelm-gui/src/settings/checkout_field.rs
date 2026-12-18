@@ -401,7 +401,7 @@ impl CheckoutField {
     }
 
     /// Put the field's Save in Settings' footer while keeping its Retry and its outcomes beside the input.
-    pub(super) fn with_pinned_save(mut self) -> Self {
+    pub(crate) fn with_pinned_save(mut self) -> Self {
         self.pinned_save = true;
         self
     }
@@ -413,7 +413,7 @@ impl CheckoutField {
     }
 
     /// Folder and post-clone command have independent baselines even though Settings can save them in one action.
-    pub(super) fn edit_state(&self) -> super::editing::EditState {
+    pub(crate) fn edit_state(&self) -> super::editing::EditState {
         let draft = self.input.draft();
         super::editing::EditState::of(
             draft.is_saving(),
@@ -422,18 +422,18 @@ impl CheckoutField {
     }
 
     /// Authorize the typed value together with the loaded base used by the compare-on-save request.
-    pub(super) fn edit_revision(&self) -> (u64, u64) {
+    pub(crate) fn edit_revision(&self) -> (u64, u64) {
         (self.input.edit_revision(), self.read_generation)
     }
 
     /// Restore this field without issuing a read or writing the other checkout field.
-    pub(super) fn discard(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn discard(&mut self, cx: &mut Context<Self>) {
         self.input.discard(self.window, cx);
         cx.notify();
     }
 
     /// The footer acts on the current load. Unlike a field-local button, it cannot clear a host override.
-    pub(super) fn save_from_settings(
+    pub(crate) fn save_from_settings(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,

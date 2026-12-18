@@ -63,7 +63,7 @@
 mod agent_trust;
 mod app;
 mod appearance;
-mod card;
+pub(crate) mod card;
 mod checkout_field;
 mod checkouts;
 mod choices;
@@ -81,13 +81,13 @@ pub(crate) use custom_agents::{
     ask_custom_agent_delete_for_golden, hold_custom_agent_save_for_golden,
     stage_custom_agent_draft, stage_custom_agent_save_refusal,
 };
-mod editing;
+pub(crate) mod editing;
 #[cfg(test)]
 pub(crate) use editing::{stage_ntfy_refusal, stage_settled_key_conflict};
 mod file_types;
 #[cfg(test)]
 mod file_types_tests;
-mod frame;
+pub(crate) mod frame;
 mod hook_settings;
 /// The credential catalog read, picker and endpoint draft shared by the recipe editor and Host settings' Credentials.
 pub(crate) mod named_credentials;
