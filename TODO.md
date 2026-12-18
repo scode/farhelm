@@ -320,24 +320,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   15, 30 and 60 seconds, then every 45 seconds indefinitely. Each retry repeats the lookup with the same PATH, so
   waiting or retrying by hand can't fix a missed PATH lookup.
 
-- **Force Tailscale CLI mode with `TAILSCALE_BE_CLI=1`.** With Tailscale 1.106.7 already running on macOS,
-  `env -i HOME="$HOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin /Applications/Tailscale.app/Contents/MacOS/Tailscale status --json </dev/null`
-  exits **zero** and prints
-  `The Tailscale GUI failed to start: Cannot run Tailscale GUI. Another instance is already running.` on stdout, which
-  the JSON parser trips over. The `/usr/local/bin/tailscale` wrapper returned JSON in the same environment, and so did
-  the app executable with either `TERM` or `TERM_PROGRAM` set, which makes this easy to miss in a terminal.
-
-  Always set `TAILSCALE_BE_CLI=1` on the Tailscale child process, independently of the login-shell PATH fix. On a
-  machine with only the GUI `Tailscale.app` installed, neither interactive nor noninteractive login shells have a
-  `tailscale` binary on PATH (even with Homebrew and `/usr/local/bin` included), so restoring the login PATH does not
-  change which binary runs (reproduced on a new laptop; see
-  https://snippets.scode.org/s/farhelm-tailscale-status-error/). Both the spec and the implementation must support
-  running with only `Tailscale.app` installed, with no CLI wrapper present — do not treat the login-shell PATH recovery
-  as a substitute for setting `TAILSCALE_BE_CLI=1`. Adding that one variable to the failing command returned valid JSON
-  with `BackendState` set to `Running`. Cover the userspace `tailscale nc` proxy too (the observed machine had
-  `TUN=true` so only the status lookup was exercised), and test with a missing wrapper and no terminal variables. Plan:
-  `plans/queue/force-tailscale-cli-mode.md`.
-
 - **Expose actual host-connection and local-command failure details in the GUI.** Separate from the login PATH and
   `TAILSCALE_BE_CLI=1` entry above, hitting that failure on a new laptop (0.48.0-rc.2, macOS; write-up in
   https://snippets.scode.org/s/farhelm-tailscale-status-error/) showed that nothing you click in the GUI lets you see

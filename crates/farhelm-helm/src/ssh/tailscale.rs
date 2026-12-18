@@ -29,6 +29,17 @@ const CONTROL_DIR_RANDOM_BYTES: usize = 10;
 const CONTROL_DIR_BASENAME_LEN: usize = CONTROL_DIR_PREFIX.len() + CONTROL_DIR_RANDOM_BYTES;
 const CONTROL_DIR_RECORD: &str = "control-dir";
 
+/// Tells the macOS `Tailscale.app` executable to behave as the `tailscale` CLI (R-4B4CD).
+///
+/// That executable is both the GUI and the CLI. Without the variable it decides which by looking at its environment:
+/// with `TERM` or `TERM_PROGRAM` set it acts as the CLI, and without them, as under the desktop's managed helm, it
+/// tries to start the GUI instead. With the GUI already running it then prints "Cannot run Tailscale GUI. Another
+/// instance is already running." on stdout and exits zero, so `status --json` yields no JSON (seen with Tailscale
+/// 1.106.7). A machine with only the app installed has no `tailscale` wrapper on any PATH, so finding a better
+/// executable cannot fix that; every Tailscale child the helm starts sets this instead, whichever executable discovery
+/// found.
+const TAILSCALE_CLI_MODE_ENV: &str = "TAILSCALE_BE_CLI";
+
 type DestinationGate = tokio::sync::Mutex<()>;
 static DESTINATION_FILES: LazyLock<Mutex<HashMap<PathBuf, Weak<DestinationGate>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -107,17 +118,10 @@ impl TailscaleSshAccess {
         destination: &str,
     ) -> anyhow::Result<Self> {
         let host = destination_host(destination)?;
-        let output = tokio::time::timeout(
-            STATUS_TIMEOUT,
-            tokio::process::Command::new(program)
-                .args(["status", "--json"])
-                .stdin(Stdio::null())
-                .kill_on_drop(true)
-                .output(),
-        )
-        .await
-        .context("Tailscale took too long to answer. Check that it is running and retry.")?
-        .context("Could not run the local Tailscale command")?;
+        let output = tokio::time::timeout(STATUS_TIMEOUT, status_command(program).output())
+            .await
+            .context("Tailscale took too long to answer. Check that it is running and retry.")?
+            .context("Could not run the local Tailscale command")?;
         // Some non-running states still emit JSON and return nonzero. Preserve the useful daemon verdict.
         let status: Status = serde_json::from_slice(&output.stdout).map_err(|error| {
             if output.status.success() {
@@ -413,6 +417,20 @@ fn sockets_in(directory: &Path) -> anyhow::Result<Vec<PathBuf>> {
     Ok(sockets)
 }
 
+/// The local `status --json` request, always in CLI mode ([`TAILSCALE_CLI_MODE_ENV`]) whatever the helm inherited, so
+/// the app-bundle fallback answers the same way the `tailscale` wrapper does (R-8NGCK). It is separate from
+/// [`TailscaleSshAccess::prepare_with`] so a test can see that the variable is set on the child explicitly, rather than
+/// passed through from the test's own environment.
+fn status_command(program: &Path) -> tokio::process::Command {
+    let mut command = tokio::process::Command::new(program);
+    command
+        .args(["status", "--json"])
+        .env(TAILSCALE_CLI_MODE_ENV, "1")
+        .stdin(Stdio::null())
+        .kill_on_drop(true);
+    command
+}
+
 /// PATH wins over the app-bundle fallback, and the resulting absolute executable also supplies the proxy command.
 fn find_program(path: Option<&OsStr>, fallback: Option<&Path>) -> anyhow::Result<PathBuf> {
     let found = path
@@ -667,7 +685,19 @@ fn write_private_file(path: &Path, contents: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// SSH expands percent tokens in ProxyCommand before handing it to the shell. Keep the program path a literal word.
+/// The userspace-mode ProxyCommand: run `<program> nc %h %p` in CLI mode ([`TAILSCALE_CLI_MODE_ENV`]).
+///
+/// OpenSSH expands the percent tokens, prepends `exec `, and runs the result with `$SHELL -c` (`/bin/sh` when unset),
+/// so the command has to mean the same thing to `sh`, `bash` and `zsh` (R-3EAYV). The variable is set by a fixed
+/// `/bin/sh` script that receives the program, host and port as positional parameters, because each shorter form breaks
+/// on something: `exec VAR=1 program` makes `exec` look for a program named `VAR=1`, and `/usr/bin/env VAR=1 program`
+/// reads a program path containing `=` as another assignment (GNU and BSD `env` both do, even after `--`). Setting the
+/// variable on the `ssh` process instead would mean every place that starts `ssh` doing it, and would hand it to
+/// askpass helpers and to anything `SendEnv` forwards. Only an absolute path is run, so no wrapper is looked up on
+/// PATH.
+///
+/// The program path stays one literal word: percent signs are doubled for OpenSSH's expansion, and the characters a
+/// double-quoted shell word would interpret are escaped.
 fn proxy_option(program: &Path) -> anyhow::Result<String> {
     let program = program
         .to_str()
@@ -686,7 +716,11 @@ fn proxy_option(program: &Path) -> anyhow::Result<String> {
         }
         word.push(character);
     }
-    Ok(format!("ProxyCommand={word}\" nc %h %p"))
+    // `$1` to `$3` are expanded by the inner `/bin/sh`, not by the login shell: the script is single-quoted, and
+    // OpenSSH only expands `%` tokens and `${...}`, neither of which the script contains.
+    Ok(format!(
+        "ProxyCommand=/bin/sh -c 'export {TAILSCALE_CLI_MODE_ENV}=1; exec \"$1\" nc \"$2\" \"$3\"' sh {word}\" %h %p"
+    ))
 }
 
 #[cfg(test)]
@@ -774,7 +808,11 @@ mod tests {
     #[farhelm_testtrace::test]
     fn discovers_executable_cli() {
         let dir = tempfile::tempdir().unwrap();
-        let alternate = dir.path().join("Tailscale");
+        // The fallback lives outside the searched directory: on a case-insensitive volume (a Mac's default) a
+        // `Tailscale` beside the PATH entry would also answer as `tailscale` and hide the fallback.
+        let bundle = dir.path().join("Tailscale.app/Contents/MacOS");
+        std::fs::create_dir_all(&bundle).unwrap();
+        let alternate = bundle.join("Tailscale");
         assert!(find_program(Some(dir.path().as_os_str()), Some(&alternate)).is_err());
         std::fs::write(&alternate, "").unwrap();
         std::fs::set_permissions(&alternate, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -869,12 +907,171 @@ mod tests {
         let proxy = TailscaleSshAccess::prepare_with(&program, &state, dir.path(), dest)
             .await
             .unwrap();
-        assert!(proxy.proxy.ends_with("tailscale %% app\" nc %h %p"));
+        assert!(proxy.proxy.starts_with("ProxyCommand=/bin/sh -c '"));
+        assert!(proxy.proxy.ends_with("tailscale %% app\" %h %p"));
         assert_eq!(proxy.known_hosts, rotated.known_hosts);
         assert_eq!(proxy.control_dir, rotated.control_dir);
         assert_ne!(proxy.socket_scope, rotated.socket_scope);
         assert!(proxy_option(Path::new("/example/${UNSUPPORTED}/tailscale")).is_err());
         assert!(proxy_option(Path::new("/example/line\nbreak/tailscale")).is_err());
+    }
+
+    /// The app executable answers the status request only in CLI mode, so the helm must ask for it every time.
+    ///
+    /// Why: under the desktop's managed helm there is no `TERM` or `TERM_PROGRAM`, and on a Mac with only
+    /// `Tailscale.app` installed the app executable is the only Tailscale there is. Spec: `prepare_with` succeeds
+    /// against an executable that, like that app with its GUI already running, prints the GUI's refusal on stdout and
+    /// exits zero unless `TAILSCALE_BE_CLI=1` is set, whatever terminal variables it sees, and the request sets the
+    /// variable on the child explicitly.
+    #[farhelm_testtrace::test]
+    async fn status_request_runs_the_app_executable_in_cli_mode() {
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let bundle = dir.path().join("Tailscale.app/Contents/MacOS");
+        fs::create_dir_all(&bundle).unwrap();
+        let program = bundle.join("Tailscale");
+        let refusal = "The Tailscale GUI failed to start: \
+                       Cannot run Tailscale GUI. Another instance is already running.";
+        fs::write(
+            &program,
+            format!(
+                "#!/bin/sh\nif [ \"${{TAILSCALE_BE_CLI-}}\" = 1 ]; then printf '%s' {}; else printf '%s\\n' {}; fi\n",
+                super::super::shell_quote(FIXTURE),
+                super::super::shell_quote(refusal),
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+
+        // The premise: without the variable, and even with a terminal's variables, the stand-in refuses the way the
+        // app does, with a zero exit.
+        let refused = std::process::Command::new(&program)
+            .args(["status", "--json"])
+            .env_remove(TAILSCALE_CLI_MODE_ENV)
+            .env("TERM", "xterm-256color")
+            .env("TERM_PROGRAM", "Apple_Terminal")
+            .output()
+            .unwrap();
+        assert!(refused.status.success());
+        assert_eq!(
+            String::from_utf8(refused.stdout).unwrap(),
+            format!("{refusal}\n")
+        );
+        // The child gets the variable from the helm itself, not by inheriting it: a test process that already exports
+        // it (a developer using the same workaround) would otherwise let a missing override pass below.
+        let command = status_command(&program);
+        assert!(
+            command
+                .as_std()
+                .get_envs()
+                .any(|(name, value)| name == TAILSCALE_CLI_MODE_ENV
+                    && value == Some(OsStr::new("1"))),
+            "the status request must set TAILSCALE_BE_CLI=1 explicitly"
+        );
+
+        let state = dir.path().join("state");
+        let access = TailscaleSshAccess::prepare_with(&program, &state, dir.path(), "user@dev")
+            .await
+            .unwrap();
+        assert_eq!(access.address, "100.100.12.34".parse::<IpAddr>().unwrap());
+        assert_eq!(access.proxy, "ProxyCommand=none");
+    }
+
+    /// The command line OpenSSH runs for a ProxyCommand: `exec ` and the option's value, with its percent tokens
+    /// expanded for `host` and `port`. Panics on any token besides `%%`, `%h` and `%p`, which `proxy_option` never
+    /// emits.
+    fn openssh_proxy_command(option: &str, host: &str, port: &str) -> String {
+        let command = option
+            .strip_prefix("ProxyCommand=")
+            .expect("a ProxyCommand option");
+        let mut expanded = String::from("exec ");
+        let mut characters = command.chars();
+        while let Some(character) = characters.next() {
+            if character != '%' {
+                expanded.push(character);
+                continue;
+            }
+            match characters.next() {
+                Some('%') => expanded.push('%'),
+                Some('h') => expanded.push_str(host),
+                Some('p') => expanded.push_str(port),
+                other => panic!("unexpected ProxyCommand token %{other:?} in {option}"),
+            }
+        }
+        expanded
+    }
+
+    /// The userspace proxy runs the same executable in CLI mode, from any login shell OpenSSH may hand it to.
+    ///
+    /// Why: in Tailscale's userspace networking mode every SSH connection goes through `tailscale nc`, so the app
+    /// executable needs CLI mode there too, and the command passes through OpenSSH's token expansion and the user's
+    /// login shell (R-3EAYV) before it runs. Spec: run the way OpenSSH runs it, under each of `sh`, `bash` and `zsh`
+    /// found on this machine, with `TAILSCALE_BE_CLI=0` inherited and no terminal variables, the command starts the
+    /// executable at a path holding spaces, `%`, `=` and shell-special characters, with `TAILSCALE_BE_CLI=1` and the
+    /// arguments `nc <host> <port>`.
+    #[farhelm_testtrace::test]
+    fn userspace_proxy_runs_the_cli_in_cli_mode_from_every_login_shell() {
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let awkward = dir.path().join("Tail scale % a=b $x `y` \"q\" \\z 'w'");
+        fs::create_dir(&awkward).unwrap();
+        let program = awkward.join("Tailscale");
+        let record = dir.path().join("record");
+        fs::write(
+            &program,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"${{TAILSCALE_BE_CLI-unset}}\" \"${{TERM-unset}}\" \
+                 \"${{TERM_PROGRAM-unset}}\" \"$@\" > {}\n",
+                super::super::shell_quote(record.to_str().unwrap()),
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+        let option = proxy_option(&program).unwrap();
+        let command = openssh_proxy_command(&option, "100.100.12.34", "22");
+
+        // One run per shell name, from the first place it is installed. Each is run by its own name even when it is
+        // the same program as another (`/bin/sh` is bash on some systems), since bash behaves differently as `sh`.
+        let candidates: [&[&str]; 3] = [
+            &["/bin/sh"],
+            &[
+                "/bin/bash",
+                "/usr/bin/bash",
+                "/usr/local/bin/bash",
+                "/opt/homebrew/bin/bash",
+            ],
+            &[
+                "/bin/zsh",
+                "/usr/bin/zsh",
+                "/usr/local/bin/zsh",
+                "/opt/homebrew/bin/zsh",
+            ],
+        ];
+        let shells: Vec<&str> = candidates
+            .iter()
+            .filter_map(|paths| paths.iter().copied().find(|path| Path::new(path).is_file()))
+            .collect();
+        assert!(shells.contains(&"/bin/sh"), "the premise: /bin/sh exists");
+        for shell in shells {
+            let _ = fs::remove_file(&record);
+            let output = std::process::Command::new(shell)
+                .arg("-c")
+                .arg(&command)
+                .env(TAILSCALE_CLI_MODE_ENV, "0")
+                .env_remove("TERM")
+                .env_remove("TERM_PROGRAM")
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{shell} -c {command:?}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(
+                fs::read_to_string(&record).unwrap(),
+                "1\nunset\nunset\nnc\n100.100.12.34\n22\n",
+                "{shell} -c {command:?}"
+            );
+        }
     }
 
     /// The publication path must queue before touching the pin or directory record. The later waiter proves the
