@@ -92,8 +92,6 @@ pub(crate) async fn snapshot_of(h: &Harness, session_id: &str) -> SessionSnapsho
 
 mod raw_peer;
 pub(crate) use raw_peer::RawPeer;
-mod tmux_guard;
-pub(crate) use tmux_guard::TmuxServerGuard;
 
 /// The receive surface needed by the shared terminal waiters.
 ///
