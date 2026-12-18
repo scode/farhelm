@@ -33,6 +33,14 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   and the machine stays unreachable until a build at least as new runs; a helm from v0.31.0 on refuses to Update such a
   host, naming its newer schema; going back needs a pre-upgrade copy of the state directory restored with the older
   version; source: P0714.1
+- 2026-12-17 (R-BB46B, R-SCDD0, R-VMF9S, R-4XKDA): schema 42 retired the `tmux` terminal kind once the upgrade floor
+  reached v0.39.0: pending creates on tmux rows were settled, tmux rows became terminal-host rows with an empty address
+  (a live one interrupted), and the kind's check narrowed to `host` and `agent_host`. With no tmux row left, the rule
+  that no row stores a tmux concept for a terminal that is not a tmux one had nothing to govern; the maintainer
+  confirmed this conversion (settling pending creates first, clearing the address, interrupting live rows, keeping
+  notifications and migrations 1 to 41) in the planning answers for the `remove-remaining-tmux-remnants` plan.
+
+retired: R-BB46B
 
 ## Launch hook and boot-finality columns (schemas 29 and 30)
 

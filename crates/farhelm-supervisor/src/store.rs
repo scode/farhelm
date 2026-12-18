@@ -214,11 +214,12 @@ pub enum LastOutcome {
         annotation: Option<String>,
     },
     /// The host rebooted while this session was still live — `Launching`,
-    /// `Running`, or `StopRequested` — or, for an agent in an old terminal,
-    /// an update ended that terminal at startup: nothing can ever be probed
-    /// about this agent again (PLAN_M3.md item 2). Written only by the
-    /// boot-id conversion in [`SessionStore::record_boot`] and by
-    /// [`Transition::TerminalEnded`], and
+    /// `Running`, or `StopRequested` — or the row was a live one an earlier
+    /// release ran in its private tmux server, which no terminal of this
+    /// release can reach: nothing can ever be probed about this agent again
+    /// (PLAN_M3.md item 2). Written only by the boot-id conversion in
+    /// [`SessionStore::record_boot`] and by the schema 42 step
+    /// ([`migrate_off_tmux_terminals`]), and
     /// otherwise cleared only by a restart or a delete — the one other
     /// route out is a launch sentinel discovered AFTER the conversion
     /// already ran, which reclassifies straight to `Error` rather than
@@ -399,13 +400,6 @@ pub enum Transition {
         /// so only direct evidence may override its pending intent.
         inferred: bool,
     },
-    /// The agent's terminal was an old one (in the private tmux server an
-    /// earlier release ran), which this release ended at startup
-    /// (`service::core::old_terminals`). A launch that was still live is
-    /// then interrupted, as a reboot interrupts it: nothing observed how it
-    /// ended. The terminal address stays as stored, since the reservation
-    /// settlement reads a recorded one as evidence that the launch happened.
-    TerminalEnded,
 }
 
 impl Transition {
@@ -542,13 +536,6 @@ impl Transition {
 
             // Nothing else may reopen or reclassify these.
             (_, O::Interrupted | O::Error { .. }) => None,
-
-            // An ended old terminal interrupts a live launch, and leaves an
-            // ended one as it was.
-            (T::TerminalEnded, O::Launching | O::Running | O::StopRequested) => {
-                Some(O::Interrupted)
-            }
-            (T::TerminalEnded, O::Exited { .. }) => None,
 
             // A confirmed launch never resurrects a closed session, and
             // re-confirming an already-running one writes nothing.
@@ -905,10 +892,9 @@ pub struct PriorRun {
     persistent_hook_setup: Option<String>,
     /// The kind of terminal the previous run's `terminal_address` names
     /// ([`StoredSession::terminal_kind`]). Restored with the address: a
-    /// Restart of an old-kind row (its tmux terminal ended at startup)
-    /// writes the host kind as it opens the generation, and a definitive
-    /// failure of that restart must leave the row as it was, its old pane
-    /// id read as one.
+    /// Restart writes its new launch's kind as it opens the generation, and
+    /// a definitive failure of that restart must leave the row as it was,
+    /// its restored socket name read in the directory its own kind says.
     pub terminal_kind: TerminalKind,
     /// The stored launch, as its serialized column, that a Restart with's
     /// replacement launch overwrote when the generation opened; `None` when
@@ -1209,21 +1195,24 @@ fn resume_template_from_column(text: Option<String>) -> anyhow::Result<Option<Ve
 /// instant does. Production always passes `None`.
 pub type BootTxFault = Arc<dyn Fn() -> anyhow::Result<()> + Send + Sync>;
 
-/// Where a session's agent terminal lives: in a terminal host of its own
-/// (R-12JQZ), or, for a row an earlier release wrote,
-/// in that release's private tmux server.
+/// Where a session's agent lives: in a terminal host of its own (R-12JQZ),
+/// or, for a directly integrated agent, in an agent host.
 ///
 /// Stored per row as `sessions.terminal_kind` (schema 32), because a
 /// terminal never changes kind while it lives and a restarted supervisor
-/// must look for it in the right place: a host by its socket and tag. The
-/// kind also says how to read [`StoredSession::terminal_address`]. Every
-/// start ends the old tmux terminals (`service::core::old_terminals`), and
-/// its reload converts the rows this column says ran in them.
+/// must look for it in the right place: a terminal host by its socket and
+/// tag, an agent host in the agent socket directory. The kind also says how
+/// to read [`StoredSession::terminal_address`].
+///
+/// Earlier releases also had a `tmux` kind, for a pane in the private tmux
+/// server they ran. Schema 42 rewrote every such row to `host` with no
+/// address ([`migrate_off_tmux_terminals`]) and narrowed the column's
+/// `CHECK` to the two kinds here, so no row this build reads can name one.
 ///
 /// The schema bump that added the column makes a supervisor from before it
 /// refuse the database (it refuses any newer schema) rather than take a
 /// host's socket name for a tmux pane, find no such pane, and record a live
-/// session as exited. That bump alone is not the whole fence: builds at
+/// session as exited. That bump alone was not the whole fence: builds at
 /// schema 32 decode the kind but do not act on it everywhere (they were
 /// built while the host arms were still being added, and none of them can
 /// be started with host terminals on), and would misread a host row the
@@ -1234,9 +1223,6 @@ pub type BootTxFault = Arc<dyn Fn() -> anyhow::Result<()> + Send + Sync>;
 /// supervisor that may have created host rows has opened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TerminalKind {
-    /// A pane in the private tmux server an earlier release ran. Every row
-    /// written before schema 32 is one; this release writes none.
-    Tmux,
     /// A terminal host process that owns the pty and the agent in it.
     Host,
     /// An agent host (`crates/agent-host`) that owns a directly integrated
@@ -1253,19 +1239,18 @@ impl TerminalKind {
     /// needs a schema change, not just a new arm here.
     fn column(self) -> &'static str {
         match self {
-            TerminalKind::Tmux => "tmux",
             TerminalKind::Host => "host",
             TerminalKind::AgentHost => "agent_host",
         }
     }
 
     /// Decode the stored kind, refusing rather than guessing: the `CHECK`
-    /// keeps anything else out of a database this build wrote, so another
-    /// value means a hand edit or damage, and treating an unknown terminal
-    /// as tmux would misread its `terminal_address`.
+    /// keeps anything else out of a database this build wrote (schema 42
+    /// rewrote the old `tmux` rows), so another value means a hand edit or
+    /// damage, and treating an unknown terminal as either kind would misread
+    /// its `terminal_address`.
     fn from_column(text: &str) -> anyhow::Result<Self> {
         Ok(match text {
-            "tmux" => TerminalKind::Tmux,
             "host" => TerminalKind::Host,
             "agent_host" => TerminalKind::AgentHost,
             other => anyhow::bail!("unrecognized terminal kind {other:?}"),
@@ -1402,8 +1387,8 @@ pub struct StoredSession {
     pub launch: farhelm_proto::SessionLaunch,
     /// Where the agent's terminal is, read by
     /// [`StoredSession::terminal_kind`]: the terminal host's socket name for
-    /// a [`TerminalKind::Host`] row, an old tmux pane id (`%7`), never looked
-    /// up, for a [`TerminalKind::Tmux`] row. EMPTY for a row whose launch is not yet
+    /// a [`TerminalKind::Host`] row, the agent host's for a
+    /// [`TerminalKind::AgentHost`] row. EMPTY for a row whose launch is not yet
     /// confirmed: neither address exists until the launch has created it,
     /// which by PLAN_M3.md item 2's ordering happens strictly after this
     /// row is committed. Empty is therefore "not yet confirmed", never "no
@@ -1416,17 +1401,17 @@ pub struct StoredSession {
     /// restored by an abort together with the kind) is the same for both.
     /// Schema 34 renamed the column from `pane`, which held a host's socket
     /// name under a tmux name, and dropped the stored tmux session name,
-    /// which was always `fh-` and the id.
+    /// which was always `fh-` and the id. Schema 42 emptied it on every row
+    /// an earlier release ran in tmux, whose pane id nothing could look up.
     pub terminal_address: String,
-    /// Whether the agent terminal this row describes is a tmux pane or a
-    /// terminal host. Rows from before schema 32 are [`TerminalKind::Tmux`].
+    /// Whether the agent this row describes runs in a terminal host or an
+    /// agent host.
     ///
     /// Written with the launching row of the launch that starts the
     /// terminal, never at confirm, so a crash before the launch is confirmed
     /// is reconciled against the right kind: when the row is inserted for a
     /// create, and when a relaunch opens its generation
-    /// ([`SessionStore::begin_relaunch_named`]), which is where a Restart
-    /// of an old-kind row starts it in a terminal host. The relaunch saves
+    /// ([`SessionStore::begin_relaunch_named`]). The relaunch saves
     /// the prior kind with the rest of [`PriorRun`], and
     /// [`SessionStore::abort_relaunch`] restores it together with the
     /// address, so a restored address is read the way it was written.
@@ -1769,6 +1754,11 @@ pub(crate) enum NotificationAdmission {
 ///   ([`migrate_to_agent_host_kind`]). A build at 40 refuses the database,
 ///   which is the fence: it would read an agent host's socket name as a
 ///   terminal host's and record the session exited (R-BPV4V).
+/// - 42: `'tmux'` leaves `sessions.terminal_kind`'s values
+///   ([`migrate_off_tmux_terminals`]). Every `tmux` row becomes a `host`
+///   row with no address, a live one interrupted, after the pending create
+///   reservations of those rows are settled; the table is rebuilt with the
+///   narrowed `CHECK`. A build at 41 refuses the database (R-BPV4V).
 ///
 /// `may_migrate` is the caller's assertion that it holds this state
 /// directory's exclusivity (see `service::StateDirOwnership`). Upgrading a
@@ -1827,7 +1817,7 @@ fn apply_schema(conn: &Connection, may_migrate: bool) -> anyhow::Result<()> {
                  launch_boot_ended  INTEGER NOT NULL DEFAULT 0,
                  codex_report_pin TEXT,
                  terminal_kind TEXT NOT NULL
-                     CHECK (terminal_kind IN ('tmux', 'host', 'agent_host')),
+                     CHECK (terminal_kind IN ('host', 'agent_host')),
                  persistent_hook_setup TEXT,
                  setup_persistent_hooks_on_create INTEGER NOT NULL DEFAULT 0,
                  handoff_marker_expected INTEGER NOT NULL DEFAULT 0
@@ -1902,7 +1892,7 @@ fn apply_schema(conn: &Connection, may_migrate: bool) -> anyhow::Result<()> {
                  generation INTEGER NOT NULL,
                  PRIMARY KEY (session_id, generation)
              ) STRICT;
-             PRAGMA user_version = 41;
+             PRAGMA user_version = 42;
              COMMIT;",
         )
         .context("creating schema")?;
@@ -1916,7 +1906,7 @@ fn apply_schema(conn: &Connection, may_migrate: bool) -> anyhow::Result<()> {
         // claiming `running` for a session that may well have exited
         // during the upgrade would be the record leading reality.
         // `launching` preserves the earliest durable outcome.
-        // Startup retires these old tmux terminals without probing live panes.
+        // These were tmux rows; schema 42 interrupts them without probing.
         //
         // `DEFAULT 'launching'` on the added column is what backfills
         // those rows; it is repeated in the fresh-database DDL above so a
@@ -2736,6 +2726,10 @@ fn apply_schema(conn: &Connection, may_migrate: bool) -> anyhow::Result<()> {
         migrate_to_agent_host_kind(conn).context("migrating schema from version 40 to 41")?;
         version = 41;
     }
+    if version == 41 {
+        migrate_off_tmux_terminals(conn).context("migrating schema from version 41 to 42")?;
+        version = 42;
+    }
     if version == SCHEMA_VERSION {
         return Ok(());
     }
@@ -2745,57 +2739,201 @@ fn apply_schema(conn: &Connection, may_migrate: bool) -> anyhow::Result<()> {
     )
 }
 
-/// The `CHECK` on `sessions.terminal_kind` before schema 41, and after it.
-/// Every database at 40 has the first exactly once: it was created by the
-/// fresh schema with it, or rebuilt with it by the step to 34.
+/// The `CHECK` on `sessions.terminal_kind` before schema 41, from 41, and
+/// from 42. Every database at 40 has the first exactly once: it was created
+/// by the fresh schema with it, or rebuilt with it by the step to 34. Every
+/// database at 41 has the second exactly once, by the same reasoning one
+/// step later.
 const TERMINAL_KIND_CHECK_40: &str = "CHECK (terminal_kind IN ('tmux', 'host'))";
 const TERMINAL_KIND_CHECK_41: &str = "CHECK (terminal_kind IN ('tmux', 'host', 'agent_host'))";
+const TERMINAL_KIND_CHECK_42: &str = "CHECK (terminal_kind IN ('host', 'agent_host'))";
 
-/// Schema 41: let `sessions.terminal_kind` hold `'agent_host'`.
+/// The `sessions` table's `CREATE TABLE` text as SQLite stores it: the
+/// input [`replace_sessions_terminal_kind_check`] edits, and what the two
+/// steps that call it read to tell a rewound fixture from a real database.
+fn sessions_table_ddl(conn: &Connection) -> anyhow::Result<String> {
+    conn.query_row(
+        "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'sessions'",
+        [],
+        |row| row.get(0),
+    )
+    .context("reading the sessions table's definition")
+}
+
+/// Rebuild `sessions` with the `CHECK` on `terminal_kind` replaced, `from`
+/// becoming `to`, keeping every row; the caller's transaction holds it
+/// together with the schema stamp. Shared by the steps to 41 and 42, the
+/// two that changed which kinds the column admits; nothing else uses it.
 ///
 /// SQLite cannot alter a column's `CHECK`, so the table is rebuilt the way
-/// the step to 34 rebuilt it: renamed aside, created again, every row
-/// copied, the old one dropped and its trigger recreated, in one
-/// transaction. The new table's DDL is the old one's own text with only
-/// the `CHECK` replaced, so the columns that later steps appended with
-/// `ALTER TABLE` keep their order and `SELECT *` copies each row whole.
+/// the step to 34 rebuilt it: renamed aside (`sessions_before_<schema>`),
+/// created again, every row copied, the old one dropped and the
+/// notification trigger recreated. The trigger is dropped first because a
+/// rename would carry it to the table aside, whose drop would then take it
+/// along; the notification rows themselves are never touched. The new
+/// table's DDL is the old one's own text with only the `CHECK` replaced, so
+/// the columns that later steps appended with `ALTER TABLE` keep their
+/// order and `SELECT *` copies each row whole.
 ///
-/// A table that already allows the kind (a test fixture that rewound only
-/// the version stamp of a current database) is left as it is and only the
-/// stamp moves; a table with neither `CHECK` is refused rather than guessed
-/// at.
-fn migrate_to_agent_host_kind(conn: &Connection) -> anyhow::Result<()> {
-    let tx = conn.unchecked_transaction()?;
-    let ddl: String = tx
-        .query_row(
-            "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'sessions'",
-            [],
-            |row| row.get(0),
-        )
-        .context("reading the sessions table's definition")?;
-    if ddl.contains(TERMINAL_KIND_CHECK_41) {
-        tx.pragma_update(None, "user_version", 41)?;
-        return tx.commit().context("committing the schema stamp");
-    }
-    if ddl.matches(TERMINAL_KIND_CHECK_40).count() != 1 {
+/// A table that does not have `from` exactly once is refused rather than
+/// guessed at: it is not one a build at the previous schema wrote. The copy
+/// checks every row against `to`, so a row the narrowed `CHECK` refuses
+/// fails the step instead of being dropped.
+fn replace_sessions_terminal_kind_check(
+    conn: &Connection,
+    ddl: &str,
+    from: &str,
+    to: &str,
+    schema: i64,
+) -> anyhow::Result<()> {
+    if ddl.matches(from).count() != 1 {
         anyhow::bail!(
             "the sessions table does not have the terminal kind check this step replaces; \
              refusing to rebuild a table this build did not write"
         );
     }
-    let rebuilt = ddl.replacen(TERMINAL_KIND_CHECK_40, TERMINAL_KIND_CHECK_41, 1);
-    tx.execute_batch(&format!(
+    let rebuilt = ddl.replacen(from, to, 1);
+    let aside = format!("sessions_before_{schema}");
+    conn.execute_batch(&format!(
         "DROP TRIGGER IF EXISTS session_notifications_follow_sessions;
-         ALTER TABLE sessions RENAME TO sessions_before_41;
+         ALTER TABLE sessions RENAME TO {aside};
          {rebuilt};
-         INSERT INTO sessions SELECT * FROM sessions_before_41;
-         DROP TABLE sessions_before_41;
+         INSERT INTO sessions SELECT * FROM {aside};
+         DROP TABLE {aside};
          CREATE TRIGGER session_notifications_follow_sessions
              AFTER DELETE ON sessions
              BEGIN DELETE FROM session_notifications WHERE session_id = OLD.id; END;"
     ))
-    .context("rebuilding the sessions table to allow agent hosts")?;
+    .context("rebuilding the sessions table")
+}
+
+/// Schema 41: let `sessions.terminal_kind` hold `'agent_host'`, by
+/// rebuilding the table ([`replace_sessions_terminal_kind_check`]) in one
+/// transaction with the stamp.
+///
+/// A table that already allows the kind, or already has schema 42's
+/// narrower `CHECK` (a test fixture that rewound only the version stamp of
+/// a current database), is left as it is and only the stamp moves; a table
+/// with none of those `CHECK`s is refused rather than guessed at.
+fn migrate_to_agent_host_kind(conn: &Connection) -> anyhow::Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    let ddl = sessions_table_ddl(&tx)?;
+    if ddl.contains(TERMINAL_KIND_CHECK_41) || ddl.contains(TERMINAL_KIND_CHECK_42) {
+        tx.pragma_update(None, "user_version", 41)?;
+        return tx.commit().context("committing the schema stamp");
+    }
+    replace_sessions_terminal_kind_check(
+        &tx,
+        &ddl,
+        TERMINAL_KIND_CHECK_40,
+        TERMINAL_KIND_CHECK_41,
+        41,
+    )
+    .context("allowing agent hosts")?;
     tx.pragma_update(None, "user_version", 41)?;
+    tx.commit().context("committing the migration")
+}
+
+/// The error a create retry replays when schema 42 settled its pending
+/// reservation `Failed`, after `session <id>`. A retry under that key gets
+/// this as a `Conflict`, the answer earlier releases gave a retry that took
+/// over a tmux launch, rather than a second launch in a terminal host.
+/// The session launcher shows it after "Not launched.", so it names what
+/// the user does next in plain words (R-0GZCQ) rather than the mechanism.
+const TMUX_CREATE_NOT_RETRIED: &str = " was still starting in an old tmux terminal when an \
+    earlier supervisor stopped. This release no longer uses tmux, so Farhelm didn't retry it. \
+    Start the session again";
+
+/// Schema 42: no row names a tmux terminal any more.
+///
+/// Releases before terminal hosts ran sessions in a private tmux server,
+/// and the releases that followed ended it at startup; every update now
+/// starts from one of those (the upgrade floor), so a `tmux` row describes
+/// a terminal no supervisor can reach. The step, one transaction with the
+/// stamp and touching nothing outside the database (R-ST22X), in this
+/// order:
+///
+/// 1. Settles every `Pending` create reservation of a `tmux` row, while its
+///    address is still there to read: `Created` when the row has a
+///    terminal address or a conversation report (the launch evidence
+///    reconciliation reads from a row), `Failed` as a `Conflict` otherwise,
+///    with [`TMUX_CREATE_NOT_RETRIED`]. Either way a retried create replays
+///    instead of taking the row over, so it never starts a second agent
+///    beside one an old launch may have started (R-VQ08N, R-FBJMY); left
+///    pending, an unconfirmed row would read as a host row nothing
+///    launched, and the retry would launch it.
+/// 2. Marks a still-live `tmux` row (launching, running, stop requested)
+///    [`LastOutcome::Interrupted`], in the encoding the store writes for it,
+///    as the reboot conversion does: nothing can say how it ended.
+/// 3. Rewrites every `tmux` row to `host` with an empty address: an old
+///    pane id is never looked up, and the session keeps its history,
+///    conversation and launch for a Restart or Delete.
+/// 4. Rebuilds `sessions` with `CHECK (terminal_kind IN ('host',
+///    'agent_host'))` ([`replace_sessions_terminal_kind_check`]).
+///
+/// `session_notifications` is left as it is, the `old_terminal` and
+/// `old_terminal_ended` rows earlier releases wrote included: their text is
+/// shown as stored, and no code reads their kind. A table that already has
+/// the narrowed `CHECK` (a fixture that rewound a current database's
+/// stamp) cannot hold a `tmux` row, so only the stamp moves.
+fn migrate_off_tmux_terminals(conn: &Connection) -> anyhow::Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    let ddl = sessions_table_ddl(&tx)?;
+    if ddl.contains(TERMINAL_KIND_CHECK_42) {
+        tx.pragma_update(None, "user_version", 42)?;
+        return tx.commit().context("committing the schema stamp");
+    }
+    let pending: Vec<(String, String, bool)> = tx
+        .prepare(
+            "SELECT r.intent_key, r.session_id, \
+                    s.terminal_address != '' OR s.conversation_source IS NOT NULL \
+             FROM create_reservations r JOIN sessions s ON s.id = r.session_id \
+             WHERE r.state = 'pending' AND s.terminal_kind = 'tmux'",
+        )?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<Result<_, _>>()
+        .context("reading the pending reservations of tmux rows")?;
+    for (intent_key, session_id, launched) in pending {
+        let outcome = if launched {
+            ReservationOutcome::Created
+        } else {
+            ReservationOutcome::Failed {
+                kind: farhelm_proto::ErrorKind::Conflict,
+                message: format!("session {session_id}{TMUX_CREATE_NOT_RETRIED}"),
+            }
+        };
+        let (state, error_kind, error_detail) = outcome.columns();
+        tx.execute(
+            "UPDATE create_reservations SET state = ?1, error_kind = ?2, error_detail = ?3 \
+             WHERE intent_key = ?4 AND state = 'pending'",
+            rusqlite::params![state, error_kind, error_detail, intent_key],
+        )
+        .context("settling a pending reservation of a tmux row")?;
+    }
+    let (state, exit_code, annotation, error_detail) = LastOutcome::Interrupted.columns();
+    tx.execute(
+        "UPDATE sessions SET outcome_state = ?1, exit_code = ?2, annotation = ?3, \
+         error_detail = ?4 \
+         WHERE terminal_kind = 'tmux' \
+         AND outcome_state IN ('launching', 'running', 'stop_requested')",
+        rusqlite::params![state, exit_code, annotation, error_detail],
+    )
+    .context("interrupting the live tmux rows")?;
+    tx.execute(
+        "UPDATE sessions SET terminal_kind = 'host', terminal_address = '' \
+         WHERE terminal_kind = 'tmux'",
+        [],
+    )
+    .context("rewriting the tmux rows as host rows")?;
+    replace_sessions_terminal_kind_check(
+        &tx,
+        &ddl,
+        TERMINAL_KIND_CHECK_41,
+        TERMINAL_KIND_CHECK_42,
+        42,
+    )
+    .context("narrowing the terminal kinds to hosts")?;
+    tx.pragma_update(None, "user_version", 42)?;
     tx.commit().context("committing the migration")
 }
 
@@ -3287,7 +3425,9 @@ fn read_session_columns(r: &rusqlite::Row<'_>) -> rusqlite::Result<SessionColumn
             cwd: r.get(2)?,
             launch: farhelm_proto::SessionLaunch::plain_command(""),
             terminal_address: r.get(3)?,
-            terminal_kind: TerminalKind::Tmux,
+            // A placeholder like `launch` and `outcome`: the raw kind is
+            // the tuple's fifth member, decoded by `decode_session_row`.
+            terminal_kind: TerminalKind::Host,
             outcome: LastOutcome::Launching,
             canonical_cwd: r.get(8)?,
             captured_conversation: r.get(9)?,
@@ -4825,7 +4965,7 @@ impl SessionStore {
     /// - the terminal address is emptied, because the relaunch has not
     ///   confirmed one yet. `terminal_kind` is KEPT: this spelling relaunches in the kind
     ///   the row already records. [`Self::begin_relaunch_named`] can write
-    ///   another, for a Restart that starts an old-kind row in a terminal
+    ///   another, for a Restart whose new launch runs in the other kind of
     ///   host; the prior kind is returned in [`PriorRun`] either
     ///   way, and an abort restores it with the address, so the address it
     ///   puts back is read as it was written ([`StoredSession::terminal_kind`]).
@@ -4870,12 +5010,12 @@ impl SessionStore {
     ///
     /// `kind`, when given, is the kind of terminal the new launch starts in,
     /// written in the same transaction as the generation (`None` keeps the
-    /// row's). A Restart of an old-kind row passes [`TerminalKind::Host`] here rather than at its confirmation, for
+    /// row's). A Restart passes its new launch's kind here rather than at its confirmation, for
     /// the reason a create writes its kind with its launching row: from the
     /// moment the generation is open a host may start for it, and a
     /// supervisor that dies before the confirmation must look for that
-    /// launch where it ran, by its host's tag, not for an old pane. The
-    /// previous kind rides in [`PriorRun`] for an abort to restore.
+    /// launch where it ran, by its host's tag. The previous kind rides in
+    /// [`PriorRun`] for an abort to restore.
     ///
     /// `replacement_launch`, when given, is Restart with's edited launch,
     /// stored as the session's launch in this same transaction. It has to be
@@ -5488,12 +5628,12 @@ impl SessionStore {
 
     /// Test fixture: record that session `id`'s agent terminal is of
     /// `kind`, at `address` as that kind reads it
-    /// ([`StoredSession::terminal_address`]: a host's socket name, or an
-    /// old tmux pane id).
+    /// ([`StoredSession::terminal_address`]: a terminal or agent host's
+    /// socket name).
     ///
     /// Production writes the kind with the launching row of the create
-    /// that starts the terminal; tests that need a row of the old kind, or
-    /// one whose address names a host they started themselves, set it here. Compiled only for tests and the `test-seams` feature so it cannot
+    /// that starts the terminal; tests that need a row whose address names
+    /// a host they started themselves set it here. Compiled only for tests and the `test-seams` feature so it cannot
     /// become a production way to change a row's kind.
     #[cfg(any(test, feature = "test-seams"))]
     pub async fn set_terminal_for_test(
@@ -6184,30 +6324,6 @@ impl SessionStore {
                     }
                     tx.commit()?;
                     Ok(changed > 0)
-                },
-            )
-            .await
-    }
-
-    /// Resolve every unresolved notification of `kind`, in every session.
-    ///
-    /// For the old-terminal warning (`NotificationKind::OldTerminal`), which
-    /// every startup resolves once it has ended the old terminals, since
-    /// nothing can run in one after that. One statement, so that a store
-    /// with many sessions pays for it once per start.
-    pub async fn resolve_notifications_of_kind(&self, kind: &str) -> anyhow::Result<()> {
-        let kind = kind.to_owned();
-        self.conn
-            .call(
-                "notification resolve task panicked",
-                move |conn: &mut Connection| -> anyhow::Result<()> {
-                    conn.execute(
-                        "UPDATE session_notifications SET resolved_at = ?2 \
-                         WHERE kind = ?1 AND resolved_at IS NULL",
-                        rusqlite::params![kind, now_unix()],
-                    )
-                    .context("resolving every notification of one kind")?;
-                    Ok(())
                 },
             )
             .await
@@ -7492,7 +7608,7 @@ mod tests {
                         resume_template: None,
                     },
                     terminal_address: "%0".to_string(),
-                    terminal_kind: TerminalKind::Tmux,
+                    terminal_kind: TerminalKind::Host,
                     outcome: LastOutcome::Running,
                     canonical_cwd: None,
                     captured_conversation: None,
@@ -8019,11 +8135,11 @@ mod tests {
     /// The upgrade path M3 owes every host that already ran M2: a
     /// schema-1 database must open in place, keep every session it held
     /// (nothing recreated, nothing dropped, no column silently lost), and
-    /// land its rows on the CONSERVATIVE outcome. `Launching` — not
-    /// `Running` — is the required answer: an M2-era row records nothing
-    /// about whether its agent was still alive, and adopting `Running`
-    /// would both lead reality and make the next reboot report these
-    /// sessions as interrupted on no evidence at all.
+    /// land its rows on the CONSERVATIVE outcome. Step 2 gives them
+    /// `Launching`, not `Running`: an M2-era row records nothing about
+    /// whether its agent was still alive. Every M2-era row ran in tmux, so
+    /// the ladder's last tmux step (schema 42) then interrupts them and
+    /// drops their pane ids, which is what a full open observes.
     ///
     /// `created_at` is asserted directly through SQL because
     /// `StoredSession` deliberately does not carry it — a migration that
@@ -8051,9 +8167,12 @@ mod tests {
         assert_eq!(rows[0].title, "title-s1");
         assert_eq!(rows[0].cwd, "/work/s1");
         assert_eq!(rows[0].invocation(), "agent --for s1");
-        assert_eq!(rows[0].terminal_address, "%0");
-        assert_eq!(rows[1].terminal_address, "%1");
-        assert!(rows.iter().all(|r| r.outcome == LastOutcome::Launching));
+        assert!(
+            rows.iter().all(|r| r.terminal_kind == TerminalKind::Host
+                && r.terminal_address.is_empty()
+                && r.outcome == LastOutcome::Interrupted),
+            "schema 42 left the tmux rows as interrupted host rows: {rows:?}"
+        );
         assert_eq!(
             store.boot_id().await.expect("boot id"),
             None,
@@ -9179,16 +9298,22 @@ mod tests {
     // Schema 32: the stored terminal kind
     // -----------------------------------------------------------------
 
-    /// Every session that existed before schema 32 runs in tmux, and the
-    /// upgrade must say so: a row that came out of the migration as anything
-    /// else, or not at all, would send a restarted supervisor looking for a
-    /// live agent in the wrong place.
+    /// Every session that existed before schema 32 ran in tmux, and the
+    /// upgrade must say so: a row that came out of the step as a host row
+    /// would have its tmux pane id read as a socket name, and schema 42,
+    /// which converts the tmux rows, would leave it alone.
+    ///
+    /// The step can only be watched through the rest of the ladder, which
+    /// ends at schema 42's conversion, so the conversion is what shows the
+    /// mark: had step 32 marked the rows `host`, step 42 would have kept the
+    /// running row's address and outcome.
     ///
     /// Specified: a schema-31 database holding a confirmed running session
-    /// and a not-yet-confirmed launching one migrates through version 32 to
-    /// [`SCHEMA_VERSION`] with both rows kept field for field and marked
-    /// [`TerminalKind::Tmux`], and a second open of the migrated database
-    /// reads the same rows.
+    /// (with an address) and a not-yet-confirmed launching one migrates
+    /// through version 32 to [`SCHEMA_VERSION`] with both rows kept field for
+    /// field except what schema 42 changes in a tmux row (stored `host`, no
+    /// address, interrupted, [`as_schema_42_leaves_tmux_rows`]), and a second
+    /// open of the migrated database reads the same rows.
     #[farhelm_testtrace::test]
     async fn terminal_kind_migration_marks_existing_sessions_tmux() {
         let (dir, store) = fresh_store().await;
@@ -9200,6 +9325,13 @@ mod tests {
             .unwrap();
         let mut before = store.load_all().await.unwrap();
         before.sort_by(|a, b| a.id.cmp(&b.id));
+        assert!(
+            before
+                .iter()
+                .any(|row| row.outcome == LastOutcome::Running && !row.terminal_address.is_empty()),
+            "the fixture premise: a running row with an address, which only a tmux row loses"
+        );
+        let expected = as_schema_42_leaves_tmux_rows(before, &["old-launching", "old-running"]);
         drop(store);
         {
             let conn = Connection::open(&path).unwrap();
@@ -9218,18 +9350,11 @@ mod tests {
             let reopened = SessionStore::open(&path, true).await.unwrap();
             let mut after = reopened.load_all().await.unwrap();
             after.sort_by(|a, b| a.id.cmp(&b.id));
-            assert_eq!(after, before, "the migration changes no session's fields");
-            assert!(
-                after
-                    .iter()
-                    .all(|row| row.terminal_kind == TerminalKind::Tmux),
-                "every pre-existing session is a tmux session: {after:?}"
+            assert_eq!(
+                after, expected,
+                "step 32 marked both rows tmux, which step 42 converted"
             );
             let conn = reopened.conn.lock();
-            // The stored values, not only the decoded ones: the decoder
-            // starts from a `Tmux` placeholder, so a decoded `Tmux` alone
-            // cannot tell the migration's value from a decoder that never
-            // read the column.
             let raw: Vec<String> = conn
                 .prepare("SELECT terminal_kind FROM sessions ORDER BY id")
                 .unwrap()
@@ -9237,7 +9362,7 @@ mod tests {
                 .unwrap()
                 .collect::<Result<_, _>>()
                 .unwrap();
-            assert_eq!(raw, vec!["tmux"; 2]);
+            assert_eq!(raw, vec!["host"; 2]);
             let version: i64 = conn
                 .query_row("PRAGMA user_version", [], |r| r.get(0))
                 .unwrap();
@@ -9246,14 +9371,15 @@ mod tests {
     }
 
     // -----------------------------------------------------------------
-    // Schema 41: agent hosts as a terminal kind
+    // Schemas 41 and 42: the terminal kind's CHECK, rewound for fixtures
     // -----------------------------------------------------------------
 
-    /// Rewrite the current `sessions` table at `path` to schema 40's shape
-    /// (its terminal kind `CHECK` without `'agent_host'`) and stamp the
-    /// database 40, the way the step to 41 rebuilds it in reverse.
-    fn rewind_to_schema_40(path: &Path) {
-        let conn = Connection::open(path).unwrap();
+    /// Rebuild the current `sessions` table on `conn` with `check` in place
+    /// of schema 42's terminal kind `CHECK`, and stamp the database
+    /// `version`: the way the steps to 41 and 42 rebuild it, in reverse.
+    /// A fresh database cannot hold a `tmux` row; one rewound to 40 or 41
+    /// can, which is how a fixture plants the rows an older build left.
+    fn rewind_terminal_kind_check(conn: &Connection, check: &str, version: i64) {
         let ddl: String = conn
             .query_row(
                 "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'sessions'",
@@ -9261,8 +9387,8 @@ mod tests {
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(ddl.matches(TERMINAL_KIND_CHECK_41).count(), 1, "{ddl}");
-        let older = ddl.replacen(TERMINAL_KIND_CHECK_41, TERMINAL_KIND_CHECK_40, 1);
+        assert_eq!(ddl.matches(TERMINAL_KIND_CHECK_42).count(), 1, "{ddl}");
+        let older = ddl.replacen(TERMINAL_KIND_CHECK_42, check, 1);
         conn.execute_batch(&format!(
             "BEGIN;
              DROP TRIGGER session_notifications_follow_sessions;
@@ -9273,10 +9399,67 @@ mod tests {
              CREATE TRIGGER session_notifications_follow_sessions
                  AFTER DELETE ON sessions
                  BEGIN DELETE FROM session_notifications WHERE session_id = OLD.id; END;
-             PRAGMA user_version = 40;
+             PRAGMA user_version = {version};
              COMMIT;"
         ))
         .unwrap();
+    }
+
+    /// Rewrite the current `sessions` table at `path` to schema 40's shape
+    /// (its terminal kind `CHECK` with `'tmux'` and without `'agent_host'`)
+    /// and stamp the database 40.
+    fn rewind_to_schema_40(path: &Path) {
+        rewind_terminal_kind_check(&Connection::open(path).unwrap(), TERMINAL_KIND_CHECK_40, 40);
+    }
+
+    /// Rewrite the current `sessions` table at `path` to schema 41's shape
+    /// (its terminal kind `CHECK` with `'tmux'` back) and stamp the
+    /// database 41.
+    fn rewind_to_schema_41(path: &Path) {
+        rewind_terminal_kind_check(&Connection::open(path).unwrap(), TERMINAL_KIND_CHECK_41, 41);
+    }
+
+    /// Mark the sessions `ids` at `path` as `tmux` rows, as an earlier
+    /// release wrote them, in a database rewound to a schema before 42
+    /// (a fresh one refuses the value).
+    fn mark_tmux_rows(path: &Path, ids: &[&str]) {
+        let conn = Connection::open(path).unwrap();
+        for id in ids {
+            let changed = conn
+                .execute(
+                    "UPDATE sessions SET terminal_kind = 'tmux' WHERE id = ?1",
+                    [id],
+                )
+                .unwrap();
+            assert_eq!(changed, 1, "the fixture premise: session {id} exists");
+        }
+    }
+
+    /// `rows` as schema 42 leaves them when the sessions `tmux` were `tmux`
+    /// rows before it: each of those a host row with no address, and
+    /// interrupted when it was launching, running or being stopped. The
+    /// expected state for a fixture that plants tmux rows below 42 and
+    /// opens the database at [`SCHEMA_VERSION`], since no open stops short
+    /// of the last step.
+    fn as_schema_42_leaves_tmux_rows(
+        rows: Vec<StoredSession>,
+        tmux: &[&str],
+    ) -> Vec<StoredSession> {
+        rows.into_iter()
+            .map(|mut row| {
+                if tmux.contains(&row.id.as_str()) {
+                    row.terminal_kind = TerminalKind::Host;
+                    row.terminal_address = String::new();
+                    if matches!(
+                        row.outcome,
+                        LastOutcome::Launching | LastOutcome::Running | LastOutcome::StopRequested
+                    ) {
+                        row.outcome = LastOutcome::Interrupted;
+                    }
+                }
+                row
+            })
+            .collect()
     }
 
     /// Why: a directly integrated agent's session is stored with the
@@ -9289,7 +9472,8 @@ mod tests {
     /// Specified: a schema-40 database refuses an `agent_host` row; holding
     /// a tmux and a host session, it is refused by a process without the
     /// state directory's claim and migrates to [`SCHEMA_VERSION`] for one
-    /// with it, keeping both rows field for field and ending with the same
+    /// with it, keeping both rows field for field (except what schema 42
+    /// changes in the tmux row) and ending with the same
     /// definition of every table, index and trigger as a fresh database;
     /// the migrated table then stores and reads back an `agent_host` row and
     /// still refuses a kind outside the vocabulary; a second open changes
@@ -9330,6 +9514,8 @@ mod tests {
         };
         let current = definitions(&Connection::open(&path).unwrap());
         rewind_to_schema_40(&path);
+        mark_tmux_rows(&path, &["tmux-running"]);
+        let before = as_schema_42_leaves_tmux_rows(before, &["tmux-running"]);
         {
             let conn = Connection::open(&path).unwrap();
             conn.execute(
@@ -9399,6 +9585,260 @@ mod tests {
     }
 
     // -----------------------------------------------------------------
+    // Schema 42: no tmux rows
+    // -----------------------------------------------------------------
+
+    /// Why: schema 42 removes the last stored trace of earlier releases'
+    /// tmux terminals, and it does so by rewriting rows and settling create
+    /// reservations, the two things a keyed create retry reads to decide
+    /// whether to launch (R-HSF8C, R-FBJMY). Settled the wrong way, or after
+    /// the address it reads was cleared, a pending reservation would let a
+    /// retry launch a second agent, or replay a session that never ran; a
+    /// lost row, notification or trigger would lose history the maintainer
+    /// chose to keep (R-2Q321). The step also rebuilds `sessions`, the kind
+    /// of migration that loses a row or a column's position when it goes
+    /// wrong, and the version bump is what fences a build at 41 off a
+    /// database it would misread (R-BPV4V).
+    ///
+    /// Specified: a schema-41 database holding `tmux` rows (a pending
+    /// create confirmed by its address, one confirmed only by a
+    /// conversation report, one with neither, an exited row with an
+    /// address, a running row with an address), a running `host` row with a
+    /// pending reservation and a running `agent_host` row, and resolved and
+    /// unresolved `old_terminal` and `old_terminal_ended` notifications, is
+    /// refused by a process without the state directory's claim, and for
+    /// one with it opens at [`SCHEMA_VERSION`] with:
+    /// - the pending reservations of the two confirmed tmux rows `Created`,
+    ///   the unconfirmed one's `Failed` as a `Conflict` naming its session
+    ///   and the old terminal and telling the user to create it again, and
+    ///   the host row's still `Pending`;
+    /// - every tmux row a `host` row with no address, the live ones
+    ///   interrupted and the exited one still exited with its code, and the
+    ///   host and agent host rows unchanged, every other field kept
+    ///   ([`as_schema_42_leaves_tmux_rows`]);
+    /// - every notification row byte for byte as it was, readable through
+    ///   the store with its text and resolved flag;
+    /// - the same definition of every table, index and trigger as a fresh
+    ///   database, so `tmux` is refused as a kind and the trigger still
+    ///   deletes a session's notifications with it;
+    ///
+    /// and a second open changes nothing.
+    #[farhelm_testtrace::test]
+    async fn schema_42_settles_and_rewrites_the_tmux_rows_and_keeps_the_rest() {
+        let (dir, store) = fresh_store().await;
+        let path = dir.path().join("supervisor.db");
+        let claim = |key: &str| IntentClaim {
+            intent_key: key.to_string(),
+            fingerprint: format!("fp-{key}"),
+            dedup_scope: DedupScope::SessionLifetime,
+        };
+        for (id, key) in [
+            ("tmux-by-address", "address-key"),
+            ("tmux-by-report", "report-key"),
+            ("tmux-unconfirmed", "unconfirmed-key"),
+        ] {
+            store
+                .insert_session(launching_row(id), Some(claim(key)))
+                .await
+                .unwrap();
+        }
+        let mut exited = launching_row("tmux-exited");
+        exited.terminal_address = "%2".to_string();
+        exited.outcome = LastOutcome::Exited {
+            exit_code: Some(3),
+            annotation: None,
+        };
+        store.insert_session(exited, None).await.unwrap();
+        let mut live = launching_row("tmux-live");
+        live.terminal_address = "%3".to_string();
+        live.outcome = LastOutcome::Running;
+        store.insert_session(live, None).await.unwrap();
+        let mut host = launching_row("host-running");
+        host.terminal_address = "abcd2345".to_string();
+        host.outcome = LastOutcome::Running;
+        store
+            .insert_session(host, Some(claim("host-key")))
+            .await
+            .unwrap();
+        let mut agent = launching_row("agent-running");
+        agent.terminal_kind = TerminalKind::AgentHost;
+        agent.terminal_address = "efgh6789".to_string();
+        agent.outcome = LastOutcome::Running;
+        store.insert_session(agent, None).await.unwrap();
+        // What a crashed create left before its confirmation: an address
+        // recorded with no confirmation, and a report that arrived first.
+        store
+            .conn
+            .lock()
+            .execute_batch(
+                "UPDATE sessions SET terminal_address = '%1' WHERE id = 'tmux-by-address';
+                 UPDATE sessions SET conversation_source = 'hook' WHERE id = 'tmux-by-report';",
+            )
+            .unwrap();
+        let mut before = store.load_all().await.unwrap();
+        before.sort_by(|a, b| a.id.cmp(&b.id));
+        assert_eq!(
+            store.pending_reservations().await.unwrap().len(),
+            4,
+            "the fixture premise: four pending reservations"
+        );
+        let tmux = [
+            "tmux-by-address",
+            "tmux-by-report",
+            "tmux-exited",
+            "tmux-live",
+            "tmux-unconfirmed",
+        ];
+        let expected = as_schema_42_leaves_tmux_rows(before, &tmux);
+        drop(store);
+        let definitions = |conn: &Connection| -> Vec<(String, String, Option<String>)> {
+            conn.prepare(
+                "SELECT type, name, sql FROM sqlite_schema \
+                 WHERE name NOT GLOB 'sqlite_stat[0-9]*' ORDER BY type, name",
+            )
+            .unwrap()
+            .query_map([], |r| {
+                let sql: Option<String> = r.get(2)?;
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    sql.map(|sql| sql.split_whitespace().collect::<Vec<_>>().join(" ")),
+                ))
+            })
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+        };
+        let current = definitions(&Connection::open(&path).unwrap());
+        rewind_to_schema_41(&path);
+        mark_tmux_rows(&path, &tmux);
+        // Every column, so a migration that reset a generation or a
+        // recorded time would show here too.
+        type NotificationRow = (String, i64, String, i64, i64, String, Option<i64>);
+        let notifications = |conn: &Connection| -> Vec<NotificationRow> {
+            conn.prepare(
+                "SELECT session_id, seq, kind, generation, recorded_at, text, resolved_at \
+                 FROM session_notifications ORDER BY session_id, seq",
+            )
+            .unwrap()
+            .query_map([], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                ))
+            })
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+        };
+        let notifications_before = {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "INSERT INTO session_notifications
+                     (session_id, seq, kind, generation, recorded_at, text, resolved_at)
+                 VALUES
+                     ('tmux-exited', 1, 'old_terminal', 0, 10, 'an old warning', 20),
+                     ('tmux-exited', 2, 'old_terminal_ended', 0, 30, 'an old notice', NULL),
+                     ('tmux-live', 1, 'old_terminal', 2, 40, 'an open warning', NULL);",
+            )
+            .unwrap();
+            notifications(&conn)
+        };
+
+        let err = SessionStore::open(&path, false)
+            .await
+            .expect_err("a process without the claim must not migrate");
+        assert!(
+            format!("{err:#}").contains("schema version 41"),
+            "the refusal names the version it found: {err:#}"
+        );
+
+        for _ in 0..2 {
+            let reopened = SessionStore::open(&path, true).await.unwrap();
+            let outcome = |key: &'static str| {
+                let reopened = &reopened;
+                async move {
+                    reopened
+                        .reservation(key)
+                        .await
+                        .unwrap()
+                        .unwrap_or_else(|| panic!("reservation {key} is kept"))
+                        .outcome
+                }
+            };
+            assert_eq!(outcome("address-key").await, ReservationOutcome::Created);
+            assert_eq!(outcome("report-key").await, ReservationOutcome::Created);
+            match outcome("unconfirmed-key").await {
+                ReservationOutcome::Failed { kind, message } => {
+                    assert_eq!(kind, farhelm_proto::ErrorKind::Conflict);
+                    assert!(
+                        message.contains("session tmux-unconfirmed")
+                            && message.contains("old tmux terminal")
+                            && message.ends_with(". Start the session again"),
+                        "{message}"
+                    );
+                }
+                other => panic!("the unconfirmed create must be refused: {other:?}"),
+            }
+            assert_eq!(outcome("host-key").await, ReservationOutcome::Pending);
+
+            let mut after = reopened.load_all().await.unwrap();
+            after.sort_by(|a, b| a.id.cmp(&b.id));
+            assert_eq!(
+                after, expected,
+                "only the tmux rows change, as schema 42 says"
+            );
+            assert_eq!(
+                reopened
+                    .session_notification_records("tmux-exited")
+                    .await
+                    .unwrap()
+                    .iter()
+                    .map(|n| (n.notification.text.as_str(), n.notification.resolved))
+                    .collect::<Vec<_>>(),
+                vec![("an old notice", false), ("an old warning", true)],
+                "an old notification still loads with its text and resolved flag"
+            );
+            let conn = reopened.conn.lock();
+            let version: i64 = conn
+                .query_row("PRAGMA user_version", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(version, SCHEMA_VERSION);
+            assert_eq!(notifications(&conn), notifications_before);
+            assert_eq!(
+                definitions(&conn),
+                current,
+                "the rebuilt schema is the fresh one"
+            );
+            conn.execute(
+                "UPDATE sessions SET terminal_kind = 'tmux' WHERE id = 'host-running'",
+                [],
+            )
+            .expect_err("the narrowed CHECK refuses a tmux row");
+        }
+
+        let conn = Connection::open(&path).unwrap();
+        conn.execute("DELETE FROM sessions WHERE id = 'tmux-exited'", [])
+            .unwrap();
+        let left: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM session_notifications WHERE session_id = 'tmux-exited'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            left, 0,
+            "the rebuilt table still deletes a session's notifications with it"
+        );
+    }
+
+    // -----------------------------------------------------------------
     // Schema 33: the marker that host terminals can be turned on
     // -----------------------------------------------------------------
 
@@ -9413,7 +9853,8 @@ mod tests {
     /// socket name in `pane`), one stamped 32 and the other 33, both open at
     /// [`SCHEMA_VERSION`] with every row kept field for field and the same
     /// definition of every table, index and trigger, so the 32-to-33 step
-    /// adds nothing to what the later steps do; a second open reads the
+    /// adds nothing to what the later steps do (the tmux row changed only
+    /// as schema 42 changes one); a second open reads the
     /// same; a process that does not hold the state directory's claim
     /// refuses to take the schema-32 copy anywhere, as for any other step.
     /// (Since schema 34 rebuilds `sessions`, the step can no longer be
@@ -9448,11 +9889,16 @@ mod tests {
         let at_32 = dir.path().join("at-32.db");
         {
             let conn = Connection::open(&at_33).unwrap();
+            rewind_terminal_kind_check(&conn, TERMINAL_KIND_CHECK_40, 33);
             restore_pre_v34_terminal_columns(&conn);
             conn.execute_batch("PRAGMA user_version = 33;").unwrap();
-            conn.execute("VACUUM INTO ?1", [at_32.to_str().unwrap()])
-                .unwrap();
         }
+        mark_tmux_rows(&at_33, &["tmux-running"]);
+        let before = as_schema_42_leaves_tmux_rows(before, &["tmux-running"]);
+        Connection::open(&at_33)
+            .unwrap()
+            .execute("VACUUM INTO ?1", [at_32.to_str().unwrap()])
+            .unwrap();
         Connection::open(&at_32)
             .unwrap()
             .execute_batch("PRAGMA user_version = 32;")
@@ -9492,7 +9938,9 @@ mod tests {
     // -----------------------------------------------------------------
 
     /// Build a schema-33 database at `path` holding the rows schema 34 has
-    /// to carry across, and return them as this build reads them.
+    /// to carry across, and return them as this build reads them once the
+    /// whole ladder ran (the tmux rows as schema 42 leaves them,
+    /// [`as_schema_42_leaves_tmux_rows`]).
     ///
     /// The rows: a running tmux session (pane `%3`), a tmux session whose
     /// launch is unconfirmed (no pane, a pending reservation keyed
@@ -9544,8 +9992,13 @@ mod tests {
         )
         .unwrap();
         conn.execute_batch(V33_TERMINAL_TABLES).unwrap();
-        conn.execute_batch("PRAGMA user_version = 33;").unwrap();
-        rows
+        conn.execute_batch(
+            "UPDATE sessions SET terminal_kind = 'tmux' \
+             WHERE id IN ('tmux-running', 'tmux-launching');
+             PRAGMA user_version = 33;",
+        )
+        .unwrap();
+        as_schema_42_leaves_tmux_rows(rows, &["tmux-running", "tmux-launching"])
     }
 
     /// Rebuild a current database's `sessions` and `create_reservations` in
@@ -9652,10 +10105,12 @@ mod tests {
     /// trigger that deletes a session's notifications with it.
     ///
     /// Specified: a schema-33 database ([`plant_v33_terminal_rows`]) opens at
-    /// version 34 with every session field for field as before, its address
-    /// being the old `pane` (a tmux pane id, an empty one, a socket name);
+    /// [`SCHEMA_VERSION`] with every session field for field as before, its
+    /// address being the old `pane` (a socket name), except what schema 42
+    /// changes in the tmux rows (no address, interrupted);
     /// neither `sessions` nor `create_reservations` has a `tmux_name` column
-    /// and `sessions` has no `pane`; both reservations read back unchanged;
+    /// and `sessions` has no `pane`; both reservations keep their fingerprint
+    /// and session, the pending one settled by schema 42;
     /// the columns and indexes are those of a fresh database; the host session's notification survives the upgrade
     /// and disappears when its session is deleted; and a second open
     /// reads the same rows.
@@ -9712,8 +10167,8 @@ mod tests {
                     .collect::<Vec<_>>(),
                 vec![
                     ("host-running", TerminalKind::Host, "abcd2345"),
-                    ("tmux-launching", TerminalKind::Tmux, ""),
-                    ("tmux-running", TerminalKind::Tmux, "%3"),
+                    ("tmux-launching", TerminalKind::Host, ""),
+                    ("tmux-running", TerminalKind::Host, ""),
                 ]
             );
             for key in ["pending-key", "refused-key"] {
@@ -9726,10 +10181,9 @@ mod tests {
                     "reservation {key}"
                 );
             }
-            assert_eq!(
-                store.pending_reservations().await.unwrap().len(),
-                1,
-                "the pending reservation is still pending"
+            assert!(
+                store.pending_reservations().await.unwrap().is_empty(),
+                "schema 42 settled the unconfirmed tmux row's pending reservation"
             );
             drop(store);
             assert!(!column_names(&path, "sessions").contains(&"tmux_name".to_string()));
@@ -9954,24 +10408,24 @@ mod tests {
         assert_eq!(restored.terminal_kind, TerminalKind::Host);
     }
 
-    /// A relaunch that starts an old-kind (tmux) row in a terminal host
-    /// writes the host kind with its generation, and an abort puts the tmux
-    /// kind back with the old pane id.
+    /// A relaunch into the other kind of host writes the new kind with its
+    /// generation, and an abort puts the old kind back with the old address.
     ///
-    /// Why: a Restart of an old-kind row (its tmux terminal ended at
-    /// startup) starts its new launch in a host, and from the generation
-    /// claim on a supervisor that dies must look for that launch by its
-    /// host's tag, so the kind cannot wait for the confirmation; but a
-    /// restart that fails definitively restores the old pane id, which a
-    /// host row would read as a socket name. Specified: a running tmux row with pane `%7`, relaunched
-    /// with `Some(Host)`, reads as a host row with an empty pane at the next
-    /// generation, and its claim's prior run says tmux; aborting restores
-    /// `%7` under the tmux kind. A relaunch with `None` keeps the kind.
+    /// Why: from the generation claim on, a supervisor that dies must look
+    /// for the new launch where it runs (a terminal host by its tag, an
+    /// agent host in the agent socket directory), so the kind cannot wait
+    /// for the confirmation; but a restart that fails definitively restores
+    /// the old address, which must then be read in the directory of the kind
+    /// that wrote it (R-D2PVJ). Specified: a running host row with socket
+    /// `abcd2345`, relaunched with `Some(AgentHost)`, reads as an agent host
+    /// row with an empty address at the next generation, and its claim's
+    /// prior run says host; aborting restores `abcd2345` under the host kind.
+    /// A relaunch with `None` keeps the kind.
     #[farhelm_testtrace::test]
-    async fn a_relaunch_into_a_host_writes_the_kind_and_an_abort_restores_tmux() {
+    async fn a_relaunch_into_another_kind_writes_it_and_an_abort_restores_the_old_one() {
         let (_dir, store) = fresh_store().await;
         let mut row = launching_row("moving");
-        row.terminal_address = "%7".to_string();
+        row.terminal_address = "abcd2345".to_string();
         row.outcome = LastOutcome::Running;
         store.insert_session(row, None).await.unwrap();
         let basis = || OfferBasis {
@@ -9985,7 +10439,7 @@ mod tests {
                 basis(),
                 false,
                 false,
-                Some(TerminalKind::Host),
+                Some(TerminalKind::AgentHost),
                 None,
             )
             .await
@@ -9993,8 +10447,8 @@ mod tests {
         else {
             panic!("the relaunch must be claimed");
         };
-        assert_eq!(claim.prior.terminal_kind, TerminalKind::Tmux);
-        assert_eq!(claim.prior.terminal_address, "%7");
+        assert_eq!(claim.prior.terminal_kind, TerminalKind::Host);
+        assert_eq!(claim.prior.terminal_address, "abcd2345");
         let moving = store.session("moving").await.unwrap().unwrap();
         assert_eq!(
             (
@@ -10002,7 +10456,7 @@ mod tests {
                 moving.terminal_address.as_str(),
                 moving.generation
             ),
-            (TerminalKind::Host, "", claim.generation)
+            (TerminalKind::AgentHost, "", claim.generation)
         );
 
         assert!(
@@ -10014,7 +10468,7 @@ mod tests {
         let restored = store.session("moving").await.unwrap().unwrap();
         assert_eq!(
             (restored.terminal_kind, restored.terminal_address.as_str()),
-            (TerminalKind::Tmux, "%7")
+            (TerminalKind::Host, "abcd2345")
         );
 
         let RelaunchDecision::Claimed(_) = store
@@ -10031,7 +10485,7 @@ mod tests {
                 .unwrap()
                 .unwrap()
                 .terminal_kind,
-            TerminalKind::Tmux,
+            TerminalKind::Host,
             "no kind keeps the row's"
         );
     }
@@ -10620,7 +11074,12 @@ mod tests {
         }
         let migrated = SessionStore::open(&path, true).await.unwrap();
         let after = migrated.session("old-boot-proof").await.unwrap().unwrap();
-        assert_eq!(after, before);
+        // Dropping `terminal_kind` makes step 32 re-add it as `tmux`, the
+        // kind every pre-32 row had, so schema 42 then converts the row.
+        assert_eq!(
+            vec![after.clone()],
+            as_schema_42_leaves_tmux_rows(vec![before], &["old-boot-proof"])
+        );
         assert!(!after.launch_boot_ended);
         drop(migrated);
         let reopened = SessionStore::open(&path, true).await.unwrap();
@@ -11121,7 +11580,7 @@ mod tests {
                         resume_template: None,
                     },
                     terminal_address: String::new(),
-                    terminal_kind: TerminalKind::Tmux,
+                    terminal_kind: TerminalKind::Host,
                     outcome: LastOutcome::Launching,
                     canonical_cwd: None,
                     captured_conversation: None,
@@ -11184,7 +11643,7 @@ mod tests {
                         resume_template: None,
                     },
                     terminal_address: String::new(),
-                    terminal_kind: TerminalKind::Tmux,
+                    terminal_kind: TerminalKind::Host,
                     outcome: LastOutcome::Launching,
                     canonical_cwd: None,
                     captured_conversation: None,
@@ -11827,7 +12286,7 @@ mod tests {
                         resume_template: None,
                     },
                     terminal_address: "%3".to_string(),
-                    terminal_kind: TerminalKind::Tmux,
+                    terminal_kind: TerminalKind::Host,
                     outcome: LastOutcome::Running,
                     canonical_cwd: None,
                     captured_conversation: None,
@@ -11909,7 +12368,7 @@ mod tests {
                     cwd: "/tmp/work".to_string(),
                     launch: session_launch.clone(),
                     terminal_address: "%3".to_string(),
-                    terminal_kind: TerminalKind::Tmux,
+                    terminal_kind: TerminalKind::Host,
                     outcome: LastOutcome::Running,
                     canonical_cwd: Some("/tmp/work".to_string()),
                     captured_conversation: Some("conversation-7".to_string()),
@@ -12056,7 +12515,7 @@ mod tests {
                         cwd: "/tmp/work".to_string(),
                         launch: session_launch.clone(),
                         terminal_address: String::new(),
-                        terminal_kind: TerminalKind::Tmux,
+                        terminal_kind: TerminalKind::Host,
                         outcome: LastOutcome::Exited {
                             exit_code: Some(0),
                             annotation: None,
@@ -13129,7 +13588,7 @@ mod tests {
                         resume_template: None,
                     },
                     terminal_address: "%0".to_string(),
-                    terminal_kind: TerminalKind::Tmux,
+                    terminal_kind: TerminalKind::Host,
                     outcome: LastOutcome::Running,
                     canonical_cwd: None,
                     captured_conversation: None,
@@ -13208,7 +13667,7 @@ mod tests {
             cwd: "/tmp/work".to_string(),
             launch: legacy_launch("agent", farhelm_proto::AgentKind::Generic, None),
             terminal_address: String::new(),
-            terminal_kind: TerminalKind::Tmux,
+            terminal_kind: TerminalKind::Host,
             outcome: LastOutcome::Launching,
             captured_conversation: None,
             generation: 0,
@@ -14851,52 +15310,52 @@ mod tests {
                 .unwrap()
         };
 
-        insert_reserved(&store, "tmux-crash", "tmux-crash", "fp").await;
-        assert_eq!(stored_kind("tmux-crash"), "tmux", "the fixture premise");
-        let mut host_retry = launching_row("tmux-crash");
-        host_retry.terminal_kind = TerminalKind::Host;
+        insert_reserved(&store, "host-crash", "host-crash", "fp").await;
+        assert_eq!(stored_kind("host-crash"), "host", "the fixture premise");
+        let mut agent_retry = launching_row("host-crash");
+        agent_retry.terminal_kind = TerminalKind::AgentHost;
         assert_eq!(
             store
-                .restart_pending_launch(host_retry, "tmux-crash")
+                .restart_pending_launch(agent_retry, "host-crash")
                 .await
                 .unwrap(),
             RetryClaim::Launched
         );
-        assert_eq!(stored_kind("tmux-crash"), "tmux");
+        assert_eq!(stored_kind("host-crash"), "host");
         assert_eq!(
-            store.session("tmux-crash").await.unwrap().unwrap().outcome,
+            store.session("host-crash").await.unwrap().unwrap().outcome,
             LastOutcome::Launching,
             "the refused takeover leaves the crashed attempt's row alone"
         );
 
-        insert_reserved(&store, "host-crash", "host-crash", "fp").await;
+        insert_reserved(&store, "agent-crash", "agent-crash", "fp").await;
         store
             .conn
             .lock()
             .execute(
-                "UPDATE sessions SET terminal_kind = 'host' WHERE id = 'host-crash'",
+                "UPDATE sessions SET terminal_kind = 'agent_host' WHERE id = 'agent-crash'",
                 [],
             )
             .unwrap();
         assert_eq!(
             store
-                .restart_pending_launch(launching_row("host-crash"), "host-crash")
+                .restart_pending_launch(launching_row("agent-crash"), "agent-crash")
                 .await
                 .unwrap(),
             RetryClaim::Launched
         );
-        assert_eq!(stored_kind("host-crash"), "host");
+        assert_eq!(stored_kind("agent-crash"), "agent_host");
 
-        let mut same_kind = launching_row("host-crash");
-        same_kind.terminal_kind = TerminalKind::Host;
+        let mut same_kind = launching_row("agent-crash");
+        same_kind.terminal_kind = TerminalKind::AgentHost;
         assert!(matches!(
             store
-                .restart_pending_launch(same_kind, "host-crash")
+                .restart_pending_launch(same_kind, "agent-crash")
                 .await
                 .unwrap(),
             RetryClaim::Acquired { .. }
         ));
-        assert_eq!(stored_kind("host-crash"), "host");
+        assert_eq!(stored_kind("agent-crash"), "agent_host");
     }
 
     /// PLAN_M6.md's pagination promises a total order over STABLE columns
@@ -15201,7 +15660,7 @@ mod tests {
                         resume_template: Some(template.clone()),
                     },
                     terminal_address: String::new(),
-                    terminal_kind: TerminalKind::Tmux,
+                    terminal_kind: TerminalKind::Host,
                     outcome: LastOutcome::Launching,
                     canonical_cwd: Some("/tmp/work".to_string()),
                     captured_conversation: None,
@@ -15766,7 +16225,7 @@ mod tests {
                         resume_template: Some(template.clone()),
                     },
                     terminal_address: "%0".to_string(),
-                    terminal_kind: TerminalKind::Tmux,
+                    terminal_kind: TerminalKind::Host,
                     outcome: LastOutcome::Running,
                     canonical_cwd: None,
                     captured_conversation: None,
@@ -17173,7 +17632,8 @@ mod tests {
     /// This matters because the ladder still passes through the historical
     /// version-8 catalog shape before version 15 drops it, and the
     /// version-8 source columns before version 25 drops them. The session's
-    /// other metadata must survive every transition.
+    /// other metadata must survive every transition; its running outcome
+    /// becomes interrupted at schema 42, as every live tmux row's does.
     #[farhelm_testtrace::test]
     async fn the_full_migration_preserves_v7_sessions_and_drops_the_catalog() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -17187,7 +17647,7 @@ mod tests {
         assert_eq!(rows[0].title, "title-s1");
         assert_eq!(rows[0].invocation(), "claude");
         assert_eq!(rows[0].agent_kind(), farhelm_proto::AgentKind::Claude);
-        assert_eq!(rows[0].outcome, LastOutcome::Running);
+        assert_eq!(rows[0].outcome, LastOutcome::Interrupted);
         let conn = Connection::open(&path).expect("inspect migrated schema");
         let profile_tables: i64 = conn
             .query_row(
@@ -17302,7 +17762,7 @@ mod tests {
                 resume_template: None,
             },
             terminal_address: String::new(),
-            terminal_kind: TerminalKind::Tmux,
+            terminal_kind: TerminalKind::Host,
             outcome: LastOutcome::Launching,
             canonical_cwd: None,
             captured_conversation: None,

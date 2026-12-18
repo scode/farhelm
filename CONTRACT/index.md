@@ -236,12 +236,12 @@ reason = "80 rule summaries come to 11.5 KB, over the 5.0 KB summary cap for a p
 [[allowance]]
 file = "CONTRACT/durability-and-upgrades.md"
 kind = "size"
-reason = "66 rules spanning restarts, reboots, mixed versions, the upgrade floor, legacy sessions and old terminals; 37.3 KB, over the 25 KB part budget"
+reason = "53 rules spanning restarts, reboots, mixed versions, the upgrade floor, legacy sessions and the terminal kind; 33.0 KB, over the 25 KB part budget"
 
 [[allowance]]
 file = "CONTRACT/durability-and-upgrades.md"
 kind = "summary"
-reason = "66 rule summaries come to 10.3 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
+reason = "53 rule summaries come to 8.8 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
 
 [[allowance]]
 file = "CONTRACT/environments-containers.md"

@@ -58,7 +58,7 @@ struct HostStack {
     state: PathBuf,
     /// A `FARHELM_TMUX` for the supervisor's own environment, read at each
     /// start: the program a test wants it handed, as a unit an earlier
-    /// release rendered still hands it one. Set on the child only, never on the test process.
+    /// release rendered may still hand it one. Set on the child only, never on the test process.
     tmux_env: Option<PathBuf>,
     root: farhelm_teststate::TestDir,
     work: farhelm_teststate::TestDir,
@@ -447,9 +447,8 @@ fn write_recording_tmux(path: &Path, log: &Path) {
 /// session, even when its environment names one.
 ///
 /// Why: the supervisor drives no tmux, yet a unit an earlier release
-/// rendered keeps setting `FARHELM_TMUX` until it is rendered again
-/// (R-VBZGK), so a path that still asked tmux would
-/// run that program.
+/// rendered may still set `FARHELM_TMUX` until it is rendered again, so a
+/// path that still asked tmux would run that program.
 /// Every per-session path used to ask tmux for every session (the
 /// listing, a session's details, a tab lookup, the ticker's passes and its
 /// pane-death client, Delete, shutdown), so this drives each of them. The

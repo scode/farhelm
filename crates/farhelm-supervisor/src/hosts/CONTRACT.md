@@ -74,7 +74,7 @@ part. Agent hosts (`crates/agent-host`) keep their sockets in a directory of the
 **Starting a host**
 
 - R-12JQZ: The supervisor creates every terminal (agent and tab) in a terminal host, and a directly integrated agent in
-  an agent host, and never starts a tmux server; one an earlier supervisor left is ended at startup.
+  an agent host, and never starts a tmux server.
 - R-E26KG: A host is started from the supervisor's own executable (never the Mac forwarder) as
   `internal terminal-host --socket <abs path>` (an agent host: `internal agent-host`), with an empty environment and the
   spec on stdin, ready by its first stage's exit status alone.
@@ -181,8 +181,7 @@ part. Agent hosts (`crates/agent-host`) keep their sockets in a directory of the
 Beyond R-XSEK7: a supervisor creates every terminal (agent and tab) in a terminal host and never starts a tmux server.
 Every create starts its agent in a terminal host (`crates/farhelm-supervisor/src/service/core/host_launch.rs`), or, for
 a directly integrated agent, in an agent host (`crates/farhelm-supervisor/src/service/core/direct_agents.rs`), and a new
-tab opens in a terminal host of its own (R-MT8AT), in either kind of session. A private tmux server an earlier
-supervisor left behind is ended at startup (R-X6Y2C).
+tab opens in a terminal host of its own (R-MT8AT), in either kind of session.
 
 enforced_by: test:crates/farhelm/tests/e2e/host_processes.rs::a_bare_supervisor_run_creates_agents_and_tabs_in_hosts,
 test:crates/farhelm/tests/e2e/host_processes.rs::a_supervisor_with_only_new_terminals_runs_no_tmux

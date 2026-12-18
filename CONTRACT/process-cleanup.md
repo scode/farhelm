@@ -288,7 +288,7 @@ enforced_by: test:crates/farhelm/tests/e2e/host_terminals.rs::stop_reaps_a_child
 
 Podman can also put its monitor in a separate scope. Scope coverage per operation: Stop and Restart cover the agent's
 scope; closing a tab covers that tab's scope; Delete covers all the session's scopes. Stop also cleans up any tabs it
-closes. Cleanup of failed launches and old terminals follows the same rule.
+closes. Cleanup of failed launches follows the same rule.
 
 enforced_by:
 test:crates/farhelm/tests/e2e/scoped_podman.rs::lifecycle_stops_containers_in_the_selected_scopes_before_signalling

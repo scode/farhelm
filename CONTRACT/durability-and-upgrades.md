@@ -1,13 +1,13 @@
 +++
 kind = "area"
-scope = "What survives what (client, helm, supervisor restarts, reboot), Interrupted after reboot, local and remote supervisor lifecycle, mixed versions and protocol refusals, upgrade floor and epochs, data-compatibility policy, legacy sessions and old terminals"
+scope = "What survives what (client, helm, supervisor restarts, reboot), Interrupted after reboot, local and remote supervisor lifecycle, mixed versions and protocol refusals, upgrade floor and epochs, data-compatibility policy, legacy sessions and the recorded terminal kind"
 +++
 
 # Durability and upgrades
 
 This part is what survives what: which component restarts sessions outlive, what a reboot does to them, how the local
 and remote supervisors come back, and what an upgrade promises about mixed versions, stored data, sessions from before
-launch kinds and terminals from before terminal hosts. Restart's own promises are in the sessions-restart part; the
+launch kinds and the terminal kind each session records. Restart's own promises are in the sessions-restart part; the
 container and sandbox specifics are in the environments parts.
 
 ## Summary
@@ -29,8 +29,6 @@ container and sandbox specifics are in the environments parts.
   oldest output is lost (known gap).
 - R-T1RQ1: Sessions persist across app restarts, terminal state intact.
 - R-5CS5T: Local sessions have full behavioral parity with remote ones; only availability differs.
-- R-6A0P2: Promises that sessions survive updates and restarts carry deliberately no exception for the update that ends
-  old terminals; the installer still prints its closing line then.
 
 **How supervisors come back**
 
@@ -134,31 +132,12 @@ container and sandbox specifics are in the environments parts.
 - R-C6P0Z: An interrupted legacy session that cannot be restarted offers Replace with in place of Replace.
 - R-YCPM5: A legacy session has no YOLO assertion and carries the unclassified permission mark.
 
-**Terminals from before terminal hosts**
+**The terminal kind**
 
-- R-GYJQN: Each session records whether its agent's terminal runs in tmux or in Farhelm's own single-terminal process,
-  or whether its directly integrated agent runs in Farhelm's own agent host.
-- R-07M6A: A session's tmux session name is not stored; it follows from the session's identity, so existing tmux
-  sessions are found as before.
-- R-4AQ0Y: The database upgrade refuses, naming the session or pending create, when a stored tmux session name differs
-  from the one the session's identity gives, rather than guess.
-- R-50DKM: A supervisor that finds the old private tmux server at start ends it and everything still running in old
-  terminals, without needing a tmux program.
-- R-8B666: A session whose agent was live in an old terminal becomes interrupted with the ended-by-update notice; an
-  ended agent keeps its outcome but loses its last screen; old tabs close.
-- R-5CZA6: Programs left by old agents and tabs are stopped (an agent's through the session's launch record, a tab's
-  where its id is found); what cannot be attributed waits for the session's Delete.
-- R-CXH62: A session whose agent or tabs already run in terminal hosts keeps them when the old terminals are ended.
-- R-7DM9B: Failing to end the old server or stop what ran there is logged and never stops the supervisor starting; those
-  sessions count as ended anyway, accepting that Restart could start a second agent beside a surviving one.
-- R-XF4C5: Restart, Clone and Replace start a session whose old terminal was ended in a new, empty terminal.
-- R-E26TS: No old-terminal warning is recorded any more, and every supervisor start marks any unresolved old-terminal
-  warning resolved.
-- R-D9GZB: A session whose agent was launching, running or stopping in an old terminal that a supervisor start ended
-  gets one ended-by-update notice at that start (content in detail).
-- R-FHRGM: Nothing resolves the ended-by-update notice: it stays unresolved, and unread until read, across later
-  supervisor starts until the user clears it.
-- R-9CVRV: A session whose agent had already ended, or that lost only old tabs, gets no ended-by-update notice.
+- R-GYJQN: Each session records whether its agent's terminal runs in Farhelm's own single-terminal process or its
+  directly integrated agent runs in Farhelm's own agent host (a tmux-era accepted gap in detail).
+- R-4AQ0Y: Upgrading a database from before schema 34 refuses, naming the session or pending create, when a stored tmux
+  session name differs from the one the session's identity gives, rather than guess.
 
 ## Rules
 
@@ -228,14 +207,6 @@ exactly as left.
 enforced_by: review
 
 ### R-5CS5T: Local and remote parity
-
-enforced_by: review
-
-### R-6A0P2: No exception for the update that ends old terminals
-
-The statements that sessions survive updates and supervisor restarts (R-5519D, Restart to update in the app-updates
-part, and the installer's closing line) deliberately carry no exception for the update that ends old terminals
-(R-50DKM), and the installer prints its closing line during that update too.
 
 enforced_by: review
 
@@ -440,8 +411,8 @@ enforced_by: review
 A supervisor from before an upgrade does not start on the upgraded database: it refuses it as having a newer schema
 version than it understands, and that machine stays unreachable until a build at least as new runs there again. Going
 back otherwise needs a copy of the state directory taken before the upgrade, restored together with the older version,
-losing whatever changed after the copy. This holds for every supervisor database upgrade, the terminal-kind and
-tmux-details upgrades included. An older helm's refusal to Update a host already on a newer schema is R-DKVDX.
+losing whatever changed after the copy. This holds for every supervisor database upgrade, including those that changed
+how a session's terminal is recorded. An older helm's refusal to Update a host already on a newer schema is R-DKVDX.
 
 enforced_by: test:crates/farhelm-supervisor/src/store.rs::open_refuses_an_unrecognized_schema_version, review
 
@@ -612,111 +583,25 @@ review
 
 ### R-GYJQN: The terminal kind is recorded
 
-The kind is tmux, a small Farhelm process of the session's own that keeps that one terminal alive without tmux (a
-terminal host), or the agent host that keeps a directly integrated agent's pipes and output. Old-terminal handling
-(R-50DKM) rests on it, and so does reattaching to an agent host after a supervisor restart.
+The kind is a small Farhelm process of the session's own that keeps that one terminal alive (a terminal host), or the
+agent host that keeps a directly integrated agent's pipes and output. Reattaching to an agent host after a supervisor
+restart rests on it. Sessions that earlier releases recorded as running in tmux were rewritten to terminal hosts with no
+recorded terminal by the database upgrade to schema 42.
+
+Accepted gap: where an earlier release failed to end its private tmux server, or that server outlived a host recovered
+from below the upgrade floor (R-KFY6N), an agent can still run there while its session shows Interrupted, and nothing
+ends that server except the user or a reboot. The supervisor does not track that agent: a Clone starts a second agent
+beside it, and a Restart or Replace reaches it only through the session's process markers and scopes (R-KSHJ6, R-V41AF),
+so one beyond those keeps running beside the new agent (the interrupted card's Restart: R-A8JR4).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/store.rs::a_host_terminal_kind_round_trips_and_survives_an_aborted_relaunch,
 test:crates/farhelm-supervisor/src/store.rs::the_agent_host_kind_migration_rebuilds_sessions_and_keeps_every_row
 
-### R-07M6A: tmux session names follow from the session
-
-A session does not record a tmux session name: a tmux session's name follows from the session itself, so existing tmux
-sessions keep running and are found as before. A terminal outside tmux does not borrow tmux's field for where it is
-recorded.
-
-enforced_by:
-test:crates/farhelm-supervisor/src/store.rs::schema_34_drops_tmux_names_and_keeps_every_session_and_reservation
-
 ### R-4AQ0Y: A hand-edited tmux name refuses the upgrade
 
-An upgrade that finds a stored tmux session name other than the one the session's own identity gives (only a hand edit
-makes one) refuses, naming the session (or the pending create request), rather than change it by a guess.
+The step to schema 34, which stays in the upgrade path for databases from before it, stopped storing tmux session names.
+An upgrade through it that finds a stored tmux session name other than the one the session's own identity gives (only a
+hand edit makes one) refuses, naming the session (or the pending create request), rather than change it by a guess.
 
 enforced_by: test:crates/farhelm-supervisor/src/store.rs::schema_34_refuses_a_stored_tmux_name_it_would_not_derive
-
-### R-50DKM: The old tmux server is ended
-
-The old private tmux server is the one releases from before terminal hosts ran every terminal in.
-
-enforced_by:
-test:crates/farhelm/tests/e2e/old_terminals.rs::a_dead_old_agents_scoped_job_is_ended_and_the_session_restarts_in_a_host,
-test:crates/farhelm/tests/e2e/old_terminals.rs::a_mixed_sessions_old_tab_is_ended_and_its_host_terminals_are_not
-
-### R-8B666: What becomes of sessions in old terminals
-
-A session whose agent was still launching, running or being stopped in an old terminal becomes interrupted, as after a
-reboot, and gets the notice of R-D9GZB. A session whose agent had already ended keeps its outcome, but its terminal's
-last screen, which lived in the server, is gone. Old tabs are closed.
-
-enforced_by:
-test:crates/farhelm/tests/e2e/old_terminals.rs::a_dead_old_agents_scoped_job_is_ended_and_the_session_restarts_in_a_host,
-test:crates/farhelm/tests/e2e/old_terminals.rs::with_no_server_the_old_rows_leftovers_and_files_are_cleaned_up
-
-### R-5CZA6: Leftover programs of old terminals
-
-Programs the old agents and tabs left running are stopped: for an agent, by the session's own record (its launch scope
-and process markers, as a Stop of an agent that already exited finds them), and for a tab, wherever its id can be found.
-What cannot be attributed to an old tab is left for the session's Delete, which stops everything of the session.
-
-enforced_by:
-test:crates/farhelm/tests/e2e/old_terminals.rs::a_dead_old_agents_scoped_job_is_ended_and_the_session_restarts_in_a_host,
-test:crates/farhelm/tests/e2e/old_terminals.rs::with_no_server_the_old_rows_leftovers_and_files_are_cleaned_up,
-test:crates/farhelm/tests/e2e/old_terminals.rs::a_mixed_sessions_old_tab_is_ended_and_its_host_terminals_are_not
-
-### R-CXH62: Terminal hosts are kept
-
-enforced_by:
-test:crates/farhelm/tests/e2e/old_terminals.rs::a_mixed_sessions_old_tab_is_ended_and_its_host_terminals_are_not
-
-### R-7DM9B: A failed end of the old server
-
-A failure to end the server or to stop what ran there is logged and never stops the supervisor from starting. Those
-sessions are treated as ended all the same.
-
-Accepted gap: a Restart could then start a second agent beside one still running.
-
-enforced_by: review
-
-### R-XF4C5: Old-terminal sessions start in a new terminal
-
-enforced_by:
-test:crates/farhelm/tests/e2e/old_terminals.rs::a_dead_old_agents_scoped_job_is_ended_and_the_session_restarts_in_a_host,
-review
-
-### R-E26TS: Old-terminal warnings are resolved
-
-The old-terminal warning is not recorded. Every supervisor start marks any unresolved old-terminal warning resolved
-(warnings an earlier release recorded that are still unresolved).
-
-enforced_by:
-test:crates/farhelm/tests/e2e/old_terminals.rs::a_dead_old_agents_scoped_job_is_ended_and_the_session_restarts_in_a_host,
-test:crates/farhelm/tests/e2e/old_terminals.rs::with_no_server_the_old_rows_leftovers_and_files_are_cleaned_up
-
-### R-D9GZB: The ended-by-update notice
-
-Each session whose agent was still launching, running or being stopped in an old terminal when a supervisor's start
-ended it gets one notice, at that start. The notice says that its old terminal was ended by the update, so its agent is
-not running and its last screen is gone, and that Restart starts the agent again in a new terminal (resuming its
-conversation), or Replace when Restart is unavailable. It ends with a link to the docs page on new terminals.
-
-enforced_by:
-test:crates/farhelm/tests/e2e/old_terminals.rs::a_dead_old_agents_scoped_job_is_ended_and_the_session_restarts_in_a_host,
-test:crates/farhelm/tests/e2e/old_terminals.rs::with_no_server_the_old_rows_leftovers_and_files_are_cleaned_up, review
-
-### R-FHRGM: Nothing resolves the ended-by-update notice
-
-Later supervisor starts resolve old-terminal warnings (R-E26TS) but not this notice.
-
-enforced_by:
-test:crates/farhelm/tests/e2e/old_terminals.rs::a_dead_old_agents_scoped_job_is_ended_and_the_session_restarts_in_a_host
-
-### R-9CVRV: Who gets no ended-by-update notice
-
-No notice goes to a session whose agent had already ended when the old terminal was ended, or to a session that lost
-only old tabs (its agent was not in an old terminal).
-
-enforced_by:
-test:crates/farhelm/tests/e2e/old_terminals.rs::with_no_server_the_old_rows_leftovers_and_files_are_cleaned_up,
-test:crates/farhelm/tests/e2e/old_terminals.rs::a_mixed_sessions_old_tab_is_ended_and_its_host_terminals_are_not

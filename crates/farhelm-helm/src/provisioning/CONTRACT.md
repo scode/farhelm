@@ -342,8 +342,6 @@ rule here that starts "Beyond R-..." adds to that product rule.
 
 - R-ZD5TB: The supervisor runs no tmux; the provisioned unit names no tmux and its `PATH` is the Farhelm program's
   directory, then `/usr/local/bin:/usr/bin:/bin`.
-- R-VBZGK: A supervisor unit written by an earlier release keeps setting `FARHELM_TMUX` until its next setup or Update;
-  the supervisor ignores it (known gap).
 - R-VN3V4: The unit uses `KillMode=process`, so restarting or stopping the supervisor preserves terminal hosts, agent
   hosts and their sessions, except during Linux uninstall where removing the unit file and reloading systemd before
   stopping intentionally ends them (R-69HF6, R-VFTYR).
@@ -826,12 +824,6 @@ tmux, and the unit names none and puts no tmux directory on `PATH`. The unit is 
 
 enforced_by: test:/crates/farhelm-helm/src/units.rs::the_supervisor_unit_renders_to_its_exact_reviewed_text,
 test:/crates/farhelm-helm/src/units.rs::a_bare_program_name_contributes_no_path_entry
-
-### R-VBZGK: An earlier release's `FARHELM_TMUX`
-
-Nothing this release starts or renders sets `FARHELM_TMUX`.
-
-enforced_by: review
 
 ### R-VN3V4: `KillMode=process`
 

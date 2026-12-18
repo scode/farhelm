@@ -271,8 +271,9 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_reload
 ### R-8570K: Restart and hosts
 
 A Restart replaces the agent's host with a new host (R-VYRDE), starts a session that has no terminal (including one
-whose old terminal was ended at startup) in a new, empty host, and leaves the session's tab hosts as they are. A
-directly integrated agent's Restart replaces its agent host with a new agent host carrying the old transcript (R-BQ832).
+whose old tmux terminal an earlier release ended) in a new, empty host, and leaves the session's tab hosts as they are.
+A directly integrated agent's Restart replaces its agent host with a new agent host carrying the old transcript
+(R-BQ832).
 
 enforced_by:
 test:crates/farhelm/tests/e2e/host_terminals.rs::restart_of_a_host_agent_stops_its_tree_before_a_new_host_starts,

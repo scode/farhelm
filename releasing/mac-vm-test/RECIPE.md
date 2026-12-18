@@ -358,11 +358,8 @@ a tier into them.
    collect evidence, and delete only this pass's owned clones after evidence is safe.
 
 The supervisor is disposable; its sessions live in terminal hosts, outside the supervisor, and must survive app or
-supervisor restarts. A baseline older than v0.34.0, the first release with terminal hosts, ran its sessions in old
-terminals, which the upgrade ends (R-50DKM): expect those sessions interrupted, to be continued with Restart. That
-includes the remote command of step 3, so for such a baseline the continuity checks of steps 7 and 8 (and the harness's
-`remote-update` and `reopen` checks) cannot pass: report that failure as this known limit, not as a release regression.
-For lifecycle details, read [CONTRACT/durability-and-upgrades.md](../../CONTRACT/durability-and-upgrades.md) and
+supervisor restarts. For lifecycle details, read
+[CONTRACT/durability-and-upgrades.md](../../CONTRACT/durability-and-upgrades.md) and
 [CONTRACT/sessions-lifecycle.md](../../CONTRACT/sessions-lifecycle.md). Do not reboot the guests during a continuity
 check: a host reboot legitimately ends its sessions.
 

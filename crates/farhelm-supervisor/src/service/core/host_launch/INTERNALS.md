@@ -9,10 +9,6 @@ CONTRACT.
 
 **Failed and retried creates**
 
-- R-VAM0C: A retried keyed create whose interrupted row is a tmux row keeps the tmux kind through the store's takeover,
-  so a row that did launch replays as itself.
-- R-72YG4: A tmux-era create row the takeover claims is refused before anything starts, settled against its intent key
-  under the failed-create rollback policy (policy in detail).
 - R-F9P84: A supervisor that dies after writing the launch record leaves a first stage that can still start the host,
   which a retry finds by the record; one that dies before it leaves a first stage that starts nothing.
 - R-FPGPW: A failed host start is classified from the first stage's exit status; a host that may still run is ended, and
@@ -23,10 +19,6 @@ CONTRACT.
   recorded first stage, then the recorded socket (steps in detail).
 - R-02JKD: An empty recorded socket counts as absence only once no live process names it; while one does, the socket is
   re-checked for up to 5 s, and the retry stays unresolved if such a process remains.
-
-**The child's environment**
-
-- R-DJRXS: `FARHELM_TMUX` is not passed to a terminal host's child.
 
 **Tab close retries and the reap**
 
@@ -99,26 +91,6 @@ CONTRACT.
 
 ## Rules
 
-### R-VAM0C: A tmux row keeps its kind through the takeover
-
-The interrupted tmux row was left by an older supervisor. Keeping its kind means a row that turns out to have launched
-replays as the tmux session it is.
-
-enforced_by: test:crates/farhelm-supervisor/src/store.rs::the_relaunch_takeover_refuses_a_retry_in_another_terminal_kind
-
-### R-72YG4: A tmux-era create is refused, not retried
-
-The refusal is settled against the create's intent key and follows the failed-create rollback policy: the supervisor can
-roll back a create with no fresh checkout plan, or with a fresh checkout still recorded as planned. If the earlier
-attempt may have allocated a checkout, including when the allocation record cannot be read, it retains the error session
-and the checkout records for inspection and Delete instead of rolling back.
-
-Why: the retry evidence was gathered for tmux and cannot authorize a launch in a terminal host.
-
-enforced_by: test:crates/farhelm/tests/e2e/host_creates.rs::a_retry_of_a_create_interrupted_in_tmux_is_refused,
-test:crates/farhelm-supervisor/src/service/core.rs::a_retried_fresh_checkout_interrupted_in_tmux_is_refused_before_its_mkdir,
-review
-
 ### R-F9P84: Crash semantics around the launch record
 
 A first stage that was given the spec can still start the host on its own, and the record (R-RDTSP) is how a retry finds
@@ -176,13 +148,6 @@ readiness report finds the first stage gone and it ends both.
 
 enforced_by: test:crates/farhelm/tests/e2e/host_creates.rs::a_retry_waits_out_a_forked_second_stage_before_relaunching,
 test:crates/farhelm/tests/e2e/host_creates.rs::a_forked_second_stage_that_ends_during_the_retry_lets_it_relaunch
-
-### R-DJRXS: No FARHELM_TMUX
-
-It is one of `host_launch`'s `NOT_INHERITED` variables.
-
-enforced_by:
-test:crates/farhelm-supervisor/src/service/core/host_launch.rs::the_child_gets_the_supervisors_environment_in_farhelms_terminal
 
 ### R-P4JPM: A failed tab close retries with a backoff
 

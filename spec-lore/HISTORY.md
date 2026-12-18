@@ -1933,6 +1933,39 @@ retired: R-01CAY
 
 retired: R-NBRP6
 
+- 2026-12-17 (R-6A0P2, R-07M6A, R-50DKM, R-8B666, R-5CZA6, R-CXH62, R-7DM9B, R-XF4C5, R-E26TS, R-D9GZB, R-FHRGM,
+  R-9CVRV, R-GYJQN): the startup step that ended an earlier release's old terminals, the old-terminal band, warnings and
+  notices, and the stored tmux terminal kind were removed once the upgrade floor reached v0.39.0 (R-Q1FGJ), the first
+  release that ended old terminals at startup: every installation that can still update has run that step. The
+  supervisor database upgrade to schema 42 rewrites any session still recorded as a tmux one to a terminal host with no
+  recorded terminal, marking a live one interrupted, so a host where that ending failed shows such a session interrupted
+  instead of reaching its old terminal; old-terminal notifications already recorded stay as history; source: the
+  maintainer's planning answers for the `remove-remaining-tmux-remnants` plan.
+
+retired: R-6A0P2
+
+retired: R-07M6A
+
+retired: R-50DKM
+
+retired: R-8B666
+
+retired: R-5CZA6
+
+retired: R-CXH62
+
+retired: R-7DM9B
+
+retired: R-XF4C5
+
+retired: R-E26TS
+
+retired: R-D9GZB
+
+retired: R-FHRGM
+
+retired: R-9CVRV
+
 ## Retired designs
 
 - undated (R-5HAG9): the old Dioxus UI's terminal island and its JavaScript were removed with that UI; source: I0003.3

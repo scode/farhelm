@@ -11,9 +11,17 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 - undated (R-JP0N2, R-9Q1JR): the old-terminal kind (`old_terminal`) was recorded by earlier releases while something in
   the session ran in an old terminal; source: I0558.11.
+- 2026-12-17 (R-JP0N2, R-9Q1JR, R-2Q321): the startup resolution of every `old_terminal` warning and the
+  `old_terminal_ended` notice went with the step that ended old terminals, once the upgrade floor reached v0.39.0, whose
+  starts resolved those warnings. Rows of both kinds already recorded stay as history and still decode; source: the
+  maintainer's planning answers for the `remove-remaining-tmux-remnants` plan.
 - undated (R-X3CFR, R-JPCEW, R-JZAHN): supervisor schema 28 added `resolved_at` on the forward ladder, preserving old
   unresolved history; older supervisors refuse the upgraded database on downgrade, as accepted for this change; source:
   I0558.22.
+
+retired: R-JP0N2
+
+retired: R-9Q1JR
 
 ## Direct agents
 

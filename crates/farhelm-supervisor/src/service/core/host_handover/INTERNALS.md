@@ -1,9 +1,8 @@
 # Terminals across supervisor restarts: internals
 
 Rules for changing how a supervisor hands its terminal hosts to the next one: the orderly stop's checkpoints, how reload
-finds each host row's host again, re-adoption of hosts that could not be used, the startup reclaim of orphaned hosts
-(`crates/farhelm-supervisor/src/service/core/host_reclaim.rs`) and ending the old private tmux server
-(`crates/farhelm-supervisor/src/service/core/old_terminals.rs`). What a running host promises is the hosts module's
+finds each host row's host again, re-adoption of hosts that could not be used, and the startup reclaim of orphaned hosts
+(`crates/farhelm-supervisor/src/service/core/host_reclaim.rs`). What a running host promises is the hosts module's
 contract; how Restart replaces a host is `crates/farhelm-supervisor/src/service/core/host_launch`.
 
 ## Summary
@@ -95,18 +94,6 @@ contract; how Restart replaces a host is `crates/farhelm-supervisor/src/service/
   holding the spawn fence exclusively for its scan and removals.
 - R-4445Z: An ordinary start's reclaim costs a launch-directory listing and a scan that contacts no socket; each stale
   socket costs the refusal window twice.
-
-**Ending the old tmux server**
-
-- R-ABT0Q: Ending the old terminals is the one tmux-related step the supervisor keeps; it needs no tmux program, and a
-  supervisor that holds its state directory's claim runs it after the store opens, before sessions reload.
-- R-MZK4K: A missing socket or (on Linux) a refused connect means no server, and the leftover tmux files are removed;
-  any other failure is logged and the files are left (accepted residual in detail).
-- R-FJ0RX: The answering process must be this user's (peer credentials, PID pinned to its start identity); it gets
-  SIGTERM and SIGCONT, then SIGKILL after 2 s, each only while still the pinned process with the socket after `-S` on
-  its command line.
-- R-VCHS6: Before the conversion commits, old leftovers are swept (an agent as an already-exited Stop, old tabs as tab
-  closes); a whole session is never swept (accepted gap in detail).
 
 ## Rules
 
@@ -434,57 +421,3 @@ enforced_by: review
 The ordinary start reclaims nothing. The two refusal windows are the scan's check, then the removal's own check.
 
 enforced_by: review
-
-### R-ABT0Q: The one tmux step left
-
-The step is `service::core::old_terminals`. A supervisor that holds its state directory's claim runs it. It connects to
-the state directory's tmux.sock with a plain socket connect.
-
-enforced_by:
-test:crates/farhelm/tests/e2e/old_terminals.rs::with_no_server_the_old_rows_leftovers_and_files_are_cleaned_up, review
-
-### R-MZK4K: When there is no server
-
-The leftover files are tmux.sock, tmux.conf and `.tmux.conf.tmp-*`. Leaving them on another failure means a later start
-can still reach the server.
-
-Accepted residual: a wedged server with a full backlog answers `EAGAIN` on Linux, and macOS refuses a connection to a
-live listener as it refuses one to a dead socket.
-
-enforced_by:
-test:crates/farhelm/tests/e2e/old_terminals.rs::with_no_server_the_old_rows_leftovers_and_files_are_cleaned_up
-
-### R-FJ0RX: Ending the server safely
-
-The PID is pinned with `hosts::process::peer_process`. Its subtree is read from the process table, each pane (a direct
-child of the server) attributed to its session's agent or one of its tabs by the `FARHELM_*` markers in its environment.
-The command line must still name the socket after `-S`: tmux renames the process, not its arguments, so the host's
-last-argument test does not fit (`hosts::process::terminate_process_within` takes the test as a parameter). Its socket
-and config are removed once it is gone.
-
-enforced_by: test:crates/farhelm-supervisor/src/service/core/old_terminals.rs::a_pane_is_attributed_by_its_markers,
-review
-
-### R-VCHS6: Sweeping what the old terminals left
-
-The sweep comes before the commit so that a crash part way leaves the rows for the next start to convert and sweep
-again.
-
-- Each converted row's agent is swept as a Stop of an agent that already exited is (`SweepTarget::AgentOnly` through the
-  row's recorded launch scope, the legacy session-only marker shape included), with the server's subtree under that
-  agent's pane as extra roots.
-- Each old tab whose id can be found is swept as a tab close is (`SweepTarget::Tab`): from a tab-marked pane in the
-  subtree, or from a tab scope unit the user manager lists for a session whose agent was converted or whose old tab the
-  subtree held, unless a terminal host's tab launch record names that tab.
-- A whole session is never swept, since its host terminals carry the same session marker; what cannot be attributed to
-  an old tab is left for the session's Delete, which sweeps the whole session.
-- The subtree counts only once the process answering is verified as the server and signalled; otherwise none of it is
-  swept.
-
-Accepted gap: once the server is gone, an old tab is found only through the scope units of a session whose agent this
-start converted, so a scoped tab of any other session (its agent already ended, or in a terminal host), an unscoped tab,
-and one whose shell's environment macOS hides wait for that session's Delete.
-
-enforced_by:
-test:crates/farhelm/tests/e2e/old_terminals.rs::a_mixed_sessions_old_tab_is_ended_and_its_host_terminals_are_not,
-test:crates/farhelm/tests/e2e/old_terminals.rs::a_dead_old_agents_scoped_job_is_ended_and_the_session_restarts_in_a_host

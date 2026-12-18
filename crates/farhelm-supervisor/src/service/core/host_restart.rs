@@ -6,9 +6,9 @@
 //! reuses that host: it starts a new one for the new launch generation,
 //! through the same start a create uses (`host_launch`: the launch record,
 //! the `host_scan` fence, adoption), and ends the old host once the new
-//! launch is confirmed. A session with no terminal (its host ended, or its
-//! old tmux terminal was ended at startup, `old_terminals`) restarts here
-//! too, into a new, empty host. Restart's own frame is unchanged ([`Supervisor::relaunch`]: the
+//! launch is confirmed. A session with no terminal (its host ended, or it
+//! ran in an earlier release's tmux, which schema 42 left with no address)
+//! restarts here too, into a new, empty host. Restart's own frame is unchanged ([`Supervisor::relaunch`]: the
 //! stop first, the generation claim, the session off the map, the viewer
 //! detached, the republication or the restore); this module is where
 //! `relaunch_into_terminal` starts every new launch.

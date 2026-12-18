@@ -417,8 +417,9 @@ enforced_by: review
 - **Waiting**: a detected pending question or approval directed at the user.
 - **Idle**: the agent is alive and at rest, with no pending ask.
 - **Exited**: the process ended.
-- **Interrupted**: the host rebooted, or an update ended the old terminal the agent ran in, while the session was last
-  known live; an explicit lost-track state (the durability-and-upgrades and terminal parts).
+- **Interrupted**: the host rebooted while the session was last known live (or an update ended the old tmux terminal its
+  agent ran in, or the supervisor's schema 42 upgrade found it still recorded live there); an explicit lost-track state
+  (the durability-and-upgrades and terminal parts).
 - **Error**: the agent process could not be started at all, or, for a directly integrated agent, it started but its
   protocol session could not be opened or kept (R-N0Z5E); that Error stays after the process ends.
 

@@ -583,8 +583,7 @@ The coordinator refuses a pass whose fixed samples contradict this: an old sessi
 Restart without a later generation, without exactly one new host or with the old host still running. Whether the resumed
 agent remembers the earlier turn remains the tester's observation. Calls made in the wrong order end in a refusal or an
 unavailable check, never a pass. The report folds `old-sessions` into each host's old-session result; with the Remove
-and Uninstall checks, those are the installer pair's four named P1 results. This test does not check that the upgrade
-ends the old terminals releases before terminal hosts left running; the supervisor's Rust tests cover that startup step.
+and Uninstall checks, those are the installer pair's four named P1 results.
 
 These checkpoints raise the base budget to at least 1800 seconds for `old-sessions` and each old-session check (within
 the 3600-second maximum), since they wait on genuine agent conversations and an agent Restart.

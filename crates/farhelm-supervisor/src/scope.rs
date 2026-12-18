@@ -250,8 +250,7 @@ pub fn launch_unit_glob(session_id: &str) -> Option<String> {
 ///
 /// Public because it doubles as the ACCEPTANCE test for a tab id read from
 /// something other processes can write: a process's `FARHELM_TAB_ID`
-/// (`service::sweep`), or an old tmux window's marker as startup ends the
-/// old terminals (`service::core::old_terminals`). A value that is not the
+/// (`service::sweep`). A value that is not the
 /// shape this supervisor mints is treated as not a tab at all, rather than
 /// carried on into an attachment key, an error message, or a derived unit
 /// name.

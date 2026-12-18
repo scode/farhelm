@@ -35,6 +35,12 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - undated (R-88BF2, R-TR2ZQ): while `farhelm helm setup` existed, the reach check refused a host whose
   `farhelm-supervisor.service` began with setup's managed-by marker, and the unit write and removal repeated that test
   in their own shell commands; all of that went with the command; source: I0779.2.
+- 2026-12-17 (R-VBZGK): the known gap that a supervisor unit an earlier release wrote kept setting `FARHELM_TMUX` until
+  its next Update, ignored by the supervisor, was retired with the supervisor's own handling of that variable when the
+  upgrade floor reached v0.39.0; the host-launch history records that such a unit's value now reaches sessions unread;
+  source: the maintainer's planning answers for the `remove-remaining-tmux-remnants` plan.
+
+retired: R-VBZGK
 
 ## The bundled tmux
 

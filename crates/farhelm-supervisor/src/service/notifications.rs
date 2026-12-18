@@ -1,6 +1,6 @@
 //! Session notifications: telling the user, on the session itself, that
 //! Farhelm has lost track of that session's agent conversation, or that
-//! its old terminal was ended.
+//! cleaning up after it went wrong.
 //!
 //! `CONTRACT/notifications-notices.md` has the product contract and
 //! `service/status/CONTRACT.md` the storage and transport. In short: a
@@ -35,16 +35,15 @@
 //! - [`NotificationKind::MusePinCorrected`]: the same correction for Muse.
 //! - [`NotificationKind::AntigravityPinCorrected`]: the same correction for Antigravity.
 //! - [`NotificationKind::CustomPinCorrected`]: the same correction for a custom-agent report.
-//! - [`NotificationKind::OldTerminal`]: nothing any more. Earlier releases'
-//!   ticker recorded it while something of a session still ran in an old
-//!   tmux terminal; this release ends those terminals at startup and
-//!   resolves every one left unresolved (`super::core::old_terminals`).
-//! - [`NotificationKind::OldTerminalEnded`]: the startup step that ends the
-//!   old terminals (`super::core::old_terminals`), once for each session
-//!   whose agent it found in one, when the reload converts that agent to
-//!   interrupted.
 //! - [`NotificationKind::PodmanStopFailed`]: Stop, Restart and tab close,
 //!   when Podman cannot finish a container's cleanup before the process reap.
+//!
+//! A stored row may also carry a kind no variant names: earlier releases
+//! recorded `old_terminal` and `old_terminal_ended` for sessions that ran in
+//! their private tmux server, and those rows stay in the store as history.
+//! Nothing here needs a variant for them: a row's text and resolved flag are
+//! all a reply carries ([`notification_wire`]), and a kind no variant
+//! matches never resolves on Resume, which neither of those ever did.
 //!
 //! # The wording rule
 //!
@@ -95,25 +94,13 @@ pub(crate) enum NotificationKind {
     AntigravityPinCorrected,
     /// A custom agent's ancestor replaced the conversation first reported by its child.
     CustomPinCorrected,
-    /// Something in the session still ran in an old terminal (its agent in
-    /// a tmux pane, or an open tmux tab), which an upcoming release would
-    /// forcibly terminate: earlier releases recorded it, one per session.
-    /// Kept decodable for stored rows; nothing records it now, and every
-    /// start resolves every one, since this release ends the old terminals.
-    OldTerminal,
-    /// The session's agent ran in an old terminal, which this release ended
-    /// at startup. A kind of its own rather than [`Self::OldTerminal`]
-    /// reused: every start resolves the old-terminal warnings, and the
-    /// notice must stay unresolved until the user reads or clears it, across
-    /// later starts. Nothing resolves it.
-    OldTerminalEnded,
     /// Podman's cleanup left a container behind while Farhelm was ending
     /// the agent or a tab. Resuming a conversation does not settle it.
     PodmanStopFailed,
 }
 
 impl NotificationKind {
-    const ALL: [Self; 13] = [
+    const ALL: [Self; 11] = [
         Self::HookSilent,
         Self::HookNotAdded,
         Self::ResumeWithdrawn,
@@ -124,8 +111,6 @@ impl NotificationKind {
         Self::MusePinCorrected,
         Self::AntigravityPinCorrected,
         Self::CustomPinCorrected,
-        Self::OldTerminal,
-        Self::OldTerminalEnded,
         Self::PodmanStopFailed,
     ];
 
@@ -135,8 +120,6 @@ impl NotificationKind {
     fn resolves_on_resume(self) -> bool {
         match self {
             Self::HookSilent | Self::ResumeWithdrawn => true,
-            // The old-terminal warning and notice have nothing to do with
-            // the conversation.
             Self::HookNotAdded
             | Self::ReporterMismatch
             | Self::CodexPinCorrected
@@ -145,8 +128,6 @@ impl NotificationKind {
             | Self::MusePinCorrected
             | Self::AntigravityPinCorrected
             | Self::CustomPinCorrected
-            | Self::OldTerminal
-            | Self::OldTerminalEnded
             | Self::PodmanStopFailed => false,
         }
     }
@@ -168,8 +149,6 @@ impl NotificationKind {
             | NotificationKind::MusePinCorrected
             | NotificationKind::AntigravityPinCorrected
             | NotificationKind::CustomPinCorrected
-            | NotificationKind::OldTerminal
-            | NotificationKind::OldTerminalEnded
             | NotificationKind::PodmanStopFailed => false,
         }
     }
@@ -188,22 +167,10 @@ impl NotificationKind {
             NotificationKind::MusePinCorrected => "muse_pin_corrected",
             NotificationKind::AntigravityPinCorrected => "antigravity_pin_corrected",
             NotificationKind::CustomPinCorrected => "custom_pin_corrected",
-            NotificationKind::OldTerminal => "old_terminal",
-            NotificationKind::OldTerminalEnded => "old_terminal_ended",
             NotificationKind::PodmanStopFailed => "podman_stop_failed",
         }
     }
 }
-
-/// The text of a [`NotificationKind::OldTerminalEnded`] notice: what
-/// happened, what the user loses, what they can do, and the docs page the
-/// old-terminal warning linked (clickable in the session list, as above).
-/// "Its last screen is gone" because that screen lived in the ended server.
-pub(crate) const OLD_TERMINAL_ENDED_TEXT: &str = "This session ran in an old terminal, which this \
-    release of Farhelm ended when it started, so its agent is no longer running and its last \
-    screen is gone. Restart starts the agent again in a new terminal and resumes its \
-    conversation; if Restart is unavailable, Replace starts it anew. See \
-    https://farhelm.io/docs/using/new-terminals/";
 
 /// Describe the correction without promising that no further ancestor can report.
 /// The notification remains unresolved so the store posts it once per launch.

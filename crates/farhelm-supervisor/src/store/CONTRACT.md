@@ -66,7 +66,8 @@ durability-and-upgrades and session-creation parts; the rules for changing the s
 **Session launches**
 
 - R-HSF8C: For a `host` or `agent_host` row the address is that host's socket name, and an empty address means "launch
-  not confirmed" for every kind.
+  not confirmed" for every kind, except on a row schema 42 rewrote from `tmux`, where it means no recorded terminal
+  (R-4XKDA).
 - R-D2PVJ: A relaunch writes its new launch's kind as it opens the generation and saves the previous kind; an abort
   restores the kind together with the address.
 
@@ -146,7 +147,8 @@ durability-and-upgrades and session-creation parts; the rules for changing the s
 - R-FBGS0: Reservations in an old encoding follow the ordinary retention rules; a live claim is never removed because
   its encoding is old.
 - R-E1GAQ: A key stored before launch kinds is refused as key reuse on a retry across the upgrade, never replayed or run
-  twice; a pending claim from before it stays pending, not launched, until its session is deleted.
+  twice; a pending claim from before it stays pending, not launched, until its session is deleted (one whose session an
+  earlier release ran in tmux was settled by the schema 42 upgrade instead).
 - R-78B0E: Supervisor schema 39 records YOLO as the permission of each stored agent launch that omitted one, while the
   saved start and resume argv keep their original words.
 - R-QYFNR: An ordinary create retry still matches a reservation made before that classification, by reversing only the
@@ -168,8 +170,8 @@ enforced_by: review
 ### R-9071Z: Detecting a reboot
 
 Beyond R-RATX7 (after a boot, sessions last known running show as Interrupted): Linux reads
-/proc/sys/kernel/random/boot_id; macOS reads `kern.bootsessionuuid`, a per-boot UUID. The retirement of an old tmux
-terminal can also produce the interrupted outcome.
+/proc/sys/kernel/random/boot_id; macOS reads `kern.bootsessionuuid`, a per-boot UUID. The database upgrade to schema 42
+also records a live row an earlier release ran in tmux as interrupted.
 
 Why: `kern.boottime` is rewritten by the kernel on clock steps, and a boot id must never change mid-boot.
 
@@ -251,12 +253,12 @@ test:crates/farhelm-supervisor/src/store.rs::a_host_terminal_kind_round_trips_an
 
 ### R-D2PVJ: A relaunch and its abort carry the kind
 
-A Restart that moves an old tmux session into a terminal host writes `host` when it opens the generation, and a directly
-integrated agent's Restart writes `agent_host`. The previous kind is saved with the rest of the relaunch's prior state,
-so a restored address is read the way it was written.
+A Restart writes `host` when it opens the generation for a terminal host, and a directly integrated agent's Restart
+writes `agent_host`. The previous kind is saved with the rest of the relaunch's prior state, so a restored address is
+read the way it was written.
 
 enforced_by:
-test:crates/farhelm-supervisor/src/store.rs::a_relaunch_into_a_host_writes_the_kind_and_an_abort_restores_tmux,
+test:crates/farhelm-supervisor/src/store.rs::a_relaunch_into_another_kind_writes_it_and_an_abort_restores_the_old_one,
 test:crates/farhelm-supervisor/src/store.rs::a_host_terminal_kind_round_trips_and_survives_an_aborted_relaunch
 
 ### R-MD34X: The ordinary create fingerprint
@@ -479,7 +481,9 @@ enforced_by: review
 
 ### R-E1GAQ: Keys from before launch kinds
 
-Launch kinds came with protocol 39 and supervisor schema 26. Every such key is refused, raw ones included.
+Launch kinds came with protocol 39 and supervisor schema 26. Every such key is refused, raw ones included. A pending
+claim whose session an earlier release recorded as running in tmux does not stay pending: the schema 42 upgrade settles
+it, as created when its row shows the launch happened and as failed otherwise.
 
 enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::a_pre_launch_kinds_reservation_refuses_its_retry
 

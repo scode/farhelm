@@ -66,3 +66,15 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-14 (R-SQ6T4): a Delete whose consent covered only an ended agent or the failed run on screen refused while a
   failed Restart's leftover host still ran its agent; that Delete now ends the host with the session
   (`CONTRACT/destructive-consent.md`, R-9BG71); source: plan `delete-leftover-agent-runs`, PR 01.
+- until 2026-12-17 (R-DJRXS, R-VAM0C, R-72YG4): a terminal host's child never inherited `FARHELM_TMUX`, a retried keyed
+  create kept an interrupted tmux row's kind through the store's takeover, and a tmux-era create the takeover claimed
+  was refused before anything started. All three went with the tmux kind: the schema 42 upgrade (R-4XKDA) settles a
+  pending create on a tmux row before any retry can find it, and nothing reads `FARHELM_TMUX`, so a supervisor whose
+  unit an earlier release wrote passes it on unread until its next Update rewrites the unit; source: the maintainer's
+  planning answers for the `remove-remaining-tmux-remnants` plan.
+
+retired: R-DJRXS
+
+retired: R-VAM0C
+
+retired: R-72YG4
