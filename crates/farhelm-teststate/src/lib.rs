@@ -27,10 +27,10 @@
 //!   SIGKILL — which is exactly where a PID file would lie (PID reuse,
 //!   reboots) and where the old pure age gate had to wait an hour.
 //! - A **sweep** ([`sweep`]): reaps dead runs, ends their orphaned terminal
-//!   hosts ([`hosts`]) and any tmux server a killed test left in them (see
-//!   `TMUX_SOCKET_WALK_DEPTH`'s docs), and runs from every harness entry
-//!   point — the Rust tests sweep once per process through [`tempdir`] — so a long-lived session cleans up after its dead predecessors instead
-//!   of accumulating without bound.
+//!   and agent hosts ([`hosts`]), and runs from every harness entry point —
+//!   the Rust tests sweep once per process through [`tempdir`] — so a
+//!   long-lived session cleans up after its dead predecessors instead of
+//!   accumulating without bound.
 //!
 //! Product code must never depend on this crate; it exists for harnesses
 //! and for the hidden `internal` CLI namespace that scripts call.
@@ -49,16 +49,10 @@ pub mod thread;
 /// a small blocking client over the host's own codec.
 pub mod hosts;
 
-/// Bounded private-server shutdown with Linux pidfd fallback authority.
-///
-/// This is separate from [`process`] because it owns socket-derived server
-/// authority, while the process runner only owns its direct client child.
-pub mod tmux;
-
 use std::fs::{self, File};
 use std::io;
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -134,34 +128,12 @@ pub const LOCK_FILE_NAME: &str = "fh-run.lock";
 /// out of /tmp.
 pub const KEEP_FILE_NAME: &str = "fh-keep";
 
-/// How deep [`reap`] looks for orphaned `tmux.sock` sockets inside a dead
-/// dir.
-///
-/// Farhelm runs no tmux, but a few tests still start a real server on a
-/// `tmux.sock`: the ones that build an earlier release's layout by hand (a
-/// server on a state directory's `tmux.sock`) to check that a starting
-/// supervisor ends it, and this crate's and the e2e guard's own tests.
-/// Their guards stop it, but a test process killed before its teardown
-/// leaves it running with nothing else to end it, which is why the sweep
-/// keeps this kill. Depth 3 covers those state directories with headroom,
-/// while keeping the walk bounded on a dir full of unexpected junk. A layout
-/// deeper than this must raise the constant or its servers leak.
-const TMUX_SOCKET_WALK_DEPTH: usize = 3;
-
-/// How long one `tmux kill-server` gets before the sweep gives up on it.
-/// A deadline because the sweep must never hang: a wedged server (or a
-/// fake listener squatting on the socket path) can accept the connection
-/// and simply never answer, and one such entry must not block every
-/// subsequent harness startup.
-const TMUX_KILL_DEADLINE: Duration = Duration::from_secs(5);
-
-/// Ceiling on the time ONE sweep pass spends contacting servers in total:
-/// tmux kills and terminal host shutdowns alike. The per-socket deadlines
-/// ([`TMUX_KILL_DEADLINE`], [`hosts::HOST_STOP_DEADLINE`]) bound one wedged
+/// Ceiling on the time ONE sweep pass spends shutting down hosts in total.
+/// The per-socket deadline ([`hosts::HOST_STOP_DEADLINE`]) bounds one wedged
 /// socket; this bounds a /tmp full of them, since neither the directory
 /// count nor the socket count is otherwise limited. A pass that exhausts it
 /// still reclaims directories without sockets to contact, but keeps those
-/// whose servers could not be confirmed gone. Their socket paths remain
+/// whose hosts could not be confirmed gone. Their socket paths remain
 /// available for the next sweep.
 const CLEANUP_TOTAL_BUDGET: Duration = Duration::from_secs(30);
 
@@ -246,7 +218,7 @@ pub struct SweepOutcome {
 ///   chases `tempfile`-default `.tmpXXXXXX` names, and never judges a
 ///   hand-made `fh-it.something` stash.
 /// - `symlink_metadata` must say directory — a planted symlink with a
-///   matching name must not steer the reaper (or its tmux kill) at
+///   matching name must not steer the reaper (or its host shutdowns) at
 ///   someone else's tree.
 /// - The owner must be this process's euid — /tmp is shared; other
 ///   users' dirs are not ours to judge.
@@ -280,11 +252,11 @@ fn sweep_as_owner(root: &Path, policy: &SweepPolicy, owner: libc::uid_t) -> Swee
     };
     let now = SystemTime::now();
     // One cleanup time budget for the WHOLE pass, not per socket: the
-    // per-socket deadlines bound one wedged server, but a /tmp full of them
+    // per-socket deadline bounds one wedged host, but a /tmp full of them
     // times an unbounded directory count would still stall the sweep for
-    // minutes. Once spent, remaining reaps skip their tmux kills and host
-    // shutdowns and keep any directory holding such a socket for the next
-    // sweep, while directories without one are still reclaimed.
+    // minutes. Once spent, remaining reaps skip their host shutdowns and
+    // keep any directory holding a host socket for the next sweep, while
+    // directories without one are still reclaimed.
     let cleanup_budget = std::time::Instant::now() + CLEANUP_TOTAL_BUDGET;
     for entry in entries {
         let entry = match entry {
@@ -501,8 +473,7 @@ fn flock_blocking(file: &File) -> io::Result<()> {
     }
 }
 
-/// End the dead run's terminal hosts and kill its tmux servers, then remove
-/// its directory.
+/// End the dead run's terminal and agent hosts, then remove its directory.
 ///
 /// Ownership is re-verified first: between the sweep's candidate checks
 /// and this call, a concurrent sweep may have removed the dir and the
@@ -510,36 +481,20 @@ fn flock_blocking(file: &File) -> io::Result<()> {
 /// concurrency notes). The re-check shrinks that window to the
 /// unavoidable minimum.
 ///
-/// The hosts and the tmux servers go first, and both cover the bounded
-/// walk ([`hosts::HOST_SOCKET_WALK_DEPTH`], [`TMUX_SOCKET_WALK_DEPTH`]),
-/// not just the top level: the stack script nests a second supervisor's
-/// state (and its hosts) at `remote/`, and a server whose
-/// socket dir is deleted out from under it lingers forever — the old shell
-/// sweep had exactly that gap. Both are bounded; when one cannot be
-/// confirmed or the pass's budget is exhausted, keep the directory so a
-/// later sweep can retry using the socket. Removing it would strand a live
-/// server.
+/// The hosts go first, across the bounded walk
+/// ([`hosts::HOST_SOCKET_WALK_DEPTH`]), not just the top level: the stack
+/// script nests a second supervisor's state (and its hosts) at `remote/`,
+/// and a server whose socket dir is deleted out from under it lingers
+/// forever — the old shell sweep had exactly that gap. The shutdowns are
+/// bounded; when one cannot be confirmed or the pass's budget is exhausted,
+/// keep the directory so a later sweep can retry using the socket. Removing
+/// it would strand a live host.
 fn reap(dir: &Path, owner: libc::uid_t, budget: std::time::Instant, outcome: &mut SweepOutcome) {
     match fs::symlink_metadata(dir) {
         Ok(meta) if meta.is_dir() && meta.uid() == owner => {}
         _ => return,
     }
-    let hosts_confirmed = hosts::stop_hosts_within(dir, hosts::HOST_SOCKET_WALK_DEPTH, budget);
-    let mut sockets = Vec::new();
-    collect_tmux_sockets(dir, TMUX_SOCKET_WALK_DEPTH, &mut sockets);
-    let mut kills_confirmed = true;
-    for socket in sockets {
-        if std::time::Instant::now() >= budget {
-            diag(format!(
-                "tmux kill budget exhausted; not contacting {}",
-                socket.display()
-            ));
-            kills_confirmed = false;
-            continue;
-        }
-        kills_confirmed &= kill_tmux_server(&socket);
-    }
-    if !hosts_confirmed || !kills_confirmed {
+    if !hosts::stop_hosts_within(dir, hosts::HOST_SOCKET_WALK_DEPTH, budget) {
         diag(format!(
             "keeping {} for a later cleanup retry",
             dir.display()
@@ -552,81 +507,6 @@ fn reap(dir: &Path, owner: libc::uid_t, budget: std::time::Instant, outcome: &mu
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => {
             diag(format!("failed to remove {}: {error}", dir.display()));
-        }
-    }
-}
-
-/// Run `tmux -S <socket> kill-server`, bounded by
-/// [`TMUX_KILL_DEADLINE`], with a scrubbed environment.
-///
-/// The deadline exists because the sweep must never hang on one bad
-/// socket (see the constant's docs). The environment is cleared — PATH
-/// excepted, which the spawn needs to find tmux — because a tmux client
-/// ships its environment to the server before it can know what is
-/// actually listening; a fake listener squatting on an orphan's socket
-/// path must not be handed CI credentials for free.
-///
-/// A socket nothing listens on counts as killed without running tmux. tmux
-/// never deletes its socket file when its server exits (sessions ending,
-/// `kill-server`, a crash or SIGKILL all leave it), and `kill-server` on
-/// such a socket fails; treating that as unconfirmed would keep every dead
-/// run whose server already exited forever, which is the disk leak this
-/// crate exists to prevent. Otherwise only a successful command confirms
-/// the kill: spawn, timeout and wait errors, and a failed command against a
-/// socket that accepted the connection (a live incompatible server, or a
-/// wedged one), preserve the directory for retry.
-fn kill_tmux_server(socket: &Path) -> bool {
-    // A blocking connect can hang on a full listen backlog, before the child
-    // deadline below even starts. Probe once without waiting; only a definite
-    // absent listener may bypass the existing deadline-bound kill command.
-    // The probe's descriptor is closed on every result before spawning tmux.
-    // EAGAIN/EINPROGRESS and other ambiguous errors still require that child.
-    match connect_without_waiting(socket).map(drop) {
-        Err(error)
-            if matches!(
-                error.kind(),
-                io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound
-            ) =>
-        {
-            return true;
-        }
-        _ => {}
-    }
-    let mut command = std::process::Command::new("tmux");
-    command.env_clear();
-    if let Some(path) = std::env::var_os("PATH") {
-        command.env("PATH", path);
-    }
-    let child = command
-        .arg("-S")
-        .arg(socket)
-        .arg("kill-server")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn();
-    let Ok(mut child) = child else { return false };
-    let deadline = std::time::Instant::now() + TMUX_KILL_DEADLINE;
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return status.success(),
-            Ok(None) => {
-                if std::time::Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return false;
-                }
-                // sleep-ok: throttle cleanup's child-exit poll until the kill-server command exits or exhausts its allowance.
-                std::thread::sleep(Duration::from_millis(25));
-            }
-            // Do not walk away from a possibly-live child on a polling
-            // error: SIGKILL it and reap, so a transient wait failure
-            // cannot leave a stuck client (or a zombie) behind.
-            Err(_) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return false;
-            }
         }
     }
 }
@@ -678,52 +558,6 @@ fn connect_without_waiting(socket: &Path) -> io::Result<std::os::unix::net::Unix
         return Err(io::Error::last_os_error());
     }
     Ok(stream)
-}
-
-/// Collect every socket named exactly `tmux.sock` under `dir`, recursing
-/// into at most `depth` nested directory levels (sockets sitting IN a
-/// directory at the recursion floor are still collected) and never
-/// following symlinks — inside a dir we are about to delete, a symlink
-/// is the one thing that could point the tmux kill outside it.
-///
-/// Walk failures are diagnosed rather than swallowed: a subtree we
-/// cannot read may hide a socket whose server will outlive the
-/// directory removal, and that deserves a trace even though the removal
-/// proceeds (disk first, best-effort always).
-fn collect_tmux_sockets(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
-    let entries = match fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return,
-        Err(error) => {
-            diag(format!("cannot walk {}: {error}", dir.display()));
-            return;
-        }
-    };
-    for entry in entries {
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(error) => {
-                diag(format!("error listing {}: {error}", dir.display()));
-                continue;
-            }
-        };
-        let path = entry.path();
-        let meta = match fs::symlink_metadata(&path) {
-            Ok(meta) => meta,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(error) => {
-                diag(format!("cannot stat {}: {error}", path.display()));
-                continue;
-            }
-        };
-        if meta.is_dir() {
-            if depth > 0 {
-                collect_tmux_sockets(&path, depth - 1, out);
-            }
-        } else if meta.file_type().is_socket() && entry.file_name() == "tmux.sock" {
-            out.push(path);
-        }
-    }
 }
 
 /// A harness state dir under the shared scheme: a prefixed,
@@ -1204,318 +1038,6 @@ mod tests {
         assert!(is_younger_than(now, None, window));
         assert!(is_younger_than(now, Some(future), window));
         assert!(!is_younger_than(now, Some(now), Duration::ZERO));
-    }
-
-    /// The socket walk finds `tmux.sock` at the depths the harnesses use
-    /// (top level, and the stack script's nested `remote/`), matches on
-    /// exact name AND socket type — a socket by another name is not tmux
-    /// and gets no protocol traffic — pins BOTH sides of the depth bound
-    /// (the deepest included level and the first excluded one), and does
-    /// not follow symlinks out of the tree being reaped.
-    #[test]
-    fn tmux_socket_walk_finds_only_real_nested_sockets() {
-        use std::os::unix::net::UnixListener;
-
-        let root = tempfile::tempdir().unwrap();
-        let top = root.path().join("tmux.sock");
-        let nested_dir = root.path().join("remote");
-        fs::create_dir(&nested_dir).unwrap();
-        let nested = nested_dir.join("tmux.sock");
-        let _l1 = UnixListener::bind(&top).unwrap();
-        let _l2 = UnixListener::bind(&nested).unwrap();
-        // Exact name but a plain file: right name, wrong type.
-        let decoy_dir = root.path().join("decoy");
-        fs::create_dir(&decoy_dir).unwrap();
-        fs::write(decoy_dir.join("tmux.sock"), b"").unwrap();
-        // A real socket with the wrong name: right type, not tmux's.
-        let _l5 = UnixListener::bind(root.path().join("other.sock")).unwrap();
-        // The boundary, both sides: TMUX_SOCKET_WALK_DEPTH counts the
-        // nested directory levels the walk recurses into, so a socket in
-        // a/b/c (three levels down) is the deepest reachable one, and
-        // a/b/c/d is the first level the walk refuses to enter.
-        let boundary_dir = root.path().join("a/b/c");
-        let deep_dir = boundary_dir.join("d");
-        fs::create_dir_all(&deep_dir).unwrap();
-        let at_bound = boundary_dir.join("tmux.sock");
-        let _l6 = UnixListener::bind(&at_bound).unwrap();
-        let _l3 = UnixListener::bind(deep_dir.join("tmux.sock")).unwrap();
-        // A symlink from inside the tree to an outside dir holding a real
-        // socket: following it would aim kill-server outside the reaped
-        // state.
-        let outside = tempfile::tempdir().unwrap();
-        let _l4 = UnixListener::bind(outside.path().join("tmux.sock")).unwrap();
-        std::os::unix::fs::symlink(outside.path(), root.path().join("escape")).unwrap();
-
-        let mut found = Vec::new();
-        collect_tmux_sockets(root.path(), TMUX_SOCKET_WALK_DEPTH, &mut found);
-        found.sort();
-        let mut expected = vec![top, nested, at_bound];
-        expected.sort();
-        assert_eq!(found, expected);
-    }
-
-    /// A dead run whose tmux server already exited is reaped. tmux leaves
-    /// its socket file behind when the server goes, and `kill-server` on it
-    /// fails; if that failure kept the directory, every such run would leak
-    /// its disk forever. A socket nothing listens on therefore counts as a
-    /// confirmed kill. The premise checks pin tmux's own behaviour.
-    #[test]
-    fn reap_removes_a_directory_whose_tmux_socket_is_dead() {
-        use std::os::unix::net::UnixListener;
-
-        let root = tempfile::tempdir().unwrap();
-        let dead = dead_dir(root.path(), "fh-it.tmuxfail");
-        let socket = dead.join("tmux.sock");
-        let listener = UnixListener::bind(&socket).expect("fixture socket");
-        drop(listener);
-        assert!(
-            socket.exists(),
-            "a dead socket remains after its listener exits"
-        );
-        // Only this premise needs a real tmux: it shows why a failed kill must
-        // not keep the directory. The reap itself never runs tmux for a socket
-        // nothing listens on, so it is checked with or without one.
-        if crate::tmux::machine_tmux_or_skip(
-            "reap_removes_a_directory_whose_tmux_socket_is_dead (its kill-server premise)",
-        )
-        .is_some()
-        {
-            let failed = std::process::Command::new("tmux")
-                .arg("-S")
-                .arg(&socket)
-                .arg("kill-server")
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status()
-                .expect("tmux must execute to establish the failed-exit premise");
-            assert!(
-                !failed.success(),
-                "the dead socket must produce an unsuccessful exit"
-            );
-            assert!(
-                socket.exists(),
-                "the failed command must leave a socket to retry"
-            );
-        }
-        let mut outcome = SweepOutcome {
-            reaped: Vec::new(),
-            live: 0,
-        };
-        reap(
-            &dead,
-            euid(),
-            std::time::Instant::now() + Duration::from_secs(10),
-            &mut outcome,
-        );
-        assert_eq!(
-            outcome.reaped,
-            vec![dead.clone()],
-            "a socket nothing listens on is a server that already exited"
-        );
-        assert!(!dead.exists(), "the dead run's directory is reclaimed");
-    }
-
-    /// A socket that accepts the connection but never answers, as a wedged
-    /// or incompatible live server would, is not proof the server is gone:
-    /// the kill times out and the directory stays for the next sweep.
-    #[test]
-    fn reap_keeps_the_socket_directory_when_a_listener_never_answers() {
-        use std::os::unix::net::UnixListener;
-
-        let root = tempfile::tempdir().unwrap();
-        let dead = dead_dir(root.path(), "fh-it.tmuxwedged");
-        let socket = dead.join("tmux.sock");
-        let _listener = UnixListener::bind(&socket).expect("fixture socket");
-        let mut outcome = SweepOutcome {
-            reaped: Vec::new(),
-            live: 0,
-        };
-        reap(
-            &dead,
-            euid(),
-            std::time::Instant::now() + Duration::from_secs(30),
-            &mut outcome,
-        );
-        assert!(
-            outcome.reaped.is_empty(),
-            "an unanswered kill must not count as reaped"
-        );
-        assert!(
-            socket.exists(),
-            "unconfirmed kills retain the socket for retry"
-        );
-    }
-
-    /// A full listen queue must not freeze the sweep before its kill deadline.
-    /// Linux reports EAGAIN for a nonblocking AF_UNIX connect in this state;
-    /// assert that premise before sweeping. Closing the listener after the
-    /// bounded wait also releases a regressed blocking probe before joining,
-    /// so the failing test cannot strand a worker or tear down its fixture early.
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn sweep_keeps_a_directory_whose_socket_backlog_is_full() {
-        use std::os::fd::{FromRawFd, OwnedFd};
-        use std::os::unix::net::{UnixListener, UnixStream};
-
-        let root = tempfile::tempdir().unwrap();
-        let dead = dead_dir(root.path(), "fh-it.full00");
-        let socket = dead.join("tmux.sock");
-        let listener = UnixListener::bind(&socket).expect("fixture listener");
-        // SAFETY: listener is an owned listening socket. Linux permits one
-        // queued connection with backlog zero; no other client uses it here.
-        assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 0) }, 0);
-        let _queued = UnixStream::connect(&socket).expect("fill the private backlog");
-        // SAFETY: zeroed sockaddr_un is valid storage, with its full writable
-        // size supplied to getsockname on the owned listener.
-        let mut address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
-        let mut length = std::mem::size_of_val(&address) as libc::socklen_t;
-        // SAFETY: both output pointers remain valid for the declared sizes.
-        assert_eq!(
-            unsafe {
-                libc::getsockname(listener.as_raw_fd(), (&raw mut address).cast(), &mut length)
-            },
-            0
-        );
-        // SAFETY: socket takes no borrowed pointers and returns a fresh fd.
-        let raw = unsafe {
-            libc::socket(
-                libc::AF_UNIX,
-                libc::SOCK_STREAM | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC,
-                0,
-            )
-        };
-        assert!(raw >= 0, "create the nonblocking premise probe");
-        // SAFETY: raw was successfully created above and has no other owner.
-        let contender = unsafe { OwnedFd::from_raw_fd(raw) };
-        // SAFETY: getsockname initialized address/length, and contender owns
-        // the nonblocking socket for this entire connect call.
-        assert_eq!(
-            unsafe { libc::connect(contender.as_raw_fd(), (&raw const address).cast(), length) },
-            -1
-        );
-        assert_eq!(
-            io::Error::last_os_error().raw_os_error(),
-            Some(libc::EAGAIN),
-            "premise: the backlog refuses another nonblocking connection"
-        );
-        drop(contender);
-
-        let result = std::thread::scope(|scope| {
-            let (send, receive) = std::sync::mpsc::sync_channel(1);
-            let path = root.path();
-            scope.spawn(move || {
-                let _ = send.send(sweep(path, &instant_policy()));
-            });
-            let result = receive.recv_timeout(TMUX_KILL_DEADLINE + Duration::from_secs(3));
-            // Release a blocking-connect regression before scope joins its
-            // worker, on both success and timeout. The fixture outlives it.
-            drop(listener);
-            result
-        });
-        let outcome = result.expect("sweep must finish within the existing kill budget");
-        assert!(
-            outcome.reaped.is_empty(),
-            "a full backlog is not an absent server"
-        );
-        assert!(
-            dead.exists() && socket.exists(),
-            "unconfirmed kills retain the directory and socket"
-        );
-    }
-
-    /// Reaping actually terminates a real tmux server, not just its
-    /// socket file — the production `tmux -S … kill-server` path end to
-    /// end. An exhausted sweep budget first keeps the live socket and
-    /// directory for retry; the next sweep must kill and remove them.
-    /// Without this, a skipped kill can permanently orphan the server,
-    /// and a misspelled kill command leaves the suite
-    /// green while orphan servers accumulate (the leak half of the
-    /// incident this crate exists for).
-    #[test]
-    fn sweep_kills_a_real_tmux_server() {
-        /// Kills the fixture server on drop, so a FAILING run of this
-        /// test cannot itself orphan a tmux server past its socket dir's
-        /// removal — the exact leak the test exists to prevent. Redundant
-        /// after a successful sweep (kill-server on a dead socket is a
-        /// failed connect), which is exactly the point of RAII here.
-        struct KillServerOnDrop(PathBuf);
-        impl Drop for KillServerOnDrop {
-            fn drop(&mut self) {
-                let _ = std::process::Command::new("tmux")
-                    .arg("-S")
-                    .arg(&self.0)
-                    .arg("kill-server")
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .status();
-            }
-        }
-
-        if crate::tmux::machine_tmux_or_skip("sweep_kills_a_real_tmux_server").is_none() {
-            return;
-        }
-        let root = tempfile::tempdir().unwrap();
-        let dead = dead_dir(root.path(), "fh-it.tmux01");
-        let sock = dead.join("tmux.sock");
-        let started = std::process::Command::new("tmux")
-            .arg("-S")
-            .arg(&sock)
-            .args(["new-session", "-d", "-s", "teststate"])
-            .status()
-            .expect("start the fixture tmux server");
-        assert!(started.success(), "starting the fixture tmux server");
-        let _guard = KillServerOnDrop(sock.clone());
-        let pid_out = std::process::Command::new("tmux")
-            .arg("-S")
-            .arg(&sock)
-            .args(["display-message", "-p", "#{pid}"])
-            .output()
-            .expect("query tmux server pid");
-        let pid: i32 = String::from_utf8_lossy(&pid_out.stdout)
-            .trim()
-            .parse()
-            .expect("tmux pid");
-
-        let mut skipped = SweepOutcome {
-            reaped: Vec::new(),
-            live: 0,
-        };
-        reap(&dead, euid(), std::time::Instant::now(), &mut skipped);
-        assert!(
-            skipped.reaped.is_empty(),
-            "an uncontacted server cannot be reaped"
-        );
-        assert!(
-            dead.exists(),
-            "the retry directory must survive an exhausted budget"
-        );
-        assert!(
-            sock.exists(),
-            "the live server's socket must remain reachable"
-        );
-        // SAFETY: signal 0 only probes the owned server's existence.
-        assert_eq!(
-            unsafe { libc::kill(pid, 0) },
-            0,
-            "the skipped server must still be live"
-        );
-
-        let outcome = sweep(root.path(), &instant_policy());
-        assert_eq!(outcome.reaped, vec![dead.clone()]);
-        assert!(!dead.exists());
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        loop {
-            // SAFETY: signal 0 probes existence only; no signal is sent.
-            if unsafe { libc::kill(pid, 0) } != 0 {
-                break;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "tmux server {pid} survived the sweep"
-            );
-            // sleep-ok: directory removal is not process reaping; observe the recorded tmux pid disappearing after the sweep.
-            std::thread::sleep(Duration::from_millis(25));
-        }
     }
 
     /// `tempdir_in` produces the full protocol shape: a family-name

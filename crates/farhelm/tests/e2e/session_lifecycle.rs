@@ -4346,6 +4346,57 @@ async fn a_scope_launched_stop_kills_through_the_cgroup_without_the_marker_sweep
     wait_until_pid_gone(cloaked_pid, 15).await;
 }
 
+/// Ends the stock tmux server that
+/// `a_scoped_stop_leaves_jobs_in_a_session_started_stock_tmux_server` has its
+/// session start, by asking it (`tmux -S <socket> kill-server`) on drop.
+///
+/// Why: the session starts that server, so nothing else owns it until the test
+/// learns its pid from the file the launch script writes. A test that fails
+/// in that window (a session that never writes the file, a panic before
+/// `PidKillGuard` is armed) would otherwise leave a live server behind on a
+/// shared machine. It does not reach the pane job, which ignores the HUP
+/// `kill-server` sends; that job's own `sleep 120` and its `PidKillGuard`
+/// bound it instead. On the passing path Stop has already ended the server,
+/// so the command finding no server is the expected outcome and not reported
+/// as a failure.
+///
+/// The command runs through `run_bounded`, so a wedged server cannot hang the
+/// teardown; the outcome goes to the test's trace capture only. The limits are
+/// built in `arm`, so a bad configuration fails the test there rather than
+/// panicking inside `Drop`, where a panic during unwind would abort.
+struct StockTmuxKillGuard {
+    program: std::path::PathBuf,
+    socket: std::path::PathBuf,
+    limits: farhelm_teststate::process::CommandRunLimits,
+}
+
+impl StockTmuxKillGuard {
+    fn arm(program: &std::path::Path, socket: std::path::PathBuf) -> Self {
+        let limits = farhelm_teststate::process::CommandRunLimits::new(
+            Duration::from_secs(5),
+            Duration::from_millis(250),
+            4096,
+            4096,
+            8192,
+        )
+        .expect("valid kill-server limits");
+        Self {
+            program: program.to_path_buf(),
+            socket,
+            limits,
+        }
+    }
+}
+
+impl Drop for StockTmuxKillGuard {
+    fn drop(&mut self) {
+        let mut command = std::process::Command::new(&self.program);
+        command.arg("-S").arg(&self.socket).arg("kill-server");
+        let outcome = farhelm_teststate::process::run_bounded(&mut command, &self.limits);
+        tracing::info!(?outcome, "stock tmux kill-server at teardown");
+    }
+}
+
 /// A scoped Stop ends a user-run tmux server while its migrated jobs survive.
 ///
 /// Stock tmux linked with systemd moves panes into sibling `tmux-spawn`
@@ -4418,9 +4469,9 @@ async fn a_scoped_stop_leaves_jobs_in_a_session_started_stock_tmux_server() {
         ),
     )
     .unwrap();
-    // Capture the chosen executable before launch. The guard owns only this
-    // test's own socket.
-    let _stock_server = TmuxServerGuard::with_program(socket, stock_tmux);
+    // Armed before the session exists, so a failure between launch and the
+    // server pid file still ends the server. It owns only this test's socket.
+    let _stock_server = StockTmuxKillGuard::arm(stock_tmux, socket);
     let session = h
         .client
         .create_session(

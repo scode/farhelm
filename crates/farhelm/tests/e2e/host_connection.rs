@@ -147,8 +147,7 @@ struct RemoteSupervisor {
 /// and its supervisor alive while every later test runs. Drop-based rather
 /// than an explicit teardown call because a test that fails an assertion
 /// never reaches an explicit anything, which is exactly when a leaked
-/// accept loop does the most damage (this is the same reasoning
-/// [`TmuxServerGuard`] is built on).
+/// accept loop does the most damage.
 ///
 /// Aborting rather than joining: the loop has no shutdown signal to ask it
 /// to finish, and its work is all cancel-safe — the supervisor's durable
