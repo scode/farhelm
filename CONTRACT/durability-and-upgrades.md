@@ -101,7 +101,7 @@ container and sandbox specifics are in the environments parts.
 
 **The upgrade floor**
 
-- R-Q1FGJ: Every release has an upgrade floor (initially v0.23.0); installations at or above it update through their
+- R-Q1FGJ: Every release has an upgrade floor (currently v0.39.0); installations at or above it update through their
   normal path onto their existing state, and the new helm can update their supervisors.
 - R-JPMV3: The upgrade floor governs update mechanics; data compatibility is decided with the maintainer per feature.
 - R-H8QAW: The floor does not constrain stored-data formats: data is kept on uninstall, but a reinstall does not promise
@@ -482,9 +482,9 @@ test:crates/farhelm-helm/src/config_routes_tests.rs::an_import_replaces_the_host
 
 ### R-Q1FGJ: Every release has an upgrade floor
 
-Every release has an **upgrade floor**, the oldest release it supports updating from, initially v0.23.0. Installations
-at or above that floor must update through their normal path and come up on their existing state, and the new helm must
-be able to update their supervisors.
+Every release has an **upgrade floor**, the oldest release it supports updating from, currently v0.39.0 (initially
+v0.23.0). Installations at or above that floor must update through their normal path and come up on their existing
+state, and the new helm must be able to update their supervisors.
 
 enforced_by: review
 

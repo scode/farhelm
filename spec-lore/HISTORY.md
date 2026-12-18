@@ -266,6 +266,13 @@ retired: R-CVE73
   shipped card. Until then the rule named only a legacy session that cannot restart, which read as if a resumable one
   kept plain Replace; source: the maintainer's planning answers of 2026-12-13 for the `retired-cursor-polish` plan
   (triage outcome `trailing-cursor-recovery-rule.md`)
+- 2026-12-17 (R-Q1FGJ, R-52R0D): the maintainer approved raising the upgrade floor from v0.23.0 to v0.39.0, so that the
+  supervisor's startup step that turned off an older release's private tmux server, and the Linux host Add and Update
+  step that removed the bundled tmux copy, could be removed; v0.39.0 is the release whose update ended the old tmux
+  terminals and attempted to remove that copy, so neither step has work left on an installation at or above it (a copy
+  whose removal failed then is unused by Farhelm, which the maintainer's TODO entry for this step called harmless). An
+  installation from v0.23.0 through v0.38.x steps through v0.39.0 or reinstalls; source: the maintainer's planning
+  answers for the `remove-remaining-tmux-remnants` plan
 
 ## Cleanup on quit
 

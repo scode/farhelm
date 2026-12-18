@@ -267,9 +267,9 @@ shared connection open after its last client leaves. The new helm's SSH options 
 Reusing the connection can keep them alive much longer than a minute. They end when the connection sits unused for over
 a minute, the link to the host drops or someone runs `ssh -O exit` on its socket.
 
-Farhelm has disabled forwarding on new connections since v0.22.0 (R-R70J7), before the v0.23.0 upgrade floor (R-Q1FGJ).
-Farhelm kept the socket name because adding a prefix to prevent reuse would permanently cost one character of the socket
-path budget. A connection whose socket no longer fits loses sharing and interactive sign-in (R-VE1SC).
+Farhelm has disabled forwarding on new connections since v0.22.0 (R-R70J7), before the upgrade floor (R-Q1FGJ). Farhelm
+kept the socket name because adding a prefix to prevent reuse would permanently cost one character of the socket path
+budget. A connection whose socket no longer fits loses sharing and interactive sign-in (R-VE1SC).
 
 enforced_by: review
 

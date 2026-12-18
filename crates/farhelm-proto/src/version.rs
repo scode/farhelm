@@ -10,7 +10,7 @@
 /// shipped, and surface the raise in its PR and changelog. The release procedure
 /// asks the maintainer to accept that boundary; this says nothing about which
 /// feature data survives a reinstall. Keep the brick-test baseline in agreement.
-pub const UPGRADE_FLOOR: &str = "0.23.0";
+pub const UPGRADE_FLOOR: &str = "0.39.0";
 
 /// Whether a known release is too old for the supplied update floor.
 ///
