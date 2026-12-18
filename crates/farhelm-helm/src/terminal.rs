@@ -75,7 +75,7 @@
 //!
 //! Version skew needs nothing of its own here: the protocol version must
 //! match, so a supervisor from before protocol 77, which could still stream
-//! an old terminal as bytes, fails the handshake as Needs update.
+//! a terminal as raw bytes, fails the handshake as Needs update.
 
 use crate::sessions::{default_cols, default_rows, resolve_session_ref, route_active_session};
 use crate::{AppState, SupervisorClient, SupervisorError, TermEvent, TermStream};

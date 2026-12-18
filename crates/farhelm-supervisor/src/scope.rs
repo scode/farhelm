@@ -183,8 +183,7 @@ pub fn unit_name(session_id: &str, generation: i64) -> Option<String> {
 /// Both ids go through the same UUID-shape refusal `unit_name` documents,
 /// and for the same reason — plus one this name has and that one does not:
 /// a tab id is read back from places other processes can write (a process's
-/// `FARHELM_TAB_ID`, and at startup an old tmux pane's markers; see
-/// [`is_uuid_shaped`]). A unit name derived from
+/// `FARHELM_TAB_ID`; see [`is_uuid_shaped`]). A unit name derived from
 /// an id this supervisor did not mint could aim a kill at something else
 /// entirely, so an unrecognized shape selects the same fallback a missing
 /// user manager does — the marker sweep alone.
@@ -1808,8 +1807,7 @@ mod tests {
     ///
     /// The tab id is the half that matters most, and for a reason the
     /// session id does not share: it is read back from markers other
-    /// processes can write (a process's `FARHELM_TAB_ID`, and at startup an
-    /// old tmux pane's). A name
+    /// processes can write (a process's `FARHELM_TAB_ID`). A name
     /// derived from an attacker-chosen (or merely corrupted) marker would aim a `systemctl kill` at whatever unit that marker
     /// spelled. Refusing is what makes that unconstructible, exactly as
     /// for [`unit_name`].

@@ -135,18 +135,17 @@ systemd or SSH substrate ran.
   the old full libtest battery. Every terminal a test's supervisor creates is a terminal host: the e2e suite's
   in-process harness and its real supervisor process fixture start hosts from the built `farhelm`, and the supervisor's
   own unit tests that need a real terminal run in terminal hosts their test binary starts from itself
-  (`hosts::test_program`, glibc Linux only). A few tests still start a real tmux server: the tests of ending old
-  terminals at startup, which build an earlier release's server by hand, the test-state cleanup's tests of a server a
-  killed test left behind, and the test of a user's own tmux (stock `/usr/bin/tmux`) under a session's scope. They use
-  the machine's tmux and print `SKIPPED` without one, which is missing coverage, not a pass; the release gate installs
-  the distribution's tmux for them. On Linux the workspace run needs Python 3 at `/usr/bin/python3`: besides the e2e
-  stand-ins named below, the supervisor's `managed_supervisor::` stop test runs a Python stand-in whose main thread
-  exits before its other thread. `--workspace` also builds the GPUI desktop GUI (`farhelm-gui`), so on Linux this run
-  and the doctest run below need GPUI's build dependencies: `pkg-config`, the fontconfig development package
-  (`libfontconfig-dev`; fontconfig is found through pkg-config at build time) and the xkbcommon one (`libxkbcommon-dev`,
-  linked directly). FreeType is used from the system when pkg-config finds version 24.3.18 or newer and is otherwise
-  built from bundled sources with the C++ compiler. Wayland and Vulkan need no development package: they are loaded at
-  run time.
+  (`hosts::test_program`, glibc Linux only). One test still starts a real tmux server: the test of a user's own tmux
+  (stock `/usr/bin/tmux`) under a session's scope
+  (`session_lifecycle::a_scoped_stop_leaves_jobs_in_a_session_started_stock_tmux_server`). It uses the machine's tmux
+  and prints `SKIPPED` without one, which is missing coverage, not a pass; the release gate installs the distribution's
+  tmux for it. On Linux the workspace run needs Python 3 at `/usr/bin/python3`: besides the e2e stand-ins named below,
+  the supervisor's `managed_supervisor::` stop test runs a Python stand-in whose main thread exits before its other
+  thread. `--workspace` also builds the GPUI desktop GUI (`farhelm-gui`), so on Linux this run and the doctest run below
+  need GPUI's build dependencies: `pkg-config`, the fontconfig development package (`libfontconfig-dev`; fontconfig is
+  found through pkg-config at build time) and the xkbcommon one (`libxkbcommon-dev`, linked directly). FreeType is used
+  from the system when pkg-config finds version 24.3.18 or newer and is otherwise built from bundled sources with the
+  C++ compiler. Wayland and Vulkan need no development package: they are loaded at run time.
 - `python3 scripts/record-test-run.py --kind development --selection 'workspace doctests' --concurrency '4 doctest threads' -- cargo test --locked --doc --workspace --exclude farhelm-desktop -- --show-output --test-threads=4`
   — preserves doctest coverage separately because nextest does not execute it.
 - `python3 scripts/record-test-run.py --runner nextest --kind development --selection 'terminal host' --concurrency '4 nextest slots; retries 0' -- cargo nextest run -p terminal-host`
@@ -360,21 +359,19 @@ systemd or SSH substrate ran.
   bound, while the encode is still held (the gate shows no encode passed or expired); a create that lost to Delete
   ending its host; a start whose first stage dies after readiness leaving nothing, and one the spawn reports may have
   left a host, which the create ends and removes the socket of; stand-in hosts that cannot be used, ended by the
-  verified signal and rolled back, or kept as a launching record when the signal must not touch them; and a keyed create
-  an older supervisor started in tmux and was interrupted after its launching row (made by writing the row's kind)
-  refused when retried, its row rolled back, no host started, and a second retry refused the same way. Needs Python 3 at
+  verified signal and rolled back, or kept as a launching record when the signal must not touch them. Needs Python 3 at
   `/usr/bin/python3` (the stand-in hosts). Linux only, two or three minutes (several tests wait out client deadlines);
   part of the workspace nextest run. Environment supervisors use the same ordinary host launch path, exercised by the
   real Podman suite above. Run this selection when the create path, the launch spec's composition, the host spawn or the
   launch identity's rollback or evidence changes.
-- `python3 scripts/record-test-run.py --runner nextest --kind development --selection 'restarting host agents' --concurrency '4 nextest slots; retries 0' -- cargo nextest run -p farhelm-supervisor -p farhelm --lib --test e2e -E 'test(/host_handover::tests::/) | test(a_terminal_less_host_row_restarts_in_a_host_never_in_tmux) | test(/a_restart_seed_|_seed_of_an?_|a_seed_whose_runtime|a_stop_during_a_restarts_seed|a_restart_without_consent_touches_no_program|a_restart_asks_again_for_consent/) | test(a_failed_host_restart_after_a_stop_began_restores_a_placeholder) | test(restart_of_a_host_agent_stops_its_tree_before_a_new_host_starts) | test(/^host_relaunches::/)'`
+- `python3 scripts/record-test-run.py --runner nextest --kind development --selection 'restarting host agents' --concurrency '4 nextest slots; retries 0' -- cargo nextest run -p farhelm-supervisor -p farhelm --lib --test e2e -E 'test(/host_handover::tests::/) | test(a_terminal_less_host_row_restarts_in_a_new_host) | test(/a_restart_seed_|_seed_of_an?_|a_seed_whose_runtime|a_stop_during_a_restarts_seed|a_restart_without_consent_touches_no_program|a_restart_asks_again_for_consent/) | test(a_failed_host_restart_after_a_stop_began_restores_a_placeholder) | test(restart_of_a_host_agent_stops_its_tree_before_a_new_host_starts) | test(/^host_relaunches::/)'`
   — Restart of an agent in a terminal host (`crates/farhelm-supervisor/src/service/core/host_restart.rs`) and the
   startup rules for the hosts a restart left (`host_handover`, "Superseded agent hosts" and a restart that never started
   its replacement). The unit tests pin the superseded rule as a function of a host's tag and its session's row
   (superseded only by a confirmed later launch in another host: never while the row is launching, when its
-  `terminal_address` names the host itself, for the current generation, a tmux row, another session, a tab, or no row),
-  which hosts count as the row's own at its `terminal_address`, and the claim-window fallback choosing only from a
-  launch directory listed in full; a Restart of a terminal-less host row going to a host, never tmux (with no host
+  `terminal_address` names the host itself, for the current generation, an agent host's row, another session, a tab, or
+  no row), which hosts count as the row's own at its `terminal_address`, and the claim-window fallback choosing only
+  from a launch directory listed in full; a Restart of a terminal-less host row going to a new host (with no host
   program, failing definitively with the row as it was); the runtime's Restart seed against a stand-in host (encoded on
   the blocking pool with the emulator handed back and the runtime driving on; on a runtime with one blocking thread held
   busy, a seed whose runtime is stopped while its encode is queued answering at once with the encode ending, and a
@@ -518,11 +515,12 @@ systemd or SSH substrate ran.
   state directory whose `supervisor.sock` path is 103 bytes, macOS's longest, holds its host sockets (each path shorter
   than the supervisor's) and the terminal works; with a real helm on the same state directory, a session created through
   the helm's API reaches a hand-rolled client WebSocket as grid messages showing the agent's screen, and `text` and
-  `key` messages sent up the socket reach the program; and a bare supervisor given a recording `FARHELM_TMUX` running no
-  tmux at all through a host session's create, attach, tab, listing, rename, several ticker intervals, Delete and
-  SIGTERM, with no tmux socket left. Linux only (the e2e suite), a minute or two; part of the workspace nextest run. Run
-  it when the startup, the schema, the orderly stop, reload, the host socket's path, the helm's grid relay, or when and
-  whether the supervisor uses tmux changes.
+  `key` messages sent up the socket reach the program; and a bare supervisor whose environment names a recording tmux in
+  `FARHELM_TMUX` (as a unit an earlier release rendered may still do) running no tmux at all through a host session's
+  create, attach, tab, listing, rename, several ticker intervals, Delete and SIGTERM, with no tmux socket left. Linux
+  only (the e2e suite), a minute or two; part of the workspace nextest run. Run it when the startup, the schema, the
+  orderly stop, reload, the host socket's path, the helm's grid relay, or when and whether the supervisor uses tmux
+  changes.
 - `python3 scripts/record-test-run.py --runner nextest --kind development --selection 'host processes and child environment' --concurrency 'default nextest slots; retries 0' -- cargo nextest run -p farhelm-supervisor --lib -E 'test(/^hosts::process::/) | test(the_child_gets_the_supervisors_environment_in_farhelms_terminal)'`
   — a terminal host as a process (`crates/farhelm-supervisor/src/hosts/process.rs`): which process serves a socket that
   does not answer, and the verified signal that ends a host without its consent only while the pid still names that

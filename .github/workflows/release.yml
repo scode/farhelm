@@ -169,7 +169,7 @@ jobs:
             /usr/local/julia* \
             /usr/share/miniconda
           df -h /
-      - name: "Install tmux for the tests that start a real tmux server"
+      - name: "Install tmux for the test of a user's own tmux"
         if: "runner.os == 'Linux' && runner.arch == 'X64'"
         run: "sudo apt-get update && sudo apt-get install -y tmux"
       - name: "Provision passwordless ssh to localhost"

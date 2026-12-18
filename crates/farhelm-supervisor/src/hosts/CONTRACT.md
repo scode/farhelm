@@ -184,7 +184,7 @@ a directly integrated agent, in an agent host (`crates/farhelm-supervisor/src/se
 tab opens in a terminal host of its own (R-MT8AT), in either kind of session.
 
 enforced_by: test:crates/farhelm/tests/e2e/host_processes.rs::a_bare_supervisor_run_creates_agents_and_tabs_in_hosts,
-test:crates/farhelm/tests/e2e/host_processes.rs::a_supervisor_with_only_new_terminals_runs_no_tmux
+test:crates/farhelm/tests/e2e/host_processes.rs::a_supervisor_runs_no_tmux_even_when_handed_one
 
 ### R-E26KG: How a host is started
 

@@ -337,7 +337,8 @@ Beyond R-C7QWK: a bracketed paste is judged whole and never counts; its newlines
 agent TUI's own queries (device attributes, cursor position, colour answers, focus reports) never carry a carriage
 return, so an agent the user opened but has not typed into cannot trip the warning.
 
-enforced_by: test:crates/farhelm-supervisor/src/service/capture.rs::only_a_real_enter_submits_a_line, review
+enforced_by: test:crates/farhelm-supervisor/src/service/capture.rs::only_a_real_enter_submits_a_line,
+test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::a_bracketed_paste_is_wrapped_once, review
 
 ### R-RT1AZ: The warning is diagnostic only
 

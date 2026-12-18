@@ -65,8 +65,9 @@ Before starting, read these in full, and again after any compaction or resume:
 
 Start on a clean working copy of the latest `main` (`jj git fetch`, then a new change on `main@origin`). Prepare the
 pinned nextest once (`python3 scripts/install-pinned-nextest.py`); fix verification later needs it. Make sure the
-machine has a tmux on `PATH` (the distribution's is fine): the tests that start a real tmux server print `SKIPPED`
-without one, which loses their coverage, so the sweep's preparation stops at its tmux check when there is none.
+machine has the distribution's tmux installed: the one test that starts a real tmux server (a user's own tmux under a
+session's scope) prints `SKIPPED` without it, which loses its coverage, so the sweep's preparation stops at its tmux
+check when there is none.
 
 Check that no other deflake sweep holds the machine: `deflake/bin/deflake start` refuses while another daemon lives, but
 finding out now avoids running static checks under someone else's sweep. If another checkout's sweep is running, tell

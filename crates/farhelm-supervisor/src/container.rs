@@ -47,7 +47,7 @@ pub(crate) fn control_command(program: &Path) -> Command {
             command.env_remove(name);
         }
     }
-    for name in crate::launch::PRIVATE_TMUX_ENV_VARS {
+    for name in crate::launch::OUTER_TMUX_ENV_VARS {
         command.env_remove(name);
     }
     command

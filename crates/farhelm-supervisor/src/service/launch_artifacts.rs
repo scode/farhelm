@@ -1182,7 +1182,7 @@ mod tests {
         }
         assert_eq!(crate::launch::parse_launch_file_name("sess-1.json"), None);
         assert_eq!(crate::launch::parse_launch_file_name("sess-1.x.json"), None);
-        assert_eq!(crate::launch::parse_launch_file_name("tmux.conf"), None);
+        assert_eq!(crate::launch::parse_launch_file_name("stray.conf"), None);
         assert_eq!(crate::launch::parse_launch_file_name(".0.json"), None);
     }
 

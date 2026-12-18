@@ -14882,25 +14882,45 @@ impl Supervisor {
     /// absent guessed unit cannot prove that an unscoped tab's detached jobs
     /// were contained, even when the agent had a scope.
     ///
-    /// The second result says whether that selection is complete: only for
-    /// a session whose agent terminal is a host of its first launch, which
-    /// never had an old tmux tab. A later launch's session may have run in
-    /// tmux before an earlier release's Restart moved it into a host, and a
-    /// session with no terminal may be one whose old terminal an earlier
-    /// release ended at startup; the old tabs of either leave no
-    /// inventory, and
-    /// manager globs cannot fill that gap, since only scoped jobs leave
-    /// units to discover.
-    pub(crate) fn session_tabs_including_dead(
-        &self,
-        entry: &SessionEntry,
-    ) -> (Vec<(TabInfo, bool)>, bool) {
-        let complete = entry.terminal.is_some() && entry.generation == 0;
-        let tabs = host_tabs::host_tabs_of(&entry.session.host_tabs)
+    /// The list is a complete inventory only while the session has an agent
+    /// terminal; [`Self::delete_scope_selection`] decides what an
+    /// incomplete one costs.
+    pub(crate) fn session_tabs_including_dead(&self, entry: &SessionEntry) -> Vec<(TabInfo, bool)> {
+        host_tabs::host_tabs_of(&entry.session.host_tabs)
             .into_iter()
             .map(|tab| (tab.tab_info(), tab.scoped))
-            .collect();
-        (tabs, complete)
+            .collect()
+    }
+
+    /// The scope selection Delete starts from: the agent's recorded launch
+    /// unit and every tab [`Self::session_tabs_including_dead`] lists, with
+    /// the portable sweep required wherever that cannot prove containment
+    /// (R-V41AF, R-GVF5A). Delete then adds each recorded host tab's
+    /// selection and the units the manager's globs find.
+    ///
+    /// A session with an agent terminal counts as listing its tabs
+    /// completely, whatever its launch generation. A session with no
+    /// terminal has no tab inventory at all, so the sweep stays required: a
+    /// manager glob can find its scoped leftovers, never its detached
+    /// unscoped tab jobs. Until the upgrade floor reached v0.39.0, a
+    /// restarted session kept the sweep too, because an earlier release's
+    /// Restart could have moved it out of an old tmux terminal whose tabs
+    /// nothing lists; the maintainer dropped that exception with the floor
+    /// raise (R-V41AF).
+    pub(crate) fn delete_scope_selection(
+        &self,
+        entry: &SessionEntry,
+        session_id: &str,
+    ) -> super::sweep::ScopeUnits {
+        let mut units = super::sweep::ScopeUnits::recorded(entry.scope.clone());
+        if entry.terminal.is_some() {
+            for (tab, selection) in self.session_tabs_including_dead(entry) {
+                units.extend_tab(crate::scope::tab_unit_name(session_id, &tab.id), selection);
+            }
+        } else {
+            units.require_sweep();
+        }
+        units
     }
 
     /// Finish Stop's tab cleanup without yielding its lifecycle claim.

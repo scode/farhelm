@@ -39,7 +39,7 @@ fi
   echo "caps: $(grep -E '^Cap(Eff|Amb)' /proc/self/status | tr -s '[:space:]' ' ')"
   echo "systemd --user: $state"
   echo "podman: $(podman --version 2>&1); image $base $podman_image"
-  # The distribution's tmux (bootstrap.sh), which the real-tmux tests use; missing means they would only print SKIPPED.
+  # The distribution's tmux (bootstrap.sh), which the user-tmux test uses; missing means it would only print SKIPPED.
   echo "tmux: $(command -v tmux 2>&1) $(tmux -V 2>&1)"
 } >"$OUT/summary.txt"
 command -v tmux >/dev/null || setup_error=${setup_error:-"tmux is missing"}

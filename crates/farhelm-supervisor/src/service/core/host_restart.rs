@@ -205,8 +205,9 @@ impl Supervisor {
     ///
     /// `replacing` is the session's host runtime when it has one, or none (a
     /// session that holds no terminal: its host was found gone, a create was
-    /// kept as a launching record, or its old tmux terminal was ended at
-    /// startup), which restarts with an empty terminal unless `seed` says
+    /// kept as a launching record, or it ran in an earlier release's tmux,
+    /// which schema 42 left with no address), which restarts with an empty
+    /// terminal unless `seed` says
     /// otherwise. The other arguments are
     /// `relaunch_into_terminal`'s:
     /// the selected launch and its snapshot, the claimed generation and its

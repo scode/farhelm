@@ -241,47 +241,29 @@ pub(crate) fn note_first_input(entry: &SessionEntry, before_input: ScreenState, 
 /// Such a frame can start the silent-hook clock ([`note_first_input`]),
 /// because an agent has nothing to report before the user submits something,
 /// and its firing is a user-facing notification that must be true (R-C7QWK).
-/// A carriage return counts unless it is:
+/// A carriage return counts unless it is preceded by ESC: Farhelm's own
+/// Shift+Enter (and Alt+Enter) sends `ESC CR` precisely so the agent inserts
+/// a newline instead of submitting (R-69Y1W).
 ///
-/// - preceded by ESC: Farhelm's own Shift+Enter (and Alt+Enter) sends `ESC CR`
-///   precisely so the agent inserts a newline instead of submitting
-///   (R-69Y1W);
-/// - inside a bracketed paste (`ESC [200~` .. `ESC [201~`) in the same frame:
-///   an agent with bracketed paste enabled keeps the paste in its composer
-///   unsubmitted. The grid sender judges a
-///   bracketed paste as submitting nothing without scanning it
-///   (`grid_stream.rs`, `collect_paste`), so markers reach this scan only
-///   inside other bytes.
+/// Pastes are not this function's business. The grid sender judges a paste
+/// whole once its last part arrives and never asks here about a bracketed
+/// one (`grid_stream.rs`, `collect_paste`, R-SQ4MM), and the encoder strips
+/// every ESC from a paste's text, so an unbracketed paste classified here
+/// carries no markers. A `Text` frame is classified
+/// as sent: a client that types the marker bytes itself gets no paste
+/// treatment. This used to skip carriage returns between xterm.js-style
+/// markers in the same frame; the desktop app sends every paste as paste
+/// messages, so that scan had nothing left to match.
 ///
 /// The terminal's automatic replies to the agent's own queries are not
 /// viewer input at all ([`note_first_input`]). This only classifies bytes:
 /// [`note_first_input`] separately excludes an Enter while the latest
-/// pre-delivery screen reading shows a dialog. A paste large enough to be
-/// split across frames still has its middle frames judged without their
-/// markers.
+/// pre-delivery screen reading shows a dialog.
 pub(crate) fn submits_a_line(frame: &[u8]) -> bool {
-    const PASTE_START: &[u8] = b"\x1b[200~";
-    const PASTE_END: &[u8] = b"\x1b[201~";
-    let mut in_paste = false;
-    let mut index = 0;
-    while index < frame.len() {
-        let rest = &frame[index..];
-        if rest.starts_with(PASTE_START) {
-            in_paste = true;
-            index += PASTE_START.len();
-            continue;
-        }
-        if rest.starts_with(PASTE_END) {
-            in_paste = false;
-            index += PASTE_END.len();
-            continue;
-        }
-        if frame[index] == b'\r' && !in_paste && (index == 0 || frame[index - 1] != 0x1b) {
-            return true;
-        }
-        index += 1;
-    }
-    false
+    frame
+        .iter()
+        .enumerate()
+        .any(|(index, &byte)| byte == b'\r' && (index == 0 || frame[index - 1] != 0x1b))
 }
 
 /// Publish an identity and immediately hint any changed restart offer.
@@ -1346,26 +1328,28 @@ mod tests {
         );
     }
 
-    /// Spec: an Enter submits a line; Shift+Enter (`ESC CR`), a carriage
-    /// return inside a bracketed paste, and input with no carriage return at
-    /// all (the terminal's automatic replies) do not.
+    /// Spec: an Enter submits a line; Shift+Enter (`ESC CR`) and input with no
+    /// carriage return at all (the terminal's automatic replies, a focus
+    /// report) do not. Paste-marker bytes inside a frame are not a paste: a
+    /// carriage return between them still counts, since bracketed pastes are
+    /// judged whole by the grid sender
+    /// (`grid_stream::tests::a_bracketed_paste_is_wrapped_once`) and never
+    /// reach this classifier.
     ///
     /// Why: these are the inputs that start the silent-hook clock, whose
     /// firing tells the user Restart cannot resume. Counting a newline the
     /// user inserted while still composing their first prompt would tell them
-    /// that a minute before the agent had anything to report.
+    /// that a minute before the agent had anything to report. The marker case
+    /// pins that the classifier no longer scans for pastes, so a reader does
+    /// not mistake it for the place R-SQ4MM is kept.
     #[test]
     fn only_a_real_enter_submits_a_line() {
         assert!(submits_a_line(b"\r"));
         assert!(submits_a_line(b"hello\r"));
-        assert!(
-            submits_a_line(b"\x1b[200~pasted\rtext\x1b[201~\r"),
-            "Enter after the paste"
-        );
         assert!(!submits_a_line(b"\x1b\r"), "Shift+Enter inserts a newline");
         assert!(
-            !submits_a_line(b"\x1b[200~line one\rline two\x1b[201~"),
-            "a pasted newline"
+            submits_a_line(b"\x1b[200~line one\rline two\x1b[201~"),
+            "marker bytes in a frame are not a paste"
         );
         assert!(
             !submits_a_line(b"\x1b[?1;2c\x1b[12;40R\x1b]11;rgb:0000/0000/0000\x1b\\"),

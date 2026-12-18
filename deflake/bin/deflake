@@ -1189,12 +1189,13 @@ class Daemon:
             steps.append(("musl-tools", ["sudo", "-n", "apt-get", "install", "-y", "musl-tools"], "."))
         steps += [
             ("nextest", [sys.executable, "scripts/install-pinned-nextest.py"], "."),
-            # Farhelm runs no tmux, but the Rust batteries still have tests that
-            # start a real tmux server (ending an earlier release's server at
-            # startup, the test-state cleanup, a user's own tmux). Without one
-            # on PATH they print SKIPPED and pass as early returns, so a sweep
-            # would quietly drop their coverage; failing prepare here says so
-            # before any battery runs. Any working tmux will do.
+            # Farhelm runs no tmux, but one e2e test starts a real tmux server:
+            # the test of a user's own tmux under a session's scope
+            # (a_scoped_stop_leaves_jobs_in_a_session_started_stock_tmux_server).
+            # Without tmux it prints SKIPPED and passes as an early return, so a
+            # sweep would quietly drop its coverage; failing prepare here says
+            # so before any battery runs. That test runs the distribution's
+            # /usr/bin/tmux; this check only proves one is installed.
             ("tmux", ["tmux", "-V"], "."),
             ("cargo-build", ["cargo", "build"], "."),
         ]

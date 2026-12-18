@@ -978,9 +978,11 @@ pub enum SessionStatus {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         agent_ended: bool,
     },
-    /// A reboot or retirement of a legacy tmux terminal interrupted a
-    /// session recorded as launching, running or stopping. The terminal
-    /// can no longer report how the program ended. This outcome persists
+    /// A host reboot interrupted a session recorded as launching, running
+    /// or stopping. A row can also carry it for a legacy tmux terminal: one
+    /// an earlier release ended at startup, or one the supervisor's schema
+    /// 42 upgrade still found live. The terminal can no longer
+    /// report how the program ended. This outcome persists
     /// until the user acts or the supervisor replaces it with a launch error.
     /// The error can come from a confirmed shim failure or from missing,
     /// unreadable or incomplete managed-checkout preparation evidence.
