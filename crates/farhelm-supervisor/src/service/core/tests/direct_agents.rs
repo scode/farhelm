@@ -350,11 +350,11 @@ async fn a_refused_input_is_shown_and_a_malformed_one_detaches() {
 /// cost the session's current viewer its attachment for nothing; and the
 /// stream is the session kind's, never the viewer's choice. The refusal is
 /// the same NotFound a terminal session with no host gets, worded for an
-/// agent host, so clients that offer replace on a missing host offer it here
+/// agent, so clients that offer Replace on a missing host offer it here
 /// too.
 ///
 /// Specified: for a direct session with no runtime (`s2`), an attach is refused
-/// `NotFound` with a message naming its agent host and replace; an attach
+/// `NotFound` with a message naming the missing agent and offering Replace. An attach
 /// asking for a grid stream of a direct agent is refused `InvalidRequest`.
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn an_attach_without_a_runtime_or_with_the_wrong_stream_is_refused() {
@@ -404,7 +404,7 @@ async fn an_attach_without_a_runtime_or_with_the_wrong_stream_is_refused() {
                 kind: ErrorKind::NotFound,
                 message,
                 ..
-            } if message.contains("agent host") && message.contains("replace")
+            } if message.contains("agent is not available on this host") && message.contains("Use Replace")
         ),
         "{refused:?}"
     );

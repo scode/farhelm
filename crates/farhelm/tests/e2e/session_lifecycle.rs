@@ -2886,7 +2886,8 @@ async fn restart_gap_lists_sessions_without_a_terminal_and_attach_fails() {
         .await
         .expect_err("attach must fail: this entry's terminal did not survive the restart");
     assert!(
-        err.to_string().contains("no terminal"),
+        err.to_string()
+            .contains("terminal is not available on this host"),
         "error must name the missing terminal, got: {err:#}"
     );
     assert_eq!(
@@ -2994,7 +2995,8 @@ async fn restart_gap_is_decided_per_session() {
         .await
         .expect_err("the killed session's attach must fail");
     assert!(
-        err.to_string().contains("no terminal"),
+        err.to_string()
+            .contains("terminal is not available on this host"),
         "error must name the missing terminal, got: {err:#}"
     );
     assert_eq!(
