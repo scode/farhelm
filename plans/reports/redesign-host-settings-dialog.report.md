@@ -1,186 +1,127 @@
+### Since the last review
+
+The first round's three PRs, #5689, #5692 and #5693 (the shared helpers, the section sidebar and its reference
+screenshots), are on main and unchanged. This round adds one PR, #5705, which closes the gap your follow-up asked about.
+
 ### What this was about
 
-Host settings (the dialog a host's menu opens) had grown into one long scrolling column: Connection, Appearance,
-Checkouts, the five Permissions switches and, on SSH hosts, Credentials. The TODO entry asked for something much more
-structured, and at planning you asked for it to follow the Settings dialog's style. You settled these points:
+After the first round, Host settings could still throw away a Destination or Alias you had typed without asking, in two
+ways:
 
-- a 720 by 600 pixel dialog, capped by the window;
-- the five existing sections as separate pages, in their existing order;
-- Discard and Save pinned in the footer for the checkout folder and the credentials;
-- when you close with unsaved changes, the dialog asks first and offers Keep editing and Discard, with no Save;
-- unsaved dots on the Checkouts and Credentials sidebar entries;
-- no release note.
+- clicking the close button or the footer's Close while the field was open;
+- pressing Escape on another section after this sequence: you typed a new Destination, pressed Save, and switched
+  sections while the save was still being sent; the helm then refused it, and the field stayed open on Connection
+  holding what you typed and the refusal.
 
-Host settings is now a split dialog like Settings. A fixed sidebar lists the sections, one page shows at a time, and the
-header and footer stay put. Connection's Destination and Alias are still edited in place (Edit, then Save or Cancel),
-and Appearance and the Permissions switches still save as soon as you change them. What changed:
+You decided to fix it, with these limits:
 
-- The checkout folder and the credentials save with Discard and Save in the footer. Before, each had its own Save button
-  within its section. The credentials button is now plain **Save** (it was **Save credentials**). A credential save's
-  result shows pinned above the footer, so a short window cannot hide it under the buttons.
-- Closing with an unsaved checkout folder now asks first, as unsaved credential choices already did. The question names
-  whichever of the two is unsaved. Before, the folder draft was dropped without asking.
-- Drafts, saves in progress and their result lines survive switching sections. The one exception is an open
-  **Destination** or **Alias** field with nothing being saved: leaving Connection cancels it, so an Escape pressed on a
-  later page cannot cancel a field you cannot see.
-- If you press a footer button and the section changes before you release it (by keyboard, say), the release does
-  nothing on the new section's button.
+- those close paths ask first, in the same question that already covered the checkout folder and credentials;
+- the question names every section with unsaved changes through one pattern;
+- it speaks only of dropping your local changes and never promises the host keeps its current value, because a
+  Destination save that timed out can still be applied by the helm afterwards;
+- Discard refuses to close if a save started, or a section the question did not name became unsaved, after it opened;
+- unsaved dots stay on Checkouts and Credentials only, and Keep editing stays on the section you were on;
+- block if the fix turned out much more complex than planned, for example if it needed changes to the Settings dialog's
+  own close handling, a second close flow, helm or protocol changes, or a broad rework of section switching or keyboard
+  focus.
 
-The six host settings screenshot goldens (reference pictures the tests compare the drawn dialog against) are redrawn for
-the new layout, and the TODO entry is removed.
+What changed for the user:
+
+- Closing Host settings by either close control, or by Escape from another section, now asks when an open Destination or
+  Alias field holds text you typed that differs from what the host stores. One question covers Connection, Checkouts and
+  Credentials in any combination, for example "Discard unsaved changes in Connection and Credentials?" with the line
+  "You have unsaved changes in Connection and Credentials. Discarding closes Host settings and drops these changes. It
+  does not cancel a save already sent."
+- An open field you did not type into, or typed back to what the host stores, does not ask. Neither does a field whose
+  save just succeeded and is about to close.
+- These stay as they were: Escape on Connection with a field open cancels only that field; the field's own Cancel;
+  leaving Connection cancels a field with nothing being sent; Host settings stays open while any save is being sent.
+- Discard checks again before closing. If a save started, or a section it did not name became unsaved (input that
+  reached the dialog before the question was drawn), it leaves Host settings open, and the next close asks afresh.
+- Beyond what you decided: a save that holds Host settings open (Destination, Alias, checkout folder or credentials)
+  that starts while the question is open closes the question, leaving the dialog, the section and your drafts as Keep
+  editing does. That only happens when a click on a Save reaches the dialog in the instant before the question is drawn,
+  or a key press reaches a Save that such a click left focused. Without it, a Discard pressed after that save finished
+  could close Host settings over the save's result, a refusal included. The code review found this.
+- Unsaved dots and Keep editing are as you decided: dots only on Checkouts and Credentials, and Keep editing leaves you
+  on the section you were on.
 
 ### Things you should know
 
-- **New with this change: Escape can drop a refused Destination or Alias edit without asking.** You type a new
-  Destination, press Save, and switch to another section while the save is out. Then the helm refuses it, for example
-  because a session launch on that host started meanwhile, or because the value is not one it accepts. The field stays
-  open on Connection, showing what you typed and the refusal, so you can go back and correct it. But if you press Escape
-  on the section you are on instead, Host settings closes and what you typed is lost, with no question. This could not
-  happen before, when everything was one page. It matches an older gap, unchanged by this plan: clicking the close
-  button while a Destination or Alias field is open closes the dialog and drops what you typed. I recorded both as known
-  gaps (rule handle R-VJ0D4), and a test pins the new case. The two spec reviewers disagreed on whether this new gap
-  needed your approval. The one responsible for that rule judged it covered by the plan, because the plan says a field
-  on a hidden page must not catch Escape and limits the close question to Checkouts and Credentials. I agreed that it is
-  within the approved plan, so it ships as a documented gap, but I still recommend closing it: it is the first open
-  question below.
-- The plan said no release note is needed, but the repository's rules require a changelog fragment for every
-  user-visible PR, so the dialog PR has one. Its context paragraph tells the release curator that you wanted no note, so
-  curation can drop it.
-- The docs pages still show the old dialog. "Manage hosts" says "Click **Save credentials**" and its Host settings
-  screenshot is the single column. The YOLO screenshot on "Start a session" shows the old Permissions section. A note
-  for the next docs refresh names both. The docs tooling that lists pages affected by a host settings change did not
-  include "Start a session", so a later change would not have flagged it. It does now.
-- One scene in the screenshot batch script, which takes pictures to compare against the older web app's screenshots, was
-  already broken on main: it waited for help text that no longer exists. It now opens Permissions from the sidebar
-  before taking its picture.
-- The golden named `host-settings-dialog-end` no longer shows the end of anything: it now shows the Credentials page.
-  The goldens kept their names so the notes comparing the desktop app with the older web app, which cite them by name,
-  stay valid.
+- Keyboard focus is not always right after a click that lands in the instant between a close and the question being
+  drawn:
+  - If the click starts a save, the question goes away. On macOS, where a click does not move focus, focus then lands on
+    the dialog itself rather than back in the field you were typing in. The tests use Linux click behavior and check
+    only that focus stays inside Host settings, which it does; I did not check which control holds it there.
+  - If the click does something that does not hold Host settings open, the question stays open with keyboard focus still
+    on the control you clicked, underneath it. Two examples: a Save refused before sending because a session launch is
+    in progress, or one of the Permissions section's switches, which still flips and saves at once as it always has.
+    Carrying out input that arrives before the screen updates is already accepted behavior (rule handle R-5NHH8); only
+    where focus ends up is new to note.
+
+    While focus sits there, Tab moves it into the question and Escape closes the question. Space or Enter go to the
+    control underneath, as they would without the question: on a Permissions switch they flip it again, which saves at
+    once; on a Save they press it again, and a save that starts takes the question away. So no typed draft is lost, but
+    a key press can still change a Permissions setting while the question is showing. This comes from reading the
+    keyboard handling, not from a test.
+
+  Both come from how the app's dialog layering treats input that arrives before a new dialog is first drawn, for every
+  dialog, not only Host settings. Fixing that is a broad keyboard-focus change to the shared dialog layering, the kind
+  of change your decision said to block on rather than take on in this round, and the decision's own guarantees do not
+  need it. The window is a fraction of a second. It is the follow-up below.
+- The wording review changed the question's line from "Checkouts has unsaved changes" to "You have unsaved changes in
+  Checkouts", which reads better for every combination. The footer's own note beside Discard and Save ("Checkouts has
+  unsaved changes") is unchanged from the first round, where it follows the Settings dialog's footer. I left the footer
+  as it is so the two dialogs' footers keep the same wording; aligning the question and the footer would mean changing
+  the Settings dialog's footer too.
+- The changelog entry for the redesign now also says that closing asks about a typed Destination or Alias.
 
 ### Open questions and possible follow-ups
 
-- Should Host settings ask before Escape drops a refused Destination or Alias edit on another section? Options:
-  - (a) Leave it as a documented gap, which is what ships now.
-  - (b) Have Escape on another section and the close button both ask first when a Destination or Alias edit would be
-    lost, with a third variant of the close question naming Connection. That is one more wording variant and its tests,
-    and it closes the older close-button gap too.
-
-  I recommend (b) as a small follow-up. Typed text should not vanish without asking, and the app's other editors already
-  ask before dropping an unsaved draft.
-- A docs refresh for "Manage hosts" and "Start a session".
+- Make the shared dialog layering handle input that arrives before a new dialog is drawn. A dialog would pull keyboard
+  focus into itself if a click left it underneath, and a dialog closed before it was ever drawn would return focus to
+  where it came from. This would cover the focus cases above in every dialog. I recommend it as a TODO follow-up of low
+  priority: it is a rare, sub-second race, no typed draft is lost in it, and the one setting a stray key press can
+  change (a Permissions switch) shows its new state on its switch as soon as the question is gone.
 
 ### The PRs
 
-- #5689 refactor: share settings layout helpers with host settings (no behavior change in Settings).
-- #5692 feat: split host settings into a section sidebar (the dialog, the close question, spec updates, the changelog
-  fragment).
-- #5693 test: redraw host settings goldens for the section sidebar (goldens, TODO removal, docs note, docs tooling
-  entry).
+- #5705 fix: ask before host settings drops a typed destination or alias (the close question and its checks, tests, the
+  internal spec rule for the dialog and a dated note of your decision, the changelog entry).
 
 ### Checks run, reused and skipped
 
-- Recorder runs (`cargo nextest run --locked -p farhelm-gui -E <filter>`):
-  - 64d538a0: Settings goldens and Settings tests on the helpers PR, 110 of 110 passed.
-  - 2c6c614d: host settings tests, Settings tests and Settings goldens on the dialog PR, 158 of 158 passed.
-  - 40f04c03, 61bbda1f and 5200df88: the host settings tests after each review round, all passed (51, 51 and 52 tests).
-  - 8a0f5862: the host settings tests after the final wording fixes, 52 of 52 passed.
-- Mutation checks: each review fix in the dialog PR was reverted in turn, and the new test aimed at it failed (recorder
-  runs 08848291, af7eebcc and 59239d2b, failing as intended).
-- Goldens (`python3 scripts/check-gui-goldens.py`):
-  - A full `--update` (5f18fcff) changed only the six host settings pictures across the whole catalog. I inspected them
-    and published them to the private golden store.
-  - A comparison of `--scene 'host-settings-*'` against the new manifest (00830e8c) passed.
-- On the final code: `cargo clippy -p farhelm-gui --all-targets` and `cargo fmt` clean. `scripts/check-test-sleeps.py`:
-  no delay without a rationale. `releasing/check-changelog.py format`: ok. `scripts/spec-for check`: 0 errors.
-  `scripts/test-gui-screenshot-batch.py`: 47 passed.
-- Reused: the Settings tests and goldens results above (on the helpers and dialog PRs before their last fixes, and on
-  the goldens PR) still apply at the final revision. After them, the dialog code changed only in the close question's
-  wording, and the host settings tests ran again on that change. The other final fixes touched only spec wording, a
-  history line, the docs tooling entry and the docs note. No golden shows the close question.
-- Skipped: the workspace-wide test battery and the desktop end-to-end smoke. The change is confined to one dialog's
-  drawing and event handling in the desktop app, which the tests above cover, and touches no helm, supervisor or wire
-  code.
+- Recorder runs of the host settings tests
+  (`cargo nextest run -p farhelm-gui --lib -E 'test(hosts::settings::tests::)'`):
+  - f182a45f and 0e325ff1: the first complete version, 58 of 58 passed.
+  - e9e35315: after the first review round's fixes, 59 of 59 passed.
+  - fde38251: the final code with the reworded line, 59 of 59 passed. Since then only code comments and the spec rule's
+    wording changed.
+  - 0999ff43, 3a544c7f and fd9910e9 failed while new tests were being written: two on a wrong way of putting focus back
+    in the field, one on a wrong final assertion. The tests were corrected; the product code was not at fault.
+- Mutation check: with the new close-the-question-on-save step disabled, its test failed as intended (23ea0d87).
+- Probes behind the focus note above: bdfb9867 showed where focus lands on macOS; ef777711 tried closing the question
+  only after the next drawn frame. The test harness never draws a frame at that point, so the close never ran in tests
+  and the approach could not be verified; it was dropped.
+- On the final code: `cargo clippy -p farhelm-gui --all-targets` and `cargo fmt` clean; `scripts/check-test-sleeps.py`
+  found no delay without a rationale; `releasing/check-changelog.py format` ok; `scripts/spec-for check` 0 errors.
+- Reused: nothing.
+- Skipped: the Settings tests and the screenshot comparisons, since this round changes no Settings code and no reference
+  screenshot shows the close question; the workspace-wide battery and the desktop end-to-end smoke, since the change is
+  confined to one dialog's event handling, which the tests above cover, and touches no helm, supervisor or wire code.
 
 ### The review gate's outcome
 
-- Code review gate (one fresh reviewer per PR):
-  - The helpers PR came back clean.
-  - The dialog PR's first round found four problems, all fixed, each with a new test:
-    - a footer press landing on the next section's button before that section was drawn;
-    - a refused field cancelled by switching between two other sections;
-    - credential save results hidden under the pinned Save;
-    - a test of cancelling on switch that checked a reopened dialog rather than the field that had been typed in.
-
-    A second look at the fixes asked for three small additions, all applied: the credential result can now be reached
-    with Tab, and two tests were made stricter.
-  - The goldens PR came back with one low finding, the broken screenshot batch scene above, which was fixed.
-- Spec-compliance review:
-  - Dialog PR: reviewed, then fixed without another full review pass (the fixes changed no behavior, so the review
-    process lets the final whole-stack review cover them). The fixes were rule wording, a test added to a rule's list of
-    enforcing tests, and the Escape gap written down as a known gap.
-  - Whole stack: reviewed by two reviewers splitting the rules, then verified by a further review of just the fixes. The
-    fixes were the summary of the new section-switching rule (it now names the footer and normal Tab order), a history
-    line that credited you with a detail you had not decided, the docs tooling entry, and a heading.
-  - Apart from the Escape gap above, nothing needed your approval beyond your planning decisions.
-- User-facing text review: five wording fixes applied, all on the close question for an unsaved checkout folder. It now
-  says "unsaved checkout folder changes" rather than "an unsaved checkout folder", which also reads right when the
-  change was clearing the field. Its hover help no longer says "this checkout folder" when you close from another
-  section.
-
-### Landing
-
-#### What else landed, and how it met this plan
-
-The plan's three PRs (#5689, #5692, #5693) merged in order. Since the stack was based, main gained only queue
-bookkeeping (this plan's own delivery). This plan was the only one in the round. The rebase applied with no conflict,
-and the stack's changes were identical before and after it. The stack changes neither the wire protocol nor a database
-schema.
-
-#### Fixes the landing made
-
-None.
-
-#### Reviews at landing
-
-The landing's spec-compliance review was skipped, because all four conditions for skipping it on a clean rebase held:
-
-- the executor's spec review covered the whole stack: two reviewers, complete coverage, and their fixes verified by a
-  further review of just those fixes, which came back clean. The only edits after that were the close question's wording
-  fixes from the user-facing text review, which the report describes;
-- this plan was the only one in the round;
-- main gained only queue bookkeeping since the stack's base;
-- the rebase changed nothing in the stack's own diff, checked by comparing the diffs before and after it.
-
-The stack edits one rule in the credentials spec, which is security-sensitive. I read that edit: it only renames the
-button the rule mentions from **Save credentials** to **Save**, and changes nothing about what is saved or delivered. No
-PR touches the plan queue or edits a published docs page (#5693 adds only a note for the next docs refresh and an entry
-in the docs tooling's page list); the stale pages are left to that refresh.
-
-The check for interactions with other plans' changes on main (the cross-plan review) had nothing to compare: nothing
-outside queue bookkeeping reached main since the stack's base.
-
-#### Things you should know
-
-Nothing in the report was made untrue by the landing. Its open question stands: Escape pressed on another section can
-drop a Destination or Alias edit that the helm refused, without asking, and the report recommends a small follow-up that
-asks first.
-
-#### Checks
-
-Checks run now, on the rebased stack's tip: `python3 -B scripts/spec-for check` (0 errors), `cargo fmt --check`,
-`dprint check` on the changed files, `python3 releasing/check-changelog.py format`, and
-`python -B scripts/check-test-sleeps.py` (325 delays inspected, none lacking a rationale). On the test worker:
-`cargo clippy -p farhelm-gui --all-targets -- -D warnings` (clean), and the desktop app's host settings and Settings
-tests through `python3 scripts/record-test-run.py`
-(`cargo nextest run -p farhelm-gui --lib -E 'test(/hosts::settings::/) | test(/^settings::/)'`): recorder run
-cdd1a2ca-9851-481a-851b-6296899523f4, 385 passed (every test in those two modules, a broader selection than the
-executor's 158-test run, without the goldens).
-
-Reused: the executor's runs listed in the report, including its screenshot golden comparison and the screenshot batch
-script test. The rebase changed nothing in the stack's own diff, and main gained only queue bookkeeping, so they still
-cover the landed code.
-
-Skipped: every other Rust, JavaScript, desktop-bundle, installer and provisioning test. The change is confined to one
-dialog in the desktop app and the layout helpers it shares with Settings, which the tests above cover, and touches no
-helm, supervisor or wire code. The goldens were not redrawn again: nothing a golden shows changed since the executor's
-comparison.
+- Code review gate, round 1: one serious finding, that Discard could close Host settings over a save that started and
+  finished while the question was open. It is fixed as described above, with a test that clicks Save in the instant
+  before the question is drawn. Two findings asked for stricter tests (the timed-out save case and the typed-back alias
+  case), both applied. A fourth, that such a click left keyboard focus underneath the question, went away with the same
+  fix, since the question now closes.
+- Code review gate, round 2: found no other way for a save to start while the question is open. Its two remaining
+  findings are the focus cases under "Things you should know", left for the follow-up.
+- Spec-compliance review: one review covered both this PR and the whole round. It found the work matches your decision,
+  with nothing needing your approval and the complexity limits holding: five files, no new stored state, no second close
+  flow. Reviewed, then corrected locally: a rule sentence said the question closes "as Keep editing would", which
+  overstated where focus goes on macOS, and code comments now cite the rules on a timed-out save landing later and on
+  early input.
+- User-facing text review: one wording fix, the question's line above.
