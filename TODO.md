@@ -50,7 +50,7 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   of it and no warning; the container case worked before. The monitor accepted both gaps, documented in the docs and the
   release note. The alternatives were warning when a session's conversation hooks never report, or keeping the
   deprecated `-c` overrides for every wrapped and custom command launch until Codex removes them. Plan:
-  `plans/queue/codex-profile-launches.md`.
+  `plans/queue/codex-profile-custom-commands.md`.
 
 - **Revisit letting an automatic update whose sign-in you just answered run beside another host's automatic update.** On
   2026-12-13 the landing monitor answered the `host-provisioning-and-creds-ui` plan's block on your behalf. Automatic
@@ -316,12 +316,13 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   holds because `R-A70GF` currently keeps unsent-prompt notes across setting changes. Retire the put-back banner when a
   `/model` or `/effort` change empties the prompt box (and check the related select-all-and-type-over and
   paste-over-recalled-prompt paths that can also leave the banner behind after the returned prompt is gone). (From
-  `direct-agent-surface-and-composer` review, 2026-12-15.)
+  `direct-agent-surface-and-composer` review, 2026-12-15.) Plan: `plans/queue/clear-put-back-banner-on-replace.md`.
 
 - **Return focus on cancel for Checkout Trash's "Delete all" confirmation.** Cancelling the global "Delete all"
   confirmation in Checkout Trash currently always moves focus to the "Delete all" button (even after a macOS click that
   never focused it), instead of returning focus to where it was before like every other confirmation (R-DK175, R-SD38R).
-  Make it restore prior focus on cancel. (From `settings-dialogs-and-focus` review, 2026-12-15.)
+  Make it restore prior focus on cancel. (From `settings-dialogs-and-focus` review, 2026-12-15.) Plan:
+  `plans/queue/trash-delete-all-cancel-focus.md`.
 
 - **Fix Codex profile launching for custom commands and wrappers.** After `codex-profile-launches` (#5402, #5406, #5411)
   started probing plain `codex` on the login shell's `PATH` via `app-server` to locate Codex's config directory, custom
@@ -329,13 +330,14 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   (for example `/opt/codex/bin/codex {farhelm_args}`) without a plain `codex` on `PATH`. Also revisit wrapped launches
   (containers/sandboxes with their own Codex folder) and inline `CODEX_HOME` custom commands that silently run without
   Farhelm's profile (see the matching entry under "Plan decisions to revisit"). (From `codex-profile-launches` review,
-  2026-12-15.)
+  2026-12-15.) Plan: `plans/queue/codex-profile-custom-commands.md`.
 
 - **Keep an unsent direct-agent draft in prompt history when leaving a history walk.** Pressing Up in a directly
   integrated agent's prompt box and then leaving the history walk any way other than pressing Down — sending a recalled
   prompt, running a recalled `/model` or `/clear`, or pressing Ctrl+C — currently discards the draft typed before
   walking history. Keep that set-aside draft in prompt history instead, matching what Ctrl+C already does for an
-  ordinary draft. (From `prompt-history-drafts` review, 2026-12-15.)
+  ordinary draft. (From `prompt-history-drafts` review, 2026-12-15.) Plan:
+  `plans/queue/save-draft-on-history-walk-exit.md`.
 
 - **Review the two-lane desktop channel before moving more commands.** Check how the shared queue limit, per-lane
   watchdog and operation keys interact, and verify the boundaries in `Work::lane()`. Connecting N hosts and opening
