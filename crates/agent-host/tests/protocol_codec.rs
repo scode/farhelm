@@ -1168,6 +1168,33 @@ fn invalid_bodies_are_refused() {
     }
 }
 
+/// A list whose item count the rest of the body cannot hold is refused from
+/// the count alone, before anything is allocated or read for it.
+///
+/// Why: the count is a u32 from the peer; allocating for it first would let
+/// one small frame ask the host for gigabytes. The check in
+/// `invalid_bodies_are_refused` uses a count no body could hold, which any
+/// bound refuses; this one sits just past the real bound. Spec: a child spec
+/// whose argv count (3) is one more than the remaining 8 bytes could hold
+/// (each item needs at least its four-byte length) is refused with "list
+/// count exceeds the body", not by running out of bytes partway through the
+/// items.
+#[test]
+fn a_list_count_the_body_cannot_hold_is_refused_from_the_count() {
+    // kind, spec version 1, argv count 3, then only 8 more bytes (room for
+    // two empty items).
+    let mut body = vec![kind::SPAWN];
+    body.extend(1u32.to_be_bytes());
+    body.extend(3u32.to_be_bytes());
+    body.extend([0u8; 8]);
+    let mut input = (body.len() as u32).to_be_bytes().to_vec();
+    input.extend(body);
+    assert_eq!(
+        decode_spawn(&input),
+        Err(Malformed("list count exceeds the body"))
+    );
+}
+
 /// A refusal's text says it is a malformed frame and why.
 ///
 /// Why: the host writes it to stderr or into an `Error` message, where it is

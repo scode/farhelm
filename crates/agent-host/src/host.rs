@@ -1558,11 +1558,22 @@ pub(crate) fn install_signal_handlers() -> Result<OwnedFd, String> {
 /// plus tests of the helpers whose bounds a real-binary test cannot observe
 /// exactly. The real-binary tests in `tests/` remain the behavioral spec.
 ///
-/// The terminal host's much larger step-driven suite pins the same
-/// connection, queueing and acknowledgement code this file copies; the
-/// tests here cover what differs (the pipes, checkpoints, the stream tag)
-/// and the helpers cheap to pin directly.
+/// Two harnesses: [`serve`] runs the host on a thread behind a real child
+/// for whole sessions, and [`Stepped`] drives it one iteration at a time on
+/// pipes the test holds the other ends of, for the bounds and the loop's
+/// order, which only show between iterations. Most of the step-driven tests
+/// are ports of the terminal host's, which pin the same connection,
+/// queueing and bound code this file copies; the rest cover what differs
+/// (the pipes, host-owned input, checkpoints, the stream tag).
+///
+/// A test whose setup rests on how one tunable compares with another value
+/// asserts that comparison first, as a named premise. Those asserts are on
+/// constants, and stay runtime asserts on purpose: a changed tunable then
+/// fails the tests that depend on it, each saying which premise broke,
+/// rather than failing the whole test build (a `const` assert) or failing
+/// later with a symptom that looks like a bug.
 #[cfg(test)]
+#[allow(clippy::assertions_on_constants)]
 mod tests {
     use super::*;
     use crate::protocol::{
@@ -2121,6 +2132,16 @@ mod tests {
         }
     }
 
+    // ---- The step-driven harness ------------------------------------------
+    //
+    // The tests below drive a host one iteration at a time from the test
+    // thread, on pipes and a child the test made itself (INTERNALS.md,
+    // R-TWWZA), so that they can stop between iterations and look at the
+    // host's state. Most are ports of the terminal host's step-driven tests,
+    // which pin the same connection, queueing and bound code this file
+    // copies; where the terminal host has a pty, these have the three pipes,
+    // and the test plays the program by holding the pipes' other ends.
+
     /// A host on pipes this test holds the other ends of, driven one
     /// [`Host::step`] at a time from the test thread, so a test can stop
     /// between iterations and look at the host's state. Its "child" is a
@@ -2132,52 +2153,97 @@ mod tests {
         _dir: tempfile::TempDir,
         socket: PathBuf,
         /// The read end of the child's stdin pipe: what decides whether
-        /// the pipe takes input (read it) or breaks (drop it).
+        /// the pipe takes input (read it) or breaks (drop it). Nobody reads
+        /// it until [`Stepped::release_stdin`], so the pipe fills like that
+        /// of a program that does not read its stdin.
         stdin: Option<OwnedFd>,
-        /// The write ends of the output pipes, kept open so neither pipe
-        /// ends.
-        _outputs: [OwnedFd; 2],
+        /// Set by [`Stepped::release_stdin`]: from then on every
+        /// [`Stepped::step`] first reads away whatever the stdin pipe holds,
+        /// standing in for a program that reads its input again.
+        draining_stdin: bool,
+        /// The write end of the stdout pipe, kept open so the pipe does not
+        /// end, and what a test writes to play the program's output. Absent
+        /// when a file stands in for the pipe ([`output_file`]).
+        stdout: Option<std::fs::File>,
+        /// The write end of the stderr pipe, kept open so the pipe does not
+        /// end.
+        _stderr: OwnedFd,
         child: std::process::Child,
     }
 
     impl Stepped {
+        /// A stepped host with an idle child, empty output pipes and a 1 MiB
+        /// journal: the shape most tests need.
         fn new() -> Self {
-            let dir = tempfile::tempdir().unwrap();
-            let socket = dir.path().join("h");
-            let (listener, socket_file) = listen(&socket).unwrap();
-            let (stdin_read, stdin_write) = crate::spawn::pipe().unwrap();
-            let (stdout_read, stdout_write) = crate::spawn::pipe().unwrap();
-            let (stderr_read, stderr_write) = crate::spawn::pipe().unwrap();
-            for fd in [&stdin_write, &stdout_read, &stderr_read] {
-                crate::spawn::set_nonblocking(fd.as_raw_fd()).unwrap();
+            stepped_on(tempfile::tempdir().unwrap(), None, idle_child, 1 << 20)
+        }
+    }
+
+    /// A stepped host whose socket is `h` in `dir`, serving the child that
+    /// `child` starts, which must be a child of this process that nothing
+    /// else waits for. Stdout is `stdout` when given (any descriptor the
+    /// loop can poll and read, typically an [`output_file`]), else a fresh
+    /// pipe; stdin and stderr are always fresh pipes.
+    ///
+    /// The child is started only after every step that can fail: until the
+    /// returned [`Stepped`] owns it, nothing would kill and reap it, and a
+    /// dropped `Child` does neither, so a setup panic after the spawn would
+    /// leave a `/bin/sleep 1000` behind.
+    fn stepped_on(
+        dir: tempfile::TempDir,
+        stdout: Option<OwnedFd>,
+        child: impl FnOnce() -> std::process::Child,
+        cap: u64,
+    ) -> Stepped {
+        let socket = dir.path().join("h");
+        let (listener, socket_file) = listen(&socket).unwrap();
+        let (stdin_read, stdin_write) = crate::spawn::pipe().unwrap();
+        let (stderr_read, stderr_write) = crate::spawn::pipe().unwrap();
+        let mut stdout_write = None;
+        let stdout = stdout.unwrap_or_else(|| {
+            let (read, write) = crate::spawn::pipe().unwrap();
+            stdout_write = Some(std::fs::File::from(write));
+            read
+        });
+        for fd in [&stdin_write, &stdout, &stderr_read] {
+            crate::spawn::set_nonblocking(fd.as_raw_fd()).unwrap();
+        }
+        // Nothing from here to the end can fail.
+        let child = child();
+        let host = Host::new(
+            Setup {
+                listener,
+                socket: socket.clone(),
+                socket_file,
+                stdin: stdin_write,
+                stdout,
+                stderr: stderr_read,
+                child: child.id(),
+                journal_cap: cap,
+                tag: Vec::new(),
+            },
+            None,
+            None,
+        );
+        Stepped {
+            host,
+            _dir: dir,
+            socket,
+            stdin: Some(stdin_read),
+            draining_stdin: false,
+            stdout: stdout_write,
+            _stderr: stderr_write,
+            child,
+        }
+    }
+
+    impl Stepped {
+        /// One iteration, which must not end the host.
+        fn step(&mut self) {
+            if self.draining_stdin {
+                self.read_stdin();
             }
-            let child = std::process::Command::new("/bin/sleep")
-                .arg("1000")
-                .spawn()
-                .unwrap();
-            let host = Host::new(
-                Setup {
-                    listener,
-                    socket: socket.clone(),
-                    socket_file,
-                    stdin: stdin_write,
-                    stdout: stdout_read,
-                    stderr: stderr_read,
-                    child: child.id(),
-                    journal_cap: 1 << 20,
-                    tag: Vec::new(),
-                },
-                None,
-                None,
-            );
-            Self {
-                host,
-                _dir: dir,
-                socket,
-                stdin: Some(stdin_read),
-                _outputs: [stdout_write, stderr_write],
-                child,
-            }
+            assert_eq!(self.host.step(), None, "the host ended");
         }
 
         /// Step the host until `done` holds, failing the test after
@@ -2186,16 +2252,446 @@ mod tests {
             let deadline = Instant::now() + PATIENCE;
             while !done(&self.host) {
                 assert!(Instant::now() < deadline, "the host never got there");
-                assert_eq!(self.host.step(), None, "the host ended");
+                self.step();
             }
+        }
+
+        /// Start playing a program that reads its stdin: every later
+        /// [`Stepped::step`] empties the stdin pipe first.
+        fn release_stdin(&mut self) {
+            let fd = self.stdin.as_ref().expect("the stdin pipe's read end");
+            crate::spawn::set_nonblocking(fd.as_raw_fd()).unwrap();
+            self.draining_stdin = true;
+        }
+
+        /// Read and discard what the stdin pipe holds right now; the read
+        /// end must be non-blocking ([`Stepped::release_stdin`]).
+        fn read_stdin(&mut self) {
+            let fd = self.stdin.as_ref().expect("the stdin pipe's read end");
+            let mut chunk = vec![0u8; 1 << 16];
+            // SAFETY: reading into a valid buffer from a non-blocking pipe.
+            while unsafe { libc::read(fd.as_raw_fd(), chunk.as_mut_ptr().cast(), chunk.len()) } > 0
+            {
+            }
+        }
+
+        fn client(&self) -> &Client {
+            self.host.client.as_ref().expect("a client is connected")
+        }
+
+        /// Connect a client and step until it is welcomed.
+        fn connect(&mut self, take_over: bool) -> Peer {
+            let mut peer = Peer::raw(&self.socket);
+            peer.send(
+                self,
+                &ClientMessage::Hello {
+                    version: 1,
+                    take_over,
+                },
+            );
+            assert_eq!(peer.recv(self), Some(HostMessage::Welcome { version: 1 }));
+            peer
+        }
+
+        /// Wait, without stepping, until the client's socket reports one of
+        /// the result bits in `seen` (`POLLIN` for data to read, `POLLHUP`
+        /// for the peer's close).
+        ///
+        /// A test that writes or closes its end and then steps once cannot
+        /// rely on that step seeing it otherwise: under libtest, a child
+        /// another test forks holds a copy of every descriptor until it
+        /// execs, which can delay a close (INTERNALS.md, R-1JM4B).
+        ///
+        /// The poll always asks for `POLLIN`, whatever `seen` is: `POLLHUP`
+        /// is a result bit, and a socket polled with no read or write
+        /// interest may report nothing at all on macOS, hangup included (the
+        /// same platform difference [`Host::step`] works around). The test
+        /// is on `seen` alone, so a caller waiting for a close is not
+        /// satisfied by data that is merely readable.
+        fn wait_for_client(&self, seen: libc::c_short) {
+            let deadline = Instant::now() + PATIENCE;
+            loop {
+                let mut fd = libc::pollfd {
+                    fd: self.client().fd.as_raw_fd(),
+                    events: libc::POLLIN,
+                    revents: 0,
+                };
+                // SAFETY: one valid pollfd.
+                unsafe { libc::poll(&mut fd, 1, 100) };
+                if fd.revents & seen != 0 {
+                    return;
+                }
+                assert!(Instant::now() < deadline, "the socket never showed it");
+            }
+        }
+
+        /// The bytes queued for the client and not yet written, checked
+        /// against the running total the reply budget uses.
+        fn unsent(&self) -> usize {
+            let client = self.client();
+            let unsent = client
+                .outgoing
+                .iter()
+                .map(|out| out.bytes.len() - out.written)
+                .sum();
+            assert_eq!(client.unsent, unsent, "the running total of unsent bytes");
+            unsent
+        }
+
+        /// The messages queued for the client that it has not started to
+        /// receive, decoded.
+        fn queued(&self) -> Vec<HostMessage> {
+            self.client()
+                .outgoing
+                .iter()
+                .filter(|out| out.written == 0)
+                .map(|out| decode_host(split_frame(&out.bytes, MAX_FRAME).unwrap().unwrap(), 1))
+                .map(Result::unwrap)
+                .collect()
         }
     }
 
     impl Drop for Stepped {
+        /// Kill and reap a child the host has not reaped, so that no test
+        /// leaves a process or a zombie behind. A child the host reaped is
+        /// left alone: its pid may already belong to another process.
         fn drop(&mut self) {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
+            if self.host.child_exit.is_none() {
+                let _ = self.child.kill();
+                let _ = self.child.wait();
+            }
         }
+    }
+
+    /// The test's end of a connection to a [`Stepped`] host. It never
+    /// blocks: where a blocking client would wait, it steps the host
+    /// instead, so that one thread plays both sides.
+    struct Peer {
+        stream: UnixStream,
+        buf: Vec<u8>,
+    }
+
+    impl Peer {
+        fn raw(socket: &Path) -> Self {
+            let stream = UnixStream::connect(socket).unwrap();
+            stream.set_nonblocking(true).unwrap();
+            Self {
+                stream,
+                buf: Vec::new(),
+            }
+        }
+
+        /// Write all of `bytes`, stepping the host whenever the socket is
+        /// full.
+        fn write(&mut self, host: &mut Stepped, mut bytes: &[u8]) {
+            let deadline = Instant::now() + PATIENCE;
+            while !bytes.is_empty() {
+                match self.stream.write(bytes) {
+                    Ok(n) => bytes = &bytes[n..],
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                        assert!(Instant::now() < deadline, "the host stopped reading");
+                        host.step();
+                    }
+                    Err(error) => panic!("writing to the host: {error}"),
+                }
+            }
+        }
+
+        fn send(&mut self, host: &mut Stepped, message: &ClientMessage) {
+            self.write(host, &encode_client(message));
+        }
+
+        /// Read whatever has arrived, without stepping. False at end of
+        /// stream (a reset counts: the host may close a connection with
+        /// frames of it unread).
+        fn fill(&mut self) -> bool {
+            let mut chunk = [0u8; 65536];
+            loop {
+                match self.stream.read(&mut chunk) {
+                    Ok(0) => return false,
+                    Ok(n) => self.buf.extend_from_slice(&chunk[..n]),
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => return true,
+                    Err(error) if error.kind() == io::ErrorKind::ConnectionReset => return false,
+                    Err(error) => panic!("reading from the host: {error}"),
+                }
+            }
+        }
+
+        /// Wait until the host has closed this connection, without
+        /// stepping it: for a connection the host already dropped. The end
+        /// of stream can lag the host's close under libtest, for the reason
+        /// [`Stepped::wait_for_client`] gives.
+        fn wait_closed(&mut self) {
+            let deadline = Instant::now() + PATIENCE;
+            while self.fill() {
+                assert!(
+                    Instant::now() < deadline,
+                    "the host never closed the connection"
+                );
+                let mut fd = libc::pollfd {
+                    fd: self.stream.as_raw_fd(),
+                    events: libc::POLLIN,
+                    revents: 0,
+                };
+                // SAFETY: one valid pollfd; waits for the close (or data).
+                unsafe { libc::poll(&mut fd, 1, 100) };
+            }
+        }
+
+        /// A whole message already received, if there is one. Panics on a
+        /// frame that does not decode: the stream's framing is broken.
+        fn take(&mut self) -> Option<HostMessage> {
+            let frame = split_frame(&self.buf, MAX_FRAME).unwrap()?;
+            let consumed = frame.consumed;
+            let message = decode_host(frame, 1).unwrap();
+            self.buf.drain(..consumed);
+            Some(message)
+        }
+
+        /// The next message, stepping the host until one arrives; `None` at
+        /// end of stream.
+        fn recv(&mut self, host: &mut Stepped) -> Option<HostMessage> {
+            let deadline = Instant::now() + PATIENCE;
+            loop {
+                if let Some(message) = self.take() {
+                    return Some(message);
+                }
+                let open = self.fill();
+                if let Some(message) = self.take() {
+                    return Some(message);
+                }
+                if !open {
+                    assert!(self.buf.is_empty(), "the stream ended inside a frame");
+                    return None;
+                }
+                assert!(Instant::now() < deadline, "no message in time");
+                host.step();
+            }
+        }
+
+        /// The first message matching `predicate`, skipping others, within
+        /// [`PATIENCE`] for the whole wait.
+        fn until(
+            &mut self,
+            host: &mut Stepped,
+            mut predicate: impl FnMut(&HostMessage) -> bool,
+        ) -> HostMessage {
+            let deadline = Instant::now() + PATIENCE;
+            loop {
+                assert!(Instant::now() < deadline, "no matching message in time");
+                let message = self.recv(host).expect("connection closed");
+                if predicate(&message) {
+                    return message;
+                }
+            }
+        }
+
+        /// Step until output from `stream` with `pattern` in it arrives,
+        /// within [`PATIENCE`] and at most [`MAX_RETAINED`] bytes of output.
+        fn output_until(&mut self, host: &mut Stepped, stream: Stream, pattern: &str) {
+            let deadline = Instant::now() + PATIENCE;
+            let mut text = Vec::new();
+            while !String::from_utf8_lossy(&text).contains(pattern) {
+                assert!(
+                    Instant::now() < deadline && text.len() <= MAX_RETAINED,
+                    "{pattern:?} never appeared in {} bytes of output",
+                    text.len()
+                );
+                match self.recv(host) {
+                    Some(HostMessage::Output {
+                        stream: from, data, ..
+                    }) if from == stream => text.extend(data),
+                    Some(_) => {}
+                    None => panic!("the stream ended before {pattern:?}"),
+                }
+            }
+        }
+    }
+
+    /// The most output a step-driven helper keeps while it waits for a
+    /// pattern: far more than any test prints before it, and little enough
+    /// that a host streaming without end fails the wait instead of growing
+    /// it.
+    const MAX_RETAINED: usize = 16 << 20;
+
+    /// A file of `len` bytes in `dir`, opened read-write, to stand in for a
+    /// stdout pipe whose program has more output than the host takes at
+    /// once. A regular file always polls readable, a read returns what is
+    /// left of it, and a read at its end returns 0, which the host takes as
+    /// the end of that pipe. Unlike a pipe, how much is ready does not
+    /// depend on the pipe's buffer or on when a writer runs.
+    fn output_file(dir: &Path, len: usize) -> OwnedFd {
+        let path = dir.join("output");
+        std::fs::write(&path, vec![b'o'; len]).unwrap();
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .into()
+    }
+
+    /// A child of this process that runs until the [`Stepped`] owning it
+    /// kills it.
+    fn idle_child() -> std::process::Child {
+        std::process::Command::new("/bin/sleep")
+            .arg("1000")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap()
+    }
+
+    /// Wait for `pid`, a child of this process, to exit, without reaping
+    /// it: the host under test is the one that must reap it. Retries when a
+    /// signal interrupts the wait.
+    fn wait_exited(pid: u32) -> io::Result<()> {
+        loop {
+            // SAFETY: siginfo_t is plain data; waitid with WNOWAIT only waits.
+            let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+            let result = unsafe {
+                libc::waitid(
+                    libc::P_PID,
+                    pid as libc::id_t,
+                    &mut info,
+                    libc::WEXITED | libc::WNOWAIT,
+                )
+            };
+            if result == 0 {
+                return Ok(());
+            }
+            let error = io::Error::last_os_error();
+            if error.kind() != io::ErrorKind::Interrupted {
+                return Err(error);
+            }
+        }
+    }
+
+    /// A child of this process that has exited with status `code` and is
+    /// not reaped yet. (`/bin/sh`, not `/bin/true`: macOS has no
+    /// `/bin/true`.) A failed wait kills and reaps the child before it
+    /// fails the test, since no [`Stepped`] owns it yet to do that.
+    fn exited_child(code: u8) -> std::process::Child {
+        let mut child = std::process::Command::new("/bin/sh")
+            .args(["-c", &format!("exit {code}")])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        if let Err(error) = wait_exited(child.id()) {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("waiting for the child to exit: {error}");
+        }
+        child
+    }
+
+    /// A non-blocking pipe standing in for the signal pipe
+    /// [`install_signal_handlers`] makes, without installing any handler in
+    /// the test process. Returns (read end, write end).
+    fn signal_pipe() -> (OwnedFd, OwnedFd) {
+        let (read, write) = crate::spawn::pipe().unwrap();
+        crate::spawn::set_nonblocking(read.as_raw_fd()).unwrap();
+        crate::spawn::set_nonblocking(write.as_raw_fd()).unwrap();
+        (read, write)
+    }
+
+    /// Set a socket's send or receive buffer size (`option`), as far as the
+    /// system allows (Linux caps it at `net.core.wmem_max` and doubles it).
+    fn set_buffer(fd: RawFd, option: libc::c_int, size: libc::c_int) {
+        // SAFETY: setting an int socket option on a socket the test owns.
+        let result = unsafe {
+            libc::setsockopt(
+                fd,
+                libc::SOL_SOCKET,
+                option,
+                (&size as *const libc::c_int).cast(),
+                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+            )
+        };
+        assert_eq!(result, 0, "setsockopt: {}", io::Error::last_os_error());
+    }
+
+    /// How much output a test journals for a client that does not read its
+    /// stream, behind a send buffer cut to 16 KiB ([`set_buffer`]): far more
+    /// than such a socket takes, so the client's socket stays full and a
+    /// frame stays partly written, yet less than [`OUTGOING_HIGH_WATER`], so
+    /// a frame the client sends after its `Read` is still acted on. Tests
+    /// using it assert the second half as a premise, since it rests on a
+    /// tunable.
+    const BACKLOG: usize = 200_000;
+
+    /// What the frame headers of [`BACKLOG`]'s few `Output` frames add to
+    /// it, with room to spare.
+    const BACKLOG_FRAMING: usize = 1024;
+
+    /// The length of every `InfoReply` frame a host with no tag sends:
+    /// every other field encodes at a fixed width, so the values given here
+    /// do not matter.
+    fn info_reply_len() -> usize {
+        encode_host(&HostMessage::InfoReply(Info {
+            host_pid: 0,
+            child_pid: 0,
+            child_exit: None,
+            checkpoint_seq: 0,
+            checkpoint_offset: 0,
+            tail_start: 0,
+            end: 0,
+            input_accepted: 0,
+            input_written: 0,
+            stdin: StdinState::Open,
+            tag: Vec::new(),
+        }))
+        .len()
+    }
+
+    /// Send `Input`s of `MAX_INPUT` bytes until the stdin pipe, which the
+    /// test does not read, is full and input waits in the host, and return
+    /// the pending cost then. One `Input` does it wherever a pipe holds less
+    /// than `MAX_INPUT` (64 KiB on Linux by default), but the loop does not
+    /// assume a pipe size.
+    fn fill_the_pipe(host: &mut Stepped, peer: &mut Peer) -> usize {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            assert!(Instant::now() < deadline, "the stdin pipe never filled");
+            let sent = host.host.input_accepted + MAX_INPUT as u64;
+            peer.send(host, &ClientMessage::Input(vec![b'x'; MAX_INPUT]));
+            host.step_until(|host| host.input_accepted == sent);
+            // Stuck means unchanged over several iterations, each of which
+            // tried to write.
+            let pending = host.host.input_cost;
+            for _ in 0..3 {
+                host.step();
+            }
+            if pending > 0 && host.host.input_cost == pending {
+                return pending;
+            }
+        }
+    }
+
+    /// Send `Input`s until the pending cost (unwritten bytes plus
+    /// `INPUT_COST` per `Input`) is exactly `target`. The stdin pipe must be
+    /// full already ([`fill_the_pipe`]), and `target` must be the cost now
+    /// or more than `INPUT_COST` above it, since no `Input` costs less.
+    fn top_up(host: &mut Stepped, peer: &mut Peer, target: usize) {
+        let mut missing = target - host.host.input_cost;
+        let mut frames = Vec::new();
+        while missing > 0 {
+            assert!(missing > INPUT_COST, "no Input costs only {missing}");
+            let mut len = (missing - INPUT_COST).min(MAX_INPUT);
+            // Never leave a remainder that no Input could make up.
+            let rest = missing - len - INPUT_COST;
+            if (1..=INPUT_COST).contains(&rest) {
+                len -= INPUT_COST + 1 - rest;
+            }
+            frames.extend(encode_client(&ClientMessage::Input(vec![b'x'; len])));
+            missing -= len + INPUT_COST;
+        }
+        peer.write(host, &frames);
+        host.step_until(|host| host.input_cost == target);
+        assert!(host.client().buf.is_empty(), "every Input was acted on");
     }
 
     /// An `Input` held back by the pending-input bound and released because
@@ -2214,6 +2710,18 @@ mod tests {
     /// discarded, at the ends of the three `Input`s.
     #[test]
     fn a_held_input_released_by_a_broken_stdin_is_resolved_at_once() {
+        // The pipe takes part of the first Input before the second is
+        // whole: at least a page, and at most 64 KiB, Linux's default pipe
+        // (macOS's starts smaller).
+        let cost = MAX_INPUT + INPUT_COST;
+        assert!(
+            2 * cost - 4096 <= MAX_PENDING_INPUT,
+            "premise: a second MAX_INPUT Input fits the pending-input bound"
+        );
+        assert!(
+            3 * cost - (64 << 10) > MAX_PENDING_INPUT,
+            "premise: a third MAX_INPUT Input does not fit the pending-input bound"
+        );
         let mut stepped = Stepped::new();
         let input = |byte| ClientMessage::Input(vec![byte; MAX_INPUT]);
         let frame_len = encode_client(&input(b'c')).len();
@@ -2441,10 +2949,14 @@ mod tests {
             version: 1,
             take_over: false,
         });
-        // Each reply is a few dozen bytes, so these come to megabytes:
-        // well past the high-water mark plus what the socket buffers hold,
-        // on any platform.
-        for _ in 0..50_000 {
+        // The socket's buffers take a few hundred KiB at most (Linux caps a
+        // send buffer near 416 KiB); 1 MiB leaves room on any platform.
+        const INFOS: usize = 50_000;
+        assert!(
+            INFOS * info_reply_len() >= OUTGOING_HIGH_WATER + (1 << 20),
+            "premise: the replies pass the high-water mark once the socket is full"
+        );
+        for _ in 0..INFOS {
             bytes.extend(encode_client(&ClientMessage::Info));
         }
         bytes.extend(encode_client(&ClientMessage::Checkpoint {
@@ -2534,9 +3046,10 @@ mod tests {
     /// cutting a started frame would break the framing of the last one
     /// (CONTRACT.md, "Ending"). Spec: with `Welcome` unstarted, an
     /// `InfoReply`-sized reply partly written and another unstarted, ending
-    /// with `Goodbye` leaves `Welcome`, the started reply and `Goodbye`, in
-    /// that order, the unsent count matching them, and the client closing
-    /// with a flush deadline.
+    /// with `Goodbye` leaves `Welcome`, the started reply (the very frame,
+    /// with its 3 bytes written, not the unstarted one of the same kind) and
+    /// `Goodbye`, in that order, the unsent count matching them, and the
+    /// client closing with a flush deadline.
     #[test]
     fn ending_a_connection_keeps_welcome_and_started_frames() {
         let mut client = bare_client();
@@ -2561,6 +3074,9 @@ mod tests {
                 crate::protocol::kind::GOODBYE
             ]
         );
+        // Both replies have the same kind, so only this tells a host that
+        // kept the started one from one that kept the unstarted one instead.
+        assert_eq!(client.outgoing[1].written, 3, "the started reply is kept");
         let unsent: usize = client
             .outgoing
             .iter()
@@ -2630,12 +3146,6 @@ mod tests {
     /// directly: no handler is installed in the test process.)
     #[test]
     fn the_signal_handler_wakes_the_loop_and_keeps_errno() {
-        let signal_pipe = || {
-            let (read, write) = crate::spawn::pipe().unwrap();
-            crate::spawn::set_nonblocking(read.as_raw_fd()).unwrap();
-            crate::spawn::set_nonblocking(write.as_raw_fd()).unwrap();
-            (read, write)
-        };
         let (read, write) = signal_pipe();
         SIGNAL_PIPE.store(write.as_raw_fd(), std::sync::atomic::Ordering::SeqCst);
         on_signal(libc::SIGCHLD);
@@ -2687,5 +3197,1973 @@ mod tests {
         let _other = std::os::unix::net::UnixListener::bind(&path).unwrap();
         remove_socket(&path, file);
         assert!(path.exists(), "another socket's file was removed");
+    }
+
+    // ---- Reading output and the exit drain --------------------------------
+
+    /// One iteration reads `READ_BUDGET` bytes from an output pipe when more
+    /// is waiting, no more and no less, and a read of 0 ends that pipe.
+    ///
+    /// Why: the budget is what lets the loop serve its client, the other
+    /// pipe and control messages while a program prints without pause
+    /// (CONTRACT.md, "Resource bounds": each turn of the loop reads a
+    /// bounded amount from each source); without it, one iteration would
+    /// read for as long as the program keeps up. Too small a budget is a
+    /// slowdown nobody would notice, so the exact amount is pinned. Spec:
+    /// with 3 MiB + 10 bytes ready on stdout, the first three iterations
+    /// journal exactly 1 MiB each and keep stdout open, and the fourth
+    /// journals the last 10 bytes and closes stdout.
+    #[test]
+    fn one_iteration_reads_the_read_budget() {
+        let dir = tempfile::tempdir().unwrap();
+        let len = 3 * READ_BUDGET + 10;
+        let stdout = output_file(dir.path(), len);
+        let mut host = stepped_on(dir, Some(stdout), idle_child, 8 << 20);
+        for iteration in 1..=3 {
+            host.step();
+            assert_eq!(
+                host.host.journal.end(),
+                (iteration * READ_BUDGET) as u64,
+                "after iteration {iteration}"
+            );
+            assert!(host.host.stdout.is_some());
+        }
+        host.step();
+        assert_eq!(host.host.journal.end(), len as u64);
+        assert!(
+            host.host.stdout.is_none(),
+            "a read of 0 is the end of the pipe"
+        );
+    }
+
+    /// When the child exits while its output keeps coming, the exit record
+    /// waits for up to `EXIT_DRAIN_TIME` and `EXIT_DRAIN_BYTES` of it, and
+    /// what follows is journaled after the record; `Info` reports the exit
+    /// from the reaping on.
+    ///
+    /// Why: a program that prints and exits must have its output before its
+    /// exit, but a descendant that keeps printing must not keep the exit from
+    /// being reported (CONTRACT.md, "Child exit and end of output"). And a
+    /// client that signals the child's group needs to learn of the reaping
+    /// at once, since a reaped pid can be reused, so `Info` must not wait for
+    /// the exit record. Spec: the reaping (called directly, so no iteration
+    /// can end the drain before the test sees it) sets the drain's deadline
+    /// `EXIT_DRAIN_TIME` after it; with that deadline then moved out of
+    /// play, an iteration still leaves the exit unjournaled, and an `Info`
+    /// answered while the drain still runs reports the exit; the exit is
+    /// journaled once at least `EXIT_DRAIN_BYTES` were read since the
+    /// reaping, in the iteration whose read reaches that (so at an offset
+    /// below `EXIT_DRAIN_BYTES + READ_BUDGET`), not earlier, not an
+    /// iteration later and not at the end of output; the rest of the output
+    /// is still journaled.
+    #[test]
+    fn the_exit_waits_for_arriving_output_up_to_the_drain_bounds() {
+        // The reaping and the next two iterations read one budget each, and
+        // the Info is answered in the second iteration; the drain must still
+        // run then, and end with output left to read.
+        assert!(
+            EXIT_DRAIN_BYTES > 3 * READ_BUDGET,
+            "premise: the drain's byte bound outlasts the reaping's read and two iterations'"
+        );
+        // Each read of the file returns a whole chunk, so each read of the
+        // pipe takes exactly one budget, and the exit lands within one
+        // budget of the bound, not past it.
+        assert!(
+            READ_BUDGET.is_multiple_of(READ_CHUNK),
+            "premise: one iteration reads exactly one budget"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let len = 2 * EXIT_DRAIN_BYTES;
+        let stdout = output_file(dir.path(), len);
+        let mut host = stepped_on(dir, Some(stdout), || exited_child(0), 16 << 20);
+        // A client whose Hello and Info wait in the socket from the start:
+        // the first iteration accepts it, the second answers the Info.
+        let mut peer = Peer::raw(&host.socket);
+        let bytes = [
+            encode_client(&ClientMessage::Hello {
+                version: 1,
+                take_over: false,
+            }),
+            encode_client(&ClientMessage::Info),
+        ]
+        .concat();
+        assert!(
+            bytes.len() <= MAX_BEFORE_HELLO,
+            "premise: the waiting connection's read takes the Info along with the Hello"
+        );
+        peer.stream.write_all(&bytes).unwrap();
+        let before = Instant::now();
+        host.host.reap_child();
+        let after = Instant::now();
+        assert_eq!(host.host.child_exit, Some(ChildExit::Code(0)), "reaped");
+        let (_, deadline, _) = host.host.draining.expect("the reaping starts the drain");
+        assert!(
+            deadline >= before + EXIT_DRAIN_TIME && deadline <= after + EXIT_DRAIN_TIME,
+            "the drain may last EXIT_DRAIN_TIME from the reaping"
+        );
+        // Take the time bound out of play before any iteration, so that the
+        // byte bound alone decides, whatever the machine's load does to the
+        // iterations.
+        if let Some((_, deadline, _)) = &mut host.host.draining {
+            *deadline = Instant::now() + Duration::from_secs(3600);
+        }
+        host.step();
+        assert!(
+            host.host.draining.is_some() && host.host.journal.exit().is_none(),
+            "the drain ended though more output is ready"
+        );
+        host.step();
+        assert!(
+            host.host.draining.is_some() && host.host.journal.exit().is_none(),
+            "premise: the drain still runs"
+        );
+        let info = host
+            .queued()
+            .into_iter()
+            .find_map(|message| match message {
+                HostMessage::InfoReply(info) => Some(info),
+                _ => None,
+            })
+            .expect("the Info was answered");
+        assert_eq!(info.child_exit, Some(ChildExit::Code(0)));
+        host.step_until(|host| host.journal.exit().is_some());
+        let at = host.host.journal.end() as usize;
+        assert!(
+            (EXIT_DRAIN_BYTES..EXIT_DRAIN_BYTES + READ_BUDGET).contains(&at),
+            "exit journaled at offset {at}"
+        );
+        host.step_until(|host| host.stdout.is_none());
+        assert_eq!(host.host.journal.end(), len as u64);
+    }
+
+    /// The drain's time bound ends it on its own: once the deadline has
+    /// passed, the exit is journaled though output is still ready and the
+    /// byte bound is far off.
+    ///
+    /// Why: a descendant that keeps printing must not keep the exit from
+    /// being reported past `EXIT_DRAIN_TIME` (CONTRACT.md, R-W8GJX); the
+    /// other drain tests end on the byte bound or on an empty pipe, and move
+    /// the deadline out of the way, so none of them needs the deadline to
+    /// do anything. Setting the deadline to now and calling the drain check
+    /// directly plays its expiry without a sleep. Spec: with stdout a file
+    /// holding two read budgets and the child exited, after the reaping
+    /// output is still ready, fewer than `EXIT_DRAIN_BYTES` bytes were read
+    /// and no exit is journaled; with the deadline set to now, the drain
+    /// check journals the exit at once, at the offset the reaping's read
+    /// reached.
+    #[test]
+    fn the_drain_deadline_ends_the_drain_while_output_waits() {
+        assert!(
+            READ_BUDGET < EXIT_DRAIN_BYTES,
+            "premise: the reaping's read leaves the byte bound unreached"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let stdout = output_file(dir.path(), 2 * READ_BUDGET);
+        let mut host = stepped_on(dir, Some(stdout), || exited_child(0), 16 << 20);
+        host.host.reap_child();
+        assert_eq!(
+            host.host.child_exit,
+            Some(ChildExit::Code(0)),
+            "premise: reaped"
+        );
+        assert!(host.host.output_waiting(), "premise: output is still ready");
+        let read = match &mut host.host.draining {
+            Some((_, deadline, bytes)) => {
+                *deadline = Instant::now();
+                *bytes
+            }
+            None => panic!("premise: the reaping starts the drain"),
+        };
+        assert!(
+            read < EXIT_DRAIN_BYTES,
+            "premise: the byte bound is not reached"
+        );
+        assert!(
+            host.host.journal.exit().is_none(),
+            "premise: the reaping alone journals nothing"
+        );
+        host.host.finish_drain();
+        assert_eq!(
+            host.host.journal.exit(),
+            Some(ChildExit::Code(0)),
+            "the drain outlived its deadline"
+        );
+        assert!(host.host.draining.is_none());
+        assert_eq!(
+            host.host.journal.end(),
+            read as u64,
+            "premise: nothing more was read"
+        );
+    }
+
+    /// A child that exits with nothing left to read has its exit journaled
+    /// in the iteration that reaps it.
+    ///
+    /// Why: the drain bounds are for output still arriving; a host that
+    /// waited them out anyway would report every exit `EXIT_DRAIN_TIME`
+    /// late. Spec: with both output pipes empty and still open (the test
+    /// holds their write ends) and the child exited with code 3, one
+    /// iteration both reaps it and journals the exit with code 3.
+    #[test]
+    fn an_exit_with_nothing_left_to_read_is_journaled_at_once() {
+        let mut host = stepped_on(
+            tempfile::tempdir().unwrap(),
+            None,
+            || exited_child(3),
+            1 << 20,
+        );
+        host.step();
+        assert_eq!(host.host.child_exit, Some(ChildExit::Code(3)));
+        assert_eq!(host.host.journal.exit(), Some(ChildExit::Code(3)));
+    }
+
+    /// A pipe whose writers are all gone and which holds nothing does not
+    /// hold up the exit record: the drain ends on it as on an empty open
+    /// pipe, before the host has read its end of file.
+    ///
+    /// Why: the drain waits for output that is ready to read, and a hung-up
+    /// empty pipe has none; `poll` still reports it (`POLLHUP`), so a check
+    /// that took any event for output would wait for the next read instead.
+    /// The real loop gets here when the last writer closes between an
+    /// iteration's read of the pipe and its drain check. The contract lets
+    /// the exit and the stream-closed record come in either order then
+    /// (CONTRACT.md, R-W8GJX), so this pins this build's rule, which is
+    /// that only readable output defers the exit, rather than a promise to
+    /// clients; it calls the drain check directly because no iteration can
+    /// be made to fall between that read and that check. Linux only: the
+    /// test needs the pipe to report the hangup without `POLLIN`, which is
+    /// what Linux does for an empty pipe with no writers. Spec: with the
+    /// child exited and reaped, both output pipes empty and the drain's time
+    /// bound an hour out, once stdout's only write end is closed and its
+    /// read end reports exactly `POLLHUP`, the drain check journals the
+    /// exit, and stdout is still open (no read saw its end).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_hung_up_empty_pipe_does_not_hold_up_the_exit() {
+        let mut host = stepped_on(
+            tempfile::tempdir().unwrap(),
+            None,
+            || exited_child(0),
+            1 << 20,
+        );
+        host.host.reap_child();
+        assert_eq!(
+            host.host.child_exit,
+            Some(ChildExit::Code(0)),
+            "premise: reaped"
+        );
+        assert!(
+            host.host.journal.exit().is_none(),
+            "premise: the reaping alone journals nothing"
+        );
+        match &mut host.host.draining {
+            Some((_, deadline, _)) => *deadline = Instant::now() + Duration::from_secs(3600),
+            None => panic!("premise: the reaping starts the drain"),
+        }
+        drop(host.stdout.take());
+        let fd = host.host.stdout.as_ref().unwrap().as_raw_fd();
+        let deadline = Instant::now() + PATIENCE;
+        let revents = loop {
+            let mut poll = libc::pollfd {
+                fd,
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            // SAFETY: one valid pollfd; waits for the hangup to show.
+            unsafe { libc::poll(&mut poll, 1, 100) };
+            if poll.revents != 0 {
+                break poll.revents;
+            }
+            assert!(Instant::now() < deadline, "the hangup never showed");
+        };
+        assert_eq!(revents, libc::POLLHUP, "premise: a hangup, nothing to read");
+        host.host.finish_drain();
+        assert_eq!(
+            host.host.journal.exit(),
+            Some(ChildExit::Code(0)),
+            "the hung-up pipe held up the exit"
+        );
+        assert!(host.host.draining.is_none());
+        assert!(host.host.stdout.is_some(), "premise: no read saw the end");
+    }
+
+    // ---- Polling: timeouts, pauses and wakeups ------------------------------
+
+    /// Poll waits indefinitely when nothing has a deadline, and otherwise
+    /// until the nearest deadline, rounded up to the millisecond.
+    ///
+    /// Why: an idle host must cost nothing (it lives for weeks), but a
+    /// connection waiting for its `Hello` must still be closed on time, and
+    /// a deadline less than a millisecond away rounded down would poll with
+    /// 0 and spin until it passed. Without a signal pipe (as in these tests)
+    /// the loop looks for the child's exit every 20 ms instead. Spec: 20 ms
+    /// without a signal pipe; with one, -1 (no timeout) while idle and the
+    /// `Hello` deadline, within the last second of `HELLO_TIMEOUT`, once a
+    /// connection waits; a deadline about 5.5 ms away gives at least the
+    /// remaining time rounded up; a paused listener's resumption counts as
+    /// a deadline too.
+    ///
+    /// The test never steps the host once its timeout is -1: with a fake
+    /// signal pipe nobody writes to, a host that regressed could then block
+    /// in `poll` for good, beyond the reach of any deadline in the test. It
+    /// accepts the waiting connection by calling `accept` directly instead.
+    #[test]
+    fn poll_waits_until_the_nearest_deadline_or_indefinitely() {
+        assert!(
+            HELLO_TIMEOUT <= Duration::from_secs(60),
+            "premise: the Hello deadline lies within poll's 60 s cap"
+        );
+        let mut host = Stepped::new();
+        assert_eq!(host.host.poll_timeout(), 20);
+        let (read, _write) = signal_pipe();
+        host.host.signals = Some(read);
+        assert_eq!(host.host.poll_timeout(), -1);
+        let _waiting = UnixStream::connect(&host.socket).unwrap();
+        let before = Instant::now();
+        host.host.accept();
+        assert_eq!(host.host.pending.len(), 1, "premise: the connection waits");
+        let timeout = host.host.poll_timeout();
+        // The deadline was set during `accept`, so the call saw between
+        // `HELLO_TIMEOUT` and `HELLO_TIMEOUT` less everything since `before`
+        // left of it; nothing about how long that took is assumed.
+        let longest = HELLO_TIMEOUT.as_millis() as libc::c_int;
+        let shortest = millis_up(HELLO_TIMEOUT.saturating_sub(before.elapsed()));
+        assert!(
+            (shortest..=longest).contains(&timeout),
+            "timeout {timeout}, expected {shortest}..={longest}"
+        );
+        let deadline = Instant::now() + Duration::from_micros(5500);
+        host.host.pending[0].deadline = deadline;
+        let timeout = host.host.poll_timeout();
+        // What is left once the call returned, rounded up: the call saw at
+        // least that much, so a correct rounding is never below it, and one
+        // that truncated would be (unless the machine stalled for half a
+        // millisecond, which only makes this check weaker, never wrong).
+        let left = deadline.saturating_duration_since(Instant::now());
+        assert!(
+            timeout as u128 >= left.as_micros().div_ceil(1000),
+            "timeout {timeout} with {left:?} left"
+        );
+        host.host.pending.clear();
+        let until = Instant::now() + Duration::from_millis(50);
+        host.host.accept_paused_until = Some(until);
+        let timeout = host.host.poll_timeout();
+        // At most the 50 ms set, at least what was left once the call
+        // returned: 0 if the machine stalled past the pause, which is right.
+        let shortest = millis_up(until.saturating_duration_since(Instant::now()));
+        assert!(
+            (shortest..=50).contains(&timeout),
+            "timeout {timeout}, expected {shortest}..=50"
+        );
+    }
+
+    /// `left` in whole milliseconds rounded up, as [`Host::poll_timeout`]
+    /// rounds: the least timeout a deadline that far away may give.
+    fn millis_up(left: Duration) -> libc::c_int {
+        left.as_micros().div_ceil(1000) as libc::c_int
+    }
+
+    /// While accepting is paused, the listener is not polled, and once the
+    /// pause is over it is again.
+    ///
+    /// Why: out of descriptors, a connection stays queued and the listener
+    /// stays readable, so polling it at once would spin a CPU until a
+    /// descriptor frees up (CONTRACT.md, "Resource bounds"); but the pause
+    /// must end, or the host would stop taking connections for good. The
+    /// pause is set directly here; `running_out_of_descriptors_pauses_accepting`
+    /// gets there for real. Spec: with a pause an hour long, a connection
+    /// waits unaccepted over several iterations; with the pause over, the
+    /// next iteration accepts it and clears the pause.
+    #[test]
+    fn a_paused_listener_is_left_alone_until_the_pause_ends() {
+        let mut host = Stepped::new();
+        host.host.accept_paused_until = Some(Instant::now() + Duration::from_secs(3600));
+        let _waiting = UnixStream::connect(&host.socket).unwrap();
+        for _ in 0..3 {
+            host.step();
+        }
+        assert!(host.host.pending.is_empty(), "accepted while paused");
+        host.host.accept_paused_until = Some(Instant::now());
+        host.step_until(|host| host.pending.len() == 1);
+        assert_eq!(host.host.accept_paused_until, None);
+    }
+
+    /// Holds the test process at its descriptor limit: lowers the soft
+    /// `RLIMIT_NOFILE` to a few above the lowest free descriptor and fills
+    /// every free slot below it, so the next descriptor anything asks for
+    /// fails with `EMFILE`. Dropping it restores the limit, then closes the
+    /// fillers.
+    ///
+    /// The limit is process-wide. That is safe under nextest, which runs
+    /// each test in a process of its own, and under libtest with the one
+    /// test thread this crate's tests need anyway (INTERNALS.md, R-1JM4B),
+    /// as long as the limit is always restored: the guard exists from the
+    /// moment the limit is lowered, so a premise that fails while it fills
+    /// the slots still restores it as the panic unwinds, and a restore that
+    /// fails on the normal path fails the test rather than leaving later
+    /// tests in the same process short of descriptors.
+    struct OutOfDescriptors {
+        old: libc::rlimit,
+        /// The descriptor the fillers are duplicates of. Kept open, since
+        /// closing it would free a slot.
+        source: std::fs::File,
+        fillers: Vec<OwnedFd>,
+    }
+
+    impl OutOfDescriptors {
+        fn new() -> Self {
+            let source = std::fs::File::open("/dev/null").unwrap();
+            // SAFETY: rlimit is plain data, filled by getrlimit.
+            let mut old: libc::rlimit = unsafe { std::mem::zeroed() };
+            assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut old) }, 0);
+            let first = dup_of(&source).expect("a free descriptor");
+            let lower = libc::rlimit {
+                rlim_cur: first.as_raw_fd() as libc::rlim_t + 8,
+                rlim_max: old.rlim_max,
+            };
+            assert!(lower.rlim_cur <= old.rlim_cur, "premise: a lower limit");
+            // SAFETY: lowering this process's own soft limit.
+            assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &lower) }, 0);
+            // From here on the guard restores the limit, whatever fails.
+            let mut guard = Self {
+                old,
+                source,
+                fillers: vec![first],
+            };
+            while let Some(fd) = dup_of(&guard.source) {
+                guard.fillers.push(fd);
+            }
+            assert_eq!(
+                io::Error::last_os_error().raw_os_error(),
+                Some(libc::EMFILE),
+                "premise: the descriptors ran out"
+            );
+            guard
+        }
+    }
+
+    /// A close-on-exec duplicate of `file`, at the lowest free descriptor;
+    /// `None` when none can be had (errno says why).
+    fn dup_of(file: &std::fs::File) -> Option<OwnedFd> {
+        // SAFETY: duplicating a descriptor this test owns.
+        let fd = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
+        // SAFETY: fcntl returned a fresh descriptor.
+        (fd >= 0).then(|| unsafe { OwnedFd::from_raw_fd(fd) })
+    }
+
+    impl Drop for OutOfDescriptors {
+        /// Restore the limit, then (as the fields drop) close the fillers.
+        /// A failed restore fails the test, except while a panic already
+        /// unwinds, where a second panic would abort the process and hide
+        /// the first.
+        fn drop(&mut self) {
+            // SAFETY: restoring this process's own limit.
+            let restored = unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &self.old) } == 0;
+            if !std::thread::panicking() {
+                assert!(
+                    restored,
+                    "restoring the descriptor limit: {}",
+                    io::Error::last_os_error()
+                );
+            }
+        }
+    }
+
+    /// A host out of descriptors stops accepting for `ACCEPT_PAUSE`, then
+    /// accepts the connection that waited.
+    ///
+    /// Why: CONTRACT.md ("Resource bounds") promises that a host out of
+    /// descriptors stops accepting for a moment rather than retrying at
+    /// once: the connection stays queued and the listener readable, so
+    /// retrying at once would spin a CPU for as long as the shortage lasts.
+    /// And the pause must be a real one, ahead of the failure, or the next
+    /// iteration would retry at once anyway. Spec: with a connection queued
+    /// and the test process out of descriptors, one iteration accepts
+    /// nothing and sets the pause to end `ACCEPT_PAUSE` after the failure;
+    /// once descriptors are free again, the connection is accepted, no
+    /// sooner than the pause's end, and the pause is cleared.
+    #[test]
+    fn running_out_of_descriptors_pauses_accepting() {
+        let mut host = Stepped::new();
+        let _waiting = UnixStream::connect(&host.socket).unwrap();
+        let full = OutOfDescriptors::new();
+        let before = Instant::now();
+        host.step();
+        let after = Instant::now();
+        drop(full);
+        assert!(host.host.pending.is_empty(), "premise: the accept failed");
+        let until = host.host.accept_paused_until.expect("accepting is paused");
+        assert!(
+            until >= before + ACCEPT_PAUSE && until <= after + ACCEPT_PAUSE,
+            "the pause ends ACCEPT_PAUSE after the failure"
+        );
+        host.step_until(|host| host.pending.len() == 1);
+        assert!(Instant::now() >= until, "accepted during the pause");
+        assert_eq!(host.host.accept_paused_until, None);
+    }
+
+    /// `listen` fails with an error naming socket creation when no socket
+    /// can be created, before it touches the path.
+    ///
+    /// Why: the error is the reason a failed start reports (CONTRACT.md,
+    /// "Start and readiness"), so it has to name the step that failed. A
+    /// `listen` that missed the failed `socket` call would wrap descriptor
+    /// -1 and go on to bind with it, and the start would report a bind
+    /// failure on a path that is fine, or worse. Spec: with the test
+    /// process out of descriptors, `listen` on a short unused path returns
+    /// an error that starts with "creating a socket", and no file appears at
+    /// the path.
+    #[test]
+    fn listen_reports_a_socket_that_cannot_be_created() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s");
+        let full = OutOfDescriptors::new();
+        let result = listen(&path);
+        drop(full);
+        let Err(error) = result else {
+            panic!("listen succeeded without a descriptor to spare");
+        };
+        assert!(
+            error.starts_with("creating a socket"),
+            "the error names another step: {error}"
+        );
+        assert!(!path.exists(), "a file was made at the path");
+    }
+
+    /// An idle iteration waits in poll instead of returning at once.
+    ///
+    /// Why: a host that polls for something that is always ready (an empty
+    /// stdin pipe is always writable) spins a CPU for as long as it lives,
+    /// while everything else still appears to work. Spec: with silent output
+    /// pipes, a connected client and nothing queued either way, one
+    /// iteration lasts at least most of its 20 ms timeout.
+    #[test]
+    fn an_idle_iteration_waits_in_poll() {
+        let mut host = Stepped::new();
+        let _peer = host.connect(false);
+        assert!(host.host.input.is_empty() && host.client().outgoing.is_empty());
+        let started = Instant::now();
+        host.step();
+        assert!(
+            started.elapsed() >= Duration::from_millis(15),
+            "an idle iteration returned after {:?}",
+            started.elapsed()
+        );
+    }
+
+    /// A wakeup on the signal pipe is drained in full.
+    ///
+    /// Why: a pipe left readable makes every later poll return at once, so
+    /// the host would spin forever after its first signal. Spec: with 100
+    /// bytes in the signal pipe (more than one read of the drain takes), one
+    /// iteration leaves the pipe empty.
+    ///
+    /// With a signal pipe the loop has no 20 ms fallback, so a host that
+    /// left the pipe out of its poll set would wait in `poll` for good. A
+    /// silent connection waiting for its `Hello`, with its deadline a second
+    /// ahead, gives the iteration a deadline of its own: such a host then
+    /// returns after that second, without draining, and the check below
+    /// fails instead of the test hanging. A waiting connection rather than
+    /// an accept pause, because the step clears a pause that has run out
+    /// before it computes the timeout, so a test descheduled for that second
+    /// would be back to an unbounded poll; a waiting connection is expired
+    /// only after the poll, so a deadline already past gives a zero timeout.
+    #[test]
+    fn a_signal_wakeup_is_drained_in_full() {
+        let mut host = Stepped::new();
+        let (read, write) = signal_pipe();
+        host.host.signals = Some(read);
+        // The write end stays open, as the real one does: a closed one would
+        // leave the pipe readable at end of file.
+        let mut write = std::fs::File::from(write);
+        write.write_all(&[0u8; 100]).unwrap();
+        let _silent = UnixStream::connect(&host.socket).unwrap();
+        host.host.accept();
+        assert_eq!(host.host.pending.len(), 1, "premise: the connection waits");
+        host.host.pending[0].deadline = Instant::now() + Duration::from_secs(1);
+        host.step();
+        let mut fd = libc::pollfd {
+            fd: host.host.signals.as_ref().unwrap().as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: one valid pollfd, no wait.
+        assert_eq!(
+            unsafe { libc::poll(&mut fd, 1, 0) },
+            0,
+            "the pipe is still readable"
+        );
+    }
+
+    // ---- Connections waiting for their Hello --------------------------------
+
+    /// Connections waiting for their `Hello` are accepted at most
+    /// `MAX_PENDING_CONNECTIONS` per iteration, capped at that many by
+    /// closing the oldest, kept while silent or partway through a `Hello`,
+    /// and closed at their deadline.
+    ///
+    /// Why: a peer that connects and says nothing must not hold a
+    /// descriptor for good, nor crowd out the client (CONTRACT.md,
+    /// "Connections and version negotiation"), while a client whose `Hello`
+    /// arrives late or in pieces must still get in. Accepting is bounded per
+    /// iteration apart from the cap: peers connecting as fast as the host
+    /// accepts could otherwise keep one iteration accepting for good, away
+    /// from the pipes, the client and a SIGTERM. Spec: of
+    /// `MAX_PENDING_CONNECTIONS + 3` silent connections, one iteration
+    /// accepts `MAX_PENDING_CONNECTIONS` and closes none; the next accepts
+    /// the other 3 and closes the 3 oldest; the rest wait across iterations;
+    /// one that sent 3 bytes of its `Hello` keeps waiting and is welcomed
+    /// when the rest arrives; the others are closed once their deadline has
+    /// passed.
+    #[test]
+    fn connections_waiting_for_hello_are_capped_kept_and_expired() {
+        const EXTRA: usize = 3;
+        // `listen` asks for a backlog of 64; a connection past it could be
+        // refused or left unaccepted, and the test would mistake that for
+        // the cap.
+        assert!(
+            MAX_PENDING_CONNECTIONS + EXTRA <= 64,
+            "premise: every connection fits the listen backlog"
+        );
+        assert!(
+            EXTRA < MAX_PENDING_CONNECTIONS,
+            "premise: closing the {EXTRA} oldest leaves the half-sent Hello's connection waiting"
+        );
+        let mut host = Stepped::new();
+        let mut peers: Vec<Peer> = (0..MAX_PENDING_CONNECTIONS + EXTRA)
+            .map(|_| Peer::raw(&host.socket))
+            .collect();
+        host.step();
+        assert_eq!(host.host.pending.len(), MAX_PENDING_CONNECTIONS);
+        for peer in &mut peers[..EXTRA] {
+            assert!(peer.fill(), "closed in the first iteration");
+        }
+        host.step();
+        assert_eq!(host.host.pending.len(), MAX_PENDING_CONNECTIONS);
+        for peer in &mut peers[..EXTRA] {
+            peer.wait_closed();
+        }
+        for _ in 0..3 {
+            host.step();
+        }
+        assert_eq!(
+            host.host.pending.len(),
+            MAX_PENDING_CONNECTIONS,
+            "silence alone closes nothing before the deadline"
+        );
+        let hello = encode_client(&ClientMessage::Hello {
+            version: 1,
+            take_over: false,
+        });
+        peers[EXTRA].write(&mut host, &hello[..3]);
+        host.step_until(|host| host.pending.iter().any(|pending| pending.buf.len() == 3));
+        host.step();
+        assert_eq!(host.host.pending.len(), MAX_PENDING_CONNECTIONS);
+        peers[EXTRA].write(&mut host, &hello[3..]);
+        assert_eq!(
+            peers[EXTRA].recv(&mut host),
+            Some(HostMessage::Welcome { version: 1 })
+        );
+        for pending in &mut host.host.pending {
+            pending.deadline = Instant::now();
+        }
+        host.step();
+        assert!(host.host.pending.is_empty());
+        for peer in &mut peers[EXTRA + 1..] {
+            peer.wait_closed();
+        }
+    }
+
+    /// A connection that sends `MAX_BEFORE_HELLO` bytes without a whole
+    /// frame is closed at once, not at its deadline.
+    ///
+    /// Why: a `Hello` is 10 bytes in every version, so that much without a
+    /// frame is something other than a `Hello`; reading on would let each
+    /// waiting connection hold up to a maximum frame of the host's memory,
+    /// and keeping it until its deadline would let silent and broken peers
+    /// crowd out a real client for that long (CONTRACT.md, "Connections and
+    /// version negotiation"). Spec: the start of a frame claiming 1000
+    /// bytes, followed by filler up to `MAX_BEFORE_HELLO` bytes in all, from
+    /// a connection whose deadline is an hour away, gets the connection
+    /// closed within a few iterations, with no reply.
+    #[test]
+    fn a_connection_without_a_hello_where_one_fits_is_closed() {
+        const CLAIMED: usize = 1000;
+        assert!(
+            MAX_BEFORE_HELLO < 4 + CLAIMED,
+            "premise: MAX_BEFORE_HELLO bytes never complete the frame, so only the read-ahead bound can close it"
+        );
+        let mut host = Stepped::new();
+        let mut peer = Peer::raw(&host.socket);
+        let mut bytes = (CLAIMED as u32).to_be_bytes().to_vec();
+        bytes.resize(MAX_BEFORE_HELLO, 0x10);
+        peer.write(&mut host, &bytes);
+        host.step_until(|host| host.pending.len() == 1);
+        // Out of the deadline's way: only the read-ahead may close it now.
+        host.host.pending[0].deadline = Instant::now() + Duration::from_secs(3600);
+        for _ in 0..5 {
+            if host.host.pending.is_empty() {
+                break;
+            }
+            host.step();
+        }
+        assert!(host.host.pending.is_empty(), "the connection is kept");
+        peer.wait_closed();
+        assert!(peer.buf.is_empty(), "no reply");
+    }
+
+    // ---- The client's buffer and a closed connection ------------------------
+
+    /// While held frames fill the client's buffer and nothing is queued for
+    /// it, the host stops reading the client and leaves it out of poll; once
+    /// the program takes input again, the held frames are acted on.
+    ///
+    /// Why: reading on would grow the host without bound, and polling the
+    /// socket with no events behaves differently by platform (once the peer
+    /// closed, Linux reports a hangup at once, every time; macOS reports
+    /// nothing), so the host leaves such a client alone on both (CONTRACT.md,
+    /// "Input"; INTERNALS.md, R-1V0H3). The buffer is the host's bound on one
+    /// client's unacted frames: one maximum frame, exactly, which is also the
+    /// least the contract lets it hold. Spec: with the stdin pipe full, a
+    /// pending cost of `MAX_PENDING_INPUT`, and `MAX_INPUT` `Input`s sent
+    /// until the host stops reading, its buffer holds exactly
+    /// `MAX_FRAME + 4` bytes and stays there once everything queued is
+    /// written, the pending cost is unchanged, the client's poll events are
+    /// none, and an iteration with nothing else to do waits most of its
+    /// 20 ms timeout; once the pipe is read again, every `Input` sent is
+    /// accepted and acknowledged.
+    #[test]
+    fn a_client_whose_held_frames_fill_its_buffer_is_not_polled() {
+        assert!(
+            MAX_INPUT + 2 * INPUT_COST < MAX_PENDING_INPUT,
+            "premise: the bound lies more than one INPUT_COST above what a filling Input leaves"
+        );
+        let mut host = Stepped::new();
+        let mut peer = host.connect(false);
+        fill_the_pipe(&mut host, &mut peer);
+        top_up(&mut host, &mut peer, MAX_PENDING_INPUT);
+        let frame = encode_client(&ClientMessage::Input(vec![b'x'; MAX_INPUT]));
+        let mut backlog: Vec<u8> = Vec::new();
+        let mut total = host.host.input_accepted;
+        let deadline = Instant::now() + PATIENCE;
+        while host.client().buf.len() < MAX_FRAME + 4
+            && client_events(host.client()) & libc::POLLIN != 0
+        {
+            assert!(Instant::now() < deadline, "the host's buffer never filled");
+            if backlog.len() < frame.len() {
+                backlog.extend(&frame);
+                total += MAX_INPUT as u64;
+            }
+            match peer.stream.write(&backlog) {
+                Ok(n) => {
+                    backlog.drain(..n);
+                }
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+                Err(error) => panic!("writing to the host: {error}"),
+            }
+            host.step();
+        }
+        assert_eq!(host.client().buf.len(), MAX_FRAME + 4, "one maximum frame");
+        host.step_until(|host| host.client.as_ref().unwrap().outgoing.is_empty());
+        assert_eq!(host.client().buf.len(), MAX_FRAME + 4, "not read further");
+        assert_eq!(host.host.input_cost, MAX_PENDING_INPUT, "still stuck");
+        assert_eq!(client_events(host.client()), 0);
+        let started = Instant::now();
+        host.step();
+        assert!(
+            started.elapsed() >= Duration::from_millis(15),
+            "an iteration with the client at its limit returned after {:?}",
+            started.elapsed()
+        );
+        host.release_stdin();
+        peer.write(&mut host, &backlog);
+        peer.until(
+            &mut host,
+            |m| matches!(m, HostMessage::InputAck { end, .. } if *end == total),
+        );
+    }
+
+    /// A close is acted on in full even when what the client sent before it
+    /// would take the host's buffer past its limit.
+    ///
+    /// Why: a hangup means the peer is gone, so the host acts on what it
+    /// buffered and then reads up to one more buffer's worth of what the
+    /// socket holds, beyond the buffer limit, and acts on that too
+    /// (INTERNALS.md, R-1V0H3, "A closed connection"). Reading only up to
+    /// the limit would leave a `Shutdown` in the socket of a client the host
+    /// then no longer polls (its held input fills the buffer and nothing is
+    /// queued for it), and the host would run on until the program reads
+    /// again. Spec: with the stdin pipe full, a pending cost of
+    /// `MAX_PENDING_INPUT` and held `Input`s filling the host's buffer to
+    /// 100 000 bytes short of `MAX_FRAME + 4`, more than that of further
+    /// `Input`s and a `Shutdown` written in one write and the connection
+    /// closed, the host ends within a few iterations, with `Shutdown`.
+    #[test]
+    fn a_close_is_acted_on_beyond_the_buffer_limit() {
+        let mut host = Stepped::new();
+        let mut peer = host.connect(false);
+        set_buffer(peer.stream.as_raw_fd(), libc::SO_SNDBUF, 1 << 20);
+        fill_the_pipe(&mut host, &mut peer);
+        top_up(&mut host, &mut peer, MAX_PENDING_INPUT);
+        // Frames far smaller than `MAX_INPUT`, so that what goes past the
+        // buffer limit (one to two frames) fits the socket in one write
+        // even where the system caps socket buffers at a few hundred KiB.
+        let frame = encode_client(&ClientMessage::Input(vec![b'x'; 120_000]));
+        let target = MAX_FRAME + 4 - 100_000;
+        let stream: Vec<u8> = frame.repeat(target / frame.len() + 2);
+        let (before, after) = stream.split_at(target);
+        peer.write(&mut host, before);
+        host.step_until(|host| host.client.as_ref().unwrap().buf.len() == target);
+        host.step_until(|host| host.client.as_ref().unwrap().outgoing.is_empty());
+        let mut rest = after.to_vec();
+        rest.extend(encode_client(&ClientMessage::Shutdown));
+        assert!(
+            rest.len() > MAX_FRAME + 4 - target,
+            "premise: more than fits"
+        );
+        let written = peer.stream.write(&rest).unwrap();
+        assert_eq!(written, rest.len(), "premise: the socket holds all of it");
+        drop(peer);
+        host.wait_for_client(libc::POLLHUP);
+        let mut iterations = 0;
+        let ended = loop {
+            iterations += 1;
+            assert!(iterations <= 5, "the host did not end at the close");
+            if let Some(ended) = host.host.step() {
+                break ended;
+            }
+        };
+        assert_eq!(ended, Ended::Shutdown);
+    }
+
+    /// A `Shutdown` the client sent before closing ends the host even when a
+    /// reply was still queued for it, so that the write to the closed
+    /// connection fails first.
+    ///
+    /// Why: a stop client may send `Shutdown` and close without waiting
+    /// (CONTRACT.md, "Connections and version negotiation"). Poll then
+    /// reports the socket writable and hung up at once, and a host that
+    /// dropped the client on the failed write, or read nothing more from it
+    /// with nothing buffered, would never act on the `Shutdown` and would
+    /// run on for good. Spec: with an `InfoReply` queued and unwritten, a
+    /// `Shutdown` written and the connection closed, the next iteration
+    /// drops the client, and the host ends in the one after.
+    #[test]
+    fn a_shutdown_before_a_close_is_acted_on_although_a_reply_waits() {
+        let mut host = Stepped::new();
+        let mut peer = host.connect(false);
+        peer.send(&mut host, &ClientMessage::Info);
+        host.wait_for_client(libc::POLLIN);
+        host.step();
+        assert!(
+            host.queued()
+                .iter()
+                .any(|m| matches!(m, HostMessage::InfoReply(_))),
+            "premise: the reply is queued, not written"
+        );
+        peer.send(&mut host, &ClientMessage::Shutdown);
+        drop(peer);
+        host.wait_for_client(libc::POLLHUP);
+        host.step();
+        assert!(host.host.client.is_none(), "the client was dropped");
+        assert_eq!(host.host.step(), Some(Ended::Shutdown));
+    }
+
+    /// A failed write closes the client at once, and what it sent before is
+    /// still acted on.
+    ///
+    /// Why: a peer that shut down only its reading side makes every write
+    /// fail while poll reports no hangup, so the failed write is the only
+    /// sign the connection is gone (CONTRACT.md, "Connections and version
+    /// negotiation": a failed write is a close); a host that kept such a
+    /// client would keep the next client out with `Busy`. Spec (Linux,
+    /// where that shutdown makes `send` fail with EPIPE and poll report the
+    /// socket writable only): with an `InfoReply` queued, a `Shutdown`
+    /// written and the peer's reading side shut down, one iteration drops
+    /// the client and acts on the `Shutdown`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_failed_write_closes_the_client_and_still_acts_on_what_it_sent() {
+        let mut host = Stepped::new();
+        let mut peer = host.connect(false);
+        peer.send(&mut host, &ClientMessage::Info);
+        host.wait_for_client(libc::POLLIN);
+        host.step();
+        assert!(
+            host.queued()
+                .iter()
+                .any(|m| matches!(m, HostMessage::InfoReply(_))),
+            "premise: the reply is queued, not written"
+        );
+        peer.send(&mut host, &ClientMessage::Shutdown);
+        peer.stream.shutdown(std::net::Shutdown::Read).unwrap();
+        host.step();
+        assert!(host.host.client.is_none(), "the client was dropped");
+        assert_eq!(host.host.ended, Some(Ended::Shutdown));
+    }
+
+    /// A closed connection's `Input`s are accepted while they fit under
+    /// `MAX_PENDING_INPUT`, one that fits exactly included; from the first
+    /// that does not, none is, even one that would fit; the control frames
+    /// after them still act.
+    ///
+    /// Why: a closed connection's frames bypass the pending-input bound, so
+    /// that a `Shutdown` behind held input is never lost; without a cut its
+    /// input could take pending input far past the bound (a buffer of
+    /// one-byte `Input`s is over a million segments). The contract asks that
+    /// the host accept a prefix of a connection's `Input`s (CONTRACT.md,
+    /// "Connections and version negotiation"), so a smaller `Input` after
+    /// the cut must not slip in; where the cut falls is this build's
+    /// (INTERNALS.md, R-1V0H3). Spec: with the client marked gone and
+    /// nothing pending, a buffer of a `MAX_INPUT` `Input`, one that fits
+    /// exactly, a one-byte one and an `Info` is consumed whole, with the
+    /// first two accepted, the pending cost exactly `MAX_PENDING_INPUT`, the
+    /// connection's input cut and no reply queued; a buffer of two
+    /// `MAX_INPUT` `Input`s, a one-byte one and a `Shutdown` gets the first
+    /// accepted, neither of the others, and the host ending.
+    #[test]
+    fn a_closed_connections_input_is_accepted_while_it_fits_then_cut() {
+        let input = |len: usize| encode_client(&ClientMessage::Input(vec![b'i'; len]));
+        let act_as_gone = |frames: Vec<u8>| {
+            let mut host = Stepped::new();
+            let peer = host.connect(false);
+            let client = host.host.client.as_mut().unwrap();
+            client.gone = true;
+            client.buf = frames;
+            host.host.act_on_buffered();
+            (host, peer)
+        };
+
+        // What is left of the bound once a `MAX_INPUT` `Input` and the
+        // charge of a second one are taken from it.
+        let exact = MAX_PENDING_INPUT.saturating_sub(MAX_INPUT + 2 * INPUT_COST);
+        assert!(
+            (1..=MAX_INPUT).contains(&exact),
+            "premise: after one MAX_INPUT Input, an Input of {exact} bytes fills the bound exactly"
+        );
+        assert!(
+            2 * (MAX_INPUT + INPUT_COST) > MAX_PENDING_INPUT,
+            "premise: a second MAX_INPUT Input does not fit beside the first"
+        );
+        assert!(
+            MAX_INPUT + 2 * INPUT_COST < MAX_PENDING_INPUT,
+            "premise: a one-byte Input fits beside a MAX_INPUT one, so only the cut refuses it"
+        );
+        let (host, _peer) = act_as_gone(
+            [
+                input(MAX_INPUT),
+                input(exact),
+                input(1),
+                encode_client(&ClientMessage::Info),
+            ]
+            .concat(),
+        );
+        assert!(host.client().buf.is_empty(), "every frame was acted on");
+        assert_eq!(host.host.input_accepted, (MAX_INPUT + exact) as u64);
+        assert_eq!(host.host.input_cost, MAX_PENDING_INPUT);
+        assert!(host.client().input_cut);
+        assert!(host.client().outgoing.is_empty(), "a reply was queued");
+
+        let (host, _peer) = act_as_gone(
+            [
+                input(MAX_INPUT),
+                input(MAX_INPUT),
+                input(1),
+                encode_client(&ClientMessage::Shutdown),
+            ]
+            .concat(),
+        );
+        assert_eq!(
+            host.host.input_accepted, MAX_INPUT as u64,
+            "an Input after the cut was accepted"
+        );
+        assert_eq!(host.host.ended, Some(Ended::Shutdown));
+    }
+
+    // ---- The outgoing queue and the pending-input bound ---------------------
+
+    /// The queue for a stream stays between `OUTGOING_HIGH_WATER` and one
+    /// frame more while the client does not read, its running total of
+    /// unsent bytes stays exact, and a client that then reads still gets
+    /// every byte, in order, each tagged with its pipe.
+    ///
+    /// Why: the outgoing queue is part of the host's memory bound, which
+    /// must not grow with the journal, and a slow client must lose nothing
+    /// (CONTRACT.md, "Resource bounds" and "Reading"; INTERNALS.md,
+    /// R-1V0H3). The running total is what the high-water check reads, so a
+    /// total that drifted from the queue would move the bound. Spec: with
+    /// 4 MiB journaled in 100-byte pieces alternating between stdout and
+    /// stderr (so no `Output` frame holds more than 100 bytes) and a client
+    /// that does not read, the queue's unsent bytes stay within those bounds
+    /// and equal to the running total over five iterations; reading it all
+    /// then yields contiguous output up to the journal's end, each piece
+    /// from the pipe it was journaled from.
+    #[test]
+    fn the_stream_queue_stays_at_the_high_water_mark() {
+        const JOURNALED: usize = 4 << 20;
+        const PIECE: usize = 100;
+        const PIECES: usize = JOURNALED / PIECE;
+        const CAP: u64 = 8 << 20;
+        // Every piece is a run of its own, and the journal promises to keep
+        // whatever fits the cap at `RUN_CHARGE_LIMIT` per run: a trimmed
+        // journal would answer the read from 0 with a gap.
+        assert!(
+            (PIECES * PIECE) as u64 + PIECES as u64 * crate::tunables::RUN_CHARGE_LIMIT <= CAP,
+            "premise: the journal keeps every piece"
+        );
+        // The socket's buffers take a few hundred KiB at most (Linux caps a
+        // send buffer near 416 KiB); 1 MiB leaves room on any platform.
+        assert!(
+            JOURNALED >= 2 * OUTGOING_HIGH_WATER + (1 << 20),
+            "premise: the queue reaches the high-water mark after the socket fills, and stays there"
+        );
+        let mut host = stepped_on(tempfile::tempdir().unwrap(), None, idle_child, CAP);
+        let stream_of = |piece: u64| {
+            if piece.is_multiple_of(2) {
+                Stream::Stdout
+            } else {
+                Stream::Stderr
+            }
+        };
+        for piece in 0..PIECES as u64 {
+            host.host
+                .journal
+                .push_output(stream_of(piece), &[b'a'; PIECE]);
+        }
+        let frame = encode_host(&HostMessage::Output {
+            offset: 0,
+            stream: Stream::Stdout,
+            data: vec![b'a'; PIECE],
+        })
+        .len();
+        let mut peer = host.connect(false);
+        peer.send(&mut host, &ClientMessage::Read(0));
+        for _ in 0..5 {
+            host.step();
+            let unsent = host.unsent();
+            assert!(unsent >= OUTGOING_HIGH_WATER, "only {unsent} queued");
+            assert!(unsent <= OUTGOING_HIGH_WATER + frame, "{unsent} queued");
+        }
+        let end = host.host.journal.end();
+        let mut next = 0;
+        let deadline = Instant::now() + PATIENCE;
+        while next < end {
+            assert!(Instant::now() < deadline, "the stream stalled at {next}");
+            host.step();
+            peer.fill();
+            while let Some(message) = peer.take() {
+                match message {
+                    HostMessage::Output {
+                        offset,
+                        stream,
+                        data,
+                    } => {
+                        assert_eq!(offset, next, "contiguous output");
+                        assert_eq!(stream, stream_of(offset / PIECE as u64), "at {offset}");
+                        next += data.len() as u64;
+                    }
+                    other => panic!("unexpected {other:?}"),
+                }
+            }
+        }
+        assert_eq!(next, end);
+    }
+
+    /// A stepped host whose client has a stream open and frames queued for
+    /// it totalling exactly `OUTGOING_HIGH_WATER` bytes, none started, with
+    /// more output in the journal behind them. Returns the peer too, which
+    /// must stay open (and unread) for as long as the test runs.
+    ///
+    /// The frames are the stream's own: the journal holds pieces alternating
+    /// between stdout and stderr (so each starts a run, and a frame of its
+    /// own), sized so that the `Output` frames of the first ones add up to
+    /// the mark exactly, and the first refill queues those. The fixture never steps once the stream is open: an iteration
+    /// would write part of the queue to the socket and move the total off
+    /// the mark, so it opens the stream and refills by calling the host
+    /// directly. A refill that went on at the mark fails the premise here.
+    fn at_the_high_water_mark() -> (Stepped, Peer) {
+        const PIECE: usize = 1024;
+        const MORE: usize = 4;
+        let frame = |offset: u64, len: usize| {
+            encode_host(&HostMessage::Output {
+                offset,
+                stream: Stream::Stdout,
+                data: vec![b'a'; len],
+            })
+            .len()
+        };
+        let header = frame(0, 1) - 1;
+        assert_eq!(
+            frame(1 << 40, PIECE),
+            header + PIECE,
+            "premise: an Output frame's header has one length"
+        );
+        // Piece lengths whose frames come to the mark: whole pieces, a half
+        // one where a whole one would leave less than a frame's header, and
+        // whatever is left to finish.
+        let mut lens = Vec::new();
+        let mut left = OUTGOING_HIGH_WATER;
+        while left > 0 {
+            let len = if left <= header + PIECE {
+                left - header
+            } else if left - (header + PIECE) <= header {
+                PIECE / 2
+            } else {
+                PIECE
+            };
+            lens.push(len);
+            left -= header + len;
+        }
+        let at_mark = lens.len();
+        lens.extend([PIECE; MORE]);
+        let bytes: usize = lens.iter().sum();
+        let cap = 1 << 20;
+        assert!(
+            bytes as u64 + lens.len() as u64 * crate::tunables::RUN_CHARGE_LIMIT <= cap,
+            "premise: the journal keeps every piece"
+        );
+        // The journal's blocks hold `MAX_OUTPUT_CHUNK` bytes each, and an
+        // `Output` frame ends at a block's end as well as at a run's. Whole
+        // pieces fill blocks exactly, and the half piece and the last one
+        // share one piece's slot, so no piece reaching the mark crosses a
+        // block and each is a frame of its own.
+        assert!(
+            crate::protocol::MAX_OUTPUT_CHUNK.is_multiple_of(PIECE),
+            "premise: whole pieces fill a journal block exactly"
+        );
+        let mut host = stepped_on(tempfile::tempdir().unwrap(), None, idle_child, cap);
+        let peer = host.connect(false);
+        assert_eq!(host.unsent(), 0, "premise: Welcome is out");
+        for (piece, len) in lens.iter().enumerate() {
+            let stream = if piece.is_multiple_of(2) {
+                Stream::Stdout
+            } else {
+                Stream::Stderr
+            };
+            host.host.journal.push_output(stream, &vec![b'a'; *len]);
+        }
+        host.host.handle(ClientMessage::Read(0));
+        host.host.refill_outgoing();
+        assert_eq!(
+            host.client().outgoing.len(),
+            at_mark,
+            "premise: the refill queued exactly the pieces that reach the mark"
+        );
+        assert_eq!(host.unsent(), OUTGOING_HIGH_WATER, "premise: at the mark");
+        (host, peer)
+    }
+
+    /// The stream queue is refilled only while less than
+    /// `OUTGOING_HIGH_WATER` waits unsent: at the mark exactly, nothing more
+    /// is queued, though more output is ready.
+    ///
+    /// Why: whatever is queued counts against the reply budget, so a refill
+    /// that went one frame past the mark here would hold back the client's
+    /// next frame (see `a_frame_at_the_high_water_mark_is_acted_on`); for a
+    /// client that has stopped reading, that frame would then wait for
+    /// good, and a `Shutdown` among them would never stop the program. The
+    /// terminal host lists its copy of this mutant as performance only,
+    /// reasoning that the next frame waits only until the client takes one
+    /// more byte; that holds only for a client that goes on reading. Spec:
+    /// with frames totalling exactly the mark queued and more stream
+    /// records ready, a refill leaves the queue and its unsent total as they
+    /// were.
+    #[test]
+    fn the_stream_queue_is_not_refilled_at_the_high_water_mark() {
+        let (mut host, _peer) = at_the_high_water_mark();
+        let frames = host.client().outgoing.len();
+        host.host.refill_outgoing();
+        assert_eq!(host.client().outgoing.len(), frames, "a frame was queued");
+        assert_eq!(host.unsent(), OUTGOING_HIGH_WATER);
+    }
+
+    /// A frame the client sends while exactly `OUTGOING_HIGH_WATER` waits
+    /// unsent is acted on: the reply budget holds frames back only past the
+    /// mark.
+    ///
+    /// Why: a frame held at the mark waits until the client reads, so for a
+    /// client that has stopped reading it waits for good. For a `Shutdown`
+    /// that is the difference between the host cutting off stdin and ending
+    /// at its flush bound, and the program going on reading input
+    /// (CONTRACT.md, "Ending" and "Input"). Acting at the mark keeps the
+    /// queue within the bound, one reply past it at most. The terminal host
+    /// lists its copy of this mutant as performance only, which holds only
+    /// for a client that goes on reading. The buffered frame is acted on by
+    /// a direct call because an iteration would first write part of the
+    /// queue (see `at_the_high_water_mark`). Spec: with frames totalling
+    /// exactly the mark queued and an encoded `Shutdown` in the client's
+    /// buffer, acting on the buffer ends the host with `Shutdown` and
+    /// empties the buffer.
+    #[test]
+    fn a_frame_at_the_high_water_mark_is_acted_on() {
+        let (mut host, _peer) = at_the_high_water_mark();
+        host.host.client.as_mut().unwrap().buf = encode_client(&ClientMessage::Shutdown);
+        host.host.act_on_buffered();
+        assert_eq!(
+            host.host.ended,
+            Some(Ended::Shutdown),
+            "the Shutdown was held"
+        );
+        assert!(host.client().buf.is_empty());
+    }
+
+    /// An `Input` accepted in an iteration is handed to the stdin pipe in
+    /// that same iteration.
+    ///
+    /// Why: the pipe is polled only while input waits for it, so at the
+    /// poll of the iteration that reads an `Input` it was not in the poll
+    /// set; writing at the end of the iteration is what saves the `Input`
+    /// another trip through `poll` before it reaches the program. Without
+    /// that it would still arrive, one iteration later, so this pins the
+    /// loop's latency rather than its correctness. Spec: with a connected
+    /// client and nothing pending, an `Input` of 3 bytes that has arrived
+    /// in the socket is, after one iteration, accepted and written whole,
+    /// and the pipe holds exactly its bytes.
+    #[test]
+    fn input_is_written_in_the_iteration_that_accepts_it() {
+        let mut host = Stepped::new();
+        let mut peer = host.connect(false);
+        assert!(
+            host.host.input.is_empty() && host.client().buf.is_empty(),
+            "premise: nothing pending, so the iteration's poll leaves stdin out"
+        );
+        peer.stream
+            .write_all(&encode_client(&ClientMessage::Input(b"abc".to_vec())))
+            .unwrap();
+        host.wait_for_client(libc::POLLIN);
+        host.step();
+        assert_eq!(
+            host.host.input_accepted, 3,
+            "premise: the Input was accepted"
+        );
+        assert_eq!(host.host.input_written, 3);
+        let reader = host.stdin.as_ref().unwrap();
+        crate::spawn::set_nonblocking(reader.as_raw_fd()).unwrap();
+        let mut buf = [0u8; 16];
+        // SAFETY: reading into a valid buffer from a non-blocking pipe.
+        let n = unsafe { libc::read(reader.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
+        assert_eq!(n, 3);
+        assert_eq!(&buf[..3], b"abc");
+    }
+
+    /// When the stdin pipe has room at the poll, the host writes pending
+    /// input before it reads the client, so an `Info` read in that
+    /// iteration reports the input written so far, this write included.
+    ///
+    /// Why: the end-of-iteration write would still deliver the input, so a
+    /// host that skipped the write on the pipe's own event would lose no
+    /// bytes; what it would get wrong is `Info`, whose `input_written` would
+    /// lag the pipe by one iteration, and the pipe would wait out a whole
+    /// read of the client before it is fed. This pins the order the loop
+    /// promises: whatever the poll found ready on stdin is served before
+    /// the client's frames are acted on. Spec: with input pending behind a
+    /// full stdin pipe, once the pipe is emptied and an `Info` has arrived
+    /// in the socket (both descriptors ready, checked without stepping),
+    /// one iteration queues an `InfoReply` whose `input_written` is greater
+    /// than the host's `input_written` before that iteration.
+    #[test]
+    fn an_info_read_with_stdin_writable_sees_this_iterations_write() {
+        let mut host = Stepped::new();
+        let mut peer = host.connect(false);
+        fill_the_pipe(&mut host, &mut peer);
+        let before = host.host.input_written;
+        assert!(
+            !host.host.input.is_empty(),
+            "premise: input waits for the pipe, so the poll includes stdin"
+        );
+        // Play a program that reads its input once: the pipe empties, but
+        // nothing reads it from now on, so only the host's writes move
+        // `input_written`.
+        let reader = host.stdin.as_ref().unwrap().as_raw_fd();
+        crate::spawn::set_nonblocking(reader).unwrap();
+        host.read_stdin();
+        peer.stream
+            .write_all(&encode_client(&ClientMessage::Info))
+            .unwrap();
+        host.wait_for_client(libc::POLLIN);
+        let mut stdin = libc::pollfd {
+            fd: host.host.stdin.as_ref().unwrap().as_raw_fd(),
+            events: libc::POLLOUT,
+            revents: 0,
+        };
+        // SAFETY: one valid pollfd; a zero timeout only samples readiness.
+        unsafe { libc::poll(&mut stdin, 1, 0) };
+        assert!(
+            stdin.revents & libc::POLLOUT != 0,
+            "premise: the emptied stdin pipe has room"
+        );
+        host.step();
+        let reported = host
+            .queued()
+            .into_iter()
+            .find_map(|message| match message {
+                HostMessage::InfoReply(info) => Some(info.input_written),
+                _ => None,
+            })
+            .expect("the Info was answered in this iteration");
+        assert!(
+            reported > before,
+            "the InfoReply says {reported} bytes written, as before the iteration: \
+             the pipe's room was not used before the client was read"
+        );
+    }
+
+    /// An `Input` that fits the pending-input budget exactly is accepted,
+    /// the next one waits with every frame after it, and those frames are
+    /// acted on once the pipe drains, without the client sending anything
+    /// more.
+    ///
+    /// Why: the bound must hold exactly, neither refusing what fits nor
+    /// letting through what does not (CONTRACT.md, "Input"), and frames
+    /// after a held `Input` must not overtake it. And the host reads
+    /// everything a socket holds at once, so when the bound is reached in
+    /// the middle of a read, the rest of what the client sent is already in
+    /// the host and no socket event will announce it again: a client waiting
+    /// for those frames' replies would wait forever. Spec: with the stdin
+    /// pipe full and a pending cost of `MAX_PENDING_INPUT - INPUT_COST - 1`,
+    /// one write holding a 1-byte `Input` (which fits exactly), a 4-byte
+    /// `Input` and an `Info` leaves, after the iteration that reads it, the
+    /// first accepted, the pending cost at exactly `MAX_PENDING_INPUT`, the
+    /// other two frames in the host's buffer and no `InfoReply` queued; once
+    /// the pipe is read again, the `Info` is answered and the 4-byte `Input`
+    /// acknowledged as written.
+    #[test]
+    fn frames_held_back_by_the_input_bound_are_handled_once_it_drains() {
+        assert!(
+            MAX_INPUT + 3 * INPUT_COST + 1 < MAX_PENDING_INPUT,
+            "premise: the target cost lies more than one INPUT_COST above what a filling Input leaves"
+        );
+        let mut host = Stepped::new();
+        let mut peer = host.connect(false);
+        fill_the_pipe(&mut host, &mut peer);
+        top_up(&mut host, &mut peer, MAX_PENDING_INPUT - INPUT_COST - 1);
+        let accepted = host.host.input_accepted;
+        let held = [
+            encode_client(&ClientMessage::Input(b"tail".to_vec())),
+            encode_client(&ClientMessage::Info),
+        ]
+        .concat();
+        let mut bytes = encode_client(&ClientMessage::Input(b"x".to_vec()));
+        bytes.extend(&held);
+        peer.stream.write_all(&bytes).unwrap();
+        host.wait_for_client(libc::POLLIN);
+        host.step();
+        assert_eq!(
+            host.host.input_accepted,
+            accepted + 1,
+            "the Input that fits exactly"
+        );
+        assert_eq!(host.host.input_cost, MAX_PENDING_INPUT);
+        assert_eq!(host.client().buf, held, "the frames after it wait");
+        assert!(
+            !host
+                .queued()
+                .iter()
+                .any(|m| matches!(m, HostMessage::InfoReply(_))),
+            "the Info waits behind the held Input"
+        );
+        host.release_stdin();
+        peer.until(&mut host, |m| matches!(m, HostMessage::InfoReply(_)));
+        assert_eq!(
+            peer.until(&mut host, |m| matches!(
+                m,
+                HostMessage::InputAck { end, .. } if *end == accepted + 5
+            )),
+            HostMessage::InputAck {
+                end: accepted + 5,
+                outcome: InputOutcome::Written
+            }
+        );
+    }
+
+    /// An `Input` that would take pending input past `MAX_PENDING_INPUT`
+    /// waits in the host's buffer with every frame after it, while the
+    /// program's output still arrives and a close is still noticed.
+    ///
+    /// Why: the bound is the backstop that keeps a misbehaving client from
+    /// growing the host without limit (CONTRACT.md, "Input"), so it must
+    /// hold exactly, not up to one `Input` beyond; frames after the held one
+    /// must not overtake it, or replies would arrive out of order with
+    /// input; and holding must not cost the program its output or the next
+    /// client its connection. Each pending `Input` counts `INPUT_COST`
+    /// beyond its data, or a client sending tiny `Input`s would hold a
+    /// million of them under the bound. Spec: with the stdin pipe full and a
+    /// pending cost of `MAX_PENDING_INPUT - INPUT_COST - 1`, a 2-byte
+    /// `Input` (whose data alone would fit, but not with its `INPUT_COST`),
+    /// a 1-byte `Input` (which alone would fit exactly) and an `Info` sent
+    /// next all stay in the host's buffer over several iterations, the
+    /// pending cost stays where it was, and no `InfoReply` is queued; output
+    /// the program prints afterwards still arrives; when the client closes,
+    /// it is dropped, and a new client without take-over is welcomed.
+    #[test]
+    fn an_input_that_does_not_fit_waits_with_everything_after_it() {
+        assert!(
+            MAX_INPUT + 3 * INPUT_COST + 1 < MAX_PENDING_INPUT,
+            "premise: the target cost lies more than one INPUT_COST above what a filling Input leaves"
+        );
+        let mut host = Stepped::new();
+        let mut peer = host.connect(false);
+        peer.send(&mut host, &ClientMessage::Read(0));
+        fill_the_pipe(&mut host, &mut peer);
+        let pending = MAX_PENDING_INPUT - INPUT_COST - 1;
+        top_up(&mut host, &mut peer, pending);
+        let held = [
+            encode_client(&ClientMessage::Input(b"xx".to_vec())),
+            encode_client(&ClientMessage::Input(b"y".to_vec())),
+            encode_client(&ClientMessage::Info),
+        ]
+        .concat();
+        peer.write(&mut host, &held);
+        host.step_until(|host| host.client.as_ref().unwrap().buf.len() == held.len());
+        for _ in 0..3 {
+            host.step();
+        }
+        assert_eq!(host.client().buf.len(), held.len(), "every frame waits");
+        assert_eq!(
+            host.host.input_cost, pending,
+            "pending input never passes the bound, and nothing overtook"
+        );
+        assert!(
+            !host
+                .queued()
+                .iter()
+                .any(|m| matches!(m, HostMessage::InfoReply(_))),
+            "the Info waits behind the held Input"
+        );
+        host.stdout.as_mut().unwrap().write_all(b"late\n").unwrap();
+        peer.output_until(&mut host, Stream::Stdout, "late");
+        assert_ne!(
+            client_events(host.client()) & libc::POLLIN,
+            0,
+            "premise: below the buffer limit the socket is polled"
+        );
+        drop(peer);
+        host.step_until(|host| host.client.is_none());
+        let _next = host.connect(false);
+    }
+
+    /// Replies count against the same budget as the stream: while more than
+    /// `OUTGOING_HIGH_WATER` waits unsent, the host acts on none of the
+    /// client's frames and reads them only until its buffer holds one
+    /// maximum frame; once the client reads, every one is answered.
+    ///
+    /// Why: a client that keeps sending `Info` without reading its replies
+    /// would otherwise grow the host by one reply per request, without bound
+    /// (CONTRACT.md, "Input" and "Resource bounds"). Spec: with a client
+    /// that sends `Info`s and does not read, the unsent bytes never exceed
+    /// `OUTGOING_HIGH_WATER` plus one `InfoReply`; once they exceed the
+    /// mark, 1 MiB `Checkpoint`s sent after (rejected when acted on, their
+    /// offset being past the end) are buffered unanswered until the buffer
+    /// holds `MAX_FRAME + 4` bytes and the socket is polled for writing
+    /// only; when the client then reads, every `Info` and `Checkpoint` sent
+    /// is answered.
+    #[test]
+    fn replies_count_against_the_outgoing_budget() {
+        let mut host = Stepped::new();
+        let mut peer = host.connect(false);
+        let reply = info_reply_len();
+        let infos = encode_client(&ClientMessage::Info).repeat(1000);
+        let mut sent_infos = 0;
+        let deadline = Instant::now() + PATIENCE;
+        while host.unsent() <= OUTGOING_HIGH_WATER {
+            assert!(Instant::now() < deadline, "the replies never piled up");
+            peer.write(&mut host, &infos);
+            sent_infos += 1000;
+            host.step();
+            assert!(
+                host.unsent() <= OUTGOING_HIGH_WATER + reply,
+                "{} unsent",
+                host.unsent()
+            );
+        }
+        let unsent = host.unsent();
+        let checkpoint = encode_client(&ClientMessage::Checkpoint {
+            offset: 1 << 40,
+            blob: vec![0; 1 << 20],
+        });
+        let mut backlog: Vec<u8> = Vec::new();
+        let mut sent_checkpoints = 0;
+        while host.client().buf.len() < MAX_FRAME + 4 {
+            assert!(Instant::now() < deadline, "the host's buffer never filled");
+            if backlog.len() < checkpoint.len() {
+                backlog.extend(&checkpoint);
+                sent_checkpoints += 1;
+            }
+            match peer.stream.write(&backlog) {
+                Ok(n) => {
+                    backlog.drain(..n);
+                }
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+                Err(error) => panic!("writing to the host: {error}"),
+            }
+            host.step();
+            assert!(host.unsent() <= unsent, "a reply was queued while over");
+        }
+        assert_eq!(host.client().buf.len(), MAX_FRAME + 4, "one maximum frame");
+        assert_eq!(client_events(host.client()), libc::POLLOUT);
+        let (mut infos_answered, mut checkpoints_answered) = (0, 0);
+        while infos_answered < sent_infos || checkpoints_answered < sent_checkpoints {
+            assert!(Instant::now() < deadline, "not everything was answered");
+            if !backlog.is_empty() {
+                match peer.stream.write(&backlog) {
+                    Ok(n) => {
+                        backlog.drain(..n);
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+                    Err(error) => panic!("writing to the host: {error}"),
+                }
+            }
+            host.step();
+            peer.fill();
+            while let Some(message) = peer.take() {
+                match message {
+                    HostMessage::InfoReply(_) => infos_answered += 1,
+                    HostMessage::CheckpointRejected {
+                        reason: CheckpointRejection::AfterEnd,
+                        ..
+                    } => checkpoints_answered += 1,
+                    other => panic!("unexpected {other:?}"),
+                }
+            }
+        }
+        assert_eq!(
+            (infos_answered, checkpoints_answered),
+            (sent_infos, sent_checkpoints)
+        );
+    }
+
+    // ---- Ending a connection, and the host --------------------------------
+
+    /// `Shutdown` ends the host as soon as `Goodbye` is written, and nothing
+    /// follows `Goodbye`.
+    ///
+    /// Why: a client stopping a program waits for the host to be gone; the
+    /// flush bound is only for a client that stops reading (CONTRACT.md,
+    /// "Ending"). Spec: with `Shutdown` and `Info` sent in one write, the
+    /// flush bound is `GOODBYE_FLUSH` after the `Shutdown`; with that bound
+    /// then moved an hour out, the host ends within two iterations of
+    /// acting on `Shutdown`, and the client receives `Goodbye` and then end
+    /// of stream, no `InfoReply`.
+    #[test]
+    fn shutdown_ends_the_host_once_goodbye_is_written() {
+        let mut host = Stepped::new();
+        let mut peer = host.connect(false);
+        let mut bytes = encode_client(&ClientMessage::Shutdown);
+        bytes.extend(encode_client(&ClientMessage::Info));
+        let before = Instant::now();
+        peer.write(&mut host, &bytes);
+        host.step_until(|host| host.ended.is_some());
+        let flush_bound = host
+            .client()
+            .flush_deadline
+            .expect("Shutdown sets the flush bound");
+        assert!(
+            flush_bound >= before + GOODBYE_FLUSH && flush_bound <= Instant::now() + GOODBYE_FLUSH,
+            "the flush bound is GOODBYE_FLUSH after the Shutdown"
+        );
+        // Out of the way, so that only Goodbye going out can end the host
+        // in the iterations below, however slowly they run.
+        host.host.client.as_mut().unwrap().flush_deadline =
+            Some(Instant::now() + Duration::from_secs(3600));
+        let mut iterations = 0;
+        let ended = loop {
+            iterations += 1;
+            assert!(iterations <= 2, "the host did not end once Goodbye was out");
+            if let Some(ended) = host.host.step() {
+                break ended;
+            }
+        };
+        assert_eq!(ended, Ended::Shutdown);
+        peer.wait_closed();
+        assert_eq!(peer.take(), Some(HostMessage::Goodbye));
+        assert_eq!(peer.take(), None, "nothing follows Goodbye");
+    }
+
+    /// `Shutdown` drops the frames queued and not started, so `Goodbye` is
+    /// the next frame the client gets.
+    ///
+    /// Why: the host ends once `Goodbye` is written, or after
+    /// `GOODBYE_FLUSH` without it; up to `OUTGOING_HIGH_WATER` of stream
+    /// records and replies ahead of it would use that time up behind a slow
+    /// client, and the contract says `Goodbye` comes next (CONTRACT.md,
+    /// "Ending"). Spec: with `Info` and `Shutdown` sent in one write, so
+    /// that the `InfoReply` is queued and unstarted when the `Shutdown` is
+    /// acted on, exactly `Goodbye` is left queued, with a matching unsent
+    /// count, and the client receives `Goodbye` and then end of stream.
+    #[test]
+    fn shutdown_drops_what_was_not_started() {
+        let mut host = Stepped::new();
+        let mut peer = host.connect(false);
+        let bytes = [
+            encode_client(&ClientMessage::Info),
+            encode_client(&ClientMessage::Shutdown),
+        ]
+        .concat();
+        peer.write(&mut host, &bytes);
+        host.step_until(|host| host.ended.is_some());
+        assert_eq!(host.queued(), vec![HostMessage::Goodbye]);
+        host.unsent();
+        // Out of the way, so that a slow machine cannot drop the client at
+        // the flush bound before Goodbye is written.
+        host.host.client.as_mut().unwrap().flush_deadline =
+            Some(Instant::now() + Duration::from_secs(3600));
+        let deadline = Instant::now() + PATIENCE;
+        while host.host.step().is_none() {
+            assert!(Instant::now() < deadline, "the host never ended");
+        }
+        peer.wait_closed();
+        let messages: Vec<HostMessage> = std::iter::from_fn(|| peer.take()).collect();
+        assert_eq!(messages, vec![HostMessage::Goodbye]);
+    }
+
+    /// During the flush after `Shutdown`, the host takes no new connection
+    /// and closes those waiting for their `Hello`, and it ends at the flush
+    /// bound even though `Goodbye` never went out.
+    ///
+    /// Why: a newcomer taking over in that second would be served by a host
+    /// about to exit, and a client that stops reading must not keep the host
+    /// alive (CONTRACT.md, "Ending"). Spec: with the client's socket full
+    /// (it does not read) and a connection waiting for its `Hello`, once
+    /// `Shutdown` is acted on the flush bound is `GOODBYE_FLUSH` away, the
+    /// waiting connection is closed, and (with the bound moved out of the
+    /// way) a newcomer's `Hello` goes unanswered over several iterations;
+    /// once the flush bound has passed, the host ends.
+    #[test]
+    fn the_shutdown_flush_serves_nobody_new() {
+        assert!(
+            BACKLOG + BACKLOG_FRAMING < OUTGOING_HIGH_WATER,
+            "premise: the backlog fits the reply budget, so the Shutdown after it is acted on"
+        );
+        let mut host = Stepped::new();
+        let mut peer = host.connect(false);
+        set_buffer(host.client().fd.as_raw_fd(), libc::SO_SNDBUF, 16 * 1024);
+        let mut waiting = Peer::raw(&host.socket);
+        host.step_until(|host| host.pending.len() == 1);
+        host.host
+            .journal
+            .push_output(Stream::Stdout, &vec![b'z'; BACKLOG]);
+        peer.send(&mut host, &ClientMessage::Read(0));
+        host.step_until(|host| {
+            host.client
+                .as_ref()
+                .unwrap()
+                .outgoing
+                .front()
+                .is_some_and(|out| out.written > 0)
+        });
+        assert!(
+            host.unsent() <= OUTGOING_HIGH_WATER,
+            "premise: within budget"
+        );
+        let before = Instant::now();
+        peer.send(&mut host, &ClientMessage::Shutdown);
+        host.step_until(|host| host.ended.is_some());
+        let flush_bound = host.client().flush_deadline.expect("a flush bound");
+        assert!(
+            flush_bound >= before + GOODBYE_FLUSH && flush_bound <= Instant::now() + GOODBYE_FLUSH,
+            "the flush bound is GOODBYE_FLUSH after the Shutdown"
+        );
+        // Out of the way while the newcomer is checked, so that a slow
+        // machine cannot end the host early; the bound's own expiry is
+        // played explicitly at the end.
+        host.host.client.as_mut().unwrap().flush_deadline =
+            Some(Instant::now() + Duration::from_secs(3600));
+        waiting.wait_closed();
+        let mut newcomer = Peer::raw(&host.socket);
+        newcomer.write(
+            &mut host,
+            &encode_client(&ClientMessage::Hello {
+                version: 1,
+                take_over: true,
+            }),
+        );
+        for _ in 0..3 {
+            assert_eq!(host.host.step(), None, "premise: Goodbye is not out");
+        }
+        assert!(
+            newcomer.fill() && newcomer.buf.is_empty(),
+            "the newcomer was answered"
+        );
+        host.host.client.as_mut().unwrap().flush_deadline = Some(Instant::now());
+        assert_eq!(host.host.step(), Some(Ended::Shutdown));
+    }
+
+    /// A client that shuts down only its writing side counts as closed:
+    /// what it sent is acted on, and nothing more is sent to it.
+    ///
+    /// Why: half-closing after the last request is a common client idiom,
+    /// and the contract says what it gets (CONTRACT.md, "Connections and
+    /// version negotiation"), so a client does not wait for a `Goodbye` that
+    /// is never sent. On Linux the host sees this as a read of 0, not a
+    /// hangup. Spec: with an `Info` and a `Shutdown` sent and the client's
+    /// writing side shut down, the host drops the client and ends with
+    /// `Shutdown`, and the client receives no frame at all before its end of
+    /// stream.
+    #[test]
+    fn a_half_closed_client_counts_as_closed() {
+        let mut host = Stepped::new();
+        let mut peer = host.connect(false);
+        let bytes = [
+            encode_client(&ClientMessage::Info),
+            encode_client(&ClientMessage::Shutdown),
+        ]
+        .concat();
+        peer.write(&mut host, &bytes);
+        peer.stream.shutdown(std::net::Shutdown::Write).unwrap();
+        let deadline = Instant::now() + PATIENCE;
+        let ended = loop {
+            assert!(Instant::now() < deadline, "the host never ended");
+            if let Some(ended) = host.host.step() {
+                break ended;
+            }
+        };
+        assert_eq!(ended, Ended::Shutdown);
+        peer.wait_closed();
+        assert!(
+            peer.buf.is_empty(),
+            "a half-closed client was sent {:?}",
+            peer.take()
+        );
+    }
+
+    /// A second `Read` on a connection is refused with `Error` 2 and the
+    /// connection closed.
+    ///
+    /// Why: version 1 has one stream per connection (CONTRACT.md, "Client
+    /// messages"). A second stream could not be told apart from the first
+    /// one's records already in the socket, so a client re-reads by
+    /// reconnecting. Spec: `Read` and `Read` in one write, to a host whose
+    /// program prints nothing, yield exactly `Error` with code `NotAllowed`
+    /// and then end of stream; the host keeps serving the next client.
+    #[test]
+    fn a_second_read_is_refused() {
+        let mut host = Stepped::new();
+        let mut peer = host.connect(false);
+        let read = encode_client(&ClientMessage::Read(0));
+        peer.write(&mut host, &[read.clone(), read].concat());
+        let mut messages = Vec::new();
+        while let Some(message) = peer.recv(&mut host) {
+            messages.push(message);
+        }
+        assert!(
+            matches!(
+                messages.as_slice(),
+                [HostMessage::Error {
+                    code: ErrorCode::NotAllowed,
+                    ..
+                }]
+            ),
+            "{messages:?}"
+        );
+        let _next = host.connect(false);
+    }
+
+    /// A refused client that does not read is dropped at its flush
+    /// deadline, and the next client is welcomed.
+    ///
+    /// Why: a refused connection is closed once its `Error` is out, and a
+    /// peer that never reads would otherwise stay the client for good, with
+    /// every newcomer without take-over told `Busy` (CONTRACT.md, "Host
+    /// messages"). Spec: with the client's socket full (it does not read its
+    /// stream), a frame of unknown kind is refused: the `Error` waits behind
+    /// a partly written frame and the flush deadline is `GOODBYE_FLUSH`
+    /// away; while the deadline has not passed (moved out of the way here),
+    /// a newcomer gets `Busy`; with the deadline passed, the next iteration
+    /// drops the client, and a newcomer is welcomed.
+    #[test]
+    fn a_refused_client_that_does_not_read_is_dropped_at_its_deadline() {
+        assert!(
+            BACKLOG + BACKLOG_FRAMING < OUTGOING_HIGH_WATER,
+            "premise: the backlog fits the reply budget, so the frame after it is acted on"
+        );
+        let mut host = Stepped::new();
+        let mut peer = host.connect(false);
+        set_buffer(host.client().fd.as_raw_fd(), libc::SO_SNDBUF, 16 * 1024);
+        host.host
+            .journal
+            .push_output(Stream::Stdout, &vec![b'z'; BACKLOG]);
+        peer.send(&mut host, &ClientMessage::Read(0));
+        host.step_until(|host| {
+            host.client
+                .as_ref()
+                .unwrap()
+                .outgoing
+                .front()
+                .is_some_and(|out| out.written > 0)
+        });
+        assert!(
+            host.unsent() <= OUTGOING_HIGH_WATER,
+            "premise: within budget"
+        );
+        let before = Instant::now();
+        peer.write(&mut host, &[0, 0, 0, 1, 0x7e]);
+        host.step_until(|host| host.client.as_ref().unwrap().closing);
+        let deadline = host.client().flush_deadline.expect("a flush deadline");
+        assert!(
+            deadline >= before + GOODBYE_FLUSH && deadline <= Instant::now() + GOODBYE_FLUSH,
+            "the deadline is GOODBYE_FLUSH after the refusal"
+        );
+        assert!(
+            host.client()
+                .outgoing
+                .front()
+                .is_some_and(|out| out.written > 0),
+            "premise: the Error waits behind a partly written frame"
+        );
+        // Out of the way while the newcomer is told Busy, so that a slow
+        // machine cannot drop the client first; the expiry is played
+        // explicitly below.
+        host.host.client.as_mut().unwrap().flush_deadline =
+            Some(Instant::now() + Duration::from_secs(3600));
+        let mut busy = Peer::raw(&host.socket);
+        busy.send(
+            &mut host,
+            &ClientMessage::Hello {
+                version: 1,
+                take_over: false,
+            },
+        );
+        assert_eq!(busy.recv(&mut host), Some(HostMessage::Busy));
+        host.host.client.as_mut().unwrap().flush_deadline = Some(Instant::now());
+        host.step();
+        assert!(host.host.client.is_none(), "the refused client was dropped");
+        let _next = host.connect(false);
+        drop(peer);
+    }
+
+    /// Nothing the client sent after a frame that drew an `Error` is acted
+    /// on, even when the host sees its close.
+    ///
+    /// Why: frames before an observed close may be acted on whatever the
+    /// bounds, but only up to one that draws an `Error` (CONTRACT.md,
+    /// "Connections and version negotiation"); a host that went on would
+    /// end on a `Shutdown` that another implementation ignores. Spec: a
+    /// frame of unknown kind and a `Shutdown` sent in one write, and the
+    /// connection then closed, get the client dropped, and the host keeps
+    /// running and takes the next client.
+    #[test]
+    fn nothing_after_a_refused_frame_is_acted_on() {
+        let mut host = Stepped::new();
+        let mut peer = host.connect(false);
+        let bytes = [
+            vec![0, 0, 0, 1, 0x7e],
+            encode_client(&ClientMessage::Shutdown),
+        ]
+        .concat();
+        peer.write(&mut host, &bytes);
+        drop(peer);
+        host.step_until(|host| host.client.is_none());
+        for _ in 0..3 {
+            host.step();
+        }
+        assert_eq!(host.host.ended, None, "the Shutdown was acted on");
+        let _next = host.connect(false);
+    }
+
+    /// The `Welcome` a connection is owed comes first, even when the frame
+    /// sent right behind its `Hello` ends the connection.
+    ///
+    /// Why: every frame after `Welcome` is in the version it names, so a
+    /// client given `Goodbye` or `Error` without it could not know how to
+    /// read them; and a client may pipeline frames behind its `Hello`
+    /// (CONTRACT.md, "Ending" and "Host messages"). Spec: with the peer kept
+    /// open, `Hello` followed in the same write by `Shutdown`, by a second
+    /// `Hello`, or by a frame of unknown kind leaves, at the iteration that
+    /// takes them in, `Welcome` and then `Goodbye`, `Error` 2 or `Error` 1
+    /// queued, both unstarted; the peer then receives exactly those two
+    /// frames, in that order, and end of stream.
+    #[test]
+    fn welcome_comes_first_whatever_ends_the_connection() {
+        let hello = encode_client(&ClientMessage::Hello {
+            version: 1,
+            take_over: false,
+        });
+        for (after, code) in [
+            (encode_client(&ClientMessage::Shutdown), None),
+            (hello.clone(), Some(ErrorCode::NotAllowed)),
+            (vec![0, 0, 0, 1, 0x7e], Some(ErrorCode::Malformed)),
+        ] {
+            let bytes = [hello.clone(), after].concat();
+            assert!(
+                bytes.len() <= MAX_BEFORE_HELLO,
+                "premise: the waiting connection's read takes the frame after the Hello along"
+            );
+            let mut host = Stepped::new();
+            let mut peer = Peer::raw(&host.socket);
+            peer.stream.write_all(&bytes).unwrap();
+            host.step_until(|host| host.client.is_some());
+            let last_matches = |message: &HostMessage| match code {
+                None => *message == HostMessage::Goodbye,
+                Some(code) => matches!(message, HostMessage::Error { code: c, .. } if *c == code),
+            };
+            let queued = host.queued();
+            assert!(
+                queued.len() == 2
+                    && queued[0] == HostMessage::Welcome { version: 1 }
+                    && last_matches(&queued[1]),
+                "{code:?}: queued {queued:?}"
+            );
+            // Out of the way, so that a slow machine cannot drop the
+            // connection at its flush bound before both frames are out.
+            host.host.client.as_mut().unwrap().flush_deadline =
+                Some(Instant::now() + Duration::from_secs(3600));
+            let deadline = Instant::now() + PATIENCE;
+            while peer.fill() {
+                assert!(
+                    Instant::now() < deadline,
+                    "{code:?}: the connection never ended"
+                );
+                // After `Shutdown` this is the host ending, which is fine.
+                let _ = host.host.step();
+            }
+            let messages: Vec<HostMessage> = std::iter::from_fn(|| peer.take()).collect();
+            assert!(
+                messages.len() == 2
+                    && messages[0] == HostMessage::Welcome { version: 1 }
+                    && last_matches(&messages[1]),
+                "{code:?}: received {messages:?}"
+            );
+        }
+    }
+
+    /// A takeover drops what is queued for the old client and sends it
+    /// nothing more: its stream just ends.
+    ///
+    /// Why: version 1 has no displacement notice (kind 0x82 is reserved and
+    /// never sent), so the end of stream is the old client's whole notice,
+    /// and nothing queued for it may still reach it after another client
+    /// took over (CONTRACT.md, "Connections and version negotiation").
+    /// Spec: with a newcomer waiting, the old client's `Info` and the
+    /// newcomer's `Hello` with `take_over`, acted on in one iteration, leave
+    /// the old connection receiving no frame at all before its end of
+    /// stream, and the newcomer `Welcome`.
+    #[test]
+    fn a_takeover_sends_the_old_client_nothing_more() {
+        let mut host = Stepped::new();
+        let mut old = host.connect(false);
+        let mut newcomer = Peer::raw(&host.socket);
+        host.step_until(|host| host.pending.len() == 1);
+        newcomer
+            .stream
+            .write_all(&encode_client(&ClientMessage::Hello {
+                version: 1,
+                take_over: true,
+            }))
+            .unwrap();
+        old.stream
+            .write_all(&encode_client(&ClientMessage::Info))
+            .unwrap();
+        host.step();
+        assert!(
+            host.host.pending.is_empty(),
+            "premise: the takeover came in the same iteration as the Info"
+        );
+        old.wait_closed();
+        let messages: Vec<HostMessage> = std::iter::from_fn(|| old.take()).collect();
+        assert_eq!(messages, vec![], "the old client got nothing more");
+        assert_eq!(
+            newcomer.recv(&mut host),
+            Some(HostMessage::Welcome { version: 1 })
+        );
     }
 }
