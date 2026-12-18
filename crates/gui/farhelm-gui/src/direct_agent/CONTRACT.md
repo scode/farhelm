@@ -16,6 +16,11 @@ kind = "size"
 reason = "Nine rules cover the set, stream, escaping, queue, transcript defaults, text size and tunnels. R-F20D9 also covers startup and R-99F5K the tunnel hover. Their details, the recovery and command exceptions for /clear and the enforcing tests take the file to about 20 KB."
 
 [[allowance]]
+file = "CONTRACT.md"
+kind = "summary"
+reason = "R-A70GF's summary names when the note over a put-back prompt retires, and that setting changes leave the other notes, beside how a prompt in flight settles; with the other 8 rule summaries it comes to about 2.8 KB, over the 2.5 KB cap; left for summary maintenance"
+
+[[allowance]]
 file = "INTERNALS.md"
 kind = "size"
 reason = "12 rules across queue, transcript, focus, slash menu, keys, attachments, drafts, copy and links. The slash menu's lifecycle, the two link paths, taking a queued prompt back and when an interrupt can go out before a turn's start each need their own reasoning. With the enforcing tests they take the file to about 38 KB. Splitting the file would separate the send, retraction and interrupt rules from the transcript state they read."
@@ -39,7 +44,10 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   returns).
 - R-A70GF: Beyond R-PXT0D, nothing is resent: an in-flight prompt settles on the supervisor's answer, returns refused
   once a later one settles, or on reattach by the snapshot, put back (a cut-off retraction only if it never went) or
-  named beside a draft (uncertain after `/clear`); new runs and closed sessions drop it with a note.
+  named beside a draft (uncertain after `/clear`); new runs and closed sessions drop it with a note. A put-back note
+  retires (keeping any count of others in history) when the editor empties (no text or chips), on `/clear`, or when an
+  edit or paste ends a walk without chips; refused setting changes, and setting changes leaving chips, keep it, and
+  setting changes leave all other notes intact (gaps in detail).
 - R-48NJ4: An undecodable binary frame or a catch-up shape breach (each attachment starts with its one snapshot) is a
   protocol fault the surface restarts on the terminal's fault ladder, ending on a red "Agent stream error" band.
 - R-67S0N: Beyond R-TVR0D, all agent/host text renders via the host-text element; completions and restored command names
@@ -146,9 +154,21 @@ never named, and one it does not is dropped, not handed back. What the superviso
 warning of its own (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-ACCKR), and Restart names those the old
 run held in the new run's transcript, again after a `session/load` replay.
 
-A setting change such as `/model` or `/effort` sends no prompt and settles none, so it leaves every note this rule
-describes in place, whether it goes through or is refused: a prompt put back or named beside a draft, one named as
-uncertain at `/clear`, and the first of the prompts dropped.
+The note saying a prompt is back in the editor (cut off, refused, or retracted alongside other returned prompts) retires
+once the editor holds neither text nor attachment chips (by editing, Ctrl+C, removing the last chip, or dispatching
+`/model` or `/effort`; during a history walk the text that counts is the draft the walk set aside, so removing the last
+chip then retires the note only when that draft is empty, R-F8PMQ), when `/clear` is dispatched (even if attachment
+chips remain, since they belong to the next prompt, R-QHC43), or when an edit—or a paste over an escaped command name,
+whether or not the text changes—ends a history walk onto a recalled entry with no attachment chips (leaving the
+set-aside draft out of the editor, R-F8PMQ; stepping back out of a walk with `Down` keeps the note). Uploads still under
+way do not hold the note. When that note also counted other prompts handed back to the prompt history, retiring it keeps
+that standalone count (and its lost-attachment count) rather than clearing the note.
+
+A setting change such as `/model` or `/effort` sends no prompt and settles none, so if it is refused it leaves every
+note this rule describes in place, and if it is dispatched it leaves every note in place except a put-back note when the
+editor is left with neither text nor attachment chips (a put-back note with chips remaining, a prompt named beside a
+draft, a standalone count of other returned prompts in history, one named as uncertain at `/clear`, and the first of the
+prompts dropped or replaced all stay).
 
 Accepted gap: a prompt the supervisor refuses comes back only as a warning that does not name it. With no later prompt
 sent on the same attachment, it shows `sending…` until the next reattach's snapshot settles it, and Escape, whose newest
@@ -162,6 +182,10 @@ Accepted gap: a lost prompt whose text and attachments equal one of the snapshot
 Accepted gap: the supervisor's answers name no prompt the app sent, so they are matched by content. Of two prompts on
 their way with the same text and attachments, the first answer settles the older; when the answers differ (one sent to
 the agent, one held), the two rows can show the wrong way round until both settle, and neither is ever resent.
+
+Accepted gap: outside a history walk, replacing the entire put-back prompt's text with non-empty text in one edit or
+paste (such as Select All followed by typing or pasting) never empties the editor, so the put-back note stays until the
+editor empties or a prompt or command clears it.
 
 enforced_by: test:tests.rs::a_prompt_cut_off_by_a_reconnect_returns_to_the_editor_and_is_not_resent,
 test:tests.rs::a_replacement_run_drops_prompts_on_their_way_with_a_note_even_without_a_separator,
@@ -198,6 +222,26 @@ test:tests.rs::an_attachment_only_prompt_cut_off_is_never_taken_for_an_earlier_o
 test:tests.rs::an_attachment_only_prompt_cut_off_is_never_taken_for_a_held_one,
 test:tests.rs::a_restart_names_an_attachment_only_prompt_rather_than_taking_it_for_an_earlier_one,
 test:tests.rs::the_editors_refusals_show_beside_the_note_about_a_prompt_put_back,
+test:tests.rs::emptying_the_editor_retires_the_note_that_a_prompt_is_back_in_it,
+test:tests.rs::the_note_over_a_put_back_prompt_goes_with_its_last_chip,
+test:tests.rs::clear_retires_the_note_that_a_prompt_is_back_in_the_editor,
+test:tests.rs::clearing_the_editor_leaves_the_notes_naming_prompts_never_put_back,
+test:tests.rs::emptying_the_editor_keeps_the_count_of_prompts_left_in_the_history,
+test:tests.rs::an_edit_to_a_walked_entry_retires_the_note_over_a_put_back_prompt,
+test:tests.rs::removing_the_last_chip_mid_walk_keeps_the_note_while_the_set_aside_draft_has_text,
+test:tests.rs::removing_the_last_chip_of_a_files_only_put_back_mid_walk_retires_the_note,
+test:tests.rs::an_upload_under_way_does_not_hold_the_note_over_a_cleared_prompt,
+test:tests.rs::a_dispatched_setting_change_retires_the_note_over_a_put_back_prompt,
+test:tests.rs::a_setting_change_that_empties_the_editor_keeps_the_count_of_prompts_left_in_the_history,
+test:tests.rs::a_setting_change_keeps_the_note_over_a_put_back_prompts_chips,
+test:tests.rs::a_refused_setting_change_keeps_the_note_over_a_put_back_prompt,
+test:tests.rs::a_setting_recalled_mid_walk_retires_the_note_over_a_put_back_prompt,
+test:tests.rs::a_setting_recalled_mid_walk_keeps_the_note_over_a_put_back_prompts_chips,
+test:tests.rs::an_unchanged_paste_over_a_walked_command_name_retires_the_note_over_a_put_back_prompt,
+test:tests.rs::an_unchanged_paste_over_a_walked_command_name_keeps_the_count_of_prompts_left_in_the_history,
+test:tests.rs::a_changed_paste_over_a_walked_command_name_retires_the_note_over_a_put_back_prompt,
+test:tests.rs::a_changed_paste_over_a_walked_command_name_keeps_the_count_of_prompts_left_in_the_history,
+test:tests.rs::a_paste_over_a_walked_command_name_keeps_the_note_over_a_put_back_prompts_chips,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_names_each_prompt_its_run_still_held,
 test:crates/farhelm-helm-client/src/terminal/tests/direct_agent.rs::a_prompt_reaches_only_the_attachment_it_was_stamped_for
 

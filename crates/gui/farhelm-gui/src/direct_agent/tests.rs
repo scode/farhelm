@@ -2849,11 +2849,18 @@ impl Harness<'_> {
     /// reattach to a snapshot that neither delivered nor holds it, so the prompt comes back into the empty editor. The
     /// premise every test of the put-back note's lifetime starts from: the prompt is back, and the note says so.
     fn put_back_by_a_reconnect(&mut self, text: &str) {
+        self.put_back_by_a_reconnect_to(text, snapshot(Vec::new(), None, Vec::new()));
+    }
+
+    /// [`Self::put_back_by_a_reconnect`] reattaching to `reattach` instead of a bare empty snapshot, for tests that
+    /// need the agent's advertised settings or commands, or a transcript entry to walk to, after the reconnect.
+    /// `reattach` must hold no prompt reading as `text`, or the reconnect would settle it as delivered.
+    fn put_back_by_a_reconnect_to(&mut self, text: &str, reattach: DirectAgentOutput) {
         self.submit(text);
         assert_eq!(self.sent().len(), 1, "the premise: the prompt went out");
         self.fake().drop_proven_link();
         settle(self.cx);
-        self.attach(snapshot(Vec::new(), None, Vec::new()));
+        self.attach(reattach);
         assert_eq!(
             self.read(|view, cx| view.draft(cx)).as_deref(),
             Some(text),
@@ -3242,6 +3249,499 @@ fn an_upload_under_way_does_not_hold_the_note_over_a_cleared_prompt(cx: &mut Tes
     assert!(
         !h.has_element(NOTE_ID),
         "the finished upload brought no note back"
+    );
+}
+
+// ---- The put-back note across setting changes and pastes ------------------------------------------------------------
+
+impl Harness<'_> {
+    /// [`Self::put_back_by_a_reconnect`] on an agent advertising [`settings`] before and after the reconnect, so that
+    /// `/model carbon` and `/effort high` go out once the prompt is back.
+    fn put_back_advertising_settings(&mut self, text: &str) {
+        self.put_back_by_a_reconnect_to(
+            text,
+            advertising(snapshot(Vec::new(), None, Vec::new()), settings()),
+        );
+    }
+
+    /// Select all of the editor's text and type `text` over it, then press Enter: the one-step replacement of a
+    /// put-back prompt with a command that the original report described.
+    fn replace_and_enter(&mut self, text: &str) {
+        test_support::select_all_text(self.cx);
+        self.type_in(text);
+        assert_eq!(
+            self.read(|view, cx| view.draft(cx)).as_deref(),
+            Some(text),
+            "the premise: the command replaced the prompt's text"
+        );
+        keys(self.cx, "enter");
+    }
+
+    /// Press Up until the editor shows `entry`, within a few steps: the history's order beside a put-back prompt (the
+    /// transcript's prompts, cleared drafts and prompts handed back to the history) is not what these tests are about.
+    fn walk_up_to(&mut self, entry: &str) {
+        for _ in 0..4 {
+            keys(self.cx, "up");
+            if self.read(|view, cx| view.draft(cx)).as_deref() == Some(entry) {
+                return;
+            }
+        }
+        panic!("the premise: Up never reached {entry:?}");
+    }
+
+    /// Put `text` on the clipboard and paste it into the editor through the Paste action, as Cmd+V or Ctrl+V does.
+    fn paste_text(&mut self, text: &str) {
+        self.cx
+            .write_to_clipboard(ClipboardItem::new_string(text.into()));
+        self.cx.dispatch_action(crate::actions::Paste);
+        settle(self.cx);
+    }
+}
+
+/// Why: the original report behind this rule's put-back retirement. A prompt a reconnect put back showed its "it is
+/// back in the editor" note; selecting all and replacing it with `/model` or `/effort` and pressing Enter dispatched
+/// the setting and left the editor empty, under a note still claiming the prompt was there (R-A70GF). `set_text`
+/// raises no change, so nothing else retires the note on that path.
+///
+/// Spec: on an agent advertising a model and an effort option, `deploy it` cut off by a reconnect comes back under the
+/// unconfirmed note; `/model carbon` typed over all of it keeps the note until Enter, which sends exactly the model
+/// setting, empties the editor and retires the note. `check it`, put back the same way and replaced by `/effort high`,
+/// goes the same way with the effort setting.
+#[gpui::test]
+fn a_dispatched_setting_change_retires_the_note_over_a_put_back_prompt(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        settings(),
+    ));
+    h.choose();
+
+    h.put_back_advertising_settings("deploy it");
+    test_support::select_all_text(h.cx);
+    h.type_in("/model carbon");
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some(UNSENT_TEXT),
+        "the premise: typing over the prompt never emptied the editor"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [set_config("model", "carbon")]);
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
+    assert!(!h.has_element(NOTE_ID), "the model change retired the note");
+
+    h.put_back_advertising_settings("check it");
+    h.replace_and_enter("/effort high");
+    assert_eq!(h.sent(), [set_config("effort", "high")]);
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
+    assert!(
+        !h.has_element(NOTE_ID),
+        "the effort change retired the note"
+    );
+}
+
+/// Why: a put-back note can also count other prompts handed back to the prompt history, and that count is their only
+/// mention (R-A70GF); while it shows, the session pane keeps the surface when the user looks away (R-CZFGC). A setting
+/// change that empties the editor ends the put-back claim only, and a later setting change, which puts back nothing,
+/// must leave the count alone.
+///
+/// Spec: on an agent advertising settings, `a` and `b` sent while idle and cut off by a reconnect whose snapshot holds
+/// neither put `a` back under the unconfirmed note counting 1 more. `/model carbon` over it and Enter leave the note
+/// `1 prompt, unconfirmed when the connection dropped, is in the prompt history (Up).`, still naming unsent work;
+/// `/effort high` and Enter leave that note as it was.
+#[gpui::test]
+fn a_setting_change_that_empties_the_editor_keeps_the_count_of_prompts_left_in_the_history(
+    cx: &mut TestAppContext,
+) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        settings(),
+    ));
+    h.choose();
+    h.submit("a");
+    h.submit("b");
+    assert_eq!(h.sent(), [send_prompt("a"), send_prompt("b")]);
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        settings(),
+    ));
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("a"));
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID),
+        Some(format!(
+            "{UNSENT_TEXT}{}",
+            more_text(HandedBack::CutOff, 1, HandedBack::CutOff)
+        )),
+        "the premise: the note puts one back and counts the other"
+    );
+
+    let others =
+        "1 prompt, unconfirmed when the connection dropped, is in the prompt history (Up).";
+    h.replace_and_enter("/model carbon");
+    assert_eq!(h.sent(), [set_config("model", "carbon")]);
+    assert_eq!(test_support::label(h.cx, NOTE_ID).as_deref(), Some(others));
+    assert!(h.read(|view, _| view.names_unsent_work()));
+    h.replace_and_enter("/effort high");
+    assert_eq!(h.sent(), [set_config("effort", "high")]);
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some(others),
+        "a setting change leaves the count of prompts in the history"
+    );
+}
+
+/// Why: a command that runs keeps the attachment chips for the next prompt, and the chips left from a put-back prompt
+/// are still that prompt: Enter would send them (R-1S9PD). A dispatched setting change retires the put-back note only
+/// when the editor is left with no text and no chips, unlike `/clear`, which starts a new conversation and retires it
+/// regardless (R-A70GF).
+///
+/// Spec: on an agent advertising settings, `look at this` sent with `Cargo.toml` and cut off by a reconnect comes back
+/// with its chip under the unconfirmed note. `/model carbon` over its text and Enter send the setting, empty the text,
+/// keep the chip and keep the note.
+#[gpui::test]
+fn a_setting_change_keeps_the_note_over_a_put_back_prompts_chips(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        settings(),
+    ));
+    h.choose();
+    h.attach_file(real_file(), "/srv/up/Cargo.toml");
+    h.put_back_advertising_settings("look at this");
+    assert_eq!(
+        h.read(|view, _| view.chips()),
+        ["/srv/up/Cargo.toml"],
+        "the premise: the chip came back with the prompt"
+    );
+
+    h.replace_and_enter("/model carbon");
+    assert_eq!(h.sent(), [set_config("model", "carbon")]);
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/Cargo.toml"]);
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some(UNSENT_TEXT),
+        "the chip is still the prompt put back"
+    );
+}
+
+/// Why: a refused setting change runs nothing and keeps the draft, so the put-back prompt it was typed over is gone
+/// from the editor only in the sense that the user typed over it, which never empties the editor; the note must stay
+/// beside the refusal rather than retire with a change that did not happen (R-A70GF).
+///
+/// Spec: on an agent advertising settings, `deploy it` cut off by a reconnect comes back under the unconfirmed note.
+/// `/model nope` over it and Enter send nothing, refuse the model, keep the draft and keep the note.
+#[gpui::test]
+fn a_refused_setting_change_keeps_the_note_over_a_put_back_prompt(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        settings(),
+    ));
+    h.choose();
+    h.put_back_advertising_settings("deploy it");
+
+    h.replace_and_enter("/model nope");
+    assert!(h.sent().is_empty(), "no setting changed");
+    assert_eq!(
+        test_support::label(h.cx, REFUSAL_ID).as_deref(),
+        Some("Unknown model 'nope'. Type /model to see available choices.")
+    );
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/model nope")
+    );
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some(UNSENT_TEXT),
+        "the refusal left the note"
+    );
+}
+
+/// Why: a setting change recalled from the prompt history runs from mid-walk, where the put-back prompt is the draft
+/// the walk set aside. Dispatching it ends the walk and leaves that draft behind (R-F8PMQ), so with no chips nothing in
+/// the editor is the prompt the note names, and the note must go (R-A70GF). Judging the set-aside draft instead, as a
+/// chip's removal mid-walk does, would keep a note over an editor that no longer holds the prompt.
+///
+/// Spec: on an agent advertising settings, `/model carbon` is typed and cleared into the prompt history; `deploy it`
+/// cut off by a reconnect comes back under the unconfirmed note. Up shows `/model carbon` with the note still there;
+/// Enter sends the model setting, empties the editor and retires the note.
+#[gpui::test]
+fn a_setting_recalled_mid_walk_retires_the_note_over_a_put_back_prompt(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        settings(),
+    ));
+    h.choose();
+    h.clear_into_history("/model carbon");
+    h.put_back_advertising_settings("deploy it");
+
+    keys(h.cx, "up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/model carbon"),
+        "the premise: Up recalled the cleared setting change"
+    );
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some(UNSENT_TEXT),
+        "the premise: a walk is not an edit"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [set_config("model", "carbon")]);
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
+    assert!(
+        !h.has_element(NOTE_ID),
+        "the dispatch ended the walk and left the put-back prompt behind"
+    );
+}
+
+/// Why: the companion of the test above with the put-back prompt's chip still there. The chips are shared by every
+/// entry a walk shows and stay when a command runs, so after the recalled setting change goes out they are still the
+/// prompt the note names, and the note must stay (R-1S9PD, R-A70GF).
+///
+/// Spec: on an agent advertising settings, `/model carbon` is typed and cleared into the prompt history; `look at this`
+/// sent with `Cargo.toml` and cut off by a reconnect comes back with its chip under the unconfirmed note. Up shows
+/// `/model carbon`; Enter sends the model setting, empties the text, keeps the chip and keeps the note.
+#[gpui::test]
+fn a_setting_recalled_mid_walk_keeps_the_note_over_a_put_back_prompts_chips(
+    cx: &mut TestAppContext,
+) {
+    let mut h = harness(cx);
+    h.attach(advertising(
+        snapshot(Vec::new(), None, Vec::new()),
+        settings(),
+    ));
+    h.choose();
+    h.clear_into_history("/model carbon");
+    h.attach_file(real_file(), "/srv/up/Cargo.toml");
+    h.put_back_advertising_settings("look at this");
+
+    keys(h.cx, "up");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("/model carbon"),
+        "the premise: Up recalled the cleared setting change"
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [set_config("model", "carbon")]);
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/Cargo.toml"]);
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some(UNSENT_TEXT),
+        "the chip is still the prompt put back"
+    );
+}
+
+/// What the agent advertises for the paste tests below: one command whose name the escaping changes, so that a paste
+/// over its escaped spelling ends the record Farhelm keeps of it, and with that record a history walk (R-3K9DF).
+fn escaped_command_meta() -> SessionMeta {
+    SessionMeta {
+        commands: vec![command("evil\u{202e}cmd", None)],
+        ..SessionMeta::default()
+    }
+}
+
+/// The snapshot the paste tests below attach and reattach to: [`escaped_command_meta`]'s command advertised, and one
+/// earlier prompt in the transcript that ran it with the argument `old`.
+fn escaped_command_snapshot() -> DirectAgentOutput {
+    advertising(
+        snapshot(vec![user_prompt("/evil\u{202e}cmd old")], None, Vec::new()),
+        escaped_command_meta(),
+    )
+}
+
+/// How the editor shows [`escaped_command_snapshot`]'s transcript entry when a walk recalls it.
+const ESCAPED_ENTRY: &str = "/evil<U+202E>cmd old";
+
+/// The text the paste tests below put over [`ESCAPED_ENTRY`] once a walk shows it: the same text, which raises no
+/// change event, and a changed argument, which does.
+const CHANGED_ENTRY: &str = "/evil<U+202E>cmd new";
+
+impl Harness<'_> {
+    /// The accessible name of `id` in the frame the last step led to, or `None` when that frame did not draw it. Unlike
+    /// [`test_support::label`], this draws only if something asked for a redraw: `label` and `has_element` refresh the
+    /// window first, which shows the view's current state whether or not anything asked to draw it. The driver record
+    /// must already be on (any earlier `label` or `has_element` turns it on).
+    fn label_in_the_next_frame(&mut self, id: &str) -> Option<String> {
+        test_support::show_next_frame(self.cx);
+        self.cx.update(|window, _| {
+            window
+                .driver_nodes()
+                .iter()
+                .find(|node| node.element_id.as_deref() == Some(id))
+                .map(|node| {
+                    node.label
+                        .as_ref()
+                        .map(|label| label.to_string())
+                        .unwrap_or_default()
+                })
+        })
+    }
+}
+
+/// Up to [`ESCAPED_ENTRY`] over a put-back `deploy it`, select all and paste `pasted`: the shared body of the two tests
+/// below. The next frame, and a fresh one, draw no note.
+fn a_paste_over_a_walked_command_name_retires_the_note(cx: &mut TestAppContext, pasted: &str) {
+    let mut h = harness(cx);
+    h.attach(escaped_command_snapshot());
+    h.choose();
+    h.put_back_by_a_reconnect_to("deploy it", escaped_command_snapshot());
+
+    h.walk_up_to(ESCAPED_ENTRY);
+    assert!(
+        h.has_element(NOTE_ID),
+        "the premise: a walk is not an edit, so the note is still drawn"
+    );
+    test_support::select_all_text(h.cx);
+    h.paste_text(pasted);
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some(pasted),
+        "the premise: the paste replaced the entry with {pasted:?}"
+    );
+    assert_eq!(
+        h.label_in_the_next_frame(NOTE_ID),
+        None,
+        "the paste ended the walk, and the next frame drew no note"
+    );
+    assert!(!h.has_element(NOTE_ID), "nor does a fresh frame");
+    assert!(h.sent().is_empty(), "nothing is resent");
+}
+
+/// Why: a paste over an escaped command name ends a history walk as an edit does (R-51AQN, R-F8PMQ), dropping the
+/// draft the walk set aside. When that draft was a prompt put back by a reconnect, the note claiming it is back in the
+/// editor must go. A paste of the very text it replaces raises no change event, so the view asks for the redraw itself
+/// (R-6A4K7) rather than counting on one. (In this harness the editor's own paste also redraws the window, so the test
+/// cannot tell the view's request from the editor's; a mutation check found that. What it pins is that the next frame,
+/// with no other input, draws no note.)
+///
+/// Spec: with an agent command whose name the escaping changes advertised and a prompt running it in the transcript,
+/// `deploy it` cut off by a reconnect comes back under the unconfirmed note. Up reaches the transcript's entry with the
+/// note still drawn; select all and a paste of that same text leave the text as it was, and the next drawn frame, with
+/// no other input, has no note.
+#[gpui::test]
+fn an_unchanged_paste_over_a_walked_command_name_retires_the_note_over_a_put_back_prompt(
+    cx: &mut TestAppContext,
+) {
+    a_paste_over_a_walked_command_name_retires_the_note(cx, ESCAPED_ENTRY);
+}
+
+/// Why: the companion of the test above for a paste that changes the text, which also raises the editor's change
+/// event. Both ways of ending the walk must retire the note, whichever of `composer_pasted` and `composer_changed` runs
+/// last.
+///
+/// Spec: as above, with `/evil<U+202E>cmd new` pasted instead: the editor holds that text, and the next frame has no
+/// note.
+#[gpui::test]
+fn a_changed_paste_over_a_walked_command_name_retires_the_note_over_a_put_back_prompt(
+    cx: &mut TestAppContext,
+) {
+    a_paste_over_a_walked_command_name_retires_the_note(cx, CHANGED_ENTRY);
+}
+
+/// `a` and `b` cut off by a reconnect, `a` put back counting `b`; Up to [`ESCAPED_ENTRY`], select all and paste
+/// `pasted`: the shared body of the two tests below. The next frame's note counts `b` alone, and the surface still
+/// names unsent work.
+fn a_paste_over_a_walked_command_name_keeps_the_count(cx: &mut TestAppContext, pasted: &str) {
+    let mut h = harness(cx);
+    h.attach(escaped_command_snapshot());
+    h.choose();
+    h.submit("a");
+    h.submit("b");
+    assert_eq!(h.sent(), [send_prompt("a"), send_prompt("b")]);
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(escaped_command_snapshot());
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("a"));
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID),
+        Some(format!(
+            "{UNSENT_TEXT}{}",
+            more_text(HandedBack::CutOff, 1, HandedBack::CutOff)
+        )),
+        "the premise: the note puts one back and counts the other"
+    );
+
+    h.walk_up_to(ESCAPED_ENTRY);
+    test_support::select_all_text(h.cx);
+    h.paste_text(pasted);
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some(pasted),
+        "the premise: the paste replaced the entry with {pasted:?}"
+    );
+    let others =
+        "1 prompt, unconfirmed when the connection dropped, is in the prompt history (Up).";
+    assert_eq!(
+        h.label_in_the_next_frame(NOTE_ID).as_deref(),
+        Some(others),
+        "the next frame counts the other prompt alone"
+    );
+    assert_eq!(test_support::label(h.cx, NOTE_ID).as_deref(), Some(others));
+    assert!(h.read(|view, _| view.names_unsent_work()));
+}
+
+/// Why: when the put-back note also counted other prompts handed back to the prompt history, a paste that ends the
+/// walk ends the put-back claim only, and must keep that count, their only mention (R-A70GF, R-CZFGC), drawn without
+/// waiting for another edit even though a paste of the same text raises no change event.
+///
+/// Spec: with the escaped command advertised and a prompt running it in the transcript, `a` and `b` sent while idle and
+/// cut off by a reconnect put `a` back under the unconfirmed note counting 1 more. Up reaches the transcript's entry;
+/// select all and a paste of that same text leave it as it was, and the next frame's note reads
+/// `1 prompt, unconfirmed when the connection dropped, is in the prompt history (Up).`, still naming unsent work.
+#[gpui::test]
+fn an_unchanged_paste_over_a_walked_command_name_keeps_the_count_of_prompts_left_in_the_history(
+    cx: &mut TestAppContext,
+) {
+    a_paste_over_a_walked_command_name_keeps_the_count(cx, ESCAPED_ENTRY);
+}
+
+/// Why: the companion of the test above for a paste that changes the text.
+///
+/// Spec: as above, with `/evil<U+202E>cmd new` pasted instead: the editor holds that text, and the note counts the
+/// other prompt alone.
+#[gpui::test]
+fn a_changed_paste_over_a_walked_command_name_keeps_the_count_of_prompts_left_in_the_history(
+    cx: &mut TestAppContext,
+) {
+    a_paste_over_a_walked_command_name_keeps_the_count(cx, CHANGED_ENTRY);
+}
+
+/// Why: the chips stay through a walk and through the paste that ends it, and they are still the put-back prompt, which
+/// the next Enter would send with the pasted text; the note must stay over them, as it does for an edit that ends a
+/// walk (R-1S9PD, R-A70GF).
+///
+/// Spec: with the escaped command advertised and a prompt running it in the transcript, `look at this` sent with
+/// `Cargo.toml` and cut off by a reconnect comes back with its chip under the unconfirmed note. Up reaches the
+/// transcript's entry; select all and a paste of `/evil<U+202E>cmd new` keep the chip and the note.
+#[gpui::test]
+fn a_paste_over_a_walked_command_name_keeps_the_note_over_a_put_back_prompts_chips(
+    cx: &mut TestAppContext,
+) {
+    let mut h = harness(cx);
+    h.attach(escaped_command_snapshot());
+    h.choose();
+    h.attach_file(real_file(), "/srv/up/Cargo.toml");
+    h.put_back_by_a_reconnect_to("look at this", escaped_command_snapshot());
+
+    h.walk_up_to(ESCAPED_ENTRY);
+    test_support::select_all_text(h.cx);
+    h.paste_text(CHANGED_ENTRY);
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some(CHANGED_ENTRY),
+        "the premise: the paste replaced the entry"
+    );
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/Cargo.toml"]);
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some(UNSENT_TEXT),
+        "the chip is still the prompt put back"
     );
 }
 

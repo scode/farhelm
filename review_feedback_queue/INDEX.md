@@ -775,10 +775,6 @@ consequences.
   `before_clear` tracking in `run_slash`, so this viewer's own `/clear` after Escape retraction followed by reconnect
   can put a pre-`/clear` prompt back into the empty editor with `UNSENT_TEXT`.
 
-- [`trailing-r-a70gf-summary-dropped-setting-changes.md`](trailing-r-a70gf-summary-dropped-setting-changes.md) — Spec
-  text: `R-A70GF` summary (`gui/farhelm-gui/src/direct_agent/CONTRACT.md:40-42`) dropped the detail obligation that
-  `/model` and `/effort` setting changes leave unsent, dropped, and uncertain notes intact.
-
 - [`trailing-multiple-before-clear-in-flight-dropped.md`](trailing-multiple-before-clear-in-flight-dropped.md) —
   Multiple prompts in flight before `/clear` drop `before_clear[1..]` from `UNCERTAIN_ID` and `self.cleared`, and
   `direct_agent/tests.rs:9441` enshrines that omission.
@@ -827,15 +823,6 @@ consequences.
   instead of `sent_prompts()`, so an earlier attachment-only prompt causes a retracted attachment-only prompt to route
   to `maybe_sent` and drop its chips into prompt history (`R-A70GF`/`R-DBDAA` also still say "of its text").
 
-- [`trailing-setting-command-leaves-put-back-note.md`](trailing-setting-command-leaves-put-back-note.md) —
-  `DirectAgentView::run_slash` clears the editor on `/model` or `/effort` without calling `retire_put_back_if_emptied`,
-  leaving `Unsent::Restored` claiming the prompt is back in the editor over an empty editor, and `#5656` left `R-A70GF`
-  unupdated/stale.
-
 - [`trailing-closed-agent-leaves-put-back-note.md`](trailing-closed-agent-leaves-put-back-note.md) —
   `DirectAgentView::drop_unsendable` omits `put_back_gone()` when `self.restore` and `self.in_flight` are empty, leaving
   `Unsent::Restored` ("it is back in the editor") stuck above a closed surface with no editor and no way to dismiss it.
-
-- [`trailing-composer-pasted-walk-leaves-put-back-note.md`](trailing-composer-pasted-walk-leaves-put-back-note.md) —
-  `DirectAgentView::composer_pasted`'s `touched` branch clears `self.history = None` (discarding the set-aside put-back
-  draft on identical-text paste over an escaped command name) without calling `put_back_gone()` or `cx.notify()`.

@@ -438,5 +438,16 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   transcript's stop), and none is drawn while the surface is inert. `CONTRACT/attachments.md` R-FSQB0 ("the chip appears
   when it completes") stays as it was, now true on a closed surface too. Source: PR 12 of the
   `direct-agent-surface-and-composer` plan, executing the triage decision on `trailing-startup-completed-upload.md`.
+- 2026-12-17 (R-A70GF): the note saying a prompt is back in the editor also retires when a dispatched `/model` or
+  `/effort` leaves the editor with no text and no chips, and when a paste over an escaped command name ends a history
+  walk with no chips, as an edit ending one already did. Before, both paths emptied the editor or dropped the set-aside
+  put-back prompt and left the note claiming it was there. The rule now states when the note retires, which #5656
+  changed without updating this rule, and its summary again says that setting changes leave every other note intact,
+  which an earlier summary rewrite had dropped. A setting change that leaves chips keeps the note, since the chips are
+  still that prompt and Enter sends them, and a refused one keeps it too. The maintainer chose, on 2026-12-17, to accept
+  as a gap that replacing the whole put-back prompt with non-empty text in one edit or paste outside a walk never
+  empties the editor and so keeps the note. Source: the `clear-put-back-banner-on-replace` plan, resolving
+  `trailing-setting-command-leaves-put-back-note.md`, `trailing-composer-pasted-walk-leaves-put-back-note.md` and
+  `trailing-r-a70gf-summary-dropped-setting-changes.md`.
 
 retired: R-89Q4W
