@@ -43,7 +43,7 @@ HERE = Path(__file__).resolve().parent
 ORIGIN = 'https://get.farhelm.io'
 # Keep this standalone coordinator's baseline equal to farhelm-proto's floor.
 # test_upgrade_floor_agrees_with_the_installer_and_helm catches a one-sided raise.
-UPGRADE_FLOOR = 'v0.23.0'
+UPGRADE_FLOOR = 'v0.39.0'
 PROVIDER_BACKOFF = (60, 120, 240)
 # Bonus upgrade pairs start from at most this many of the newest eligible
 # stables, whatever the upgrade floor still admits. The maintainer set this cap;

@@ -182,10 +182,10 @@ permission block in a release test fails that run; fix setup and start a new run
 ## Prove the setup and open a PR
 
 Run RECIPE.md's five P0 checks on its three independent pairs with the latest stable release as the candidate and the
-preceding stable release as the previous version. Use releases from v0.23.0 onwards for the upgrade contract. This dry
-run exercises the ordinary `/latest` updater path only; it does not prove a staged stable candidate override or an RC's
-manual path. Record those coverage gaps explicitly. A future release needs its own run against its actual published
-bytes.
+preceding stable release as the previous version. Use releases from the upgrade floor (`UPGRADE_FLOOR` in
+`brick_test.py`) onwards for the upgrade contract. This dry run exercises the ordinary `/latest` updater path only; it
+does not prove a staged stable candidate override or an RC's manual path. Record those coverage gaps explicitly. A
+future release needs its own run against its actual published bytes.
 
 Fix scripts and instructions where the dry run exposes wrong assumptions. Keep unresolved mechanics marked open, and ask
 the maintainer instead of turning a guess into a claim of success. Read the recipe and this entry point together one

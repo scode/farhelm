@@ -22,7 +22,7 @@ give the preceding promoted stable version while the candidate's version-path ar
 history, excluding RC and dev releases. `CHANGELOG.md` has stable `## vX.Y.Z` sections; cross-check the selected tags
 against published releases and the site, since notes alone do not prove the bytes are available. Verify the ordering; do
 not accidentally test candidate-to-itself. Choose a previous release at or above the candidate's upgrade floor
-(initially v0.23.0) and require the candidate to be newer by SemVer precedence.
+(`UPGRADE_FLOOR` in `brick_test.py`) and require the candidate to be newer by SemVer precedence.
 
 Before planning, perform BRICK-TEST.md's candidate-tag floor comparison. The coordinator's literal and candidate's floor
 must agree; the agreement test for the running checkout alone cannot prove that an earlier-base candidate has the same

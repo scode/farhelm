@@ -59,7 +59,7 @@ inside the guest.
 Run this gate **before** moving `/latest` to the candidate. It is expected that `/latest` still names the preceding
 promoted stable; do not treat that difference as a blocker or ask to promote first. Upgrade baselines are the three
 newest stables from the candidate's upgrade floor through that public default, excluding unpromoted intervening tags;
-older stables inside the floor are deliberately not tested. The initial floor is v0.23.0; `UPGRADE_FLOOR` in
+older stables inside the floor are deliberately not tested. The floor is currently v0.39.0; `UPGRADE_FLOOR` in
 `brick_test.py` stays equal to the shared Rust constant, checked by the portable unit suite. For an old app that
 supports it, quit and relaunch inside the Mac guest with
 `open --env FARHELM_DESKTOP_UPDATE_LATEST=vX.Y.Z "$HOME/Applications/Farhelm.app"`, then use the in-app updater. Older

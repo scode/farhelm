@@ -117,8 +117,8 @@ supervisor use the protocol; they live here because both ends must agree on them
   routing; incompatible protocol shows `Needs update`, or `Too new` when the peer's is higher.
 - R-HQCDG: A development helm (0.0.0 with a prerelease) never calls a peer newer and never refuses Update as a
   downgrade; it judges skew by protocol version alone.
-- R-4R937: `farhelm_proto::version::UPGRADE_FLOOR` holds the release's minimum supported update source, initially
-  `0.23.0`.
+- R-4R937: `farhelm_proto::version::UPGRADE_FLOOR` holds the release's minimum supported update source, currently
+  `0.39.0`.
 - R-DV5XJ: The floor comparison uses SemVer precedence without build metadata and never treats a development build or
   unparseable version as below the floor.
 
@@ -403,7 +403,7 @@ enforced_by: test:crates/farhelm-proto/src/version.rs::a_development_build_is_ze
 
 ### R-4R937: Where the upgrade floor lives
 
-Beyond R-Q1FGJ (every release has an upgrade floor, initially v0.23.0): the constant is
+Beyond R-Q1FGJ (every release has an upgrade floor, currently v0.39.0): the constant is
 `farhelm_proto::version::UPGRADE_FLOOR`.
 
 enforced_by:

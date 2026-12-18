@@ -2797,11 +2797,14 @@ check "downgrade: the older release is Installed" \
   [ "$(cat "$HOME_DOWN/Applications/Farhelm.app/Contents/Versions/installed")" = 0.27.0 ]
 check "downgrade: the older installer leaves its own two-field record" [ "$(record_fields "$HOME_DOWN")" -eq 2 ]
 check "downgrade: the app is launchable on the older release" app_launchable "$HOME_DOWN/Applications/Farhelm.app"
+# 0.27.0 is below the upgrade floor, so updating it again is refused with the
+# dedicated floor status, leaving the older installer's work as it was.
 run_install "$MAC_TOOLS" "$HOME_DOWN" "$BASE/good-v2" 1.2.4
-check "upgrade again over the older installer's work: exits 0" [ "$RC" -eq 0 ]
-check "upgrade again: the record is the extended one" [ "$(record_fields "$HOME_DOWN")" -eq 5 ]
-check "upgrade again: the older release stays (it was Installed)" \
-  contains "$(versions_of "$HOME_DOWN/Applications/Farhelm.app")" 0.27.0
+check "upgrade again from below the floor: the dedicated floor status" [ "$RC" -eq 76 ]
+check "upgrade again from below the floor: the older release stays Installed" \
+  [ "$(cat "$HOME_DOWN/Applications/Farhelm.app/Contents/Versions/installed")" = 0.27.0 ]
+check "upgrade again from below the floor: the older two-field record is intact" \
+  [ "$(record_fields "$HOME_DOWN")" -eq 2 ]
 
 HOME_LAST_OLD="$WORKDIR/home-handoff-last-old"
 mkdir -p "$HOME_LAST_OLD"

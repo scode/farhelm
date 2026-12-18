@@ -32,15 +32,18 @@ Re-run the installer to update. It defaults to the latest stable release on get.
 specific version published there, including a prerelease. Set it on the `sh` side of the pipe:
 
 ```sh
-curl -fsSL https://get.farhelm.io/install.sh | FARHELM_VERSION=0.23.0 sh
+curl -fsSL https://get.farhelm.io/install.sh | FARHELM_VERSION=0.39.0 sh
 ```
 
-Each release has an upgrade floor, initially 0.23.0: the oldest installed version it supports updating from. An
-installation below that floor is refused before the update starts. Stop local sessions and their terminals, quit
-Farhelm, run `farhelm uninstall`, then run the installer again. Uninstall keeps your data on disk, but reinstalling does
-not promise that the new release can use every feature's older data. If your release has no uninstall command, follow
-the manual fallback under [Uninstalling](#uninstalling). Development builds and versions Farhelm cannot parse are not
-treated as below the floor. Updates from supported versions preserve user data.
+Each release has an upgrade floor, currently 0.39.0: the oldest installed version it supports updating from. An
+installation below that floor is refused before the update starts, and so is Update of a remote host below it. An
+installation at 0.23.0 or later can step through 0.39.0 first (the command above): open it, update any remote hosts
+older than 0.39.0 from it, then update normally. Otherwise stop local sessions and their terminals, quit Farhelm, run
+`farhelm uninstall`, then run the installer again; a remote host below the floor has to be removed and set up again, as
+Update's refusal explains. Uninstall keeps your data on disk, but reinstalling does not promise that the new release can
+use every feature's older data. If your release has no uninstall command, follow the manual fallback under
+[Uninstalling](#uninstalling). Development builds and versions Farhelm cannot parse are not treated as below the floor.
+Updates from supported versions preserve user data.
 
 Farhelm also keeps itself up to date. Shortly after it starts, and about once a day after that, the app checks
 get.farhelm.io for the latest stable release (never a prerelease). When that release is newer than the installed
