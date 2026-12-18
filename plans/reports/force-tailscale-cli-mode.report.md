@@ -83,3 +83,67 @@ What changed:
   the corrected comment is in #5708. It found the two rule updates match the plan word for word and the rules the plan
   had to keep still hold.
 - User-facing text review: skipped, since no wording shown in the app changed.
+
+### Landing
+
+#### What else landed
+
+Nothing that could interact with this round. Since this PR's base, main gained only the plan's own queue bookkeeping,
+and this was the round's only plan.
+
+#### The landing's spec review
+
+Skipped, because nothing could have changed since the executor's own review. That review covered this PR in full and was
+clean, apart from one code comment corrected before delivery. This was the round's only plan, main gained only this
+plan's queue files since the PR's base, and the rebased diff is byte-for-byte the delivered one.
+
+#### Fixes the landing made
+
+One wording fix, accepted without another review pass because it changes one spec sentence and no code. It came from the
+landing's cross-plan review, a fresh reviewer that reads the diffs before anything merges and runs even when the spec
+review is skipped.
+
+The product spec's one-line summary for connecting to a Tailscale host said it works with "a macOS Tailscale.app
+install" and no command-line tool. The helm only looks for the app in `/Applications`, as the rule's longer text already
+said, so an app kept in your home folder's Applications folder, with no command-line tool on PATH, still cannot be used.
+The summary now names `/Applications/Tailscale.app`. Looking in the home folder too would be a small follow-up if you
+want it. The plan's changelog entry, including your release note quoted in it, still says any app-only Mac works. If the
+home-folder case stays unsupported, the curated entry should say the app must be in `/Applications`.
+
+The same reviewer looked hard at the new SSH proxy command and found it sound. A Tailscale path with spaces, quotes,
+`%`, `$` or other awkward characters is passed through intact; the reviewer confirmed this by running OpenSSH with such
+a path. The `TAILSCALE_BE_CLI=1` variable reaches only the Tailscale command, never `ssh`, its sign-in helpers or the
+host. After the upgrade, a userspace-mode host's old shared connection is retired by the existing cleanup, and other
+hosts' connections are unaffected.
+
+Nothing in the executor's report was made untrue. Its two open items stand: rewording the two TODO entries that still
+describe this fix as pending, and trying the fix on a Mac with only the Tailscale app installed, ideally with a
+userspace-mode host, since the `zsh` case has still not run anywhere.
+
+#### Checks
+
+Checks run now, on the rebased PR before the landing fix:
+
+- `python3 -B scripts/spec-for check` (0 errors), `cargo fmt --check`, `dprint check` on the changed files,
+  `python3 releasing/check-changelog.py format` and `python -B scripts/check-test-sleeps.py` (322 delays inspected, none
+  lacking a rationale).
+- On the test worker (Linux): `cargo clippy -p farhelm-helm --all-targets -- -D warnings`, clean; and through the
+  recorder, `cargo nextest run -p farhelm-helm --lib -E 'test(/^ssh::/)'` (ef7571dd-08a7-4960-a1e2-7b6beed0c240, 32
+  passed), the helm's SSH tests. That is wider than the report's Tailscale-only filter, since the shared SSH
+  connection's name is derived from the proxy command's text, and the rest of the SSH code relies on that name. All 13
+  Tailscale tests are among them.
+
+Neither the test worker nor the landing machine has `zsh`, so the proxy test's `zsh` case did not run at landing either.
+The landing review read the command against `zsh`'s quoting rules instead and found nothing that differs from `sh` or
+`bash` for it. The report's real-Mac check is still the way to settle it.
+
+After the landing fix, which changes only one spec sentence: `python3 -B scripts/spec-for check --warnings` on the
+touched file (0 errors, no warning naming it) and `dprint check` on it. The runs above still cover the landed code,
+since the fix changes no code.
+
+Reused: the executor's runs listed in the report, made on the PR before the rebase. The rebase changed nothing in the
+PR's diff, and main gained only the plan's own queue bookkeeping, so they still apply.
+
+Skipped: the rest of the helm tests and the end-to-end suites, for the report's reasons (the change is confined to how
+the helm starts the Tailscale command and builds one SSH option, which the tests above cover); and a run on a real Mac
+with only the Tailscale app, which an unattended landing cannot do.
