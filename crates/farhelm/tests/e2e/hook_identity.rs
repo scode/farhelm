@@ -1894,13 +1894,14 @@ async fn generic_sessions_get_no_hook_flags() {
 /// claude half on its own. The codex session is the control — same
 /// supervisor, same launch path, opposite outcome.
 ///
-/// The hooked codex launch carries Farhelm's per-session profile, so its
-/// shim first asks plain `codex` on the login shell's `PATH` where Codex's
-/// home is, and a launch whose question goes unanswered fails. The
-/// supervisor therefore launches through the structured-launch fixture's
-/// login shell, whose fake `codex` answers
-/// (`FakeHarness::login_shell_seams`); the session's own program is still
-/// this file's `codex` symlink.
+/// The hooked codex launch carries Farhelm's per-session profile. It is a
+/// custom command, so it is never probed for Codex's home (R-3E2NR): the shim
+/// writes the profile into the login shell's `$CODEX_HOME`. The supervisor
+/// launches through the structured-launch fixture's login shell
+/// (`FakeHarness::login_shell_seams`), so the developer's own startup files
+/// cannot point that home at their real one, and its fake `codex` logs any
+/// probe that does run; the session's own program is still this file's
+/// `codex` symlink.
 #[farhelm_testtrace::test]
 async fn hooks_can_be_disabled_by_kind() {
     let probe_answerer = crate::structured_launches::fake_harness();
@@ -1960,8 +1961,8 @@ async fn hooks_can_be_disabled_by_kind() {
     );
     assert_eq!(
         probe_answerer.codex_home_probes(),
-        1,
-        "only the hooked codex launch asked, and the fixture's fake answered"
+        0,
+        "a custom command is never probed for Codex's home"
     );
 }
 

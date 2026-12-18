@@ -20,9 +20,9 @@ until the harness crate exists.
   frozen legacy injection (known gap in detail).
 - R-Z5CJW: Only the Codex endpoint descriptor reaches launch composition; Codex Start and Resume select the `farhelm`
   provider even with hooks off, using `env_key` only when a bearer is present.
-- R-3E2NR: A Codex profile comes with a home probe of the launch's own program and wrapper prefix (plain `codex` for a
-  command launch, which fails when that `codex` does not answer) running only `app-server --listen stdio://`, never the
-  agent's flags, prompt or `{farhelm_args}`.
+- R-3E2NR: A structured Codex launch's profile comes with a home probe of the launch's own program and wrapper prefix
+  running only `app-server --listen stdio://`, never the agent's flags, prompt or `{farhelm_args}`; a command launch
+  declared as Codex carries no probe and uses login-shell home resolution (R-T7RS3).
 
 **The Claude workspace-trust edit**
 
@@ -224,15 +224,13 @@ test:crates/farhelm/tests/e2e/host_creates.rs::codex_recipe_endpoint_follows_sta
 Beyond R-T7RS3 (the profile goes into the home Codex reports when asked) and R-JNRYZ in the launch module (how the shim
 runs a probe): `CodexIntegration::farhelm_args` returns, beside a non-empty profile, the recipe `codex::home_probe` (the
 `app-server --listen stdio://` arguments, an `initialize` request naming Farhelm and its version, the pointer
-`/result/codexHome`, `codex` as a command launch's program, and the advice that ends the launch's error when Codex does
-not answer, which names `app-server`). The supervisor's launch preparation composes the argv from the command it has
-just composed (`home_probe_argv` in `crates/farhelm-supervisor/src/service/core.rs`): an unwrapped structured launch
-runs its program word (after the custom-program expansion and the fills), a wrapped one runs the raw prefix and that
-word through `bash -c` as the real launch does, and a command launch runs the recipe's `codex`, since its text is never
-read (R-V7NRR). A command launch whose plain `codex` on the session's `PATH` does not answer, or that has none,
-therefore fails like any other launch Codex could not be asked about (R-JNRYZ), even when the command itself runs
-another program. No profile means no probe. The code comments in `codex::home_probe` carry the reasons, which the
-maintainer required them to state.
+`/result/codexHome`, and the advice that ends the launch's error when Codex does not answer, which names `app-server`).
+The supervisor's launch preparation composes the argv from the command it has just composed (`home_probe_argv` in
+`crates/farhelm-supervisor/src/service/core.rs`): an unwrapped structured launch runs its program word (after the
+custom-program expansion and the fills), a wrapped one runs the raw prefix and that word through `bash -c` as the real
+launch does, and a command launch returns no probe, since its text is never read (R-V7NRR) and the shim resolves its
+home from the login shell instead (R-R2YMX). No profile, or a command launch, means no probe. The code comments in
+`codex::home_probe` carry the reasons, which the maintainer required them to state.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::codex_profiles_carry_a_home_probe_of_the_launchs_own_program,

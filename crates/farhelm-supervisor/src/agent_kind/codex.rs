@@ -340,14 +340,16 @@ fn codex_invocation_configures_hooks(argv: &[String]) -> bool {
 // Codex 0.177 deprecated the `-c key=value` overrides Farhelm used to steer each launch. A launch now names a
 // profile instead (`--profile <name>`), which Codex layers from `$CODEX_HOME/<name>.config.toml` on top of the
 // user's own configuration. Farhelm writes that file per launch through the launch shim (`LaunchSpec::profile`), into
-// the home Codex reports when asked (`home_probe`), so the user's `config.toml` is never edited (the file's lifecycle
-// is R-T7RS3; the launch module unlinks it, R-1C96D). The settings Codex used to get through `-c` move into the
+// the home Codex reports when asked for a structured launch (`home_probe`), or the login shell's home for a custom
+// command, so the user's `config.toml` is never edited (the file's lifecycle is R-T7RS3; the launch module unlinks it,
+// R-1C96D). The settings Codex used to get through `-c` move into the
 // file, and so do Guarded's approval and sandbox settings (`GUARDED_LINES`); `--no-daemon` and the hook flags stay
 // on argv.
 
 /// The environment variable naming Codex's configuration home, read from the session's login shell by the shim only
-/// for a profile that carries no probe (`home_probe`), which today means a launch spec written before the probe
-/// existed. A profile with a probe never reads it: a probe that gets no answer fails the launch instead.
+/// for a profile that carries no probe (`home_probe`): a custom command declared as Codex, whose text is never read
+/// and so is never probed (R-T7RS3), or a launch spec written by a development build before the probe existed. A
+/// profile with a probe never reads it: a probe that gets no answer fails the launch instead.
 pub(super) const HOME_ENV: &str = "CODEX_HOME";
 
 /// Codex's configuration home relative to `$HOME` when `CODEX_HOME` is unset or empty, as Codex itself resolves it.
@@ -423,15 +425,19 @@ pub(super) fn profile(
 /// (`launch::HomeProbe`). Running the launch's own prefix and program (`service::core`'s `home_probe_argv`) makes every
 /// wrapper apply to the probe exactly as it will to the session. The costs, which R-T7RS3 accepts (the maintainer's
 /// call of 2026-12-13): the probe initializes Codex's own state files in that home (its databases, `skills/`, `.tmp/`),
-/// as the session about to start would anyway, and any wrapper runs twice per launch. A command launch's text is never
-/// read (R-V7NRR), so its probe runs plain `codex` on the session's `PATH`, which is exact for the usual `codex …
-/// {farhelm_args}` and misses an inline `CODEX_HOME=` or a differently named program.
+/// as the session about to start would anyway, and any wrapper runs twice per launch.
 ///
-/// When Codex cannot be asked (a wrapper or `codex` script that does not pass `app-server` through, no `codex` on a
-/// custom command's `PATH`, no answer within the shim's deadline), the launch fails with the shim's refusal, which
+/// When Codex cannot be asked on a structured launch (a wrapper or `codex` script that does not pass `app-server`
+/// through, a missing program, no answer within the shim's deadline), the launch fails with the shim's refusal, which
 /// ends with `advice` below. Guessing the login shell's home instead would be right only when nothing moved the home,
 /// which is exactly what the shim cannot tell, and wrong silently otherwise, a Guarded session's later
 /// conversations included (the maintainer's call, `spec-lore/HISTORY.md`).
+///
+/// Only structured launches use this recipe. A custom command declared as Codex is never probed: its text is never
+/// read (R-V7NRR), so a probe could only guess plain `codex`, and that guess failed every command that runs Codex by
+/// full path or through a runner like `npx` with no plain `codex` on `PATH`. Its profile carries no effort, trust or
+/// Guarded settings (only hooks and any custom endpoint) and goes into the login shell's home, and a command that moves
+/// the home after the login shell runs without it (the maintainer's call of 2026-12-17, R-T7RS3).
 ///
 /// This all goes away with a direct Codex integration over `app-server`, which needs no per-session profile file.
 pub(super) fn home_probe() -> super::HomeProbeRecipe {
@@ -447,7 +453,6 @@ pub(super) fn home_probe() -> super::HomeProbeRecipe {
         },
     });
     super::HomeProbeRecipe {
-        command_program: "codex".to_string(),
         arguments: ["app-server", "--listen", "stdio://"]
             .map(String::from)
             .to_vec(),
@@ -457,8 +462,8 @@ pub(super) fn home_probe() -> super::HomeProbeRecipe {
             .display_name()
             .unwrap_or("Codex")
             .to_string(),
-        advice: "Check that the session's agent wrapper and its `codex` program (for a custom command, the `codex` \
-                 on the login shell's PATH) pass `app-server --listen stdio://` through to Codex and let it answer."
+        advice: "Check that any wrapper prefix and the `codex` program pass `app-server --listen stdio://` through to \
+                 Codex and let it answer."
             .to_string(),
     }
 }

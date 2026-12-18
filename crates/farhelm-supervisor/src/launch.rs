@@ -310,9 +310,10 @@ pub struct LaunchProfile {
     /// integration knows a way ([`HomeProbe`]). When present, the shim writes
     /// the file into the home the agent reports, and refuses the launch when
     /// it gets no answer; `home_env`/`home_fallback` are then never consulted.
-    /// `None` (the serde default, and a spec written before the field
-    /// existed, which only a development build of the profile change can
-    /// leave) resolves the home from the login shell alone.
+    /// `None` resolves the home from the login shell alone: a launch whose
+    /// program the supervisor cannot know, such as a Codex custom command
+    /// (R-T7RS3), and, as the serde default, a spec a development build of
+    /// the profile change wrote before the field existed.
     /// Skipped when absent so such a spec keeps its bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home_probe: Option<HomeProbe>,
@@ -1720,10 +1721,10 @@ pub(crate) const PROFILE_FILE_PREFIX: &str = "farhelm-";
 /// Where the profile file of a launch without a probe goes: `<home>/<file_name>`, with
 /// the home taken from the login shell's environment as the agent itself would see it.
 ///
-/// Only a profile without a [`HomeProbe`] comes here: one written before the
-/// probe existed, or one whose integration knows no way to ask. A profile
-/// with a probe never falls back to this; a failed probe refuses the launch
-/// ([`launch_profile_path`]).
+/// Only a profile without a [`HomeProbe`] comes here: a launch whose program the
+/// supervisor cannot know, such as a Codex custom command (R-T7RS3), or a spec a
+/// development build wrote before the probe existed. A profile with a probe never
+/// falls back to this; a failed probe refuses the launch ([`launch_profile_path`]).
 ///
 /// `lookup` reads one environment variable and `cwd` is the directory the
 /// shim has entered; both are inputs so tests can pin every case without

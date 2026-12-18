@@ -362,9 +362,10 @@ enforced_by: review
 This is separate from the brief window of R-BPTZ2. The session-tracking notifications (the notifications-notices part)
 mitigate failures to learn a conversation. The accepted exceptions are Codex conversations started through MCP or
 recorded with an unknown source (R-WB6GW), and a Codex session that never runs the hooks Farhelm's per-session profile
-carries (R-T7RS3): its trusted project's own configuration overrides them, or its command points Codex at a home the
-profile's probe did not see (a command launch's inline `CODEX_HOME=` or other program, or a wrapper that runs Codex with
-its own home in a container or sandbox).
+carries (R-T7RS3): its trusted project's own configuration overrides them, or Codex reads a home the profile did not go
+to (a structured launch's wrapper that runs Codex with its own home in a container or sandbox, or a command launch —
+which is not probed — that uses a home other than the login shell's `$CODEX_HOME` or `$HOME/.codex`, such as inline
+`CODEX_HOME=`, a `PATH` wrapper that changes `CODEX_HOME`, or another program).
 
 enforced_by: review
 
@@ -529,9 +530,11 @@ a missing entry or removes what Farhelm itself left behind, and choices already 
 
 Codex's temporary per-session profile files are allowed automatic writes as well (R-T7RS3): each is a Farhelm-named file
 in `$CODEX_HOME` beside the user's `$CODEX_HOME/config.toml`, which stays untouched, and is unlinked best-effort when
-its launch is unwound, restarted or deleted. A crash before that can leave one behind (accepted). The file goes into the
-home Codex reports when the launch asks it (R-T7RS3); asking runs Codex itself, which may create its own state files in
-that home just as the session starting next does, and edits no configuration.
+its launch is unwound, restarted or deleted. A crash before that can leave one behind (accepted). For a structured
+launch, the file goes into the home Codex reports when the launch asks it (R-T7RS3); asking runs Codex itself, which may
+create its own state files in that home just as the session starting next does, and edits no configuration. For a
+command launch declared as Codex, no probe runs and the file goes into the login shell's `$CODEX_HOME` (`$HOME/.codex`
+when unset or empty, created `0700` if absent).
 
 Where Farhelm owns the agent's setup, such as a host it bootstraps with an agent configuration for the user, this limit
 does not apply: the configuration there is Farhelm's to write.

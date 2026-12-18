@@ -706,9 +706,11 @@ For a command launch or a wrapped agent the program handed to exec is Bash, so a
 with Bash's code 127 and its message in the terminal instead. Exited shows the exit code; a session the user stopped
 before its agent finished starting is Exited with that annotation.
 
-A Codex launch that carries a per-session profile asks Codex for its home before exec (R-T7RS3, launch module R-JNRYZ).
-When that question goes unanswered, a missing `codex` included, the session shows Error with Farhelm's explanation
-instead of Bash's 127 or an exec failure.
+A structured Codex launch that carries a per-session profile asks Codex for its home before exec (R-T7RS3, launch module
+R-JNRYZ). When that question goes unanswered, a missing `codex` included, the session shows Error with Farhelm's
+explanation instead of Bash's 127 or an exec failure. A command launch declared as Codex is not probed, so a missing
+program inside its line exits with Bash's 127 (Exited), while, when the command carries a per-session profile, an
+unusable or unwritable login-shell Codex home fails before exec as Error (R-T7RS3, launch module R-R2YMX).
 
 A directly integrated agent's program can start and its launch still fail: when its protocol session cannot be opened or
 kept (R-N0Z5E), the session shows Error with a message naming the cause, and keeps it after the process ends.

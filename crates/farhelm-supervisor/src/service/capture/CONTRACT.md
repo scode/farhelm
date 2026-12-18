@@ -227,12 +227,13 @@ enforced_by: test:crates/farhelm-supervisor/src/hook_report.rs::the_report_file_
 ### R-32V9K: Per-launch hooks leave nothing behind
 
 Beyond R-TMZS8 (a hook passed on the command line for one launch writes nothing the vendor owns): nothing is written to
-~/.claude, and the flags cannot outlive the process they were passed to. Codex's active configuration home (the one
-Codex reports when the launch asks it, with no fallback: a launch Codex cannot be asked about fails (R-T7RS3); asking
-runs Codex, which keeps its own state files there as the session does) gets only the launch's own per-session profile
-file, which carries its hooks, and any workspace trust the launch selected, because Codex's command-line overrides for
-them are deprecated: it outlives the process until a failed launch's unwind, a Restart or a Delete unlinks it,
-best-effort, and a crash can leave it behind (R-T7RS3).
+~/.claude, and the flags cannot outlive the process they were passed to. Codex's configuration home (for a structured
+launch, the one Codex reports when the launch asks it, with no fallback so an unanswered probe fails; asking runs Codex,
+which keeps its own state files there as the session does; for a command launch declared as Codex, the login shell's
+`$CODEX_HOME` or `$HOME/.codex` when unset or empty, without probing; R-T7RS3) gets only the launch's own per-session
+profile file, which carries its hooks, and any workspace trust the launch selected, because Codex's command-line
+overrides for them are deprecated: it outlives the process until a failed launch's unwind, a Restart or a Delete unlinks
+it, best-effort, and a crash can leave it behind (R-T7RS3).
 
 Why: this keeps the rule against changing agent configuration (R-AHMF8) intact rather than merely bent.
 

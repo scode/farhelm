@@ -756,17 +756,15 @@ pub struct FarhelmArgs {
 /// what to run after the program and what to say to it. The supervisor's
 /// launch composition supplies the other half, the program itself (with the
 /// launch's raw wrapper prefix, when it has one), because only it knows the
-/// composed command (`service::core`'s `home_probe_argv`).
+/// composed command (`service::core`'s `home_probe_argv`). Only a structured
+/// launch uses the recipe: a command launch's text is never read (R-V7NRR),
+/// so it has no known program to probe and gets none (R-3E2NR).
 ///
 /// Plain data so shared code never asks which harness it is probing
 /// (R-48XTJ). Codex's recipe, and why it is safe to run, is
 /// `codex::home_probe`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HomeProbeRecipe {
-    /// The program a command launch's probe runs. A command launch's text is
-    /// never read (R-V7NRR), so its real program is unknown and the probe
-    /// runs the agent's ordinary program name on the session's `PATH`.
-    pub command_program: String,
     /// The words after the program, in place of every argument the launch
     /// itself passes: the probe never gets the agent's flags, prompt or
     /// `{farhelm_args}`.
@@ -3767,7 +3765,8 @@ mod tests {
     /// Spec: a Codex launch's profile carries the reasoning effort and the
     /// workspace trust exactly when the launch has them to add, as
     /// `model_reasoning_effort` and a `projects` entry for the resolved
-    /// directory, with the recipe for asking Codex its home beside it; a
+    /// directory, with the recipe for asking Codex its home beside it (whose
+    /// advice speaks only to structured launches, the only ones probed); a
     /// launch that is not Guarded carries none of Guarded's approval and
     /// sandbox keys; and a launch with nothing to carry (hooks off, no
     /// override, no endpoint) names no profile and has no probe at all.
@@ -3775,7 +3774,10 @@ mod tests {
     /// Why: these settings used to travel as `-c` overrides, which Codex
     /// 0.177 deprecated. A profile that dropped one would silently change how
     /// the agent runs, and one written for nothing would leave a file in the
-    /// user's Codex home with no reason to be there.
+    /// user's Codex home with no reason to be there. The advice ends the
+    /// refusal a user sees when the probe gets no answer, and a command launch
+    /// is never probed (R-3E2NR), so advice about a custom command's `codex`
+    /// would point at something that cannot be the cause.
     #[test]
     fn codex_profile_carries_each_override_only_when_present() {
         let directory = "/work/\"quoted\" dir";
@@ -3798,9 +3800,18 @@ mod tests {
                     ["--no-daemon", "--profile", "farhelm-session-1-4"]
                 );
                 // Every profile comes with the way to ask Codex where to put it.
+                // The recipe is only for structured launches (a command launch
+                // is never probed), so its advice must not send a custom
+                // command's user looking at a `codex` on their `PATH`.
                 let probe = expansion.home_probe.expect("a home probe recipe");
-                assert_eq!(probe.command_program, "codex");
                 assert_eq!(probe.arguments, ["app-server", "--listen", "stdio://"]);
+                for word in ["custom command", "PATH"] {
+                    assert!(
+                        !probe.advice.contains(word),
+                        "the advice mentions {word:?}: {}",
+                        probe.advice
+                    );
+                }
                 assert_eq!(probe.home_pointer, "/result/codexHome");
                 let profile = expansion.profile.expect("a profile");
                 assert_eq!(profile.home_env, "CODEX_HOME");

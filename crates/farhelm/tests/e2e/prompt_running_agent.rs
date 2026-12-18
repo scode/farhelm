@@ -334,12 +334,14 @@ async fn prove_prompt(agent: LaunchHarness, expect: Expect) {
     let work = farhelm_teststate::tempdir().expect("prompt recorder workdir");
     std::fs::write(work.path().join("recorder.py"), RECORDER).expect("write the raw recorder");
     // A Codex recorder is a custom command declaring Codex with hooks on, so
-    // its launch first asks plain `codex` on the login shell's `PATH` where
-    // Codex's home is, and fails when nothing answers. The structured-launch
-    // fixture's login shell puts a fake `codex` that answers first
+    // its shim writes a per-session profile into the login shell's Codex
+    // home; a command launch is never probed for that home (R-3E2NR). The
+    // structured-launch fixture's login shell keeps that home inside the
+    // fixture rather than the developer's own, and puts a fake `codex` first
+    // on `PATH` that logs any probe that does run
     // (`FakeHarness::login_shell_seams` has the in-process counterpart);
     // the recorder itself still runs `python3` from the `PATH` after it.
-    // Other agents ask nothing and keep the ordinary login shell.
+    // Other agents write no profile and keep the ordinary login shell.
     let (probe_answerer, supervisor) = match agent {
         LaunchHarness::Codex => {
             let answerer = crate::structured_launches::fake_harness();
@@ -384,14 +386,13 @@ async fn prove_prompt(agent: LaunchHarness, expect: Expect) {
         "the proof requires a working target"
     );
     // The target's recorder has already echoed the viewer's probe, so its
-    // launch got past the shim's home probe, and that question went to the
-    // fixture's fake `codex`, not one the developer has installed. The
-    // asking session's launch may not have reached its probe yet, so this
-    // checks a floor rather than a count.
+    // launch is past the point where a home probe would have run; a custom
+    // command must not have asked the fixture's fake `codex` anything.
     if let Some(answerer) = &probe_answerer {
-        assert!(
-            answerer.codex_home_probes() >= 1,
-            "the target's home probe must reach the fixture's fake codex"
+        assert_eq!(
+            answerer.codex_home_probes(),
+            0,
+            "a custom command is never probed for Codex's home"
         );
     }
 
