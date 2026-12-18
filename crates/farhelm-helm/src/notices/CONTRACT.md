@@ -1,6 +1,6 @@
 +++
 summary = "App-wide messages and alerts: persistent condition notices (stable keys, read/resolved, trash failures by incarnation, session ceiling, login PATH), the durable announcement queue (release table, signed feed v1), and ntfy alerts (connection-local waiting policy, grace and withdrawals, one bounded fleet queue, quiet hours, blocked alerts, write-only settings)."
-depends = ["crates/farhelm-helm/src/manager","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/store","crates/farhelm-proto/src/gui_api"]
+depends = ["crates/farhelm-helm/src/manager","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/store","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/ntfy"]
 implements = ["notifications-alerts","notifications-notices","feedback-announcements-help","checkouts-trash","sessions-delete","security","agent-integration","agent-cli-core"]
 
 [[owns]]
