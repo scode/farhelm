@@ -5,14 +5,20 @@
 //! section), `CONTRACT/checkouts.md` (a host's own checkout folder), `CONTRACT/agent-cli-approvals.md` (the
 //! Permissions section) and `CONTRACT/environments-credentials.md` (an ordinary SSH host's Credentials section).
 //! Ported from the old app's `hosts/settings_dialog.rs` (`HostSettingsDialog`, `HostDialogHeader`), its
-//! `HostDestinationForm` and the settings handlers in `hosts.rs`, and the stylesheet's `.host-settings-*` rules, at
-//! reference commit `24bc0580`. Here's the TLDR of its rules:
+//! `HostDestinationForm` and the settings handlers in `hosts.rs`, at reference commit `24bc0580`, then laid out in
+//! Settings' style (R-FDMZZ). Here's the TLDR of its rules:
 //!
-//! - **The frame.** 480 pixels wide, a pinned header (the host's mark in its tile, its name, its phase and the build it
-//!   reports, and the "Close host settings" control) and a pinned footer (the note that the checkout folder, and on an
-//!   ordinary SSH host its credentials, save with Save while everything else saves as you make it, and Close), the
-//!   sections scrolling between them in the old order: Connection, Appearance, Checkouts, Permissions, then
-//!   Credentials where the host offers it.
+//! - **The frame.** 720 by 600 pixels, capped by the window, split like Settings: a pinned header (the host's mark in
+//!   its tile, its name, its phase and the build it reports, and the "Close host settings" control), a section sidebar
+//!   on the left, the shown section's page on the right with its heading pinned above its own scrolling body, and a
+//!   pinned footer. The sections keep the old order: Connection, Appearance (where the host's kind supports it),
+//!   Checkouts, Permissions, then Credentials where the host offers it. One page shows at a time ([`Page`]); the
+//!   sidebar and the page body scroll on their own, and Settings' card, tile, page pane and unsaved-dot helpers draw
+//!   them, so the two dialogs look alike.
+//! - **Switching sections** keeps everything the dialog made at opening (the folder field, the Credentials section,
+//!   every draft, save out and outcome line), so a page shows them again on return. The one exception is an idle open
+//!   Connection field: switching away cancels it, so Escape on another page never closes a field nobody can see. An
+//!   open field whose save is out stays open, hidden, until that save settles. The page body starts at its top.
 //! - **Connection.** The SSH destination (SSH hosts only) and the alias, each a value with Edit. Edit swaps the value
 //!   for a field over a [`DraftInput`] seeded with the stored raw value, with Save and Cancel; Save or Enter sends the
 //!   field as typed, except that an alias of nothing but spaces goes as `null` (clearing it), as the old dialog sent
@@ -29,15 +35,22 @@
 //!   saving icon and color together at once, and a preview of the mark as the session list draws it.
 //! - **Checkouts.** The host's own checkout folder, on every host kind: the shared explicitly saved folder field
 //!   ([`CheckoutField::folder`] over [`FolderScope::Host`]), made once per opening, which reads
-//!   `/api/hosts/{id}/checkout-root` as the dialog opens, shows the inherited default as its placeholder, and offers
-//!   Use default while the host has a folder of its own. Its draft, refusal and saved line are the field's own; the
-//!   dialog only draws it, under the old dialog's note.
-//! - **Permissions.** Five switches, each saving its own stored value at once on its own route, with help that
-//!   explains the current behavior.
+//!   `/api/hosts/{id}/checkout-root` as the dialog opens and shows the inherited default as its placeholder. Its Save
+//!   is pinned in the dialog's footer, as Settings pins its own ([`CheckoutField::with_pinned_save`]), and Use default
+//!   sits on the card's heading while the host has a folder of its own. Its draft, refusal and saved line are the
+//!   field's own.
+//! - **Permissions.** Five switches in two cards (sessions and commands, then links), each saving its own stored value
+//!   at once on its own route, with help that explains the current behavior.
 //! - **Credentials.** On a host whose kind offers it ([`HostKind::offers_credentials`]: an ordinary SSH host), after
 //!   Permissions so Checkouts stays between Appearance and Permissions: the host's own GitHub token and Claude Code and
-//!   Codex None or API endpoint, saved together with Save credentials ([`credentials`], whose module docs hold its
+//!   Codex None or API endpoint, saved together with the footer's Save ([`credentials`], whose module docs hold its
 //!   rules), a view of its own made with the dialog, which reads the credential catalog as the dialog opens.
+//! - **The footer.** On Checkouts or Credentials with unsaved or saving changes, the footer offers that page's Discard
+//!   and Save beside "<page> has unsaved changes", as Settings' does, and the sidebar marks the page with Settings'
+//!   unsaved dot. The buttons' ids are the page's own and each press acts only on the draft its frame showed
+//!   (R-G9KB0), so a press held across a page switch, or beaten by an edit, does nothing. Otherwise the footer shows
+//!   the note that the checkout folder, and on an ordinary SSH host its credentials, need Save while everything else
+//!   saves as you make it.
 //! - **Saving.** Everything saves through the operation store under the host's key ([`OpKey::host`]), the checkout
 //!   folder included, which admits one request at a time: a press while another save on this host is in flight sends
 //!   nothing, whichever control it is on, and a line beside that control says so ([`Refused`]). A switch or a choice
@@ -46,18 +59,19 @@
 //!   R-68T9A have a failed save reported and its attempted change discarded; showing the words beside the control is
 //!   this dialog's own choice, which no rule states for host settings. The refusal also shows under the host's
 //!   row in the Hosts panel, as every refused work on a host does.
-//! - **Opening and closing.** [`open_settings`] is the entry point. Focus starts on the first Edit (the destination's,
-//!   or the alias's on a host without one), as the old dialog's did. Escape, the header's close control and Close close
-//!   it, and focus returns to where it was before the dialog opened (R-DK175), which is the control it was opened from
-//!   (the menu's toggle) only when that control held focus; a press outside does nothing. It closes
-//!   by itself when the registry no longer lists the host. A save in flight goes on after it closed, except that
-//!   Escape and both close controls leave the dialog open while an open field's save or Save credentials is out
-//!   (R-DBKX9, R-KB711): the close controls go through the dialog's dismissal hook ([`dismissed`]), which holds the
-//!   dialog for either save, though an open field with no save out holds only Escape. Credential choices the user
-//!   changed and has not saved hold every dismissal too: the dialog asks once whether to discard them (Keep editing or
-//!   Discard). Two other drafts still go without asking when the dialog closes: an open field's typed draft, which a
-//!   close control passes, and the checkout folder field's unsaved draft. Both are a known gap against R-DBKX9, not
-//!   intended behavior: they predate the Credentials section and are left for a separate decision (R-VJ0D4).
+//! - **Opening and closing.** [`open_settings`] is the entry point. It opens on Connection, with focus on the first
+//!   Edit (the destination's, or the alias's on a host without one), as the old dialog's did. Escape, the header's
+//!   close control and Close close it, and focus returns to where it was before the dialog opened (R-DK175), which is
+//!   the control it was opened from (the menu's toggle) only when that control held focus; a press outside does
+//!   nothing. It closes by itself when the registry no longer lists the host. A save in flight goes on after it closed,
+//!   except that Escape and both close controls leave the dialog open while an open field's save, the folder's save or
+//!   the credentials' save is out (R-DBKX9, R-KB711): the close controls go through the dialog's dismissal hook
+//!   ([`dismissed`]), which holds the dialog for any of them, though an open field with no save out holds only Escape,
+//!   and only on Connection. An unsaved checkout folder or unsaved credential choices hold every dismissal too: the
+//!   dialog asks once whether to discard them, naming which (Keep editing or Discard). An open field's typed draft
+//!   still goes without asking when a close control closes the dialog, or when Escape on another page closes it past
+//!   a field left open there by a refused save: a known gap against R-DBKX9, not intended behavior, left for a
+//!   separate decision (R-VJ0D4).
 //!
 //! NOTE: The old dialog disabled every control while any host write ran and while a field was open, the checkout folder
 //! included (its `disabled: busy || editing.is_some()`). That lock is not ported, the folder's included: here only the
@@ -80,43 +94,42 @@ use farhelm_proto::host_appearance::{HostColor, HostIcon};
 use farhelm_proto::ui_channel::{Availability, Collection, HostView};
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Context, Div, Entity, FocusHandle,
-    FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div,
-    prelude::FluentBuilder as _, px,
+    FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
+    div, prelude::FluentBuilder as _, px,
 };
 
 use super::identity::{display_name, host_mark, phase};
 use super::offers::HostKind;
 use super::phase_dot_and_words;
-use crate::assets::TERMINAL_FONT;
+use crate::assets::{Icon, TERMINAL_FONT};
 use crate::components::{
     Button, Checkbox, DialogFrame, HoverHelp, Role, TextInput, TextInputState, Tier,
+    scroll_from_controls, scroll_handle,
 };
 use crate::drafts::{self, Draft, DraftInput};
 use crate::focus::{self, Mark, ReturnTo};
 use crate::host_text::{self, HostSentence, HostText, Line};
 use crate::layers::{self, Dialog, DismissHook, Dismissal, LayerId, Subject};
 use crate::operations::{Command, OpKey, Outcome, Work};
-use crate::prompt::{self, Answer, Question};
+use crate::prompt::{self, ActionFrame, Answer, Question};
 use crate::session;
-use crate::settings::{CheckoutField, FolderScope, Refused};
+use crate::settings::editing::{self, EditState};
+use crate::settings::{CheckoutField, FolderScope, Refused, card, frame};
 use crate::store::HelmStore;
 use crate::theme::{self, Palette, metrics};
 
-/// `.host-settings-dialog`'s width.
-const WIDTH: f32 = 480.;
-/// The gap between sections, and inside one between its title and its settings (`.host-settings-section`).
+/// The dialog's size before the window caps it (`DialogFrame`): Settings' width and a fixed height, so switching pages
+/// never resizes the dialog under the pointer.
+const WIDTH: f32 = 720.;
+const HEIGHT: f32 = 600.;
+/// The gap between a page's cards, and inside a card group between its heading and its rows.
 const SECTION_GAP: f32 = 14.;
-/// A later section's room above its title, under the rule that separates it from the one before.
-const SECTION_RULE_PAD: f32 = 20.;
-/// `.host-settings-section-title`'s size.
-const SECTION_TITLE: f32 = 11.;
-/// The settings' labels and values: the browser's default 16 pixels the old rows inherited, on the line Settings uses
-/// for the same labels.
-const LABEL_TEXT: f32 = 16.;
-const LABEL_LINE_HEIGHT: f32 = 19.4;
-/// `.host-settings-help`: 12 pixels on the `normal` line of the bundled face.
-const HELP_LINE_HEIGHT: f32 = 15.;
+/// The settings' labels and values, at the size and line Settings' card rows use for a switch's title.
+const LABEL_TEXT: f32 = 13.;
+const LABEL_LINE_HEIGHT: f32 = 18.;
+/// Help and outcome lines: 12 pixels on the line Settings' card help uses.
+const HELP_LINE_HEIGHT: f32 = 17.;
 /// `.host-settings-row`'s label column (`6.5rem`) and its gaps.
 const ROW_LABEL: f32 = 104.;
 const ROW_GAP: f32 = 12.;
@@ -140,11 +153,9 @@ const FOLDER_NOTE: &str = "Leave blank to use the default from Settings → Chec
 const CLOSE_HELP: &str = "Close host settings";
 /// The appearance picker's name for [`Refused`], the stem of its line ids (`-error`, `-busy`).
 const APPEARANCE: &str = "host-settings-appearance";
-/// The title and line of the question a dismissal asks over unsaved credential choices
-/// ([`HostSettingsDialog::ask_discard`]).
+/// The title of the question a dismissal asks over unsaved credential choices alone
+/// ([`HostSettingsDialog::ask_discard`], [`Unsaved::title`]).
 const DISCARD_TITLE: &str = "Discard credential changes?";
-const DISCARD_LINE: &str = "You have unsaved credential changes. Discarding closes Host settings and keeps this \
-                            host's current credentials.";
 
 /// Open host `host`'s settings dialog on top of everything else in `window`: the entry point the host menu's Settings
 /// calls. `opener` is the control the user opened it from (the menu's toggle), which the dialog names
@@ -222,15 +233,15 @@ pub(super) fn gone(store: &HelmStore, key: &str) -> bool {
 /// The dialog's dismissal hook, for Escape and, through [`HostSettingsDialog::close`], its two close controls (R-KB711).
 /// R-DBKX9 decides, in this order:
 ///
-/// 1. While Save credentials or an open field's save is out the dialog stays, whichever was pressed (an editor whose
-///    save is in flight stays).
-/// 2. Escape with a field open closes the field rather than the dialog (the old dialog's Escape followed its field's
-///    Cancel), while a close control goes on past an open field, as it always did: the field's draft is dropped, a
-///    known gap against R-DBKX9 left for a separate decision (R-VJ0D4).
-/// 3. With credential choices the user changed and has not saved, the dialog stays and asks once whether to discard
-///    them ([`HostSettingsDialog::ask_discard`]): an editor leaving an unsaved draft asks first. Only the Credentials
-///    section asks. The checkout folder field, a view of its own, still drops its draft without asking, a known gap
-///    against R-DBKX9 left for a separate decision (R-VJ0D4).
+/// 1. While an open field's save, the checkout folder's save or the credentials' save is out the dialog stays,
+///    whichever was pressed (an editor whose save is in flight stays, shown or not).
+/// 2. Escape with a field open on the shown Connection page closes the field rather than the dialog (the old dialog's
+///    Escape followed its field's Cancel), while a close control goes on past an open field, as it always did: the
+///    field's draft is dropped, a known gap against R-DBKX9 left for a separate decision (R-VJ0D4). A field left open
+///    on a page that is not shown (its save failed after the user switched away) is not Escape's to close, so Escape
+///    goes on as if no field were open, and the field's draft is dropped with it, the same known gap.
+/// 3. With an unsaved checkout folder or credential choices the user changed and has not saved, the dialog stays and
+///    asks once whether to discard them, naming which ([`HostSettingsDialog::ask_discard`]).
 /// 4. Otherwise the dialog closes.
 fn dismissed(
     dialog: &WeakEntity<HostSettingsDialog>,
@@ -240,17 +251,23 @@ fn dismissed(
     let Some(dialog) = dialog.upgrade() else {
         return Dismissal::Close;
     };
-    let (editing, saving, by_close, unsaved_credentials) = {
+    let (editing, saving, by_close, unsaved) = {
         let dialog = dialog.read(cx);
         let field_saving = dialog
             .editing
             .is_some_and(|field| dialog.input(field).draft().is_saving());
         let section = dialog.credentials.as_ref().map(|section| section.read(cx));
+        let folder = dialog.checkout.read(cx).edit_state();
         (
-            dialog.editing,
-            field_saving || section.is_some_and(|section| section.saving()),
+            dialog.editing.filter(|_| dialog.page == Page::Connection),
+            field_saving
+                || folder == EditState::Saving
+                || section.is_some_and(|section| section.saving()),
             dialog.closing.get(),
-            section.is_some_and(|section| section.unsaved(cx)),
+            Unsaved {
+                checkouts: folder == EditState::Dirty,
+                credentials: section.is_some_and(|section| section.unsaved(cx)),
+            },
         )
     };
     dialog.read(cx).closing.set(false);
@@ -262,11 +279,72 @@ fn dismissed(
         dialog.update(cx, |dialog, cx| dialog.leave_editor(&mark, window, cx));
         return Dismissal::Stay;
     }
-    if unsaved_credentials {
-        dialog.update(cx, |dialog, cx| dialog.ask_discard(window, cx));
+    if unsaved.any() {
+        dialog.update(cx, |dialog, cx| dialog.ask_discard(unsaved, window, cx));
         return Dismissal::Stay;
     }
     Dismissal::Close
+}
+
+/// Which pages hold unsaved drafts a dismissal would drop: what [`HostSettingsDialog::ask_discard`] names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Unsaved {
+    /// The checkout folder field holds a typed folder that is not saved.
+    checkouts: bool,
+    /// The Credentials section holds changed choices that are not saved.
+    credentials: bool,
+}
+
+impl Unsaved {
+    /// Whether a dismissal has a draft to ask about at all.
+    fn any(self) -> bool {
+        self.checkouts || self.credentials
+    }
+
+    /// The question's title, naming what a Discard drops.
+    fn title(self) -> &'static str {
+        match (self.checkouts, self.credentials) {
+            (true, false) => "Discard checkout folder changes?",
+            (false, _) => DISCARD_TITLE,
+            (true, true) => "Discard checkout folder and credential changes?",
+        }
+    }
+
+    /// The question's line: what is unsaved, and that Discard keeps what the host has stored.
+    fn line(self) -> &'static str {
+        match (self.checkouts, self.credentials) {
+            (true, false) => {
+                "You have unsaved checkout folder changes. Discarding closes Host settings and keeps this host's \
+                 current checkout folder."
+            }
+            (false, _) => {
+                "You have unsaved credential changes. Discarding closes Host settings and keeps this host's current \
+                 credentials."
+            }
+            (true, true) => {
+                "You have unsaved checkout folder and credential changes. Discarding closes Host settings and keeps \
+                 this host's current checkout folder and credentials."
+            }
+        }
+    }
+
+    /// The hover help of the question's Discard and Keep editing.
+    fn answers_help(self) -> (&'static str, &'static str) {
+        match (self.checkouts, self.credentials) {
+            (true, false) => (
+                "Close Host settings without saving checkout folder changes",
+                "Stay in Host settings with these changes",
+            ),
+            (false, _) => (
+                "Close Host settings without saving the credential choices",
+                "Stay in Host settings with these credential choices",
+            ),
+            (true, true) => (
+                "Close Host settings without saving checkout folder or credential changes",
+                "Stay in Host settings with these changes",
+            ),
+        }
+    }
 }
 
 // ---- Connection: the destination and the alias ----------------------------------------------------------------------
@@ -527,12 +605,98 @@ fn appearance_command(host: i64, choice: (HostIcon, HostColor)) -> Result<Comman
     ))
 }
 
+// ---- Pages ---------------------------------------------------------------------------------------------------------
+
+/// One of the dialog's sections, shown one at a time as a page beside the sidebar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Page {
+    Connection,
+    Appearance,
+    Checkouts,
+    Permissions,
+    Credentials,
+}
+
+impl Page {
+    /// Every page, in the old dialog's section order, which the sidebar keeps (R-MQYRV puts Checkouts between
+    /// Appearance and Permissions; R-G8CKR puts Credentials after Permissions).
+    const ALL: [Page; 5] = [
+        Page::Connection,
+        Page::Appearance,
+        Page::Checkouts,
+        Page::Permissions,
+        Page::Credentials,
+    ];
+
+    /// Its stable key, which its sidebar button's and its content's element ids are built from.
+    fn key(self) -> &'static str {
+        match self {
+            Page::Connection => "connection",
+            Page::Appearance => "appearance",
+            Page::Checkouts => "checkouts",
+            Page::Permissions => "permissions",
+            Page::Credentials => "credentials",
+        }
+    }
+
+    /// The section's name, on its sidebar button and its page heading: the old section titles.
+    fn label(self) -> &'static str {
+        match self {
+            Page::Connection => "Connection",
+            Page::Appearance => "Appearance",
+            Page::Checkouts => "Checkouts",
+            Page::Permissions => "Permissions",
+            Page::Credentials => "Credentials",
+        }
+    }
+
+    /// The tile's glyph, Settings' own glyph where Settings has the same kind of page.
+    fn icon(self) -> Icon {
+        match self {
+            Page::Connection => Icon::Hosts,
+            Page::Appearance => Icon::Appearance,
+            Page::Checkouts => Icon::Branch,
+            Page::Permissions => Icon::AgentTrust,
+            Page::Credentials => Icon::Lock,
+        }
+    }
+
+    /// The tile's hue, from Settings' group for the same kind of page: where sessions run for the host and its
+    /// checkouts, agents for what agents may do, general for the rest.
+    fn hue(self, palette: &Palette) -> theme::Token {
+        match self {
+            Page::Connection | Page::Checkouts => palette.settings_placement(),
+            Page::Permissions => palette.settings_agents(),
+            Page::Appearance | Page::Credentials => palette.settings_general(),
+        }
+    }
+
+    /// Whether a host of `kind` has this section: Appearance where the kind supports it (R-G6A1Q), Credentials where it
+    /// offers them, every other section everywhere.
+    fn offered(self, kind: HostKind) -> bool {
+        match self {
+            Page::Appearance => kind.supports_appearance(),
+            Page::Credentials => kind.offers_credentials(),
+            Page::Connection | Page::Checkouts | Page::Permissions => true,
+        }
+    }
+}
+
 // ---- The dialog ------------------------------------------------------------------------------------------------------
 
-/// The open dialog: which host it edits, each setting's draft and focus handle, and its layer.
+/// The open dialog: which host it edits, the page shown, each setting's draft and focus handle, and its layer.
 pub(crate) struct HostSettingsDialog {
     /// The host's registry id. Fixed for the dialog's life.
     host: i64,
+    /// The page shown beside the sidebar. Connection at opening; not kept between openings.
+    page: Page,
+    /// The shown page's body, which starts at its top on every switch.
+    page_scroll: ScrollHandle,
+    /// What the Checkouts footer's Discard and Save were last drawn offering: the folder's edit revision (its typed
+    /// value and the load it is compared against), and whether Discard was drawn and Save busy. A press acts only on
+    /// that revision once the window presented it (R-G9KB0), so an edit since, or a press held across a page switch,
+    /// does nothing.
+    checkout_frame: ActionFrame<(u64, u64), (bool, bool)>,
     /// The field whose editor is open, if any.
     editing: Option<Field>,
     /// The destination's and the alias's fields, each made afresh from the stored value when its Edit opens it.
@@ -552,7 +716,8 @@ pub(crate) struct HostSettingsDialog {
     /// One per [`Permission`], by [`Permission::index`].
     switches: Vec<Switch>,
     /// The Checkouts section's folder field, a view of its own made with the dialog, so its read of the host's folder
-    /// is sent as the dialog opens and its answer reaches only this opening.
+    /// is sent as the dialog opens and its answer reaches only this opening. It lives as long as the dialog, whichever
+    /// page is shown, so its draft, save and outcome line are there again on return to Checkouts.
     checkout: Entity<CheckoutField>,
     /// The control here whose press sent nothing last because another save held the host's key (a field's Save, the
     /// picker, a permission). The folder field, a view of its own, keeps its own.
@@ -564,7 +729,7 @@ pub(crate) struct HostSettingsDialog {
     /// Set right after the layer opens; what the close controls close.
     layer: Option<LayerId>,
     /// The Credentials section, made with the dialog on a host whose kind offers it ([`HostKind::offers_credentials`]);
-    /// a host's kind never changes, so it is there for the dialog's whole life or never.
+    /// a host's kind never changes, so it is there for the dialog's whole life or never, whichever page is shown.
     credentials: Option<Entity<credentials::HostCredentialsSection>>,
     /// Set by a close control just before it asks the layer manager to dismiss the dialog, so the dismissal hook can
     /// tell it from Escape ([`dismissed`]); the hook clears it. A cell, because the hook only reads the dialog: it runs
@@ -576,6 +741,9 @@ pub(crate) struct HostSettingsDialog {
     discard_question: Option<LayerId>,
     /// The store's pushes, which an open field follows while untouched.
     _pushes: Subscription,
+    /// The folder field's and the Credentials section's changes, which the sidebar's unsaved dots and the footer read:
+    /// both are views of their own, so their redraws alone would not redraw the dialog.
+    _children: Vec<Subscription>,
 }
 
 impl HostSettingsDialog {
@@ -591,8 +759,29 @@ impl HostSettingsDialog {
         let pushes = cx.observe_in(store, window, |dialog, store, window, cx| {
             dialog.pushed(&store, window, cx)
         });
+        let checkout = cx.new(|cx| {
+            CheckoutField::folder(
+                FolderScope::Host(HostView::key(view.id)),
+                FOLDER_NOTE,
+                window,
+                cx,
+            )
+            .with_pinned_save()
+        });
+        let credentials = HostKind::of(view).offers_credentials().then(|| {
+            cx.new(|cx| credentials::HostCredentialsSection::new(view, store, window, cx))
+        });
+        let mut children = vec![cx.observe(&checkout, |_, _, cx| cx.notify())];
+        children.extend(
+            credentials
+                .iter()
+                .map(|section| cx.observe(section, |_, _, cx| cx.notify())),
+        );
         HostSettingsDialog {
             host: view.id,
+            page: Page::Connection,
+            page_scroll: ScrollHandle::new(),
+            checkout_frame: ActionFrame::default(),
             editing: None,
             destination: Self::field_input(Field::Destination, view, window, cx),
             alias: Self::field_input(Field::Alias, view, window, cx),
@@ -616,23 +805,15 @@ impl HostSettingsDialog {
                     focus: cx.focus_handle().tab_stop(true),
                 })
                 .collect(),
-            checkout: cx.new(|cx| {
-                CheckoutField::folder(
-                    FolderScope::Host(HostView::key(view.id)),
-                    FOLDER_NOTE,
-                    window,
-                    cx,
-                )
-            }),
+            checkout,
             layer: None,
-            credentials: HostKind::of(view).offers_credentials().then(|| {
-                cx.new(|cx| credentials::HostCredentialsSection::new(view, store, window, cx))
-            }),
+            credentials,
             closing: std::cell::Cell::new(false),
             discard_question: None,
             refused: Refused::default(),
             launch_refused: None,
             _pushes: pushes,
+            _children: children,
         }
     }
 
@@ -879,15 +1060,17 @@ impl HostSettingsDialog {
         }
     }
 
-    /// Ask whether to discard the Credentials section's unsaved choices, for a dismissal the hook held for them
-    /// ([`dismissed`], R-DBKX9). Keep editing (Cancel, and Escape on the question) leaves the dialog and every draft as
-    /// they were; Discard closes the dialog directly, past the hook, and the drafts go with it.
+    /// Ask whether to discard the unsaved checkout folder or credential choices `unsaved` names, for a dismissal the
+    /// hook held for them ([`dismissed`], R-DBKX9). Keep editing (Cancel, and Escape on the question) leaves the dialog
+    /// and every draft as they were; Discard closes the dialog directly, past the hook, and the drafts go with it. The
+    /// question names what was unsaved when it opened, and its answers act on that (R-CYFE7): Discard closes the dialog
+    /// whatever changed since.
     ///
     /// The question offers no Save, unlike the Settings and template editors' leave questions. What a save says
-    /// (whether the host received it, or why not) shows in the section, which a save-and-close would take away before
-    /// it could be read; Keep editing leaves the user one press from Save credentials instead. Focus starts on Keep
-    /// editing, since a discarded choice cannot be had back.
-    fn ask_discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// (whether the host received the credentials, or why not; why a folder was refused) shows on the page, which a
+    /// save-and-close would take away before it could be read; Keep editing leaves the user one press from the page's
+    /// Save instead. Focus starts on Keep editing, since a discarded draft cannot be had back.
+    fn ask_discard(&mut self, unsaved: Unsaved, window: &mut Window, cx: &mut Context<Self>) {
         // Defensive: never stack a second question over the first. No input is expected to get here while the question
         // is open: it is centered over a veil of its own (R-0WP18), so the veil takes presses on the close controls,
         // and Escape closes only the topmost layer (R-X7RG1), the question, as its Keep editing. Only code that
@@ -901,19 +1084,16 @@ impl HostSettingsDialog {
         let Some(layer) = self.layer else {
             return;
         };
+        let (discard_help, keep_help) = unsaved.answers_help();
         let question = Question::new(
-            DISCARD_TITLE,
-            Answer::new(
-                "Discard",
-                HoverHelp::tooltip("Close Host settings without saving the credential choices"),
-                Tier::Danger,
-            ),
+            unsaved.title(),
+            Answer::new("Discard", HoverHelp::tooltip(discard_help), Tier::Danger),
             (),
         )
-        .line(DISCARD_LINE)
+        .line(unsaved.line())
         .cancel_answer(Answer::new(
             "Keep editing",
-            HoverHelp::tooltip("Stay in Host settings with these credential choices"),
+            HoverHelp::tooltip(keep_help),
             Tier::Neutral,
         ))
         .starts_on_cancel();
@@ -928,6 +1108,149 @@ impl HostSettingsDialog {
             window,
             cx,
         );
+    }
+
+    /// Show `page`. Switching away from Connection cancels an open field whose save is not out, as Cancel would but
+    /// without moving focus (the user's press is on the sidebar), so Escape on another page never closes a field
+    /// nobody can see; a field whose save is out stays open until the save settles, which closes it on success. Only
+    /// leaving Connection cancels: a field whose save was refused while another page was shown keeps what was typed
+    /// through any further switches until the user is back on Connection to correct it. The new page's body starts at
+    /// its top.
+    fn show(&mut self, page: Page, cx: &mut Context<Self>) {
+        if page == self.page {
+            return;
+        }
+        if self.page == Page::Connection
+            && self
+                .editing
+                .is_some_and(|field| !self.input(field).draft().is_saving())
+        {
+            self.editing = None;
+            self.launch_refused = None;
+        }
+        self.page = page;
+        self.page_scroll.set_offset(gpui::Point::default());
+        cx.notify();
+    }
+
+    /// Save the folder the Checkouts footer showed: nothing when another page is shown now, or when the field's typed
+    /// value or its load changed since that footer was drawn (a fresh footer offers the new one).
+    fn save_checkouts(&mut self, shown: (u64, u64), window: &mut Window, cx: &mut Context<Self>) {
+        if self.page != Page::Checkouts {
+            return;
+        }
+        self.checkout.update(cx, |field, cx| {
+            if field.edit_revision() == shown {
+                field.save_from_settings(window, cx);
+            }
+        });
+    }
+
+    /// Discard the folder the Checkouts footer showed, under the same conditions as [`Self::save_checkouts`], and only
+    /// while it is unsaved: a save out belongs to the field that sent it.
+    fn discard_checkouts(&mut self, shown: (u64, u64), cx: &mut Context<Self>) {
+        if self.page != Page::Checkouts {
+            return;
+        }
+        self.checkout.update(cx, |field, cx| {
+            if field.edit_revision() == shown && field.edit_state() == EditState::Dirty {
+                field.discard(cx);
+            }
+        });
+    }
+
+    /// The footer's offer for the shown page: the page's name and its Discard and Save, while Checkouts or Credentials
+    /// is shown and holds unsaved or saving changes; `None` otherwise. A page not shown drops its snapshot, so a return
+    /// to it never reuses one the window presented before the user left.
+    fn page_answers(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<(&'static str, Vec<Button>)> {
+        let checkouts = (self.page == Page::Checkouts)
+            .then(|| self.checkout_answers(window, cx))
+            .flatten();
+        if self.page != Page::Checkouts {
+            self.checkout_frame.clear();
+        }
+        let page = self.page;
+        let dialog = cx.weak_entity();
+        // Asked at press time, as `save_checkouts` asks `self.page`: the section cannot see the dialog's page.
+        let still_shown = move |cx: &App| {
+            dialog
+                .upgrade()
+                .is_some_and(|dialog| dialog.read(cx).page == Page::Credentials)
+        };
+        let credentials = self.credentials.as_ref().and_then(|section| {
+            section.update(cx, |section, cx| {
+                if page == Page::Credentials {
+                    section.footer_answers(still_shown, window, cx)
+                } else {
+                    section.clear_footer();
+                    None
+                }
+            })
+        });
+        checkouts
+            .map(|answers| (Page::Checkouts.label(), answers))
+            .or(credentials.map(|answers| (Page::Credentials.label(), answers)))
+    }
+
+    /// The Checkouts footer's Discard and Save, mirroring Settings' page footer: Discard while the folder is unsaved,
+    /// and Save, busy while its save is out. The ids are this page's own (the field's own Save id, which the pinned
+    /// field no longer draws), so a press held across a page switch never lands on the Credentials page's buttons.
+    fn checkout_answers(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<Vec<Button>> {
+        let (state, revision) = {
+            let field = self.checkout.read(cx);
+            (field.edit_state(), field.edit_revision())
+        };
+        if state == EditState::Clean {
+            self.checkout_frame.clear();
+            return None;
+        }
+        let saving = state == EditState::Saving;
+        let action = self
+            .checkout_frame
+            .capture(revision, (!saving, saving), window);
+        let mut answers = Vec::new();
+        if !saving {
+            let (dialog, action) = (cx.weak_entity(), action.clone());
+            answers.push(
+                Button::new(
+                    "checkout-folder-discard",
+                    "Discard",
+                    HoverHelp::tooltip("Restore this host's saved checkout folder"),
+                    Role::Button,
+                )
+                .tier(Tier::Ghost)
+                .on_click(move |_, _, cx| {
+                    let Some(&shown) = action.shown() else {
+                        return;
+                    };
+                    let _ = dialog.update(cx, |dialog, cx| dialog.discard_checkouts(shown, cx));
+                }),
+            );
+        }
+        let dialog = cx.weak_entity();
+        answers.push(
+            Button::new(
+                "checkout-folder-save",
+                if saving { "Saving…" } else { "Save" },
+                HoverHelp::tooltip("Save the checkout folder for this host"),
+                Role::Button,
+            )
+            .accessible_name("Save")
+            .tier(Tier::Primary)
+            // Busy, not disabled, so a clicked Save keeps focus through its save (R-7P3DR).
+            .busy(saving)
+            .on_click(move |_, window, cx| {
+                let Some(&shown) = action.shown() else {
+                    return;
+                };
+                let _ = dialog.update(cx, |dialog, cx| dialog.save_checkouts(shown, window, cx));
+            }),
+        );
+        Some(answers)
     }
 
     /// The Credentials section, where the host offers it, for tests that drive or inspect it.
@@ -974,7 +1297,7 @@ fn on_dialog<E>(
 // ---- Drawing ---------------------------------------------------------------------------------------------------------
 
 impl Render for HostSettingsDialog {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
         let weak = cx.weak_entity();
         let close = Button::new(
@@ -989,32 +1312,27 @@ impl Render for HostSettingsDialog {
             move |_, window, cx| HostSettingsDialog::close(&weak, window, cx)
         });
         // Gone from the registry: the dialog closes as its subject goes, and until then shows nothing to change.
-        let (title, heading, tile, body): (Line, _, _, _) = match self.view(cx) {
+        let (title, heading, tile, body): (Line, _, _, AnyElement) = match self.view(cx) {
             Some(view) => {
                 let kind = HostKind::of(&view);
-                let mut sections = vec![self.connection(&view, kind, palette, cx)];
-                if kind.supports_appearance() {
-                    sections.push(self.appearance_section(&view, palette, cx));
-                }
-                // On every host kind, unlike Appearance (R-MQYRV).
-                sections.push(section(
-                    "checkouts",
-                    "Checkouts",
-                    false,
-                    vec![self.checkout.clone().into_any_element()],
+                let navigation = self.navigation(kind, window, cx);
+                let content = self.page_content(&view, kind, palette, cx);
+                let pane = frame::page_pane(
+                    "host-settings-body",
+                    self.page_heading(palette),
+                    content,
+                    &self.page_scroll,
                     palette,
-                ));
-                sections.push(self.permissions(&view, palette, cx));
-                // After Permissions, so Checkouts stays between Appearance and Permissions (R-MQYRV).
-                if let Some(credentials) = &self.credentials {
-                    sections.push(section(
-                        "credentials",
-                        "Credentials",
-                        false,
-                        vec![credentials.clone().into_any_element()],
-                        palette,
-                    ));
-                }
+                );
+                let body = div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .text_color(theme::color(palette.fg_0))
+                    .child(navigation)
+                    .child(pane)
+                    .into_any_element();
                 let tile = kind
                     .supports_appearance()
                     .then(|| host_mark(view.icon, view.color, px(TILE_MARK), palette));
@@ -1023,24 +1341,58 @@ impl Render for HostSettingsDialog {
                 let title = HostSentence::new("host-settings-title")
                     .text("Host settings · ")
                     .host(&display_name(&view));
-                (title.into(), Some(heading(&view, palette)), tile, sections)
+                (title.into(), Some(heading(&view, palette)), tile, body)
             }
-            None => ("Host settings".into(), None, None, Vec::new()),
+            None => ("Host settings".into(), None, None, div().into_any_element()),
         };
-        let note = if self.credentials.is_some() {
-            FOOTER_NOTE_WITH_CREDENTIALS
-        } else {
-            FOOTER_NOTE
+        let (unsaved, mut answers) = self
+            .page_answers(window, cx)
+            .map_or((None, Vec::new()), |(name, answers)| (Some(name), answers));
+        answers.push(close);
+        let frame = DialogFrame::new("host-settings", title, body, answers);
+        // A page with unsaved changes leads the footer with its name, as Settings' footer does, and its Discard and
+        // Save stand apart from Close; otherwise the note says which settings wait for Save.
+        let mut frame = match unsaved {
+            Some(name) => frame
+                .footer_lead(editing::unsaved_lead(
+                    "host-settings-unsaved",
+                    name,
+                    palette,
+                ))
+                .separate_close(),
+            None => frame.note(if self.credentials.is_some() {
+                FOOTER_NOTE_WITH_CREDENTIALS
+            } else {
+                FOOTER_NOTE
+            }),
         };
-        let body = div()
-            .flex()
-            .flex_col()
-            .gap(px(SECTION_RULE_PAD))
-            .text_color(theme::color(palette.fg_0))
-            .children(body);
-        let mut frame = DialogFrame::new("host-settings", title, body, vec![close])
-            .note(note)
+        // What the Credentials page's Save said (a refusal, the delivery result) is pinned above the footer's answers
+        // while that page is shown, so it is seen beside the Save that caused it however far the page is scrolled.
+        let outcome = self
+            .credentials
+            .as_ref()
+            .filter(|_| self.page == Page::Credentials)
+            .map(|section| section.read(cx).outcome_lines(cx))
+            .filter(|lines| !lines.is_empty());
+        if let Some(lines) = outcome {
+            // A stop of its own, since the lines hold no control: a long delivery warning beside the instruction to
+            // reopen can outgrow the region's share of a small window, and the keyboard must still reach its end
+            // (R-W4PPP).
+            frame = frame.notices_stop("Credential save result").notices(
+                div()
+                    .id("host-credentials-outcome")
+                    .flex()
+                    .flex_col()
+                    .gap(px(GROUP_GAP))
+                    .w_full()
+                    .min_w_0()
+                    .children(lines),
+            );
+        }
+        frame = frame
             .width(px(WIDTH))
+            .fixed_height(px(HEIGHT))
+            .split_body()
             .close(
                 "Close host settings",
                 HoverHelp::tooltip(CLOSE_HELP),
@@ -1057,8 +1409,174 @@ impl Render for HostSettingsDialog {
     }
 }
 
+// ---- Drawing: the sidebar and the page heading ----------------------------------------------------------------------
+
 impl HostSettingsDialog {
-    /// SSH hosts can edit the address and its trust policy. Every host can change its alias.
+    /// The section sidebar: one button per section the host's kind offers, in [`Page::ALL`]'s order, in a list that
+    /// scrolls on its own when the window is too short for it. Unlike Settings' sidebar it has no search field and no
+    /// group headings: five sections need neither.
+    fn navigation(
+        &self,
+        kind: HostKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let palette = theme::palette(cx);
+        let scroll = scroll_handle("host-settings-navigation-scroll".into(), window, cx);
+        let buttons: Vec<_> = Page::ALL
+            .into_iter()
+            .filter(|page| page.offered(kind))
+            .map(|page| self.page_button(page, palette, cx))
+            .collect();
+        let list = div()
+            .id("host-settings-navigation-region")
+            .debug_selector(|| "host-settings-navigation-region".into())
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .px(px(3.))
+            .pb(px(4.))
+            .overflow_y_scroll()
+            .children(buttons);
+        div()
+            .id("host-settings-sections")
+            .role(Role::Navigation)
+            .aria_label("Host settings sections")
+            .flex_none()
+            .w(px(frame::SIDEBAR_WIDTH))
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .p(px(8.))
+            .bg(theme::color(palette.bg_1))
+            .border_r_1()
+            .border_color(theme::color(palette.border_dim))
+            .child(focus::scroll_region(
+                scroll_from_controls(list, &scroll),
+                &scroll,
+            ))
+            .into_any_element()
+    }
+
+    /// `page`'s sidebar button, as Settings draws its own: the section's tile and name, pressed while shown, and the
+    /// unsaved dot while the page holds unsaved or saving changes ([`Self::page_edited`]), which its accessible name
+    /// says too.
+    fn page_button(&self, page: Page, palette: &Palette, cx: &Context<Self>) -> Button {
+        let weak = cx.weak_entity();
+        let selected = page == self.page;
+        let edited = self.page_edited(page, cx);
+        let content = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(px(7.))
+            .child(frame::tile(
+                page.icon(),
+                page.hue(palette),
+                page.hue(palette),
+                false,
+                selected,
+                palette,
+            ))
+            .child(div().flex_1().min_w_0().truncate().child(page.label()))
+            .children(edited.then(|| editing::dot(selected, palette)));
+        Button::new(
+            format!("host-settings-section-{}", page.key()),
+            page.label(),
+            HoverHelp::tooltip(format!("Show {} settings", page.label())),
+            Role::Button,
+        )
+        .tier(Tier::Nav)
+        .pressed(selected)
+        .content(content)
+        .when(edited, |button| {
+            button.accessible_name(format!("{} (unsaved changes)", page.label()))
+        })
+        .on_click(move |_, _, cx| {
+            let _ = weak.update(cx, |dialog, cx| dialog.show(page, cx));
+        })
+    }
+
+    /// Whether `page` holds changes the user has not saved, or a save still out: the folder field's draft on Checkouts
+    /// and the credential choices on Credentials. The other pages save as you make each change, so they never do.
+    fn page_edited(&self, page: Page, cx: &App) -> bool {
+        match page {
+            Page::Checkouts => self.checkout.read(cx).edit_state() != EditState::Clean,
+            Page::Credentials => self
+                .credentials
+                .as_ref()
+                .is_some_and(|section| section.read(cx).edited(cx)),
+            Page::Connection | Page::Appearance | Page::Permissions => false,
+        }
+    }
+
+    /// The shown page's heading, pinned above its body: the section's large tile and its name. It carries no
+    /// description and no scope line: every setting here is this host's, which the dialog's own header already says.
+    fn page_heading(&self, palette: &Palette) -> AnyElement {
+        let page = self.page;
+        frame::heading_band(&self.page_scroll, palette)
+            .items_center()
+            .gap(px(12.))
+            .child(frame::tile(
+                page.icon(),
+                page.hue(palette),
+                page.hue(palette),
+                true,
+                false,
+                palette,
+            ))
+            .child(
+                div()
+                    .id("host-settings-heading")
+                    .debug_selector(|| "host-settings-heading".into())
+                    .role(Role::Heading)
+                    .aria_label(page.label())
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(16.))
+                    .line_height(px(20.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(page.label()),
+            )
+            .into_any_element()
+    }
+}
+
+// ---- Drawing: the pages ---------------------------------------------------------------------------------------------
+
+impl HostSettingsDialog {
+    /// The shown page's body: one section group holding that page's cards.
+    fn page_content(
+        &self,
+        view: &HostView,
+        kind: HostKind,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
+        match self.page {
+            Page::Connection => vec![self.connection(view, kind, palette, cx)],
+            Page::Appearance => vec![self.appearance_section(view, palette, cx)],
+            Page::Checkouts => vec![self.checkouts(cx)],
+            Page::Permissions => vec![self.permissions(view, palette, cx)],
+            // The section draws its own cards and outcome lines (its module docs).
+            Page::Credentials => self
+                .credentials
+                .iter()
+                .map(|credentials| {
+                    section(
+                        Page::Credentials,
+                        vec![credentials.clone().into_any_element()],
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    /// Connection, one card: SSH hosts can edit the address and its trust policy. Every host can change its alias.
     fn connection(
         &self,
         view: &HostView,
@@ -1074,11 +1592,16 @@ impl HostSettingsDialog {
         if kind.edits_destination() {
             rows.push(self.tailscale_row(view, palette, cx));
         }
-        section("connection", "Connection", true, rows, palette)
+        section(
+            Page::Connection,
+            vec![card::rows(rows, cx).into_any_element()],
+        )
     }
 
-    /// A refused toggle returns to the pushed route and shows the reason on its own row.
+    /// The Tailscale switch as a full card row with its help, as Settings draws a switch. A refused toggle returns to
+    /// the pushed route and shows the reason on its own row.
     fn tailscale_row(&self, view: &HostView, palette: &Palette, cx: &Context<Self>) -> AnyElement {
+        const LABEL: &str = "Tailscale host";
         const HELP: &str = "Connect through Tailscale and verify the host's advertised SSH key instead of using \
                            ~/.ssh/known_hosts. Changing this setting reconnects the host.";
         let weak = cx.weak_entity();
@@ -1088,25 +1611,20 @@ impl HostSettingsDialog {
             .gap(px(GROUP_GAP))
             .min_w_0()
             .child(
-                div()
-                    .text_size(px(LABEL_TEXT))
-                    .line_height(px(LABEL_LINE_HEIGHT))
-                    .child(
-                        Checkbox::new(
-                            TAILSCALE_SWITCH,
-                            "Tailscale host",
-                            HoverHelp::tooltip(HELP),
-                            Role::Switch,
-                        )
-                        .switch()
-                        .checked(shown(&self.tailscale.draft, view.tailscale))
-                        .focus(&self.tailscale.focus)
-                        .on_toggle(move |on, _, cx| {
-                            let _ = weak.update(cx, |dialog, cx| dialog.toggle_tailscale(on, cx));
-                        }),
-                    ),
+                Checkbox::new(
+                    TAILSCALE_SWITCH,
+                    LABEL,
+                    HoverHelp::tooltip(HELP),
+                    Role::Switch,
+                )
+                .switch()
+                .checked(shown(&self.tailscale.draft, view.tailscale))
+                .focus(&self.tailscale.focus)
+                .on_toggle(move |on, _, cx| {
+                    let _ = weak.update(cx, |dialog, cx| dialog.toggle_tailscale(on, cx));
+                })
+                .content(card::switch_copy(LABEL, HELP, cx)),
             )
-            .child(help(HELP, palette))
             .children(self.tailscale.draft.refusal().map(|refusal| {
                 failure_line("host-settings-tailscale-error".into(), refusal, palette)
             }))
@@ -1287,7 +1805,8 @@ impl HostSettingsDialog {
             .into_any_element()
     }
 
-    /// Appearance: the picker ([`appearance`]), its refusal line, and the line saying why a press sent nothing.
+    /// Appearance, one card: the picker's rows ([`appearance`]), then its refusal line and the line saying why a press
+    /// sent nothing.
     fn appearance_section(
         &self,
         view: &HostView,
@@ -1295,77 +1814,127 @@ impl HostSettingsDialog {
         cx: &Context<Self>,
     ) -> AnyElement {
         let weak = cx.weak_entity();
-        let mut children = appearance::picker(
+        let picker = appearance::picker(
             shown(&self.appearance, (view.icon, view.color)),
             move |choice, _, cx| {
                 let _ = weak.update(cx, |dialog, cx| dialog.choose(choice, cx));
             },
             palette,
         );
+        let mut children = vec![card::rows(picker, cx).into_any_element()];
         children.extend(self.appearance.refusal().map(|refusal| {
             failure_line(format!("{APPEARANCE}-error").into(), refusal, palette).into_any_element()
         }));
         children.extend(self.refused.line(APPEARANCE, |id, text| {
             failure_line(id.into(), &HostText::from_host(text), palette).into_any_element()
         }));
-        section("appearance", "Appearance", false, children, palette)
+        section(Page::Appearance, children)
     }
 
-    /// Permissions: each switch with its help and, after a refused save, the helm's words, then the line saying why a
-    /// press sent nothing.
+    /// Checkouts: Settings' "New checkouts" card over the host's folder field, with Use default on the card's heading
+    /// while the host has a folder of its own ([`CheckoutField::use_default_button`]). The field's Save is the
+    /// footer's ([`Self::checkout_answers`]).
+    fn checkouts(&self, cx: &Context<Self>) -> AnyElement {
+        let use_default = self
+            .checkout
+            .read(cx)
+            .use_default_button(self.checkout.downgrade())
+            .map(IntoElement::into_any_element);
+        let card = div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(card::heading("New checkouts", None, use_default, cx))
+            .child(card::rows([self.checkout.clone()], cx));
+        section(Page::Checkouts, vec![card.into_any_element()])
+    }
+
+    /// Permissions, two cards: what agents may start and run on this host, then which links they may open. The
+    /// switches keep [`Permission::ALL`]'s order across the two.
     fn permissions(&self, view: &HostView, palette: &Palette, cx: &Context<Self>) -> AnyElement {
+        let group = |title: &'static str, permissions: &[Permission]| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(card::heading(title, None, None, cx))
+                .child(card::rows(
+                    permissions
+                        .iter()
+                        .map(|&permission| self.permission_row(permission, view, palette, cx)),
+                    cx,
+                ))
+                .into_any_element()
+        };
+        section(
+            Page::Permissions,
+            vec![
+                group(
+                    "Sessions & commands",
+                    &[
+                        Permission::Yolo,
+                        Permission::OwnSessions,
+                        Permission::Commands,
+                    ],
+                ),
+                group("Links", &[Permission::Links, Permission::LocalLinks]),
+            ],
+        )
+    }
+
+    /// One permission as a full card row: the switch with its title and help, then, after a refused save, the helm's
+    /// words, and the line saying why a press sent nothing.
+    fn permission_row(
+        &self,
+        permission: Permission,
+        view: &HostView,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let switch_on = |permission: Permission| {
             shown(
                 &self.switches[permission.index()].draft,
                 permission.stored(view),
             )
         };
-        let groups = Permission::ALL
-            .iter()
-            .map(|&permission| {
-                let weak = cx.weak_entity();
-                let switch = &self.switches[permission.index()];
-                let failure = switch.draft.refusal().map(|refusal| {
-                    failure_line(
-                        SharedString::from(format!("{}-error", permission.id())),
-                        refusal,
-                        palette,
-                    )
-                });
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(GROUP_GAP))
-                    .min_w_0()
-                    .child(
-                        div()
-                            .text_size(px(LABEL_TEXT))
-                            .line_height(px(LABEL_LINE_HEIGHT))
-                            .child(
-                                Checkbox::new(
-                                    permission.id(),
-                                    permission.label(),
-                                    HoverHelp::tooltip(permission.tooltip()),
-                                    Role::Switch,
-                                )
-                                .switch()
-                                .checked(switch_on(permission))
-                                .focus(&switch.focus)
-                                .on_toggle(move |on, _, cx| {
-                                    let _ = weak
-                                        .update(cx, |dialog, cx| dialog.toggle(permission, on, cx));
-                                }),
-                            ),
-                    )
-                    .child(help(permission.help(switch_on), palette))
-                    .children(failure)
-                    .children(self.refused.line(&permission.id(), |id, text| {
-                        failure_line(id.into(), &HostText::from_host(text), palette)
-                    }))
-                    .into_any_element()
-            })
-            .collect();
-        section("permissions", "Permissions", false, groups, palette)
+        let weak = cx.weak_entity();
+        let switch = &self.switches[permission.index()];
+        let failure = switch.draft.refusal().map(|refusal| {
+            failure_line(
+                SharedString::from(format!("{}-error", permission.id())),
+                refusal,
+                palette,
+            )
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(GROUP_GAP))
+            .min_w_0()
+            .child(
+                Checkbox::new(
+                    permission.id(),
+                    permission.label(),
+                    HoverHelp::tooltip(permission.tooltip()),
+                    Role::Switch,
+                )
+                .switch()
+                .checked(switch_on(permission))
+                .focus(&switch.focus)
+                .on_toggle(move |on, _, cx| {
+                    let _ = weak.update(cx, |dialog, cx| dialog.toggle(permission, on, cx));
+                })
+                .content(card::switch_copy(
+                    permission.label(),
+                    permission.help(switch_on),
+                    cx,
+                )),
+            )
+            .children(failure)
+            .children(self.refused.line(&permission.id(), |id, text| {
+                failure_line(id.into(), &HostText::from_host(text), palette)
+            }))
+            .into_any_element()
     }
 }
 
@@ -1411,36 +1980,18 @@ fn heading(view: &HostView, palette: &Palette) -> Div {
         )
 }
 
-/// A section (`.host-settings-section`): its small title, then `children`, 14 pixels apart. A section after the first
-/// (`first` false) sits under a rule.
-fn section(
-    key: &'static str,
-    title: &'static str,
-    first: bool,
-    children: Vec<AnyElement>,
-    palette: &Palette,
-) -> AnyElement {
+/// A page's section group: `children` (its cards and outcome lines) 14 pixels apart, a group named after the page
+/// under `host-settings-<key>`, which tests and the test bridge find. Its title is the pinned page heading, so it
+/// draws none of its own.
+fn section(page: Page, children: Vec<AnyElement>) -> AnyElement {
     div()
-        .id(SharedString::from(format!("host-settings-{key}")))
+        .id(SharedString::from(format!("host-settings-{}", page.key())))
         .role(Role::Group)
-        .aria_label(title)
+        .aria_label(page.label())
         .flex()
         .flex_col()
         .gap(px(SECTION_GAP))
         .min_w_0()
-        .when(!first, |section| {
-            section
-                .pt(px(SECTION_RULE_PAD))
-                .border_t_1()
-                .border_color(theme::color(palette.border_dim))
-        })
-        .child(
-            div()
-                .text_size(px(SECTION_TITLE))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(theme::color(palette.fg_1))
-                .child(title),
-        )
         .children(children)
         .into_any_element()
 }

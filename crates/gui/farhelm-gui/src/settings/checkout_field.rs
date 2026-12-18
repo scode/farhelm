@@ -39,7 +39,7 @@ use farhelm_helm_client::{ApiPath, Method, PathError};
 use gpui::{
     AnyWindowHandle, App, Context, Div, ElementId, EventEmitter, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, px,
+    Styled as _, WeakEntity, Window, div, px,
 };
 
 use super::Refused;
@@ -270,7 +270,8 @@ pub struct CheckoutField {
     /// The words under the field: the caller's for a folder (the old field's `note`), the old wording for the command.
     note: SharedString,
     input: DraftInput,
-    /// Settings places Save in the dialog footer. The launcher and host settings keep the field's own buttons.
+    /// Settings and host settings place Save in their dialog footer, and host settings draws Use default itself
+    /// ([`Self::use_default_button`]). The launcher keeps the field's own buttons.
     pinned_save: bool,
     pub(super) save_receipt: super::editing::SaveReceipt,
     /// Whether the latest read completed successfully. A pending read or a failure locks the field and both saves.
@@ -400,7 +401,8 @@ impl CheckoutField {
         cx.notify();
     }
 
-    /// Put the field's Save in Settings' footer while keeping its Retry and its outcomes beside the input.
+    /// Put the field's Save in the owner's footer (Settings', host settings') while keeping its Retry and its outcomes
+    /// beside the input. Use default goes too; an owner whose scope offers it draws [`Self::use_default_button`].
     pub(crate) fn with_pinned_save(mut self) -> Self {
         self.pinned_save = true;
         self
@@ -430,6 +432,36 @@ impl CheckoutField {
     pub(crate) fn discard(&mut self, cx: &mut Context<Self>) {
         self.input.discard(self.window, cx);
         cx.notify();
+    }
+
+    /// Use default for an owner that pins Save in its own footer ([`Self::with_pinned_save`]) and so draws Use default
+    /// itself, beside the field's card heading: host settings does (R-MQYRV keeps Use default offered while the host
+    /// has a folder of its own). `None` wherever the field's own buttons would not offer it: before a pinned owner, for
+    /// a scope with no default to fall back to, while the host has no folder of its own, and while the read has failed
+    /// (Retry then takes the field's attention). The button clears only the override this load showed
+    /// ([`Self::save`] checks the read generation), so a press on a frame drawn before a fresh read does nothing.
+    pub(crate) fn use_default_button(&self, field: WeakEntity<Self>) -> Option<Button> {
+        (self.pinned_save
+            && self.unreadable.is_none()
+            && self.target.offers_default()
+            && self.has_override)
+            .then(|| self.use_default(field))
+    }
+
+    /// The Use default button, acting on the load it is drawn for.
+    fn use_default(&self, field: WeakEntity<Self>) -> Button {
+        let shown_read = self.read_generation;
+        Button::new(
+            format!("{}-use-default", self.target.words().id),
+            "Use default",
+            HoverHelp::tooltip("Use the default checkout folder from Settings → Checkouts"),
+            Role::Button,
+        )
+        .tier(Tier::Neutral)
+        .busy(!self.loaded || self.input.draft().is_saving())
+        .on_click(move |_, window, cx| {
+            let _ = field.update(cx, |field, cx| field.save(true, shown_read, window, cx));
+        })
     }
 
     /// The footer acts on the current load. Unlike a field-local button, it cannot clear a host override.
@@ -617,23 +649,7 @@ impl Render for CheckoutField {
                 }),
             );
             if self.target.offers_default() && self.has_override {
-                let weak = weak.clone();
-                buttons.push(
-                    Button::new(
-                        id("use-default"),
-                        "Use default",
-                        HoverHelp::tooltip(
-                            "Use the default checkout folder from Settings → Checkouts",
-                        ),
-                        Role::Button,
-                    )
-                    .tier(Tier::Neutral)
-                    .busy(!self.loaded || saving)
-                    .on_click(move |_, window, cx| {
-                        let _ =
-                            weak.update(cx, |field, cx| field.save(true, shown_read, window, cx));
-                    }),
-                );
+                buttons.push(self.use_default(weak.clone()));
             }
         }
 

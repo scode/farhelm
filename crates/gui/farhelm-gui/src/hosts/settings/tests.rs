@@ -1,7 +1,8 @@
 //! Tests of the host settings dialog over the helm client's fake: where focus starts and returns, what each permission
 //! switch, the destination and alias editors, the appearance picker, the checkout folder and an SSH host's Credentials
-//! section send, what a refusal leaves on screen, the destination's wait for a session launch, where the keyboard can go
-//! while a save is out, and when a close is held or asks first (a save out, an open field, unsaved credential choices).
+//! section send, what a refusal leaves on screen, the destination's wait for a session launch, where the keyboard can
+//! go while a save is out, and when a close is held or asks first (a save out, an open field, unsaved credential
+//! choices).
 //!
 //! The dialog is opened the way the user opens it: a click on a Hosts panel row's toggle, then on the menu's Settings.
 //! The hosts are the reference screens' three (the local host as 1, `build-box` at `dev@build-box` as 2, `gpu-1` as
@@ -27,7 +28,7 @@ use farhelm_proto::ui_channel::{
 use gpui::{DriverNode, Entity, TestAppContext, Toggled, VisualTestContext, px, size};
 use serde_json::{Value, json};
 
-use super::{DISCARD_TITLE, FOLDER_NOTE, Field, HostSettingsDialog};
+use super::{DISCARD_TITLE, FOLDER_NOTE, Field, HostSettingsDialog, Page};
 use crate::focus;
 use crate::hosts::offers::HostKind;
 use crate::hosts::tests::{
@@ -76,8 +77,8 @@ fn open_with_folder(
     open_with_catalog(helm, cx, toggle, folder, json!([]));
 }
 
-/// [`open_with_folder`] with `catalog` as the credential catalog's answer where the host offers Credentials. The opening
-/// sends exactly the folder's read, then the catalog's read exactly when the host's kind offers Credentials
+/// [`open_with_folder`] with `catalog` as the credential catalog's answer where the host offers Credentials. The
+/// opening sends exactly the folder's read, then the catalog's read exactly when the host's kind offers Credentials
 /// ([`HostKind::offers_credentials`]). The expectation comes from the host as the store lists it, not from the dialog
 /// under test, so a dialog that read the catalog for the wrong kind of host fails here.
 fn open_with_catalog(
@@ -119,6 +120,67 @@ fn open_with_catalog(
         helm.reply(read.id, 200, Some(catalog));
     }
     settle(cx);
+}
+
+/// The sidebar button that shows `page`.
+fn page_button(page: Page) -> &'static str {
+    match page {
+        Page::Connection => "host-settings-section-connection",
+        Page::Appearance => "host-settings-section-appearance",
+        Page::Checkouts => "host-settings-section-checkouts",
+        Page::Permissions => "host-settings-section-permissions",
+        Page::Credentials => "host-settings-section-credentials",
+    }
+}
+
+/// Show `page` the way the user does, with a click on its sidebar button, and check that the dialog now shows it. Every
+/// test that reaches a control off Connection goes through here first, since only the shown page's controls are drawn.
+fn show(cx: &mut VisualTestContext, page: Page) {
+    click(cx, page_button(page));
+    assert_eq!(shown_page(cx), page, "the premise: {page:?} is shown");
+}
+
+/// Scroll the shown page's body so the control drawn under `id` lies whole inside it, as a user scrolls to reach it,
+/// and settle. The dialog is 600 pixels tall whatever the window, so a long page (Permissions, Credentials) scrolls,
+/// and a click at a control below the fold would land on whatever is drawn there instead.
+fn reveal(cx: &mut VisualTestContext, id: &'static str) {
+    crate::test_support::show_next_frame(cx);
+    let (body, at) = (bounds(cx, "host-settings-body"), bounds(cx, id));
+    let shift = if at.bottom() > body.bottom() {
+        body.bottom() - at.bottom()
+    } else if at.top() < body.top() {
+        body.top() - at.top()
+    } else {
+        return;
+    };
+    let dialog = dialog(cx);
+    cx.update(|_, cx| {
+        dialog.update(cx, |dialog, cx| {
+            let offset = dialog.page_scroll.offset();
+            dialog
+                .page_scroll
+                .set_offset(gpui::point(offset.x, offset.y + shift));
+            cx.notify();
+        })
+    });
+    settle(cx);
+    let (body, at) = (bounds(cx, "host-settings-body"), bounds(cx, id));
+    assert!(
+        at.top() >= body.top() && at.bottom() <= body.bottom(),
+        "the premise: {id} is in view: {at:?} in {body:?}"
+    );
+}
+
+/// [`reveal`] the control under `id`, then click it.
+fn click_shown(cx: &mut VisualTestContext, id: &'static str) {
+    reveal(cx, id);
+    click(cx, id);
+}
+
+/// The page the dialog opened last shows.
+fn shown_page(cx: &mut VisualTestContext) -> Page {
+    let dialog = dialog(cx);
+    cx.update(|_, cx| dialog.read(cx).page)
 }
 
 /// The dialog opened last, which must still be open.
@@ -226,8 +288,8 @@ type Stores = fn(&mut HostView);
 /// Why this matters: the old dialog put focus on its first editable setting, the destination's Edit, or the alias's on
 /// a host that has no destination to edit, so a keyboard user starts at the top. The helm's own machine has no SSH
 /// destination, so its dialog must not offer one. Specified: `build-box`'s settings, opened from its menu, hold focus
-/// on "Edit destination" and are named "Host settings · build-box"; the local host's draw no destination row and start on "Edit
-/// alias".
+/// on "Edit destination" and are named "Host settings · build-box"; the local host's draw no destination row and start
+/// on "Edit alias".
 #[gpui::test]
 fn focus_starts_on_the_first_edit(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_build_box(cx);
@@ -387,6 +449,7 @@ fn a_click_on_edit_focuses_its_field_under_the_macos_click_rule(cx: &mut TestApp
 #[gpui::test]
 fn each_permission_saves_its_own_route_and_field(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_build_box(cx);
+    show(cx, Page::Permissions);
     let table: [(&'static str, &str, &str, Stores); 5] = [
         (
             "host-yolo-without-asking",
@@ -422,7 +485,7 @@ fn each_permission_saves_its_own_route_and_field(cx: &mut TestAppContext) {
     let mut stored: Vec<Stores> = Vec::new();
     for (switch, route, field, change) in table {
         assert_eq!(on(cx, switch), Some(false), "{route}: the premise");
-        click(cx, switch);
+        click_shown(cx, switch);
         let (id, path, body) = one_command(&mut helm);
         assert_eq!(path, format!("/api/hosts/2/{route}"));
         assert_eq!(body, json!({ field: true }), "{route}: only its field");
@@ -445,11 +508,12 @@ fn each_permission_saves_its_own_route_and_field(cx: &mut TestAppContext) {
 
 /// Why this matters: R-ZAXXN and R-68T9A have a failed save reported and its attempted change discarded, and with no
 /// optimistic copy a switch that kept its refused value would claim a permission the helm does not hold. Specified: the
-/// YOLO switch shows on while its save is in flight; the helm's refusal puts it back off with the helm's words, escaped,
-/// in the line under it; the next save that succeeds takes the line away.
+/// YOLO switch shows on while its save is in flight; the helm's refusal puts it back off with the helm's words,
+/// escaped, in the line under it; the next save that succeeds takes the line away.
 #[gpui::test]
 fn a_refused_permission_shows_the_stored_value_and_the_helms_words(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_build_box(cx);
+    show(cx, Page::Permissions);
     let yolo = "host-yolo-without-asking";
     click(cx, yolo);
     let (id, _, _) = one_command(&mut helm);
@@ -473,11 +537,11 @@ fn a_refused_permission_shows_the_stored_value_and_the_helms_words(cx: &mut Test
 // ---- Connection ------------------------------------------------------------------------------------------------------
 
 /// Why this matters: the destination is where Farhelm dials the host, and the old flow keeps a refused draft in place
-/// with the helm's reason so the user can correct it, including the helm's answer that the change waits for a setup
-/// or Update running on the host. Specified: Edit swaps in a field holding the stored destination, with focus; what is
+/// with the helm's reason so the user can correct it, including the helm's answer that the change waits for a setup or
+/// Update running on the host. Specified: Edit swaps in a field holding the stored destination, with focus; what is
 /// typed goes as `POST /api/hosts/2/destination` `{"ssh": ...}`; a refusal keeps the field and the draft with the
-/// helm's words under the row, a 504 likewise; a save that succeeds closes the field with focus back on Edit, and the row
-/// shows the new destination.
+/// helm's words under the row, a 504 likewise; a save that succeeds closes the field with focus back on Edit, and the
+/// row shows the new destination.
 #[gpui::test]
 fn the_destination_saves_as_typed_and_a_refusal_stays_in_place(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_build_box(cx);
@@ -777,15 +841,15 @@ fn escape_while_a_save_is_in_flight_keeps_the_field_open(cx: &mut TestAppContext
     );
 }
 
-/// Why this matters: the close controls reach the dialog's dismissal hook (R-KB711), which tells them from Escape only by
-/// the dialog's `closing` mark. Escape over an open field closes the field (the old dialog's), while a close control has
-/// always closed the dialog past an open field; but neither may close it while the field's save is out, or the helm's
-/// refusal would have nowhere to show (R-DBKX9, R-0GZCQ). A mark left set, or never set, would swap the two behaviors:
-/// one never set lets Close stop at the open field, and one left set by a close the hook held makes the next Escape
-/// close the dialog past an open field. Specified: with the destination's field open and no save out, the footer's
-/// Close closes the dialog; reopened, with the field's save of a typed destination out, the header's close control and
-/// the footer's Close each send nothing and leave the dialog and the field open; once the helm answers, Escape in the
-/// reopened field closes only the field, and then the footer's Close closes the dialog.
+/// Why this matters: the close controls reach the dialog's dismissal hook (R-KB711), which tells them from Escape only
+/// by the dialog's `closing` mark. Escape over an open field closes the field (the old dialog's), while a close control
+/// has always closed the dialog past an open field; but neither may close it while the field's save is out, or the
+/// helm's refusal would have nowhere to show (R-DBKX9, R-0GZCQ). A mark left set, or never set, would swap the two
+/// behaviors: one never set lets Close stop at the open field, and one left set by a close the hook held makes the next
+/// Escape close the dialog past an open field. Specified: with the destination's field open and no save out, the
+/// footer's Close closes the dialog; reopened, with the field's save of a typed destination out, the header's close
+/// control and the footer's Close each send nothing and leave the dialog and the field open; once the helm answers,
+/// Escape in the reopened field closes only the field, and then the footer's Close closes the dialog.
 #[gpui::test]
 fn the_close_controls_pass_an_open_field_but_not_its_save(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_build_box(cx);
@@ -850,32 +914,23 @@ fn the_close_controls_pass_an_open_field_but_not_its_save(cx: &mut TestAppContex
 
 /// Why this matters: every control in the dialog saves under the host's one key and none is drawn unavailable while
 /// another save runs, so each must say why its press sent nothing, in the place its own refusal would show. Specified:
-/// with the YOLO switch's save in flight, the alias field's Save sends nothing and draws Settings' busy line
-/// ([`Refused::WORDS`], "Not saved: another operation was in progress. Try again.") under the alias row, with the field
-/// still open; a click on Rocket sends nothing, keeps Cloud pressed and moves the line under the picker; a second click
-/// on YOLO, whose own save is in flight, moves it under the switch; the folder field's Use default, a view of its own,
-/// draws the line under the field too; once that save is answered, the alias Save sends and no line is left in the
-/// dialog's own controls.
+/// with the YOLO switch's save in flight, a click on Rocket on the Appearance page sends nothing, keeps Cloud pressed
+/// and draws Settings' busy line ([`Refused::WORDS`], "Not saved: another operation was in progress. Try again.")
+/// under the picker; a second click on YOLO, whose own save is in flight, moves the line under the switch, and
+/// Appearance no longer shows it; the folder field's Use default, a view of its own, draws the line under the field
+/// too; the alias field's Save sends nothing and draws the line under the alias row, with the field still open; once
+/// YOLO's save is answered, the alias Save sends and takes the line away.
 #[gpui::test]
 fn a_press_during_another_save_on_the_host_says_why_it_sent_nothing(cx: &mut TestAppContext) {
     let (mut helm, cx) =
         open_build_box_with_folder(cx, json!({ "root": "/srv/box", "default": null }));
     let yolo = "host-yolo-without-asking";
+    show(cx, Page::Permissions);
     click(cx, yolo);
     let (id, _, _) = one_command(&mut helm);
     assert_eq!(host_work(cx), Some(Work::Save), "the premise: in flight");
 
-    click(cx, "host-settings-edit-alias");
-    select_all_text(cx);
-    keys(cx, "b o x");
-    click(cx, "host-settings-alias-save");
-    assert!(helm.commands().is_empty(), "the key held the alias back");
-    assert_eq!(editing(cx), Some(Field::Alias), "the field stays open");
-    assert_eq!(
-        label(cx, "host-settings-alias-busy").as_deref(),
-        Some(Refused::WORDS)
-    );
-
+    show(cx, Page::Appearance);
     click(cx, "host-icon-rocket");
     assert!(helm.commands().is_empty(), "the key held the picker back");
     assert_eq!(
@@ -887,15 +942,8 @@ fn a_press_during_another_save_on_the_host_says_why_it_sent_nothing(cx: &mut Tes
         label(cx, "host-settings-appearance-busy").as_deref(),
         Some(Refused::WORDS)
     );
-    assert!(
-        drawn(cx, "host-settings-alias-save"),
-        "the premise: the alias row is drawn"
-    );
-    assert!(
-        !drawn(cx, "host-settings-alias-busy"),
-        "only the latest press"
-    );
 
+    show(cx, Page::Permissions);
     click(cx, yolo);
     assert!(
         helm.commands().is_empty(),
@@ -905,11 +953,29 @@ fn a_press_during_another_save_on_the_host_says_why_it_sent_nothing(cx: &mut Tes
         label(cx, &format!("{yolo}-busy")).as_deref(),
         Some(Refused::WORDS)
     );
+    show(cx, Page::Appearance);
+    assert!(
+        !drawn(cx, "host-settings-appearance-busy"),
+        "only the latest press"
+    );
 
+    show(cx, Page::Checkouts);
     click(cx, "checkout-folder-use-default");
     assert!(helm.commands().is_empty(), "the key held Use default back");
     assert_eq!(
         label(cx, "checkout-folder-busy").as_deref(),
+        Some(Refused::WORDS)
+    );
+
+    show(cx, Page::Connection);
+    click(cx, "host-settings-edit-alias");
+    select_all_text(cx);
+    keys(cx, "b o x");
+    click(cx, "host-settings-alias-save");
+    assert!(helm.commands().is_empty(), "the key held the alias back");
+    assert_eq!(editing(cx), Some(Field::Alias), "the field stays open");
+    assert_eq!(
+        label(cx, "host-settings-alias-busy").as_deref(),
         Some(Refused::WORDS)
     );
 
@@ -920,7 +986,7 @@ fn a_press_during_another_save_on_the_host_says_why_it_sent_nothing(cx: &mut Tes
     let (_, path, _) = one_command(&mut helm);
     assert_eq!(path, "/api/hosts/2/alias");
     assert!(
-        !drawn(cx, &format!("{yolo}-busy")),
+        !drawn(cx, "host-settings-alias-busy"),
         "a started save took it away"
     );
 }
@@ -934,6 +1000,7 @@ fn a_press_during_another_save_on_the_host_says_why_it_sent_nothing(cx: &mut Tes
 #[gpui::test]
 fn an_appearance_choice_saves_icon_and_color_together(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_build_box(cx);
+    show(cx, Page::Appearance);
     assert_eq!(on(cx, "host-icon-cloud"), Some(true), "the premise");
     click(cx, "host-icon-rocket");
     let (id, path, body) = one_command(&mut helm);
@@ -962,14 +1029,20 @@ fn an_appearance_choice_saves_icon_and_color_together(cx: &mut TestAppContext) {
 
 /// Why this matters: `CONTRACT/keyboard-focus.md`: every choice must be reachable
 /// and usable without a pointer, and the old picker's choices were buttons Tab reached one by one (not a radio group
-/// the arrows walk, which would save at every step). From the destination's Edit, Tab passes the alias and Tailscale
-/// switch to reach Cloud. One more Tab reaches House. Enter
-/// there sends House with the current color; fifteen more Tabs reach the Default color and one more Lavender, where
-/// Space sends Lavender with the current icon.
+/// the arrows walk, which would save at every step). From the Appearance sidebar button, Tab passes the sidebar buttons
+/// below it (Checkouts, Permissions and Credentials) to reach Cloud, the page's first control. One more Tab reaches
+/// House. Enter there sends House with the current color; fifteen more Tabs reach the Default color and one more
+/// Lavender, where Space sends Lavender with the current icon.
 #[gpui::test]
 fn the_picker_is_reached_and_used_by_keyboard(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_build_box(cx);
-    keys(cx, "tab tab tab");
+    show(cx, Page::Appearance);
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("host-settings-section-appearance"),
+        "the premise: the click focused the sidebar button"
+    );
+    keys(cx, "tab tab tab tab");
     assert_eq!(focused_id(cx).as_deref(), Some("host-icon-cloud"));
     keys(cx, "tab enter");
     assert_eq!(focused_id(cx).as_deref(), Some("host-icon-house"));
@@ -993,21 +1066,16 @@ fn the_picker_is_reached_and_used_by_keyboard(cx: &mut TestAppContext) {
 /// setting is saving", and `modal-layout.spec.ts`, "host-settings scrollports stay reachable while saving", at
 /// reference commit `24bc0580`). Here no control locks during a save (the module's NOTE), so the keyboard reaches the
 /// body through its controls, and each must scroll into view as Tab lands on it. Specified: in a window of the app's
-/// least size, where the body scrolls with its last switch below the fold, a typed destination is saved with Enter and
-/// left unanswered; Tab from the field then walks down the body to "Open local-network links without asking", each
-/// control it lands on drawn whole inside the body, and the save is still out at the end.
+/// least size, a typed destination is saved with Enter and left unanswered; the Permissions page, shown meanwhile,
+/// leaves the field open (its save is out) and scrolls with its last switch below the fold; Tab from the page's
+/// sidebar button then walks down the page to "Open local-network links without asking", each control it lands on in
+/// the body drawn whole inside it, and the save is still out at the end.
 #[gpui::test]
 fn tab_walks_down_the_body_while_a_destination_save_is_held(cx: &mut TestAppContext) {
     let (mut helm, _, cx) = open_panel(cx, vec![hosts(&reference_hosts())]);
     cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
     settle(cx);
     open_from_menu(&mut helm, cx, "host-menu-toggle-2");
-    let (last, body) = (
-        "host-local-links-without-asking",
-        bounds(cx, "host-settings-body"),
-    );
-    let below = node(&frame(cx), last).is_some_and(|node| node.bounds.top() >= body.bottom());
-    assert!(below, "the premise: the last switch is below the fold");
     click(cx, "host-settings-edit-destination");
     select_all_text(cx);
     keys(cx, "n e w b o x enter");
@@ -1016,6 +1084,18 @@ fn tab_walks_down_the_body_while_a_destination_save_is_held(cx: &mut TestAppCont
         path, "/api/hosts/2/destination",
         "the premise: the save is out"
     );
+    show(cx, Page::Permissions);
+    assert_eq!(
+        editing(cx),
+        Some(Field::Destination),
+        "a field whose save is out stays open"
+    );
+    let (last, body) = (
+        "host-local-links-without-asking",
+        bounds(cx, "host-settings-body"),
+    );
+    let below = node(&frame(cx), last).is_some_and(|node| node.bounds.top() >= body.bottom());
+    assert!(below, "the premise: the last switch is below the fold");
 
     let mut landed = Vec::new();
     while landed.last().map(String::as_str) != Some(last) && landed.len() < 40 {
@@ -1034,7 +1114,9 @@ fn tab_walks_down_the_body_while_a_destination_save_is_held(cx: &mut TestAppCont
             focused.bounds,
         );
         let body = bounds(cx, "host-settings-body");
-        let whole = at.top() >= body.top() && at.bottom() <= body.bottom();
+        // The sidebar buttons below Permissions come first; they are not in the body.
+        let in_body = !id.starts_with("host-settings-section-");
+        let whole = !in_body || (at.top() >= body.top() && at.bottom() <= body.bottom());
         assert!(
             whole,
             "{id} is drawn whole inside the body: {at:?} in {body:?}"
@@ -1055,6 +1137,7 @@ fn tab_walks_down_the_body_while_a_destination_save_is_held(cx: &mut TestAppCont
 #[gpui::test]
 fn a_space_toggled_switch_keeps_focus_through_its_save(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_build_box(cx);
+    show(cx, Page::Permissions);
     let cases: [(&str, &str, Stores); 2] = [
         (
             "yolo-without-asking",
@@ -1180,9 +1263,9 @@ fn one_folder_command(helm: &mut FakeHelm, method: Method) -> (u64, Value) {
 /// Checkouts section between Appearance and Permissions "for every host kind", with the default it inherits shown as
 /// the empty field's placeholder; the old dialog had it there with its own note, and the footer already says the folder
 /// waits for Save. Specified: `build-box`'s dialog reads `/api/hosts/2/checkout-root` as it opens (the open helper
-/// checks that it is the one command sent) and draws a group named "Checkouts" below Appearance and above Permissions,
-/// whose empty field shows "Default: ~/src", the old note under it, and no Use default; the local host's dialog draws
-/// the section too, and with no default set says so.
+/// checks that it is the one command sent) and lists Checkouts in its sidebar below Appearance and above Permissions;
+/// the Checkouts page draws a group named "Checkouts" whose empty field shows "Default: ~/src", the old note under it,
+/// and no Use default; the local host's dialog lists and draws the section too, and with no default set says so.
 #[gpui::test]
 fn the_checkouts_section_sits_between_appearance_and_permissions_on_every_host(
     cx: &mut TestAppContext,
@@ -1190,14 +1273,16 @@ fn the_checkouts_section_sits_between_appearance_and_permissions_on_every_host(
     let (mut helm, cx) =
         open_build_box_with_folder(cx, json!({ "root": null, "default": "~/src" }));
     let nodes = frame(cx);
-    let top = |id: &str| {
+    let top = |page: Page| {
+        let id = page_button(page);
         node(&nodes, id)
             .unwrap_or_else(|| panic!("{id} is drawn"))
             .bounds
             .top()
     };
-    assert!(top("host-settings-appearance") < top("host-settings-checkouts"));
-    assert!(top("host-settings-checkouts") < top("host-settings-permissions"));
+    assert!(top(Page::Appearance) < top(Page::Checkouts));
+    assert!(top(Page::Checkouts) < top(Page::Permissions));
+    show(cx, Page::Checkouts);
     assert_eq!(
         label(cx, "host-settings-checkouts").as_deref(),
         Some("Checkouts")
@@ -1210,6 +1295,7 @@ fn the_checkouts_section_sits_between_appearance_and_permissions_on_every_host(
     keys(cx, "escape");
 
     open_from_menu(&mut helm, cx, "host-menu-toggle-1");
+    show(cx, Page::Checkouts);
     assert!(drawn(cx, "host-settings-checkouts"), "the local host's too");
     assert!(painted(cx).contains("No default set"), "{}", painted(cx));
 }
@@ -1217,8 +1303,8 @@ fn the_checkouts_section_sits_between_appearance_and_permissions_on_every_host(
 /// Why this matters: the folder decides where every new managed checkout on the host goes, so the dialog must change
 /// what the helm stores, not a local copy: `host-checkout-folder.spec.ts` saved, refused, read back and cleared it
 /// through the host's own route. And the save must be work on the host's key, which the dialog's other saves share, so
-/// that two writes to one host never race. The old case also checked that nothing in the field overflowed, which a
-/// helm refusal longer than the field once did here. Specified: a refused folder discards its draft and shows the helm's
+/// that two writes to one host never race. The old case also checked that nothing in the field overflowed, which a helm
+/// refusal longer than the field once did here. Specified: a refused folder discards its draft and shows the helm's
 /// words, wrapped inside the section however long they are; a saved one goes as `PUT /api/hosts/2/checkout-root`
 /// `{"root": ...}` under the host's key, is read back, says "Checkout folder saved" and offers Use default; Use default
 /// sends `{"root": null}`, and the read back empties the field, takes Use default away and shows the default as the
@@ -1227,6 +1313,7 @@ fn the_checkouts_section_sits_between_appearance_and_permissions_on_every_host(
 fn the_host_folder_saves_under_the_hosts_key_and_use_default_clears_it(cx: &mut TestAppContext) {
     let (mut helm, cx) =
         open_build_box_with_folder(cx, json!({ "root": null, "default": "~/def" }));
+    show(cx, Page::Checkouts);
     type_folder(cx, "~another-user/work");
     click(cx, "checkout-folder-save");
     let (id, body) = one_folder_command(&mut helm, Method::Put);
@@ -1286,24 +1373,26 @@ fn the_host_folder_saves_under_the_hosts_key_and_use_default_clears_it(cx: &mut 
     assert!(painted(cx).contains("Default: ~/def"), "{}", painted(cx));
 }
 
-/// Why this matters: the old dialog locked the folder field while any other write to the host ran; this port keeps
-/// the field live and leaves the ordering to the operation store's one request per key instead (the module docs'
-/// NOTE). That is only sound if the key really does hold the folder's Save back, and the folder's save holds the other
+/// Why this matters: the old dialog locked the folder field while any other write to the host ran; this port keeps the
+/// field live and leaves the ordering to the operation store's one request per key instead (the module docs' NOTE).
+/// That is only sound if the key really does hold the folder's Save back, and the folder's save holds the other
 /// controls back, or two writes to one host could cross; and since nothing is drawn unavailable, a press the key holds
 /// back must say so, or it reads as a broken control. Specified: with a permission's save in flight, the field takes
-/// typing, and its Save sends nothing, still reads "Save" and draws Settings' busy line ([`Refused::WORDS`], "Not
-/// saved: another operation was in progress. Try again.") under the field; once that save is answered, Save sends the
-/// folder and the line goes; with the folder's save in flight, a permission's switch sends nothing, keeps showing the
-/// stored value and draws the line under itself; once the save is done and its read-back answered, the key is free and
-/// the field says "Checkout folder saved".
+/// typing, and its Save (the footer's, on the Checkouts page) sends nothing, still reads "Save" and draws Settings'
+/// busy line ([`Refused::WORDS`], "Not saved: another operation was in progress. Try again.") under the field; once
+/// that save is answered, Save sends the folder and the line goes; with the folder's save in flight, a permission's
+/// switch sends nothing, keeps showing the stored value and draws the line under itself; once the save is done and its
+/// read-back answered, the key is free and the field says "Checkout folder saved".
 #[gpui::test]
 fn saves_on_the_host_wait_for_each_other_without_locking_the_folder(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_build_box(cx);
     let yolo = "host-yolo-without-asking";
+    show(cx, Page::Permissions);
     click(cx, yolo);
     let (id, _, _) = one_command(&mut helm);
     assert_eq!(host_work(cx), Some(Work::Save), "the premise: in flight");
 
+    show(cx, Page::Checkouts);
     type_folder(cx, "/srv/box");
     assert_eq!(folder_text(cx), "/srv/box", "the field took typing");
     click(cx, "checkout-folder-save");
@@ -1322,6 +1411,7 @@ fn saves_on_the_host_wait_for_each_other_without_locking_the_folder(cx: &mut Tes
     assert_eq!(body, json!({ "root": "/srv/box" }));
     assert!(!drawn(cx, "checkout-folder-busy"), "its save started");
 
+    show(cx, Page::Permissions);
     click(cx, yolo);
     assert!(helm.commands().is_empty(), "the key held the switch back");
     assert_eq!(on(cx, yolo), Some(true), "the stored value shows");
@@ -1340,6 +1430,7 @@ fn saves_on_the_host_wait_for_each_other_without_locking_the_folder(cx: &mut Tes
     );
     settle(cx);
     assert_eq!(host_work(cx), None, "the key is free again");
+    show(cx, Page::Checkouts);
     assert_eq!(
         label(cx, "checkout-folder-saved").as_deref(),
         Some("Checkout folder saved")
@@ -1361,6 +1452,7 @@ fn saves_on_the_host_wait_for_each_other_without_locking_the_folder(cx: &mut Tes
 fn each_permissions_help_follows_its_switch(cx: &mut TestAppContext) {
     const ASKS: &str = "Farhelm asks you to confirm each YOLO launch on this host.";
     let (mut helm, cx) = open_build_box(cx);
+    show(cx, Page::Permissions);
     // Words only that state's help reads, short of each help's whole text.
     let states: [(Stores, &[&str]); 3] = [
         (
@@ -1475,18 +1567,14 @@ fn catalog() -> Value {
     ])
 }
 
-/// A window tall enough that an SSH host's whole settings body, Credentials and its Save included, fits without
-/// scrolling: at [`TALL`], Save credentials lies below the body's visible part, where a simulated click lands on
-/// nothing.
-const TALLER: (f32, f32) = (1600., 3200.);
-
-/// The Hosts panel over the reference hosts in a [`TALLER`] window, and `build-box`'s settings opened with [`catalog`]
-/// as the credential catalog's answer.
+/// The Hosts panel over the reference hosts in a [`TALL`] window, and `build-box`'s settings opened with [`catalog`] as
+/// the credential catalog's answer, on the Credentials page.
 fn open_build_box_with_catalog(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext) {
     let (mut helm, _, cx) = open_panel(cx, vec![hosts(&reference_hosts())]);
-    cx.simulate_resize(size(px(TALLER.0), px(TALLER.1)));
+    cx.simulate_resize(size(px(TALL.0), px(TALL.1)));
     settle(cx);
     open_with_catalog(&mut helm, cx, "host-menu-toggle-2", no_folder(), catalog());
+    show(cx, Page::Credentials);
     (helm, cx)
 }
 
@@ -1520,21 +1608,21 @@ fn stored_credentials(cx: &mut VisualTestContext) -> Option<HostCredentialsView>
 /// Choose the option drawn under `option` (`<picker>-option-<name>`, an empty name for None) in the credential picker
 /// `id`: open its list and click the option.
 fn choose(cx: &mut VisualTestContext, id: &'static str, option: &'static str) {
-    click(cx, id);
+    click_shown(cx, id);
     click(cx, option);
 }
 
 /// Switch an agent's mode from None to API endpoint, the way a keyboard user does: click its None (`none`, the mode
 /// choice's first option) and press Right.
 fn choose_endpoint(cx: &mut VisualTestContext, none: &'static str) {
-    click(cx, none);
+    click_shown(cx, none);
     keys(cx, "right");
 }
 
 /// Click into Claude Code's (`codex` false) or Codex's URL field, check that the click put focus there, and type
 /// `text` over what it holds.
 fn type_url(cx: &mut VisualTestContext, codex: bool, text: &str) {
-    click(
+    click_shown(
         cx,
         if codex {
             "host-credentials-codex-url"
@@ -1601,21 +1689,22 @@ fn make_chosen(cx: &mut VisualTestContext) {
     assert_eq!(drafted(cx), chosen(), "the premise: the choices are made");
 }
 
-/// Check the premise every click on Save credentials rests on: the button lies inside the dialog body's visible part,
-/// so the click lands on it rather than on nothing.
+/// Check the premise every click on the Credentials page's Save rests on: the button is the pinned footer's, below the
+/// page's scrolling body, so it is in view however far the body scrolled.
 fn assert_save_in_view(cx: &mut VisualTestContext) {
     let (body, save) = (
         bounds(cx, "host-settings-body"),
         bounds(cx, "host-credentials-save"),
     );
     assert!(
-        body.contains(&save.center()),
-        "the premise: Save is in view: {save:?} in {body:?}"
+        save.top() >= body.bottom(),
+        "the premise: Save is in the footer: {save:?} under {body:?}"
     );
 }
 
-/// Whether Save credentials takes focus and takes a press, from the frame drawn last; `None` when it is not drawn. An
-/// available Save does both; a busy one (R-7P3DR: nothing to save, or a save out) keeps focus and takes no press.
+/// Whether the Credentials page's Save takes focus and takes a press, from the frame drawn last; `None` when it is not
+/// drawn, as with no change to save. An available Save does both; a busy one (R-7P3DR: the drafts match what the host
+/// stores, or a save out) keeps focus and takes no press.
 fn save_state(cx: &mut VisualTestContext) -> Option<(bool, bool)> {
     frame(cx)
         .into_iter()
@@ -1627,8 +1716,8 @@ fn save_state(cx: &mut VisualTestContext) -> Option<(bool, bool)> {
 const SAVE_READY: Option<(bool, bool)> = Some((true, true));
 const SAVE_BUSY: Option<(bool, bool)> = Some((true, false));
 
-/// Press Save credentials and return the one command it sent, which must be the host's credentials `PUT`: its id and
-/// body.
+/// Press the Credentials page's Save and return the one command it sent, which must be the host's credentials `PUT`:
+/// its id and body.
 fn save_credentials(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> (u64, Value) {
     assert_save_in_view(cx);
     click(cx, "host-credentials-save");
@@ -1642,23 +1731,25 @@ fn save_credentials(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> (u64, Va
 }
 
 /// Why this matters: R-G8CKR and R-MQYRV place an ordinary SSH host's Credentials after Permissions, so Checkouts stays
-/// between Appearance and Permissions, and the footer must say that these choices, like the folder, wait for their Save;
-/// the local host has no credentials of its own, so its dialog draws no such section and keeps the old note. Specified:
-/// `build-box`'s settings draw Credentials below Permissions and the note "Checkout folder and credentials save with
-/// Save; other changes save as you make them"; the local host's draw no Credentials, read no catalog, and keep "Checkout
-/// folder saves with Save; other changes save as you make them".
+/// between Appearance and Permissions, and the footer must say that these choices, like the folder, wait for their
+/// Save; the local host has no credentials of its own, so its dialog draws no such section and keeps the old note.
+/// Specified: `build-box`'s sidebar lists Credentials last, below Permissions, its page draws a group named
+/// "Credentials", and the footer notes that checkout folder and credential changes wait for Save; the local host's
+/// sidebar lists no Credentials, it reads no catalog (the open helper checks), and its note names the checkout folder
+/// alone.
 #[gpui::test]
 fn credentials_follow_permissions_on_an_ssh_host_only(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_build_box_with_catalog(cx);
     let nodes = frame(cx);
-    let top = |id: &str| {
+    let top = |page: Page| {
+        let id = page_button(page);
         node(&nodes, id)
             .unwrap_or_else(|| panic!("{id} is drawn"))
             .bounds
             .top()
     };
     assert!(
-        top("host-settings-permissions") < top("host-settings-credentials"),
+        top(Page::Permissions) < top(Page::Credentials),
         "Credentials sits below Permissions"
     );
     assert_eq!(
@@ -1675,7 +1766,7 @@ fn credentials_follow_permissions_on_an_ssh_host_only(cx: &mut TestAppContext) {
     keys(cx, "escape");
 
     open_from_menu(&mut helm, cx, "host-menu-toggle-1");
-    assert!(!drawn(cx, "host-settings-credentials"));
+    assert!(!drawn(cx, page_button(Page::Credentials)));
     assert!(
         painted(cx)
             .contains("Most changes save immediately. Click Save to apply a new checkout folder."),
@@ -1683,13 +1774,13 @@ fn credentials_follow_permissions_on_an_ssh_host_only(cx: &mut TestAppContext) {
     );
 }
 
-/// Why this matters: Save credentials sends the host's whole selection as one save on the host's key, like every save
-/// in this dialog, and while it is out the dialog must not close as though it had finished (R-DBKX9, R-KB711: the Close
-/// controls go through the same hook as Escape; R-0GZCQ). Specified: after choosing a GitHub token and Claude Code's API
-/// endpoint with a URL and token, Save credentials sends `PUT /api/hosts/2/credentials` with exactly those names,
-/// Codex as `null`, and the registry's explicit `null` identity even though the connection reports an identity. It runs
-/// as [`Work::Save`] on the host's key. Save stays focused while it is out. Escape, the header's close control and the
-/// footer's Close each leave the dialog open. Once the helm answers, Close closes it.
+/// Why this matters: the Credentials page's Save sends the host's whole selection as one save on the host's key, like
+/// every save in this dialog, and while it is out the dialog must not close as though it had finished (R-DBKX9,
+/// R-KB711: the Close controls go through the same hook as Escape; R-0GZCQ). Specified: after choosing a GitHub token
+/// and Claude Code's API endpoint with a URL and token, Save sends `PUT /api/hosts/2/credentials` with exactly those
+/// names, Codex as `null`, and the registry's explicit `null` identity even though the connection reports an identity.
+/// It runs as [`Work::Save`] on the host's key. Save stays focused and busy while it is out. Escape, the header's close
+/// control and the footer's Close each leave the dialog open. Once the helm answers, Close closes it.
 #[gpui::test]
 fn save_credentials_sends_the_selection_and_holds_the_dialog_while_out(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_build_box_with_catalog(cx);
@@ -1706,6 +1797,7 @@ fn save_credentials_sends_the_selection_and_holds_the_dialog_while_out(cx: &mut 
     );
     assert_eq!(host_work(cx), Some(Work::Save));
     assert_eq!(focused_id(cx).as_deref(), Some("host-credentials-save"));
+    assert_eq!(save_state(cx), SAVE_BUSY, "Save is busy while it is out");
     keys(cx, "escape");
     assert!(
         any_open(cx),
@@ -1738,9 +1830,10 @@ fn a_credential_draft_cannot_follow_a_host_to_a_new_installation(cx: &mut TestAp
     let mut listed = reference_hosts();
     listed[1].identity = Some("original".into());
     let (mut helm, _, cx) = open_panel(cx, vec![hosts(&listed)]);
-    cx.simulate_resize(size(px(TALLER.0), px(TALLER.1)));
+    cx.simulate_resize(size(px(TALL.0), px(TALL.1)));
     settle(cx);
     open_with_catalog(&mut helm, cx, "host-menu-toggle-2", no_folder(), catalog());
+    show(cx, Page::Credentials);
     make_chosen(cx);
 
     push_build_box(
@@ -1762,6 +1855,7 @@ fn a_credential_draft_cannot_follow_a_host_to_a_new_installation(cx: &mut TestAp
     assert_eq!(label(cx, "prompt-confirm").as_deref(), Some("Discard"));
     click(cx, "prompt-confirm");
     open_with_catalog(&mut helm, cx, "host-menu-toggle-2", no_folder(), catalog());
+    show(cx, Page::Credentials);
     assert_eq!(drafted(cx), HostCredentialsView::default());
     make_chosen(cx);
     let (_, body) = save_credentials(&mut helm, cx);
@@ -2041,7 +2135,7 @@ fn untouched_choices_follow_pushes_and_touched_ones_stay(cx: &mut TestAppContext
         "the untouched ones follow"
     );
 
-    click(cx, "host-credentials-codex-mode-API endpoint");
+    click_shown(cx, "host-credentials-codex-mode-API endpoint");
     keys(cx, "left");
     assert_eq!(drafted(cx).codex, None, "None selected");
     keys(cx, "right");
@@ -2153,8 +2247,8 @@ fn a_refused_save_lets_untouched_choices_catch_up(cx: &mut TestAppContext) {
     push_build_box(&mut helm, move |host| host.credentials = Some(held), cx);
     assert_eq!(
         save_state(cx),
-        SAVE_BUSY,
-        "the premise: the host holds the drafted choices"
+        None,
+        "the premise: the host holds the drafted choices, so the footer offers no Save"
     );
     assert!(
         !drawn(cx, "host-credentials-error"),
@@ -2162,16 +2256,16 @@ fn a_refused_save_lets_untouched_choices_catch_up(cx: &mut TestAppContext) {
     );
 }
 
-/// Why this matters: Save credentials is busy whenever there is nothing to save (R-7P3DR), which it judges from the
-/// stored choices as much as from the drafts. A push that only changes what is stored, to exactly the choices the user
-/// already made (another client saved the same), moves no draft; unless the section asks to be redrawn for it, Save
-/// stays drawn as ready until something else redraws the window, and a press on it then does nothing. In this fixture
-/// the window redraws anyway for the dialog's other parts, so the frame alone cannot show the missed redraw: the test
-/// counts the section's own notifications as well. Specified: with the choices made, Save is ready; once a push stores
-/// exactly those choices, the drafts are unchanged, the section has notified its observers, and Save is busy
-/// (focusable, taking no press).
+/// Why this matters: the footer offers the Credentials page's Save only while there is something to save, which it
+/// judges from the stored choices as much as from the drafts. A push that only changes what is stored, to exactly the
+/// choices the user already made (another client saved the same), moves no draft; unless the section asks to be
+/// redrawn for it, Save stays drawn as ready until something else redraws the window, and a press on it then does
+/// nothing. In this fixture the window redraws anyway for the dialog's other parts, so the frame alone cannot show the
+/// missed redraw: the test counts the section's own notifications as well. Specified: with the choices made, Save is
+/// ready; once a push stores exactly those choices, the drafts are unchanged, the section has notified its observers,
+/// and the footer no longer draws Save.
 #[gpui::test]
-fn a_push_storing_the_drafted_choices_makes_save_busy(cx: &mut TestAppContext) {
+fn a_push_storing_the_drafted_choices_takes_save_away(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_build_box_with_catalog(cx);
     make_chosen(cx);
     assert_eq!(
@@ -2191,7 +2285,7 @@ fn a_push_storing_the_drafted_choices_makes_save_busy(cx: &mut TestAppContext) {
         "the premise: the touched drafts stay"
     );
     assert!(notified.get() > 0, "the section asked to be redrawn");
-    assert_eq!(save_state(cx), SAVE_BUSY);
+    assert_eq!(save_state(cx), None);
 }
 
 /// Why this matters: only the token pickers need the credential catalog. Switching an agent to None or editing its base
@@ -2205,7 +2299,7 @@ fn save_credentials_does_not_wait_for_the_catalog(cx: &mut TestAppContext) {
     let mut listed = reference_hosts();
     listed[1].credentials = Some(chosen());
     let (mut helm, _, cx) = open_panel(cx, vec![hosts(&listed)]);
-    cx.simulate_resize(size(px(TALLER.0), px(TALLER.1)));
+    cx.simulate_resize(size(px(TALL.0), px(TALL.1)));
     settle(cx);
     click(cx, "host-menu-toggle-2");
     click(cx, "host-menu-settings");
@@ -2223,6 +2317,7 @@ fn save_credentials_does_not_wait_for_the_catalog(cx: &mut TestAppContext) {
     helm.reply(sent[0].id, 200, Some(no_folder()));
     helm.reply(sent[1].id, 500, Some(json!("the catalog is unavailable")));
     settle(cx);
+    show(cx, Page::Credentials);
     assert!(
         drawn(cx, "host-credentials-load-error"),
         "the premise: the catalog read failed"
@@ -2233,7 +2328,7 @@ fn save_credentials_does_not_wait_for_the_catalog(cx: &mut TestAppContext) {
         "the premise: the stored choices show"
     );
 
-    click(cx, "host-credentials-claude-mode-API endpoint");
+    click_shown(cx, "host-credentials-claude-mode-API endpoint");
     keys(cx, "left");
     assert_eq!(drafted(cx).claude, None, "the premise: None is chosen");
     let (_, body) = save_credentials(&mut helm, cx);
@@ -2264,9 +2359,11 @@ fn a_reason_for_not_saving_lasts_only_while_it_applies(cx: &mut TestAppContext) 
         "the premise: the refusal shows"
     );
 
+    show(cx, Page::Permissions);
     click(cx, "host-yolo-without-asking");
     let (yolo, _, _) = one_command(&mut helm);
     assert_eq!(host_work(cx), Some(Work::Save), "the premise: in flight");
+    show(cx, Page::Credentials);
     assert_save_in_view(cx);
     click(cx, "host-credentials-save");
     assert!(helm.commands().is_empty(), "the key held the save back");
@@ -2292,7 +2389,7 @@ fn a_reason_for_not_saving_lasts_only_while_it_applies(cx: &mut TestAppContext) 
         "the form's refusal is the press's only outcome"
     );
 
-    click(cx, "host-credentials-claude-mode-API endpoint");
+    click_shown(cx, "host-credentials-claude-mode-API endpoint");
     keys(cx, "left");
     assert_eq!(drafted(cx).claude, None, "the premise: None is chosen");
     assert!(
@@ -2369,6 +2466,7 @@ fn unsaved_credential_choices_ask_before_a_close_discards_them(cx: &mut TestAppC
     assert!(helm.commands().is_empty(), "Discard sent nothing");
 
     open_with_catalog(&mut helm, cx, "host-menu-toggle-2", no_folder(), catalog());
+    show(cx, Page::Credentials);
     assert_eq!(
         drafted(cx).github_token_credential,
         None,
@@ -2378,6 +2476,7 @@ fn unsaved_credential_choices_ask_before_a_close_discards_them(cx: &mut TestAppC
     assert!(!any_open(cx), "untouched choices close at once");
 
     open_with_catalog(&mut helm, cx, "host-menu-toggle-2", no_folder(), catalog());
+    show(cx, Page::Credentials);
     choose(
         cx,
         "host-credentials-github",
@@ -2399,6 +2498,7 @@ fn unsaved_credential_choices_ask_before_a_close_discards_them(cx: &mut TestAppC
     // The save's reply comes before the helm's push of the saved host, so the store still holds the old choices when
     // Close is pressed: only the reply's reload marking every draft untouched lets the dialog close without asking.
     open_with_catalog(&mut helm, cx, "host-menu-toggle-2", no_folder(), catalog());
+    show(cx, Page::Credentials);
     make_chosen(cx);
     let (id, _) = save_credentials(&mut helm, cx);
     helm.reply(
@@ -2421,10 +2521,11 @@ fn unsaved_credential_choices_ask_before_a_close_discards_them(cx: &mut TestAppC
 /// credential choices, so Escape in a field stays the field's Cancel, as it was before Credentials existed, while a
 /// close control, which has always passed an open field, must still stop at the unsaved choices. The question is the
 /// topmost layer, so Escape closes it (R-X7RG1) as its Cancel, which here is Keep editing: an Escape aimed at the
-/// question must not discard what the user chose. Specified: with the GitHub token changed and not saved and the destination's field open, Escape
-/// closes the field without asking, leaving the dialog and the changed choice; with the field open again, the header's
-/// close control and the footer's Close each ask "Discard credential changes?" and leave the field open; Escape on the
-/// question closes it and keeps the dialog, the open field and the changed choice; nothing is sent.
+/// question must not discard what the user chose. Specified: with the GitHub token changed and not saved and the
+/// destination's field open on Connection, Escape closes the field without asking, leaving the dialog and the changed
+/// choice; with the field open again, the header's close control and the footer's Close each ask "Discard credential
+/// changes?" and leave the field open; Escape on the question closes it and keeps the dialog, the open field and the
+/// changed choice; nothing is sent.
 #[gpui::test]
 fn an_open_field_takes_escape_before_unsaved_choices_ask(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_build_box_with_catalog(cx);
@@ -2438,6 +2539,7 @@ fn an_open_field_takes_escape_before_unsaved_choices_ask(cx: &mut TestAppContext
         Some("ci-token"),
         "the premise: the choice differs from the stored None"
     );
+    show(cx, Page::Connection);
     click(cx, "host-settings-edit-destination");
     assert_eq!(
         editing(cx),
@@ -2501,4 +2603,527 @@ fn an_open_field_takes_escape_before_unsaved_choices_ask(cx: &mut TestAppContext
         );
     }
     assert!(helm.commands().is_empty(), "nothing was sent");
+}
+
+// ---- Pages, the pinned footer and the close question ---------------------------------------------------------------
+
+/// Every page, in the sidebar's order.
+const PAGES: [Page; 5] = [
+    Page::Connection,
+    Page::Appearance,
+    Page::Checkouts,
+    Page::Permissions,
+    Page::Credentials,
+];
+
+/// Move focus to the control drawn under `id` with Tab alone, as a keyboard user does while the pointer is held
+/// elsewhere. Panics when Tab never gets there.
+fn reach(cx: &mut VisualTestContext, id: &str) {
+    for _ in 0..60 {
+        if focused_id(cx).as_deref() == Some(id) {
+            return;
+        }
+        keys(cx, "tab");
+    }
+    panic!("Tab never reached {id}");
+}
+
+/// Move a held pointer one pixel and present a frame, so the release that follows is a real drag's end over what is
+/// drawn now rather than a click at the pressed point.
+fn nudge_held_pointer(
+    cx: &mut VisualTestContext,
+    at: gpui::Point<gpui::Pixels>,
+) -> gpui::Point<gpui::Pixels> {
+    let nudged = at + gpui::point(px(1.), px(0.));
+    cx.simulate_mouse_move(nudged, gpui::MouseButton::Left, gpui::Modifiers::none());
+    crate::test_support::show_next_frame(cx);
+    nudged
+}
+
+/// Why this matters: the redesign shows one section at a time beside a sidebar, Settings' way, and keeps the old
+/// section order (R-MQYRV, R-G8CKR); a sidebar that drew sections out of order, or a page that drew another page's
+/// controls, would move settings away from where users know them. Specified: `build-box`'s dialog opens on Connection,
+/// its sidebar lists Connection, Appearance, Checkouts, Permissions and Credentials top to bottom, each button named
+/// after its section; a click on each button shows that page alone: its button pressed, the pinned heading naming it,
+/// its section group drawn and every other page's group not drawn.
+#[gpui::test]
+fn the_sidebar_lists_the_sections_in_order_and_shows_one_page_at_a_time(cx: &mut TestAppContext) {
+    let (_helm, cx) = open_build_box(cx);
+    assert_eq!(shown_page(cx), Page::Connection, "it opens on Connection");
+    let nodes = frame(cx);
+    let tops: Vec<_> = PAGES
+        .iter()
+        .map(|&page| {
+            node(&nodes, page_button(page))
+                .unwrap_or_else(|| panic!("{page:?} is listed"))
+                .bounds
+                .top()
+        })
+        .collect();
+    assert!(
+        tops.windows(2).all(|pair| pair[0] < pair[1]),
+        "the sidebar keeps the section order: {tops:?}"
+    );
+    for page in PAGES {
+        show(cx, page);
+        assert_eq!(
+            label(cx, page_button(page)).as_deref(),
+            Some(page.label()),
+            "{page:?}: its button is named after it"
+        );
+        assert_eq!(on(cx, page_button(page)), Some(true), "{page:?}: pressed");
+        assert_eq!(
+            label(cx, "host-settings-heading").as_deref(),
+            Some(page.label()),
+            "{page:?}: the heading names it"
+        );
+        for other in PAGES {
+            let group = format!("host-settings-{}", other.key());
+            assert_eq!(
+                drawn(cx, &group),
+                other == page,
+                "{page:?} shown: whether {other:?}'s group is drawn"
+            );
+        }
+    }
+}
+
+/// Why this matters: the folder field and the Credentials section are views made once with the dialog, so what a user
+/// typed or chose on one page must still be there after a look at another; and a page left with unsaved changes has
+/// to say so from the sidebar, or the user forgets it until the close question. Specified: with a GitHub token chosen
+/// on Credentials and a folder typed on Checkouts, both sidebar buttons are named "<page> (unsaved changes)" while
+/// Connection's is not; after Permissions is shown, Checkouts shows the typed folder and Credentials the chosen token;
+/// the footer leads with "Credentials has unsaved changes" on Credentials and shows its note on Permissions.
+#[gpui::test]
+fn switching_pages_keeps_drafts_and_marks_unsaved_pages(cx: &mut TestAppContext) {
+    let (_helm, cx) = open_build_box_with_catalog(cx);
+    choose(
+        cx,
+        "host-credentials-github",
+        "host-credentials-github-option-ci-token",
+    );
+    show(cx, Page::Checkouts);
+    type_folder(cx, "~/kept");
+    for page in [Page::Checkouts, Page::Credentials] {
+        assert_eq!(
+            label(cx, page_button(page)),
+            Some(format!("{} (unsaved changes)", page.label())),
+            "{page:?} is marked"
+        );
+    }
+    assert_eq!(
+        label(cx, page_button(Page::Connection)).as_deref(),
+        Some("Connection")
+    );
+
+    show(cx, Page::Permissions);
+    assert!(
+        !drawn(cx, "host-settings-unsaved"),
+        "no lead on Permissions"
+    );
+    assert!(
+        painted(cx).contains(
+            "Most changes save immediately. Click Save to apply checkout folder or credential changes."
+        ),
+        "the note is back"
+    );
+    show(cx, Page::Checkouts);
+    assert_eq!(folder_text(cx), "~/kept", "the typed folder stayed");
+    show(cx, Page::Credentials);
+    assert_eq!(
+        drafted(cx).github_token_credential.as_deref(),
+        Some("ci-token"),
+        "the chosen token stayed"
+    );
+    assert_eq!(
+        label(cx, "host-settings-unsaved").as_deref(),
+        Some("Credentials has unsaved changes")
+    );
+}
+
+/// Why this matters: Checkouts and Credentials wait for Save, so like Settings' pages they need a way back to what the
+/// host has stored without closing the dialog; and the pinned field drawing its own Save as well as the footer's would
+/// offer two Saves for one draft. Specified: with nothing changed the footer offers neither page's Discard or Save;
+/// after a GitHub token is chosen, the footer's Discard puts the choice back as stored; after a folder is typed, the
+/// footer's Discard empties the field again and the page is no longer marked unsaved; neither Discard sends anything.
+#[gpui::test]
+fn the_footers_discard_puts_back_what_the_host_stores(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box_with_catalog(cx);
+    assert!(!drawn(cx, "host-credentials-discard"), "nothing to discard");
+    assert!(!drawn(cx, "host-credentials-save"), "nothing to save");
+    choose(
+        cx,
+        "host-credentials-github",
+        "host-credentials-github-option-ci-token",
+    );
+    click(cx, "host-credentials-discard");
+    assert_eq!(drafted(cx), HostCredentialsView::default(), "as stored");
+    assert!(!drawn(cx, "host-settings-unsaved"), "nothing left unsaved");
+
+    show(cx, Page::Checkouts);
+    assert!(!drawn(cx, "checkout-folder-discard"), "nothing to discard");
+    assert!(!drawn(cx, "checkout-folder-save"), "nothing to save");
+    type_folder(cx, "/srv/typed");
+    assert_eq!(
+        label(cx, "host-settings-unsaved").as_deref(),
+        Some("Checkouts has unsaved changes")
+    );
+    click(cx, "checkout-folder-discard");
+    assert_eq!(folder_text(cx), "", "the typed folder went");
+    assert_eq!(
+        label(cx, page_button(Page::Checkouts)).as_deref(),
+        Some("Checkouts"),
+        "no longer marked"
+    );
+    assert!(helm.commands().is_empty(), "discarding sent nothing");
+}
+
+/// Why this matters: R-G9KB0 and R-2JC9M, as in Settings: the footer's Discard and Save sit in the same place on
+/// Checkouts and Credentials, so a pointer press started on one page's button and released after a switch to the other
+/// would land on the other page's button and save or throw away drafts the user never chose to. Specified: with a
+/// folder typed on Checkouts and a GitHub token chosen on Credentials, a press held on Checkouts' Save, and then on its
+/// Discard, while the keyboard shows Credentials, then nudged and released over Credentials' same button, sends nothing
+/// and leaves the chosen token; an ordinary click on Credentials' Save then sends the choice.
+#[gpui::test]
+fn a_press_held_across_a_page_switch_saves_and_discards_nothing(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box_with_catalog(cx);
+    choose(
+        cx,
+        "host-credentials-github",
+        "host-credentials-github-option-ci-token",
+    );
+    show(cx, Page::Checkouts);
+    type_folder(cx, "/srv/held");
+    for (checkouts, credentials) in [
+        ("checkout-folder-save", "host-credentials-save"),
+        ("checkout-folder-discard", "host-credentials-discard"),
+    ] {
+        show(cx, Page::Checkouts);
+        let at = crate::test_support::center(cx, checkouts);
+        cx.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+        reach(cx, page_button(Page::Credentials));
+        keys(cx, "space");
+        assert_eq!(shown_page(cx), Page::Credentials, "the premise: switched");
+        // Presented, as a real held press spans frames, so only the page-named id stands between the press and the
+        // other page's button.
+        crate::test_support::show_next_frame(cx);
+        assert_eq!(
+            crate::test_support::center(cx, credentials),
+            at,
+            "the premise: Credentials' button is under the held pointer"
+        );
+        let at = nudge_held_pointer(cx, at);
+        cx.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+        settle(cx);
+        assert!(
+            helm.commands().is_empty(),
+            "the held {checkouts} sent nothing"
+        );
+        assert_eq!(
+            drafted(cx).github_token_credential.as_deref(),
+            Some("ci-token"),
+            "the held {checkouts} left the chosen token"
+        );
+    }
+    let (_, body) = save_credentials(&mut helm, cx);
+    assert_eq!(body["github_token_credential"], "ci-token");
+}
+
+/// Why this matters: with the folder's Save pinned in the footer, Use default has to stay in view on the page, or a
+/// host with a folder of its own could not go back to the default without typing nothing and saving. Specified: on a
+/// host with its own folder, the Checkouts page draws Use default above the field, inside the page's group, and the
+/// field draws no Save of its own while nothing is typed.
+#[gpui::test]
+fn use_default_sits_on_the_checkouts_card_heading(cx: &mut TestAppContext) {
+    let (_helm, cx) =
+        open_build_box_with_folder(cx, json!({ "root": "/srv/box", "default": "~/def" }));
+    show(cx, Page::Checkouts);
+    let nodes = frame(cx);
+    let at = |id: &str| {
+        node(&nodes, id)
+            .unwrap_or_else(|| panic!("{id} is drawn"))
+            .bounds
+    };
+    let (use_default, field, group) = (
+        at("checkout-folder-use-default"),
+        at("checkout-folder"),
+        at("host-settings-checkouts"),
+    );
+    assert!(use_default.bottom() <= field.top(), "above the field");
+    assert!(
+        group.contains(&use_default.origin),
+        "inside the Checkouts group"
+    );
+    assert!(!drawn(cx, "checkout-folder-save"), "no Save of its own");
+}
+
+/// Why this matters: R-DBKX9 has a close over an unsaved draft ask first, and the checkout folder now waits on the
+/// footer's Save as the credential choices do, so a close that dropped a typed folder silently would lose it; the
+/// question must name what a Discard drops (R-CYFE7). Specified: with a folder typed, Escape asks "Discard checkout
+/// folder changes?" with focus on Keep editing, which keeps the dialog and the typed folder; with a GitHub token chosen
+/// too, the footer's Close asks "Discard checkout folder and credential changes?", and Discard closes the dialog,
+/// sending nothing.
+#[gpui::test]
+fn an_unsaved_folder_asks_before_a_close_discards_it(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box_with_catalog(cx);
+    show(cx, Page::Checkouts);
+    type_folder(cx, "/srv/unsaved");
+    keys(cx, "escape");
+    assert_eq!(
+        label(cx, "prompt").as_deref(),
+        Some("Discard checkout folder changes?")
+    );
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    click(cx, "prompt-cancel");
+    assert!(drawn(cx, "host-settings"), "Keep editing kept the dialog");
+    assert_eq!(folder_text(cx), "/srv/unsaved", "and the typed folder");
+
+    show(cx, Page::Credentials);
+    choose(
+        cx,
+        "host-credentials-github",
+        "host-credentials-github-option-ci-token",
+    );
+    click(cx, "host-settings-footer-close");
+    assert_eq!(
+        label(cx, "prompt").as_deref(),
+        Some("Discard checkout folder and credential changes?")
+    );
+    click(cx, "prompt-confirm");
+    assert!(!any_open(cx), "Discard closed the dialog");
+    assert!(helm.commands().is_empty(), "nothing was sent");
+}
+
+/// Why this matters: an open Connection field takes Escape as its Cancel, and a field left open on a page nobody can
+/// see would make Escape on another page cancel something invisible instead of closing the dialog. Specified: with the
+/// alias field open and "typed" in its draft, a switch to Permissions closes the field, leaving focus on the
+/// Permissions button; back on Connection in the same dialog, Edit offers the stored alias rather than the dropped
+/// typing; after another switch away, Escape closes the dialog, and nothing is sent.
+#[gpui::test]
+fn switching_away_cancels_an_idle_connection_field(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box(cx);
+    let dialog = dialog(cx);
+    let alias = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| dialog.read(cx).alias.draft().value().clone())
+    };
+    click(cx, "host-settings-edit-alias");
+    assert!(
+        field_focused(cx, Field::Alias),
+        "the premise: Edit focused the field"
+    );
+    let stored = alias(cx);
+    select_all_text(cx);
+    keys(cx, "t y p e d");
+    assert_eq!(editing(cx), Some(Field::Alias), "the premise: open");
+    assert_eq!(
+        alias(cx),
+        "typed",
+        "the premise: the typing reached the draft"
+    );
+
+    show(cx, Page::Permissions);
+    assert_eq!(editing(cx), None, "the switch closed the field");
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some(page_button(Page::Permissions)),
+        "focus stayed on the pressed button"
+    );
+    show(cx, Page::Connection);
+    click(cx, "host-settings-edit-alias");
+    assert!(
+        field_focused(cx, Field::Alias),
+        "the premise: the second Edit focused the field"
+    );
+    assert_eq!(
+        alias(cx),
+        stored,
+        "Edit offers the stored alias, not the dropped typing"
+    );
+
+    show(cx, Page::Permissions);
+    keys(cx, "escape");
+    assert!(!any_open(cx), "Escape closed the dialog");
+    assert!(helm.commands().is_empty(), "nothing was sent");
+}
+
+/// Why this matters: only leaving Connection cancels an idle field, and a field whose save the helm refused while
+/// another page was shown is there for the user to correct; a later switch between two other pages must not throw the
+/// typed value away as if the user had walked off an idle field. Specified: with a typed destination's save out, a
+/// switch to Permissions keeps the field open; the helm refuses it; a switch to Checkouts still keeps the field; back
+/// on Connection the field holds the typed destination with the helm's words under the row.
+#[gpui::test]
+fn a_refused_field_survives_switches_between_other_pages(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box(cx);
+    click(cx, "host-settings-edit-destination");
+    assert!(
+        field_focused(cx, Field::Destination),
+        "the premise: Edit focused the field"
+    );
+    select_all_text(cx);
+    keys(cx, "n e w b o x enter");
+    let (id, path, _) = one_command(&mut helm);
+    assert_eq!(
+        path, "/api/hosts/2/destination",
+        "the premise: the save is out"
+    );
+    show(cx, Page::Permissions);
+    assert_eq!(
+        editing(cx),
+        Some(Field::Destination),
+        "a field whose save is out stays open"
+    );
+    helm.reply(id, 409, Some(json!("another host is already at newbox")));
+    settle(cx);
+
+    show(cx, Page::Checkouts);
+    assert_eq!(
+        editing(cx),
+        Some(Field::Destination),
+        "a switch between two other pages keeps the refused field"
+    );
+    show(cx, Page::Connection);
+    let dialog = dialog(cx);
+    let typed = cx.update(|_, cx| dialog.read(cx).destination.draft().value().clone());
+    assert_eq!(typed, "newbox", "the typed destination is there to correct");
+    assert_eq!(
+        label(cx, "host-settings-destination-error").as_deref(),
+        Some("another host is already at newbox")
+    );
+}
+
+/// Why this matters: R-VJ0D4 records, as a known gap against R-DBKX9 left for a separate decision, that Escape on
+/// another page closes the dialog past a Connection field left open there by a refused save, dropping what was typed;
+/// this pins that behavior so a change to it is a deliberate one, and pins that such a field never takes Escape from a
+/// page where nobody can see it (R-48RSY). Specified: with a typed destination's save refused while Permissions is
+/// shown, Escape there closes the dialog and sends nothing more.
+#[gpui::test]
+fn escape_on_another_page_passes_a_refused_field(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box(cx);
+    click(cx, "host-settings-edit-destination");
+    assert!(
+        field_focused(cx, Field::Destination),
+        "the premise: Edit focused the field"
+    );
+    select_all_text(cx);
+    keys(cx, "n e w b o x enter");
+    let (id, _, _) = one_command(&mut helm);
+    show(cx, Page::Permissions);
+    helm.reply(id, 409, Some(json!("another host is already at newbox")));
+    settle(cx);
+    assert_eq!(
+        editing(cx),
+        Some(Field::Destination),
+        "the premise: the refused field is open"
+    );
+
+    keys(cx, "escape");
+    assert!(
+        !any_open(cx),
+        "Escape closed the dialog past the hidden field"
+    );
+    assert!(helm.commands().is_empty(), "nothing more was sent");
+}
+
+/// Why this matters: the window can deliver a press on the footer it presented after a keyboard switch to another
+/// page and before the next frame is drawn; the Credentials section lives for the whole dialog, so without a check of
+/// the page its old Save would send the host's credentials, or its Discard throw away the choices, from a page the
+/// user already left. Specified: with a GitHub token chosen and the Credentials footer presented, Permissions is shown
+/// without a draw and a click on the spot of the footer's Save sends nothing; the same with Discard keeps the chosen
+/// token.
+#[gpui::test]
+fn a_press_before_the_next_page_is_drawn_saves_or_discards_no_credentials(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box_with_catalog(cx);
+    choose(
+        cx,
+        "host-credentials-github",
+        "host-credentials-github-option-ci-token",
+    );
+    let dialog = dialog(cx);
+    for button in ["host-credentials-save", "host-credentials-discard"] {
+        crate::test_support::show_next_frame(cx);
+        let at = crate::test_support::center(cx, button);
+        cx.update(|window, cx| {
+            dialog.update(cx, |dialog, cx| dialog.show(Page::Permissions, cx));
+            crate::test_support::click_before_redraw(at, window, cx);
+        });
+        settle(cx);
+        assert_eq!(shown_page(cx), Page::Permissions, "the premise: {button}");
+        assert_eq!(helm.commands(), [], "{button} sent nothing");
+        assert_eq!(
+            drafted(cx).github_token_credential.as_deref(),
+            Some("ci-token"),
+            "{button} left the choice alone"
+        );
+        show(cx, Page::Credentials);
+    }
+}
+
+/// Why this matters: the Credentials page can be taller than the dialog, and Save sits in the pinned footer, so a
+/// refusal drawn at the end of the page could appear where nobody is looking while the footer looks unchanged; and the
+/// lines hold no control, so the keyboard reaches a long one only through the region's own stop (R-W4PPP).
+/// Specified: in the smallest window, with Claude Code and Codex both on API endpoint and Claude Code's URL blank, the
+/// page overflows and is scrolled to its top; Save's refusal is then drawn in the footer's notices, below the page's
+/// body, above Save and inside the window, and the notices are a stop of their own.
+#[gpui::test]
+fn a_credentials_refusal_is_pinned_above_the_footers_save(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box_with_catalog(cx);
+    choose_endpoint(cx, "host-credentials-claude-mode-None");
+    choose_endpoint(cx, "host-credentials-codex-mode-None");
+    type_url(cx, true, "http://127.0.0.1:8080");
+    cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+    settle(cx);
+    let dialog = dialog(cx);
+    cx.update(|_, cx| {
+        dialog
+            .read(cx)
+            .page_scroll
+            .set_offset(gpui::Point::default())
+    });
+    crate::test_support::show_next_frame(cx);
+    let (overflow, offset) = cx.update(|_, cx| {
+        let scroll = &dialog.read(cx).page_scroll;
+        (scroll.max_offset().y, scroll.offset().y)
+    });
+    assert!(overflow > px(0.), "the premise: the page overflows");
+    assert_eq!(offset, px(0.), "the premise: the page is at its top");
+
+    click(cx, "host-credentials-save");
+    assert_eq!(
+        helm.commands(),
+        [],
+        "the premise: the form's own check refused"
+    );
+    assert!(
+        label(cx, "host-credentials-error").is_some(),
+        "the refusal is drawn"
+    );
+    let (body, notices, error, save) = (
+        bounds(cx, "host-settings-body"),
+        bounds(cx, "host-settings-notices"),
+        bounds(cx, "host-credentials-error"),
+        bounds(cx, "host-credentials-save"),
+    );
+    let window = crate::bootstrap::MIN_WINDOW_SIZE;
+    assert!(
+        error.size.height > px(0.),
+        "the refusal has height: {error:?}"
+    );
+    assert!(
+        error.top() >= body.bottom(),
+        "below the body: {error:?} {body:?}"
+    );
+    assert!(
+        error.bottom() <= save.top(),
+        "above Save: {error:?} {save:?}"
+    );
+    assert!(
+        error.top() >= notices.top() && error.bottom() <= notices.bottom(),
+        "inside the notices: {error:?} {notices:?}"
+    );
+    assert!(
+        save.bottom() <= window.height,
+        "the footer is in the window: {save:?}"
+    );
+    let stop = node(&frame(cx), "host-settings-notices-stop").expect("the notices' stop is drawn");
+    assert!(stop.flags.focusable, "the notices are a stop of their own");
 }

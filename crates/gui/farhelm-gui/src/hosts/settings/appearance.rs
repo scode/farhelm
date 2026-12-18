@@ -22,6 +22,7 @@ use gpui::{
 
 use crate::components::{Button, HoverHelp, Role, Tier};
 use crate::hosts::identity::{host_mark, tint};
+use crate::settings::card;
 use crate::theme::{self, Palette, metrics};
 
 use super::{LABEL_LINE_HEIGHT, LABEL_TEXT, help};
@@ -37,10 +38,12 @@ const COLOR_GAP: f32 = 8.;
 const PREVIEW_PAD: f32 = 12.;
 const PREVIEW_GAP: f32 = 10.;
 const PREVIEW_ROW_GAP: f32 = 8.;
+/// The gap between a group's caption and its choices.
+const LABEL_GAP: f32 = 8.;
 
-/// The picker's parts, in the old order: "Icon" and the icon grid, "Color" and the color row with the shown color's
-/// name, then the preview. `shown` is the icon and color in force (the pair being saved, while a save is in flight);
-/// `on_choose` gets the pair a click chose, the other half kept as shown.
+/// The picker's parts, in the old order, each one row of the Appearance card: "Icon" over the icon grid, "Color" over
+/// the color row with the shown color's name, then the preview. `shown` is the icon and color in force (the pair being
+/// saved, while a save is in flight); `on_choose` gets the pair a click chose, the other half kept as shown.
 pub(super) fn picker(
     shown: (HostIcon, HostColor),
     on_choose: impl Fn((HostIcon, HostColor), &mut Window, &mut App) + Clone + 'static,
@@ -136,7 +139,8 @@ pub(super) fn picker(
                 .gap(px(PREVIEW_ROW_GAP))
                 .text_size(px(LABEL_TEXT))
                 .line_height(px(LABEL_LINE_HEIGHT))
-                // The old preview's `.status-dot`, in the quiet ink: any session's status, drawn square as it was there.
+                // The old preview's `.status-dot`, in the quiet ink: any session's status, drawn square as it was
+                // there.
                 .child(
                     div()
                         .flex_none()
@@ -147,20 +151,21 @@ pub(super) fn picker(
                 .child("Session"),
         );
     vec![
-        label("Icon", palette),
-        grid.into_any_element(),
-        label("Color", palette),
-        colors.into_any_element(),
+        labelled("Icon", grid, palette),
+        labelled("Color", colors, palette),
         preview.into_any_element(),
     ]
 }
 
-/// A label over a group of choices (`.host-settings-label`), in the quieter ink at the settings' label size.
-fn label(text: &'static str, palette: &Palette) -> AnyElement {
+/// A group of choices under its caption, one row of the Appearance card. The caption is Settings' card caption
+/// ([`card::caption`]), so the host settings card reads like a Settings one.
+fn labelled(text: &'static str, choices: impl IntoElement, palette: &Palette) -> AnyElement {
     div()
-        .text_size(px(LABEL_TEXT))
-        .line_height(px(LABEL_LINE_HEIGHT))
-        .text_color(theme::color(palette.fg_1))
-        .child(text)
+        .flex()
+        .flex_col()
+        .gap(px(LABEL_GAP))
+        .min_w_0()
+        .child(card::caption(text, false, palette))
+        .child(choices)
         .into_any_element()
 }

@@ -115,7 +115,12 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
 
 - R-G8CKR: Every host, the local one included, has a settings dialog holding its destination, alias, icon and color,
   checkout folder and five permissions, and on an ordinary SSH host its credentials (list in detail).
-- R-FDMZZ: In the host settings dialog the header and footer stay visible while only the settings between them scroll.
+- R-FDMZZ: In the host settings dialog the header, footer, section sidebar and shown section's heading stay put at a
+  height capped by the window while the section's body (and an overflowing sidebar) scrolls, or the whole card scrolls
+  when the window is too short.
+- R-48RSY: Switching sections in host settings keeps unsaved drafts, saves in flight and their outcome lines, except
+  that an idle open Connection field is cancelled; the footer stays visible and section buttons follow the platform's
+  normal Tab rules.
 - R-MQYRV: The host settings' Checkouts section sits between Appearance and Permissions, needs an explicit Save, checks
   only the path's shape, and affects only new checkouts.
 - R-2W26P: Hosts offer sixteen icons and seven identity colors, kept by the helm; the color tints the icon and
@@ -523,12 +528,33 @@ it offers and delivers is in the environment credentials part).
 enforced_by: test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::each_permission_saves_its_own_route_and_field,
 test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::credentials_follow_permissions_on_an_ssh_host_only, review
 
-### R-FDMZZ: The settings dialog's fixed header and footer
+### R-FDMZZ: The settings dialog's fixed frame and section sidebar
 
-The header and footer include the close controls and the note that the checkout folder, and on an ordinary SSH host its
-credentials, need an explicit Save while other changes save as they are made.
+Sections are chosen from a sidebar on the left, in R-G8CKR's order, and one is shown at a time. The header and footer
+include the close controls and the note that the checkout folder, and on an ordinary SSH host its credentials, need an
+explicit Save while other changes save as they are made; while Checkouts or Credentials is shown with unsaved changes,
+the footer names that section and offers its Discard and Save instead of the note. The sidebar scrolls on its own when
+it overflows, and a window too short for the frame scrolls the whole card (R-GN61V).
 
-enforced_by: review
+enforced_by:
+test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::the_sidebar_lists_the_sections_in_order_and_shows_one_page_at_a_time,
+test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::switching_pages_keeps_drafts_and_marks_unsaved_pages, review
+
+### R-48RSY: Switching host settings sections
+
+The checkout folder field and the Credentials section live as long as the dialog, so returning to a section shows its
+drafts, a save still out and its outcome or refusal lines as they were. Switching away from Connection while a
+Destination or Alias field is open with no save out cancels that field, so Escape on another section never cancels a
+field nobody can see; a field whose save is out stays open until the save settles, and if the save is refused it stays
+open with what was typed and the refusal until the user corrects it on Connection. The section buttons follow the
+platform's normal Tab rules, and the footer stays visible on every section.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::switching_pages_keeps_drafts_and_marks_unsaved_pages,
+test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::switching_away_cancels_an_idle_connection_field,
+test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::a_refused_field_survives_switches_between_other_pages,
+test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::tab_walks_down_the_body_while_a_destination_save_is_held,
+review
 
 ### R-MQYRV: The Checkouts section
 

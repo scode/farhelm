@@ -2051,30 +2051,7 @@ impl Render for SettingsDialog {
         }
         let frame = DialogFrame::new("settings", "Settings", body, answers);
         let frame = if let Some(name) = note {
-            frame.footer_lead(
-                div()
-                    .id("settings-unsaved")
-                    .role(Role::Status)
-                    .aria_label(format!("{name} has unsaved changes"))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .text_size(px(11.))
-                    .text_color(theme::color(palette.fg_1))
-                    .child(editing::dot(false, palette))
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(3.))
-                            .child(
-                                div()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(theme::color(palette.fg_0))
-                                    .child(name),
-                            )
-                            .child("has unsaved changes"),
-                    ),
-            )
+            frame.footer_lead(editing::unsaved_lead("settings-unsaved", name, palette))
         } else if !confirming && self.shown.custom_agent_key().is_none() {
             // A custom registration stores its capability checkboxes together with the other draft fields.
             frame.note(FOOTER_NOTE)

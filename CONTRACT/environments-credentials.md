@@ -235,9 +235,9 @@ enforced_by: review
 
 The section is offered on ordinary SSH hosts only; its place in Host settings is R-G8CKR's. Its GitHub token picker
 offers None and the named GitHub tokens; Claude Code and Codex each choose None or API endpoint, with a base URL and an
-optional named endpoint token, as a recipe's agents do (R-4GJDX, R-R7KJH). Save credentials sends the whole selection;
-how the dialog treats a save that is out, or unsaved choices, is R-0GZCQ's and R-DBKX9's. A connected host receives the
-change within 20 s over the supervisor protocol; a disconnected one at its next connection (R-CZ971). Delivery writes
+optional named endpoint token, as a recipe's agents do (R-4GJDX, R-R7KJH). Its Save sends the whole selection; how the
+dialog treats a save that is out, or unsaved choices, is R-0GZCQ's and R-DBKX9's. A connected host receives the change
+within 20 s over the supervisor protocol; a disconnected one at its next connection (R-CZ971). Delivery writes
 private-state files only (no `~/.claude.json` onboarding seed or vendor-config edits). A failed delivery is a warning
 beside a successful save, shown in Host details, on the rail avatar and as **Credentials not delivered** in the
 attention list unless a row that outranks it takes the host (R-B3HPR).

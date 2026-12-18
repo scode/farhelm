@@ -678,6 +678,12 @@ retired: R-976QA
   keeps its red beside undelivered credentials, as the triage decision asked) were reconciled per R-4DGJ9; source: plan
   `host-provisioning-and-creds-ui`, "Must change" items 9 to 11, approved on its planning questions page (triage outcome
   `trailing-ssh-creds-warning-masks-attention-and-update.md`).
+- 2026-12-18 (R-FDMZZ, R-WTKZZ): the maintainer decided that Host settings becomes a split dialog in the style of
+  Settings: a sidebar lists Connection, Appearance, Checkouts, Permissions and Credentials in their existing order, one
+  section shows at a time, the checkout folder and the credentials get Discard and Save pinned in the footer, and those
+  two sections carry an unsaved dot. R-FDMZZ now names the sidebar and the shown section's heading among what stays put;
+  R-WTKZZ's button is now the footer's Save rather than Save credentials, with the whole selection and delivery
+  unchanged; source: maintainer decision 2026-12-18 on the planning questions page of `redesign-host-settings-dialog`.
 
 ## Host setup and provisioning
 

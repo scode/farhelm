@@ -1,5 +1,5 @@
-//! Host settings' Credentials section: an ordinary SSH host's own choice of named credentials (a GitHub token, and
-//! Claude Code's and Codex's None or API endpoint), saved with an explicit **Save credentials**.
+//! Host settings' Credentials page: an ordinary SSH host's own choice of named credentials (a GitHub token, and
+//! Claude Code's and Codex's None or API endpoint), saved with an explicit **Save** in the dialog's pinned footer.
 //!
 //! `CONTRACT/environments-credentials.md` (R-WTKZZ, R-CZ971, R-42X20), `CONTRACT/hosts-connection.md` (R-G8CKR,
 //! R-MQYRV: placed after Permissions, saved with its own Save) and this module's `INTERNALS.md` (R-VJ0D4). Only hosts
@@ -23,29 +23,33 @@
 //!   draft moves.
 //! - **The installation is fixed at opening** (R-KRECB). If the registry learns or replaces its identity while
 //!   settings are open, the user can still see their edits but has to reopen settings to choose for that installation.
-//! - **Save credentials sends the whole selection** (`PUT /api/hosts/{id}/credentials`, a complete replacement) as
-//!   [`Work::Save`] under the host's key ([`OpKey::host`]), so it and the dialog's other saves on the host wait for each
-//!   other; a press while another holds the key sends nothing and says so beside the button ([`Refused`]). It does not
-//!   wait for the credential catalog: only the token pickers need that (R-C5M7F), and the helm checks every name a
-//!   selection keeps (R-3W8WF), so a failed catalog read still lets the user switch an agent to None or change a base
-//!   URL and save it, as the recipe editor does. The button is busy, never disabled, while the save is out, so focus
-//!   stays on it (R-7P3DR); the choices are unavailable then, and the dialog stays open on Escape and on its Close
-//!   controls until the helm answers (R-DBKX9, R-KB711; the dialog's dismissal hook asks
+//! - **Save sends the whole selection** (`PUT /api/hosts/{id}/credentials`, a complete replacement) as [`Work::Save`]
+//!   under the host's key ([`OpKey::host`]), so it and the dialog's other saves on the host wait for each other; a
+//!   press while another holds the key sends nothing and says so in the footer above it ([`Refused`]). It does not wait
+//!   for the credential catalog: only the token pickers need that (R-C5M7F), and the helm checks every name a selection
+//!   keeps (R-3W8WF), so a failed catalog read still lets the user switch an agent to None or change a base URL and
+//!   save it, as the recipe editor does. The footer's Save and Discard are the section's own buttons, which the dialog
+//!   draws only while the Credentials page is shown and holds unsaved or saving choices
+//!   ([`HostCredentialsSection::footer_answers`]); each acts only on the selection its frame showed (R-G9KB0), so a
+//!   press held across a page switch or beaten by a push does nothing. Discard puts every choice back as stored and
+//!   leaves the catalog and the outcome of an earlier save alone. Save is busy, never disabled, while the save is out,
+//!   so focus stays on it (R-7P3DR); the choices are unavailable then, and the dialog stays open on Escape and on its
+//!   Close controls until the helm answers (R-DBKX9, R-KB711; the dialog's dismissal hook asks
 //!   [`HostCredentialsSection::saving`]).
 //! - **Unsaved choices are asked about.** With no save out, a dismissal while the drafts differ from the stored choices
 //!   the user changed them from ([`HostCredentialsSection::unsaved`]) makes the dialog ask whether to discard them
 //!   (R-DBKX9); the question is the dialog's, since only it can close itself.
 //! - **What a save says.** The form's own check (an API endpoint needs a base URL; the shared selection check the helm
-//!   also runs) refuses before sending. A refusal keeps every draft with the helm's words under the button
-//!   (R-0GZCQ). Either reason lasts only while it still applies: the user's change to any choice takes it away, since
-//!   it would otherwise blame choices they already corrected or put back, and so does a push that stores exactly the
-//!   drafted choices, which leaves nothing to save. A push that only moves an untouched draft carries the reason along,
-//!   since the user did nothing about it. A press has one outcome, so the form's reason and the busy key's line never
-//!   stand together. A done save reloads every draft and reports the delivery result for this save (R-KRECB). The host
-//!   may already have reconnected and tried again by the time the helm reads its state and warning. After an identity
-//!   change, the reply still describes that save (R-97RYH) but can't tell us what the installation now on record
-//!   received. The warning can say delivery was still in progress at the reply bound (R-WTKZZ, R-VGMBW), so the line
-//!   never rules out later delivery.
+//!   also runs) refuses before sending. A refusal keeps every draft with the helm's words in the footer above the
+//!   button (R-0GZCQ). Either reason lasts only while it still applies: the user's change to any choice takes it away,
+//!   since it would otherwise blame choices they already corrected or put back, and so does a push that stores exactly
+//!   the drafted choices, which leaves nothing to save. A push that only moves an untouched draft carries the reason
+//!   along, since the user did nothing about it. A press has one outcome, so the form's reason and the busy key's line
+//!   never stand together. A done save reloads every draft and reports the delivery result for this save (R-KRECB). The
+//!   host may already have reconnected and tried again by the time the helm reads its state and warning. After an
+//!   identity change, the reply still describes that save (R-97RYH) but can't tell us what the installation now on
+//!   record received. The warning can say delivery was still in progress at the reply bound (R-WTKZZ, R-VGMBW), so the
+//!   line never rules out later delivery.
 
 use farhelm_helm_client::{ApiPath, Method, PathError};
 use farhelm_proto::credentials::{CredentialKind, check_credential_selections};
@@ -60,7 +64,7 @@ use gpui::{
     Styled as _, Subscription, Window, div, px,
 };
 
-use super::{GROUP_GAP, LABEL_LINE_HEIGHT, LABEL_TEXT, help};
+use super::{GROUP_GAP, help};
 use crate::components::{
     Button, HoverHelp, RadioGroup, RadioOption, TextInput, TextInputState, Tier,
 };
@@ -69,15 +73,18 @@ use crate::host_text::{HostSentence, HostText};
 use crate::operations::{Command, NotStarted, OpKey, Outcome, Work};
 use crate::prompt::ActionFrame;
 use crate::session;
-use crate::settings::Refused;
 use crate::settings::named_credentials::{
     self, AgentMode, Catalog, CatalogIds, ENDPOINT_MISSING, EndpointDraft, GITHUB_MISSING, Pick,
 };
+use crate::settings::{Refused, card};
 use crate::store::HelmStore;
 use crate::theme::{self, metrics};
 
-/// The Save button's element id, which is also its [`Refused`] control: its busy line is `<id>-busy`.
+/// The footer Save's element id, which is also its [`Refused`] control: its busy line is `<id>-busy`. Distinct from
+/// the Checkouts page's footer Save, so a press held across a page switch cannot finish as a click on the other.
 const SAVE: &str = "host-credentials-save";
+/// The footer Discard's element id, per page for the same reason.
+const DISCARD: &str = "host-credentials-discard";
 /// The endpoint URL fields' placeholder, the recipe editor's.
 const URL_PLACEHOLDER: &str = "http://127.0.0.1:8080";
 /// The words above the section's choices.
@@ -219,16 +226,16 @@ pub(crate) struct HostCredentialsSection {
     claude: AgentFields,
     /// Codex's mode and endpoint drafts.
     codex: AgentFields,
-    /// Whether Save credentials' request is out. The section, not a draft, holds it: one save covers every draft.
+    /// Whether Save's request is out. The section, not a draft, holds it: one save covers every draft.
     saving: bool,
-    /// Why the last Save credentials did not save, with the selection the drafts described when it was said: the
+    /// Why the last Save did not save, with the selection the drafts described when it was said: the
     /// reason shows only while they still describe it ([`Self::error`]), so an edit takes it away and putting the
     /// choices back as stored leaves no reason beside a busy Save. The instruction to reopen a stale form is
     /// independent of the request's outcome, since a refusal can arrive after the change of identity.
     error: Option<(HostText, HostCredentialsView)>,
     /// What the last done save said; see [`Saved`].
     saved: Option<Saved>,
-    /// Whether the last press of Save credentials sent nothing because another save held the host's key.
+    /// Whether the last press of Save sent nothing because another save held the host's key.
     refused: Refused,
     /// The window the section is drawn in, where a save's completion updates the URL fields.
     window: AnyWindowHandle,
@@ -318,9 +325,108 @@ impl HostCredentialsSection {
         }
     }
 
-    /// Whether Save credentials' request is out, which holds the dialog open on Escape and its Close controls.
+    /// Whether Save's request is out, which holds the dialog open on Escape and its Close controls.
     pub(crate) fn saving(&self) -> bool {
         self.saving
+    }
+
+    /// Whether the page holds choices the user has not saved or a save still out: what the sidebar's unsaved dot and
+    /// the footer's Discard and Save show for.
+    pub(crate) fn edited(&self, cx: &App) -> bool {
+        self.saving || self.unsaved(cx)
+    }
+
+    /// The footer's Discard and Save while the Credentials page is shown and [`Self::edited`], or `None` with nothing
+    /// to offer. Both carry the selection this frame shows and whether Save was available, captured for the window to
+    /// present ([`ActionFrame`], R-G9KB0): a press acts only on that selection, so an edit or push since does nothing,
+    /// and the ids are this page's own, so a press held across a page switch never lands on the other page's buttons.
+    /// Discard is left out while a save is out, as Settings' footer leaves it out, since the drafts are what is being
+    /// saved.
+    ///
+    /// `still_shown` is asked again when a button is pressed: the window can deliver a press on a footer it presented
+    /// after the user switched pages with the keyboard and before the next frame was drawn, and the section, living
+    /// for the whole dialog, cannot tell that on its own.
+    pub(crate) fn footer_answers(
+        &mut self,
+        still_shown: impl Fn(&App) -> bool + Clone + 'static,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Vec<Button>> {
+        if !self.edited(cx) {
+            self.save_frame.clear();
+            return None;
+        }
+        let drafted = self.drafted();
+        let busy = !self.can_save(&drafted, cx);
+        let action = self.save_frame.capture(drafted, busy, window);
+        let mut answers = Vec::new();
+        if !self.saving {
+            let (weak, action, still_shown) =
+                (cx.weak_entity(), action.clone(), still_shown.clone());
+            answers.push(
+                Button::new(
+                    DISCARD,
+                    "Discard",
+                    HoverHelp::tooltip("Restore this host's saved credential choices"),
+                    Role::Button,
+                )
+                .tier(Tier::Ghost)
+                .on_click(move |_, window, cx| {
+                    let Some(shown) = action.shown().filter(|_| still_shown(cx)) else {
+                        return;
+                    };
+                    let _ = weak.update(cx, |section, cx| section.discard(shown, window, cx));
+                }),
+            );
+        }
+        let weak = cx.weak_entity();
+        answers.push(
+            Button::new(
+                SAVE,
+                if self.saving { "Saving…" } else { "Save" },
+                HoverHelp::tooltip("Save this host's credential choices and send them to the host"),
+                Role::Button,
+            )
+            .accessible_name("Save")
+            .tier(Tier::Primary)
+            // Busy, not disabled, so a clicked Save keeps focus through its save (R-7P3DR).
+            .busy(busy)
+            .on_click(move |_, _, cx| {
+                let Some(shown) = action.shown().filter(|_| still_shown(cx)) else {
+                    return;
+                };
+                let _ = weak.update(cx, |section, cx| section.save(shown, cx));
+            }),
+        );
+        Some(answers)
+    }
+
+    /// The page is not shown: drop the footer's snapshot, so a return to the page never reuses one the window
+    /// presented before the user left it.
+    pub(crate) fn clear_footer(&mut self) {
+        self.save_frame.clear();
+    }
+
+    /// Discard what the footer showed: every choice back as stored, untouched, so pushes move them again. Nothing
+    /// while a save is out (it holds the drafts) or once the drafts no longer describe `shown` (an edit since the
+    /// footer was drawn stays for a fresh action). The reason a save was refused goes with the choices it was about;
+    /// an earlier save's outcome line stays, since it still describes what the host received.
+    fn discard(
+        &mut self,
+        shown: &HostCredentialsView,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.saving || &self.drafted() != shown {
+            return;
+        }
+        let Some(stored) = self.stored(cx) else {
+            return;
+        };
+        self.reload(&stored, window, cx);
+        self.error = None;
+        self.refused.clear(SAVE);
+        cx.notify();
     }
 
     /// Whether the user changed a choice and the drafts no longer match what the host has stored, which makes the
@@ -644,10 +750,10 @@ impl HostCredentialsSection {
         cx.notify();
     }
 
-    /// Why the last Save credentials did not save, while it still applies: the drafts describe the selection it was
-    /// about (the user's edits change that, a push that moves an untouched draft does not, see [`Self::pushed`]) and
-    /// differ from the stored choices (once the host holds them there is nothing left to save, and Save is busy). A host
-    /// the registry no longer lists has no stored choices to compare, so the reason stays.
+    /// Why the last Save did not save, while it still applies: the drafts describe the selection it was about (the
+    /// user's edits change that, a push that moves an untouched draft does not, see [`Self::pushed`]) and differ from
+    /// the stored choices (once the host holds them there is nothing left to save, and Save is busy). A host the
+    /// registry no longer lists has no stored choices to compare, so the reason stays.
     fn error(&self, cx: &App) -> Option<&HostText> {
         let drafted = self.drafted();
         let stored = self.stored(cx);
@@ -657,12 +763,9 @@ impl HostCredentialsSection {
             .map(|(reason, _)| reason)
     }
 
-    /// A label over a control, at the dialog's label size.
-    fn label(text: &'static str) -> Div {
-        div()
-            .text_size(px(LABEL_TEXT))
-            .line_height(px(LABEL_LINE_HEIGHT))
-            .child(text)
+    /// A label over a control, as Settings captions a field in a card ([`card::caption`]).
+    fn label(text: &'static str, cx: &App) -> Div {
+        card::caption(text, false, theme::palette(cx))
     }
 
     /// A picker with its label over it and its missing line under it.
@@ -688,7 +791,7 @@ impl HostCredentialsSection {
             .flex_col()
             .gap(px(GROUP_GAP))
             .min_w_0()
-            .child(Self::label(pick.label))
+            .child(Self::label(pick.label, cx))
             .child(select)
             .children(named_credentials::missing_line(
                 pick,
@@ -698,7 +801,8 @@ impl HostCredentialsSection {
             ))
     }
 
-    /// One agent's block: its name, its mode choice, the API endpoint's URL and token when that is chosen, and its help.
+    /// One agent's block: its name, its mode choice, the API endpoint's URL and token when that is chosen, and its
+    /// help.
     fn agent_block(&self, agent: Agent, cx: &Context<Self>) -> AnyElement {
         let words = agent.words();
         let fields = self.agent(agent);
@@ -733,7 +837,7 @@ impl HostCredentialsSection {
                         .flex_col()
                         .gap(px(GROUP_GAP))
                         .min_w_0()
-                        .child(Self::label(words.url))
+                        .child(Self::label(words.url, cx))
                         .child(
                             div()
                                 .w_full()
@@ -759,16 +863,18 @@ impl HostCredentialsSection {
             .flex_col()
             .gap(px(GROUP_GAP * 2.))
             .min_w_0()
-            .child(Self::label(words.label))
+            .child(Self::label(words.label, cx))
             .child(div().flex().child(modes))
             .children(endpoint)
             .child(help(words.help, theme::palette(cx)))
             .into_any_element()
     }
 
-    /// A save can commit before first contact records the identity, yet the push can beat the reply. Keep the
-    /// result of that save separate from the instruction to reopen the form before making further changes.
-    fn outcome_lines(&self, cx: &Context<Self>) -> Vec<AnyElement> {
+    /// What the last press of Save said, which the dialog pins in its footer's notices while this page is shown
+    /// rather than at the end of a page the user may have scrolled away from. A save can commit before first contact
+    /// records the identity, yet the push can beat the reply. Keep the result of that save separate from the
+    /// instruction to reopen the form before making further changes.
+    pub(crate) fn outcome_lines(&self, cx: &App) -> Vec<AnyElement> {
         let palette = theme::palette(cx);
         let line = |id: &'static str, role: Role, ink| {
             div()
@@ -869,7 +975,7 @@ impl HostCredentialsSection {
 }
 
 impl Render for HostCredentialsSection {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
         let weak = cx.weak_entity();
         let catalog = self.catalog.state(
@@ -889,42 +995,26 @@ impl Render for HostCredentialsSection {
         let github = self
             .picker_group(&GITHUB, None, self.github.value(), cx)
             .child(help(GITHUB_HELP, palette));
-        let drafted = self.drafted();
-        let busy = !self.can_save(&drafted, cx);
-        let action = self.save_frame.capture(drafted, busy, window);
-        let weak = cx.weak_entity();
-        let save = Button::new(
-            SAVE,
-            if self.saving {
-                "Saving…"
-            } else {
-                "Save credentials"
-            },
-            HoverHelp::tooltip("Save this host's credential choices and send them to the host"),
-            Role::Button,
-        )
-        .tier(Tier::Primary)
-        // Busy, not disabled, so a clicked Save keeps focus through its save (R-7P3DR), as the checkout folder's does.
-        .busy(busy)
-        .on_click(move |_, _, cx| {
-            let Some(shown) = action.shown() else {
-                return;
-            };
-            let _ = weak.update(cx, |section, cx| section.save(shown, cx));
-        });
+        // The intro and the catalog's loading or Retry lines lead the card; each choice is a row of its own.
+        let intro = div()
+            .flex()
+            .flex_col()
+            .gap(px(GROUP_GAP))
+            .min_w_0()
+            .child(help(INTRO, palette))
+            .children(catalog);
+        let rows = [intro.into_any_element(), github.into_any_element()]
+            .into_iter()
+            .chain(Agent::ALL.map(|agent| self.agent_block(agent, cx)));
+        // Save is the dialog footer's ([`Self::footer_answers`]), and so is what a press of it said
+        // ([`Self::outcome_lines`], in the footer's notices).
         div()
             .id("host-credentials")
             .flex()
             .flex_col()
-            .items_start()
             .gap(px(super::SECTION_GAP))
             .w_full()
             .min_w_0()
-            .child(help(INTRO, palette))
-            .children(catalog)
-            .child(github.w_full())
-            .children(Agent::ALL.map(|agent| div().w_full().child(self.agent_block(agent, cx))))
-            .child(save)
-            .children(self.outcome_lines(cx))
+            .child(card::rows(rows, cx))
     }
 }
