@@ -3405,12 +3405,12 @@
     },
     {
       "golden": "host-setup-running-hosts-panel",
-      "title": "The Hosts panel with Details on and a new host's setup at its first step: the inline status under its name, and the nine steps with the running one ringed amber",
+      "title": "The Hosts panel with Details on and a new host's setup at its first step: the inline status under its name, and the eight steps with the running one ringed amber",
       "reference": "host-setup-running-hosts-panel"
     },
     {
       "golden": "host-setup-failed-hosts-panel",
-      "title": "The Hosts panel with Details on and a new host's setup failed at its last step: eight steps checked green, the last crossed red with the helm's reason, and the run's message",
+      "title": "The Hosts panel with Details on and a new host's setup failed at its last step: seven steps checked green, the last crossed red with the helm's reason, and the run's message",
       "reference": "host-setup-failed-hosts-panel"
     },
     {

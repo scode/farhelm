@@ -172,7 +172,7 @@ fn the_inline_status_counts_steps_names_the_current_one_and_times_the_run() {
     );
     let mut finished = running.clone();
     finished.steps = vec![
-        step("Remove the bundled tmux", StepStatus::Skipped),
+        step("Create directories", StepStatus::Skipped),
         step("Enable lingering", StepStatus::Degraded),
         step("Connect", StepStatus::Failed),
     ];

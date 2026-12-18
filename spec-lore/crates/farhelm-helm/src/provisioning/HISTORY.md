@@ -43,6 +43,19 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   `~/.local/lib/farhelm/tmux` to meet it. That directory holds the host's `farhelm` too, so it comes first on the unit's
   `PATH` and on the `PATH` a session starts with (`LaunchSpec.farhelm_bin_dir`), and a `tmux` typed in a session ran
   that copy rather than the host's own; source: I0793.1.
+- 2026-12-17 (R-XSPRK, R-TP5QY, R-J9J9M, R-3MZ0B): the `remove-bundled-tmux` step, its C-locale `stat` lookup, the known
+  gap that a personal tmux server started from the copy kept running from the deleted file, and snapshot preparation's
+  skip of the step were all removed with the step itself when the upgrade floor reached v0.39.0; the part-level
+  retirement of R-01CAY in `spec-lore/HISTORY.md` records the copy a failed removal may have left; source: the
+  maintainer's planning answers for the `remove-remaining-tmux-remnants` plan.
+
+retired: R-XSPRK
+
+retired: R-TP5QY
+
+retired: R-J9J9M
+
+retired: R-3MZ0B
 
 ## launchd observations
 

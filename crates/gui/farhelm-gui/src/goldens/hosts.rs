@@ -626,7 +626,7 @@ pub(super) fn host_add_tensorlake_creation_setup(
 }
 
 /// The reference screens' setup of `dev@new-box` (`host-setup-running-hosts-panel` and `host-setup-failed-hosts-panel`)
-/// with Details on: the three reference hosts and `dev@new-box` failing to connect at `attempt`, its setup's nine steps
+/// with Details on: the three reference hosts and `dev@new-box` failing to connect at `attempt`, its setup's eight steps
 /// in `statuses`, the run in `status`, and `reason` as the failed step's and the run's message. Motion is reduced, so
 /// the running step's ring and the status's dot hold still; the test clock does not move, so the elapsed time reads
 /// "0:00" where the reference caught "0:06".
@@ -634,7 +634,7 @@ fn host_setup_scene(
     state: &SceneState,
     attempt: u32,
     status: farhelm_proto::provisioning::RunStatus,
-    statuses: [farhelm_proto::provisioning::StepStatus; 9],
+    statuses: [farhelm_proto::provisioning::StepStatus; 8],
     reason: Option<&str>,
     cx: &mut App,
 ) {
@@ -664,7 +664,6 @@ fn host_setup_scene(
         "Reload systemd user units",
         "Enable and start the supervisor",
         "Enable lingering, to start at boot",
-        "Remove the bundled tmux",
         "Connect to the supervisor",
     ];
     let mut setup = run(4, ProvisioningOperation::Add, status);
@@ -701,7 +700,7 @@ pub(super) fn host_setup_running_hosts_panel_setup(
 }
 
 /// `dev@new-box`'s setup failed at its last step (reference `host-setup-failed-hosts-panel`): the phase words back,
-/// eight steps checked green, the last crossed red with the helm's reason under it, and the run's message after them.
+/// seven steps checked green, the last crossed red with the helm's reason under it, and the run's message after them.
 pub(super) fn host_setup_failed_hosts_panel_setup(
     state: &SceneState,
     _: &mut Window,
@@ -709,7 +708,7 @@ pub(super) fn host_setup_failed_hosts_panel_setup(
 ) {
     use farhelm_proto::provisioning::{RunStatus, StepStatus};
     let statuses = std::array::from_fn(|n| {
-        if n == 8 {
+        if n == 7 {
             StepStatus::Failed
         } else {
             StepStatus::Completed
@@ -721,7 +720,7 @@ pub(super) fn host_setup_failed_hosts_panel_setup(
         RunStatus::Failed,
         statuses,
         Some(
-            "step 9 (attach-supervisor) failed: injected attach-supervisor failure: host stderr \"Setup could not \
+            "step 8 (attach-supervisor) failed: injected attach-supervisor failure: host stderr \"Setup could not \
              finish\"; rerun provisioning to continue",
         ),
         cx,
@@ -866,7 +865,7 @@ pub(super) fn host_mac_update_app_refusal_setup(state: &SceneState, _: &mut Wind
     hosts_panel_scene_with(state, vec![hosts(&listed), progress(&[update])], true, cx);
 }
 
-/// `dev@new-box`'s setup at its third of nine steps, for the progress card scenes: the reference screens' new host and
+/// `dev@new-box`'s setup at its third of eight steps, for the progress card scenes: the reference screens' new host and
 /// steps (`host_setup_scene`'s), the first two completed, the third running with an explanation, the host connecting at
 /// attempt 3 after `error`, and `message` as the run's own message. Motion is reduced, so the running step's ring holds
 /// still, and the test clock does not move, so the elapsed time reads "0:00".
@@ -887,7 +886,6 @@ fn progress_card_scene(state: &SceneState, error: &str, message: Option<&str>, c
         "Reload systemd user units",
         "Enable and start the supervisor",
         "Enable lingering, to start at boot",
-        "Remove the bundled tmux",
         "Connect to the supervisor",
     ];
     let mut setup = run(4, ProvisioningOperation::Add, RunStatus::Running);
@@ -914,7 +912,7 @@ fn progress_card_scene(state: &SceneState, error: &str, message: Option<&str>, c
 }
 
 /// The progress card of `dev@new-box`'s running setup (no reference picture; compared with the old stylesheet's
-/// `.host-progress-*` rules): the host's mark and short name, "Setting up: 2 of 9 steps done" and the time, every step
+/// `.host-progress-*` rules): the host's mark and short name, "Setting up: 2 of 8 steps done" and the time, every step
 /// with the running one ringed amber and its name set semibold over its explanation, and the connection detail.
 pub(super) fn host_progress_card_setup(state: &SceneState, _: &mut Window, cx: &mut App) {
     progress_card_scene(
@@ -1114,7 +1112,7 @@ pub(super) fn hosts_panel_uninstall_notice_setup(state: &SceneState, _: &mut Win
     state.keep.borrow_mut().push(Box::new(panel));
 }
 
-/// The Hosts panel a scene's setup made, as [`hosts_panels`] draws it, in a column tall enough for a setup's nine
+/// The Hosts panel a scene's setup made, as [`hosts_panels`] draws it, in a column tall enough for a setup's eight
 /// steps under its row and a failure's messages after them, as the reference screens' sidebar was.
 pub(super) fn tall_hosts_panels(state: &SceneState, _: &mut Window, cx: &mut App) -> AnyElement {
     let palette = theme::palette(cx);

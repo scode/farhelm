@@ -49,12 +49,6 @@ pub(super) async fn prepare_payloads(
 /// Attach, Update-only and Uninstall actions are refused. The ordinary
 /// service dispatches those itself; preparation explicitly omits attachment
 /// and must fail if planning ever adds an action it does not understand.
-///
-/// The bundled tmux's removal is refused here too, although Add plans it.
-/// The ordinary service runs it itself because a failed removal only warns
-/// there, and snapshot preparation skips it: the sandbox image it installs
-/// into has no Farhelm installation (preparation refuses copied supervisor
-/// state), so it is not expected to carry an earlier tmux.
 pub(super) async fn execute_install_action(
     backend: &dyn ProvisioningBackend,
     plan: &ProvisioningPlan,

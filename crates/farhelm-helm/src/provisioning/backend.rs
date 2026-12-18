@@ -644,18 +644,6 @@ pub(crate) trait ProvisioningBackend: Send + Sync {
         farhelm_program: &Path,
         state_dir: &Path,
     ) -> Result<ActionOutcome, BackendFailure>;
-    /// Delete one file, such as the bundled tmux an earlier release
-    /// installed. An absent file is a skip, so a rerun, or a host that
-    /// never had the file, passes. A symlink is removed, never its target.
-    /// Absence must be positively known: a path that cannot be looked up (a
-    /// parent directory the user cannot search) fails rather than skips, and
-    /// so does anything else that `rm -f` refuses (a directory, a file in a
-    /// directory the user cannot write).
-    async fn remove_file(
-        &self,
-        target: &ProvisioningTarget,
-        path: &Path,
-    ) -> Result<ActionOutcome, BackendFailure>;
     /// Delete one directory tree; an absent one is a skip, and one that is
     /// itself a symlink is refused rather than unlinked, because removing
     /// the link would leave the tree it points to behind.
@@ -821,14 +809,6 @@ impl ProvisioningBackend for OfflineBackend {
         _unit: &str,
         _farhelm_program: &Path,
         _state_dir: &Path,
-    ) -> Result<ActionOutcome, BackendFailure> {
-        Err(Self::unavailable())
-    }
-
-    async fn remove_file(
-        &self,
-        _target: &ProvisioningTarget,
-        _path: &Path,
     ) -> Result<ActionOutcome, BackendFailure> {
         Err(Self::unavailable())
     }
@@ -3786,60 +3766,6 @@ resolve() {
         } else {
             ActionOutcome::Completed
         })
-    }
-
-    /// The local transport serves plans for the helm's own machine, which
-    /// only tests and fixtures make; production never sets up the local row
-    /// from the panel, but nothing about removing one file is unsafe there.
-    async fn remove_file(
-        &self,
-        target: &ProvisioningTarget,
-        path: &Path,
-    ) -> Result<ActionOutcome, BackendFailure> {
-        let skipped = || ActionOutcome::Skipped(format!("{} was already gone", path.display()));
-        match target {
-            // `unlink` keeps the remote command's contract on its own: only
-            // ENOENT is absence, so an unsearchable parent (EACCES) or a
-            // directory (EISDIR) fails, and a symlink is unlinked, never
-            // followed.
-            ProvisioningTarget::Local => match tokio::fs::remove_file(path).await {
-                Ok(()) => Ok(ActionOutcome::Completed),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(skipped()),
-                Err(error) => Err(BackendFailure::new(
-                    format!("removing {}", path.display()),
-                    error.to_string(),
-                )),
-            },
-            ProvisioningTarget::Remote { .. } => {
-                // The lookup goes through `stat` in the C locale, as the stop
-                // script's do, because the shell's `-e` and `-L` answer false
-                // for any error: a parent directory the user cannot search
-                // would read as "already gone" and the step would report a
-                // removal it never made. Only the known missing-path
-                // diagnostics count as absence; any other lookup error fails
-                // the step with `stat`'s own message. `stat` without `-L`
-                // describes a symlink itself, so a dangling link counts as
-                // present and is removed, while a link's target is never
-                // touched.
-                let script = format!(
-                    "export LC_ALL=C; f={file}; \
-                     if inspection=$(stat -c '%F' -- \"$f\" 2>&1); then rm -f -- \"$f\"; \
-                     else status=$?; case \"$inspection\" in \
-                       {missing}) printf absent ;; \
-                       *) printf '%s\\n' \"$inspection\" >&2; exit \"$status\" ;; esac; fi",
-                    file = shell_path(path)?,
-                    missing = STAT_MISSING_PATH_PATTERNS,
-                );
-                let output = self
-                    .require_shell(target, &script, &format!("removing {}", path.display()))
-                    .await?;
-                Ok(if output.stdout == b"absent" {
-                    skipped()
-                } else {
-                    ActionOutcome::Completed
-                })
-            }
-        }
     }
 
     /// Planning refuses a lib directory that is itself a symlink, and
