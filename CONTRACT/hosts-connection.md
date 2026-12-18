@@ -65,8 +65,9 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
 
 - R-KAS2T: An SSH entry can opt into **Tailscale host** in Add host, Host settings → Connection, `--ensure-hosts` or the
   host registration API; an agent can ask for it with `farhelm agent host add --tailscale`.
-- R-8NGCK: The helm resolves a Tailscale host's node through Tailscale on its own machine; the destination is a node
-  name, Tailscale DNS name or Tailscale IP, with an optional SSH login.
+- R-8NGCK: The helm resolves a Tailscale host's node through Tailscale on its own machine (including a macOS
+  `/Applications/Tailscale.app` install with no CLI wrapper on PATH); the destination is a node name, Tailscale DNS name
+  or Tailscale IP, with an optional SSH login.
 - R-FQ3VN: A Tailscale host's SSH host key is checked against the keys Tailscale advertises, without touching
   known-hosts files; a host Tailscale cannot verify gets an actionable error (known gap in detail).
 - R-J6JCW: Changing the Tailscale setting reconnects the host, keeping its identity and sessions; it dismisses a sign-in
@@ -354,7 +355,13 @@ enforced_by: review
 
 ### R-8NGCK: Resolving a Tailscale node
 
-enforced_by: test:crates/farhelm-helm/src/ssh/tailscale.rs::finds_peers_by_ip_and_name
+On macOS, a GUI-only `/Applications/Tailscale.app` installation with no `tailscale` CLI binary or wrapper on `PATH`
+works without a terminal environment or login-shell `PATH` lookup.
+
+enforced_by: test:crates/farhelm-helm/src/ssh/tailscale.rs::finds_peers_by_ip_and_name,
+test:crates/farhelm-helm/src/ssh/tailscale.rs::discovers_executable_cli,
+test:crates/farhelm-helm/src/ssh/tailscale.rs::status_request_runs_the_app_executable_in_cli_mode,
+test:crates/farhelm-helm/src/ssh/tailscale.rs::userspace_proxy_runs_the_cli_in_cli_mode_from_every_login_shell, review
 
 ### R-FQ3VN: Verifying a Tailscale host
 
