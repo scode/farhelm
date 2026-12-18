@@ -19,8 +19,8 @@ use std::rc::Rc;
 
 use farhelm_proto::custom_agents::CustomAgent;
 use gpui::{
-    App, Context, Div, Entity, EntityId, FocusHandle, ParentElement as _, Styled as _, Window, div,
-    px,
+    App, Context, Div, Entity, EntityId, FocusHandle, InteractiveElement as _, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
 use super::{
@@ -50,6 +50,38 @@ pub(crate) fn dot(selected: bool, palette: &theme::Palette) -> Div {
         } else {
             palette.accent
         }))
+}
+
+/// The footer's lead while the shown page holds unsaved changes: the unsaved dot and "<name> has unsaved changes", a
+/// status node under `id` so assistive technology reads the sentence whole. Settings and host settings draw it beside
+/// their pinned Discard and Save.
+pub(crate) fn unsaved_lead(
+    id: &'static str,
+    name: &'static str,
+    palette: &theme::Palette,
+) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
+        .role(gpui::Role::Status)
+        .aria_label(format!("{name} has unsaved changes"))
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .text_size(px(11.))
+        .text_color(theme::color(palette.fg_1))
+        .child(dot(false, palette))
+        .child(
+            div()
+                .flex()
+                .gap(px(3.))
+                .child(
+                    div()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme::color(palette.fg_0))
+                        .child(name),
+                )
+                .child("has unsaved changes"),
+        )
 }
 
 /// Place the marker after a field's title without widening or moving the field underneath it.
