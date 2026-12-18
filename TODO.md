@@ -321,13 +321,39 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   what the JSON parser trips over. The wrapper returned JSON in the same environment. So did the app executable with
   either `TERM` or `TERM_PROGRAM` set, which makes this easy to miss in a terminal.
 
-  Force `TAILSCALE_BE_CLI=1` on the Tailscale child independently of the shell fix. Adding that one variable to the
-  failing command returned valid JSON with `BackendState` set to `Running`. Cover the userspace `tailscale nc` proxy too
-  (this machine had `TUN=true` so only the status lookup was exercised). Give a useful diagnostic for a successful exit
-  with non-JSON output without dumping tailnet data. Test with a missing wrapper and no terminal variables. Verify
-  recovery without restarting the desktop. The retry timer already works. macOS logs matched `manager.rs` at roughly 0,
-  1, 3, 7, 15, 30 and 60 seconds, then every 45 seconds indefinitely. Each retry repeats the lookup with the same PATH,
-  so waiting or retrying by hand can't fix the choice of executable.
+  Always set `TAILSCALE_BE_CLI=1` on the Tailscale child process, independently of the login-shell PATH fix. On a
+  machine with only the GUI `Tailscale.app` installed, neither interactive nor noninteractive login shells have a
+  `tailscale` binary on PATH (even with Homebrew and `/usr/local/bin` included), so restoring the login PATH does not
+  change which binary runs (reproduced on a new laptop; see
+  https://snippets.scode.org/s/farhelm-tailscale-status-error/). Both the spec and the implementation must support
+  running with only `Tailscale.app` installed, with no CLI wrapper present — do not treat the login-shell PATH recovery
+  as a substitute for setting `TAILSCALE_BE_CLI=1`. Adding that one variable to the failing command returned valid JSON
+  with `BackendState` set to `Running`. Cover the userspace `tailscale nc` proxy too (this machine had `TUN=true` so
+  only the status lookup was exercised). Give a useful diagnostic for a successful exit with non-JSON output without
+  dumping tailnet data. Test with a missing wrapper and no terminal variables. Verify recovery without restarting the
+  desktop. The retry timer already works. macOS logs matched `manager.rs` at roughly 0, 1, 3, 7, 15, 30 and 60 seconds,
+  then every 45 seconds indefinitely. Each retry repeats the lookup with the same PATH, so waiting or retrying by hand
+  can't fix the choice of executable.
+
+- **Expose actual host-connection and local-command failure details in the GUI.** Separate from the login PATH and
+  `TAILSCALE_BE_CLI=1` entry above, hitting that failure on a new laptop (0.48.0-rc.2, macOS; write-up in
+  https://snippets.scode.org/s/farhelm-tailscale-status-error/) showed that nothing you click in the GUI lets you see
+  what actually failed without reproducing it outside the app. Farhelm failed locally before starting SSH, yet the host
+  first sat at "Connecting" and then "Unreachable, retrying" under the "1 host needs attention" banner. Clicking
+  **Details** on the attention banner opened the Hosts view with its own **Details** switch still off. Turning that on
+  only showed `Could not read the local Tailscale status: expected value at line 1 column 1`, hiding which executable
+  ran, its arguments, its exit status (`0`), and the stdout line that actually explained the failure
+  (`The Tailscale GUI failed to start: Cannot run Tailscale GUI. Another instance is already running.`).
+
+  Fix this so a user can inspect the real failure directly in the GUI:
+  - Keep the last failure visible during retries, and state which step failed and whether Farhelm reached SSH.
+  - Make the attention banner's **Details** button open the actual error directly (without requiring a separate
+    **Details** toggle to be flipped on first), and make the diagnostic copyable.
+  - When a local command fails or returns unexpected output, include the executable, arguments, exit status, and a
+    bounded, redacted diagnostic. Inspect stdout even on exit 0 (for example, when JSON was expected), without dumping
+    tailnet status, credentials, or environment variables.
+  - Cover the one-click path with a regression test using a fake status command that exits 0 and prints the GUI error to
+    stdout, verifying the details stay exposed even while the next retry is in progress.
 
 ## Plan follow-ups
 
