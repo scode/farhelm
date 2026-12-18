@@ -115,3 +115,57 @@ afterwards (reviewed, then corrected locally). It found no rule change beyond th
 confirmed that nothing in the stack changes what the agent host does.
 
 The user-facing text review was skipped: no in-app wording changed.
+
+### Landing
+
+#### What else landed, and how it met this plan
+
+The plan's three PRs (#5688, #5698, #5699) merged in order. This plan was the only one in the round. Since the stack was
+based, main gained the Host settings redesign (a split dialog with a section sidebar, in the desktop app and its specs),
+a cleanup of the release brick test's virtual machines, a new TODO entry about macOS login PATH and Tailscale, and queue
+bookkeeping. None of it touches the agent host, the CI workflow or the instruction files this plan edits, and none of it
+changes a rule this plan relies on. The rebase met one conflict, in TODO.md, where main and this plan had each removed a
+neighboring entry; both removals were kept. Apart from that, the stack's changes were identical before and after the
+rebase. The stack changes neither the wire protocol nor a database schema.
+
+#### Fixes the landing made
+
+None.
+
+#### Reviews at landing
+
+The landing's spec-compliance review ran, since main had gained more than queue bookkeeping since the stack's base. It
+covered the whole rebased stack and what main gained, in one reviewer, and came back clean. It confirmed that the stack
+changes no agent-host behavior (every change to the host's source is inside its test module), that the testing-bar rule
+now says what you approved at planning word for word with its open question removed, and that the two contract rules
+listing the agent host's limits did not change; they only gained the new check that compares those limits with the code.
+Its notes for the record repeat the report's follow-ups: no check pins what the focused macOS CI job runs for either
+host, and the terminal host's two "performance only" mutants look like the same test gap the agent host had.
+
+A separate check for interactions with what main gained (the cross-plan review) found none. No PR touches the plan queue
+or a published docs page.
+
+#### Things you should know
+
+Nothing in the report was made untrue by the landing. Its first follow-up still stands: the CI workflow has not been run
+on the landed code, so the macOS job's new agent-host steps, including the agent host's macOS-only tests, have still not
+run anywhere.
+
+#### Checks
+
+Checks run now, on the rebased stack's tip: `python3 -B scripts/spec-for check` (0 errors), `cargo fmt --check`,
+`dprint check` on the changed files, `python3 releasing/check-changelog.py format`,
+`python -B scripts/check-test-sleeps.py` (325 delays inspected, none lacking a rationale) and
+`python3 scripts/check-agents-md.py` (0 errors). On the test worker (Linux):
+`cargo clippy -p agent-host --all-targets -- -D warnings` (clean), and through `python3 scripts/record-test-run.py`:
+`cargo nextest run -p agent-host` (recorder run e3525008-433f-42d2-83e8-ff31a2593194, 120 passed, 1 skipped: the
+golden-fixture writer, which runs only on request) and `cargo nextest run -p farhelm --test agent_host_entry` (recorder
+run 9ffd5dcf-e9f7-4a70-9276-600cfab1c66a, 4 passed).
+
+Reused: the executor's coverage and mutation runs listed in the report, made on the stack before the rebase. The rebase
+changed nothing in the stack's own diff apart from the TODO.md entry, and nothing main gained touches the agent host, so
+they still cover the landed code.
+
+Skipped: the macOS job (the CI workflow runs only on demand), and every other Rust, JavaScript, desktop, installer and
+provisioning test. The stack changes only the agent host's tests, its testing notes and specs, the CI workflow and agent
+instructions. The checks above cover all of that except the CI workflow change, which only the macOS job exercises.
