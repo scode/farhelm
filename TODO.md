@@ -334,13 +334,14 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 ## Near term
 
 - **Redesign the host settings dialog.** Redesign the host settings dialog, which is now a very long scrollable thing
-  that's annoying. It needs to be much more structured. Details are TBD during planning.
+  that's annoying. It needs to be much more structured. Details are TBD during planning. Plan:
+  `plans/queue/redesign-host-settings-dialog.md`.
 
 - **Decide the testing bar for `agent-host` wire compatibility.** Running `agent-host` processes outlive Farhelm
   upgrades just like `terminal-host` (`R-1JM4B` in `crates/agent-host/INTERNALS.md`). Decide whether `agent-host` should
   adopt `terminal-host`'s full bar (at least 95% line coverage, mutation testing, and running in the focused macOS CI
   job), a protocol-only bar (recommended in the `directly-integrated-harnesses-acp` report), or stay at its current
-  unit, binary, property, and golden wire-fixture tests.
+  unit, binary, property, and golden wire-fixture tests. Plan: `plans/queue/agent-host-wire-compat-testing.md`.
 
 - **Make the main agent tab closeable like any other terminal tab.** Allow closing the main agent tab on its own while
   keeping the session and any open shell tabs alive, with Restart/Replace recreating the agent tab and its only special
@@ -422,7 +423,8 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   (the current upgrade floor) up to the one before tmux was dropped may have installed it. Remove the step, its
   explanation, docs and tests once the upgrade floor passes the release that dropped tmux, or together with "phase 3"
   (Mid term), whichever comes first; a host updated after the step is gone keeps an unused copy, which is harmless.
-  Decide the timing when this is picked up. Recorded by the maintainer on 2026-11-18 from the plan's review.
+  Decide the timing when this is picked up. Recorded by the maintainer on 2026-11-18 from the plan's review. Plan:
+  `plans/queue/remove-remaining-tmux-remnants.md`.
 
 - **Finish the tmux cleanup: the known leftovers and one final sweep.** tmux-drop-from-docs (#3381 to #3385) audited
   every remaining tmux and xterm.js mention and left these, each with the plan's recommendation:
@@ -443,7 +445,8 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
     timeout, both sized for tmux; revisit only if a better value appears.
 
   Then sweep the repository once more for tmux, xterm.js, pane and old-terminal mentions and remove or reword whatever
-  is left that does not belong to "phase 3". Recorded by the maintainer on 2026-11-18 from the plan's review.
+  is left that does not belong to "phase 3". Recorded by the maintainer on 2026-11-18 from the plan's review. Plan:
+  `plans/queue/remove-remaining-tmux-remnants.md`.
 
 - **Reconsider how desktop app settings are stored (consider a separate SQLite database).** Right now, desktop-app-level
   settings outside the helm live in JSON files (`desktop-client.json`, `desktop-window.json`) largely for historical
@@ -687,6 +690,7 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   notification kinds, the scrub of `FARHELM_TMUX` from session environments, and the test fixtures that build a server
   in the old layout. Asked for by the maintainer on 2026-11-11 while planning the removal. When that is safe (a release
   count, or the upgrade floor passing the release that ended old terminals) is to be decided when this is picked up.
+  Plan: `plans/queue/remove-remaining-tmux-remnants.md`.
 
 - **Re-assess letting agents prompt running sessions.** `farhelm agent prompt` (an agent sending a message into another
   session's running Claude or Codex agent) landed and was turned off before any release: the helm refuses every such
