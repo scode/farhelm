@@ -84,3 +84,84 @@ history, with no protocol, storage, supervisor or helm change.
   while prompts are waiting, and the new entry in the spec's change history for these rules carries the UTC date
   2026-12-18 although your decisions were on 2026-12-17.
 - User-facing text review: skipped. The stack adds or changes no user-visible in-app wording.
+
+### Landing
+
+#### What else landed, and how it met this plan
+
+The plan's one PR (#5686) merged last of three plans in this round. The first, `clear-put-back-banner-on-replace`
+(#5685), changes the same moments in the same prompt box. It concerns a returned prompt: one handed back into the box
+after a dropped connection or a refusal, shown under a warning that it "is back in the editor". That plan makes the
+warning go away when a recalled `/model` or `/effort` runs, or a paste over a recalled command name ends a history walk.
+The second, `codex-profile-custom-commands` (#5684), changes Codex custom-command launches and shares nothing with this
+plan. While the PR waited, main also gained plan-queue bookkeeping and two other PRs: #5682, which moved where the spec
+keeps the rules for ntfy notifications and changed no code, and #5683, which changed where focus goes when you cancel
+Checkout Trash's "Delete all" confirmation. Neither touches the prompt box.
+
+The two prompt-box plans collided textually, and the landing merged them by hand in this PR, as both plans had agreed at
+planning. Running a recalled `/clear`, `/model` or `/effort` now moves the draft you set aside when the walk began into
+the prompt history, and the warning is then judged against the box as it is left. A paste over a recalled command name
+likewise moves that draft to the history, and clears the warning when no attached files remain. Wording from the first
+plan that said the set-aside draft is "dropped" or "left behind" (comments and two of its test descriptions) now says it
+goes to the prompt history, which is what this plan makes true. The spec history keeps both plans' entries. Neither side
+changed the wire protocol or a database schema.
+
+#### Fixes the landing made
+
+Besides the merge above: three comment paragraphs from the merge were rewrapped to the line limit, and one test's
+failure message that still said the returned prompt is "left behind" now says it moves to the prompt history. These
+change no behavior, so they did not get another spec-compliance review: the spec consistency check still showed 0 errors
+and no new warnings, no file came under a new spec rule, and the direct-agent tests ran again afterwards (see Checks).
+
+#### Reviews at landing
+
+The spec-compliance review ran again at landing, on this PR with the hand merge, what main gained and the round's other
+two plans. Outcome: compliant, with no fix needed. Every rule edit the plan listed is in place, and the reviewer checked
+that the first plan's rule for when the warning goes and this plan's rule for keeping the draft agree with each other
+and with the merged code. Its one note needing no action: a spec sentence about the slash-menu pick that a dropped
+connection cancels does not say that leaving a history walk now moves the draft to the history without that pick; other
+sentences of the same rules already say so. No change made.
+
+The landing monitor's own cross-plan review, and an independent second reviewer, examined the hand merge line by line
+against both plans' own changes and found it correct: no test of the first plan depends on the draft being discarded,
+and no comment or rule still says it is. The second reviewer's two cosmetic findings are the fixes above.
+
+#### Things you should know
+
+When ending a history walk moves a returned prompt into the prompt history, the warning saying it is back in the editor
+goes, as it should. Two consequences:
+
+- If the warning also counted other returned prompts in the history, it now counts only those others, not the one that
+  just joined them. Ctrl+C over a returned prompt already behaved this way.
+- The moved prompt lives only in the open session view's prompt history, so switching sessions loses it, with no warning
+  left pointing at it. Before this plan it was lost at once, so this is an improvement. A possible follow-up is to keep
+  or re-announce such a prompt; the landing proposes none.
+
+The landing changed no in-app wording, so the user-facing text review did not run again. The report's note about its
+neighboring plan is now settled: both landed in this round, combined as described above. Its other notes stand.
+
+#### Checks
+
+The round's three plans were checked together, stacked in landing order, so these checks cover each plan's own PR and
+the merged prompt-box code at the top of the stack.
+
+Checks run now, on the stacked PRs before and again after the landing fixes: `python3 -B scripts/spec-for check` (0
+errors), `cargo fmt --check`, `dprint check` on the changed files, `python3 releasing/check-changelog.py format`, and
+`python -B scripts/check-test-sleeps.py` (325 delays inspected, none lacking a rationale). On the test worker:
+`cargo clippy -p farhelm-gui --all-targets -- -D warnings` before the fixes, and
+`cargo clippy -p farhelm-gui -p farhelm-supervisor --all-targets -- -D warnings` after them (both clean); and the
+direct-agent tests of the desktop app through `python3 scripts/record-test-run.py`
+(`cargo nextest run -p farhelm-gui --lib -E 'test(/direct_agent::/)'`), which cover both prompt-box plans' tests on the
+hand-merged code: recorder runs 25fe200f-0a7d-4557-bc97-7c2d737f5e2e before the fixes and
+13296a6b-4aad-463e-9b79-a9799d4dd887 after them, 465 passed each time.
+
+Reused: the executors' test runs listed in each report. For `clear-put-back-banner-on-replace` and
+`codex-profile-custom-commands` the rebase changed nothing in their own code, what main gained touches neither the agent
+prompt box nor the supervisor's launch code, and the landing fixes changed only a rule sentence (the first prompt-box
+plan) and a code comment (the Codex plan), both described in those plans' landing notes, so those runs still cover them;
+the prompt-box plan's tests also ran again above. For `save-draft-on-history-walk-exit` the merge with the other
+prompt-box plan changed its code, so the direct-agent runs above replace its executor's run for the merged result.
+
+Skipped: every other Rust, JavaScript, desktop-bundle, installer and provisioning test, and the screenshot goldens. The
+prompt-box plans change one view's in-memory state, covered by its tests above, and draw nothing new; the Codex plan's
+launch path is covered by its executor's unit and end-to-end runs, which the landing's comment fix does not affect.
