@@ -437,12 +437,13 @@ out of the frozen clean base after exporting them.
   macOS can close the execution transport before replying; the failed command stays journaled, and only independent
   stopped state satisfies shutdown. A running guest is retained for diagnosis; there is no forced-stop fallback.
 - After verified export, `control delete mac` and `control delete linux` require unchanged ownership and stopped state,
-  then verify absence. They cannot delete bases, other runs or pre-existing VMs. Preserve failed clones only by
-  agreement.
+  then verify absence. They cannot delete bases, other runs or pre-existing VMs. For brick tests use the coordinator's
+  cleanup command so it also records the pair's release. Delete failed and incomplete pairs after investigation per
+  BRICK-TEST.md, "Record evidence and finish", even when the run ends early.
 
 Keep the manifest, journal, archive hashes and explicit evidence directory for later cleanup. Working clones contain
 real credentials; reusable bases must contain none. Never publish either or export raw evidence to GitHub. Set a
-disk/free-space budget and failure-retention policy with the maintainer before starting another run.
+disk/free-space budget with the maintainer during setup.
 
 ## Harness validation
 

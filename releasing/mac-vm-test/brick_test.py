@@ -1470,8 +1470,8 @@ coverage through a scope edit.
         """Stop the whole run after a harness failure or a failed bonus check.
 
 A preparation or automation error means the harness is unreliable, so nothing
-else runs until a new run, with one exception: a P0 or P1 pair the maintainer
-has already released (`cleanup --discard-failed` after deciding its retention).
+else runs until a new run, with one exception: a P0 or P1 pair already
+released with `cleanup --discard-failed` after investigation.
 Those pairs' fixtures are independent, and a relaunch that never brought the candidate
 back ends as an automation error too, so a broken updater must not keep the
 installer pair from showing whether the supervisors brick. A failed bonus
@@ -1672,9 +1672,9 @@ P0 verdict still counts discovery as unavailable.
 
 P0 fixtures run in their planned order but do not depend on each other: a
 failed fresh install or discovery says nothing about whether the supervisors
-upgrade, so the next P0 pair may still run once the failed one is released
-(which needs the maintainer's retention decision). The remote Mac fixture
-needs P1 in scope and the P0 pairs released, including the installer pair.
+upgrade, so the next P0 pair may still run once the failed one is released.
+The remote Mac fixture needs P1 in scope and the P0 pairs released,
+including the installer pair.
 Its result is independent of their results. When the remote Mac pass is planned, it finishes
 and releases its guests before any bonus pair. Historical runs without an
 explicit P0 plan keep their original
@@ -1954,8 +1954,9 @@ Any recorded test activity keeps that receipt required. Every P1 and P2
 result keeps its exported evidence, and a failed or unavailable one has some:
 its exported observation is what the maintainer reviews, so it needs no live
 disposable pair, and holding the pair would stall the bonus work the failure
-does not fence. Other incomplete or failed pairs need explicit discard
-approval as before; none of these paths delete retained evidence.
+does not fence. For other incomplete or failed pairs, discard_failed marks
+the end of investigation. It releases the disks without certifying evidence
+or changing the recorded results.
 """
         entry = self.selected(pass_id)
         if entry.get('tester', {}).get('phase') in ('running', 'reconciliation-required'):
@@ -1981,7 +1982,8 @@ approval as before; none of these paths delete retained evidence.
         else:
             complete = self.verdict(entry) == 'pass'
         if not complete and not discard_failed:
-            raise Refused('pass is incomplete or failed; ask about retention before --discard-failed')
+            raise Refused('pass is incomplete or failed; finish investigation and export available evidence, '
+                          'then run cleanup with --discard-failed')
         c = self.pair(pass_id)
         with c.locked():
             for role in pass_roles(pass_id):
@@ -1992,7 +1994,8 @@ approval as before; none of these paths delete retained evidence.
                 c.delete(role)
         entry['phase'] = 'deleted'
         self.save()
-        self.note('decision', f'Pass `{pass_id}` working clones deleted after checked evidence; bases remain unchanged.')
+        reason = 'after checked evidence' if complete else 'after incomplete or failed pass (--discard-failed)'
+        self.note('decision', f'Pass `{pass_id}` working clones deleted {reason}; bases remain unchanged.')
 
 
 def supervise(processes):
@@ -2088,7 +2091,8 @@ def main():
             child.add_argument('check_id')
             child.add_argument('--gui', action='store_true')
         elif name == 'cleanup':
-            child.add_argument('--discard-failed', action='store_true')
+            child.add_argument('--discard-failed', action='store_true',
+                               help='release failed or incomplete clones after investigation and evidence export')
     args = parser.parse_args()
     profile = Profile.load(discover(args.profile), repo=REPO)
     if args.action in ('plan', 'init'):

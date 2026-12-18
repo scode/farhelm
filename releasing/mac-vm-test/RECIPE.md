@@ -72,17 +72,17 @@ each tier's named results and verdict separately. Bonus coverage follows the tie
 Run these checks immediately after environment readiness and basic coverage planning, in order. P0 is a named group:
 report its seven results and a separate P0 verdict. Preserve a failed or unavailable attempt and pause its dependent
 checks; the host diagnoses, repairs and continues under BRICK-TEST.md's "Repair and continue". A successful step never
-substitutes for a later step. A request to **stop after P0 checks** ends after P0 evidence is recorded and its
-successful fixtures are cleaned up, without old sessions, the remote menu or feedback. Otherwise, report P0 promptly and
-go on to the installer pair's in-scope P1 and P2 checks and the separate Mac P1 pair before any bonus work.
+substitutes for a later step. A request to **stop after P0 checks** ends after P0 evidence is recorded and its fixtures
+are cleaned up, without old sessions, the remote menu or feedback. Otherwise, report P0 promptly and go on to the
+installer pair's in-scope P1 and P2 checks and the separate Mac P1 pair before any bonus work.
 
 Use independent guest pairs: `p0-fresh` for step 1, `p0-updater-upgrade` for step 2 (stable candidates only) and
 `p0-installer-upgrade` for steps 3–5, then its own P1 and P2 checks. Both upgrades start from the previous promoted
 stable and use its actual installed state. For each pair, verify the candidate's published bytes against that stable's
-compiled trust ring as described in BRICK-TEST.md. Export/record evidence and clean up each successful pair before
-starting the next. Unless scope is P0-only, keep the installer pair's candidate app running for P1 and P2 before its
-final export and cleanup. The pairs do not depend on each other's results: once a failed pair is released (which needs
-the maintainer's retention decision), the next P0 pair still runs, so a broken updater cannot hide a bricked supervisor.
+compiled trust ring as described in BRICK-TEST.md. Export/record evidence and clean up each pair before starting the
+next. Unless scope is P0-only, keep the installer pair's candidate app running for P1 and P2 before its final export and
+cleanup. Once a failed pair is investigated and cleaned up per BRICK-TEST.md, "Record evidence and finish", the next P0
+pair still runs, so a broken updater cannot hide a bricked supervisor.
 
 Identify genuine agent CLI/authentication prerequisites for the Mac and Linux hosts during environment readiness; Codex
 is the baseline. Follow BRICK-TEST.md's permission preflight and obtain missing approvals together before product
@@ -448,7 +448,7 @@ Check | expected | observed | pass/fail/could not run | evidence label
 ...one row for each baseline and addendum check, per pass/pair...
 Failures: what was seen, what should have happened, relevant evidence
 Coverage gaps: unrun checks, manual-verification omissions, untested version pairs
-Cleanup: owned clones deleted or retained by agreement; evidence retained
+Cleanup: verified clone deletion, any exceptions and their reasons, evidence retained
 ```
 
 “P0 pass” requires all seven P0 checks to run and pass; discovery on an RC or dev build stays unavailable, so its P0

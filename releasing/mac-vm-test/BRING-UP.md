@@ -127,7 +127,8 @@ The staged-candidate override remains deferred until a carrying stable release i
    `farhelm v<version>`, then check `install.sh` against its signed checksum. Record which checks actually ran. Resolve
    missing tooling with the maintainer; never describe an unsigned/manual path as the old updater's verification.
 8. Choose private host-side evidence storage outside repositories and a way to copy evidence out before deleting VMs.
-   Settle resource budgets, failure retention and cleanup with the maintainer. Preserve failed clones only by agreement.
+   Settle resource budgets with the maintainer. Keep the bases and host evidence. Delete working clones after use,
+   including failed attempts, per BRICK-TEST.md, "Record evidence and finish".
 9. Establish how to disable automatic updates before the old app's first startup check. The desktop preference is
    `install_updates_automatically` in `desktop-client.json` (R-NBFN5); resolve its guest-local path and initialization
    safely, or verify temporary guest network isolation until the setting is off. Clicking quickly after launch is not a
