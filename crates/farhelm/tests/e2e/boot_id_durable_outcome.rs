@@ -341,11 +341,12 @@ async fn a_reboot_interrupts_live_sessions_and_preserves_ended_ones() {
     // plain-shell session cannot resume anything, so what it is promised is
     // Replace starting it over — never a resume it would not get.
     assert!(
-        refusal.contains("host reboot") && refusal.contains("replace starts it over"),
+        refusal.contains("host reboot")
+            && refusal.contains("Use Replace to start a fresh session."),
         "the refusal must name the reboot and the way forward: {refusal}"
     );
     assert!(
-        !refusal.contains("restart offers"),
+        !refusal.contains("Use Restart"),
         "a session with no captured conversation must not be promised a resume: {refusal}"
     );
     assert!(
