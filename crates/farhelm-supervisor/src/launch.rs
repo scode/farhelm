@@ -150,9 +150,7 @@ pub const AGENT_ID_ENV_VAR: &str = "FARHELM_AGENT_ID";
 /// finds something only when a login shell's startup file set them; it then
 /// keeps a plain `tmux` command in the session behaving as it would in an
 /// SSH login, reaching the user's own server or saying none is running.
-/// Earlier releases ran every terminal in Farhelm's private tmux server,
-/// whose panes had both; no release from 0.39.0 on runs one.
-pub const PRIVATE_TMUX_ENV_VARS: [&str; 2] = ["TMUX", "TMUX_PANE"];
+pub const OUTER_TMUX_ENV_VARS: [&str; 2] = ["TMUX", "TMUX_PANE"];
 
 /// What the shim needs to launch the agent: written as JSON by the
 /// supervisor, read by `farhelm internal launch` inside the session. A
@@ -1048,7 +1046,7 @@ pub fn window_command(
 /// before exec, so the shell and its startup children carry only the tab identity,
 /// including when a scope wrapper supplied an ambient marker.
 ///
-/// The same helper removes [`PRIVATE_TMUX_ENV_VARS`] (in case something
+/// The same helper removes [`OUTER_TMUX_ENV_VARS`] (in case something
 /// above the shell set them). For a tab that has to happen before the user's shell starts,
 /// so its startup files run without them too: a tab then behaves like a
 /// fresh SSH login, and an rc snippet that starts or attaches tmux when
@@ -2336,7 +2334,7 @@ pub fn exec_tab_shell(directory: &Path, shell: &Path) -> anyhow::Error {
         .args(["-l", "-i"])
         .env("PWD", directory)
         .env_remove(AGENT_ID_ENV_VAR);
-    for name in PRIVATE_TMUX_ENV_VARS {
+    for name in OUTER_TMUX_ENV_VARS {
         command.env_remove(name);
     }
     let error = command.exec();
@@ -2415,7 +2413,7 @@ pub fn validate_session_program_path(program: &Path) -> anyhow::Result<()> {
 /// kind's markers (the same scrub [`AGENT_ID_ENV_VAR`]'s docs describe
 /// for the exec below the shim — a git clone inside an agent's tab must
 /// not inherit that tab's `FARHELM_TAB_ID` either), and the removal of
-/// `TMUX`/`TMUX_PANE` ([`PRIVATE_TMUX_ENV_VARS`]), here rather than earlier
+/// `TMUX`/`TMUX_PANE` ([`OUTER_TMUX_ENV_VARS`]), here rather than earlier
 /// so the login shell's startup files still ran with whatever they set.
 ///
 /// The bearer spawn credential ([`SESSION_TOKEN_ENV_VAR`]) and the
@@ -2455,7 +2453,7 @@ fn preparation_child_command(
             .env("COLORTERM", "truecolor");
     }
     // Removed after login initialization, matching the visible launch contract.
-    for name in PRIVATE_TMUX_ENV_VARS {
+    for name in OUTER_TMUX_ENV_VARS {
         command.env_remove(name);
     }
     command
@@ -6308,11 +6306,11 @@ esac
     /// Why: a Farhelm terminal is not a tmux pane, and with them a `tmux
     /// new-window` typed by an agent (or by a hook) would land in whatever
     /// server they name instead of behaving as in an SSH login
-    /// (`PRIVATE_TMUX_ENV_VARS`). Specified:
+    /// (`OUTER_TMUX_ENV_VARS`). Specified:
     /// when the shim itself inherits both, the clone, the preparation hook
     /// and the agent all run with both unset.
     #[farhelm_testtrace::test]
-    fn shim_children_run_without_the_private_tmux_variables() {
+    fn shim_children_run_without_the_outer_tmux_variables() {
         use std::ffi::OsStr;
 
         let fixture = PrepFixture::new(
@@ -6333,7 +6331,7 @@ esac
         let (report, terminal, status) = fixture.run_shim_in_child_with(
             None,
             &[
-                ("TMUX", OsStr::new("/tmp/private-tmux.sock,123,0")),
+                ("TMUX", OsStr::new("/tmp/tmux-1000/default,123,0")),
                 ("TMUX_PANE", OsStr::new("%7")),
             ],
             &[],

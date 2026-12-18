@@ -224,7 +224,7 @@ and no tmux server is asked anything for the launch.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/host_launch.rs::the_child_gets_the_supervisors_environment_in_farhelms_terminal,
-test:crates/farhelm/tests/e2e/host_processes.rs::a_supervisor_with_only_new_terminals_runs_no_tmux
+test:crates/farhelm/tests/e2e/host_processes.rs::a_supervisor_runs_no_tmux_even_when_handed_one
 
 ### R-C9ZH7: The app's starting PATH
 
@@ -415,7 +415,7 @@ starts a new agent host (R-BQ832).
 
 enforced_by:
 test:crates/farhelm/tests/e2e/host_terminals.rs::restart_of_a_host_agent_stops_its_tree_before_a_new_host_starts,
-test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_terminal_less_host_row_restarts_in_a_host_never_in_tmux
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_terminal_less_host_row_restarts_in_a_new_host
 
 ### R-RZ3CE: Restart settles newer starts first
 

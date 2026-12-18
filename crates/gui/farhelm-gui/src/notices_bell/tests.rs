@@ -234,17 +234,17 @@ fn the_list_is_newest_first_whatever_order_arrives() {
 // ---- The docs-link rule ----------------------------------------------------------------------------------------------
 
 /// R-92FCZ: in notification text, a link to a page of Farhelm's docs is cut out as a link, ending at
-/// whitespace and without trailing sentence punctuation; the text around it stays plain. The notice that Farhelm ended
-/// a session's old terminal ends with the docs page to read, and a user who cannot click it has to copy an address out
-/// of a small list. Ported from the old app's test of the same name.
+/// whitespace and without trailing sentence punctuation; the text around it stays plain. A notice can end with the docs
+/// page to read, and a user who cannot click it has to copy an address out of a small list. Ported from the old app's
+/// test of the same name.
 #[test]
 fn a_docs_link_in_notification_text_is_cut_out() {
     use TextRun::{DocsLink, Plain};
     assert_eq!(
-        notification_runs("See https://farhelm.io/docs/using/new-terminals/"),
+        notification_runs("See https://farhelm.io/docs/using/session-list/"),
         vec![
             Plain("See "),
-            DocsLink("https://farhelm.io/docs/using/new-terminals/")
+            DocsLink("https://farhelm.io/docs/using/session-list/")
         ]
     );
     assert_eq!(
@@ -545,8 +545,8 @@ fn entry_text_is_host_text_and_a_look_alike_is_no_link(cx: &mut TestAppContext) 
 /// exactly the docs address and leaves the list open.
 #[gpui::test]
 fn only_a_docs_link_is_clickable_and_it_opens_through_the_apps_opener(cx: &mut TestAppContext) {
-    let docs = "https://farhelm.io/docs/using/new-terminals/";
-    let foreign = "https://example.com/docs/using/new-terminals/";
+    let docs = "https://farhelm.io/docs/using/session-list/";
+    let foreign = "https://example.com/docs/using/session-list/";
     let text = format!("Not {foreign} but see {docs}");
     let (_fake, cx) = open_main(cx, snapshot(belled(json!([note(1, 60, &text)]), 0)));
     test_support::settle(cx);

@@ -158,14 +158,13 @@
 # from the artifact job that ran it.
 # ---------------------------------------------------------------------------
 
-- name: Install tmux for the tests that start a real tmux server
-  # Farhelm itself runs no tmux, but a few tests still start a real server:
-  # the ones that build an earlier release's tmux layout by hand and check
-  # that a starting supervisor ends it, the test-state cleanup that ends a
-  # server a killed test left behind, and the test of a user's own tmux
-  # (stock `/usr/bin/tmux`) under a session's scope. Without a tmux they skip
-  # with a SKIPPED message, and a skip is not a pass, so the gate provides the
-  # distribution's tmux rather than letting that coverage disappear.
+- name: Install tmux for the test of a user's own tmux
+  # Farhelm itself runs no tmux. One test still starts a real server: the
+  # test of a user's own tmux (stock `/usr/bin/tmux`) under a session's scope,
+  # `a_scoped_stop_leaves_jobs_in_a_session_started_stock_tmux_server`.
+  # Without a tmux it skips with a SKIPPED message, and a skip is not a pass,
+  # so the gate provides the distribution's tmux rather than letting that
+  # coverage disappear.
   if: runner.os == 'Linux' && runner.arch == 'X64'
   run: sudo apt-get update && sudo apt-get install -y tmux
 

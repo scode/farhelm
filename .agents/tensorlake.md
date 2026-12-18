@@ -117,7 +117,7 @@ ID; it needs no local build. If it fails or the platform has changed, these are 
    one is destroyed at its idle timeout. The 60-second idle timeout cannot be changed later.
 2. Install packages:
    `build-essential ca-certificates curl git rsync systemd dbus dbus-user-session openssh-server python3`, plus
-   `podman uidmap passt slirp4netns fuse-overlayfs tmux` for the Rust tests (tmux for the few that start a real tmux
+   `podman uidmap passt slirp4netns fuse-overlayfs tmux` for the Rust tests (tmux for the one that starts a real tmux
    server; a template built before it was on this list has none, so rebuild it), and a resolved drop-in naming public
    DNS servers (see above). Before running apt, make sure `/run/systemd/system` does not exist and run
    `dpkg --configure -a`: when that directory exists, libc6's install script believes systemd is running, calls it, and

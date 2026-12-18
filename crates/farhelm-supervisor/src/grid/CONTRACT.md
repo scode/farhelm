@@ -1,7 +1,8 @@
 +++
 summary = "Viewer pipeline: an emulator's screen and history as grid messages, viewer input as program bytes from the program's modes, and the grid stream sender's pacing, stall timeout and coalescing."
-depends = ["crates/farhelm-proto","crates/farhelm-proto/src/grid","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/service","crates/farhelm-terminal-emulator"]
+depends = ["crates/farhelm-proto","crates/farhelm-proto/src/grid","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/capture","crates/farhelm-terminal-emulator"]
 implements = ["terminal-core","terminal-links","host-operation-waits","keyboard-focus"]
+implements_rules = ["R-C7QWK"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/examples/grid_stream_bench.rs"

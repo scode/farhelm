@@ -38,28 +38,46 @@ async fn host_entry() -> (Arc<SessionEntry>, HostTerminal, TestHost) {
     (entry, host, test_host)
 }
 
-/// A host of a later launch may belong to a session that ran in an old tmux
-/// terminal before an earlier release's Restart moved it into a host, and the old tabs of such
-/// a session can leave jobs that outlive their server. Its current host tag
-/// cannot establish that old inventory. A fresh host's zero generation is
-/// the existing evidence that it never migrated, so only that case can treat
-/// its tab inventory as complete.
+/// Delete counts a session with an agent terminal as listing its tabs
+/// completely at every launch generation, so a restarted session whose agent
+/// scope is recorded can skip the machine-wide sweep just as a first launch
+/// can; a session with no terminal still keeps the sweep.
+///
+/// Why: until the upgrade floor reached v0.39.0, a later generation kept the
+/// sweep, because an earlier release's Restart could have moved the session
+/// out of an old tmux terminal whose tabs nothing lists. The maintainer
+/// dropped that exception (R-V41AF, R-GVF5A); falling back to it would cost
+/// every Delete of a restarted session a scan of every process on the host.
+/// Spec: for generations 0, 1 and 3, an entry with a terminal, a recorded
+/// agent scope and no tabs starts Delete's selection with the sweep not
+/// required; the same entry without a terminal starts it with the sweep
+/// required.
 #[farhelm_testtrace::test]
-async fn a_later_host_generation_keeps_tab_discovery_incomplete() {
+async fn a_later_host_generation_keeps_tab_discovery_complete() {
     let state = StateDir::new();
     let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
         .await
         .expect("supervisor");
     let (host, _test_host) = adopt_test_host(None).await;
+    let id = uuid::Uuid::new_v4().to_string();
     for generation in [0, 1, 3] {
+        let unit = crate::scope::unit_name(&id, generation);
+        assert!(unit.is_some(), "premise: the session id names a scope unit");
         let mut entry = entry_with(Some(host.clone()), LastOutcome::Running);
         entry.generation = generation;
-        let (tabs, complete) = sup.session_tabs_including_dead(&entry);
-        assert!(tabs.is_empty(), "fixture has no tabs");
-        assert_eq!(
-            complete,
-            generation == 0,
-            "generation {generation} may have had old tabs nothing lists"
+        entry.scope = unit;
+        assert!(
+            sup.session_tabs_including_dead(&entry).is_empty(),
+            "fixture has no tabs"
+        );
+        assert!(
+            !sup.delete_scope_selection(&entry, &id).needs_sweep(),
+            "generation {generation} with a terminal lists every tab"
+        );
+        entry.terminal = None;
+        assert!(
+            sup.delete_scope_selection(&entry, &id).needs_sweep(),
+            "generation {generation} without a terminal has no tab inventory"
         );
     }
 }
@@ -1233,13 +1251,12 @@ async fn a_stop_before_the_exit_record_still_records_the_shims_report() {
 }
 
 /// A Restart of a session with no terminal whose row says its agent was
-/// started in a host relaunches it in a new host, never in tmux.
+/// started in a host relaunches it in a new host.
 ///
 /// Why: a relaunch keeps the row's kind, and a host row with no terminal
 /// (its host was found gone, or a create was kept as a launching record)
 /// must come back from a failed relaunch as the host row it was, its
-/// address still read as a host's socket (earlier releases could also
-/// relaunch in tmux, which would have left a pane id there). Spec: with a
+/// address still read as a host's socket. Spec: with a
 /// resumable session's row turned into a host row naming socket `ABCDEFGH`
 /// and its entry holding no terminal (the host its create started ended,
 /// no socket left), under a supervisor whose host starts
@@ -1249,7 +1266,7 @@ async fn a_stop_before_the_exit_record_still_records_the_shims_report() {
 /// generation, and the failed launch left no launch spec or host record
 /// behind.
 #[farhelm_testtrace::test]
-async fn a_terminal_less_host_row_restarts_in_a_host_never_in_tmux() {
+async fn a_terminal_less_host_row_restarts_in_a_new_host() {
     let state = StateDir::new();
     let (program, starts) = refusable_host_program(&state);
     let sup = Supervisor::new_with_seams(
@@ -1297,7 +1314,6 @@ async fn a_terminal_less_host_row_restarts_in_a_host_never_in_tmux() {
         .expect_err("no host can start once the program refuses");
     let failed = format!("{failed:#}");
     assert!(failed.contains("terminal host"), "{failed}");
-    assert!(!failed.contains("tmux"), "{failed}");
     let after = sup.store.session(&id).await.expect("read").expect("row");
     assert_eq!(
         (

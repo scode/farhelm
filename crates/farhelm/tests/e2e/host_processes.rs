@@ -426,7 +426,7 @@ async fn a_bare_supervisor_run_creates_agents_and_tabs_in_hosts() {
     stack.finish().await;
 }
 
-// ---- No tmux of its own ------------------------------------------------------------------
+// ---- No tmux, even when handed one -------------------------------------------------------
 
 /// A stand-in tmux at `path` that appends each invocation's arguments to
 /// `log`, one line each, and fails. The observable for "the supervisor ran
@@ -461,7 +461,7 @@ fn write_recording_tmux(path: &Path, log: &Path) {
 /// intervals, and stops on SIGTERM cleanly, and the program was never run
 /// and no tmux socket exists in the state directory.
 #[farhelm_testtrace::test]
-async fn a_supervisor_with_only_new_terminals_runs_no_tmux() {
+async fn a_supervisor_runs_no_tmux_even_when_handed_one() {
     let tools = farhelm_teststate::tempdir().expect("tools directory");
     let recorder = tools.path().join("tmux");
     let log = tools.path().join("tmux-invocations.log");

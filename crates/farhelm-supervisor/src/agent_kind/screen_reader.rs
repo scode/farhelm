@@ -805,11 +805,9 @@ struct ClaudeReader;
 const CLAUDE_FOOTER_LINES: usize = 2;
 
 /// How far above the input box's top rule a timed spinner may sit.
-/// Claude puts notices (a connector warning, a tip, and, where Claude is
-/// told it runs in tmux, a hint about scrolling in tmux) between the two;
-/// six covers every observed arrangement. Claude was told so in the old
-/// tmux terminals, and still is in a terminal host an earlier release
-/// started, until it is restarted. Blank lines are omitted,
+/// Claude puts notices (a connector warning, a tip, and, where Claude
+/// believes it runs in tmux, a hint about scrolling in tmux) between the
+/// two; six covers every observed arrangement. Blank lines are omitted,
 /// so an idle screen can also put the end of its transcript in this window.
 const CLAUDE_SPINNER_LINES_ABOVE_BOX: usize = 6;
 

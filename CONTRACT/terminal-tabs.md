@@ -175,7 +175,7 @@ Accepted gap: keeping a login shell's startup files from exec'ing tmux is the us
 prevent it.
 
 enforced_by: test:crates/farhelm/tests/e2e/host_creates.rs::the_login_shell_starts_in_farhelms_terminal_with_no_tmux,
-test:crates/farhelm/tests/e2e/host_processes.rs::a_supervisor_with_only_new_terminals_runs_no_tmux, review
+test:crates/farhelm/tests/e2e/host_processes.rs::a_supervisor_runs_no_tmux_even_when_handed_one, review
 
 ### R-X6VMT: A tab whose shell exits is reaped silently
 

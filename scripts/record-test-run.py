@@ -1594,11 +1594,11 @@ def release_child_tmp(child_tmp: ChildTmp) -> dict[str, object]:
     """Remove the command's temporary directory once its processes are gone.
 
     A directory still holding a socket is left in place: it may belong to a
-    terminal host or tmux server the command left running, and deleting the
-    socket's directory would strand that process with no way for anyone to
-    reach and stop it. farhelm-teststate's sweep reaps such a directory once
-    the lock released here has been free for its grace period, ending the
-    hosts and servers it finds first. Returns the manifest record.
+    terminal host the command left running, and deleting the socket's
+    directory would strand that process with no way for anyone to reach and
+    stop it. farhelm-teststate's sweep reaps such a directory once the lock
+    released here has been free for its grace period, ending the hosts it
+    finds first. Returns the manifest record.
     """
 
     record: dict[str, object] = {"name": child_tmp.path.name}

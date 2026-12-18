@@ -85,7 +85,7 @@ for host in localhost 127.0.0.1 "[localhost]:$SELF_SSH_PORT" "[127.0.0.1]:$SELF_
 done
 ssh-keyscan -4 -H -p "$SELF_SSH_PORT" localhost 127.0.0.1 >>/home/tl-user/.ssh/known_hosts 2>/dev/null
 ssh -o BatchMode=yes localhost true && echo "self-ssh: ok" >>"$OUT/summary.txt" || echo "self-ssh: FAILED" >>"$OUT/summary.txt"
-# A template without tmux runs the tests that start a real tmux server as SKIPPED passes; say so where the summary is read.
+# A template without tmux runs the test that starts a real tmux server as a SKIPPED pass; say so where the summary is read.
 { tmux -V 2>/dev/null || echo "tmux: MISSING"; } >>"$OUT/summary.txt"
 # --- the partition
 cd "$M" || exit 1

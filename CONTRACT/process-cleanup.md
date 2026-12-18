@@ -34,7 +34,7 @@ directory has vanished (R-2S528).
 - R-YQ043: For a launch or tab in a systemd scope, cleanup trusts the scope instead of scanning every process; a program
   that moved itself out of the scope, or carries the session's marker without ever having been in it, survives.
 - R-V41AF: The machine-wide sweep is omitted only when every listed containment condition holds; Delete with incomplete
-  tab discovery, or any doubt, keeps it (conditions in detail).
+  tab discovery, or any doubt, keeps it (conditions and a tmux-era gap in detail).
 - R-WYGMZ: Jobs a user-run tmux moves outside the session's scopes may survive Stop, Restart, Replace, Delete or tab
   close; the tmux server inside the scope still ends.
 
@@ -176,19 +176,22 @@ Farhelm omits the machine-wide sweep (the marker scan and the parent-process wal
 - no explicitly identified process (a validated root) remains alive afterwards. Farhelm checks only those roots'
   identities, not the process table, before deciding.
 
-Delete also keeps the sweep when tab discovery is incomplete, including a session with no terminal and one that has been
-restarted at least once. Unscoped or uncertain containment, a scope failure, a surviving explicit process, and a scope
-already gone (or not confirmed) before cleanup all keep the full sweep too.
+Delete also keeps the sweep when tab discovery is incomplete, including a session with no terminal. Unscoped or
+uncertain containment, a scope failure, a surviving explicit process, and a scope already gone (or not confirmed) before
+cleanup all keep the full sweep too.
 
-Why: a restarted session keeps the sweep on Delete because an earlier release's Restart could have moved it from an old
-tmux terminal, leaving tabs nothing lists any more.
+Accepted gap: a session that an earlier release's Restart moved out of an old tmux terminal, and whose agent terminal
+has run since, counts as listing its tabs completely. An unscoped program from its old tabs (one the update that ended
+the old terminals could not attribute to a tab, or one still running in an old private tmux server that was never ended,
+R-GYJQN) is not looked for when that session's Delete confirms cleanup through scopes alone; a scoped one is still found
+through the tab units (R-QTPAC).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/sweep.rs::complete_confirmed_scopes_never_invoke_the_portable_sweep,
 test:crates/farhelm-supervisor/src/service/sweep.rs::an_already_gone_scope_keeps_the_portable_sweep,
 test:crates/farhelm-supervisor/src/service/sweep.rs::a_surviving_explicit_root_invokes_the_portable_sweep,
 test:crates/farhelm-supervisor/src/service/sweep.rs::unscoped_targets_keep_the_sweep_when_the_manager_is_usable,
-test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_later_host_generation_keeps_tab_discovery_incomplete,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_later_host_generation_keeps_tab_discovery_complete,
 test:crates/farhelm-supervisor/src/service/teardown.rs::delete_without_a_terminal_sweeps_former_unscoped_tab_jobs
 
 ### R-WYGMZ: tmux jobs outside the scope

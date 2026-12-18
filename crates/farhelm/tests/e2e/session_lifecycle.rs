@@ -1880,15 +1880,13 @@ async fn exited_agent_lists_as_exited_with_its_exit_code() {
 /// flag. A plain shell exit needs no fake-agent script at all: its code
 /// is exactly what the terminal host records for its exited child.
 ///
-/// The half-second sleep before the exit dates from the tmux terminals of
-/// earlier releases, where it was load-bearing, not padding: a pane whose
-/// process died while tmux was still setting the pane up could lose the
-/// recorded exit status entirely (observed on loaded CI runners as a
-/// permanent `Exited { exit_code: None }`; never reproduced locally). No
-/// one has checked whether a terminal host needs it. An agent that exits
-/// before its terminal even finishes materializing is not the behavior
-/// this test pins, so the fixture deliberately outlives terminal setup
-/// instead.
+/// The child exits at once, with no pause first: a terminal host spawns
+/// its child itself, reaps it and journals the exit whether or not any
+/// client is connected yet, and every stream it later serves carries that
+/// exit record, so no setup step can lose the code. See
+/// `crates/terminal-host/SPEC.md`, "Child exit and end of output".
+/// (Earlier releases' tmux terminals could lose it, which is why this
+/// fixture used to sleep half a second before exiting.)
 #[farhelm_testtrace::test]
 async fn nonzero_exit_lists_with_its_precise_code() {
     let h = harness().await;
@@ -1897,7 +1895,7 @@ async fn nonzero_exit_lists_with_its_precise_code() {
         .client
         .create_session(
             &work.path().to_string_lossy(),
-            "sh -c 'sleep 0.5; exit 3'",
+            "sh -c 'exit 3'",
             None,
             80,
             24,
@@ -5628,18 +5626,24 @@ async fn attach_during_delete_race_ends_in_a_consistent_state() {
             Err(e) => {
                 // `NotFound` is delete's row/map removal having already
                 // landed: a consistent outcome of "delete got there
-                // first". `Internal` was the other shape of this race when
-                // Attach called tmux (the entry still in the map, its
-                // terminal already ended underneath it); whether an attach
-                // to a just-ended host can still produce it has not been
-                // checked. Anything else is retried, bounded by the outer
-                // deadline, since it may just be a transient blip rather
-                // than the race settling.
-                let expected_race_outcome = e.downcast_ref::<SupervisorError>().is_some_and(|se| {
-                    matches!(se.kind(), ErrorKind::NotFound | ErrorKind::Internal)
-                });
-                if expected_race_outcome {
-                    break;
+                // first". An attach to a host that ended underneath an
+                // entry still in the map has no failure of its own: the
+                // attach takes the host runtime as it is and the delete's
+                // `Detached` follows. Two replies mean the race has not
+                // settled yet and are retried, bounded by the outer
+                // deadline: `Unavailable` (a host the runtime cannot read
+                // right now) and `Conflict` (the entry changed while the
+                // attach revalidated it). Any other failure, `Internal`
+                // above all, is a bug the race exposed, so it fails the
+                // test rather than being retried until a later attach
+                // happens to see `NotFound`.
+                let kind = e
+                    .downcast_ref::<SupervisorError>()
+                    .map(SupervisorError::kind);
+                match kind {
+                    Some(ErrorKind::NotFound) => break,
+                    Some(ErrorKind::Unavailable | ErrorKind::Conflict) => {}
+                    _ => panic!("an attach racing a delete failed unexpectedly: {e:#}"),
                 }
             }
         }

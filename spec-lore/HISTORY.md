@@ -1966,6 +1966,15 @@ retired: R-FHRGM
 
 retired: R-9CVRV
 
+- 2026-12-17 (R-V41AF, R-GVF5A): the maintainer confirmed dropping the machine-wide sweep that Delete kept for a session
+  restarted at least once, once the upgrade floor reached v0.39.0 (R-Q1FGJ). The sweep was there for the old tmux tabs
+  an earlier Restart left unlisted. v0.39.0's update ended the old tmux terminals (unless that failed) and stopped what
+  it could attribute to an old tab, leaving the rest for the session's Delete (R-5CZA6, retired). An agent terminal's
+  tab inventory now counts as complete at every launch generation, so an unscoped detached program from such an
+  unattributed old tab, in a session not deleted since, can survive Delete on a host with systemd scopes (the accepted
+  gap in R-V41AF; a scoped one is still found through the tab units, R-QTPAC). A session with no terminal keeps the
+  sweep; source: the maintainer's planning answers for the `remove-remaining-tmux-remnants` plan.
+
 ## Retired designs
 
 - undated (R-5HAG9): the old Dioxus UI's terminal island and its JavaScript were removed with that UI; source: I0003.3

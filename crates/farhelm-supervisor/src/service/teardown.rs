@@ -479,8 +479,7 @@ impl Supervisor {
         // Named from TWO independent sources, and the second is
         // the load-bearing one. The session's tab runtimes cover
         // the ordinary case, but the case that matters here is a
-        // tab whose host is already gone (or an old tab whose tmux
-        // server an earlier release ended at startup): there is no tab
+        // tab whose host is already gone: there is no tab
         // left to read an id from, while a scrubbed tab daemon is
         // still running inside a cgroup that outlived it. So the
         // manager is also asked directly for every unit matching
@@ -491,20 +490,7 @@ impl Supervisor {
         // publishing "deleted" over an unenumerated cgroup is exactly the unreapable,
         // invisible agent lore/2026-07-27-m2-process-tree-stop.md
         // ends on.
-        let mut units = ScopeUnits::recorded(entry.scope.clone());
-        if entry.terminal.is_some() {
-            let (tabs, complete) = self.session_tabs_including_dead(entry);
-            if !complete {
-                units.require_sweep();
-            }
-            for (tab, selection) in tabs {
-                units.extend_tab(crate::scope::tab_unit_name(session_id, &tab.id), selection);
-            }
-        } else {
-            // No terminal means no historical tab inventory. A unit glob
-            // can find scoped leftovers, never detached unscoped tab jobs.
-            units.require_sweep();
-        }
+        let mut units = self.delete_scope_selection(entry, session_id);
         // Include each host tab's false or unavailable scope selection
         // too: an agent's scope must
         // not conceal an unscoped tab's detached jobs from cleanup.
@@ -1525,9 +1511,8 @@ mod tests {
             .lock()
             .await
             .insert(id.clone(), Arc::clone(&entry));
-        let (tabs, complete) = sup.session_tabs_including_dead(&entry);
         assert!(
-            tabs.is_empty() && !complete,
+            entry.terminal.is_none() && sup.session_tabs_including_dead(&entry).is_empty(),
             "fixture has no historical tab inventory"
         );
         /// Own the portable sleeper through assertions and async teardown;

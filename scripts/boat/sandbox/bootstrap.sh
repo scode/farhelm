@@ -9,9 +9,8 @@
 # unchanged), and an sshd on port 22 for the Rust suite's ssh-to-localhost second host.
 # What this adds:
 # - rootless Podman with the exact production base image, for the real environment Rust test (`podman_environments`);
-# - the distribution's tmux, for the few Rust tests that start a real tmux server (ending an earlier release's
-#   terminals, the test-state cleanup, a user's own /usr/bin/tmux under a session's scope); without it they print
-#   SKIPPED and pass, which is lost coverage, not evidence;
+# - the distribution's tmux, for the one Rust test that starts a real tmux server (a user's own /usr/bin/tmux under a
+#   session's scope); without it that test prints SKIPPED and passes, which is lost coverage, not evidence;
 # - Mutter, for the GPUI app runs (`gui-agent.py` starts a private headless Mutter; `dbus-run-session` is already there);
 # - librsvg's `rsvg-convert`, which draws the docs screenshots' callouts onto their captures (`scripts/docs_callouts.py`);
 # - the GPUI app's build packages (`.agents/validation.md`, the workspace nextest entry, plus GIO's for the desktop app

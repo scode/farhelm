@@ -1295,10 +1295,10 @@ class RecorderTest(unittest.TestCase):
     def test_a_socket_left_in_the_temporary_directory_leaves_it_to_the_sweep(self) -> None:
         """A directory still holding a unix socket is kept, with its lock released.
 
-        Why: the socket may be a terminal host or tmux server the command left
-        running, and deleting its directory would strand that process where
-        nothing can reach and stop it; farhelm-teststate's sweep ends such
-        servers before removing their directory. Spec: the run keeps the
+        Why: the socket may be a terminal host the command left running, and
+        deleting its directory would strand that process where nothing can
+        reach and stop it; farhelm-teststate's sweep ends such hosts before
+        removing their directory. Spec: the run keeps the
         directory, names the reason in the manifest, and no longer holds the
         lock, so the sweep can judge the directory dead.
         """

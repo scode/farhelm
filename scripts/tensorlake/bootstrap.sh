@@ -18,8 +18,7 @@ fi
 sudo -n env DEBIAN_FRONTEND=noninteractive dpkg --configure -a >/dev/null 2>&1
 sudo -n apt-get update -qq || exit 1
 # Podman and its helpers are for the real environment Rust tests (rust-tests.ts), and so is tmux: Farhelm runs none,
-# but the tests that end an earlier release's tmux server, the test-state cleanup and the test of a user's own tmux
-# start a real one, and skip without it.
+# but the test of a user's own tmux under a session's scope starts a real one, and skips without it.
 sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq build-essential ca-certificates curl git rsync \
   systemd dbus dbus-user-session openssh-server python3 podman uidmap passt slirp4netns fuse-overlayfs tmux \
   >/dev/null || exit 1

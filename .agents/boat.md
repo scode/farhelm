@@ -232,7 +232,7 @@ binaries run unchanged; if the development machine moves to a newer Ubuntu, this
 with logind and a lingering user manager for `user` (uid 1000, passwordless `sudo`), an sshd on port 22, Python 3.12,
 Node 24, Rust (rustup, which installs the toolchain `rust-toolchain.toml` pins on first use), and Mesa's software Vulkan
 driver. `scripts/boat/sandbox/bootstrap.sh` adds rootless Podman with the exact cached production base the environment
-test requires, the distribution's tmux (the few Rust tests that start a real tmux server print `SKIPPED` without it,
+test requires, the distribution's tmux (the one Rust test that starts a real tmux server prints `SKIPPED` without it,
 which is missing coverage), Mutter for the GPUI runs, the GPUI app's build packages, the Podman test payload builder's
 prerequisites, and passwordless self-ssh for the tests' ssh-to-localhost second host. It takes about half a minute and
 runs on every claim, as a no-op once done.

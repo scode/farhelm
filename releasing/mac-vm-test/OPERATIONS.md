@@ -30,12 +30,9 @@ authorization.
 
 Use a recent compatible Cirrus macOS image and ARM64 Ubuntu. Bring-up exercised Tahoe 26.6.2 and Ubuntu 24.04.5 LTS.
 Record the exact OCI digests and provisioning privately. The Mac base needs a logged-in desktop, genuine selected agent
-CLIs on its login-shell PATH, Python and minisign for verification, and Homebrew tmux in a prefix older Farhelm apps
-probe: releases from before Farhelm stopped requiring tmux need it (the latest of them refuses to start without tmux
-3.7c or newer). P0's baseline is such a release until one that needs none becomes the previous stable, and bonus
-baselines from before that release always are. The candidate itself needs none. Bring-up used Homebrew tmux 3.7c. The
-Linux base needs key-based SSH, a working systemd user manager, lingering and guest privileges for persistent user
-services.
+CLIs on its login-shell PATH, and Python and minisign for verification. Neither base needs tmux: every release from the
+upgrade floor on runs without it. The Linux base needs key-based SSH, a working systemd user manager, lingering and
+guest privileges for persistent user services.
 
 Install Codex in Linux too. Prepare the official native Mac CUA helper and guest permissions during setup, then prove
 native use and genuine agents in disposable validation clones. Keep both bases credential-free; authorized injection
@@ -304,9 +301,9 @@ only that exact no-output case after positive manager readiness, retaining other
 
 Before the previous app's first launch, create its guest-local `~/.local/state/farhelm/desktop-client.json` only when no
 Farhelm state exists. Set `install_updates_automatically` to `false`. Verify the setting and old installed version
-before seeding state and again before selecting the update path. The installed record contains `0.23.0`, without the
-tag's `v`. For an existing fixture, preserve the file's other fields; never overwrite real state to force a test
-premise.
+before seeding state and again before selecting the update path. The installed record contains the previous version
+without the tag's `v`. For an existing fixture, preserve the file's other fields; never overwrite real state to force a
+test premise.
 
 Inside the Mac guest, launch the ordinary installed bundle with:
 

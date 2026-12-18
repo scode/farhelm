@@ -153,6 +153,7 @@ Accepted gap: an outdated dialog reading can defer the clock to the next Enter.
 
 enforced_by: test:crates/farhelm-supervisor/src/service/capture.rs::hooked_launches_warn_once_after_input,
 test:crates/farhelm-supervisor/src/service/capture.rs::only_a_real_enter_submits_a_line,
+test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::a_bracketed_paste_is_wrapped_once,
 test:crates/farhelm-supervisor/src/service/capture.rs::a_dialog_enter_waits_for_the_next_prompt_enter,
 test:crates/farhelm-supervisor/src/service/capture.rs::a_silent_hook_does_not_notify_for_an_agent_that_reports_after_its_reply
 

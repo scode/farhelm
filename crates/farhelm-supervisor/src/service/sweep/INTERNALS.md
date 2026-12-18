@@ -56,7 +56,7 @@ the environment Delete's lock order, and what is left of the retired supervisor-
 - R-HBEHS: Scope-name provenance and containment completeness are separate: an absent guessed name proves nothing, and
   an unscoped launch or tab keeps the sweep required.
 - R-GVF5A: Delete combines the agent's and every tab's scope selection and keeps the sweep when discovery is incomplete
-  (no agent terminal, or agent terminal host past generation zero).
+  (no agent terminal).
 - R-V4D35: Terminal tabs get their own scopes named from session and tab IDs; whether a tab's open chose a scope is
   recorded in its host's tag, and an unreadable tag counts as unscoped.
 - R-QTPAC: Delete collects tab units from the session's tab hosts and also from the manager by a session-specific glob;
@@ -70,8 +70,8 @@ the environment Delete's lock order, and what is left of the retired supervisor-
 
 - R-6X36H: Before any scope signal the reaper finds main `conmon` monitors in the selected scopes, validated by owner,
   start time and cgroup, to let Podman finish (details in detail).
-- R-78MJ0: Podman runs from the supervisor's PATH without Farhelm markers or tmux variables; `podman stop --time 5`
-  concurrently, within a 15-second deadline per reaper call (details in detail).
+- R-78MJ0: Podman runs from the supervisor's PATH without Farhelm markers or outer tmux variables;
+  `podman stop --time 5` concurrently, within a 15-second deadline per reaper call (details in detail).
 - R-AB8JM: The supervisor asks Podman to remove stopped `--rm` containers without force before signalling their scope;
   scope and process cleanup follow even if Podman cannot confirm.
 
@@ -294,20 +294,14 @@ test:crates/farhelm-supervisor/src/service/session_hosts.rs::delete_keeps_every_
 
 Beyond R-V41AF (Delete keeps the sweep when tab discovery is incomplete): Delete combines the agent's and every tab's
 scope selection, including what each host's tag records, so a scoped agent cannot hide an unscoped tab's cleanup
-requirement. No agent terminal, or an agent terminal host past generation zero, means historical unscoped tab jobs may
-remain. A systemd glob can supply scope handles in those cases but cannot prove that no such jobs exist. Existing
-discovery errors still refuse Delete; a successful empty listing does not acquire that meaning. A host at generation
-zero cannot have migrated from tmux; a later-generation host may belong to a session that had old tmux tabs before an
-earlier release's Restart moved it into a host, so Delete conservatively keeps the sweep, which also costs the sweep for
-restarted host-only sessions in that state.
-
-Why: host records do not retain whether a session once had tmux tabs; keeping the sweep avoids a separate persisted
-history mechanism for the optimization.
+requirement. No agent terminal means historical unscoped tab jobs may remain. A systemd glob can supply scope handles in
+that case but cannot prove that no such jobs exist. Existing discovery errors still refuse Delete; a successful empty
+listing does not acquire that meaning. An agent terminal's tab inventory counts as complete at every launch generation.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/session_hosts.rs::delete_keeps_every_host_tabs_containment_selection,
 test:crates/farhelm-supervisor/src/service/teardown.rs::delete_without_a_terminal_sweeps_former_unscoped_tab_jobs,
-test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_later_host_generation_keeps_tab_discovery_incomplete
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_later_host_generation_keeps_tab_discovery_complete
 
 ### R-V4D35: Tab scopes
 
@@ -361,11 +355,11 @@ test:crates/farhelm/tests/e2e/scoped_podman.rs::lifecycle_stops_containers_in_th
 
 ### R-78MJ0: Running Podman
 
-The supervisor runs the Podman it resolves on its own PATH and strips the Farhelm markers and private tmux variables
-from its environment. Stops run concurrently with `podman stop --time 5`. Discovery, stops, removal and state checks
-share a 15-second deadline per reaper call. The startup pass uses one deadline shared across pending restart scope
-cleanups, leaving the last ten seconds of the startup cleanup budget for scope signals and the portable sweep. A failed
-or timed-out stop still counts as success if Podman reports the container absent or confirms it stopped.
+The supervisor runs the Podman it resolves on its own PATH and strips the Farhelm markers and outer tmux variables from
+its environment. Stops run concurrently with `podman stop --time 5`. Discovery, stops, removal and state checks share a
+15-second deadline per reaper call. The startup pass uses one deadline shared across pending restart scope cleanups,
+leaving the last ten seconds of the startup cleanup budget for scope signals and the portable sweep. A failed or
+timed-out stop still counts as success if Podman reports the container absent or confirms it stopped.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/sweep/podman/tests.rs::timed_out_stop_leaves_time_to_confirm_state,
