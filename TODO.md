@@ -298,6 +298,16 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 ## Immediate
 
+- **Check the user's `~/Applications` folder for `Tailscale.app` on macOS.** `crates/farhelm-helm/src/ssh/tailscale.rs`
+  currently falls back only to `/Applications/Tailscale.app/Contents/MacOS/Tailscale` when `tailscale` is not on `PATH`
+  (see `R-8NGCK` and `R-4B4CD`), so a Mac with `Tailscale.app` installed only in `~/Applications` still cannot connect
+  to Tailscale hosts. Extend the macOS fallback to check the user's `~/Applications` folder as well as `/Applications`,
+  following Apple's standard macOS application search precedence (verify the standard domain hierarchy — typically
+  `~/Applications` / `NSUserDomainMask` before `/Applications` / `NSLocalDomainMask` — during planning and
+  implementation). Update `R-8NGCK`, `R-4B4CD`, and `releasing/changelog.d/tailscale-app-only-mac.md` if still
+  unreleased, and add unit-test coverage for precedence and missing/unset home-directory handling. (From
+  `force-tailscale-cli-mode` review, 2026-12-18.)
+
 - **Recover from login PATH lookup failure on macOS.** Twice after a macOS upgrade reboot, a Tailscale SSH host stayed
   at “Unreachable, retrying” when Farhelm started at login. Manual retry didn't help the first time. On 0.48.0-rc.2 the
   peer was online, advertised three SSH host keys and accepted TCP on port 22. An ordinary SSH host connected. Details
