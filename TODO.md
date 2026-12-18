@@ -298,6 +298,37 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 ## Immediate
 
+- **Recover from login PATH lookup failure and force Tailscale CLI mode on macOS.** Twice after a macOS upgrade reboot,
+  a Tailscale SSH host stayed at “Unreachable, retrying” when Farhelm started at login. Manual retry didn't help the
+  first time. On 0.48.0-rc.2 the peer was online, advertised three SSH host keys and accepted TCP on port 22. An
+  ordinary SSH host connected. Details said
+  `Could not read the local Tailscale status: expected value at line 1 column 1`. This fails locally before SSH gets a
+  chance to connect.
+
+  The desktop asks an interactive login shell for PATH once at startup (`crates/farhelm-desktop/src/lib.rs` and
+  `login_path.rs`). A start failure, unusable result or five-second timeout leaves it using the inherited PATH for the
+  rest of the run. The managed supervisor had `/usr/bin:/bin:/usr/sbin:/sbin` and no `FARHELM_SESSION_START_PATH`, which
+  the desktop sets on successful lookup. The helm's `desktop_login_path_unavailable` notice was unresolved. It predates
+  the reboot, so the problem may be older. A slow shell under startup load is plausible. We didn't capture the timeout
+  warning. Distinguish the three failure cases and investigate recovery after a transient failure without blocking
+  startup. Other tools outside the inherited PATH can disappear too. Restarting Farhelm gives the lookup another chance.
+
+  With that PATH, `crates/farhelm-helm/src/ssh/tailscale.rs` misses the working `/usr/local/bin/tailscale` wrapper and
+  falls back to the app executable. With Tailscale 1.106.7 already running, reproduce from a shell with
+  `env -i HOME="$HOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin /Applications/Tailscale.app/Contents/MacOS/Tailscale status --json </dev/null`.
+  It exits **zero** and prints
+  `The Tailscale GUI failed to start: Cannot run Tailscale GUI. Another instance is already running.` on stdout. That's
+  what the JSON parser trips over. The wrapper returned JSON in the same environment. So did the app executable with
+  either `TERM` or `TERM_PROGRAM` set, which makes this easy to miss in a terminal.
+
+  Force `TAILSCALE_BE_CLI=1` on the Tailscale child independently of the shell fix. Adding that one variable to the
+  failing command returned valid JSON with `BackendState` set to `Running`. Cover the userspace `tailscale nc` proxy too
+  (this machine had `TUN=true` so only the status lookup was exercised). Give a useful diagnostic for a successful exit
+  with non-JSON output without dumping tailnet data. Test with a missing wrapper and no terminal variables. Verify
+  recovery without restarting the desktop. The retry timer already works. macOS logs matched `manager.rs` at roughly 0,
+  1, 3, 7, 15, 30 and 60 seconds, then every 45 seconds indefinitely. Each retry repeats the lookup with the same PATH,
+  so waiting or retrying by hand can't fix the choice of executable.
+
 ## Plan follow-ups
 
 - **Review the two-lane desktop channel before moving more commands.** Check how the shared queue limit, per-lane
