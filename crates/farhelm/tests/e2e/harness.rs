@@ -378,20 +378,20 @@ impl SupervisorClientAttachExt for SupervisorClient {
     }
 }
 
-/// Pane width used wherever a test reads the fake agent's argv marker.
+/// Terminal width used wherever a test reads the fake agent's argv marker.
 ///
 /// Far wider than the suite's usual 80 because the marker carries two
 /// absolute tempdir paths plus injected settings JSON. Codex's injected
 /// SessionStart and Stop hooks each name the absolute path of the `farhelm`
 /// binary under test, so the line grows with the checkout's path length: 500
 /// columns fit a 33-character checkout path but not a 43-character one, which
-/// is why the bound is set well above any line measured so far. A pane
+/// is why the bound is set well above any line measured so far. A terminal
 /// narrower than the line wraps it, and a replayed wrap comes back as a real
 /// newline; callers therefore fail loudly through [`argv_marker`] if this
 /// bound stops being sufficient.
 pub(crate) const WIDE_COLS: u16 = 1000;
 
-/// Pane height; nothing here depends on it.
+/// Terminal height; nothing here depends on it.
 pub(crate) const ROWS: u16 = 24;
 
 /// The marker the record-writing fixtures echo their own argv under.
@@ -415,14 +415,14 @@ pub(crate) const ARGV_MARKER: &str = "FAKE-AGENT ARGV:";
 /// The normalizer trims trailing blanks BEFORE the bound is applied. When
 /// the fixture wins the race against the test's attach, the marker line
 /// arrives through the attach snapshot rather than live, and a snapshot row
-/// is padded with spaces out to the full pane width — a 484-character "line"
-/// for a 245-character argv in a 500-column pane. That padding is not
+/// is padded with spaces out to the full terminal width — a 484-character "line"
+/// for a 245-character argv in a 500-column terminal. That padding is not
 /// wrapping: a row that really wrapped is full of argv characters to its last
 /// column, so the trimmed length still trips the bound for the case it exists
 /// to catch. The untrimmed check failed the 0.3.0-rc.1 release gate on exactly
 /// this snapshot shape.
 pub(crate) fn argv_marker(transcript: &[u8]) -> String {
-    let text = normalize_pane_text(transcript);
+    let text = normalize_terminal_text(transcript);
     let start = text
         .rfind(ARGV_MARKER)
         .unwrap_or_else(|| panic!("no {ARGV_MARKER} in transcript:\n{text}"))
@@ -434,7 +434,7 @@ pub(crate) fn argv_marker(transcript: &[u8]) -> String {
         .to_string();
     assert!(
         ARGV_MARKER.chars().count() + line.chars().count() < WIDE_COLS as usize,
-        "the argv line filled the pane and may have wrapped; raise WIDE_COLS: {line}"
+        "the argv line filled the terminal and may have wrapped; raise WIDE_COLS: {line}"
     );
     line
 }
@@ -1390,7 +1390,7 @@ pub(crate) async fn wait_for_agent_ready_at(state_dir: &std::path::Path, session
 /// a supervisor running as its own process on `state_dir` shows it: for an
 /// agent in a terminal host, the catch-up of a viewer attached over the
 /// supervisor's socket (each row once, up to `ReplayComplete`, see
-/// [`grid_text`]). Normalized ([`normalize_pane_text`]).
+/// [`grid_text`]). Normalized ([`normalize_terminal_text`]).
 ///
 /// The viewer attaches only if no other client holds the session, at
 /// `WIDE_COLS`x`ROWS` (so it resizes the terminal), and detaches at once.
@@ -1419,7 +1419,7 @@ pub(crate) async fn terminal_text_at(state_dir: &std::path::Path, session_id: &s
     let mut seen = Vec::new();
     wait_for_replay_complete(&mut stream, &mut seen, ATTACH_LIVE_REPLAY_BUDGET_SECS).await;
     client.detach(channel).await;
-    normalize_pane_text(&seen)
+    normalize_terminal_text(&seen)
 }
 
 /// Wait until `session_id`'s agent has actually STARTED — has printed
@@ -2178,7 +2178,7 @@ pub(crate) async fn fixture_harness_with_seams(
 /// The predicate rescans the whole buffer after every received event. A
 /// `Detached` event ends the stream, but queued data behind it is drained and
 /// the predicate gets one final chance because an agent's last output and
-/// pane-death notice can race. The panic text preserves the waited-for label,
+/// the terminal-ended detach can race. The panic text preserves the waited-for label,
 /// end reason, and lossy transcript for debugging.
 pub(crate) async fn wait_until<S: TermSource>(
     rx: &mut S,
@@ -2266,7 +2266,7 @@ pub(crate) async fn drain_for(
 /// transcript after the call returns.
 ///
 /// A `Detached` event ends the stream but is not itself a failure: when
-/// an agent exits, its last output and the pane-death notice race, and
+/// an agent exits, its last output and the terminal-ended detach race, and
 /// the bytes may already be in hand. So the needle is re-checked after
 /// the stream ends and only then reported missing. This now runs on the
 /// shared [`wait_until`] drain core.
@@ -2292,7 +2292,7 @@ async fn wait_for_inner<S: TermSource>(rx: &mut S, seen: &mut Vec<u8>, needle: &
 /// startup rows. Anchoring
 /// matters because `"> "` is not unique to startup, so only its position
 /// after the marker identifies it. (It once also anchored assertions on a
-/// dead pane's appended stop-time snapshot; that mechanism is gone.)
+/// dead terminal's appended stop-time snapshot; that mechanism is gone.)
 pub(crate) async fn wait_for_after(
     rx: &mut TermStream,
     seen: &mut Vec<u8>,
@@ -2379,7 +2379,7 @@ async fn wait_for_replay_complete_inner<S: TermSource>(
 }
 
 /// Remove terminal presentation escapes and snapshot-only row padding, so a
-/// test can read pane text without caring whether it arrived through the
+/// test can read terminal text without caring whether it arrived through the
 /// attach snapshot or the live stream.
 ///
 /// Lossy UTF-8 first, then every ECMA-48 escape sequence is removed whole.
@@ -2393,14 +2393,14 @@ async fn wait_for_replay_complete_inner<S: TermSource>(
 /// be a final byte (a non-ASCII character, say) drops only the ESC and keeps
 /// the character intact. Then every line loses its trailing spaces and the
 /// `\r` before its newline: that is the padding a snapshot row carries out
-/// to the pane width, which is not part of what any fixture printed.
+/// to the terminal width, which is not part of what any fixture printed.
 ///
 /// What it does NOT do: it does not touch invalid bytes, because they are
 /// already gone by the time text exists (that is what the live boundary from
 /// [`wait_for_replay_complete`] is for), and it does not parse string-type
 /// sequences such as OSC, because a redraw does not emit them and guessing at their terminators would risk swallowing real
 /// output.
-pub(crate) fn normalize_pane_text(bytes: &[u8]) -> String {
+pub(crate) fn normalize_terminal_text(bytes: &[u8]) -> String {
     let text = String::from_utf8_lossy(bytes);
     let is_intermediate = |b: u8| (0x20..=0x2f).contains(&b);
     let mut out = String::with_capacity(text.len());
@@ -2438,7 +2438,7 @@ pub(crate) fn normalize_pane_text(bytes: &[u8]) -> String {
         .join("\n")
 }
 
-/// Wait for `needle` in the normalized pane transcript.
+/// Wait for `needle` in the normalized terminal transcript.
 ///
 /// This is opt-in because the default [`wait_for`] remains a raw matcher:
 /// existing tests deliberately inspect escape sequences, including
@@ -2467,7 +2467,7 @@ async fn wait_for_normalized_inner<S: TermSource>(
     secs: u64,
 ) {
     wait_until(rx, seen, secs, &format!("{needle:?}"), |seen| {
-        normalize_pane_text(seen).contains(needle)
+        normalize_terminal_text(seen).contains(needle)
     })
     .await;
 }
@@ -3380,23 +3380,23 @@ mod tests {
     /// The normalizer must remove complete CSI and two-byte escapes without
     /// leaving a final byte glued to the first meaningful token.
     #[farhelm_testtrace::test]
-    fn normalize_pane_text_removes_whole_sequences_and_nothing_else() {
-        assert_eq!(normalize_pane_text(b"\x1b(B61 7f"), "61 7f");
-        assert_eq!(normalize_pane_text(b"\x1b[1A61"), "61");
-        assert_eq!(normalize_pane_text(b"\x1b[?25f61 \x1b[0m7a"), "61 7a");
-        assert_eq!(normalize_pane_text(b"\x1b=61"), "61");
-        assert_eq!(normalize_pane_text(b"61\x1b"), "61");
-        assert_eq!(normalize_pane_text(b"61\x1b[2;1"), "61");
-        assert_eq!(normalize_pane_text("\x1bé 61".as_bytes()), "é 61");
-        assert_eq!(normalize_pane_text(b"plain 61 7f"), "plain 61 7f");
+    fn normalize_terminal_text_removes_whole_sequences_and_nothing_else() {
+        assert_eq!(normalize_terminal_text(b"\x1b(B61 7f"), "61 7f");
+        assert_eq!(normalize_terminal_text(b"\x1b[1A61"), "61");
+        assert_eq!(normalize_terminal_text(b"\x1b[?25f61 \x1b[0m7a"), "61 7a");
+        assert_eq!(normalize_terminal_text(b"\x1b=61"), "61");
+        assert_eq!(normalize_terminal_text(b"61\x1b"), "61");
+        assert_eq!(normalize_terminal_text(b"61\x1b[2;1"), "61");
+        assert_eq!(normalize_terminal_text("\x1bé 61".as_bytes()), "é 61");
+        assert_eq!(normalize_terminal_text(b"plain 61 7f"), "plain 61 7f");
     }
 
     /// Snapshot rows contain terminal positioning and width padding; the
     /// normalized form must expose only the text a test means to read.
     #[farhelm_testtrace::test]
-    fn normalize_pane_text_trims_snapshot_row_padding() {
+    fn normalize_terminal_text_trims_snapshot_row_padding() {
         assert_eq!(
-            normalize_pane_text(b"\x1b[2;1HREADY       \r\nPROMPT   \r\n"),
+            normalize_terminal_text(b"\x1b[2;1HREADY       \r\nPROMPT   \r\n"),
             "READY\nPROMPT\n"
         );
     }
@@ -3510,13 +3510,13 @@ mod tests {
 
     /// A `Detached` ends the stream but is not itself a failure: data still
     /// queued behind it is drained and the predicate gets one last chance,
-    /// because an agent's final output and the pane-death notice race.
+    /// because an agent's final output and the terminal-ended detach race.
     /// Dropping either the drain or the recheck would revive that race.
     #[farhelm_testtrace::test]
     async fn wait_for_finds_a_needle_queued_behind_detached() {
         let mut source = ScriptedSource::new([
             TermEvent::Data(b"bye".to_vec()),
-            TermEvent::Detached(Detach::other("pane died")),
+            TermEvent::Detached(Detach::other("the terminal ended")),
             TermEvent::Data(b" needle".to_vec()),
         ]);
         let mut seen = Vec::new();

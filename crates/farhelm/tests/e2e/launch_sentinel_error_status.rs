@@ -108,7 +108,7 @@ async fn unexecutable_invocation_lists_as_error_and_outranks_a_reboot() {
 
     // The shim's own process — which has already exec'd over the login
     // shell by the time it attempts the REAL agent's exec — dies the
-    // moment that second exec fails, so the pane goes dead almost
+    // moment that second exec fails, so the terminal goes dead almost
     // immediately, well before any list has a chance to observe it.
     wait_for_dead_agent(&h.sup, h.state.path(), &session.id).await;
 
@@ -274,10 +274,10 @@ async fn exec_that_succeeds_and_exits_126_or_127_is_exited_never_error() {
 /// and does so deterministically rather than racing a real launch.
 ///
 /// The session's REAL agent is left running throughout: this also proves
-/// a sentinel outranks even a genuinely alive pane (PLAN_M3.md item 3's
+/// a sentinel outranks even a genuinely alive terminal (PLAN_M3.md item 3's
 /// "outranks every inference"), which only a fresh `reload_sessions`
 /// checks unconditionally — the list path only checks a dead-or-absent
-/// pane's sentinel (`service.rs`'s `ListSessions` handler docs) — so a
+/// terminal's sentinel (`service.rs`'s `ListSessions` handler docs) — so a
 /// supervisor restart is what exercises the stronger check.
 #[farhelm_testtrace::test]
 async fn a_planted_malformed_spec_sentinel_classifies_error_with_its_detail() {
@@ -306,7 +306,7 @@ async fn a_planted_malformed_spec_sentinel_classifies_error_with_its_detail() {
             detail: detail.clone(),
             agent_ended: false,
         },
-        "a planted sentinel must classify error with its exact detail, even against a pane \
+        "a planted sentinel must classify error with its exact detail, even against a terminal \
          that never stopped being genuinely alive"
     );
     assert!(
@@ -380,7 +380,7 @@ async fn a_reload_classified_error_session_keeps_its_terminal_for_attach_and_del
     h.client
         .attach_live(&session.id, 80, 24)
         .await
-        .expect("an error-classified session with a real dead pane must still be attachable");
+        .expect("an error-classified session with a real dead terminal must still be attachable");
 
     h.client.delete_session(&session.id).await.expect("delete");
     assert!(
@@ -465,7 +465,7 @@ async fn a_sentinel_survives_an_unreadable_boot_id_undurably_then_commits_once_r
     );
 }
 
-/// Review-swarm fix batch item 3(a): `StopSession`'s own dead/absent-pane
+/// Review-swarm fix batch item 3(a): `StopSession`'s own dead/absent-terminal
 /// exit-recording boundary must check the sentinel FIRST — the failure
 /// this pins is a stop committing a plain `ObservedExit` before anything
 /// ever reads the sentinel, which terminal-stickiness would then protect
@@ -511,7 +511,7 @@ async fn stop_before_any_list_on_an_exec_failed_session_still_ends_error() {
 
 /// Unreadable launch evidence must defer persistence without breaking lists.
 /// The ticker retains the corrupt file and retries; cached replies still show
-/// pane-derived liveness. Repairing the evidence lets a later reconciliation
+/// terminal-derived liveness. Repairing the evidence lets a later reconciliation
 /// record the exit, rather than silently misclassifying it during the read error.
 #[farhelm_testtrace::test]
 async fn a_corrupt_sentinel_defers_reconciliation_but_lists_succeed() {
@@ -542,7 +542,7 @@ async fn a_corrupt_sentinel_defers_reconciliation_but_lists_succeed() {
     assert_eq!(
         listed(&h.client, &session.id).await.status,
         SessionStatus::Exited { exit_code: None },
-        "fixture premise: the pane is absent before reconciliation"
+        "fixture premise: the terminal is absent before reconciliation"
     );
     h.sup.reconcile_for_test().await;
     assert!(
@@ -581,7 +581,7 @@ async fn a_corrupt_sentinel_defers_reconciliation_but_lists_succeed() {
 /// Once the terminal is absent, reconciliation reads the SAME planted file
 /// and the subsequent reply shows error.
 #[farhelm_testtrace::test]
-async fn the_dead_or_absent_gate_ignores_a_sentinel_behind_a_live_pane_until_the_pane_dies() {
+async fn the_dead_or_absent_gate_ignores_a_sentinel_behind_a_live_terminal_until_it_dies() {
     let h = harness().await;
     let (session, _work) = basic_session(&h).await;
     wait_for_live_status(&h.client, &session.id, 30).await;

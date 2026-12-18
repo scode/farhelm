@@ -127,7 +127,7 @@
 //!   and in-memory mirrors complete together before shutdown returns.
 //!
 //! So the retry phase adds at most the lifecycle wait and SQLite write for
-//! one entry before honoring a stop. The sampling phase adds one pane capture
+//! one entry before honoring a stop. The sampling phase adds one screen capture
 //! and its immediate work-start write, and the activity publishes one
 //! activity write; an already-started conversation pass must also finish.
 //! It is NOT "the next await point", which the first version of this doc
@@ -350,7 +350,7 @@ impl Observation {
 /// hold in order to prove that a wedged sampler cannot delay a request.
 pub(crate) const SAMPLING_ADMISSION_PERMITS: usize = 1;
 
-/// What the sampler last observed on one session's agent pane.
+/// What the sampler last observed on one session's agent terminal.
 ///
 /// Stored per entry (see [`super::core::RunCells::activity`] for why there and not
 /// in a map on `Supervisor`) and never persisted: it describes what THIS
@@ -364,12 +364,12 @@ pub(crate) const SAMPLING_ADMISSION_PERMITS: usize = 1;
 ///
 /// # Why nothing here is a timestamp
 ///
-/// The obvious shape for "is this pane still producing output" is an
+/// The obvious shape for "is this terminal still producing output" is an
 /// instant of last change, compared by the classifier against a wall-clock
 /// window. That shape is WRONG here, and the reason is [`SAMPLE_TAIL_BUDGET`]:
 /// a session is sampled once every `ceil(live / budget)` ticks, so on a
 /// host with more than `budget` live sessions the gap between one
-/// session's OWN samples grows past any fixed window — and a pane that
+/// session's OWN samples grows past any fixed window — and a terminal that
 /// changed between every one of its samples would still read "quiet for
 /// longer than the window" and classify idle. The status would then be a
 /// function of how many OTHER sessions the host is running, which is
@@ -378,7 +378,7 @@ pub(crate) const SAMPLING_ADMISSION_PERMITS: usize = 1;
 ///
 /// Counting the session's own consecutive unchanged samples instead makes
 /// the sampling cadence cancel out of the classification entirely: the
-/// question becomes "how many times have I looked at THIS pane and seen
+/// question becomes "how many times have I looked at THIS terminal and seen
 /// nothing new", which means the same thing at any budget, any population,
 /// and any interval.
 #[derive(Debug, Default)]
@@ -393,7 +393,7 @@ pub(crate) struct ActivitySample {
     /// Current trust question, cleared by a later sample without the dialog
     /// or by a fresh run sample cell. A rename keeps the current cell.
     pub(crate) workspace_trust_prompt: bool,
-    /// A reloaded pane has no process-local screen history yet. While this
+    /// A reloaded terminal has no process-local screen history yet. While this
     /// is true, the list reply leaves its status provisional so the helm
     /// can keep the last cached answer until this process sees real evidence.
     /// A recognized wait is returned immediately and retires this flag.
@@ -401,12 +401,12 @@ pub(crate) struct ActivitySample {
     pub(crate) startup_provisional: bool,
     /// How many times this session has been sampled at all.
     ///
-    /// Load-bearing rather than a statistic: the FIRST sample of a pane
+    /// Load-bearing rather than a statistic: the FIRST sample of a terminal
     /// establishes the baseline that later ones are compared against, and
     /// must not itself count as output. Without this, every session would
     /// look busy the moment it was first looked at — including one that
     /// has sat at a shell prompt untouched since a reboot. The classifier
-    /// reads it as "has this pane been watched twice yet", which is the
+    /// reads it as "has this terminal been watched twice yet", which is the
     /// question [`ActivitySample::unchanged_streak`] cannot answer on its
     /// own (a streak of zero means both "never compared" and "just
     /// changed").
@@ -420,7 +420,7 @@ pub(crate) struct ActivitySample {
     /// budgeted round robin.
     ///
     /// Only ever incremented by a comparison, so the first sample of a
-    /// pane leaves it at zero: there was nothing to compare against, and
+    /// terminal leaves it at zero: there was nothing to compare against, and
     /// counting that as quiet would start every session's decay one step
     /// in.
     pub(crate) unchanged_streak: u64,
@@ -546,8 +546,8 @@ impl ActivitySample {
     /// Callers hold the session lifecycle claim, as does the write path, so
     /// the copied key cannot race a newly accepted burst. The replacement owns
     /// its own cell: rejecting a late old-generation observation must not clear
-    /// its retry. A pending key records history, not evidence that the new pane
-    /// has started work.
+    /// its retry. A pending key records history, not evidence that the new
+    /// terminal has started work.
     pub(crate) fn replacement(
         previous: &std::sync::Mutex<ActivitySample>,
     ) -> Arc<std::sync::Mutex<ActivitySample>> {
@@ -595,7 +595,7 @@ impl ActivitySample {
     /// the screen, its title, and that history.
     ///
     /// `text` is the visible grid bounded to [`SAMPLE_TAIL_BYTES`]; `title`
-    /// is the pane title, or empty when the reader did not ask for it.
+    /// is the terminal title, or empty when the reader did not ask for it.
     ///
     /// The startup gap of a reloaded run ends on the first sample that is
     /// fresh evidence: an observed change, a reading from recognized screen
@@ -713,7 +713,7 @@ pub(crate) struct TickerHandle {
     /// captures rather than an edge it can miss.
     _stop: oneshot::Sender<()>,
     /// Independent event-driven report drains share this owner, never the tick
-    /// loop: waiting for report admission must not hold up pane sampling.
+    /// loop: waiting for report admission must not hold up terminal sampling.
     _report_watch: super::report_watch::ReportWatchHandle,
     /// The task, taken once by whoever observes its end.
     ///
@@ -2806,8 +2806,8 @@ mod tests {
     ///
     /// Put a full budget of retired sessions first, then a full budget of
     /// ordinary ones. The close gate holds ordinary cleanup in flight, making
-    /// admission observable independently of eventual pane/cell removal. The
-    /// current-thread runtime also lets the test inspect claims before any
+    /// admission observable independently of eventual terminal/cell removal.
+    /// The current-thread runtime also lets the test inspect claims before any
     /// spawned close runs: a retired close that would immediately refuse is
     /// still an attempt, and must not be mistaken for a successful skip.
     /// Both fixtures use the same agent selection; only the historical
@@ -3109,14 +3109,14 @@ mod tests {
         wait_for_closed_tabs(&sup, std::slice::from_ref(&slow)).await;
     }
 
-    /// A pass over a REAL pane that is producing output dates the
+    /// A pass over a REAL terminal that is producing output dates the
     /// observation on the entry, and a pass over one that is not leaves
     /// the value alone.
     ///
     /// The unit tests above pin the two halves separately — `observe`
     /// reports the change, `advanced_activity_stamp` decides whether it
     /// may move the value — and what is left to prove is that the sampling
-    /// pass actually joins them to a live pane rather than, say, dating
+    /// pass actually joins them to a live terminal rather than, say, dating
     /// every sample or none. The quantum is injected as zero because the
     /// production minute is unobservable in a test that does not sleep
     /// through one, and zero is exactly the setting that makes every
@@ -3138,12 +3138,12 @@ mod tests {
             },
         )
         .await;
-        // One pane redrawing a counter forever, one that never writes
-        // anything at all. The still pane's command is deliberately
+        // One terminal redrawing a counter forever, one that never writes
+        // anything at all. The still terminal's command is deliberately
         // output-FREE rather than "print one line and then wait": a line
-        // printed at pane startup can land between the baseline sample and
+        // printed at terminal startup can land between the baseline sample and
         // the next one, which is a genuine observed change and would fail
-        // this test at random. The other quiet-pane fixtures in this file
+        // this test at random. The other quiet-terminal fixtures in this file
         // use the same `sleep` for the same reason.
         install_live_session(
             &sup,
@@ -3156,7 +3156,7 @@ mod tests {
         let busy_before = stamp_of(&sup, "busy").await;
         let still_before = stamp_of(&sup, "still").await;
 
-        // Two passes minimum: the first establishes each pane's baseline
+        // Two passes minimum: the first establishes each terminal's baseline
         // and can date nothing, so only the second can observe a change.
         let mut cursor = None;
         let (_stop_tx, mut stop) = oneshot::channel();
@@ -3166,14 +3166,14 @@ mod tests {
             busy_before,
             &mut cursor,
             &mut stop,
-            "a pane printing a new line every 50ms never had a change dated",
+            "a terminal printing a new line every 50ms never had a change dated",
         )
         .await;
 
         assert_eq!(
             stamp_of(&sup, "still").await,
             still_before,
-            "a pane whose screen never changed has produced no activity to date"
+            "a terminal whose screen never changed has produced no activity to date"
         );
     }
 
@@ -3810,19 +3810,19 @@ mod tests {
         );
     }
 
-    /// The sampling half, against real panes: one that keeps printing
+    /// The sampling half, against real terminals: one that keeps printing
     /// accumulates observed CHANGE, one that prints nothing does not, and
     /// both are sampled.
     ///
     /// Both halves earn their place. Without the busy case the sampler
     /// could be doing nothing at all; without the quiet case it could be
-    /// calling every pane changed — a capture that carried styling noise,
+    /// calling every terminal changed — a capture that carried styling noise,
     /// or a baseline that counted the first sample as output — which would
     /// have item 2's classifier report every session running forever. The
-    /// still pane is the negative evidence. Their clocks are deliberately
-    /// decoupled: after the still pane qualifies as quiet, the test waits
+    /// still terminal is the negative evidence. Their clocks are deliberately
+    /// decoupled: after the still terminal qualifies as quiet, the test waits
     /// for a LATER busy comparison that observes change. Sampling the busy
-    /// pane at the instant its peer reaches a threshold can legitimately
+    /// terminal at the instant its peer reaches a threshold can legitimately
     /// catch one unchanged grid on a loaded runner.
     #[farhelm_testtrace::test]
     async fn samples_accumulate_for_a_busy_terminal_and_stay_quiet_for_a_still_one() {
@@ -3830,7 +3830,7 @@ mod tests {
         let sup = supervisor_with(&state, SupervisorSeams::default()).await;
         // Distinct text on every line: a loop echoing a CONSTANT would
         // fill the screen and then scroll identical rows past it,
-        // producing a grid that never changes — a busy pane this test
+        // producing a grid that never changes — a busy terminal this test
         // would then call quiet.
         install_live_session(
             &sup,
@@ -3844,13 +3844,13 @@ mod tests {
         let still = sample_of(&sup, "still").await;
         let ticker = start_ticker(&sup);
         wait_until(
-            "the still pane's quiet streak passed the classifier's threshold",
+            "the still terminal's quiet streak passed the classifier's threshold",
             || still.lock().expect("activity mutex").unchanged_streak >= 3,
         )
         .await;
         let busy_samples_after_still_qualified = busy.lock().expect("activity mutex").samples;
         wait_until(
-            "the busy pane observed a change after its quiet peer qualified",
+            "the busy terminal observed a change after its quiet peer qualified",
             || {
                 let sample = busy.lock().expect("activity mutex");
                 sample.samples > busy_samples_after_still_qualified && sample.unchanged_streak == 0
@@ -3871,7 +3871,7 @@ mod tests {
             busy.comparison
                 .as_deref()
                 .is_some_and(|tail| tail.contains("tick")),
-            "the tail is what the screen readers read, so it has to carry the pane's real \
+            "the tail is what the screen readers read, so it has to carry the terminal's real \
              text; got {:?}",
             busy.comparison
         );
@@ -3879,7 +3879,7 @@ mod tests {
         assert_eq!(
             still.unchanged_streak,
             still.samples - 1,
-            "every comparison on a pane that printed nothing is an unchanged one — the streak \
+            "every comparison on a terminal that printed nothing is an unchanged one — the streak \
              must count them all rather than resetting on capture noise"
         );
     }
@@ -5671,7 +5671,7 @@ mod tests {
         drop(b);
     }
 
-    /// A Claude permission dialog as it renders at the bottom of a pane,
+    /// A Claude permission dialog as it renders at the bottom of a terminal,
     /// ending in the key-hint footer the Claude reader anchors on; the real
     /// captures live in `tests/fixtures/screens/claude/`.
     const CLAUDE_APPROVAL_DIALOG: &str = "\
@@ -5827,7 +5827,7 @@ mod tests {
         served.abort();
     }
 
-    /// The whole chain, against real panes: a pane that keeps printing
+    /// The whole chain, against real terminals: a terminal that keeps printing
     /// classifies `Running`, and one that prints nothing decays from the
     /// unwatched default to `Idle` — both through the real sampler and the
     /// real [`session_status`], with nothing hand-fed.
@@ -5835,11 +5835,11 @@ mod tests {
     /// The DECAY is what earns this test its cost. `status`'s own unit
     /// tests pin the unchanged-streak arithmetic exactly, but they build the
     /// sample cell themselves; only here does the transition depend on the ticker
-    /// having genuinely watched a pane twice and concluded nothing moved.
+    /// having genuinely watched a terminal twice and concluded nothing moved.
     /// The pre-ticker assertion is what makes it a transition rather than
     /// a coincidence: before the first pass the same session classifies
     /// `Running`, so `Idle` below can only have come from being watched.
-    /// Before the final classification, the busy pane must expose a changed
+    /// Before the final classification, the busy terminal must expose a changed
     /// screen of its own; its quiet neighbour cannot prove that producer ran.
     #[farhelm_testtrace::test]
     async fn a_busy_terminal_classifies_running_and_a_quiet_one_decays_to_idle() {
@@ -5865,7 +5865,7 @@ mod tests {
         let still = sample_of(&sup, "still").await;
         let ticker = start_ticker(&sup);
         wait_until(
-            "the still pane's quiet streak reached the threshold",
+            "the still terminal's quiet streak reached the threshold",
             || still.lock().expect("activity mutex").unchanged_streak >= 3,
         )
         .await;
@@ -5876,13 +5876,13 @@ mod tests {
         assert_eq!(
             classify(&sup, "busy").await,
             SessionStatus::Running,
-            "a pane printing continuously must still be running after the same number of \
+            "a terminal printing continuously must still be running after the same number of \
              passes that made its quiet neighbour idle"
         );
         assert_eq!(
             classify(&sup, "still").await,
             SessionStatus::Idle,
-            "a pane watched repeatedly with nothing printed is at rest"
+            "a terminal watched repeatedly with nothing printed is at rest"
         );
     }
 
@@ -5893,7 +5893,7 @@ mod tests {
     /// The end-to-end half of the bug `QUIET_SAMPLES_BEFORE_IDLE` exists
     /// to prevent. Under a wall-clock window this is the shape that breaks:
     /// with the rotation stretching a session's effective sampling period,
-    /// a continuously-changing pane goes quiet for longer than the window
+    /// a continuously-changing terminal goes quiet for longer than the window
     /// BETWEEN ITS OWN SAMPLES and flips to idle — a status decided by how
     /// many other sessions the host is running.
     ///
@@ -5901,7 +5901,7 @@ mod tests {
     /// over-budget; the production constant would need seventeen real terminal
     /// hosts to reach the same arithmetic. Passes are driven directly
     /// rather than by the ticker so the test controls how many samples each
-    /// session gets, with a gap between them big enough that the busy pane
+    /// session gets, with a gap between them big enough that the busy terminal
     /// has genuinely printed since its previous look.
     #[farhelm_testtrace::test]
     async fn a_busy_terminal_stays_running_when_the_rotation_samples_it_rarely() {
@@ -5928,7 +5928,7 @@ mod tests {
         assert_eq!(
             classify(&sup, "busy").await,
             SessionStatus::Running,
-            "a pane that changed at every one of its own samples is working, however many \
+            "a terminal that changed at every one of its own samples is working, however many \
              ticks its neighbours consumed in between"
         );
         for quiet in ["quiet-a", "quiet-b"] {

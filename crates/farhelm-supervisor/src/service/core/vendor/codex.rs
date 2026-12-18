@@ -91,7 +91,8 @@ impl Supervisor {
         let chain = ancestry.ok_or_else(|| {
             RequestError::new(
                 ErrorKind::Conflict,
-                "the Codex report carries no process ancestry reaching this session's pane",
+                "the Codex report carries no process ancestry reaching this session's \
+                 terminal root process",
             )
         })?;
         if let Some(gate) = self.seams.faults.codex_report_gate() {

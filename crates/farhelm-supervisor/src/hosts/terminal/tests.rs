@@ -1786,7 +1786,7 @@ async fn a_reconnect_finding_the_child_reaped_withdraws_only_the_root() {
 /// alive; a signal death has no exit code; an unavailable host has no
 /// anchor and a probe that is an error.
 #[test]
-fn the_adapters_map_each_liveness_like_a_pane() {
+fn the_adapters_map_each_liveness_to_its_lifecycle_answer() {
     let own = ProcessIdentity::read(std::process::id()).expect("this process");
     let root = ProcessRoot {
         pid: own.pid,

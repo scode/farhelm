@@ -1017,7 +1017,7 @@ async fn the_login_shell_starts_in_farhelms_terminal_with_no_tmux() {
 }
 
 /// A wrapper launch's wrapper runs inside the host, around the agent, as it
-/// does in a pane.
+/// does in any terminal.
 ///
 /// Why: a wrapper prefix is raw shell the launch evaluates before the
 /// agent; a host launch that composed the command differently would run

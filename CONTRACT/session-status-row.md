@@ -466,7 +466,7 @@ the new supervisor restores it from the agent host's last checkpoint and replays
 journal: a turn in progress, or a pending permission request, is running or waiting again as soon as the session is
 reattached.
 
-enforced_by: test:crates/farhelm-supervisor/src/service/status.rs::a_reloaded_live_pane_waits_for_status_evidence,
+enforced_by: test:crates/farhelm-supervisor/src/service/status.rs::a_reloaded_live_terminal_waits_for_status_evidence,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_pending_permission_survives_a_supervisor_restart,
 test:crates/farhelm-supervisor/src/service/ticker.rs::the_first_sample_is_not_evidence_and_any_change_resets_the_streak
 

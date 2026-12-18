@@ -384,12 +384,11 @@ pub(crate) async fn listed_tabs(client: &SupervisorClient, session_id: &str) -> 
 ///
 /// The `( … & )` subshell is a deliberate double fork: the intermediate
 /// subshell exits immediately, so the `sleep` reparents to init and no
-/// PPID closure from the tab's pane can reach it. `setsid` puts it in its
+/// PPID closure from the tab's shell can reach it. `setsid` puts it in its
 /// own session and ignores SIGHUP before publishing its pid, so the pty
-/// hangup that follows `kill-window` cannot reach it either — without that,
-/// a survivor could die from the window's own
-/// teardown and prove nothing about the reap that is supposed to have
-/// killed it.
+/// hangup that follows the tab's close cannot reach it either — without
+/// that, a survivor could die from the tab's own teardown and prove
+/// nothing about the reap that is supposed to have killed it.
 ///
 /// `scrub_env` additionally strips the environment (`env -i`), which
 /// removes both farhelm markers and so hides the process from the marker
@@ -552,7 +551,7 @@ async fn opening_a_tab_after_the_working_directory_vanished_names_it() {
 /// until then.
 ///
 /// The shell is pinned to bash rather than taken from the host, so the
-/// premise — a pane shell that ignores SIGTERM — is made true instead of
+/// premise — a tab shell that ignores SIGTERM — is made true instead of
 /// hoped for, and asserted on Linux, where `/proc` can say so; a shell
 /// that died to SIGTERM would let this pass without exercising the
 /// hangup at all.
@@ -576,15 +575,15 @@ async fn closing_a_tab_returns_well_inside_the_sigterm_grace() {
         .expect("attach the tab");
     let mut seen = initial_replay;
     wait_for_shell(&h.client, chan, &mut rx, &mut seen, "T").await;
-    let pane_pid = tab_shell_pid(&h, &session.id, &tab.id).await;
-    let _pane_cleanup = PidKillGuard::arm(pane_pid);
+    let shell_pid = tab_shell_pid(&h, &session.id, &tab.id).await;
+    let _shell_cleanup = PidKillGuard::arm(shell_pid);
 
     // The fixture premise, asserted where the kernel can be asked: the
     // tab's shell really does ignore SIGTERM (bit 15 of `SigIgn`), so the
     // close cannot be ending it with the SIGTERM alone.
     #[cfg(target_os = "linux")]
     {
-        let status = std::fs::read_to_string(format!("/proc/{pane_pid}/status"))
+        let status = std::fs::read_to_string(format!("/proc/{shell_pid}/status"))
             .expect("test setup: reading the tab shell's /proc status");
         let ignored = status
             .lines()
@@ -604,7 +603,7 @@ async fn closing_a_tab_returns_well_inside_the_sigterm_grace() {
         .await
         .expect("close the tab");
     let elapsed = started.elapsed();
-    wait_until_pid_gone(pane_pid, 15).await;
+    wait_until_pid_gone(shell_pid, 15).await;
     assert!(
         elapsed < Duration::from_secs(4),
         "closing a tab must not sit out the SIGTERM grace, but the close took {elapsed:?}"
@@ -616,7 +615,7 @@ async fn closing_a_tab_returns_well_inside_the_sigterm_grace() {
 /// untouched (PLAN_M4.md acceptance 3).
 ///
 /// The daemonized child is the whole point: it has reparented to init, so
-/// no PPID walk from the pane reaches it, and only the tab's own marker
+/// no PPID walk from the tab's shell reaches it, and only the tab's own marker
 /// scan can. The second tab and the agent are the other half — a close
 /// that reaped by the SESSION's marker instead of the tab's would end all
 /// three and still look like a pass without them.
@@ -701,14 +700,14 @@ async fn closing_a_tab_kills_its_shell_and_daemonized_child_and_nothing_else() {
     .await;
     let daemon_pid = wait_for_pid_file(&doomed_pid_file, 10).await;
     let _daemon_cleanup = PidKillGuard::arm(daemon_pid);
-    let doomed_pane_pid = tab_shell_pid(&h, &session.id, &doomed.id).await;
+    let doomed_shell_pid = tab_shell_pid(&h, &session.id, &doomed.id).await;
 
     h.client
         .close_tab(&session.id, &doomed.id)
         .await
         .expect("close the tab");
 
-    wait_until_pid_gone(doomed_pane_pid, 15).await;
+    wait_until_pid_gone(doomed_shell_pid, 15).await;
     wait_until_pid_gone(daemon_pid, 15).await;
     assert_eq!(
         listed_tabs(&h.client, &session.id).await,
@@ -737,7 +736,7 @@ async fn closing_a_tab_kills_its_shell_and_daemonized_child_and_nothing_else() {
 /// where no user manager exists — M3's pattern, for M3's reason.
 ///
 /// The fixture is the one shape neither half of the marker sweep can
-/// reach: double-forked to init (so no PPID walk from the tab's pane
+/// reach: double-forked to init (so no PPID walk from the tab's shell
 /// finds it) AND environment-scrubbed (so the tab-marker scan cannot see
 /// it either). Its death can therefore only have come from the tab's own
 /// `systemd-run --scope`, which is the whole claim this test makes.
@@ -1279,11 +1278,11 @@ async fn deleting_a_session_takes_its_tabs_and_their_daemonized_descendants() {
     .await;
     let tab_daemon = wait_for_pid_file(&pid_file, 10).await;
     let _tab_daemon_cleanup = PidKillGuard::arm(tab_daemon);
-    let tab_pane_pid = tab_shell_pid(&h, &session.id, &tab.id).await;
+    let tab_root_pid = tab_shell_pid(&h, &session.id, &tab.id).await;
 
     h.client.delete_session(&session.id).await.expect("delete");
 
-    wait_until_pid_gone(tab_pane_pid, 15).await;
+    wait_until_pid_gone(tab_root_pid, 15).await;
     wait_until_pid_gone(tab_daemon, 15).await;
     assert!(
         marked_pids(&session.id).is_empty(),
@@ -1397,7 +1396,7 @@ async fn wait_for_host_size(
     );
 }
 
-/// Input sent on one terminal's channel reaches ONLY that terminal's pane
+/// Input sent on one terminal's channel reaches ONLY that terminal's program
 /// (PLAN_M4.md item 3).
 ///
 /// Both channels belong to one client and one connection, so nothing but

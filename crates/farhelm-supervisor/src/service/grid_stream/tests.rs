@@ -924,7 +924,7 @@ async fn clipboard_writes_arrive_whole_and_latest_per_target() {
 /// The program's exit shows in `state`, and the stream goes on showing the
 /// final screen.
 ///
-/// Why: a host terminal has no "Pane is dead" banner; the client shows the
+/// Why: a host terminal draws no exit banner; the client shows the
 /// exit itself, from `state`, over the screen the program left. Spec: after
 /// `bye` and an exit with status 5, the client's state says code 5, its
 /// screen still shows `bye`, and the stream has not ended.

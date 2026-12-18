@@ -76,7 +76,7 @@ async fn wait_for_restart_delete_cleanup(session_id: &str) {
 /// Without serialization the sequence is entirely legal-looking and
 /// entirely wrong: the first restart records its stop intent and starts a
 /// kill sweep that takes seconds; the second restart, arriving mid-sweep,
-/// probes the pane, finds it dead, concludes no consent is needed — and
+/// probes the terminal, finds it dead, concludes no consent is needed — and
 /// then runs ITS marker sweep, which reaps the agent the first restart has
 /// meanwhile launched. The user asked for a restart and got a stopped
 /// session, with a live agent killed on the way.
@@ -345,14 +345,14 @@ async fn a_repointed_working_directory_refuses_the_restart() {
 /// generation 1, so real cleanup has nothing left to race against.
 ///
 /// The sentinel gate (`sentinel_could_still_apply` combined with
-/// `dead_or_absent` in `service.rs`) is only ever consulted for a pane
-/// that is dead or gone — a live gen-1 pane never reaches it regardless of
+/// `dead_or_absent` in `service.rs`) is only ever consulted for a terminal
+/// that is dead or gone — a live gen-1 terminal never reaches it regardless of
 /// what the gate would have said, which would make an assertion against a
 /// still-alive gen-1 vacuous. So generation 1's agent is SIGKILLed WITHOUT
-/// an annotation (its own pane pid, not `stop_session` — an annotated
+/// an annotation (its own root pid, not `stop_session` — an annotated
 /// exit is never sentinel-superseded per `sentinel_could_still_apply`'s
 /// own docs, which would make the assertion vacuous the other way) before
-/// either read: this is the exact state — an unannotated dead pane on the
+/// either read: this is the exact state — an unannotated dead terminal on the
 /// current generation — that a wrongly-scoped sentinel lookup would flip
 /// from `Exited` to `Error`.
 ///
@@ -390,7 +390,7 @@ async fn a_stale_generation_zero_sentinel_cannot_taint_generation_one() {
         .expect("plant a stale generation-0 sentinel");
 
     // Consuming a launch spec precedes exec, so file disappearance cannot
-    // prove the agent owns the pane. A fresh post-replay round trip can:
+    // prove the agent owns the terminal. A fresh post-replay round trip can:
     // the colored echo prefix comes from the fake agent, not the terminal
     // driver's input echo, and this marker never went to generation zero.
     let (chan, _replay, mut output) = h
@@ -411,18 +411,18 @@ async fn a_stale_generation_zero_sentinel_cannot_taint_generation_one() {
     // shape that would ever even attempt a sentinel read. Ending the
     // terminal itself would leave no terminal at all instead, which is not
     // the state under test here.
-    let pane_pid = agent_pid(&h, &session.id).await;
+    let root_pid = agent_pid(&h, &session.id).await;
     // SAFETY: a real, currently-live pid this test just read from the
     // agent's terminal.
     unsafe {
-        libc::kill(pane_pid as libc::pid_t, libc::SIGKILL);
+        libc::kill(root_pid as libc::pid_t, libc::SIGKILL);
     }
     wait_for_dead_agent(&h.sup, h.state.path(), &session.id).await;
 
     let live_read = listed(&h.client, &session.id).await;
     assert!(
         matches!(live_read.status, SessionStatus::Exited { .. }),
-        "an unannotated dead generation-1 pane must classify as Exited, not be swallowed by \
+        "an unannotated dead generation-1 terminal must classify as Exited, not be swallowed by \
          the gen-0 sentinel: {live_read:?}"
     );
 

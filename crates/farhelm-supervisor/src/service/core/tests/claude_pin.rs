@@ -1,7 +1,7 @@
 //! Durable positional authority, exercised through each vendor's report dispatcher.
 //!
 //! These tests supply recorded, already-anchored ancestry. Process walking and
-//! pane anchoring belong to corridor and end-to-end tests; the live test process
+//! terminal-root anchoring belong to corridor and end-to-end tests; the live test process
 //! supplies real liveness only where admission must decide whether to release a pin.
 
 use super::*;

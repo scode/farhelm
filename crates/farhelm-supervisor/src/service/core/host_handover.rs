@@ -105,7 +105,7 @@
 //!   runs), and the next Restart seeds from it and ends it.
 //!
 //! Each row ends in one of three classes ([`RowHost`]), and the reload treats
-//! them as it treats a found, an unattributed and an absent pane, except that
+//! them as it treats a found, an unattributed and an absent terminal, except that
 //! an unavailable host records nothing durable at all, not even a launch
 //! sentinel (the plan's D-16, as `status::TerminalEvidence::Unattributed` says for
 //! hosts):

@@ -759,7 +759,7 @@ mod tests {
         ];
         bind(r.join("a/b/c/hosts/dddddddd"));
         bind(r.join("a/b/c/agents/jjjjjjjj"));
-        bind(r.join("d/tmux.sock"));
+        bind(r.join("d/other.sock"));
         bind(r.join("d/hosts/nested/eeeeeeee"));
         bind(r.join("d/agents/nested/kkkkkkkk"));
         fs::write(r.join("d/agents/not-a-socket"), b"").unwrap();

@@ -29,8 +29,8 @@
 //! at. A stored outcome answers the question a vanished host leaves
 //! unanswerable, and otherwise defers to the live probe — with ONE
 //! exception, `LastOutcome::Error`, which outranks probing entirely
-//! because "the agent never execed" is not something a pane can show: a
-//! failed exec leaves an ordinary dead pane, indistinguishable from a
+//! because "the agent never execed" is not something a terminal can show:
+//! a failed exec leaves an ordinary dead terminal, indistinguishable from a
 //! command that ran and finished (`service::session_status` spells the
 //! full precedence out).
 //!
@@ -158,7 +158,7 @@ const META_ROW_ID: i64 = 0;
 /// exception to that rule so much as its sharpest application: a launch
 /// sentinel (`Transition::SentinelError`) reclassifies an `Interrupted` or
 /// an UNANNOTATED `Exited` straight to `Error`, because both are
-/// themselves just INFERENCES from an ordinary dead-or-vanished pane —
+/// themselves just INFERENCES from an ordinary dead-or-vanished terminal —
 /// exactly the evidence class a sentinel is defined to outrank — and
 /// protecting a wrong inference with terminal-stickiness would defeat the
 /// reason the sentinel is read at all. A genuinely ANNOTATED `Exited` (a
@@ -178,9 +178,9 @@ pub enum LastOutcome {
     /// an unannotated `Exited` means the agent RAN. A launch that may never have started
     /// is reported as `Unknown` until one of those PRs can say which.
     Launching,
-    /// The launch was confirmed: the session's agent terminal (a terminal
-    /// host; a tmux pane in earlier releases) existed at the moment this
-    /// was written.
+    /// The launch was confirmed: the session's terminal host, or the agent
+    /// host of a directly integrated agent, existed at the moment this was
+    /// written.
     Running,
     /// The user asked for this session to be stopped and the kill sweep
     /// has not yet reported back (PLAN_M3.md item 4).
@@ -191,13 +191,13 @@ pub enum LastOutcome {
     /// anywhere in there used to leave a session that the next startup
     /// classified as a plain exit — silently converting "the user stopped
     /// this" into "the agent finished on its own". With the intent stored
-    /// first, reload reconciles it: dead pane (or a vanished terminal)
-    /// means the stop landed and the exit is annotated; a still-live pane
-    /// means the kill never happened and the intent is cleared; a reboot
+    /// first, reload reconciles it: a dead (or vanished) terminal means the
+    /// stop landed and the exit is annotated; a still-live terminal means
+    /// the kill never happened and the intent is cleared; a reboot
     /// straddling it interrupts like any other live session.
     ///
     /// It is also what makes the annotation immune to the concurrent-list
-    /// race: a list observing the pane die mid-stop transitions from THIS
+    /// race: a list observing the terminal die mid-stop transitions from THIS
     /// state, and [`Transition::ObservedExit`] from `StopRequested` is
     /// defined to produce the annotated exit.
     StopRequested,
@@ -240,7 +240,7 @@ impl LastOutcome {
     /// Whether this state is final for the current launch: no observation
     /// can move it to a different class, only enrich it in place. Public
     /// because `service.rs` needs it to decide what to OBSERVE (a
-    /// terminal-outcome session with no pane is not re-observed at all),
+    /// terminal-outcome session with no terminal is not re-observed at all),
     /// never to decide what to write — that decision belongs to
     /// [`Transition::apply`] alone.
     pub fn is_terminal(&self) -> bool {
@@ -309,7 +309,7 @@ impl LastOutcome {
 /// outcome. The store — never the caller — decides what it means for the
 /// state already recorded (see [`Transition::apply`]).
 ///
-/// The split matters: callers observe (a pane died, the user asked for a
+/// The split matters: callers observe (a terminal died, the user asked for a
 /// stop, a launch was confirmed) and the store arbitrates, all inside one
 /// transaction. That is what makes two concurrent observers safe without
 /// either of them holding a lock across an await.
@@ -322,18 +322,18 @@ pub enum Transition {
     /// together (a `Running` row with no address is exactly what reload
     /// treats as an unconfirmed launch).
     ///
-    /// Also the reconciliation for a stop that never happened: a live pane
-    /// under a `StopRequested` row means the kill did not land before the
-    /// crash, so the intent is cleared. Only reload may send this — a
-    /// concurrent list observing a still-live pane mid-stop must NOT clear
-    /// an intent whose kill sweep is still running, so the list path never
-    /// sends `ConfirmRunning` at all.
+    /// Also the reconciliation for a stop that never happened: a live
+    /// terminal under a `StopRequested` row means the kill did not land
+    /// before the crash, so the intent is cleared. Only reload may send this
+    /// — a concurrent list observing a still-live terminal mid-stop must NOT
+    /// clear an intent whose kill sweep is still running, so the list path
+    /// never sends `ConfirmRunning` at all.
     ConfirmRunning { address: String },
     /// The user asked for this session to be stopped, before any killing
     /// starts. See [`LastOutcome::StopRequested`].
     StopRequested,
     /// The agent's process is gone, as observed by anything other than a
-    /// stop the supervisor performed: a dead pane, or a terminal that no
+    /// stop the supervisor performed: a dead terminal, or a terminal that no
     /// longer exists at all (`exit_code: None`).
     ///
     /// From `StopRequested` this yields the ANNOTATED exit — the observer
@@ -345,7 +345,7 @@ pub enum Transition {
         exit_code: Option<i32>,
         stopped_before_start: bool,
     },
-    /// A stop's kill sweep completed against a pane this supervisor
+    /// A stop's kill sweep completed against a terminal this supervisor
     /// observed ALIVE when the stop began. Yields the annotated exit,
     /// choosing startup wording only when the stopped launch's spec was
     /// still readable; inconclusive evidence keeps the ordinary wording.
@@ -395,9 +395,10 @@ pub enum Transition {
     SentinelError {
         detail: String,
         address: Option<String>,
-        /// Pane-based wrapper or preparation evidence, rather than a report
-        /// from the shim. A concurrent Stop owns that same dead-pane shape,
-        /// so only direct evidence may override its pending intent.
+        /// Terminal-based wrapper or preparation evidence, rather than a
+        /// report from the shim. A concurrent Stop owns that same
+        /// dead-terminal shape, so only direct evidence may override its
+        /// pending intent.
         inferred: bool,
     },
 }
@@ -439,22 +440,22 @@ impl Transition {
     ///   reclassifies `Launching`, `Running`, or `StopRequested` straight
     ///   to `Error` (PLAN_M3.md item 3: "the agent never started" outranks
     ///   any exit inference, because a failed exec and a command that ran
-    ///   and died leave an identical dead pane behind) — that much needs no
+    ///   and died leave an identical dead terminal behind) — that much needs no
     ///   special case, since none of those are terminal yet. What DOES
     ///   need a special case, and is handled by the two `SentinelError`
     ///   arms placed BEFORE the general terminal-class catch-all below,
     ///   is that a sentinel discovered late (a stop or a list committed an
     ///   INFERRED `Exited` or the reboot conversion committed
     ///   `Interrupted` before anything ever read the file) must still win:
-    ///   both were themselves just inferences from an ordinary dead pane
-    ///   or a vanished terminal, exactly the evidence a sentinel is
+    ///   both were themselves just inferences from an ordinary dead or
+    ///   vanished terminal, exactly the evidence a sentinel is
     ///   defined to outrank, and letting terminal-stickiness protect a
     ///   WRONG terminal classification would defeat the entire point of
     ///   reading the sentinel at all. The one thing that DOES block it: an
     ///   `Exited` carrying a stop annotation: the completed Stop is final,
     ///   even when it interrupted startup. Direct shim evidence still wins
-    ///   while Stop is pending, but a pane-based inference never does:
-    ///   Stop's own kill leaves that same dead-pane shape. An already-`Error` row is simply
+    ///   while Stop is pending, but a terminal-based inference never does:
+    ///   Stop's own kill leaves that same dead-terminal shape. An already-`Error` row is simply
     ///   unchanged (idempotent), and `Interrupted`/unannotated-`Exited`
     ///   fall out of the same two arms rather than needing their own.
     ///   The one case this policy does NOT cover on its own — a sentinel
@@ -505,7 +506,7 @@ impl Transition {
             (T::SentinelError { inferred: true, .. }, O::StopRequested) => None,
             // A sentinel supersedes an INFERRED terminal state — `Interrupted`
             // (the reboot conversion) or an `Exited` with NO stop annotation
-            // (nothing but a dead-or-vanished pane ever backed either one).
+            // (nothing but a dead-or-vanished terminal ever backed either one).
             // Placed before the general terminal-class catch-all below so
             // these two arms see `current` first; every other transition
             // still hits that catch-all unchanged.
@@ -1299,7 +1300,7 @@ impl TerminalKind {
 /// sampler. A status is a claim about NOW ("this agent is running"), so it
 /// rots the moment the process it describes moves on and there is nothing
 /// in SQLite to notice. `last_activity_at` is a claim about THEN ("the
-/// last moment this supervisor saw the pane change"), which the passage of
+/// last moment this supervisor saw the terminal change"), which the passage of
 /// time cannot falsify: an hour later it is the same true statement about
 /// the same past instant, merely an hour older. That is what makes it
 /// storable when a status is not, and it is also why a restart RESTORES it
@@ -1337,7 +1338,7 @@ pub struct StoredSession {
     /// in this session's life re-derives or overwrites it.
     pub created_at: i64,
     /// Seconds since the Unix epoch when a supervisor last OBSERVED this
-    /// session's agent pane change (`service::ticker`'s sampler), seeded
+    /// session's agent terminal change (`service::ticker`'s sampler), seeded
     /// to [`StoredSession::created_at`] at insert so a session that has
     /// never produced output sorts by its creation instead of by the
     /// epoch.
@@ -1433,7 +1434,7 @@ pub struct StoredSession {
     /// The fence every durable write about the current run carries. Two
     /// failures it exists to exclude, both real races rather than
     /// theoretical ones: a `ListSessions` pass holding an entry from before
-    /// a restart must not record the OLD pane's death as the new run's
+    /// a restart must not record the OLD terminal's death as the new run's
     /// outcome, and a capture pass that started against the previous launch
     /// must not commit that launch's identity onto the new one. Every
     /// generation-conditioned write ([`SessionStore::transition_many`],
@@ -5668,7 +5669,7 @@ impl SessionStore {
     ///
     /// Read-decide-write happens inside a single SQLite transaction, so
     /// two observers racing (the classic being a `ListSessions` seeing the
-    /// pane die while a `StopSession` is mid-sweep) can never both
+    /// terminal die while a `StopSession` is mid-sweep) can never both
     /// authorize from a stale reading. Callers update their in-memory
     /// mirror FROM the returned value rather than from what they intended
     /// to write, which is what keeps the mirror equal to the database even
@@ -5704,7 +5705,7 @@ impl SessionStore {
     /// Batched because the alternative is one autocommit — and therefore
     /// one journal sync — per session: the first startup after the schema-2
     /// migration reconciles every migrated row at once, and a periodic pass
-    /// on a busy host can observe many exits in the same pane snapshot. The returned
+    /// on a busy host can observe many exits in the same terminal snapshot. The returned
     /// map holds the committed outcome for every id that still exists;
     /// ids deleted concurrently are simply absent.
     pub async fn transition_many(
@@ -7469,7 +7470,7 @@ mod tests {
     }
 
     /// Seed a session in the shape a confirmed launch leaves behind: a
-    /// pane and `Running`. The starting point for every transition test,
+    /// terminal address and `Running`. The starting point for every transition test,
     /// since that is the state a real session spends its life in.
     async fn insert_running(store: &SessionStore, id: &str) {
         insert_running_with_scope(store, id, false).await;
@@ -7807,7 +7808,7 @@ mod tests {
                 Some(LastOutcome::StopRequested),
             ),
             (exited(None, None), Transition::StopRequested, None),
-            // THE race: a list observing the pane die mid-stop yields the
+            // THE race: a list observing the terminal die mid-stop yields the
             // annotated exit without knowing a stop was in flight.
             (
                 LastOutcome::StopRequested,
@@ -7876,7 +7877,7 @@ mod tests {
                 },
                 None,
             ),
-            // Reload's rediscovered pane, dead: plain from running,
+            // Reload's rediscovered terminal, dead: plain from running,
             // annotated from an intent that evidently did land.
             (
                 LastOutcome::Launching,
@@ -7973,7 +7974,7 @@ mod tests {
             // ...and — the sharper half of PLAN_M3.md item 3 — a sentinel
             // discovered LATE still wins against an `Interrupted` or an
             // UNANNOTATED `Exited`, because both are themselves only
-            // inferences from an ordinary dead-or-vanished pane: exactly
+            // inferences from an ordinary dead-or-vanished terminal: exactly
             // the evidence a sentinel is defined to outrank. This is what
             // stops a stop or a list from locking in a wrong classification
             // by committing an inferred exit before anything ever read the
@@ -10492,7 +10493,8 @@ mod tests {
 
     /// The `CHECK` keeps the kind to the two values this build can act on,
     /// and the decoder refuses anything that gets past it (a hand edit with
-    /// checks off) instead of guessing a kind and misreading `pane`.
+    /// checks off) instead of guessing a kind and misreading
+    /// `terminal_address`.
     ///
     /// Specified: writing any other kind is refused by SQLite; a row holding
     /// one anyway makes reading that session fail with an error naming the
@@ -11548,11 +11550,11 @@ mod tests {
     }
 
     /// `ConfirmRunning` is the launch-confirmed transition: it must fill
-    /// in the pane a launching row could not know yet AND move the
-    /// outcome, since reload treats a running row without a pane as an
-    /// unconfirmed launch to go hunting for.
+    /// in the terminal address a launching row could not know yet AND move
+    /// the outcome, since reload treats a running row without an address as
+    /// an unconfirmed launch to go hunting for.
     #[farhelm_testtrace::test]
-    async fn confirming_a_launch_fills_in_the_pane_and_moves_the_outcome() {
+    async fn confirming_a_launch_fills_in_the_terminal_address_and_moves_the_outcome() {
         let (_dir, store) = fresh_store().await;
         store
             .insert_session(
@@ -11607,15 +11609,16 @@ mod tests {
         assert_eq!(rows[0].outcome, LastOutcome::Running);
     }
 
-    /// A rediscovered dead pane commits the pane AND the exit it evidences
-    /// in one operation. Split across two writes, a crash in between would
-    /// leave a pane recorded under a still-`Running` row — which the next
-    /// reload reads as a live session and, finding the pane dead again,
+    /// A rediscovered dead terminal commits its address AND the exit it
+    /// evidences in one operation. Split across two writes, a crash in
+    /// between would leave an address recorded under a still-`Running` row —
+    /// which the next reload reads as a live session and, finding the
+    /// terminal dead again,
     /// only then records: harmless once, but the same window reopens on
     /// every restart, and a reboot landing in it interrupts a session that
     /// had actually exited.
     #[farhelm_testtrace::test]
-    async fn a_rediscovered_dead_pane_commits_the_pane_with_its_outcome() {
+    async fn a_rediscovered_dead_terminal_commits_its_address_with_its_outcome() {
         let (_dir, store) = fresh_store().await;
         store
             .insert_session(
@@ -11681,7 +11684,7 @@ mod tests {
     /// The list-versus-stop race, at the store boundary where it is
     /// decided: whichever observer commits first, the stop annotation
     /// survives. This is the concrete loss seven review lenses converged
-    /// on — a list observing the pane die mid-stop used to write a plain
+    /// on — a list observing the terminal die mid-stop used to write a plain
     /// exit over the annotation, so a session the user stopped listed as
     /// one that merely finished.
     ///
@@ -11694,7 +11697,7 @@ mod tests {
         let (_dir, store) = fresh_store().await;
 
         // Order A: the stop's intent lands first, then the list observes
-        // the pane die and knows nothing about the stop.
+        // the terminal die and knows nothing about the stop.
         insert_running(&store, "a").await;
         store
             .transition("a", 0, Transition::StopRequested)
@@ -12004,17 +12007,17 @@ mod tests {
         );
     }
 
-    /// The store persists a `SentinelError`'s pane alongside its outcome in
-    /// ONE statement, exactly like `RediscoveredExit` — a `Launching` row's
-    /// pane is empty until something writes it, and a crash between an
-    /// outcome write and a separate pane write would resurrect the row as
-    /// `Running` (empty pane) on the next reload. Pinned at the store level
-    /// (not just via `Transition::apply`'s pure function, which never
-    /// touches SQLite) because `Transition::address`'s wiring into the actual
-    /// `UPDATE` statement is exactly what a pure-function test cannot
-    /// exercise.
+    /// The store persists a `SentinelError`'s terminal address alongside its
+    /// outcome in ONE statement, exactly like `RediscoveredExit` — a
+    /// `Launching` row's address is empty until something writes it, and a
+    /// crash between an outcome write and a separate address write would
+    /// resurrect the row as `Running` (empty address) on the next reload.
+    /// Pinned at the store level (not just via `Transition::apply`'s pure
+    /// function, which never touches SQLite) because `Transition::address`'s
+    /// wiring into the actual `UPDATE` statement is exactly what a
+    /// pure-function test cannot exercise.
     #[farhelm_testtrace::test]
-    async fn sentinel_error_commits_its_pane_with_its_outcome() {
+    async fn sentinel_error_commits_its_terminal_address_with_its_outcome() {
         let (_dir, store) = fresh_store().await;
         insert_running(&store, "row").await;
         force_outcome(&store, "row", &LastOutcome::Launching);
@@ -12047,7 +12050,7 @@ mod tests {
         );
         assert_eq!(
             row.terminal_address, "%9",
-            "the pane must commit in the SAME statement as the Error outcome"
+            "the terminal address must commit in the SAME statement as the Error outcome"
         );
     }
 
@@ -12700,7 +12703,7 @@ mod tests {
 
     /// Removing archive state must preserve the complete retained record.
     ///
-    /// A successfully archived row had no pane and carried an ended outcome;
+    /// A successfully archived row had no terminal address and carried an ended outcome;
     /// using that real shape prevents the migration from being validated by a
     /// contradictory running fixture. Metadata, attachment bytes, and checkout
     /// membership are separate durability promises, so each gets an explicit
@@ -15204,11 +15207,11 @@ mod tests {
             "the late launch's own record must survive the refused takeover"
         );
 
-        // Acquired even from `interrupted`, when no pane was ever
-        // recorded: the reboot conversion blankets never-launched rows
+        // Acquired even from `interrupted`, when no terminal address was
+        // ever recorded: the reboot conversion blankets never-launched rows
         // too, so that status is not evidence of anything and the takeover
         // must not read it as a launch. An interrupted row that DOES carry
-        // a pane is the opposite case and refuses.
+        // a terminal address is the opposite case and refuses.
         insert_reserved(&store, "s4", "rebooted", "fp").await;
         force_outcome(&store, "s4", &LastOutcome::Interrupted);
         assert!(matches!(
@@ -15225,7 +15228,7 @@ mod tests {
                 "UPDATE sessions SET terminal_address = '%7' WHERE id = 's5'",
                 [],
             )
-            .expect("record a pane");
+            .expect("record a terminal address");
         }
         force_outcome(&store, "s5", &LastOutcome::Interrupted);
         assert_eq!(
@@ -15240,13 +15243,14 @@ mod tests {
     }
 
     /// A hook report is launch evidence in its own right, and the takeover
-    /// must refuse on it exactly as it refuses on a recorded pane.
+    /// must refuse on it exactly as it refuses on a recorded terminal
+    /// address.
     ///
-    /// The reason it is not covered by the pane check: only the launched
+    /// The reason it is not covered by the address check: only the launched
     /// agent's own process can cause `conversation_source` to be written,
     /// but it can do so BEFORE anything records where that process lives —
-    /// Claude's hook fires at startup, well ahead of the pane confirmation.
-    /// A takeover that read only the pane would therefore see a
+    /// Claude's hook fires at startup, well ahead of the launch confirmation.
+    /// A takeover that read only the address would therefore see a
     /// never-launched row, delete it, and start a second agent beside one
     /// that is demonstrably already running and already talking to us.
     ///
@@ -15291,7 +15295,7 @@ mod tests {
     /// different terminal, where no cleanup reclaims it.
     ///
     /// Specified: with an otherwise takeover-eligible launching row (empty
-    /// pane, no report, generation 0), a retry whose kind differs from the
+    /// address, no report, generation 0), a retry whose kind differs from the
     /// stored one gets [`RetryClaim::Launched`] and leaves the stored row
     /// and its kind as they were, in both directions; a retry of the same
     /// kind is still acquired.
@@ -17146,10 +17150,11 @@ mod tests {
     /// "only a successful one" enforceable rather than merely intended (see
     /// `abort_relaunch`'s own test below).
     ///
-    /// The pane is emptied for a reason a later reload depends on: a crash
-    /// between this commit and the launch's confirmation must leave the
-    /// exact shape reload already reconciles (a `launching` row with no
-    /// pane), not one claiming a pane the new run may never get.
+    /// The terminal address is emptied for a reason a later reload depends
+    /// on: a crash between this commit and the launch's confirmation must
+    /// leave the exact shape reload already reconciles (a `launching` row
+    /// with no address), not one claiming a terminal the new run may never
+    /// get.
     #[farhelm_testtrace::test]
     async fn a_relaunch_generation_reopens_a_stopped_session_and_clears_its_annotation() {
         let (_dir, store) = fresh_store().await;
@@ -17417,7 +17422,7 @@ mod tests {
 
     /// `abort_relaunch` restores everything item 4 promises the prior run
     /// gets back — [`PriorRun::scoped`]'s own docs call the scope
-    /// selection out by name, alongside the pane and the outcome, as
+    /// selection out by name, alongside the terminal address and the outcome, as
     /// something a failed restart must not leave describing an abandoned
     /// generation's claim. Every OTHER abort test in this module begins
     /// and ends at `launch_scoped = false`, so the restore had never been

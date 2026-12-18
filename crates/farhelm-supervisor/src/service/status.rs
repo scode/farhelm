@@ -1056,7 +1056,7 @@ mod tests {
     }
 
     /// A Claude Code approval dialog as it renders at the bottom of a
-    /// pane: the question, then the numbered answers. Shares one fixture
+    /// terminal: the question, then the numbered answers. Shares one fixture
     /// between the classifier tests here and nothing else — the per-kind
     /// recognition itself is pinned in `agent_kind`, and what this file
     /// tests is that the wiring reaches it at all.
@@ -1159,15 +1159,15 @@ mod tests {
     /// one place: what the terminal evidence says, what the durable record says,
     /// and which wins where. Table-driven because the RELATIONSHIPS are
     /// the contract — each case in isolation looks obvious, and only side
-    /// by side do the two inversions stand out (a live pane beating a
-    /// recorded outcome, and a recorded outcome beating "no pane found").
+    /// by side do the two inversions stand out (a live terminal beating a
+    /// recorded outcome, and a recorded outcome beating "no terminal found").
     #[farhelm_testtrace::test]
     async fn classification_precedence_between_live_probing_and_the_recorded_outcome() {
         let live = terminal_in(false, None);
         let dead = terminal_in(true, Some(3));
         let empty = gone_terminal();
 
-        // A live pane outranks a stale record: what can still be observed
+        // A live terminal outranks a stale record: what can still be observed
         // is never overridden by what was once written down. (The entry
         // has never been sampled, so the live answer is the unwatched
         // default — which of the three live statuses it is has its own
@@ -1180,8 +1180,8 @@ mod tests {
             (SessionStatus::Running, None)
         );
 
-        // A dead pane's own code is the answer, and the record supplies
-        // the annotation the pane cannot know.
+        // A dead terminal's own code is the answer, and the record supplies
+        // the annotation the terminal cannot know.
         assert_eq!(
             session_status(&on(
                 &entry_with(
@@ -1199,7 +1199,7 @@ mod tests {
             )
         );
 
-        // A dead pane left over from the previous run does not establish
+        // A dead terminal left over from the previous run does not establish
         // that an ambiguous restart ever started; live status must agree
         // with reload instead of attributing the old exit.
         assert_eq!(
@@ -1210,7 +1210,7 @@ mod tests {
             (SessionStatus::Unknown, None)
         );
 
-        // No pane to ask: the record answers, and interrupted is NOT
+        // No terminal to ask: the record answers, and interrupted is NOT
         // flattened into exited-unknown — the whole point of the state.
         assert_eq!(
             session_status(&on(&entry_with(None, LastOutcome::Interrupted), &empty)),
@@ -1298,7 +1298,7 @@ mod tests {
         assert_eq!(
             observation(&LastOutcome::Launching, Some(dead_with_code)),
             None,
-            "a dead pane during an ambiguous launch cannot establish that the new run exited"
+            "a dead terminal during an ambiguous launch cannot establish that the new run exited"
         );
         assert_eq!(
             observation(&LastOutcome::Running, None),
@@ -1403,7 +1403,7 @@ mod tests {
     /// sampled once every `ceil(live / budget)` ticks — at 49 live sessions
     /// that is every 8 seconds at the production cadence, which is past any
     /// wall-clock window a reviewer would call reasonable. A clock-based
-    /// classifier therefore reports a continuously-changing pane as `Idle`
+    /// classifier therefore reports a continuously-changing terminal as `Idle`
     /// purely because the HOST is busy, and the user watching that column
     /// sees their fleet go idle as it grows.
     ///
@@ -1416,13 +1416,13 @@ mod tests {
     async fn a_session_that_changes_at_every_sample_stays_running_at_any_cadence() {
         let live = terminal_in(false, None);
         // Sampled hundreds of times over an arbitrarily long life, and
-        // never once found unchanged: the shape of a pane that is printing
+        // never once found unchanged: the shape of a terminal that is printing
         // whenever anybody looks at it, however rarely that is.
         let rarely_sampled = entry_sampled(AgentKind::Generic, 500, 0, Some("tick 500"));
         assert_eq!(
             session_status(&on(&rarely_sampled, &live)).0,
             SessionStatus::Running,
-            "a pane that changed at every one of its own samples is working, whatever the \
+            "a terminal that changed at every one of its own samples is working, whatever the \
              interval between them was"
         );
     }
@@ -1452,12 +1452,12 @@ mod tests {
         }
     }
 
-    /// A reloaded pane must not erase the helm's previous idle or waiting
+    /// A reloaded terminal must not erase the helm's previous idle or waiting
     /// answer with `Running` before this supervisor has seen its screen.
     /// A changed screen and a settled quiet screen each end that gap, while
-    /// a dead pane uses the lifecycle result immediately.
+    /// a dead terminal uses the lifecycle result immediately.
     #[farhelm_testtrace::test]
-    async fn a_reloaded_live_pane_waits_for_status_evidence() {
+    async fn a_reloaded_live_terminal_waits_for_status_evidence() {
         let live = terminal_in(false, None);
         let mut entry = entry_with(Some(a_terminal()), LastOutcome::Running);
         entry.run.activity = ActivitySample::reloaded();
@@ -1879,7 +1879,7 @@ mod tests {
         assert_eq!(
             session_status(&on(&entry, &terminal_in(false, None))).0,
             SessionStatus::Waiting,
-            "premise: the screen reads waiting while the pane lives"
+            "premise: the screen reads waiting while the terminal lives"
         );
         assert_eq!(
             session_status(&on(&entry, &terminal_in(true, Some(0)))).0,

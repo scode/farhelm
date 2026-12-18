@@ -154,7 +154,7 @@ pub(crate) fn host_row(id: &str, socket: &Path) -> StoredSession {
 /// while the child runs, the session lists as live and an observation
 /// offers the store nothing; once the host reports exit status 7, the
 /// session lists as exited with code 7 and the observation offers that
-/// exit; neither needs a pane map.
+/// exit; neither needs a listing of terminals.
 #[farhelm_testtrace::test]
 async fn a_host_terminals_status_follows_its_runtime_and_records_the_exit_code() {
     let state = StateDir::new();
@@ -236,7 +236,6 @@ async fn a_never_started_host_launch_quotes_the_emulators_screen() {
         detail.ends_with("; last terminal output: bash: .bashrc: line 3: oops"),
         "{detail}"
     );
-    assert!(!detail.contains("Pane is dead"), "{detail}");
     assert!(matches!(
         observed.transition,
         Some(Transition::SentinelError { .. })
@@ -1952,7 +1951,7 @@ fn with_terminal(entry: &SessionEntry, terminal: Option<HostTerminal>) -> Sessio
 /// read the host (unavailable is never gone); for the same session with no
 /// terminal on its entry, the claim is released only while no socket file
 /// is at the path its row names, and protected once one is there; and a
-/// host whose child has exited releases it, as a dead pane does.
+/// host whose child has exited releases it, as any dead terminal does.
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn spare_claims_read_a_host_rows_own_host() {
     let state = StateDir::new();
@@ -2047,7 +2046,7 @@ async fn spare_claims_read_a_host_rows_own_host() {
         "an unreadable host protects"
     );
 
-    // A host whose child exited: dead, as a dead pane.
+    // A host whose child exited: a dead terminal.
     let (exited, exiting_host) = adopt_test_host(None).await;
     sup.sessions.lock().await.insert(
         origin.id.clone(),

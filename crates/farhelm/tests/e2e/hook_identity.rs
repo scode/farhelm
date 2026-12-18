@@ -523,7 +523,7 @@ pub(crate) async fn write_hook_report_client(
 ///
 /// A `Detached` event ends the stream but is not itself a failure, for the
 /// same reason [`wait_for`] tolerates it: the last output and the
-/// pane-death notice race, so the needles are re-checked after the stream
+/// terminal-ended detach race, so the needles are re-checked after the stream
 /// ends and only then reported missing.
 pub(crate) async fn wait_for_after_from(
     rx: &mut TermStream,
@@ -1048,9 +1048,9 @@ fn two_level_hook_wrapper(
     argv
 }
 
-/// Prove that both wrappers remain alive between the current pane and emitter.
+/// Prove that both wrappers remain alive between the current root process and emitter.
 /// Startup text alone would also pass if a shell later exec'd its child. Live
-/// parent relationships and the pane PID distinguish that weaker fixture from
+/// parent relationships and the root PID distinguish that weaker fixture from
 /// the two resident levels this test needs. Both external probes use the shared
 /// bounded runner, with diagnostics collected while the harness is still alive.
 async fn assert_two_resident_wrappers(
@@ -1431,7 +1431,7 @@ async fn antigravity_manual_hook_captures_and_restart_passes_the_conversation() 
 ///
 /// The fixture's nested shape is pinned rather than assumed: the child's
 /// parent is a live `sh` (it printed so), which puts the child two links
-/// below the pane. The refusal is read from the hook log, not inferred from
+/// below the root process. The refusal is read from the hook log, not inferred from
 /// the unchanged identity alone, because the hook is silent either way and
 /// "not stored" would also pass if the child had never reached the
 /// supervisor at all.
@@ -3026,7 +3026,7 @@ async fn farhelm_agent_instructions_non_utf8_falls_back_to_default_through_the_r
 /// command"). This used to pin a fresh restart as the fallback; that
 /// fallback is the bug the spec now names. Specified: the offer is
 /// `NotCaptured` before and after the refused request, the refusal is a
-/// `Conflict`, and the agent keeps running in the same pane.
+/// `Conflict`, and the agent keeps running in the same terminal.
 #[farhelm_testtrace::test]
 async fn an_unhooked_claude_session_cannot_be_restarted_after_input() {
     let (h, fixtures) = fixture_harness_with_seams(|seams| {
@@ -3782,7 +3782,7 @@ async fn grok_parent_corrects_a_child_first_selection() {
 /// Why: report files outlive the launch that wrote them (a report can wait
 /// on disk while the supervisor is down, or race a restart). Applying an old
 /// launch's report to the new one would point Resume at a conversation the
-/// running agent is not in. The anchor at the session's current pane
+/// running agent is not in. The anchor at the session's current root
 /// process is what tells the two apart, and this pins it end to end.
 #[farhelm_testtrace::test]
 async fn a_report_from_an_earlier_launch_is_discarded() {

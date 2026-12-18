@@ -67,10 +67,10 @@ Every host runs one supervisor per user. The helm reaches them over SSH (no port
 network interface), and "add host" is discovery-first: if a supervisor is already running for your user, it is
 registered as-is and never restarted or replaced.
 
-NOTE on tmux: sessions run in Farhelm's own terminal hosts, not in tmux; the supervisor runs no tmux, and at startup
-ends the private tmux server earlier releases ran sessions in. Nothing in Farhelm needs tmux: not the desktop app, not
-`farhelm helm setup`, and not a remote host. Automatic setup and Update of a remote Linux host remove the static tmux
-earlier releases installed in `~/.local/lib/farhelm`, so `tmux` typed in a session there is the host's own, if any.
+NOTE on tmux: sessions run in Farhelm's own terminal hosts, not in tmux, and the supervisor runs no tmux. Nothing in
+Farhelm needs tmux: not the desktop app, not `farhelm helm setup`, and not a remote host. Earlier updates of a remote
+Linux host removed the static tmux older releases installed in `~/.local/lib/farhelm`; where that removal failed, the
+copy stays there, first on a session's `PATH` when `farhelm` is installed in that folder, until you delete it.
 
 ### Linux hosts
 

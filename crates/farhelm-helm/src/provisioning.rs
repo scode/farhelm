@@ -14954,8 +14954,9 @@ if gate.exists():
     /// live process, and the post-restart supervisor can drive its terminal.
     ///
     /// A reloaded supervisor deliberately reports `Unknown` until its ticker
-    /// has sampled the pane. Wait for that readiness boundary rather than
-    /// treating the provisional status as evidence that the session died.
+    /// has sampled the session's terminal. Wait for that readiness boundary
+    /// rather than treating the provisional status as evidence that the
+    /// session died.
     ///
     /// The terminal is driven the way the desktop app drives it, as a grid
     /// viewer typing `text` and an Enter `key`, and the typed line must then

@@ -303,8 +303,8 @@ impl Supervisor {
 
     /// Whether the session has a different launch generation now than `row`,
     /// the one a report was checked against. A refusal that raced a relaunch
-    /// says nothing about the report itself: it was judged against a pane and
-    /// a generation that are no longer current, so it is put back to be judged
+    /// says nothing about the report itself: it was judged against a terminal
+    /// root and a generation that are no longer current, so it is put back to be judged
     /// against the launch that replaced them. A store that cannot be read
     /// counts as moved on too, for the same retry.
     async fn relaunched_since(&self, id: &str, row: &crate::store::StoredSession) -> bool {
@@ -332,7 +332,7 @@ impl Supervisor {
 
     /// Validate one dropped report, tie it to the session's current launch,
     /// and admit it: [`check_hook_report`], then the anchor at the current
-    /// pane (see the module docs), then admission's own five steps on the
+    /// terminal root (see the module docs), then admission's own five steps on the
     /// anchored chain.
     pub(crate) async fn admit_hook_report(
         &self,
@@ -352,8 +352,8 @@ impl Supervisor {
                 )
             })?;
         let ended = report.ancestry_ended.as_deref().map(sanitized_ended);
-        let pane = self.owned_terminal_anchor(row).await?;
-        let anchored = crate::procs::anchor_chain(&chain, ended.as_deref(), pane)
+        let root = self.owned_terminal_anchor(row).await?;
+        let anchored = crate::procs::anchor_chain(&chain, ended.as_deref(), root)
             .map_err(|reason| RequestError::new(ErrorKind::Conflict, reason))?;
         self.report_conversation(
             id,
@@ -471,7 +471,7 @@ pub(crate) fn check_hook_report(
 /// original listing contained no public slot. Temporary-file cleanup still runs.
 ///
 /// Generic over `apply` so the file handling can be tested without a
-/// supervisor, a store, or a pane.
+/// supervisor, a store, or a terminal.
 pub(crate) async fn drain_session_dir<F, Fut>(dir: &Path, mut apply: F) -> Disposition
 where
     F: FnMut(Result<HookReport, hook_report::ReadError>) -> Fut,

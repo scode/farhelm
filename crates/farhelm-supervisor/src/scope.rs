@@ -389,7 +389,7 @@ struct Tools {
 /// Residual, accepted and documented rather than engineered around: a user
 /// manager that dies DURING a supervisor's lifetime leaves the cached
 /// verdict saying "available", and the next launch's `systemd-run` then
-/// fails inside the pane. That failure is CLASSIFIED rather than silent —
+/// fails inside the terminal. That failure is CLASSIFIED rather than silent —
 /// `service.rs`'s `wrapper_failure_detail` recognizes the unconsumed-spec
 /// shape it leaves and reports the session as `error` — but it is still a
 /// failed launch. The next supervisor start re-probes. The alternative
@@ -938,7 +938,7 @@ impl ScopeManager {
     ///   an unprivileged supervisor can create units in;
     /// - `--scope` is what makes `systemd-run` `exec` in place instead of
     ///   spawning a service under the manager; a service would run detached
-    ///   from the pane entirely and lose the terminal;
+    ///   from the terminal host's child entirely and lose the terminal;
     /// - `--collect` has systemd garbage-collect the unit once it goes
     ///   inactive, including after a failure, so a host does not accumulate
     ///   dead scope units for every session ever launched;

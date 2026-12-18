@@ -73,7 +73,7 @@ struct ScreenFixture {
     scenario: String,
     /// The raw visible grid.
     screen: String,
-    /// The pane title at capture time, without its trailing newline.
+    /// The terminal title at capture time, without its trailing newline.
     title: String,
     /// Where the screen came from, for failure messages.
     path: PathBuf,
@@ -647,7 +647,7 @@ fn claude_background_wait_screen_becomes_idle_after_the_turn_finishes() {
 }
 
 /// Codex's on-screen `Working (… • esc to interrupt)` widget alone reads
-/// the real working screens as working, without the pane title's spinner.
+/// the real working screens as working, without the terminal title's spinner.
 ///
 /// Why it matters: the title is the Codex reader's main working signal, and
 /// the widget is the backstop for when it is missing (a host whose title
@@ -700,7 +700,7 @@ fn codex_working_widget_alone_reads_real_screens_as_working() {
 // text would no longer match.
 
 /// The terminal width the capture tool uses (`scripts/capture-agent-screens.py`,
-/// `PANE_COLUMNS`); a screen's height is its number of rows.
+/// `TERMINAL_COLUMNS`); a screen's height is its number of rows.
 const CAPTURE_COLUMNS: u16 = 133;
 
 /// The capture tool's stand-in for the host name tmux reported as a pane's

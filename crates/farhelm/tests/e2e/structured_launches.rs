@@ -751,11 +751,11 @@ async fn assert_live_before(client: &SupervisorClient, session: &str, phase: &st
 /// terminal rows rather than the wrapper's byte stream: rows arrive with
 /// cursor-positioning escapes, width padding, and carriage returns, and a
 /// replay taken mid-render holds a payload-less argv prefix row ahead of
-/// the live payload. Normalizing first (via the harness's own pane-text
+/// the live payload. Normalizing first (via the harness's own terminal-text
 /// normalizer) strips the escapes and padding so the witness join below
 /// reads the text the launch actually printed.
 fn decode_generation_argv(observed: &[u8], session: &str, generation: u32) -> GenerationArgv {
-    let transcript = normalize_pane_text(observed);
+    let transcript = normalize_terminal_text(observed);
     let marker = format!("STRUCTURED-LAUNCH-GENERATION:{generation}");
     let Some(start) = transcript.rfind(&marker) else {
         return GenerationArgv::Pending;
@@ -785,17 +785,17 @@ fn decode_generation_argv(observed: &[u8], session: &str, generation: u32) -> Ge
         .and_then(|line| line.strip_prefix(hex_prefix))
         .unwrap_or("");
     // Attachment replay contains terminal rows, not the wrapper's
-    // original byte stream. A narrow pane can fold this deliberately
+    // original byte stream. A narrow terminal can fold this deliberately
     // unambiguous hex witness across physical lines; join only
     // wholly hexadecimal continuation rows, stopping before the
     // fake process's ordinary human-readable output. Blank rows are
     // filtered throughout the run, not just ahead of it: a replay
-    // taken while the pipeline still fills the pane holds the prefix
+    // taken while the pipeline still fills the terminal holds the prefix
     // row — and any already-rendered payload rows — followed by
     // not-yet-rendered rows, with the live remainder arriving after
     // them textually. Rows below the render point are always blank
-    // here — these panes run no cursor-addressing programs, and the
-    // launch output never fills the pane — so skipping blanks cannot
+    // here — these terminals run no cursor-addressing programs, and the
+    // launch output never fills the terminal — so skipping blanks cannot
     // skip real content, and the hex run past them is this launch's
     // payload. Stopping at the first blank instead would decode a
     // snapshot cut mid-payload as the whole argv.
@@ -2243,7 +2243,7 @@ async fn failed_launch(h: &Harness, id: &str) -> (SessionStatus, String) {
         .attach_live(id, WIDE_COLS, ROWS)
         .await
         .expect("failed launch keeps its terminal");
-    (ended.status, normalize_pane_text(&replay))
+    (ended.status, normalize_terminal_text(&replay))
 }
 
 /// A wrapper can supply denials even on an auto-approving launch. Leaving
@@ -2733,7 +2733,7 @@ mod decoder_tests {
 
     /// A payload past not-yet-rendered rows still joins its prefix.
     ///
-    /// When the replay catches the pane between the wrapper's prefix write
+    /// When the replay catches the terminal between the wrapper's prefix write
     /// and its pipeline's payload, the prefix row is followed by blank
     /// rows the render point has not reached, with the live payload
     /// arriving after them textually. Stopping the join at the first
@@ -2860,7 +2860,7 @@ mod decoder_tests {
     /// A hex witness folded across terminal rows still decodes as one argv.
     ///
     /// The attach replay carries terminal rows rather than the wrapper's
-    /// byte stream, so a narrow pane folds the long hex line across
+    /// byte stream, so a narrow terminal folds the long hex line across
     /// physical rows. Switching the decoder to the most recent witness
     /// must preserve that join: the continuation rows are part of the
     /// same boundary, not a second candidate.

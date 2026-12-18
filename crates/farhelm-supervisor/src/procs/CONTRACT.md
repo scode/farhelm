@@ -34,7 +34,7 @@ parents within the depth and argv budgets, re-checked here because by now the ch
 Why: the chain arrives as file input, so the supervisor cannot trust the hook's own checks; and since every launch runs
 a new root process, the anchor is what ties a report to its launch.
 
-enforced_by: test:crates/farhelm-supervisor/src/procs.rs::anchoring_keeps_the_chain_up_to_the_launch_pane,
+enforced_by: test:crates/farhelm-supervisor/src/procs.rs::anchoring_keeps_the_chain_up_to_the_launch_root,
 test:crates/farhelm-supervisor/src/procs.rs::anchoring_refuses_a_broken_or_looping_chain,
 test:crates/farhelm-supervisor/src/procs.rs::the_argv_budget_covers_only_the_anchored_slice,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_host_agents_hook_anchor_is_its_child,

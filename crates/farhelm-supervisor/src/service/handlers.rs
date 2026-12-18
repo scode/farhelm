@@ -1016,7 +1016,7 @@ async fn handle_stop_session(
         // this supervisor witnesses an exit nobody had listed yet.
         //
         // The sentinel is checked FIRST, though (item 3a of the
-        // review-swarm fix batch): a dead-or-absent pane at stop
+        // review-swarm fix batch): a dead-or-absent terminal at stop
         // time can just as easily mean the launch never execed at
         // all, and this is exactly the commit boundary PLAN_M3.md
         // item 3 warns about — a stop (or any other first
@@ -1204,7 +1204,7 @@ async fn handle_stop_session(
             // The reap still runs with no live pid to walk from:
             // R-KSHJ6 assigns reaping a PAST run's leftover
             // descendants to the session's next stop or delete, and
-            // once there is no live pane the environment-marker
+            // once there is no live terminal the environment-marker
             // scan and this launch's cgroup are the only mechanisms
             // that can still find one. The scope in particular
             // outlives the agent for exactly as long as something
@@ -5074,7 +5074,7 @@ mod tests {
 
     /// Once a stop has quiesced its marked process, cancelling the connection
     /// waiter must not cancel the supervisor-owned sweep. This drives the
-    /// same terminal-less, marker-only stop path used for a lost pane and
+    /// same terminal-less, marker-only stop path used for a lost terminal and
     /// observes the child disappear after the connection task is aborted.
     #[farhelm_testtrace::test]
     async fn stop_survives_connection_task_cancellation() {
@@ -8420,7 +8420,7 @@ mod tests {
     /// admission mechanics (claim, shape, generation fence, replace,
     /// store-failure handling), which Goose and Claude share. A Claude
     /// report additionally has to come from the session's foreground
-    /// process, which a fixture with no pane and a reply channel with no
+    /// process, which a fixture with no terminal and a reply channel with no
     /// kernel peer can never satisfy; the Claude-specific refusal has its
     /// own tests via [`reporting_session_of`].
     async fn reporting_session(sup: &Arc<Supervisor>, id: &str) -> farhelm_proto::SessionAuth {
@@ -8621,8 +8621,8 @@ mod tests {
     /// (`report_files::check_hook_report`) and then admission itself,
     /// reading the session row the way the drain does.
     ///
-    /// The anchor at the session's pane is skipped and the report is
-    /// admitted without ancestry: these fixtures have no pane, and they pin
+    /// The anchor at the session's terminal root is skipped and the report is
+    /// admitted without ancestry: these fixtures have no terminal, and they pin
     /// the checks and the legacy admission mechanics (claim, shape,
     /// generation fence, replace, store-failure handling), not the launch
     /// tie, which the report-file and e2e tests cover. The session must
@@ -8911,7 +8911,7 @@ mod tests {
     /// A malformed id is still refused as `InvalidRequest` first.
     ///
     /// Why this test matters: Claude admission attributes the hook by its
-    /// position in a process chain anchored at the session's pane process,
+    /// position in a process chain anchored at the session's terminal root process,
     /// and pins the first admitted emitter, so that a shelled-out `claude`
     /// holding the inherited credential cannot replace its parent's
     /// conversation. A report with no recorded ancestry is the cheapest
@@ -11522,7 +11522,7 @@ mod tests {
     /// stopped every keystroke to every session on the host until a Stop
     /// finished, and a long enough freeze made the helm drop the whole
     /// connection. The list now has its own limit, so here it is answered,
-    /// and input typed after it reaches the pane, while the Stops still
+    /// and input typed after it reaches the terminal, while the Stops still
     /// hold every slot.
     #[farhelm_testtrace::test]
     async fn the_session_list_and_typing_work_while_management_slots_are_full() {
@@ -11605,7 +11605,7 @@ mod tests {
 
     /// Spec: with every management slot held, a Stop is refused at once with
     /// a "try again" (`ErrorKind::Unavailable`), and typing on the same
-    /// connection keeps reaching its pane.
+    /// connection keeps reaching its terminal.
     ///
     /// Why: Stop used to wait for a slot in the connection's read loop, so
     /// one more Stop on a busy host froze every keystroke to every session
@@ -11662,7 +11662,7 @@ mod tests {
 
     /// Spec: with every management slot held, a Restart is refused at once
     /// with a "try again" (`ErrorKind::Unavailable`), and typing on the same
-    /// connection keeps reaching its pane.
+    /// connection keeps reaching its terminal.
     ///
     /// Why: Restart took its management slot in the connection's read loop
     /// on its own, apart from Stop and the shared helper, so fixing those
@@ -11699,7 +11699,7 @@ mod tests {
 
     /// Spec: with every management slot held, a Rename is refused at once
     /// with a "try again" (`ErrorKind::Unavailable`), and typing on the same
-    /// connection keeps reaching its pane.
+    /// connection keeps reaching its terminal.
     ///
     /// Why: Rename took its one admission slot in the connection's read loop
     /// before handing it through its commit and reply, separately from every

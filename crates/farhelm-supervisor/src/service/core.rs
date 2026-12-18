@@ -1051,7 +1051,7 @@ pub struct SupervisorSeams {
     /// shorten it to milliseconds so proving "capture advances with nobody
     /// polling" costs a moment rather than several production intervals.
     pub ticker_interval: Duration,
-    /// How much newer an observed pane change must be before it moves a
+    /// How much newer an observed terminal change must be before it moves a
     /// session's `last_activity_at` — see
     /// [`crate::service::ticker::ACTIVITY_STAMP_QUANTUM`] for why
     /// production picks a whole minute.
@@ -3694,7 +3694,7 @@ fn relaunched_entry_with(
             // reading and the unchanged-sample streak beside it both describe a
             // process that no longer exists. Inheriting them would classify the
             // replacement launch from its predecessor's screen — quiet because
-            // the OLD pane stopped changing, or `Waiting` read from a
+            // the OLD terminal stopped changing, or `Waiting` read from a
             // dialog the previous run was showing when it died. Only an already
             // accepted work-start key awaiting persistence survives the reset.
             activity: ActivitySample::replacement(&entry.run.activity),
@@ -3833,7 +3833,7 @@ fn canonical_cwd_text(cwd: &str, resolved: std::path::PathBuf) -> anyhow::Result
 
 /// The geometry a relaunch's FRESH terminal starts at, for the same reason
 /// the helm's create API has defaults: a restart request carries no
-/// terminal size — it can come from a session view whose pane is not laid
+/// terminal size — it can come from a session view whose terminal is not laid
 /// out, from the API, or from a client that never had a terminal at all.
 /// These decide how the agent's first output wraps until something resizes
 /// the window, which for the ordinary flow is the next attach
@@ -4638,7 +4638,7 @@ pub(crate) struct SessionEntry {
     /// value and is rejected by the store when it is no longer current
     /// (`SessionStore::transition_many` and the capture writers), and
     /// `Attach` compares it before installing an attachment on what may be
-    /// a respawned pane.
+    /// a respawned terminal.
     ///
     /// The fence is for state that DESCRIBES A RUN, which is most of this
     /// struct but not all of it. [`SessionCells::last_activity_at`] is
@@ -4749,7 +4749,7 @@ pub(crate) struct RunCells {
     /// after successful reads; it is not itself a negative-read result.
     pub(crate) launch_boot_ended: bool,
     /// Successful negative launch reads after this run could no longer write.
-    /// Only a durably terminal outcome with an owned dead pane, or proof that
+    /// Only a durably terminal outcome with an owned dead terminal, or proof that
     /// the launch's boot ended, can settle them. Same-boot absence is transient;
     /// read failures and uncommitted errors must keep retrying. Rename shares
     /// this latch; relaunch and reload begin with fresh evidence obligations.
@@ -4761,7 +4761,7 @@ pub(crate) struct RunCells {
     pub(crate) launch_cleanup_done: Arc<std::sync::atomic::AtomicBool>,
     /// A launch failure observed but not yet stored, retained for cached replies.
     /// A read-only supervisor or failed write must still show Error rather than
-    /// lose the only classification a dead pane cannot supply. Successful Error
+    /// lose the only classification a dead terminal cannot supply. Successful Error
     /// persistence clears this mirror; a relaunch resets it, and a rename shares it.
     /// Provenance stays with the detail so a pending Stop rejects an old
     /// inference even if that cache was published after Stop committed.
@@ -4872,14 +4872,14 @@ pub(crate) struct RunCells {
     /// tripwire for the NEXT broken launch of the same session — the case
     /// where a user restarting to fix things most needs to see the line.
     pub(crate) hook_warned: Arc<std::sync::atomic::AtomicBool>,
-    /// What the status sampler last saw on this session's agent pane
+    /// What the status sampler last saw on this session's agent terminal
     /// (PLAN_M6_75.md item 1). See [`ActivitySample`], and
     /// [`crate::service::ticker`] for the cadence that fills it.
     ///
     /// Lives on the ENTRY rather than in a supervisor-held map for one
     /// decisive reason: the consumer landing next is `status`'s
     /// classifier, and `session_status` is a pure function of an entry
-    /// plus a pane map — no supervisor, no store, no I/O (see that
+    /// alone — no supervisor, no store, no I/O (see that
     /// module's own docs, which make that purity a contract). A map on
     /// `Supervisor` would have to be threaded into it, and the
     /// classification tests would stop being buildable from hand-made
@@ -4901,7 +4901,7 @@ pub(crate) struct RunCells {
 /// than contain them.
 #[derive(Clone)]
 pub(crate) struct SessionCells {
-    /// When the sampler last saw this session's pane CHANGE, in unix
+    /// When the sampler last saw this session's terminal CHANGE, in unix
     /// seconds — the durable half of the activity signal, mirroring
     /// `store::StoredSession::last_activity_at`.
     ///
@@ -5364,7 +5364,7 @@ pub struct Supervisor {
     /// else, which is every Linux install, development build and test.
     versioned_program: Option<crate::app_bundle::VersionedProgram>,
     /// Launches this supervisor started through the hold step
-    /// (`crate::session_hold`) whose windows had not shown "held" when last
+    /// (`crate::session_hold`) whose agents had not shown "held" when last
     /// looked at: what an orderly shutdown waits for, briefly, so that a
     /// session started just before Farhelm quits holds its version before
     /// the app and this supervisor stop holding it
@@ -5915,11 +5915,11 @@ async fn remove_stale_socket(path: &Path) -> anyhow::Result<()> {
 /// consumes it.
 ///
 /// `ancestry` is the reporting hook's recorded process chain ALREADY
-/// ANCHORED at this session's current pane process (`procs::anchor_chain`):
-/// reporter first, pane process last. The anchor is what ties the report to
-/// the current launch, so admission never re-anchors it; the per-kind
-/// corridors read it as it is. `None` means no anchored chain exists, which
-/// the attributed kinds refuse.
+/// ANCHORED at this session's current terminal root process
+/// (`procs::anchor_chain`): reporter first, root process last. The anchor
+/// is what ties the report to the current launch, so admission never
+/// re-anchors it; the per-kind corridors read it as it is. `None` means no
+/// anchored chain exists, which the attributed kinds refuse.
 pub(crate) struct ReportedConversation {
     pub(crate) vendor: farhelm_proto::ReportVendor,
     pub(crate) conversation: String,
@@ -5927,9 +5927,9 @@ pub(crate) struct ReportedConversation {
     pub(crate) transcript_path: Option<serde_json::Value>,
     pub(crate) hook_event_name: Option<serde_json::Value>,
     pub(crate) ancestry: Option<Vec<crate::procs::ChainLink>>,
-    /// The launch generation whose pane `ancestry` was anchored at. A relaunch
+    /// The launch generation whose root process `ancestry` was anchored at. A relaunch
     /// can publish a new generation between the anchor and admission, and the
-    /// anchor proved nothing about the new launch's pane, so admission refuses
+    /// anchor proved nothing about the new launch's root process, so admission refuses
     /// a report whose generation is not the one it resolves. `None` only for
     /// admission exercised directly, with no anchored ancestry.
     pub(crate) launch_generation: Option<i64>,
@@ -7245,7 +7245,7 @@ impl Supervisor {
         // freshly loaded outcomes, commit them together, then build the
         // map from what was COMMITTED (which may differ from what this
         // pass proposed — see `SessionStore::transition_many`).
-        let mut found_panes: HashMap<String, FoundTerminal> = HashMap::new();
+        let mut found_terminals: HashMap<String, FoundTerminal> = HashMap::new();
         let mut transitions = Vec::new();
         // Sentinels this pass itself proposes as `Error` (as opposed to a
         // row the boot-conversion branch above already resolved, whose
@@ -7342,14 +7342,14 @@ impl Supervisor {
                 // at the socket the row names, or carries its tag), so the
                 // settled row keeps it, as it keeps a found one.
                 if let Some(found) = found.or(unattributed) {
-                    found_panes.insert(row.id.clone(), found);
+                    found_terminals.insert(row.id.clone(), found);
                 }
                 continue;
             }
 
             // A direct agent's row is classified by nothing below: this
             // reload has no evidence for it (its runtime only starts once
-            // the supervisor exists), and the sentinel and pane inferences
+            // the supervisor exists), and the sentinel and terminal inferences
             // would read "no terminal found" as an ended launch. The ticker's
             // observer reads the runtime's evidence instead, launch sentinel
             // included, once the runtime has adopted the host.
@@ -7397,27 +7397,27 @@ impl Supervisor {
                     "session's terminal host cannot be read; leaving its recorded outcome alone"
                 );
                 if let Some(found) = unattributed {
-                    found_panes.insert(row.id.clone(), found);
+                    found_terminals.insert(row.id.clone(), found);
                 }
                 continue;
             }
 
-            // A launch sentinel discovered now outranks every pane-based
-            // inference (PLAN_M3.md item 3) — including "no pane was even
-            // found" and an unattributed pane, the first of which is exactly
+            // A launch sentinel discovered now outranks every terminal-based
+            // inference (PLAN_M3.md item 3) — including "no terminal was even
+            // found" and an unattributed terminal, the first of which is exactly
             // the case a vanished host (a crash before the host was ever
             // started, or one that ended) produces — and, per item 3's addition 18, including
             // a row ALREADY recorded as an inferred `Interrupted` or
             // unannotated `Exited`: both are themselves only inferences
-            // from a dead-or-vanished pane, the exact evidence class a
+            // from a dead-or-vanished terminal, the exact evidence class a
             // sentinel is defined to beat. `sentinel_could_still_apply`
             // (not `is_terminal()`) is what lets this reach those two
             // states rather than wrongly skipping them.
             if sentinel_could_still_apply(&row.outcome) {
                 match read_launch_sentinel(state_dir, &row.id, row.generation).await {
                     Ok(Some(detail)) => {
-                        // An unattributed pane is kept here like a found one:
-                        // it is still the recorded pane, and the reasons
+                        // An unattributed terminal is kept here like a found one:
+                        // it is still the recorded terminal, and the reasons
                         // below for keeping a terminal apply to it as well.
                         let found = found.or(unattributed);
                         transitions.push((
@@ -7441,16 +7441,16 @@ impl Supervisor {
                         // Delete also has the durable launch record to find
                         // the host.
                         if let Some(found) = found {
-                            found_panes.insert(row.id.clone(), found);
+                            found_terminals.insert(row.id.clone(), found);
                         }
                         continue;
                     }
                     Ok(None) => {
-                        // No sentinel, and a pane that is present and
+                        // No sentinel, and a terminal that is present and
                         // DEAD: the shape a launch that never reached the
                         // shim leaves behind.
-                        let pane_dead = found.as_ref().is_some_and(|found| found.state.dead);
-                        // Both inferences below read the pane, which an
+                        let terminal_dead = found.as_ref().is_some_and(|found| found.state.dead);
+                        // Both inferences below read the terminal, which an
                         // unattributed row cannot claim. Stop's own kill
                         // produces the same shape, so a pending Stop excludes
                         // both while direct shim evidence above still applies.
@@ -7464,7 +7464,7 @@ impl Supervisor {
                                 &row.id,
                                 row.generation,
                                 row.launch_scoped,
-                                pane_dead,
+                                terminal_dead,
                                 found.as_ref().and_then(|found| found.state.exit_code),
                             )
                             .await
@@ -7491,7 +7491,7 @@ impl Supervisor {
                                 Err(error) => {
                                     warn!(session = %row.id, error = %error, "could not inspect checkout preparation; deferring reconciliation");
                                     if let Some(found) = found {
-                                        found_panes.insert(row.id.clone(), found);
+                                        found_terminals.insert(row.id.clone(), found);
                                     }
                                     continue;
                                 }
@@ -7515,7 +7515,7 @@ impl Supervisor {
                                 },
                             );
                             if let Some(found) = found {
-                                found_panes.insert(row.id.clone(), found);
+                                found_terminals.insert(row.id.clone(), found);
                             }
                             continue;
                         }
@@ -7527,7 +7527,7 @@ impl Supervisor {
                         // durable misclassification can never be committed
                         // from unreliable evidence — while the file
                         // survives for a later, repaired pass to read. Its
-                        // pane still rides into `found_panes` so a
+                        // terminal still rides into `found_terminals` so a
                         // genuinely alive session keeps reporting a live status
                         // regardless (`session_status`'s own live-probe
                         // precedence), but this pass proposes nothing for
@@ -7536,10 +7536,10 @@ impl Supervisor {
                             session = %row.id, error = %format!("{e:#}"),
                             "could not read this session's launch sentinel; deferring its \
                              reconciliation this pass rather than risking a durable \
-                             misclassification from pane state alone"
+                             misclassification from terminal state alone"
                         );
                         if let Some(found) = found.or(unattributed) {
-                            found_panes.insert(row.id.clone(), found);
+                            found_terminals.insert(row.id.clone(), found);
                         }
                         continue;
                     }
@@ -7623,7 +7623,7 @@ impl Supervisor {
                     // once the record is replayed.
                 } else if row.outcome != LastOutcome::Running || row.terminal_address != *address {
                     // Live, and either not yet confirmed, confirmed
-                    // against a different pane, or carrying a stop intent
+                    // against a different terminal, or carrying a stop intent
                     // whose kill sweep evidently never landed — the last
                     // being the reconciliation that keeps a crashed stop
                     // from annotating a session that is still running. A
@@ -7640,7 +7640,7 @@ impl Supervisor {
                     ));
                 }
             }
-            found_panes.insert(row.id.clone(), found);
+            found_terminals.insert(row.id.clone(), found);
         }
 
         // Sentinel lifecycle (PLAN_M3.md item 3): once an `Error` this
@@ -7710,16 +7710,16 @@ impl Supervisor {
         // settlement's own comment for what each source proves.
         let mut launched: HashSet<String> = HashSet::new();
         for row in rows {
-            let terminal = found_panes.remove(&row.id).map(|found| found.terminal);
+            let terminal = found_terminals.remove(&row.id).map(|found| found.terminal);
             let failed_before_host = direct_agents::failed_before_host(&row);
             let outcome = committed.get(&row.id).cloned().unwrap_or(row.outcome);
             if terminal.is_some()
                 || !row.terminal_address.is_empty()
                 || recovered_direct.contains_key(&row.id)
             {
-                // Pane provenance only (R1.2): an `Error` outcome is no
+                // Terminal provenance only (R1.2): an `Error` outcome is no
                 // longer launch evidence BY ITSELF. A retained
-                // create-refusal row is an Error row with an EMPTY pane —
+                // create-refusal row is an Error row with an EMPTY terminal address —
                 // exactly the shape this condition now excludes — and a
                 // genuine launch's other traces (its sentinel and its scope)
                 // are what the pending loop below re-probes before settling
@@ -7887,14 +7887,14 @@ impl Supervisor {
                         hook_warned: hook_flag(false),
                         // Activity samples are process-local and deliberately
                         // not durable. Mark this reload provisional so the
-                        // first live-pane reply does not replace the helm's
+                        // first live-terminal reply does not replace the helm's
                         // cached status with an unsampled `Running` guess.
                         activity: ActivitySample::reloaded(),
                     },
                     session: SessionCells {
                         // The timestamp beside it IS restored, and the two are
                         // not in tension. What the sampler holds is a claim
-                        // about now — this pane looks like this, it has been
+                        // about now — this terminal looks like this, it has been
                         // quiet this many looks — which nothing in SQLite can
                         // still vouch for after a restart. What this holds is
                         // a claim about a past instant, which stays true
@@ -7930,7 +7930,7 @@ impl Supervisor {
         // pass resolved is the SAME case a retry sees from the other side
         // (`reserved_launch_evidence`, which carries the full rationale for
         // the provenance rule). This pass reads a SUBSET of that function's
-        // sources: pane, sentinel, scope, but not the conversation report,
+        // sources: terminal, sentinel, scope, but not the conversation report,
         // and its terminal reading is the host scan taken at the start of
         // this pass rather than the hosts asked as each reservation is
         // decided. That errs the safe way: a reservation this pass cannot
@@ -7976,11 +7976,11 @@ impl Supervisor {
                         // The launch sentinel (R1.2's replacement for the
                         // Error-outcome shortcut this loop used to take):
                         // the shim writes it when a launch fails,
-                        // so it is evidence even when the pane was never
+                        // so it is evidence even when the terminal address was never
                         // recorded and the terminal is gone. A retained
                         // create-refusal row — an Error the REFUSAL wrote,
                         // with the shim never having run — has no sentinel,
-                        // no scope, and no pane, and stays pending (its
+                        // no scope, and no terminal address, and stays pending (its
                         // intent is normally already settled `Failed`
                         // anyway, so it never reaches this probe at all).
                         if !evidence
@@ -8369,11 +8369,11 @@ impl Supervisor {
         spec_path: &Path,
         terminal: HostTerminal,
     ) {
-        self.track_pending_pane(
+        self.track_pending_agent(
             session_id,
             generation,
             spec_path,
-            PendingPane::Terminal(terminal),
+            PendingAgent::Terminal(terminal),
         );
     }
 
@@ -8389,11 +8389,11 @@ impl Supervisor {
         status: tokio::sync::watch::Receiver<crate::direct_agent::DirectStatus>,
         stop_closed: Arc<std::sync::atomic::AtomicBool>,
     ) {
-        self.track_pending_pane(
+        self.track_pending_agent(
             session_id,
             generation,
             spec_path,
-            PendingPane::Direct {
+            PendingAgent::Direct {
                 status,
                 stop_closed,
             },
@@ -8401,12 +8401,12 @@ impl Supervisor {
     }
 
     /// Both trackers' shared body.
-    fn track_pending_pane(
+    fn track_pending_agent(
         &self,
         session_id: &str,
         generation: i64,
         spec_path: &Path,
-        pane: PendingPane,
+        agent: PendingAgent,
     ) {
         if self.versioned_program.is_none() {
             return;
@@ -8420,19 +8420,21 @@ impl Supervisor {
             session_id: session_id.to_owned(),
             generation,
             held: crate::session_hold::held_mark_path(spec_path),
-            pane,
+            agent,
         });
     }
 
-    /// On an orderly shutdown, wait up to `budget` for the windows this
+    /// On an orderly shutdown, wait up to `budget` for the agents this
     /// supervisor just started to show "held" (the design's narrowing of
     /// the session-start gap; `crate::session_hold` says what stays open).
     ///
-    /// A launch is settled when its mark names the pane's own pid, or when
-    /// its pane is gone or dead, since then nothing is left to protect. The
-    /// pid check is what keeps a mark from an earlier attempt at the same
-    /// launch from counting; retake and delete clear marks too, so this is
-    /// belt and braces. Launches still creating their window when the wait
+    /// A launch in a terminal is settled when its mark names the pid of the
+    /// hold step the terminal host started, or when its terminal is gone or
+    /// dead, since then nothing is left to protect. That pid check is what
+    /// keeps a mark from an earlier attempt at the same launch from counting;
+    /// retake and delete clear marks too, so this is belt and braces. A
+    /// directly integrated agent's mark is not matched against a pid
+    /// (R-PZH2F): a readable mark at the current launch's path settles it. Launches still creating their terminal when the wait
     /// begins (connections keep being served during a stop) are picked up
     /// as they register, and the wait does not end while any are in
     /// flight. Every terminal read is bounded by what is left of `budget`, so
@@ -8477,7 +8479,7 @@ impl Supervisor {
                     || tokio::time::Instant::now() >= deadline;
                 if over {
                     // Closed under the lock the counts were read under: a
-                    // launch not counted by now never starts a window.
+                    // launch not counted by now never starts an agent.
                     self.launches_closed
                         .store(true, std::sync::atomic::Ordering::SeqCst);
                 }
@@ -8489,7 +8491,7 @@ impl Supervisor {
             if tokio::time::Instant::now() >= deadline {
                 warn!(
                     count = still.len() + starting + queued,
-                    "stopping before every new session's window held its version; an install \
+                    "stopping before every new session's agent held its version; an install \
                      that removes this version now makes those sessions fail to start"
                 );
                 return false;
@@ -8510,9 +8512,9 @@ impl Supervisor {
     /// publishes a placeholder while leaving its host alive.
     /// A live child settles only with its own mark. An unreadable host waits.
     async fn hold_settled(&self, hold: &PendingHold) -> bool {
-        let tracked = match &hold.pane {
-            PendingPane::Terminal(terminal) => terminal,
-            PendingPane::Direct {
+        let tracked = match &hold.agent {
+            PendingAgent::Terminal(terminal) => terminal,
+            PendingAgent::Direct {
                 status,
                 stop_closed,
             } => {
@@ -8522,7 +8524,7 @@ impl Supervisor {
                 // the host and Stop can't act on it. A closed runtime
                 // settles it only when its launch failed or its session
                 // was deleted: one the stop itself closed at publication
-                // (`publishable_direct`) leaves its agent and window
+                // (`publishable_direct`) leaves its agent and host
                 // running, so its mark is still waited for (R-PZH2F).
                 let status = status.borrow().clone();
                 let closed_by_launch = status.link == crate::direct_agent::runtime::Link::Closed
@@ -8551,7 +8553,7 @@ impl Supervisor {
             }
             Ok(_) => true,
             Err(error) => {
-                debug!(error = %format!("{error:#}"), "could not check a new session's pane");
+                debug!(error = %format!("{error:#}"), "could not check a new session's terminal");
                 false
             }
         }
@@ -10949,7 +10951,7 @@ impl Supervisor {
     ///
     /// - **The durable row.** A recorded terminal address means something
     ///   once saw this session's terminal. The outcome alone does not count (R1.2): a
-    ///   retained create-refusal is an `Error` row with an empty pane, and
+    ///   retained create-refusal is an `Error` row with an empty terminal address, and
     ///   `Interrupted` is written by the reboot conversion over `Launching`
     ///   rows too, so neither proves a launch happened and the physical
     ///   probes below decide instead. (The store's takeover transaction,
@@ -10958,9 +10960,9 @@ impl Supervisor {
     ///   row is a second, independent reading of it: only the launch hook
     ///   writes that column, and the hook runs inside the agent process
     ///   this reservation started, so a report is the agent testifying to
-    ///   its own existence. It can arrive before the pane is recorded,
-    ///   which is the whole reason it is checked rather than being assumed
-    ///   to imply the pane.
+    ///   its own existence. It can arrive before the terminal address is
+    ///   recorded, which is the whole reason it is checked rather than being
+    ///   assumed to imply one.
     /// - **The launch sentinel.** The shim wrote it, so the shim ran, so
     ///   a terminal started something — even when no address was ever recorded.
     /// - **The launch's cgroup scope**, where this host has a user manager.
@@ -12188,7 +12190,7 @@ impl Supervisor {
             // Equal to `created_at` for a session that has produced
             // nothing yet, which is what every create reply describes. The
             // two only diverge once the ticker has watched this session's
-            // pane change.
+            // terminal change.
             last_activity_at: created_at,
             last_work_started_at: created_at.saturating_mul(1_000),
             creation_seq: Some(creation_seq),
@@ -12550,7 +12552,7 @@ impl Supervisor {
         // Launch confirmed: the host exists, so the durable record moves
         // from launching to running and gains the terminal address it could
         // not know before (PLAN_M3.md item 2's "confirmed running once the
-        // pane exists"). A failure here still fails the whole create — the
+        // terminal exists"). A failure here still fails the whole create — the
         // row would otherwise stay launching while a real agent runs under
         // it, and the caller would be told a create succeeded whose
         // terminal handle was never recorded — so the host just started is
@@ -12658,7 +12660,7 @@ impl Supervisor {
             // has a chance of noticing and cleaning it up by hand.
             let mut result = e.context("confirming the new session's launch in the database");
             // Same ordering, same reason as the delete race above: ending
-            // the terminal reaches the pane's group and nothing beyond it,
+            // the terminal reaches its child's group and nothing beyond it,
             // and this path may still go on to remove the row.
             if let Err(sweep) = reap_process_tree(
                 &self.seams.scopes,
@@ -12878,7 +12880,7 @@ impl Supervisor {
 
     /// Send a follow-up into the current live agent without taking over an
     /// attachment. The target lifecycle claim spans both confirmed writes:
-    /// Stop, Delete, or Restart cannot replace the checked pane mid-prompt.
+    /// Stop, Delete, or Restart cannot replace the checked terminal mid-prompt.
     /// The vendor TUI owns queueing; success means delivery, not execution.
     ///
     /// This deliberately takes no target agent-request fence. The asking
@@ -13781,7 +13783,7 @@ impl Supervisor {
     /// restoration below rebuilds the entry from the PRE-restart one, so
     /// running it over a completed publication would replace a live terminal
     /// with the one it superseded — a fresh-terminal restart would lose its
-    /// new pane to a reply-building error, which no failure to describe a
+    /// new terminal to a reply-building error, which no failure to describe a
     /// session has any standing to do.
     async fn relaunch(
         self: &Arc<Self>,
@@ -15679,9 +15681,9 @@ impl Supervisor {
         anchor: TabReapAnchor,
     ) -> anyhow::Result<Reaped> {
         let root_identity = match anchor {
-            TabReapAnchor::PaneIfLive => match terminal
+            TabReapAnchor::TerminalIfLive => match terminal
                 .probe()
-                .context("reading a terminal tab's pane process before reaping it")?
+                .context("checking the terminal tab's shell process before stopping it")?
             {
                 // The root at the probe's boundary
                 // (`HostTerminal::sweep_root`): the child's pinned identity,
@@ -15866,7 +15868,7 @@ impl Supervisor {
     /// session-id marker (silently breaking the kill sweep), a different
     /// shell resolution (breaking R-06JRG's environment contract), a spec
     /// written world-readable, a wrapper handed a directory that is not
-    /// the one the pane got.
+    /// the one the terminal got.
     ///
     /// `snapshot` and `args_mode` come from the same stored launch. Together
     /// they let [`Self::with_farhelm_args`] expand the slot even when several
@@ -16560,7 +16562,7 @@ impl Supervisor {
         // publication from a row is; a spawn that ran before this create
         // was settled may have recorded something.
         self.reload_notification_cell(&row.id).await;
-        // A retained refusal is a new, already-terminal row: no pane will
+        // A retained refusal is a new, already-terminal row: no terminal will
         // die and no ticker transition follows, so this is its only hint.
         self.hint_sessions_changed();
     }
@@ -17438,7 +17440,7 @@ impl Supervisor {
     /// The hook anchor of a row whose agent runs in a terminal host: the
     /// host's child, with the start identity pinned while it ran
     /// (`crate::hosts::HostStatus::anchor`), which a report's recorded chain
-    /// must reach just as it must reach a pane's process. Kept after the
+    /// must reach just as it must reach any terminal's root process. Kept after the
     /// child exits, so that a report written before the exit can still be
     /// applied.
     ///
@@ -17726,7 +17728,7 @@ impl Supervisor {
     /// ([`Self::shutdown_output_clients`], within [`SHUTDOWN_OUTPUT_BUDGET`])
     /// and, at the same time, checkpoint every host terminal and close its
     /// connection ([`Self::checkpoint_hosts_for_exit`], within
-    /// [`HOST_CHECKPOINT_BUDGET`]); then wait for new sessions' windows to
+    /// [`HOST_CHECKPOINT_BUDGET`]); then wait for new sessions' agents to
     /// hold their version ([`Self::wait_for_pending_holds`]).
     ///
     /// The first two run side by side because they are independent (the
@@ -17775,10 +17777,10 @@ impl Supervisor {
     }
 }
 
-/// How long an orderly stop waits for the windows of sessions it just
+/// How long an orderly stop waits for the agents of sessions it just
 /// started to hold their version ([`Supervisor::wait_for_pending_holds`]).
-/// A window normally gets there in milliseconds; a few seconds covers a
-/// busy machine without making every quit wait on a window that was
+/// An agent normally gets there in milliseconds; a few seconds covers a
+/// busy machine without making every quit wait on an agent that was
 /// stopped or starved, which the design accepts as a visible, retryable
 /// failure.
 pub const PENDING_HOLD_WAIT: Duration = Duration::from_secs(3);
@@ -17787,7 +17789,7 @@ pub const PENDING_HOLD_WAIT: Duration = Duration::from_secs(3);
 const PENDING_HOLD_POLL: Duration = Duration::from_millis(50);
 
 /// [`Supervisor::starting_launch`]'s refusal: the shutdown wait has ended,
-/// so a new window would start with nothing waiting for it to hold its
+/// so a new agent would start with nothing waiting for it to hold its
 /// version.
 #[derive(Debug)]
 pub(crate) struct LaunchesClosed;
@@ -17807,11 +17809,11 @@ struct PendingHold {
     session_id: String,
     generation: i64,
     held: PathBuf,
-    pane: PendingPane,
+    agent: PendingAgent,
 }
 
 /// What a [`PendingHold`] reads to tell whether its launch is still starting.
-enum PendingPane {
+enum PendingAgent {
     /// A terminal agent's host terminal, whose probe names the child's pid
     /// for the mark to match.
     Terminal(HostTerminal),
@@ -21249,7 +21251,7 @@ pub(crate) mod tests {
     }
 
     /// The chain a hook at `reporter` would record, anchored at the
-    /// session's current pane exactly as the drain anchors it, for tests
+    /// session's current terminal root exactly as the drain anchors it, for tests
     /// that call admission directly.
     async fn anchored_ancestry(
         sup: &Supervisor,
@@ -24171,9 +24173,9 @@ pub(crate) mod tests {
     /// Spec: admission refuses a report anchored at an earlier launch
     /// generation than the one it resolves, and records nothing.
     ///
-    /// Why: the drain anchors a report's ancestry at the pane of the launch
+    /// Why: the drain anchors a report's ancestry at the root process of the launch
     /// it read, and a relaunch can publish a new generation before admission
-    /// runs. The anchor proved nothing about the new launch's pane, so the
+    /// runs. The anchor proved nothing about the new launch's root process, so the
     /// old evidence must not be committed into it.
     #[farhelm_testtrace::test]
     async fn a_report_anchored_at_an_earlier_generation_is_refused() {
@@ -24216,7 +24218,7 @@ pub(crate) mod tests {
     /// live Codex e2e fixture separately covers child-first ancestry with a
     /// real foreground and a valid child transcript.
     #[farhelm_testtrace::test]
-    async fn a_codex_report_without_an_owned_pane_changes_nothing() {
+    async fn a_codex_report_without_an_owned_host_changes_nothing() {
         let state = StateDir::new();
         let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
             .await
@@ -24224,7 +24226,7 @@ pub(crate) mod tests {
         let id = uuid::Uuid::new_v4().to_string();
         seed_codex_row(&sup, &id, None, None, 0).await;
         // The test process itself: live, but its image is not a Codex
-        // runtime and no pane hosts it as this session's foreground. The
+        // runtime and no terminal host runs it as this session's foreground. The
         // report is shape-valid (a foreground SessionStart) so the
         // refusal below comes from the foreground proof, not from shape
         // validation — that distinction is the point: an unattributable
@@ -24258,11 +24260,11 @@ pub(crate) mod tests {
             .expect("row survives");
         assert_eq!(
             row.captured_conversation, None,
-            "the report without a pane must not establish an identity"
+            "the report without a host must not establish an identity"
         );
         assert_eq!(
             row.capture_ownership_version, 0,
-            "the report without a pane must not touch provenance"
+            "the report without a host must not touch provenance"
         );
         assert!(
             !sup.sessions.lock().await.contains_key(&id),
@@ -25633,7 +25635,7 @@ const child = spawn("sh", ["internal", "hook", "--vendor", "omp"], {
   stdio: "ignore",
 });
 writeFileSync(`${dir}/reporter.pid`, `${child.pid}\n`);
-// The pane runtime owns the nested runtime's group from its spawn. The
+// The root runtime owns the nested runtime's group from its spawn. The
 // nested directory has no trigger, so it cannot recursively start children.
 const trigger = setInterval(() => {
   if (!existsSync(`${dir}/start-nested`)) return;
@@ -25792,7 +25794,7 @@ await new Promise(() => {});
                 "sh internal hook --vendor claude & peer=$!; echo $peer > {}; wait",
                 peer_file.display()
             );
-            let pane_pid = self
+            let root_pid = self
                 .start_in_host(id, vec!["sh".into(), "-c".into(), script.into()])
                 .await;
             let peer_pid = Self::await_reporter(
@@ -25808,7 +25810,7 @@ await new Promise(() => {});
                 .expect("Claude hook-shaped child still exists");
             assert_eq!(state, crate::procs::ProcessState::Running);
             assert_eq!(
-                parent, pane_pid,
+                parent, root_pid,
                 "Claude reporter is the host child's direct child"
             );
             peer
@@ -25825,7 +25827,7 @@ await new Promise(() => {});
             std::fs::create_dir(&nested).expect("nested runtime directory");
             std::fs::copy(root.join("internal"), nested.join("internal"))
                 .expect("nested reporter script");
-            let pane_pid = self.runtimes.first().expect("agent runtime").group();
+            let root_pid = self.runtimes.first().expect("agent runtime").group();
             std::fs::write(root.join("start-nested"), b"").expect("request nested runtime");
             let reporter_pid = Self::await_reporter(
                 &nested.join("reporter.pid"),
@@ -25848,10 +25850,10 @@ await new Promise(() => {});
                 .expect("nested runtime exists");
             assert_eq!(state, crate::procs::ProcessState::Running);
             assert_eq!(
-                parent_pid, pane_pid,
+                parent_pid, root_pid,
                 "nested runtime must descend from the agent's runtime"
             );
-            let (_, _, state) = crate::procs::read_process(pane_pid)
+            let (_, _, state) = crate::procs::read_process(root_pid)
                 .expect("read the agent's runtime")
                 .expect("the agent's runtime exists");
             assert_eq!(state, crate::procs::ProcessState::Running);
@@ -26079,7 +26081,7 @@ await new Promise(() => {});
         }
 
         /// One report down the real path a dropped report takes: the
-        /// checks, the anchor at the session's current pane, and admission.
+        /// checks, the anchor at the session's current terminal root, and admission.
         /// `reporter` is the process the hook would be; its ancestry is
         /// recorded now, the way the hook records its own, and `None` drops
         /// a report with no ancestry at all.
@@ -26106,10 +26108,10 @@ await new Promise(() => {});
         }
 
         /// Admission alone, with `reporter`'s recorded but unanchored
-        /// ancestry and without the drain's checks or pane anchor: for the
+        /// ancestry and without the drain's checks or root anchor: for the
         /// tests that pin what OMP admission refuses before it reads any
         /// process evidence (launch provenance, the installed asset), which
-        /// a fixture without an owned pane could not otherwise reach.
+        /// a fixture without an owned terminal root could not otherwise reach.
         async fn admit_unanchored(
             &self,
             id: &str,
@@ -26784,7 +26786,7 @@ await new Promise(() => {});
     ///
     /// Why this test matters: the child-first race is the attack the
     /// asset gate cannot stop (the child's context is interactive). Its
-    /// ancestry reaches the pane, so only the nested-runtime rejection
+    /// ancestry reaches the terminal root, so only the nested-runtime rejection
     /// distinguishes this report from the parent's legitimate report.
     #[farhelm_testtrace::test]
     async fn omp_child_report_before_parent_establishes_nothing() {
@@ -26803,7 +26805,7 @@ await new Promise(() => {});
                 ],
             )
             .await;
-        // The parent chain exists (the pane answer names it) but has not
+        // The parent chain exists (the root answer names it) but has not
         // reported yet; the child's chain is fully live beneath it.
         let Some(_) = fixture.spawn_runtime(&id).await else {
             return;
@@ -26823,7 +26825,7 @@ await new Promise(() => {});
             error.kind == ErrorKind::Conflict,
             "unexpected refusal: {error:#}"
         );
-        // The live chain reaches the pane and passes provenance; pin the
+        // The live chain reaches the terminal root and passes provenance; pin the
         // corridor's nested-runtime boundary rather than any earlier refusal.
         assert!(
             format!("{error:#}").contains("a nested OMP process cannot report for the foreground"),
@@ -26841,7 +26843,7 @@ await new Promise(() => {});
     /// refuse, and the exact saved target, the ownership version, and
     /// the public offer stay the parent's — durably and through the
     /// real offer path.
-    /// The child's chain is pane-anchored; both refusals must name the
+    /// The child's chain is root-anchored; both refusals must name the
     /// nested-runtime boundary to exclude a vacuous ancestry failure.
     #[farhelm_testtrace::test]
     async fn omp_child_reports_after_parent_leave_the_binding() {
@@ -26915,7 +26917,7 @@ await new Promise(() => {});
     /// the child fails attribution before any CAS contention, so the
     /// outcome is deterministic — the parent admits, the child refuses,
     /// and the binding is the parent's.
-    /// Both chains reach the pane; the child's refusal must specifically
+    /// Both chains reach the terminal root; the child's refusal must specifically
     /// come from the nested-runtime corridor, even under this contention.
     #[farhelm_testtrace::test]
     async fn omp_concurrent_child_and_parent_reports_resolve_to_the_parent() {
@@ -33539,7 +33541,7 @@ exit 1
         let cwd = link.to_string_lossy().into_owned();
 
         // A stub standing in for the launch shim: it records the directory
-        // it was started in and then stays alive, so the pane survives long
+        // it was started in and then stays alive, so the terminal survives long
         // enough for the create to confirm it.
         let landed = state.path().join("landed");
         let shim = state.path().join("stub-shim");
@@ -38314,7 +38316,7 @@ exit 1
     /// records that exit once it has (`reload_sessions_with_hosts`, "Host
     /// rows"). So for a found host the reload's decision is completed by
     /// this observation, which is how the shipped ticker completes it (its
-    /// host path needs no pane states). A reload that already read the
+    /// host path needs no separate terminal listing). A reload that already read the
     /// exit recorded it itself, and the observation then proposes nothing.
     async fn observe_reloaded_host_exits(
         sup: &Supervisor,
@@ -38337,8 +38339,8 @@ exit 1
     /// during a pending Stop. The exact shape those inferences read is
     /// present (a host whose child exited, an unconsumed spec, a waypoint),
     /// so an Exited result cannot pass by avoiding the original failure mode.
-    /// The observation reads the host's own runtime, with no pane states, as
-    /// the ticker's host path does.
+    /// The observation reads the host's own runtime, with no separate
+    /// terminal listing, as the ticker's host path does.
     #[farhelm_testtrace::test(flavor = "multi_thread")]
     async fn pending_stop_observation_ignores_inferred_startup_failures() {
         for fresh in [false, true] {
@@ -39916,7 +39918,7 @@ exit 1
     /// the nonexistent [`dummy_exe`] does not either; the difference is only
     /// that the terminal stays live, which a classification of a live
     /// terminal needs now that liveness comes from the host's own runtime
-    /// rather than from a pane-state map a test could edit.
+    /// rather than from a terminal-state map a test could edit.
     fn long_lived_launcher(state: &StateDir) -> PathBuf {
         let launcher = state.path().join("long-lived-launcher");
         std::fs::write(&launcher, "#!/bin/sh\nexec sleep 300\n").expect("write the launcher");
@@ -40077,7 +40079,7 @@ exit 1
             .await
             .insert(origin.id.clone(), with_terminal(host.clone()));
 
-        // The host's child exits: a dead terminal, as a dead pane is.
+        // The host's child exits: a dead terminal.
         let child = host
             .child_root()
             .expect("premise: the host's running child is pinned");
@@ -40302,7 +40304,7 @@ exit 1
     /// The terminal is the session's host, whose child exits at once because
     /// the dummy launch shim does not exist; the observation, as the
     /// ticker's host path makes it, reads that exit from the host's runtime
-    /// and needs no pane states.
+    /// and needs no separate terminal listing.
     #[farhelm_testtrace::test]
     async fn settled_launch_reads_do_not_reparse_ready_preparation() {
         let state = StateDir::new();
@@ -41092,7 +41094,7 @@ exit 1
             .expect("the refusal RETAINS the session row");
         assert!(
             matches!(row.outcome, LastOutcome::Error { .. }),
-            "the retained refusal is a visible error row with an empty pane"
+            "the retained refusal is a visible error row with an empty terminal address"
         );
         // The intent settled `Failed` with the same refusal: a further
         // retry replays THAT answer, without re-attempting the mkdir and

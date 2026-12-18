@@ -797,8 +797,8 @@ async fn a_wrapper_gets_the_literal_spelling_at_create_and_the_verified_path_on_
 /// everything under the agent.
 ///
 /// The wrapper's presence is the one structural difference a wrapper
-/// launch makes to teardown: there is an extra process between the pane
-/// and the agent, holding whatever the real wrapper holds (a `flock`, in
+/// launch makes to teardown: there is an extra process between the root
+/// process and the agent, holding whatever the real wrapper holds (a `flock`, in
 /// the case this feature was built for). The docs claim nothing about
 /// that process lets ANY of them escape the stop sweep, and this is where
 /// that claim is pinned.

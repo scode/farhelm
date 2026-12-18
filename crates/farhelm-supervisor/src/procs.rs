@@ -302,7 +302,7 @@ impl ProcessIdentity {
     }
 }
 
-/// How far up one attribution may climb: the pane must be reachable
+/// How far up one attribution may climb: the terminal root must be reachable
 /// within this many live edges, or the ancestry is too deep to be the
 /// foreground runtime's (and the walk refuses rather than sampling it).
 pub(crate) const MAX_ATTRIBUTION_ANCESTORS: usize = 64;
@@ -368,8 +368,10 @@ fn check_walk_argv_budget(chain: &[ChainLink]) -> Result<(), String> {
     Ok(())
 }
 
-/// The refusal for a chain that never reaches the session's pane.
-const NOT_ATTRIBUTABLE: &str = "the hook cannot be attributed to this session's foreground pane";
+/// The refusal for a chain that never reaches the session's terminal root
+/// process.
+const NOT_ATTRIBUTABLE: &str =
+    "the hook cannot be attributed to this session's terminal root process";
 
 /// The refusal both walk-budget checks give.
 const WALK_BUDGET_EXCEEDED: &str =
@@ -402,7 +404,7 @@ pub(crate) struct TerminalAnchor {
 /// `ended` is the reason collection stopped before running out of parents
 /// (an exited or unreadable process, an image that could not be read, a
 /// process that changed while it was observed, the walk budget), or `None`
-/// when it simply reached the top. It matters only when the pane turns out
+/// when it simply reached the top. It matters only when the terminal root turns out
 /// not to be in `links`: then it, rather than a generic "not attributable",
 /// is the honest refusal, since it says why the chain never got that far.
 #[derive(Debug, Clone)]
@@ -416,13 +418,13 @@ pub(crate) struct Ancestry {
 /// directory of the interpreters whose entry point OMP attribution resolves).
 ///
 /// This is the first half of attribution, and it decides NOTHING about
-/// sessions or vendors: it does not know which pane it should reach, so it
+/// sessions or vendors: it does not know which terminal root it should reach, so it
 /// climbs until the ancestry ends (a parent of 0, a loop), until a process is
 /// gone or its image unreadable, until [`MAX_ATTRIBUTION_ANCESTORS`] edges,
 /// or until the next edge's argv would push the chain past
 /// [`MAX_ARGV_BYTES_PER_WALK`]. Each of those ends the chain rather than
-/// failing it, because the pane may well lie below that point; [`anchor_chain`]
-/// is what refuses a chain that never reached the pane, citing
+/// failing it, because the terminal root may well lie below that point;
+/// [`anchor_chain`] is what refuses a chain that never reached it, citing
 /// [`Ancestry::ended`]. The one hard failure is the reporter itself: it must
 /// be live, readable, and still carry the start token the caller observed.
 ///
@@ -430,16 +432,16 @@ pub(crate) struct Ancestry {
 /// above the session's terminal (its terminal host, the service manager). Those reads cost a
 /// handful of `/proc` reads per hook; argv is read from each, and a process
 /// whose memory map is wedged could slow that read, which is accepted as
-/// the price of not needing to know the pane.
+/// the price of not needing to know the terminal root.
 ///
 /// Before returning, every collected edge and image is re-read, and the chain
 /// is cut just below the first link that no longer matches. A process that
 /// exec'd or exited between its observation and the re-read is no longer the
 /// process the chain describes, so neither it nor anything above it is handed
 /// on as evidence. Cutting rather than failing keeps a change far above the
-/// pane from refusing a report whose own corridor is intact, while a change at
-/// or below the pane drops the pane from the chain, which [`anchor_chain`]
-/// refuses. A changed reporter fails outright. Argv and working directory are
+/// terminal root from refusing a report whose own corridor is intact, while a
+/// change at or below the terminal root drops it from the chain, which
+/// [`anchor_chain`] refuses. A changed reporter fails outright. Argv and working directory are
 /// per-observation evidence, not identity, so they are not compared.
 pub(crate) fn collect_ancestry(reporter: ProcessIdentity) -> Result<Ancestry, String> {
     let mut chain: Vec<ChainLink> = Vec::with_capacity(8);
@@ -525,15 +527,15 @@ fn unchanged_prefix(chain: &[ChainLink], still_same: impl Fn(&ChainLink) -> bool
     chain.iter().take_while(|link| still_same(link)).count()
 }
 
-/// Cut a collected chain at the session's pane process: the second half of
-/// attribution, and the part that ties the chain to one launch.
+/// Cut a collected chain at the session's terminal root process: the second
+/// half of attribution, and the part that ties the chain to one launch.
 ///
-/// The returned slice runs from the reporter up to and including the pane
-/// link, the shape every per-kind corridor reads (reporter first, pane anchor
-/// last). The pane must appear in the chain with the anchor's pid and, when
-/// the anchor carries one, its start token; a chain that never reached it —
-/// too deep, broken by an unreadable process, or collected under another
-/// launch's pane — refuses, naming `ended` as context when collection gave
+/// The returned slice runs from the reporter up to and including the root
+/// link, the shape every per-kind corridor reads (reporter first, root anchor
+/// last). The root process must appear in the chain with the anchor's pid and,
+/// when the anchor carries one, its start token; a chain that never reached it
+/// — too deep, broken by an unreadable process, or collected under another
+/// launch's root process — refuses, naming `ended` as context when collection gave
 /// one.
 ///
 /// The chain may come from a report file, so the kept slice is checked for
@@ -541,18 +543,18 @@ fn unchanged_prefix(chain: &[ChainLink], still_same: impl Fn(&ChainLink) -> bool
 /// child of the one above it (Claude's corridor is positional), no pid twice,
 /// at most [`MAX_ATTRIBUTION_ANCESTORS`] links, no link over the per-process
 /// argv budget, and the walk budget over the whole slice. Evidence above the
-/// pane never counts against a report. A recorded link over the per-process
+/// terminal root never counts against a report. A recorded link over the per-process
 /// budget refuses rather than counting as missing evidence: collection never
 /// produces one, so it can only come from a file this build did not write.
 pub(crate) fn anchor_chain<'c>(
     chain: &'c [ChainLink],
     ended: Option<&str>,
-    pane: TerminalAnchor,
+    root: TerminalAnchor,
 ) -> Result<&'c [ChainLink], String> {
     let index = chain
         .iter()
         .take(MAX_ATTRIBUTION_ANCESTORS)
-        .position(|link| link.pid == pane.pid && pane.start.is_none_or(|start| link.start == start))
+        .position(|link| link.pid == root.pid && root.start.is_none_or(|start| link.start == start))
         .ok_or_else(|| match ended {
             // Collection rarely reaches the top on its own: it usually stops
             // at an ancestor it may not read (pid 1, for one), so its reason
@@ -1085,7 +1087,7 @@ mod imp {
     /// check has always read, exposed so the shared walk can capture the
     /// image once per edge instead of every consumer re-reading it.
     /// Failures (gone, foreign uid, non-dumpable) end collection at that
-    /// process, which refuses the report when the pane lies above it.
+    /// process, which refuses the report when the terminal root lies above it.
     pub(super) fn process_exe(pid: u32) -> Result<Vec<u8>, String> {
         use std::os::unix::ffi::OsStrExt;
         std::fs::read_link(format!("/proc/{pid}/exe"))
@@ -2370,8 +2372,8 @@ mod tests {
     /// Why this test matters: collecting and anchoring are the mechanics
     /// every per-kind proof builds on, and a single-edge chain exercises
     /// their whole contract — reporter token check, live-state requirement,
-    /// image capture, argv capture, pane termination — without a fixture
-    /// pane whose lifetime the test would have to defend.
+    /// image capture, argv capture, termination at the root — without a
+    /// fixture terminal whose lifetime the test would have to defend.
     #[farhelm_testtrace::test]
     fn the_shared_walk_attributes_a_live_process_to_itself() {
         let me = std::process::id();
@@ -2383,7 +2385,11 @@ mod tests {
         };
         let chain = anchor_chain(&ancestry.links, None, me_alone)
             .expect("a live process anchors at itself");
-        assert_eq!(chain.len(), 1, "no ancestors are climbed past the pane");
+        assert_eq!(
+            chain.len(),
+            1,
+            "no ancestors are climbed past the terminal root"
+        );
         let link = &chain[0];
         assert_eq!(link.pid, me);
         assert_eq!(link.start, peer.start);
@@ -2397,7 +2403,7 @@ mod tests {
     /// Spec: collection starts at the reporter, which must still be the
     /// process the caller observed, and climbs past it with evidence.
     ///
-    /// Why: the hook collects its own ancestry with no pane to stop at, so
+    /// Why: the hook collects its own ancestry with no terminal root to stop at, so
     /// collection must carry the reporter's identity check on its own; a
     /// recycled pid answering for the reporter would otherwise lend its
     /// ancestry to a report it never made.
@@ -2438,14 +2444,14 @@ mod tests {
     /// hook collects, the supervisor anchors), run against real processes
     /// rather than synthetic links.
     #[farhelm_testtrace::test]
-    fn the_live_walk_stops_at_the_pane_and_refuses_strangers() {
+    fn the_live_walk_stops_at_the_terminal_root_and_refuses_strangers() {
         let me = std::process::id();
         let peer = ProcessIdentity::read(me).expect("this process is live");
         let parent = read_process(me).expect("read").expect("listed").0;
-        let walk = |pane: u32| {
+        let walk = |root: u32| {
             let ancestry = collect_ancestry(peer)?;
             let anchor = TerminalAnchor {
-                pid: pane,
+                pid: root,
                 start: None,
             };
             anchor_chain(&ancestry.links, ancestry.ended.as_deref(), anchor)
@@ -2460,22 +2466,25 @@ mod tests {
         let refused = walk(stranger.id());
         let _ = stranger.kill();
         let _ = stranger.wait();
-        let error = refused.expect_err("a process outside the ancestry is not its pane");
+        let error = refused.expect_err("a process outside the ancestry is not its terminal root");
         assert!(error.starts_with(NOT_ATTRIBUTABLE), "{error}");
     }
 
     /// A synthetic five-link ancestry, each link the child of the next:
     /// reporter 12, trampoline 11, runtime 10 as the terminal's root
-    /// process, then the process running the terminal (9, a tmux server
-    /// here, as in earlier releases; the shape is the same for a terminal
-    /// host) and its parent 8 above it, which collection gathers because it
-    /// cannot know where the terminal's root is.
-    fn ancestry_above_a_pane() -> Vec<ChainLink> {
+    /// process, then the terminal host running the terminal (9) and its
+    /// parent 8 above it, which collection gathers because it cannot know
+    /// where the terminal's root is.
+    fn ancestry_above_a_root() -> Vec<ChainLink> {
         let mut chain = vec![
             corridor_link(12, "/opt/test/bin/farhelm", &hook_argv()),
             corridor_link(11, "/bin/sh", &["/bin/sh", "-c", "farhelm internal hook"]),
             corridor_link(10, "/opt/agent/bin/agent", &["agent"]),
-            corridor_link(9, "/usr/bin/tmux", &["tmux"]),
+            corridor_link(
+                9,
+                "/opt/test/bin/farhelm",
+                &["farhelm", "internal", "terminal-host"],
+            ),
             corridor_link(8, "/usr/lib/systemd/systemd", &["systemd", "--user"]),
         ];
         for link in &mut chain {
@@ -2484,24 +2493,24 @@ mod tests {
         chain
     }
 
-    /// The anchor of [`ancestry_above_a_pane`]'s pane process while alive.
-    const LIVE_PANE: TerminalAnchor = TerminalAnchor {
+    /// The anchor of [`ancestry_above_a_root`]'s root process while alive.
+    const LIVE_ROOT: TerminalAnchor = TerminalAnchor {
         pid: 10,
         start: Some(10_000),
     };
 
-    /// Spec: anchoring keeps the chain from the reporter through the pane
-    /// process, matched by pid and start token while the pane process is
-    /// alive and by pid alone once it has exited.
+    /// Spec: anchoring keeps the chain from the reporter through the
+    /// terminal root process, matched by pid and start token while the root
+    /// process is alive and by pid alone once it has exited.
     ///
     /// Why: the anchor is what ties recorded evidence to one launch. Every
-    /// launch runs a new pane process, so a chain collected under an
+    /// launch runs a new root process, so a chain collected under an
     /// earlier launch names another pid (or the same pid with another
     /// start token) and must not attribute to this one.
     #[farhelm_testtrace::test]
-    fn anchoring_keeps_the_chain_up_to_the_launch_pane() {
-        let chain = ancestry_above_a_pane();
-        let kept = anchor_chain(&chain, None, LIVE_PANE).expect("the live pane anchors");
+    fn anchoring_keeps_the_chain_up_to_the_launch_root() {
+        let chain = ancestry_above_a_root();
+        let kept = anchor_chain(&chain, None, LIVE_ROOT).expect("the live root anchors");
         assert_eq!(
             kept.iter().map(|link| link.pid).collect::<Vec<_>>(),
             [12, 11, 10]
@@ -2510,13 +2519,13 @@ mod tests {
             pid: 10,
             start: None,
         };
-        let kept = anchor_chain(&chain, None, dead).expect("a dead pane anchors by pid");
+        let kept = anchor_chain(&chain, None, dead).expect("a dead root anchors by pid");
         assert_eq!(kept.len(), 3);
         let recycled = TerminalAnchor {
             pid: 10,
             start: Some(10_001),
         };
-        let error = anchor_chain(&chain, None, recycled).expect_err("another launch's pane");
+        let error = anchor_chain(&chain, None, recycled).expect_err("another launch's root");
         assert!(error.contains("cannot be attributed"), "{error}");
         let elsewhere = TerminalAnchor {
             pid: 7,
@@ -2527,7 +2536,7 @@ mod tests {
             Some("the hook ancestry is no longer live"),
             elsewhere,
         )
-        .expect_err("a chain that never reached the pane refuses");
+        .expect_err("a chain that never reached the root refuses");
         assert!(error.starts_with(NOT_ATTRIBUTABLE), "{error}");
         assert!(
             error.contains("no longer live"),
@@ -2544,7 +2553,7 @@ mod tests {
             pid: deep[MAX_ATTRIBUTION_ANCESTORS].pid,
             start: None,
         };
-        let error = anchor_chain(&deep, None, past_depth).expect_err("a pane past the depth bound");
+        let error = anchor_chain(&deep, None, past_depth).expect_err("a root past the depth bound");
         assert!(error.starts_with(NOT_ATTRIBUTABLE), "{error}");
     }
 
@@ -2557,20 +2566,20 @@ mod tests {
     /// attribution and the durable emitter pin cannot safely rely.
     #[farhelm_testtrace::test]
     fn anchoring_refuses_a_broken_or_looping_chain() {
-        let mut gap = ancestry_above_a_pane();
+        let mut gap = ancestry_above_a_root();
         gap[0].ppid = 99;
-        let error = anchor_chain(&gap, None, LIVE_PANE).expect_err("a gap refuses");
+        let error = anchor_chain(&gap, None, LIVE_ROOT).expect_err("a gap refuses");
         assert!(error.contains("unbroken chain"), "{error}");
-        let mut repeat = ancestry_above_a_pane();
+        let mut repeat = ancestry_above_a_root();
         repeat[1] = repeat[0].clone();
         repeat[1].ppid = 10;
         repeat[0].ppid = 12;
-        let error = anchor_chain(&repeat, None, LIVE_PANE).expect_err("a repeat refuses");
+        let error = anchor_chain(&repeat, None, LIVE_ROOT).expect_err("a repeat refuses");
         assert!(error.contains("unbroken chain"), "{error}");
     }
 
     /// Spec: the walk's command-line budget is judged over the anchored
-    /// slice only: evidence above the pane never refuses a report, while
+    /// slice only: evidence above the terminal root never refuses a report, while
     /// evidence below it does, and so does one link over the per-process
     /// budget.
     ///
@@ -2583,16 +2592,16 @@ mod tests {
     fn the_argv_budget_covers_only_the_anchored_slice() {
         let oversized = "x".repeat(MAX_ARGV_BYTES_PER_PROCESS);
         let many: Vec<&str> = std::iter::repeat_n(oversized.as_str(), 17).collect();
-        let mut above = ancestry_above_a_pane();
+        let mut above = ancestry_above_a_root();
         above[4].argv = Some(many.iter().map(|arg| arg.as_bytes().to_vec()).collect());
-        assert!(anchor_chain(&above, None, LIVE_PANE).is_ok());
-        let mut one_long = ancestry_above_a_pane();
+        assert!(anchor_chain(&above, None, LIVE_ROOT).is_ok());
+        let mut one_long = ancestry_above_a_root();
         one_long[1].argv = Some(vec![oversized.as_bytes().to_vec(); 2]);
         let error =
-            anchor_chain(&one_long, None, LIVE_PANE).expect_err("over the per-process budget");
+            anchor_chain(&one_long, None, LIVE_ROOT).expect_err("over the per-process budget");
         assert!(error.contains("per-process evidence budget"), "{error}");
         // Seventeen trampolines of exactly one per-process budget each sit
-        // below the pane: no single link is over, the slice as a whole is.
+        // below the root: no single link is over, the slice as a whole is.
         let mut many_links: Vec<ChainLink> = (0..17u32)
             .map(|i| {
                 let mut link = corridor_link(100 - i, "/bin/sh", &[oversized.as_str()]);
@@ -2601,11 +2610,11 @@ mod tests {
             })
             .collect();
         many_links.push(corridor_link(83, "/opt/agent/bin/agent", &["agent"]));
-        let pane = TerminalAnchor {
+        let root = TerminalAnchor {
             pid: 83,
             start: None,
         };
-        let error = anchor_chain(&many_links, None, pane).expect_err("over the walk budget");
+        let error = anchor_chain(&many_links, None, root).expect_err("over the walk budget");
         assert!(error.contains("attribution budget"), "{error}");
     }
 
@@ -2614,17 +2623,17 @@ mod tests {
     ///
     /// Why: a process that exec'd or exited mid-collection no longer is the
     /// process the chain describes. Cutting there keeps a change far above
-    /// the pane harmless while a change at or below the pane drops the pane,
-    /// which anchoring then refuses.
+    /// the terminal root harmless while a change at or below it drops the
+    /// root, which anchoring then refuses.
     #[farhelm_testtrace::test]
     fn a_link_that_changed_cuts_the_chain_below_it() {
-        let chain = ancestry_above_a_pane();
-        let above_pane = unchanged_prefix(&chain, |link| link.pid != 9);
-        assert_eq!(above_pane, 3);
-        assert!(anchor_chain(&chain[..above_pane], None, LIVE_PANE).is_ok());
-        let below_pane = unchanged_prefix(&chain, |link| link.pid != 11);
-        assert_eq!(below_pane, 1);
-        assert!(anchor_chain(&chain[..below_pane], None, LIVE_PANE).is_err());
+        let chain = ancestry_above_a_root();
+        let above_root = unchanged_prefix(&chain, |link| link.pid != 9);
+        assert_eq!(above_root, 3);
+        assert!(anchor_chain(&chain[..above_root], None, LIVE_ROOT).is_ok());
+        let below_root = unchanged_prefix(&chain, |link| link.pid != 11);
+        assert_eq!(below_root, 1);
+        assert!(anchor_chain(&chain[..below_root], None, LIVE_ROOT).is_err());
         assert_eq!(unchanged_prefix(&chain, |link| link.pid != 12), 0);
     }
 
@@ -2760,18 +2769,19 @@ mod tests {
         assert_eq!(emitter.emitter.pid, 10);
     }
 
-    /// A shell above Codex is launch ancestry, including when it owns the pane.
+    /// A shell above Codex is launch ancestry, including when it is the
+    /// terminal root.
     /// The emitter remains the native Codex below it; the shell does not need
     /// the hook-side trampoline shape.
     #[farhelm_testtrace::test]
-    fn a_wrapper_above_the_runtime_is_the_pane_anchor_not_an_intermediary() {
+    fn a_wrapper_above_the_runtime_is_the_root_anchor_not_an_intermediary() {
         let chain = vec![
             corridor_link(12, "/opt/test/bin/farhelm", &hook_argv()),
             corridor_link(11, "/opt/test/bin/codex", &["codex"]),
             corridor_link(10, "/bin/bash", &["-bash"]),
         ];
         let attribution = positional_corridor(&chain, PositionalReporter::BuiltIn)
-            .expect("the pane anchor can be a wrapper");
+            .expect("the root anchor can be a wrapper");
         assert_eq!(attribution.emitter.pid, 11);
         assert_eq!(attribution.ancestors[0].pid, 10);
     }
@@ -3341,7 +3351,7 @@ mod tests {
 
     /// The installed `omp` launch admits a direct hook child of the
     /// Bun-executed bundle: interpreter plus canonical entry plus TUI
-    /// grammar, with the pane anchor accepted by position.
+    /// grammar, with the root anchor accepted by position.
     ///
     /// Why this test matters: it is the primary supported shape — the one
     /// production launches take — so the corridor must keep admitting it
@@ -3358,17 +3368,17 @@ mod tests {
         assert_eq!(emitter.pid, 11, "the emitter is the Bun runtime");
     }
 
-    /// The pane anchor may itself be the runtime: a pane that exec'd into
+    /// The root anchor may itself be the runtime: a root process that exec'd into
     /// the launch has no wrapper link left, and position must not cost it
     /// the emitter role.
     #[farhelm_testtrace::test]
-    fn a_pane_execd_into_the_runtime_is_still_the_emitter() {
+    fn a_root_execd_into_the_runtime_is_still_the_emitter() {
         let chain = vec![
             corridor_link(12, "/opt/test/bin/farhelm", &omp_hook_argv()),
             omp_runtime_link(11, &["--resume", "conv.jsonl"]),
         ];
         let emitter = omp_corridor(&chain, &crate::agent_kind::omp::OmpLaunchProgram::Omp)
-            .expect("an exec'd pane runtime must be admitted");
+            .expect("an exec'd root runtime must be admitted");
         assert_eq!(emitter.pid, 11);
     }
 
@@ -3401,41 +3411,41 @@ mod tests {
         assert!(refusal.contains("nested OMP"), "{refusal}");
     }
 
-    /// An unreadable interpreted pane must not hide an outer runtime above
-    /// the reporting OMP. Direct runtime and readable package-launcher panes
-    /// remain valid controls, so refusal cannot be explained by a broken
-    /// emitter search or by refusing every Bun pane.
+    /// An unreadable interpreted terminal root must not hide an outer runtime
+    /// above the reporting OMP. Direct runtime and readable package-launcher
+    /// roots remain valid controls, so refusal cannot be explained by a broken
+    /// emitter search or by refusing every Bun root.
     #[farhelm_testtrace::test]
-    fn an_omp_launch_refuses_an_unreadable_runtime_pane_above_the_emitter() {
-        for pane in [
+    fn an_omp_launch_refuses_an_unreadable_runtime_root_above_the_emitter() {
+        for root in [
             corridor_link_no_argv(11, "/opt/bun/bin/bun"),
             corridor_link_no_argv(11, "/opt/node/bin/node"),
         ] {
             let chain = vec![
                 corridor_link(13, "/opt/test/bin/farhelm", &omp_hook_argv()),
                 omp_runtime_link(12, &[]),
-                pane.clone(),
+                root.clone(),
             ];
             let refusal = omp_corridor(&chain, &crate::agent_kind::omp::OmpLaunchProgram::Omp)
-                .expect_err("a runtime pane that is not the emitter must refuse");
+                .expect_err("a runtime root that is not the emitter must refuse");
             assert!(
                 refusal.contains("not the reporting OMP runtime"),
-                "{pane:?}: {refusal}"
+                "{root:?}: {refusal}"
             );
         }
 
-        let runtime_pane = vec![
+        let runtime_root = vec![
             corridor_link(13, "/opt/test/bin/farhelm", &omp_hook_argv()),
             omp_runtime_link(12, &[]),
         ];
         let emitter = omp_corridor(
-            &runtime_pane,
+            &runtime_root,
             &crate::agent_kind::omp::OmpLaunchProgram::Omp,
         )
-        .expect("a Bun pane that is the reporting runtime stays admitted");
+        .expect("a Bun root that is the reporting runtime stays admitted");
         assert_eq!(emitter.pid, 12);
 
-        let launcher_pane = vec![
+        let launcher_root = vec![
             corridor_link(13, "/opt/test/bin/farhelm", &omp_hook_argv()),
             omp_runtime_link(12, &[]),
             corridor_link(
@@ -3445,10 +3455,10 @@ mod tests {
             ),
         ];
         let emitter = omp_corridor(
-            &launcher_pane,
+            &launcher_root,
             &crate::agent_kind::omp::OmpLaunchProgram::Bun,
         )
-        .expect("a Bun launch's package launcher pane stays admitted");
+        .expect("a Bun launch's package launcher root stays admitted");
         assert_eq!(emitter.pid, 12);
     }
 
@@ -3683,12 +3693,13 @@ mod tests {
         assert_eq!(emitter.pid, 12);
     }
 
-    /// Under a direct `bun <entry>` launch the pane is the session's own
-    /// runtime, so a readable Bun pane whose entry Farhelm cannot match must
-    /// not let a recognised nested OMP below it report for the session. The
-    /// same chain under a `bun x` launch keeps the pane's positional exemption.
+    /// Under a direct `bun <entry>` launch the terminal root is the session's
+    /// own runtime, so a readable Bun root whose entry Farhelm cannot match
+    /// must not let a recognised nested OMP below it report for the session.
+    /// The same chain under a `bun x` launch keeps the root's positional
+    /// exemption.
     #[farhelm_testtrace::test]
-    fn a_direct_bun_launch_refuses_an_unmatched_bun_pane_above_a_nested_omp() {
+    fn a_direct_bun_launch_refuses_an_unmatched_bun_root_above_a_nested_omp() {
         use crate::agent_kind::omp::OmpLaunchProgram;
         let chain = vec![
             corridor_link(13, "/opt/test/bin/farhelm", &omp_hook_argv()),
@@ -3696,7 +3707,7 @@ mod tests {
             corridor_link(11, "/opt/bun/bin/bun", &["bun", "./vendor/omp/cli.js"]),
         ];
         let refusal = omp_corridor(&chain, &OmpLaunchProgram::BunEntry)
-            .expect_err("a direct Bun launch's unmatched pane must refuse");
+            .expect_err("a direct Bun launch's unmatched root must refuse");
         assert!(
             refusal.contains("not the reporting OMP runtime"),
             "{refusal}"
@@ -3704,7 +3715,7 @@ mod tests {
         let emitter =
             omp_corridor(&chain, &OmpLaunchProgram::Bun).expect("bun x keeps its exemption");
         assert_eq!(emitter.pid, 12);
-        // A supported direct launch, whose pane is the recognised runtime, still admits.
+        // A supported direct launch, whose root is the recognised runtime, still admits.
         let direct = [chain[0].clone(), omp_runtime_link(11, &[])];
         let emitter = omp_corridor(&direct, &OmpLaunchProgram::BunEntry).expect("direct launch");
         assert_eq!(emitter.pid, 11);
@@ -3726,11 +3737,11 @@ mod tests {
         assert!(refusal.contains("unclassified intermediary"), "{refusal}");
     }
 
-    /// A launcher between runtime and pane anchor contradicts an
+    /// A launcher between runtime and root anchor contradicts an
     /// installed-`omp` launch: the installed command runs its runtime
-    /// directly under the pane, so a package manager in between is not
-    /// this launch's shape. (The pane anchor is otherwise accepted by
-    /// position, apart from an unreadable Bun or Node pane above the emitter;
+    /// directly under the terminal root, so a package manager in between is
+    /// not this launch's shape. (The root anchor is otherwise accepted by
+    /// position, apart from an unreadable Bun or Node root above the emitter;
     /// this test keeps a shell anchor above the launcher to pin the
     /// middle-link rule rather than the anchor rule.)
     #[farhelm_testtrace::test]
@@ -3776,15 +3787,15 @@ mod tests {
         assert_eq!(emitter.pid, 12);
     }
 
-    /// A missing pane command line must not turn a nested OMP into the
-    /// session's Resume target, even for a custom Bun or npm launch.
+    /// A missing terminal-root command line must not turn a nested OMP into
+    /// the session's Resume target, even for a custom Bun or npm launch.
     ///
-    /// The chain contains one recognizable runtime below an interpreted
-    /// pane whose arguments are unavailable, as when they exceed the read
-    /// budget. Refusal at the pane boundary distinguishes this from the
+    /// The chain contains one recognizable runtime below an interpreted root
+    /// process whose arguments are unavailable, as when they exceed the read
+    /// budget. Refusal at the root boundary distinguishes this from the
     /// ordinary no-runtime and unclassified-middle-link refusals.
     #[farhelm_testtrace::test]
-    fn every_omp_launch_refuses_an_unreadable_runtime_pane() {
+    fn every_omp_launch_refuses_an_unreadable_runtime_root() {
         use crate::agent_kind::omp::OmpLaunchProgram;
         for program in [
             OmpLaunchProgram::Omp,
@@ -3799,7 +3810,7 @@ mod tests {
                     corridor_link_no_argv(11, image),
                 ];
                 let refusal = omp_corridor(&chain, &program)
-                    .expect_err("an unreadable interpreted pane cannot exclude an outer runtime");
+                    .expect_err("an unreadable interpreted root cannot exclude an outer runtime");
                 assert!(
                     refusal.contains("not the reporting OMP runtime"),
                     "{program:?}, {image}: {refusal}"
@@ -3809,13 +3820,13 @@ mod tests {
     }
 
     /// npm rewrites its command line into a process title, so under a Bun
-    /// or npm launch a readable pane need not retain an exact launcher
-    /// shape; the emitter must still be the recognized OMP below that pane.
-    /// An installed `omp` launch and a direct `bun <entry>` launch are the
-    /// exceptions: no launcher sits at their pane, so a readable Bun or Node
-    /// pane that is not the emitter still refuses there.
+    /// or npm launch a readable terminal root need not retain an exact
+    /// launcher shape; the emitter must still be the recognized OMP below
+    /// that root. An installed `omp` launch and a direct `bun <entry>` launch
+    /// are the exceptions: no launcher sits at their root, so a readable Bun
+    /// or Node root that is not the emitter still refuses there.
     #[farhelm_testtrace::test]
-    fn package_launches_admit_a_readable_non_emitter_pane() {
+    fn package_launches_admit_a_readable_non_emitter_root() {
         use crate::agent_kind::omp::OmpLaunchProgram;
         for program in [
             OmpLaunchProgram::Omp,
@@ -3823,28 +3834,28 @@ mod tests {
             OmpLaunchProgram::BunEntry,
             OmpLaunchProgram::Npm,
         ] {
-            for pane in [
+            for root in [
                 corridor_link(11, "/opt/node/bin/node", &["npm exec omp"]),
                 corridor_link(11, "/opt/bun/bin/bun", &["bun", "/opt/other/tool.js"]),
             ] {
-                assert!(pane.argv.is_some(), "the pane arguments must be readable");
+                assert!(root.argv.is_some(), "the root's arguments must be readable");
                 let chain = vec![
                     corridor_link(13, "/opt/test/bin/farhelm", &omp_hook_argv()),
                     omp_runtime_link(12, &[]),
-                    pane,
+                    root,
                 ];
                 let result = omp_corridor(&chain, &program);
                 if matches!(program, OmpLaunchProgram::Omp | OmpLaunchProgram::BunEntry) {
                     let refusal =
-                        result.expect_err("installed omp refuses a non-emitter runtime pane");
+                        result.expect_err("installed omp refuses a non-emitter runtime root");
                     assert!(
                         refusal.contains("not the reporting OMP runtime"),
                         "{program:?}: {refusal}"
                     );
                 } else {
                     let emitter =
-                        result.expect("readable pane arguments need no package-launcher match");
-                    assert_eq!(emitter.pid, 12, "{program:?}: the pane is not the emitter");
+                        result.expect("readable root arguments need no package-launcher match");
+                    assert_eq!(emitter.pid, 12, "{program:?}: the root is not the emitter");
                 }
             }
         }
@@ -4249,14 +4260,15 @@ mod tests {
         }
     }
 
-    /// A plain launch as observed on Claude Code 2.1.284: the pane process
+    /// A plain launch as observed on Claude Code 2.1.284: the terminal root
+    /// process
     /// IS Claude, which runs the hook through a non-exec'ing `sh -c`.
     ///
     /// Why this test matters: this is the shape every ordinary Claude
     /// session reports through, so refusing it would silently cost every
     /// session its hook-reported identity and leave Restart unavailable.
     #[farhelm_testtrace::test]
-    fn claude_admits_a_hook_run_by_the_pane_process_through_a_trampoline() {
+    fn claude_admits_a_hook_run_by_the_root_process_through_a_trampoline() {
         let chain = vec![
             corridor_link(12, "/opt/test/bin/farhelm", &claude_hook_argv()),
             claude_hook_trampoline(11),
@@ -4284,7 +4296,7 @@ mod tests {
     }
 
     /// A supported one-level wrapper launch: a resident wrapper is the
-    /// pane process and Claude is its direct child. The wrapper's image
+    /// terminal root process and Claude is its direct child. The wrapper's image
     /// and argv are irrelevant.
     ///
     /// Why this test matters: wrapper launches are a supported launch
@@ -4302,7 +4314,7 @@ mod tests {
         assert_eq!(attribution.ancestors, vec![claude_identity(10)]);
     }
 
-    /// A shelled-out sub-agent: the foreground Claude (the pane) runs a
+    /// A shelled-out sub-agent: the foreground Claude (the terminal root) runs a
     /// shell for its Bash tool, the shell runs a second `claude`, and that
     /// child runs a reporting hook it picked up from settings.
     ///
@@ -4378,16 +4390,17 @@ mod tests {
         );
     }
 
-    /// The owned pane is the end of the chain even if its argv has hook-shell
-    /// shape. Skipping it would turn a valid direct launch into no emitter.
+    /// The owned terminal root is the end of the chain even if its argv has
+    /// hook-shell shape. Skipping it would turn a valid direct launch into no
+    /// emitter.
     #[farhelm_testtrace::test]
-    fn claude_stops_skipping_trampolines_at_the_pane_anchor() {
+    fn claude_stops_skipping_trampolines_at_the_root_anchor() {
         let chain = vec![
             corridor_link(12, "/opt/test/bin/farhelm", &claude_hook_argv()),
             claude_hook_trampoline(11),
             claude_hook_trampoline(10),
         ];
-        let attribution = claude_corridor(&chain).expect("the pane must remain the emitter");
+        let attribution = claude_corridor(&chain).expect("the root must remain the emitter");
         assert_eq!(attribution.emitter, claude_identity(10));
         assert!(attribution.ancestors.is_empty());
     }
@@ -4422,7 +4435,7 @@ mod tests {
     /// Why this test matters: position proves which process ran the
     /// reporter, which only means something when the reporter is the hook.
     #[farhelm_testtrace::test]
-    fn claude_refuses_a_non_hook_reporter_and_a_reporter_that_is_the_pane() {
+    fn claude_refuses_a_non_hook_reporter_and_a_reporter_that_is_the_root() {
         let refusal = claude_corridor(&[]).expect_err("empty ancestry has no reporter");
         assert!(refusal.contains("ancestry is empty"), "{refusal}");
         let not_hook = vec![
@@ -4450,7 +4463,10 @@ mod tests {
             &claude_hook_argv(),
         )];
         let refusal =
-            claude_corridor(&alone).expect_err("a reporter that is the pane has no emitter");
-        assert!(refusal.contains("reporter is itself the pane"), "{refusal}");
+            claude_corridor(&alone).expect_err("a reporter that is the root has no emitter");
+        assert!(
+            refusal.contains("reporter is itself the terminal root"),
+            "{refusal}"
+        );
     }
 }

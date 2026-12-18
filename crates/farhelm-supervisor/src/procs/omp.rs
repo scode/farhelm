@@ -130,7 +130,7 @@ pub(super) fn is_npm_launcher_level_token(token: &[u8]) -> bool {
 /// coverage: npm rewrites its process title before the walk can see them.
 /// With dash as `sh`, npm also leaves a non-exec `sh -c` link that the
 /// corridor refuses. Bash can exec that shell away, leaving npm at the
-/// pane's positional exemption, but that live path remains unverified.
+/// terminal root's positional exemption, but that live path remains unverified.
 pub(super) fn is_omp_npm_launcher(argv: &[Vec<u8>]) -> bool {
     let [program, entry, rest @ ..] = argv else {
         return false;
@@ -252,18 +252,18 @@ pub(super) fn is_omp_shell_trampoline(exe: &[u8], argv: &[Vec<u8>], expected: &[
 
 /// The launcher predicate plus the trampoline target spellings one OMP
 /// launch program admits above its runtime, and whether a launcher sits at
-/// its pane (which earns a readable pane its positional exemption).
+/// its terminal root (which earns a readable root its positional exemption).
 pub(super) type OmpLauncherRules<'a> = (fn(&[Vec<u8>]) -> bool, &'a [&'a [u8]], bool);
 
 /// OMP's instance of the restrictive corridor, over an already-walked
 /// chain: the reporter (first link, never itself a runtime candidate) must
 /// be the supported hook invocation; exactly one link must be the launched
 /// runtime's descriptor (Bun plus the selected entry, or the compiled
-/// target with TUI grammar); the pane anchor (last link) is accepted by
-/// position, except that a Bun or Node pane above the emitter needs readable
-/// arguments, and refuses outright under an installed `omp` or a direct
-/// `bun <entry>` launch, which have no launcher at the pane. Readable panes
-/// need no launcher match.
+/// target with TUI grammar); the root anchor (last link) is accepted by
+/// position, except that a Bun or Node root process above the emitter needs
+/// readable arguments, and refuses outright under an installed `omp` or a
+/// direct `bun <entry>` launch, which have no launcher at the root. Readable
+/// roots need no launcher match.
 ///
 /// Links below the runtime must be narrow hook trampolines, and links above
 /// it must be recognized launchers or transparent shell trampolines for the
@@ -276,7 +276,7 @@ pub(super) type OmpLauncherRules<'a> = (fn(&[Vec<u8>]) -> bool, &'a [&'a [u8]], 
 ///
 /// Pure over the chain so the shapes are unit-testable without live
 /// processes; admission supplies the report's recorded chain, anchored at the
-/// session's pane.
+/// session's terminal root process.
 pub(crate) fn omp_corridor(
     chain: &[ChainLink],
     program: &crate::agent_kind::omp::OmpLaunchProgram,
@@ -294,7 +294,7 @@ pub(crate) fn omp_corridor(
     // Which launcher spellings and trampoline targets this launch program
     // admits above its runtime. Direct Node execution and unknown programs
     // refuse before any link is examined.
-    let (launchers, trampoline_targets, launcher_at_pane): OmpLauncherRules<'_> = match program {
+    let (launchers, trampoline_targets, launcher_at_root): OmpLauncherRules<'_> = match program {
         OmpLaunchProgram::Omp => (no_omp_launcher, &[b"omp".as_slice()], false),
         OmpLaunchProgram::Bun => (
             is_omp_bun_launcher,
@@ -340,24 +340,25 @@ pub(crate) fn omp_corridor(
         }
         return Err("the hook has no attributable OMP runtime".to_string());
     };
-    // Position alone cannot prove that an interpreted pane launches the
-    // emitter: unreadable arguments can hide an outer OMP runtime and let
+    // Position alone cannot prove that an interpreted terminal root launches
+    // the emitter: unreadable arguments can hide an outer OMP runtime and let
     // a nested conversation stand for the session's own. For Bun and npm
-    // launches a readable pane keeps its positional exemption, because npm
+    // launches a readable root keeps its positional exemption, because npm
     // rewrites its argv. This exemption alone does not establish live npm
     // support: dash's resident `sh -c` link still refuses below, and the
     // shell-exec path on bash has not been verified live. An installed
     // `omp` launch or a direct `bun <entry>` launch
-    // has no launcher at the pane at all, so any Bun or Node pane that is
+    // has no launcher at the root at all, so any Bun or Node root that is
     // not the emitter still refuses there (`omp-corridor-uncounted-pane-runtime`).
-    let pane_index = chain.len() - 1;
-    let pane = &chain[pane_index];
-    if pane_index != emitter_index
-        && (is_bun_image(&pane.exe) || is_node_image(&pane.exe))
-        && (pane.argv.is_none() || !launcher_at_pane)
+    let root_index = chain.len() - 1;
+    let root = &chain[root_index];
+    if root_index != emitter_index
+        && (is_bun_image(&root.exe) || is_node_image(&root.exe))
+        && (root.argv.is_none() || !launcher_at_root)
     {
         return Err(
-            "the pane runs a Bun or Node process that is not the reporting OMP runtime".to_string(),
+            "the terminal root runs a Bun or Node process that is not the reporting OMP runtime"
+                .to_string(),
         );
     }
     // The live runtime argv must still describe an interactive TUI
@@ -413,7 +414,7 @@ pub(crate) fn omp_corridor(
 }
 
 /// A launcher matcher that admits nothing: launches of the installed `omp`
-/// command run the runtime directly under the pane, so any launcher-shaped
+/// command run the runtime directly under the terminal root, so any launcher-shaped
 /// link above the emitter contradicts the launch.
 pub(super) fn no_omp_launcher(_argv: &[Vec<u8>]) -> bool {
     false
@@ -421,8 +422,8 @@ pub(super) fn no_omp_launcher(_argv: &[Vec<u8>]) -> bool {
 
 /// Whether one non-reporter link is an OMP runtime image: Bun (the entry
 /// check needs its argv, so an argv-less Bun link is not a candidate here;
-/// downstream it refuses as an unclassified intermediary or as a pane
-/// with unreadable arguments, for every supported launch program)
+/// downstream it refuses as an unclassified intermediary or as a terminal
+/// root with unreadable arguments, for every supported launch program)
 /// or the compiled target.
 ///
 /// The entry may be named through a symlink: the installed `omp` command

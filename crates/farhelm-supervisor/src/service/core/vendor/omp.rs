@@ -65,7 +65,7 @@ impl Supervisor {
     /// record naming the current gated asset, with the file's bytes
     /// re-verified — establishes that this launch installed the
     /// context-gated reporter. Process attribution — OMP's corridor over the
-    /// report's recorded chain, anchored at the current pane — establishes
+    /// report's recorded chain, anchored at the current terminal root — establishes
     /// that THIS reporter descends from that launched runtime.
     /// Together they imply the report passed the asset's interactive-context
     /// gate: a separately launched interactive child passes the gate but
@@ -132,7 +132,8 @@ impl Supervisor {
         let chain = ancestry.ok_or_else(|| {
             RequestError::new(
                 ErrorKind::Conflict,
-                "the OMP report carries no process ancestry reaching this session's pane",
+                "the OMP report carries no process ancestry reaching this session's \
+                 terminal root process",
             )
         })?;
         // Step 3a: launch provenance. The row must name the current gated
@@ -203,7 +204,7 @@ impl Supervisor {
         );
         // The corridor may resolve an entry spelling on disk, so it runs on
         // the blocking pool; the chain itself is the recorded evidence,
-        // already anchored at the current pane, and is read once.
+        // already anchored at the current terminal root, and is read once.
         let emitter =
             tokio::task::spawn_blocking(move || crate::procs::omp_corridor(&chain, &program))
                 .await

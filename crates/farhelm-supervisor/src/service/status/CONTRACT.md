@@ -230,7 +230,7 @@ host, then the restored state's (R-2FVZK).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/status.rs::a_session_that_has_not_been_watched_twice_is_running_rather_than_idle,
-test:crates/farhelm-supervisor/src/service/status.rs::a_reloaded_live_pane_waits_for_status_evidence,
+test:crates/farhelm-supervisor/src/service/status.rs::a_reloaded_live_terminal_waits_for_status_evidence,
 test:crates/farhelm-supervisor/src/service/ticker.rs::cant_tell_screens_do_not_end_the_startup_gap_but_a_recognized_one_does
 
 ### R-FFRWB: The YOLO latch

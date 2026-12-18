@@ -232,7 +232,7 @@ async fn end_host(installed: &Installed) {
 /// it exited with.
 ///
 /// Why: the observer commits what host evidence says on every pass; a host
-/// agent read like an absent pane would be durably recorded as exited
+/// agent read like an absent terminal would be durably recorded as exited
 /// within one pass of its launch (the inventory's top risk 1). Spec: while
 /// the host's child waits for a line, a reconciliation pass leaves the
 /// stored outcome running and the session live; once the child has read it

@@ -2014,8 +2014,8 @@ async fn the_shipped_agent_lifecycle_commands_act_through_the_real_helm() {
     );
 
     // The stop below must find a launched agent: creating a session returns
-    // once its pane exists, not once the agent has passed Farhelm's exec
-    // shim. Even a live status can describe that pre-exec pane, so it is
+    // once its terminal exists, not once the agent has passed Farhelm's exec
+    // shim. Even a live status can describe that pre-exec terminal, so it is
     // not a readiness oracle. The shared post-exec marker proves the fake
     // agent ran before Stop; otherwise stopping the wrapper legitimately
     // records "never started" rather than the exit this test must exercise.

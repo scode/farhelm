@@ -102,8 +102,8 @@ Why: the pid and start identity together are the child, which an unreadable or s
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::delete_roots_an_unreadable_hosts_child_and_keeps_the_session_if_the_host_may_run,
-test:crates/farhelm-supervisor/src/service/sweep.rs::a_dead_pane_pid_is_never_seeded_into_the_sweep,
-test:crates/farhelm-supervisor/src/service/sweep.rs::changed_pane_identity_is_refused_as_a_sweep_root
+test:crates/farhelm-supervisor/src/service/sweep.rs::a_dead_root_pid_is_never_seeded_into_the_sweep,
+test:crates/farhelm-supervisor/src/service/sweep.rs::changed_root_identity_is_refused_as_a_sweep_root
 
 ### R-VJ01A: The verified signal's read is gated
 

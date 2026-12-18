@@ -141,7 +141,8 @@ impl Supervisor {
         let chain = ancestry.ok_or_else(|| {
             RequestError::new(
                 ErrorKind::Conflict,
-                "the Grok report carries no process ancestry reaching this session's pane",
+                "the Grok report carries no process ancestry reaching this session's \
+                 terminal root process",
             )
         })?;
 

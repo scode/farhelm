@@ -1,7 +1,7 @@
 //! Per-harness screen readers: what one sampled terminal screen says about
 //! the agent behind it.
 //!
-//! The supervisor's ticker captures each live agent pane on a budgeted
+//! The supervisor's ticker captures each live agent terminal on a budgeted
 //! round robin (`service::ticker`), and every classification of a live
 //! session — the running/waiting/idle status on the wire, and the
 //! transitions that order the session list, date its activity, and mark it
@@ -293,7 +293,7 @@ fn cursor_permission_footer(lines: &[&str]) -> Option<bool> {
 /// sampler works through live sessions on a budgeted round robin
 /// (`ticker::SAMPLE_TAIL_BUDGET`), so a session's real sampling period is
 /// `ceil(live / budget) × interval` — unbounded in the number of live
-/// sessions. Any wall-clock window would therefore be crossed by a pane
+/// sessions. Any wall-clock window would therefore be crossed by a terminal
 /// that changed at EVERY one of its own samples as soon as a host ran
 /// enough sessions, turning "how busy is this host" into "this session is
 /// idle". Counting the session's own observations makes the cadence cancel
@@ -311,13 +311,13 @@ fn cursor_permission_footer(lines: &[&str]) -> Option<bool> {
 /// a minute to appear is not the signal the status column exists to give.
 pub(crate) const QUIET_SAMPLES_BEFORE_IDLE: u64 = 3;
 
-/// How much of a sampled pane's screen is kept.
+/// How much of a sampled terminal's screen is kept.
 ///
 /// Enough for the bottom of a normal terminal — an 80x24 screen of dense
 /// text is under 2 KiB — with headroom for a wide one, because the
 /// readers have to see a whole approval prompt to recognize it. The cap
 /// exists because this is held per session for as long as the session
-/// lives, and a pane rendering a 500-column wall of text should not be
+/// lives, and a terminal rendering a 500-column wall of text should not be
 /// able to grow the supervisor's resident memory through it.
 pub(crate) const SAMPLE_TAIL_BYTES: usize = 4096;
 
@@ -375,7 +375,7 @@ impl Reading {
 
 /// Before any screen has been read, a session reads as change counting
 /// with no history does: working, unanchored — the conservative answer for
-/// a pane nobody has looked at yet.
+/// a terminal nobody has looked at yet.
 impl Default for Reading {
     fn default() -> Self {
         generic_reading(SampleCounts::default())
@@ -398,9 +398,9 @@ pub(crate) struct SampleCounts {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Screen<'a> {
     /// The bottom of the visible grid, bounded to the sampler's retained
-    /// tail size and trimmed of the blank rows a pane is padded out with.
+    /// tail size and trimmed of the blank rows a terminal is padded out with.
     pub(crate) text: &'a str,
-    /// The pane title the agent last set (OSC 0/2), or empty when the
+    /// The terminal title the agent last set (OSC 0/2), or empty when the
     /// reader did not ask for it ([`ScreenReader::wants_title`]) or it
     /// could not be read.
     pub(crate) title: &'a str,
@@ -456,7 +456,7 @@ pub(crate) trait ScreenReader: Sync {
 ///
 /// Idle needs at least two samples (one comparison) and a quiet streak of
 /// [`QUIET_SAMPLES_BEFORE_IDLE`]; everything else reads working, which is
-/// the conservative answer while the evidence is thin — a pane nobody has
+/// the conservative answer while the evidence is thin — a terminal nobody has
 /// compared yet, or one whose captures just recovered from a failure, is
 /// not known to be at rest.
 pub(crate) fn generic_reading(counts: SampleCounts) -> Reading {
@@ -562,7 +562,7 @@ pub fn recognizes_trust_prompt_for_test(harness: farhelm_proto::LaunchHarness) -
 
 /// The screen's non-blank lines, top to bottom, with trailing blanks
 /// trimmed. Blank rows carry no anchor and would only make "the last few
-/// lines" depend on how tall the pane is.
+/// lines" depend on how tall the terminal is.
 fn content_lines(text: &str) -> Vec<&str> {
     text.lines()
         .map(str::trim_end)
@@ -974,7 +974,7 @@ fn is_claude_working_line(line: &str, rows_below: usize) -> bool {
 /// Codex's composer is the last `›` line on screen, with only indented
 /// rows below it: wrapped draft lines and one or two footer rows (a
 /// configurable status line, key hints). While a turn runs,
-/// Codex animates a Braille spinner at the start of the pane title for the
+/// Codex animates a Braille spinner at the start of the terminal title for the
 /// whole turn; the on-screen `Working (…)` widget appears during tool runs
 /// but not while prose streams, so the title is the primary working
 /// signal and the widget a second one for a host where the title could not
@@ -2015,7 +2015,7 @@ mod tests {
     ///
     /// Why it matters: Codex is a first-class harness (R-X67KB), and the
     /// permission dialog's second option is long enough to wrap in an
-    /// 80-column pane. With the highlight on the last option,
+    /// 80-column terminal. With the highlight on the last option,
     /// the row right above it is then that continuation, and a check of only
     /// that row read the dialog as an idle numbered draft. The title usually
     /// says "Action Required" too, but a reader must not depend on it: some

@@ -144,7 +144,7 @@ async fn same_boot_classification_is_per_session_and_never_interrupted() {
         .client
         .create_session(
             &work.path().to_string_lossy(),
-            "sh -c 'sleep 0.5; exit 3'",
+            "sh -c 'exit 3'",
             None,
             80,
             24,
@@ -224,7 +224,7 @@ async fn a_reboot_interrupts_live_sessions_and_preserves_ended_ones() {
         .client
         .create_session(
             &work.path().to_string_lossy(),
-            "sh -c 'sleep 0.5; exit 3'",
+            "sh -c 'exit 3'",
             None,
             80,
             24,
@@ -661,7 +661,7 @@ async fn stopping_an_already_exited_session_records_no_annotation() {
         .client
         .create_session(
             &work.path().to_string_lossy(),
-            "sh -c 'sleep 0.5; exit 5'",
+            "sh -c 'exit 5'",
             None,
             80,
             24,

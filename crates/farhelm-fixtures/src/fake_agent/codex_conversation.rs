@@ -46,7 +46,7 @@ pub(super) fn run(record_home: Option<PathBuf>) -> anyhow::Result<()> {
 
 /// Keep a distinct native launcher alive above Codex, forwarding its launch contract.
 /// No exec or process-group change is allowed: the two codex images must share
-/// the pane's foreground group and inherited hooks, just as a resident launcher
+/// the terminal's foreground group and inherited hooks, just as a resident launcher
 /// does. The mode flag is consumed here so the child runs the ordinary fixture.
 fn resident_launcher(
     image: &std::ffi::OsStr,
@@ -175,7 +175,7 @@ fn root_conversation(
 
 /// Spawn a second actual `codex` image, retaining the launch environment the
 /// supervisor gave its parent. Its stdout is bounded and replayed as a single
-/// witness so no child descriptor leaks into the long-lived pane.
+/// witness so no child descriptor leaks into the long-lived terminal.
 fn nested_from_root(
     root: &Path,
     hook_binary: &Path,

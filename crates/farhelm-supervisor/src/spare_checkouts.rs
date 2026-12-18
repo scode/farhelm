@@ -5,7 +5,8 @@
 //! private names; that covers a build killed before it could record its own
 //! identity. A ready slot has separate recorded identity and is never adopted.
 //! Takes need none of these records: their atomic rename preserves identity,
-//! and their session/generation name lets startup protect surviving clone panes.
+//! and their session/generation name lets startup protect a take whose launch
+//! may still be running (R-T57RJ, R-X4J3N).
 //! The runtime worker alone prepares and records builds; final publication is a
 //! separate short operation so registration never waits for record durability.
 
@@ -146,7 +147,7 @@ fn sweep_with_namespace_sync(
 }
 
 /// Runtime never guesses whether a claim is abandoned: a shim can claim after
-/// any pane snapshot. Keep all claims until startup's exact reconciliation.
+/// any terminal snapshot. Keep all claims until startup's exact reconciliation.
 pub(crate) fn discard_except(
     cache: &Path,
     repo: &GithubRepo,
