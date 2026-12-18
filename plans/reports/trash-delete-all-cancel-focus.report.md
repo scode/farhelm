@@ -82,3 +82,60 @@ Skipped:
   - the existing behavior when a host's confirmation closes by itself, described above;
   - two of the new tests could also be cited in the spec as covering the Trash rule (left as is).
 - User-facing text review: skipped, because no user-visible in-app wording changed.
+
+### Landing
+
+#### What else landed, and how it met this plan
+
+The plan's one PR (#5683) merged. This plan was the only one in the round. While the PR waited, main gained queue
+bookkeeping and one other change, #5682, which reorganized the spec for notification settings and touched no code. It
+changed no rule this plan edits or relies on, including the rules that govern the desktop app. The rebase applied with
+no conflict, and the PR's own changes were identical before and after it. Neither side changed the wire protocol or a
+database schema.
+
+#### Fixes the landing made
+
+One code comment, reworded. A comment in the shared confirmation component described Trash's own focus behavior, which
+belongs to Trash's rules, not the component's. The comment now describes the two kinds of return target in general terms
+and names Trash only as an example caller. The change was small enough that it needed no second review. After the fix,
+the spec consistency check still showed 0 errors and no new warnings, no file came under any new rule, and formatting
+and clippy were clean.
+
+#### Reviews at landing
+
+The spec-compliance review ran again at landing, because main had gained a spec change (#5682) since the PR was written.
+One reviewer covered the rebased PR together with what main gained. Outcome: one comment to fix (the fix above),
+otherwise compliant. The three rule changes match, word for word, what you approved at planning, and the spec's change
+history records that approval. Its record-only notes:
+
+- two of the new tests could also be listed as covering the Trash rule, as the executor's review also noted;
+- a developer-only diagnostic message in the confirmation component, never shown to users, lists the ways a dialog can
+  ask for an in-place confirmation but not the new option.
+
+The landing monitor's own cross-plan check, and an independent second reviewer, found no interaction between #5682 and
+this plan. The second reviewer also confirmed that every other place in the app that asks for an in-place confirmation
+behaves as before.
+
+#### Things you should know
+
+Nothing in the report was made untrue by the landing. Its possible follow-up (a host's confirmation that closes by
+itself, because its host left or its trash turned out empty, still drops focus on the nearest control) stands.
+
+#### Checks
+
+Checks run now, on the rebased PR, before and again after the landing's comment fix: `python3 -B scripts/spec-for check`
+(0 errors), `cargo fmt --check`, `dprint check` on the changed files, `python3 releasing/check-changelog.py format`, and
+`python -B scripts/check-test-sleeps.py` (325 delays inspected, none lacking a rationale). After the fix, also
+`cargo clippy -p farhelm-gui --all-targets -- -D warnings` on the landed tree, on the test worker (clean), since
+clippy's doc-comment lints are the one Rust check a reworded comment can affect.
+
+Reused: the executor's test runs at the PR's final tree, listed in the report: the Trash dialog unit tests through
+`python3 scripts/record-test-run.py` (`cargo nextest run -p farhelm-gui --lib -E 'test(/^trash::dialog::/)'`, recorder
+run e269f7e1, 30 passed), and the earlier Trash and confirmation-component run
+(`test(/^trash::/) | test(/^prompt_tests::/)`, recorder run 061e044f, 100 passed; the review fixes after it touched only
+Trash tests and a comment, and the Trash tests ran again in e269f7e1). The rebase changed nothing in the PR's own diff,
+what main gained since its base changed no code, and the landing's fix changes only a comment, so they still cover it.
+
+Skipped: every other Rust, JavaScript, desktop-bundle, installer and provisioning test, and the screenshot goldens. The
+PR changes focus handling in one dialog and adds one option to the confirmation component, both covered by their own
+tests above, and nothing it draws changed.
