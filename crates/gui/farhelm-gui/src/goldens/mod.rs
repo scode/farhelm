@@ -2106,19 +2106,19 @@ static SCENES: &[Scene] = &[
     },
     Scene {
         name: "host-settings-dialog",
-        size: (560., 1000.),
+        size: (800., 700.),
         draw: empty,
         setup: host_settings_dialog_setup,
     },
     Scene {
         name: "host-settings-tailscale-format",
-        size: (560., 1000.),
+        size: (800., 700.),
         draw: empty,
         setup: host_settings_tailscale_format_setup,
     },
     Scene {
         name: "host-settings-dialog-end",
-        size: (560., 1000.),
+        size: (800., 700.),
         draw: host_settings_dialog_end,
         setup: host_settings_dialog_end_setup,
     },

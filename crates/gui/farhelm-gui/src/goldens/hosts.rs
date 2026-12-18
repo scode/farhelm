@@ -12,8 +12,7 @@ use crate::{session, ticker};
 use farhelm_helm_client::fake::FakeHelm;
 use farhelm_proto::ui_channel::HostView;
 use gpui::{
-    AnyElement, App, AppContext as _, Entity, IntoElement, ParentElement, Styled, Window, div,
-    point, px,
+    AnyElement, App, AppContext as _, Entity, IntoElement, ParentElement, Styled, Window, div, px,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -1207,12 +1206,13 @@ pub(super) fn host_menu_scene(state: &SceneState, window: &mut Window, cx: &mut 
 }
 
 /// The reference screens' hosts, with `build-box`'s settings open as its menu opens them (reference
-/// `host-settings-dialog`): the header with its mark, name, phase and build, then Connection, Appearance and the top of
-/// Checkouts, focus on the destination's Edit. The dialog opens once the connection has a UI session, whose store the
-/// snapshot made, as [`settings_scene`] opens Settings, and the checkout folder's read, sent as it opens, is answered
-/// at once as the reference stack had it: no folder of the host's own and no default, so the field shows "No default
-/// set". The credential catalog's read, sent as it opens for `build-box`'s Credentials section, is answered at once
-/// with one GitHub token and one endpoint token, so the section's pickers are ready rather than loading. The fake, the
+/// `host-settings-dialog`, redrawn for the split dialog): the header with its mark, name, phase and build, the sidebar
+/// listing Connection, Appearance, Checkouts, Permissions and Credentials, and the Connection page shown, focus on the
+/// destination's Edit. The dialog opens once the connection has a UI session, whose store the snapshot made, as
+/// [`settings_scene`] opens Settings, and the checkout folder's read, sent as it opens, is answered at once as the
+/// reference stack had it: no folder of the host's own and no default, so the field shows "No default set". The
+/// credential catalog's read, sent as it opens for `build-box`'s Credentials section, is answered at once with one
+/// GitHub token and one endpoint token, so the section's pickers are ready rather than loading. The fake, the
 /// connection and the watch are kept for the scene's life.
 pub(super) fn host_settings_dialog_setup(state: &SceneState, window: &mut Window, cx: &mut App) {
     host_settings_scene(state, window, cx, false);
@@ -1284,8 +1284,9 @@ fn host_settings_scene(
     });
 }
 
-/// The host settings dialog, then (reference `host-settings-dialog-end`) its body scrolled to its end: Permissions, then
-/// `build-box`'s Credentials with nothing chosen, Save credentials and the footer's note for a host with credentials.
+/// The host settings dialog, then (reference `host-settings-dialog-end`, the last section of the old single column)
+/// its last page, Credentials: `build-box`'s choices with nothing chosen and the footer's note for a host with
+/// credentials, since nothing is unsaved.
 pub(super) fn host_settings_dialog_end_setup(
     state: &SceneState,
     window: &mut Window,
@@ -1298,24 +1299,14 @@ pub(super) fn host_settings_dialog_end_setup(
         .push(Box::new(Pending(Cell::new(true))));
 }
 
-/// Once the dialog is open, one turn of the wheel over its body, after that frame, far enough to reach its end.
+/// Once the dialog is open, show its Credentials page, after that frame, as a press on its sidebar button would.
 pub(super) fn host_settings_dialog_end(
     state: &SceneState,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     if layers::any_open(window, cx) && take_pending(state) {
-        window.defer(cx, |window, cx| {
-            window.dispatch_event(
-                gpui::PlatformInput::Scroll(gpui::ScrollEvent {
-                    // The middle of the scene, which the dialog's body covers whatever its header's height.
-                    position: point(px(280.), px(500.)),
-                    delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-4000.))),
-                    ..Default::default()
-                }),
-                cx,
-            );
-        });
+        window.defer(cx, |_, cx| crate::hosts::show_credentials_for_golden(cx));
     }
     div().into_any_element()
 }

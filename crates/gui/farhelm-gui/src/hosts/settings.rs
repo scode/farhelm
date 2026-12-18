@@ -220,6 +220,15 @@ pub(crate) fn enable_tailscale_for_golden(cx: &mut App) {
     dialog.update(cx, |dialog, cx| dialog.toggle_tailscale(true, cx));
 }
 
+/// Show the last opened host settings dialog's Credentials page, for the golden of that page: like
+/// [`enable_tailscale_for_golden`], the scene drives the dialog directly rather than clicking a spot that depends on
+/// the sidebar's layout.
+#[cfg(test)]
+pub(crate) fn show_credentials_for_golden(cx: &mut App) {
+    let dialog = layers::last_opened::<HostSettingsDialog>(cx).expect("host settings opened");
+    dialog.update(cx, |dialog, cx| dialog.show(Page::Credentials, cx));
+}
+
 /// Whether the registry proves host `key` gone: a hosts list read whole that no longer lists it. A failed refresh keeps
 /// the hosts it had and proves nothing.
 pub(super) fn gone(store: &HelmStore, key: &str) -> bool {
