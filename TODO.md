@@ -331,6 +331,16 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 ## Plan follow-ups
 
+- **Check and port the agent host's high-water-mark shutdown tests to the terminal host.** During the
+  `agent-host-wire-compat-testing` mutation baseline (#5688, #5698, #5699), two mutants that
+  `crates/terminal-host/TESTING.md` dismisses as performance-only (`replace > with >= in Host::act_on_buffered` and
+  `replace < with <= in Host::refill_outgoing`) turned out to guard against a real shutdown hang in the agent host: when
+  a connected client stops reading while the outgoing queue sits at exactly `OUTGOING_HIGH_WATER`, a held `Shutdown`
+  waits forever instead of closing stdin and ending at the flush bound. Verify whether the same holds for
+  `crates/terminal-host/`, port `a_frame_at_the_high_water_mark_is_acted_on` and
+  `the_stream_queue_is_not_refilled_at_the_high_water_mark` from `crates/agent-host/src/host.rs` if so, and update the
+  two survivor entries in `crates/terminal-host/TESTING.md`. (From `agent-host-wire-compat-testing` review, 2026-12-18.)
+
 - **Review the two-lane desktop channel before moving more commands.** Check how the shared queue limit, per-lane
   watchdog and operation keys interact, and verify the boundaries in `Work::lane()`. Connecting N hosts and opening
   Checkout Trash can send up to 2N reads in quick succession. Revisit the choice to wait for the pushed epoch after a
