@@ -126,3 +126,61 @@ the new layout, and the TODO entry is removed.
   says "unsaved checkout folder changes" rather than "an unsaved checkout folder", which also reads right when the
   change was clearing the field. Its hover help no longer says "this checkout folder" when you close from another
   section.
+
+### Landing
+
+#### What else landed, and how it met this plan
+
+The plan's three PRs (#5689, #5692, #5693) merged in order. Since the stack was based, main gained only queue
+bookkeeping (this plan's own delivery). This plan was the only one in the round. The rebase applied with no conflict,
+and the stack's changes were identical before and after it. The stack changes neither the wire protocol nor a database
+schema.
+
+#### Fixes the landing made
+
+None.
+
+#### Reviews at landing
+
+The landing's spec-compliance review was skipped, because all four conditions for skipping it on a clean rebase held:
+
+- the executor's spec review covered the whole stack: two reviewers, complete coverage, and their fixes verified by a
+  further review of just those fixes, which came back clean. The only edits after that were the close question's wording
+  fixes from the user-facing text review, which the report describes;
+- this plan was the only one in the round;
+- main gained only queue bookkeeping since the stack's base;
+- the rebase changed nothing in the stack's own diff, checked by comparing the diffs before and after it.
+
+The stack edits one rule in the credentials spec, which is security-sensitive. I read that edit: it only renames the
+button the rule mentions from **Save credentials** to **Save**, and changes nothing about what is saved or delivered. No
+PR touches the plan queue or edits a published docs page (#5693 adds only a note for the next docs refresh and an entry
+in the docs tooling's page list); the stale pages are left to that refresh.
+
+The check for interactions with other plans' changes on main (the cross-plan review) had nothing to compare: nothing
+outside queue bookkeeping reached main since the stack's base.
+
+#### Things you should know
+
+Nothing in the report was made untrue by the landing. Its open question stands: Escape pressed on another section can
+drop a Destination or Alias edit that the helm refused, without asking, and the report recommends a small follow-up that
+asks first.
+
+#### Checks
+
+Checks run now, on the rebased stack's tip: `python3 -B scripts/spec-for check` (0 errors), `cargo fmt --check`,
+`dprint check` on the changed files, `python3 releasing/check-changelog.py format`, and
+`python -B scripts/check-test-sleeps.py` (325 delays inspected, none lacking a rationale). On the test worker:
+`cargo clippy -p farhelm-gui --all-targets -- -D warnings` (clean), and the desktop app's host settings and Settings
+tests through `python3 scripts/record-test-run.py`
+(`cargo nextest run -p farhelm-gui --lib -E 'test(/hosts::settings::/) | test(/^settings::/)'`): recorder run
+cdd1a2ca-9851-481a-851b-6296899523f4, 385 passed (every test in those two modules, a broader selection than the
+executor's 158-test run, without the goldens).
+
+Reused: the executor's runs listed in the report, including its screenshot golden comparison and the screenshot batch
+script test. The rebase changed nothing in the stack's own diff, and main gained only queue bookkeeping, so they still
+cover the landed code.
+
+Skipped: every other Rust, JavaScript, desktop-bundle, installer and provisioning test. The change is confined to one
+dialog in the desktop app and the layout helpers it shares with Settings, which the tests above cover, and touches no
+helm, supervisor or wire code. The goldens were not redrawn again: nothing a golden shows changed since the executor's
+comparison.
