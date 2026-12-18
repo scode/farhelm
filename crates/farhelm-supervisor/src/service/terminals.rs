@@ -186,23 +186,27 @@ fn missing_terminal_message(
     kind: TerminalKind,
 ) -> String {
     let id = truncate_for_error(id);
-    let way_out = if offer.can_restart() {
-        "restart offers to resume the conversation"
-    } else {
-        "its conversation cannot be resumed, so replace starts it over"
+    let way_out = match (offer.can_restart(), kind) {
+        (true, TerminalKind::Host) => "Use Restart to resume the conversation in a new terminal.",
+        (true, TerminalKind::AgentHost) => "Use Restart to resume the conversation.",
+        (false, _) => "The conversation cannot be resumed. Use Replace to start a fresh session.",
     };
     match (outcome, kind) {
-        (LastOutcome::Interrupted, _) => format!(
-            "session {id} has no terminal: it ended while no supervisor was watching (a host \
-             reboot or a Farhelm update); {way_out}, in a new terminal"
+        (LastOutcome::Interrupted, TerminalKind::Host) => format!(
+            "session {id} has no terminal. It ended while no supervisor was watching (a host \
+             reboot or a Farhelm update). {way_out}"
+        ),
+        (LastOutcome::Interrupted, TerminalKind::AgentHost) => format!(
+            "session {id} has no running agent. It ended while no supervisor was watching \
+             (a host reboot or a Farhelm update). {way_out}"
         ),
         (_, TerminalKind::Host) => format!(
-            "session {id} has no terminal on this host: its terminal host has ended, never \
-             started, or could not be reached; {way_out}, in a new terminal"
+            "session {id}'s terminal is not available on this host. It ended, never started, \
+             or could not be reached. {way_out}"
         ),
         (_, TerminalKind::AgentHost) => format!(
-            "session {id}'s agent host is not on this host: it has ended, never started, or \
-             could not be reached; {way_out}, in a new agent host"
+            "session {id}'s agent is not available on this host. It ended, never started, \
+             or could not be reached. {way_out}"
         ),
     }
 }
@@ -547,7 +551,7 @@ mod tests {
             "{resumable}"
         );
         assert!(
-            resumable.contains("restart offers to resume"),
+            resumable.contains("Use Restart to resume the conversation in a new terminal."),
             "{resumable}"
         );
         // Only a captured conversation may be promised a resume: every
@@ -565,10 +569,40 @@ mod tests {
             );
             assert!(text.contains("host reboot"), "{text}");
             assert!(
-                text.contains("replace starts it over") && !text.contains("restart offers"),
+                text.contains("Use Replace to start a fresh session.")
+                    && !text.contains("Use Restart"),
                 "{offer:?}: {text}"
             );
         }
+
+        // An interrupted Antigravity (ACP) session has no terminal, so its
+        // refusal must not mention one in either the cause or the way out.
+        let acp_resumable = missing_terminal_message(
+            "s-1",
+            &LastOutcome::Interrupted,
+            RestartOffer::Resume,
+            TerminalKind::AgentHost,
+        );
+        assert!(
+            acp_resumable.contains("has no running agent.")
+                && acp_resumable.contains("a host reboot or a Farhelm update")
+                && acp_resumable.contains("Use Restart to resume the conversation.")
+                && !acp_resumable.to_ascii_lowercase().contains("terminal"),
+            "{acp_resumable}"
+        );
+        let acp_fresh = missing_terminal_message(
+            "s-1",
+            &LastOutcome::Running,
+            RestartOffer::NotCaptured,
+            TerminalKind::AgentHost,
+        );
+        assert!(
+            acp_fresh.contains("agent is not available on this host")
+                && acp_fresh.contains("ended, never started, or could not be reached")
+                && acp_fresh.contains("Use Replace to start a fresh session.")
+                && !acp_fresh.to_ascii_lowercase().contains("terminal"),
+            "{acp_fresh}"
+        );
 
         for other in [
             LastOutcome::Launching,
@@ -589,7 +623,7 @@ mod tests {
                 TerminalKind::Host,
             );
             assert!(
-                text.contains("has no terminal on this host"),
+                text.contains("terminal is not available on this host"),
                 "{other:?}: {text}"
             );
             assert!(
@@ -640,9 +674,10 @@ mod tests {
             let resumable =
                 missing_terminal_message("s-1", &outcome, RestartOffer::Resume, TerminalKind::Host);
             assert!(
-                resumable
-                    .contains("terminal host has ended, never started, or could not be reached")
-                    && resumable.contains("restart offers to resume the conversation"),
+                resumable.contains("terminal is not available on this host")
+                    && resumable.contains("ended, never started, or could not be reached")
+                    && resumable
+                        .contains("Use Restart to resume the conversation in a new terminal."),
                 "{outcome:?}: {resumable}"
             );
             let fresh = missing_terminal_message(
@@ -652,7 +687,8 @@ mod tests {
                 TerminalKind::Host,
             );
             assert!(
-                fresh.contains("replace starts it over") && !fresh.contains("restart offers"),
+                fresh.contains("Use Replace to start a fresh session.")
+                    && !fresh.contains("Use Restart"),
                 "{outcome:?}: {fresh}"
             );
         }
