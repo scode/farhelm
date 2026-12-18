@@ -7,8 +7,10 @@ Rules for changing `crates/agent-host/` itself and for how tests start its hosts
 
 - R-TTX9Q: The agent-host crate is self-contained: no dependency on any other Farhelm crate, no Farhelm concepts in its
   code, `libc` its only runtime dependency (the terminal host is a test-only dependency).
-- R-1JM4B: The agent host crate is tested against the built binary on real pipes, with golden frames of every protocol
-  version, property tests of codec and journal, and one test thread under libtest.
+- R-1JM4B: The agent host crate has a higher test bar than the rest of the workspace: built binary on real pipes, golden
+  frames of every protocol version, spec-bounds check, property tests of codec and journal, at least 95% line coverage
+  (branches reported only), mutation testing recorded in TESTING.md, the focused macOS CI job, and one test thread under
+  libtest.
 - R-TWWZA: Tests start agent hosts from built binaries because a host forks; in-process tests drive the event loop on
   descriptors they made and never run the two-stage start.
 - R-WK4CM: The pending-input budget and per-`Input` charge, the run charge, the journal's block storage, the outgoing
@@ -44,9 +46,18 @@ The crate is held to the terminal host's kind of bar, since it outlives releases
   every fixture a message, that the shared connection frames equal the terminal host's and the fixed lifecycle codec
   speaks exactly them, that every other kind lies in the agent host's reserved ranges and means nothing to any terminal
   host version, and every refusal the decoders make.
+- `tests/spec_bounds.rs` reads the resource bounds (R-44FSA) and the `Error` message bound (R-BEYC2) out of
+  `CONTRACT.md` and checks that the code's constants are those numbers, so neither side can change alone.
 - `tests/journal_model.rs` checks the journal against a model that keeps every event, under random operation sequences
   that cross trims, checkpoints, pipe changes and block boundaries, with fixed cases for what the model cannot see.
 - The in-crate unit tests run the event loop and the start in-process for the paths a client cannot observe exactly.
+
+The crate takes the terminal host's numbers too. Its tests cover at least 95% of its lines; branch coverage is reported
+only, and the system-call failure paths no test can reach stay uncovered rather than gaining a fault-injection layer.
+When the crate changes, mutation testing runs on what changed, and every surviving mutant is killed by a test or
+recorded with its reason. `crates/agent-host/TESTING.md` holds the measured baseline, the `coverage(off)` exclusions,
+how to run the mutation tool contained, and the accepted survivors. The focused macOS CI job (`uninstall-macos`) runs
+the crate's suite together with `farhelm`'s `agent_host_entry` test, the only place the macOS-only tests run.
 
 Under libtest (`cargo test`, coverage and mutation tools) the crate's tests need one test thread
 (`-- --test-threads=1`): a child one test thread forks holds a copy of every descriptor of the test process until it
@@ -57,11 +68,9 @@ own, needs nothing. The host itself is single-threaded and is not affected.
 Why: a running host outlives every release that could fix it.
 
 enforced_by: test:tests/protocol_codec.rs::every_message_has_a_golden_fixture_and_every_fixture_a_message,
-test:tests/protocol_codec.rs::version_one_bytes_match_the_golden_fixtures, review
-
-open-question: the terminal host's bar also asks for at least 95% line coverage and mutation testing, and its suite runs
-in the focused macOS CI job. Neither coverage nor mutation testing has been measured for this crate yet, and the macOS
-job does not run it yet; whether the agent host takes the same numbers is the maintainer's call.
+test:tests/protocol_codec.rs::version_one_bytes_match_the_golden_fixtures,
+test:tests/spec_bounds.rs::the_resource_bounds_in_contract_md_are_the_ones_the_code_uses,
+test:tests/spec_bounds.rs::the_error_message_bound_in_contract_md_is_the_one_the_code_uses, review
 
 ### R-TWWZA: Tests start hosts in separate processes
 

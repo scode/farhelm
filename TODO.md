@@ -364,12 +364,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 ## Near term
 
-- **Decide the testing bar for `agent-host` wire compatibility.** Running `agent-host` processes outlive Farhelm
-  upgrades just like `terminal-host` (`R-1JM4B` in `crates/agent-host/INTERNALS.md`). Decide whether `agent-host` should
-  adopt `terminal-host`'s full bar (at least 95% line coverage, mutation testing, and running in the focused macOS CI
-  job), a protocol-only bar (recommended in the `directly-integrated-harnesses-acp` report), or stay at its current
-  unit, binary, property, and golden wire-fixture tests. Plan: `plans/queue/agent-host-wire-compat-testing.md`.
-
 - **Make the main agent tab closeable like any other terminal tab.** Allow closing the main agent tab on its own while
   keeping the session and any open shell tabs alive, with Restart/Replace recreating the agent tab and its only special
   status being that it always sits left-most when present. Deferred from `terminal-tab-shortcuts` because it spans the

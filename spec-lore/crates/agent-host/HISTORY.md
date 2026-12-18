@@ -229,3 +229,15 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   change that checks that directory before every contact (`crates/farhelm-supervisor/src/hosts`, R-9K9QQ) rests on it,
   and a summary-only reader could not see it. "Creates" rather than "keeps" private, so it reads as no duty to repair
   the directory, which R-9Q4QD forbids; no behavior changed; source: review of PR 01 of plan agent-run-cleanup.
+
+## Testing bar
+
+- 2026-12-18 (R-1JM4B, R-SMCM7): confirmed with the maintainer: the crate takes the terminal host's full testing bar,
+  since running agent hosts outlive upgrades the same way. That is at least 95% line coverage, with branch coverage
+  reported only and no fault-injection layer for the system-call failure paths no test can reach; mutation testing when
+  the crate changes, with every surviving mutant killed by a test or recorded with its reason in
+  `crates/agent-host/TESTING.md`; a check that the code's constants are `CONTRACT.md`'s frozen bounds; and the crate's
+  suite in the focused macOS CI job. The alternatives were a protocol-only bar (which the report of plan
+  directly-integrated-harnesses-acp recommended) and keeping the tests the crate had. The maintainer's reason was that
+  the same bar should hold, and that it had been overlooked when the agent host was introduced. This settles the open
+  question R-1JM4B carried; source: planning of plan agent-host-wire-compat-testing.
