@@ -324,27 +324,6 @@ links the current step to its larger objective and goes before any assignment (`
   15, 30 and 60 seconds, then every 45 seconds indefinitely. Each retry repeats the lookup with the same PATH, so
   waiting or retrying by hand can't fix a missed PATH lookup. Plan: `plans/queue/login-path-startup-error.md`.
 
-- **Expose actual host-connection and local-command failure details in the GUI.** Separate from the login PATH and
-  `TAILSCALE_BE_CLI=1` entry above, hitting that failure on a new laptop (0.48.0-rc.2, macOS; write-up in
-  https://snippets.scode.org/s/farhelm-tailscale-status-error/) showed that nothing you click in the GUI lets you see
-  what actually failed without reproducing it outside the app. Farhelm failed locally before starting SSH, yet the host
-  first sat at "Connecting" and then "Unreachable, retrying" under the "1 host needs attention" banner. Clicking
-  **Details** on the attention banner opened the Hosts view with its own **Details** switch still off. Turning that on
-  only showed `Could not read the local Tailscale status: expected value at line 1 column 1`, hiding which executable
-  ran, its arguments, its exit status (`0`), and the stdout line that actually explained the failure
-  (`The Tailscale GUI failed to start: Cannot run Tailscale GUI. Another instance is already running.`).
-
-  Fix this so a user can inspect the real failure directly in the GUI:
-  - Keep the last failure visible during retries, and state which step failed and whether Farhelm reached SSH.
-  - Make the attention banner's **Details** button open the actual error directly (without requiring a separate
-    **Details** toggle to be flipped on first), and make the diagnostic copyable.
-  - When a local command fails or returns unexpected output, include the executable, arguments, exit status, and a
-    bounded, redacted diagnostic. Inspect stdout even on exit 0 (for example, when JSON was expected), without dumping
-    tailnet status, credentials, or environment variables.
-  - Cover the one-click path with a regression test using a fake status command that exits 0 and prints the GUI error to
-    stdout, verifying the details stay exposed even while the next retry is in progress. Plan:
-    `plans/queue/host-connection-diagnostics.md`.
-
 - **Fix the readiness race in the descendant PTY test.** This is the terminal-host failure tracked under
   [Deflake](#deflake). Have a separate process write the helper's PID to the readiness FIFO so the helper's stdout stays
   on the PTY throughout. Even `echo $$ >&3` can temporarily redirect stdout. Keep the check at child exit and the check

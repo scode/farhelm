@@ -5458,7 +5458,7 @@ impl HostActor {
                         .unwrap_or_else(|| {
                             CommandFailure::reason("SSH sign-in", true, "Sign-in did not finish.")
                         })
-                        .into_view(),
+                        .into_sign_in_view(),
                 );
             }
             let preflight = error.downcast_ref::<crate::ssh_sign_in::BeforeQuestion>();
@@ -5514,6 +5514,7 @@ impl HostActor {
                 // still waiting for a status check to start. Only an observed
                 // command can say whether SSH ran.
                 *diagnostic = Some(ConnectionFailure {
+                    sign_in: None,
                     detail: progress.status_command.as_ref().map_or_else(
                         || error.clone(),
                         |command| format!("{} · {error}", command.detail()),
@@ -5536,6 +5537,7 @@ impl HostActor {
                 // tail and (when exact) the start command. Keep the private
                 // invocation and unexpected stdout out of that error.
                 *diagnostic = Some(ConnectionFailure {
+                    sign_in: None,
                     detail: format!("{} · {error}", command.detail()),
                 });
             } else if diagnostic.is_none() {
@@ -5795,6 +5797,7 @@ impl HostActor {
                 // it. Only the failed command can supply that evidence.
                 diagnostic: Some(command.map_or_else(
                     || ConnectionFailure {
+                        sign_in: None,
                         detail: format!("Checking environment status · {}", peer_text(&error)),
                     },
                     CommandFailure::into_view,
