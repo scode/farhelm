@@ -65,7 +65,8 @@ its open PRs. Record the pick and its reasoning in the executor log.
 The executor log and the plan's working log are records (`plans/.agents/outside-files.md`, "Files outside the
 repository"): `cargo xtask records path executor` and `cargo xtask records path plan/<slug>` print their directories,
 and the steps below push them, per `plans/.agents/outside-files.md`, "When records are pushed", right before each step
-that changes GitHub. A failed `path` or `push` stops the flow before that step, as that file says.
+that changes GitHub. An operational failure (exit 1, or a `cargo` build failure) stops the flow before that step, while
+a usage error (exit 2) is a bad command line to fix and rerun, as that file says.
 
 ## Executing one plan
 
