@@ -4361,10 +4361,7 @@ mod tests {
     /// that went one frame past the mark here would hold back the client's
     /// next frame (see `a_frame_at_the_high_water_mark_is_acted_on`); for a
     /// client that has stopped reading, that frame would then wait for
-    /// good, and a `Shutdown` among them would never stop the program. The
-    /// terminal host lists its copy of this mutant as performance only,
-    /// reasoning that the next frame waits only until the client takes one
-    /// more byte; that holds only for a client that goes on reading. Spec:
+    /// good. The terminal host has the same test for the same reason. Spec:
     /// with frames totalling exactly the mark queued and more stream
     /// records ready, a refill leaves the queue and its unsent total as they
     /// were.
@@ -4387,10 +4384,9 @@ mod tests {
     /// at its flush bound, and the program going on reading input
     /// (CONTRACT.md, "Ending" and "Input"). Acting at the mark keeps the
     /// queue within the bound, one reply past it at most. The terminal host
-    /// lists its copy of this mutant as performance only, which holds only
-    /// for a client that goes on reading. The buffered frame is acted on by
-    /// a direct call because an iteration would first write part of the
-    /// queue (see `at_the_high_water_mark`). Spec: with frames totalling
+    /// pins the same boundary. A direct call acts on the buffered frame
+    /// because an iteration would first write part of the queue
+    /// (see `at_the_high_water_mark`). Spec: with frames totalling
     /// exactly the mark queued and an encoded `Shutdown` in the client's
     /// buffer, acting on the buffer ends the host with `Shutdown` and
     /// empties the buffer.
