@@ -85,8 +85,7 @@
 //! `/effort`), when the user dispatches `/clear`, which empties it and leaves any chips to the next prompt, or when an
 //! edit or a paste over an escaped command name ends a history walk with no chips, moving the draft that walk set
 //! aside to the prompt history. A count of others handed back with it stays, since those are still only in the prompt
-//! history ([`DirectAgentView::put_back_gone`], R-A70GF). Notes naming a prompt that never went into the editor keep
-//! their own lifetimes.
+//! history ([`put_back_gone`], R-A70GF). Other notes keep their own lifetimes.
 //!
 //! Farhelm's `/clear` discards the supervisor's queue (R-QHC43), which reports one count and empties every viewer's
 //! list with a live update; the view discards nothing and counts nothing of its own.
@@ -524,7 +523,7 @@ pub(crate) fn more_unsent_text(lead: HandedBack, more: More, files: bool) -> Str
 }
 
 /// The note left for the prompts handed back to the prompt history beside one put back in the editor, once that one is
-/// gone from the editor ([`DirectAgentView::put_back_gone`], [`Unsent::Others`]). The note can no longer lead with
+/// gone from the editor ([`put_back_gone`], [`Unsent::Others`]). The note can no longer lead with
 /// "it is back in the editor", so it counts these on their own, with why they came back and how many attachments to
 /// add again, as [`more_unsent_text`] does after that lead.
 fn others_unsent_text(more: More) -> String {
@@ -924,8 +923,7 @@ enum Unsent {
     /// The note says the prompt "is back in the editor", so it lasts only while that can still be true: leaving the
     /// editor with no text and no chips (an edit, Ctrl+C, a chip's removal, or a dispatched `/model` or `/effort`),
     /// dispatching `/clear`, or an edit or a paste over an escaped command name ending a history walk with no chips
-    /// retires it ([`DirectAgentView::put_back_gone`], R-A70GF), leaving [`Unsent::Others`] when `more` counts any
-    /// others.
+    /// retires it ([`put_back_gone`], R-A70GF), leaving [`Unsent::Others`] when `more` counts any others.
     Restored { why: HandedBack, more: More },
     /// What is left of [`Unsent::Restored`] once its prompt is gone from the editor: the others handed back with it are
     /// still only in the prompt history, so the note keeps counting them ([`others_unsent_text`]).
@@ -1080,6 +1078,36 @@ struct Browse {
 }
 
 impl Browse {
+    /// The list can shrink while an entry is on screen. Either direction on an empty list must
+    /// miss, so the next arrow gets the user back to their draft.
+    fn step(mut self, older: bool, newest: usize) -> Self {
+        self.index = if older {
+            self.index.min(newest).saturating_sub(1)
+        } else {
+            self.index + 1
+        };
+        self
+    }
+
+    /// On a miss the UI session already holds the right draft. Restore its command and lost
+    /// pick without saving anything to history or disturbing the note about that draft.
+    fn show(
+        self,
+        entries: &[(String, Option<slash::Completed>)],
+        slash: &mut Slash,
+    ) -> (String, Option<Self>) {
+        if let Some((text, completed)) = entries.get(self.index) {
+            // Only the record distinguishes a command shown escaped from the same literal text
+            // typed by the user. Enter needs it to recover the raw name (R-51AQN).
+            slash.completed = completed.clone();
+            (text.clone(), Some(self))
+        } else {
+            slash.completed = self.completed;
+            slash.lost = self.lost;
+            (self.draft, None)
+        }
+    }
+
     /// The draft set aside as the UI session keeps it: its text, the completed command it still holds intact, and the
     /// pick the menu lost over it. No menu is open over a set-aside draft (the walk closed it), so a lost pick is the
     /// only pick it can carry, and only while it was lost over this very text.
@@ -1094,6 +1122,80 @@ impl Browse {
             .filter(|lost| lost.draft == self.draft)
             .map(|lost| lost.row.clone());
         (self.draft.clone(), completed, pick)
+    }
+}
+
+/// Actions that replace the draft, whether or not the editor was showing a history entry.
+/// Only the arrows restore the draft instead (see [`Browse::show`]).
+enum HistoryExit {
+    /// Kit reported a change to the text, including an undo.
+    Edit,
+    /// The paste already invalidated an escaped name. The editor may never report a text change.
+    Paste,
+    /// Ctrl+C over text. The editor has already been emptied, so carry what it showed.
+    Interrupt(String),
+    /// The prompt went out, taking the current chips with it.
+    Sent,
+    /// A dispatched /clear leaves any chips for the next prompt.
+    Clear,
+    /// A dispatched /model or /effort leaves chips on the same draft.
+    Setting,
+}
+
+impl HistoryExit {
+    /// Take the walk once, even when an edit callback follows a paste. Ctrl+C saves the shown
+    /// entry first so Up reaches the displaced draft first among kept entries. A menu pick is
+    /// specific to the old draft, but an intact command name still determines what Enter sends.
+    /// History holds no chips, so even a draft with attachments adds no entry if it has no text.
+    /// Only an editor with neither text nor chips counts as empty (R-A70GF).
+    fn apply(
+        self,
+        history: &mut Option<Browse>,
+        kept: &mut Vec<Kept>,
+        unsent: &mut Option<Unsent>,
+        slash: &mut Slash,
+        has_chips: bool,
+        empty: bool,
+    ) {
+        let mut save = |text: String, completed: Option<slash::Completed>| {
+            if !text.is_empty() {
+                let intact = completed.filter(|name| name.intact(&text));
+                kept.push(Kept::Draft(text, intact));
+            }
+        };
+        let walked = history.is_some();
+        let retire = match self {
+            Self::Interrupt(text) => {
+                save(text, slash.completed.take());
+                slash.lost = None;
+                !has_chips
+            }
+            Self::Sent => {
+                slash.lost = None;
+                *unsent = None;
+                false
+            }
+            // After /clear any chips belong to the next prompt. A setting keeps them on this one.
+            Self::Clear => true,
+            Self::Setting => !has_chips,
+            // The recalled text can't belong to the returned prompt. Only its chips can remain.
+            Self::Edit => empty || (walked && !has_chips),
+            Self::Paste => walked && !has_chips,
+        };
+        if let Some(walk) = history.take() {
+            save(walk.draft, walk.completed);
+        }
+        if retire {
+            put_back_gone(unsent);
+        }
+    }
+}
+
+/// Retire only the claim about the editor. The count and lost files can be the only trace
+/// of other prompts returned to history alongside this one (R-A70GF).
+fn put_back_gone(unsent: &mut Option<Unsent>) {
+    if let Some(Unsent::Restored { more, .. }) = unsent {
+        *unsent = (more.count > 0).then_some(Unsent::Others(*more));
     }
 }
 
@@ -2939,14 +3041,10 @@ impl DirectAgentView {
         }
         state.set_text("", window, cx);
         self.chips.clear();
-        // Sending a recalled entry ends its walk, and the draft set aside for it goes to the prompt history (R-F8PMQ).
-        self.end_history_walk();
-        self.slash.lost = None;
-        self.keep_draft(cx);
+        self.end_history_walk(HistoryExit::Sent, cx);
         self.follow_slash(false, window, cx);
         self.refusal = None;
         self.attachment_refusal = None;
-        self.unsent = None;
         self.clear_refusal = None;
         self.uncertain_before_clear = None;
         self.cancel_on_start = false;
@@ -3063,24 +3161,10 @@ impl DirectAgentView {
         match draft {
             Some(state) => {
                 let text = state.text(cx).to_string();
-                let completed = self
-                    .slash
-                    .completed
-                    .clone()
-                    .filter(|completed| completed.intact(&text));
-                self.cleared.push(Kept::Draft(text, completed));
                 state.set_text("", window, cx);
-                self.slash.lost = None;
-                // Mid-walk the text cleared is the shown entry. The draft the walk set aside goes in after it, so Up
-                // brings back what the user had typed before walking ahead of the entry they cleared: next, unless the
-                // prompts held or on their way, listed after kept drafts (`history_entries`), come first (R-F8PMQ).
-                self.end_history_walk();
-                self.keep_draft(cx);
-                // `set_text` raises no edit, so what an edit emptying the editor would do happens here: a put-back
-                // note goes unless chips remain, and a menu the cleared draft had open closes, since left open over
-                // an empty editor it would be a blank surface that takes the next Escape, and a history walk would
-                // fill it.
-                self.retire_put_back_if_emptied(cx);
+                self.end_history_walk(HistoryExit::Interrupt(text), cx);
+                // set_text raises no edit. A menu left open here would take the next Escape
+                // even though the cleared editor has no rows for it to show.
                 self.follow_slash(false, window, cx);
             }
             // The field takes Ctrl+C with nothing selected either way (`TextInput::on_interrupt`), so whether a turn
@@ -3190,35 +3274,15 @@ impl DirectAgentView {
                 .is_some_and(|composer| !composer.state.text(cx).is_empty())
     }
 
-    /// The prompt [`Unsent::Restored`] says is back in the editor no longer is: retire that claim, keeping the count of
-    /// the others handed back with it ([`Unsent::Others`]), which are still only in the prompt history. Every other
-    /// note keeps its own lifetime: a prompt named beside a draft, one dropped or replaced, and the uncertainty about a
-    /// send before `/clear` were never in the editor, and the note can be their only trace (R-A70GF).
-    fn put_back_gone(&mut self) {
-        let more = match &self.unsent {
-            Some(Unsent::Restored { more, .. }) => *more,
-            _ => return,
-        };
-        self.unsent = (more.count > 0).then_some(Unsent::Others(more));
-    }
-
-    /// After the user's own change to the draft (an edit, Ctrl+C's clear, a chip's removal, a dispatched `/model` or
-    /// `/effort`), retire the put-back note once the editor holds nothing of the prompt it names: no text and no chips
-    /// ([`Self::has_draft`]), the same notion of empty that keeps a put-back out of an editor holding chips alone. A
-    /// partly edited prompt, or its chips left after its text went, is still what the note brought back, and Enter
-    /// would send it. Mid-walk the editor shows a history entry, so the text that counts is the draft the walk set
-    /// aside ([`Browse::draft`]), which Down brings back: a chip removed then leaves the note only while that draft
-    /// holds text. (An edit, a paste over an escaped command name, or a dispatched command ends the walk and moves that
-    /// draft to the prompt history first; `composer_changed`, `composer_pasted` and `run_slash` each handle that
-    /// themselves.) Uploads still under way are the user's new offer, not the put-back prompt, and do not hold the note
-    /// (R-A70GF, R-1S9PD).
+    /// Retire the note when chip removal leaves neither chips nor draft text. During a walk only
+    /// the set-aside text counts, even when the recalled entry fills the editor (R-A70GF).
     fn retire_put_back_if_emptied(&mut self, cx: &App) {
         let emptied = match &self.history {
             Some(walk) => self.chips.is_empty() && walk.draft.is_empty(),
             None => !self.has_draft(cx),
         };
         if emptied {
-            self.put_back_gone();
+            put_back_gone(&mut self.unsent);
         }
     }
 
@@ -3526,32 +3590,21 @@ impl DirectAgentView {
         slash::put_back(prompt, sent, self.transcript.meta())
     }
 
-    /// End the history walk under way, if any, any way but stepping back out of it: the draft the walk set aside goes
-    /// to the prompt history, as a draft cleared with Ctrl+C does, so sending, running a built-in, Ctrl+C over a shown
-    /// entry, an edit or a paste over a shown entry's name never loses what the user had typed before pressing Up
-    /// (R-F8PMQ). Whether a walk was under way is the answer.
-    ///
-    /// The draft keeps its completed command record only while its name is still intact, as Ctrl+C's does, so a
-    /// recalled draft sends what Tab meant and a typed `/clear` still runs Farhelm's (R-51AQN). The pick the menu lost
-    /// over it is not kept: that pick authorized nothing beyond the draft it was lost over, and the history keeps text
-    /// and its record alone. Chips stay where they are, on the view, and the history never holds them (R-1S9PD). An
-    /// empty draft adds nothing, so a walk started from an empty editor leaves no blank entry behind.
-    ///
-    /// Stepping back out ([`Self::browse`] past the newest entry, or on either arrow once the history emptied under
-    /// the walk) puts the draft back in the editor instead and never comes here, so a draft is never both in the
-    /// editor and in the history. The put-back note's own retirement is the caller's (`put_back_gone`,
-    /// [`Self::retire_put_back_if_emptied`]): this only moves the draft.
-    fn end_history_walk(&mut self) -> bool {
-        let Some(walk) = self.history.take() else {
-            return false;
-        };
-        if !walk.draft.is_empty() {
-            let completed = walk
-                .completed
-                .filter(|completed| completed.intact(&walk.draft));
-            self.cleared.push(Kept::Draft(walk.draft, completed));
-        }
-        true
+    /// Commit the replacement draft and its history and notice changes together (R-F8PMQ, R-A70GF).
+    /// Call only after the editor and chips reflect the action. For edits the menu must also have followed
+    /// the new text so the UI session keeps the right pick. Refusals and menu fills leave the walk alone.
+    /// Call even outside a walk. The view still closes the menu after clearing the editor.
+    fn end_history_walk(&mut self, exit: HistoryExit, cx: &mut Context<Self>) {
+        let empty = !self.has_draft(cx);
+        exit.apply(
+            &mut self.history,
+            &mut self.cleared,
+            &mut self.unsent,
+            &mut self.slash,
+            !self.chips.is_empty(),
+            empty,
+        );
+        self.keep_draft(cx);
     }
 
     /// Step the history walk one entry `older` or newer, starting one from the draft. Past the newest entry the draft
@@ -3572,52 +3625,20 @@ impl DirectAgentView {
         if entries.is_empty() && self.history.is_none() {
             return false;
         }
-        // With the history empty under a walk, both arms below land past the end (`entries.get` finds nothing), which
-        // is the way back to the draft.
         let newest = entries.len().saturating_sub(1);
-        let (index, draft, completed, lost) = match (self.history.take(), older) {
-            (None, false) => return false,
-            (None, true) => (
-                newest,
-                state.text(cx).to_string(),
-                self.slash.completed.take(),
-                self.slash.lost.take(),
-            ),
-            (Some(browse), true) => (
-                browse.index.min(newest).saturating_sub(1),
-                browse.draft,
-                browse.completed,
-                browse.lost,
-            ),
-            (Some(browse), false) => (
-                browse.index + 1,
-                browse.draft,
-                browse.completed,
-                browse.lost,
-            ),
+        let walk = match self.history.take() {
+            Some(walk) => walk.step(older, newest),
+            None if older => Browse {
+                index: newest,
+                draft: state.text(cx).to_string(),
+                completed: self.slash.completed.take(),
+                lost: self.slash.lost.take(),
+            },
+            None => return false,
         };
-        match entries.get(index) {
-            Some((entry, entry_completed)) => {
-                // A prompt that ran an agent's command holds its raw name; the editor shows it escaped, as Tab
-                // wrote it, whether or not the agent still advertises it (R-TVR0D), and the entry's record lets
-                // Enter send it raw again. Text the user typed in that spelling has no record and goes out as written.
-                state.set_text(entry.clone(), window, cx);
-                self.slash.completed = entry_completed.clone();
-                self.history = Some(Browse {
-                    index,
-                    draft,
-                    completed,
-                    lost,
-                });
-            }
-            None => {
-                // Back at the draft the walk started from: whatever Tab completed in it, or a pick the menu lost over
-                // it, is the pick again.
-                state.set_text(draft, window, cx);
-                self.slash.completed = completed;
-                self.slash.lost = lost;
-            }
-        }
+        let (text, history) = walk.show(&entries, &mut self.slash);
+        self.history = history;
+        state.set_text(text, window, cx);
         // A walk is not an edit, so it never opens the menu (R-51AQN); nor may a menu already registered but hidden
         // for lack of room (`slash::MENU_MIN_ROOM`) come back over the entry once there is room again.
         self.slash.close(window, cx);
@@ -3631,7 +3652,6 @@ impl DirectAgentView {
     /// user's edit reaches here (`set_text` reports none), so a draft restored on remount or shown by a history walk
     /// never opens the menu (R-51AQN).
     fn composer_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let walked = self.end_history_walk();
         self.slash.dismissed = false;
         self.slash.lost = None;
         self.clear_refusal = None;
@@ -3650,17 +3670,7 @@ impl DirectAgentView {
         {
             self.slash.highlighted = Some(completed.row_id());
         }
-        // Kept after the menu followed the edit, so the kept pick is the row the new menu shows.
-        self.keep_draft(cx);
-        // An edit during a walk makes the edited entry the draft and moves the one the walk set aside to the prompt
-        // history (R-F8PMQ). That set-aside draft held whatever was left of a put-back prompt's text, which is no
-        // longer in the editor, so only the chips can still be the prompt the note names, however much text the
-        // edited entry holds.
-        if walked && self.chips.is_empty() {
-            self.put_back_gone();
-        } else {
-            self.retire_put_back_if_emptied(cx);
-        }
+        self.end_history_walk(HistoryExit::Edit, cx);
         // The ask bar's key hints follow whether the editor holds a draft (`has_draft`). A chip's arrival or removal
         // redraws the bar too.
         cx.notify();
@@ -4040,22 +4050,14 @@ impl DirectAgentView {
         self.clear_refusal = None;
         handle.input(attachment, vec![input]);
         state.set_text("", window, cx);
-        // A built-in that ran ends a walk it was recalled in, keeping the set-aside draft in the prompt history as an
-        // edit would (R-F8PMQ); a refusal or a fill returned above, leaving the walk where it stood. The walk ends
-        // before the put-back note is judged, so the editor that counts is the one now on screen, not that draft.
-        self.end_history_walk();
-        if clear {
-            // The editor is empty now, and the chips it keeps belong to the next prompt (R-QHC43), so a note saying a
-            // handed-back prompt is back in the editor would be false over the cleared conversation, even with that
-            // prompt's chips still there. The notes naming prompts that never were in the editor stay (R-A70GF).
-            self.put_back_gone();
-        } else {
-            // A dispatched setting change empties the editor as an edit could, and `set_text` raises no change, so the
-            // note saying a handed-back prompt is back in the editor goes here unless its chips remain: they are still
-            // that prompt, and the next Enter sends them (R-A70GF). Every other note stays, as said above.
-            self.retire_put_back_if_emptied(cx);
-        }
-        self.keep_draft(cx);
+        self.end_history_walk(
+            if clear {
+                HistoryExit::Clear
+            } else {
+                HistoryExit::Setting
+            },
+            cx,
+        );
         self.follow_slash(false, window, cx);
         cx.notify();
     }
@@ -4360,20 +4362,10 @@ impl DirectAgentView {
                 .completed
                 .take()
                 .and_then(slash::Completed::fallback);
-            // A paste is an edit, so a history walk ends where it stands, the shown entry becoming the draft and the
-            // draft the walk set aside going to the prompt history, as `composer_changed` would have it (R-F8PMQ). A
-            // paste that leaves the text as it was raises no change, so this cannot wait for that, or a walked entry
-            // would be kept as the draft while the walk went on and later put the user's own draft back in the editor.
-            let walked = self.end_history_walk();
-            self.keep_draft(cx);
-            // Ending the walk moves the draft it set aside, which held whatever was left of a put-back prompt's text,
-            // to the prompt history, so with no chips left nothing in the editor is the prompt the note names, as
-            // `composer_changed` has it for an edit (R-A70GF). A paste that changes nothing raises no change to redraw
-            // the note by, so this one asks for the redraw itself (R-6A4K7).
-            if walked && self.chips.is_empty() {
-                self.put_back_gone();
-                cx.notify();
-            }
+            // Kit may drop the paste or leave the text unchanged. Neither delivers an edit callback to
+            // finish the walk or redraw a retired notice (R-51AQN, R-6A4K7).
+            self.end_history_walk(HistoryExit::Paste, cx);
+            cx.notify();
         }
     }
 
@@ -6556,5 +6548,165 @@ impl Render for DirectAgentView {
             .children(card)
             .children(self.inert.then(|| chrome::inert_scrim(cx)))
             .child(measure)
+    }
+}
+
+#[cfg(test)]
+mod history_exit_tests {
+    use super::*;
+
+    /// A recalled /clear and a typed /clear look alike. Losing the record can turn a prompt
+    /// into a command that discards the host's queue.
+    fn walk() -> Browse {
+        let (draft, completed) =
+            slash::put_back("/clear", slash::Sent::Command("clear"), &Default::default());
+        assert!(completed.is_some());
+        Browse {
+            index: 0,
+            lost: Some(slash::LostPick {
+                row: "pick".into(),
+                draft: draft.clone(),
+            }),
+            draft,
+            completed,
+        }
+    }
+
+    /// A vanished last entry must offer the same way home as Down past newest, including
+    /// the pick that keeps Enter from silently substituting another command.
+    #[test]
+    fn arrows_restore_the_whole_draft() {
+        for (older, entries) in [
+            (false, vec![("old".to_owned(), None)]),
+            (false, vec![]),
+            (true, vec![]),
+        ] {
+            let mut slash = Slash::default();
+            let draft = walk();
+            let expected = draft.kept();
+            let (text, history) = draft.step(older, 0).show(&entries, &mut slash);
+            assert!(history.is_none());
+            assert_eq!(
+                (text, slash.completed, slash.lost.map(|pick| pick.row)),
+                expected
+            );
+        }
+    }
+
+    /// Ctrl+C must make both versions reachable in order even when only their command
+    /// records distinguish them. A later edit must not save the displaced draft twice.
+    #[test]
+    fn interrupt_keeps_shown_then_displaced() {
+        let mut draft = walk();
+        let mut kept = vec![];
+        let mut slash = Slash::default();
+        slash.completed = draft.completed.take();
+        let mut history = Some(draft);
+        HistoryExit::Interrupt("/clear".into()).apply(
+            &mut history,
+            &mut kept,
+            &mut None,
+            &mut slash,
+            false,
+            true,
+        );
+        HistoryExit::Edit.apply(&mut history, &mut kept, &mut None, &mut slash, false, false);
+        assert!(matches!(kept.as_slice(),
+            [Kept::Draft(a, Some(name)), Kept::Draft(b, None)] if a == b && name.intact(a)));
+    }
+
+    /// Outside history, replacing all text in a single edit never empties the editor.
+    /// Keep that exception even when the replacement no longer resembles the returned prompt.
+    #[test]
+    fn outside_a_walk_only_emptying_the_editor_retires_the_note() {
+        let mut note = Some(Unsent::Restored {
+            why: HandedBack::Refused,
+            more: More::default(),
+        });
+        let mut kept = vec![];
+        let mut slash = Slash::default();
+        for exit in [HistoryExit::Paste, HistoryExit::Edit] {
+            exit.apply(&mut None, &mut kept, &mut note, &mut slash, false, false);
+            assert!(matches!(note, Some(Unsent::Restored { .. })));
+        }
+        HistoryExit::Edit.apply(&mut None, &mut kept, &mut note, &mut slash, false, true);
+        assert!(note.is_none());
+        assert!(kept.is_empty());
+    }
+
+    /// At paste handoff the notice can already be stale even if no edit callback follows.
+    /// Only a chip can keep it accurate. A setting leaves that chip in place, whereas
+    /// /clear gives it to the next prompt. Counts for other prompts survive either way.
+    #[test]
+    fn only_the_part_of_the_notice_about_the_editor_retires() {
+        let more = More {
+            count: 2,
+            files: 3,
+            why: None,
+        };
+        for chips in [false, true] {
+            for exit in [
+                HistoryExit::Edit,
+                HistoryExit::Paste,
+                HistoryExit::Setting,
+                HistoryExit::Interrupt("old".into()),
+                HistoryExit::Clear,
+            ] {
+                let retains = chips && !matches!(exit, HistoryExit::Clear);
+                let empty = !chips && !matches!(exit, HistoryExit::Edit | HistoryExit::Paste);
+                let mut note = Some(Unsent::Restored {
+                    why: HandedBack::Refused,
+                    more,
+                });
+                let mut history = Some(walk());
+                let mut kept = vec![];
+                exit.apply(
+                    &mut history,
+                    &mut kept,
+                    &mut note,
+                    &mut Slash::default(),
+                    chips,
+                    empty,
+                );
+                assert!(history.is_none());
+                assert!(
+                    matches!(kept.last(), Some(Kept::Draft(text, Some(name))) if name.intact(text))
+                );
+                if retains {
+                    assert!(matches!(note, Some(Unsent::Restored {more: m, ..}) if m == more));
+                } else {
+                    assert!(matches!(note, Some(Unsent::Others(m)) if m == more));
+                }
+            }
+        }
+    }
+
+    /// Sending replaces the previous notice. An empty draft adds no blank history entry,
+    /// and a stale completion cannot make edited text act as an agent command later.
+    #[test]
+    fn send_keeps_only_nonempty_text_with_valid_identity() {
+        for text in ["", "/changed"] {
+            let mut draft = walk();
+            draft.draft = text.into();
+            let mut kept = vec![];
+            let mut note = Some(Unsent::Restored {
+                why: HandedBack::CutOff,
+                more: More::default(),
+            });
+            HistoryExit::Sent.apply(
+                &mut Some(draft),
+                &mut kept,
+                &mut note,
+                &mut Slash::default(),
+                false,
+                true,
+            );
+            assert!(note.is_none());
+            if text.is_empty() {
+                assert!(kept.is_empty());
+            } else {
+                assert!(matches!(kept.as_slice(), [Kept::Draft(saved, None)] if saved == text));
+            }
+        }
     }
 }
