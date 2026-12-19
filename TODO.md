@@ -331,12 +331,6 @@ links the current step to its larger objective and goes before any assignment (`
 
 ## Plan follow-ups
 
-- **Check whether deleting a session during Restart can leave processes running.** Trace how a directly integrated agent
-  can start and then find its session deleted before Farhelm records success. Check whether the normal controls or
-  another deletion path can cause that timing. Compare terminal sessions. If reachable, test whether the agent or a
-  program it started can survive shutdown and what would clean it up. Distinguish a real race from a missing session
-  forced by a test. From plan `failed-restart-cleanup-record`. Plan: `plans/queue/restart-delete-processes.md`.
-
 - **Check and port the agent host's high-water-mark shutdown tests to the terminal host.** During the
   `agent-host-wire-compat-testing` mutation baseline (#5688, #5698, #5699), two mutants that
   `crates/terminal-host/TESTING.md` dismisses as performance-only (`replace > with >= in Host::act_on_buffered` and
