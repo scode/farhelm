@@ -1,6 +1,6 @@
 # Make direct-agent recovery failures cheap to test
 
-Status: open
+Status: finished
 
 When a connection drops, the supervisor needs to distinguish input the host never accepted, input it accepted but hasn't
 written, and input the agent already received. Make the important sequences cheap to check repeatedly without
@@ -60,3 +60,12 @@ Continue. Next TODO in Plan follow-ups
 **Test retrying `/clear` after a disconnect.** Have the first reply arrive while the user is waiting for the second
 `/clear`. Check which conversation gets the next prompt, what warning the user sees and that the late reply can’t settle
 the retry. Keep this step to tests.
+
+## Review of clear-retry-late-reply
+
+[#5750](https://github.com/scode/farhelm/pull/5750/changes) confirmed that a late reply to the first `/clear` leaves the
+prompt queued. Only the retry's reply releases it, once, to the conversation that reply names. The existing behavior
+passed. The test simulates missing output directly.
+
+Finish here. The explicit cases distinguish deliberate retries from duplicate delivery and check which queue changes
+survive a disconnect. Forcing a real host to discard output would test its storage limit separately.

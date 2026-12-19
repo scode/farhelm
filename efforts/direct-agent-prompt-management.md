@@ -1,6 +1,6 @@
 # Keep drafts safe when leaving direct-agent prompt history
 
-Status: open
+Status: finished
 
 Recalling an old prompt can displace unsent work. Every way out of history needs to settle the displaced draft exactly
 once and keep any notice about a returned prompt accurate. A new editor action shouldn't have to rediscover all the
@@ -60,3 +60,12 @@ Continue. Next TODO in Plan follow-ups
 the editor and the agent then exits. Reuse the existing rule for retiring the message that says the prompt is in the
 editor. Test that information about other prompts in history stays accurate. Cover the existing review item
 `trailing-closed-agent-leaves-put-back-note`.
+
+## Review of closed-editor-notice
+
+[#5751](https://github.com/scode/farhelm/pull/5751/changes) removes the message as soon as the editor closes. The draft
+survives and the count of other prompts in history no longer suggests pressing Up while the editor is gone.
+
+Finish here. All ways of closing the editor share that check. Farhelm can know the editor is gone before it knows which
+prompts reached the agent, so those decisions need to stay separate. A warning that names a rejected prompt or one taken
+back from the queue can still suggest Up after closure.
