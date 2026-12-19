@@ -172,7 +172,7 @@ terminal host, and the confirmed socket identifies the run. If the address is em
 session's recorded launch evidence under R-HQJ57: the record of the row's own launch generation, while that launch is
 still awaiting confirmation. The socket it names passes the socket folder check (R-9K9QQ), and its host's tag must name
 the session and that launch generation before the socket is confirmed in the row and a runtime adopts the host; the
-adopted runtime resumes from the host's checkpoint (R-650Q4), so nothing the first supervisor sent is sent again. Never
+adopted runtime resumes from the host's checkpoint (R-650Q4), so it retries only input the host never accepted. Never
 choose a stale run on uncertain evidence, scan agent hosts for a session or repeat its prompt. A supervisor that does
 not own the state directory (a handoff candidate) starts no runtime and contacts no host, since a connection would take
 the host over from the owner's. The evidence maps the runtime's view onto the ordinary liveness answers: an exit the

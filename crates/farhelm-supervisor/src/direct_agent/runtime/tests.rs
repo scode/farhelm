@@ -5095,7 +5095,7 @@ fn a_clears_setup_is_told_apart_from_other_protocol_messages() {
         gapped
             .intents
             .iter()
-            .any(|intent| intent.kind == OutboundKind::Protocol && !intent.sent),
+            .any(|intent| intent.kind == OutboundKind::Protocol && intent.delivery.waits_to_send()),
         "premise: the method-not-found answer is unsent"
     );
     let at = gapped.offset();

@@ -31,7 +31,7 @@
 //! written ones are dropped, never-accepted ones are sent again (the host
 //! never saw them, so this is no duplicate), accepted ones still being
 //! written are watched until they are (one not begun yet still counts as
-//! unsent to output lost before `Info`'s end, `Intent::unwritten_through`,
+//! unsent to output lost before `Info`'s end, [`Delivery::Inherited`],
 //! so a clear waiting on it is not given up), and one lost to a broken stdin is
 //! shown to the user as a notice, and handed to the driver to settle what
 //! waited for its answer (a clear, R-BWGME). Input changes that never
@@ -288,53 +288,79 @@ pub(crate) type DirectEventBatch = Arc<[DirectAgentOutput]>;
 
 // ---- The core ------------------------------------------------------------------
 
-/// One outbound message in the write-ahead record.
+/// What this connection knows about one message. Only its input position
+/// survives in a checkpoint. A new connection learns the rest from `Info`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Delivery {
+    /// Needs a position and a checkpoint before it can go out.
+    Unassigned,
+    /// Has a position. Sending still waits for the checkpoint and a free
+    /// input slot. On restore, reconcile this position before using it.
+    Assigned { start: u64 },
+    /// Handed to this connection, awaiting its acknowledgement.
+    Sent { start: u64 },
+    /// The host accepted this on an earlier connection. Only `Info` can
+    /// tell us when the host finishes writing it.
+    Inherited {
+        start: u64,
+        /// Output known to predate this message ends at this offset. The
+        /// host samples both positions together (`crates/agent-host/CONTRACT.md`,
+        /// R-BEYC2). If `input_written <= start`, none of the bytes before
+        /// `Info::end` can answer it. A gap ending by then ([`Core::on_gap`])
+        /// or an overlong line begun by then ([`Core::dropped_line`]) leaves
+        /// a clear waiting for its answer.
+        ///
+        /// The line's start matters because the agent writes one message
+        /// per line. It may cross the length limit much later. Interleaved
+        /// stderr can put our estimate of the start too late, so we may
+        /// give up on a clear but won't wait forever for a lost answer.
+        ///
+        /// Each reconciliation, including a deferred read on the same
+        /// core, uses its own `Info`. Once any byte has reached stdin that
+        /// sample gives no such proof. Later polls settle delivery without
+        /// revising the evidence from reconciliation.
+        unwritten_through: Option<u64>,
+    },
+}
+
+impl Delivery {
+    /// The host-lifetime input position, including while we wait for
+    /// evidence of delivery. Those bytes still occupy their range.
+    fn start(self) -> Option<u64> {
+        match self {
+            Self::Unassigned => None,
+            Self::Assigned { start } | Self::Sent { start } | Self::Inherited { start, .. } => {
+                Some(start)
+            }
+        }
+    }
+
+    /// A candidate for [`flush`] needs a position and must still be
+    /// waiting to go out on this connection.
+    fn candidate_start(self) -> Option<u64> {
+        match self {
+            Self::Assigned { start } => Some(start),
+            Self::Unassigned | Self::Sent { .. } | Self::Inherited { .. } => None,
+        }
+    }
+
+    /// Includes new messages that still need a position from [`Core::assign`].
+    fn waits_to_send(self) -> bool {
+        matches!(self, Self::Unassigned | Self::Assigned { .. })
+    }
+}
+
+/// One outbound message in the write-ahead record. An accepted checkpoint
+/// can hold a message that still needs a position on this connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Intent {
-    /// Where its `Input` starts, once assigned. Assigned only while
-    /// connected, right before the checkpoint that precedes its sending.
-    start: Option<u64>,
+    delivery: Delivery,
     bytes: Vec<u8>,
     kind: OutboundKind,
-    /// Handed to this connection (`send_input` returned): its fate comes as
-    /// an acknowledgement.
-    sent: bool,
-    /// Accepted by the host before this connection (a predecessor's, found
-    /// still unwritten at adoption): its fate comes from `Info`.
-    inherited: bool,
-    /// For an inherited intent, the output position (`Info::end`) up to
-    /// which the `Info` it was reconciled against proved none of its bytes
-    /// had reached the agent's stdin (`input_written <= start`). Input and
-    /// output positions in one `Info` are taken at the same moment
-    /// (`crates/agent-host/CONTRACT.md`, R-BEYC2), so every output byte
-    /// before this position was written before the agent could have read
-    /// the message, and no answer to it can be among them: output lost
-    /// ending at or before it ([`Core::on_gap`]), or a dropped overlong line
-    /// beginning at or before it ([`Core::dropped_line`]), counts the message
-    /// as unsent. For the line its start is what counts, wherever the host's
-    /// record boundary let the drop be noticed: the agent writes each
-    /// message as one line, so a line it began before it could read the
-    /// message is not the answer to it. The position the core has for that
-    /// start can be later than the real one (stderr between the line's
-    /// records), never earlier, so the check can only count a message as
-    /// sent that was not, which gives up on a clear rather than wedging it.
-    ///
-    /// The proof is about positions, not about which connection sent the
-    /// message, so it holds for a message this core sent on an earlier
-    /// connection too: a deferred stream read again keeps the core and
-    /// reconciles it on the new connection (module docs, "Deferring the
-    /// agent's output"). Each reconcile replaces the proof with its own
-    /// `Info`'s, which may only shorten what an earlier one proved.
-    ///
-    /// Transient, never checkpointed: a core rebuilt later reconciles
-    /// against its own `Info`. Lost output past it proves nothing (the host
-    /// may have written the message since), and is treated as before.
-    unwritten_through: Option<u64>,
     /// In a checkpoint the host accepted, so a runtime that replaces this
-    /// core still has it. Intents restored from a checkpoint are; a new one
-    /// is once the first checkpoint holding it is accepted
-    /// ([`Core::recorded_through`]). One that never was is what a
-    /// re-adoption warns about.
+    /// core still has it. A re-adoption warns about messages that never
+    /// made it into one ([`Core::recorded_through`]). This says nothing
+    /// about whether the checkpoint holds the current position.
     recorded: bool,
     /// The order intents were made in, for [`Core::recorded_through`]: a
     /// checkpoint covers exactly the intents made before its body was taken.
@@ -342,20 +368,25 @@ struct Intent {
 }
 
 impl Intent {
+    /// First position after this message, for assignment and settlement.
     fn end(&self) -> Option<u64> {
-        self.start.map(|start| start + self.bytes.len() as u64)
+        self.delivery
+            .start()
+            .map(|start| start + self.bytes.len() as u64)
     }
 
     /// Whether the agent cannot have seen this message before output
     /// position `through`: this connection has not handed it over, or it
     /// is an inherited one proved unwritten that far
-    /// ([`Self::unwritten_through`]).
+    /// ([`Delivery::Inherited`]).
     fn unsent_through(&self, through: u64) -> bool {
-        !self.sent
-            && (!self.inherited
-                || self
-                    .unwritten_through
-                    .is_some_and(|unwritten| through <= unwritten))
+        match self.delivery {
+            Delivery::Unassigned | Delivery::Assigned { .. } => true,
+            Delivery::Sent { .. } => false,
+            Delivery::Inherited {
+                unwritten_through, ..
+            } => unwritten_through.is_some_and(|unwritten| through <= unwritten),
+        }
     }
 }
 
@@ -677,7 +708,9 @@ impl Core {
 
     /// A core rebuilt from a decoded checkpoint at output `offset`, with
     /// what its driver settles on being restored
-    /// (`DirectAgentDriver::on_restored`) already applied.
+    /// (`DirectAgentDriver::on_restored`) already applied. Reconcile with
+    /// the host before replay or delivery. A saved position alone cannot
+    /// tell us whether the host accepted the message.
     pub(crate) fn restore(
         restored: Restored,
         offset: u64,
@@ -689,12 +722,11 @@ impl Core {
             .into_iter()
             .zip(0..)
             .map(|(intent, seq)| Intent {
-                start: intent.start,
+                delivery: intent
+                    .start
+                    .map_or(Delivery::Unassigned, |start| Delivery::Assigned { start }),
                 bytes: intent.bytes,
                 kind: intent.kind,
-                sent: false,
-                inherited: false,
-                unwritten_through: None,
                 recorded: true,
                 seq,
             })
@@ -965,7 +997,7 @@ impl Core {
             // assembled of it came before this piece, but output positions
             // count stderr too, so stderr written while the line was coming
             // puts its real start earlier than this. Later only errs toward
-            // giving up on an adopted clear (`Intent::unwritten_through`).
+            // giving up on an adopted clear (`Delivery::Inherited`).
             // Only read for a line this piece drops, which is never one
             // being skipped.
             let line_start = at.saturating_sub(self.stdout.partial.len() as u64);
@@ -1556,13 +1588,17 @@ impl Core {
     /// after it, none of them sent yet, lose their positions: they are given
     /// new ones, and checkpointed again, before anything else is sent.
     pub(crate) fn refused_input(&mut self, start: u64) {
-        let Some(index) = self.intents.iter().position(|i| i.start == Some(start)) else {
+        let Some(index) = self
+            .intents
+            .iter()
+            .position(|i| i.delivery.candidate_start() == Some(start))
+        else {
             return;
         };
         let intent = self.intents.remove(index).expect("just found");
         for later in &mut self.intents {
-            if !later.sent && !later.inherited {
-                later.start = None;
+            if later.delivery.waits_to_send() {
+                later.delivery = Delivery::Unassigned;
             }
         }
         self.dirty = true;
@@ -1717,12 +1753,9 @@ impl Core {
                 self.repeat_recovery_warnings.clear();
             }
             self.intents.push_back(Intent {
-                start: None,
+                delivery: Delivery::Unassigned,
                 bytes: message.bytes,
                 kind: message.kind,
-                sent: false,
-                inherited: false,
-                unwritten_through: None,
                 recorded: false,
                 seq: self.next_input_seq,
             });
@@ -1880,10 +1913,7 @@ impl Core {
         let mut kept = VecDeque::new();
         let mut lost = Vec::new();
         for mut intent in std::mem::take(&mut self.intents) {
-            intent.sent = false;
-            intent.inherited = false;
-            intent.unwritten_through = None;
-            let (Some(start), Some(end)) = (intent.start, intent.end()) else {
+            let (Some(start), Some(end)) = (intent.delivery.start(), intent.end()) else {
                 kept.push_back(intent);
                 continue;
             };
@@ -1891,23 +1921,21 @@ impl Core {
                 continue;
             }
             if start >= accepted {
-                intent.start = None;
+                intent.delivery = Delivery::Unassigned;
                 kept.push_back(intent);
             } else if end > accepted {
                 // Half accepted: never so with whole-message `Input`s, but a
                 // suffix the host never took is still the host's to get.
                 intent.bytes.drain(..(accepted - start) as usize);
-                intent.start = None;
+                intent.delivery = Delivery::Unassigned;
                 kept.push_back(intent);
             } else if info.stdin == StdinState::Closed {
                 lost.push(intent.kind);
             } else {
-                intent.inherited = true;
-                // Not one byte of it written yet: output up to `info.end`
-                // was all produced before the agent could read it.
-                if written <= start {
-                    intent.unwritten_through = Some(info.end);
-                }
+                intent.delivery = Delivery::Inherited {
+                    start,
+                    unwritten_through: (written <= start).then_some(info.end),
+                };
                 kept.push_back(intent);
             }
         }
@@ -1933,11 +1961,10 @@ impl Core {
     pub(crate) fn settle_inherited(&mut self, info: &Info) {
         let mut lost = Vec::new();
         self.intents.retain(|intent| {
-            if !intent.inherited {
+            if !matches!(intent.delivery, Delivery::Inherited { .. }) {
                 return true;
             }
-            let end = intent.end().unwrap_or(0);
-            if end <= info.input_written {
+            if intent.end().is_some_and(|end| end <= info.input_written) {
                 return false;
             }
             if info.stdin == StdinState::Closed {
@@ -1985,8 +2012,12 @@ impl Core {
         self.apply(out, 0);
     }
 
+    /// An earlier connection's input gets no acknowledgement on this one,
+    /// so [`serve`] needs to poll the host while any remains.
     pub(crate) fn has_inherited(&self) -> bool {
-        self.intents.iter().any(|intent| intent.inherited)
+        self.intents
+            .iter()
+            .any(|intent| matches!(intent.delivery, Delivery::Inherited { .. }))
     }
 
     /// Give every intent that has no position one, from `next`. Returns
@@ -1997,8 +2028,8 @@ impl Core {
         }
         let mut assigned = false;
         for intent in &mut self.intents {
-            if intent.start.is_none() {
-                intent.start = Some(next);
+            if intent.delivery == Delivery::Unassigned {
+                intent.delivery = Delivery::Assigned { start: next };
                 next += intent.bytes.len() as u64;
                 assigned = true;
             }
@@ -2013,7 +2044,7 @@ impl Core {
     pub(crate) fn has_unsent(&self) -> bool {
         self.intents
             .iter()
-            .any(|intent| !intent.sent && !intent.inherited && intent.start.is_some())
+            .any(|intent| intent.delivery.candidate_start().is_some())
     }
 
     /// Whether a message waits that this connection could send, assigned a
@@ -2022,22 +2053,25 @@ impl Core {
     pub(crate) fn waits_to_send(&self) -> bool {
         self.intents
             .iter()
-            .any(|intent| !intent.sent && !intent.inherited)
+            .any(|intent| intent.delivery.waits_to_send())
     }
 
-    /// The next assigned intent not yet sent on this connection: its
-    /// start and bytes.
+    /// The next candidate's start and bytes. [`flush`] waits for checkpoint
+    /// acceptance and the connection's permission to send.
     pub(crate) fn next_unsent(&self) -> Option<(u64, Vec<u8>)> {
         self.intents
             .iter()
-            .find(|intent| !intent.sent && !intent.inherited && intent.start.is_some())
-            .map(|intent| (intent.start.unwrap_or(0), intent.bytes.clone()))
+            .find_map(|intent| Some((intent.delivery.candidate_start()?, intent.bytes.clone())))
     }
 
     /// The intent starting at `start` was handed to the connection.
     pub(crate) fn mark_sent(&mut self, start: u64) {
-        if let Some(intent) = self.intents.iter_mut().find(|i| i.start == Some(start)) {
-            intent.sent = true;
+        if let Some(intent) = self
+            .intents
+            .iter_mut()
+            .find(|i| i.delivery.candidate_start() == Some(start))
+        {
+            intent.delivery = Delivery::Sent { start };
         }
     }
 
@@ -2208,7 +2242,7 @@ impl Core {
                     .intents
                     .iter()
                     .map(|intent| IntentV1 {
-                        start: intent.start,
+                        start: intent.delivery.start(),
                         bytes: checkpoint::base64(&intent.bytes),
                         kind: intent.kind,
                     })
