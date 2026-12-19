@@ -27,8 +27,9 @@ retired, and how the writer queues are shaped.
 - R-TEF1W: A lock on OpenSSH's expanded control path serializes sign-ins for aliases sharing that master.
 - R-1CMJN: The askpass helper reaches a 0600 socket in a private per-attempt directory; each prompt gets a fresh reply
   id, and the answer passes once, in memory, to the helper's stdout.
-- R-9242Z: The interactive command's output after the first question is discarded, because the remote exchange can echo
-  an answer back.
+- R-9242Z: For a failed host connection, show interactive SSH’s error text in the local GUI and Copy even after the
+  first question. Use the same bounds and escaping as for other SSH errors. Keep this output out of logs, persistent
+  state and agent replies. Continue discarding post-question output for other uses.
 - R-W88EW: On cancel the sign-in process group is killed before the helper's connection closes; a security-key notice
   ends when its helper exits.
 
@@ -125,9 +126,11 @@ prompt. Replies carry the answer once, in memory, back to the helper's stdout.
 
 enforced_by: review
 
-### R-9242Z: Output after the first question is discarded
+### R-9242Z: Interactive SSH errors after a question
 
-Why: the remote exchange can echo an answer back.
+For a failed host connection, show interactive SSH’s error text in the local GUI and Copy even after the first question.
+Use the same bounds and escaping as for other SSH errors. Keep this output out of logs, persistent state and agent
+replies. Continue discarding post-question output for other uses.
 
 enforced_by: review
 

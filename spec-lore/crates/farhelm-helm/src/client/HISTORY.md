@@ -29,3 +29,5 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   sign-in stays frozen across a helm restart until an explicit retry, settling the open question between P0696.2 (the
   host waits for an explicit retry) and I0294.3 (the attempt freezes until Retry or startup); a restarted helm still
   tries the host again, a known gap for a later code change; source: maintainer decision 2026-12-08
+- 2026-12-19 (R-9242Z): The maintainer approved keeping SSH’s error after a question for local display and Copy on
+  failed host connections only. Setup still discards it. Source is the host-connection-diagnostics plan.

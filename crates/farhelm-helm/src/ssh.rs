@@ -239,6 +239,9 @@ pub(crate) enum SshAccess {
 
 impl SshAccess {
     /// Prepare access before constructing a process. Only Tailscale needs a lookup and key-file write.
+    /// Keep the original error through sign-in and dialing. The host manager can downcast a failed
+    /// lookup to [`crate::diagnostic::CommandFailure`] for local display. Formatting the error for
+    /// setup, logging or an agent gives only the public reason.
     pub(crate) async fn prepare(
         kind: SshAccessKind,
         state_dir: &std::path::Path,

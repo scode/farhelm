@@ -5201,6 +5201,8 @@ async fn session_listing(
 }
 
 /// Project one host view down to what an agent is told about it.
+/// Limit connection status to the phase. The local GUI's evidence can
+/// include SSH output from after a sign-in question.
 ///
 /// A free function, not a method, so the mapping is testable without a
 /// live helm: everything interesting about it — which word the phase
@@ -5868,6 +5870,7 @@ mod tests {
             icon: Default::default(),
             color: Default::default(),
             state,
+            connection_failure: None,
             incarnation: 1,
             trash_epoch: 0,
             wake_outcome: None,
@@ -6248,6 +6251,34 @@ mod tests {
         assert_eq!(theirs.state, "unreachable-reprobing");
         assert!(!theirs.current);
         assert!(theirs.tailscale);
+    }
+
+    /// Another host can ask for the fleet listing. The same row must carry
+    /// SSH's error to the GUI and only the phase to that agent.
+    #[farhelm_testtrace::test]
+    fn agent_discovery_omits_private_connection_failures() {
+        let mut view = host_view(
+            2,
+            "builder",
+            "ssh",
+            HostStateView::Unreachable {
+                cause: "transport-failure".into(),
+                last_error: "no route".into(),
+            },
+        );
+        view.connection_failure = Some(farhelm_proto::ui_channel::ConnectionFailure {
+            detail: "private-ssh-error".into(),
+        });
+        let gui = serde_json::to_value(&view).unwrap();
+        assert_eq!(gui["connection_failure"]["detail"], "private-ssh-error");
+        let decoded: HostView = serde_json::from_value(gui).unwrap();
+        assert_eq!(decoded.connection_failure, view.connection_failure);
+        assert!(!format!("{view:?}").contains("private-ssh-error"));
+
+        let agent = serde_json::to_value(agent_host(&view, 1)).unwrap();
+        assert_eq!(agent["state"], "unreachable-reprobing");
+        assert!(agent.get("connection_failure").is_none());
+        assert!(!agent.to_string().contains("private-ssh-error"));
     }
 
     /// Spec: a session's `agent` label is the supervisor-recorded agent

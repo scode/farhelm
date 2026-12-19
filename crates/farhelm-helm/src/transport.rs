@@ -1,6 +1,7 @@
 //! Host transports connect actors to local sockets and routed child processes.
 
-use crate::access::{HostAccess, RemoteRoute};
+use crate::access::{HostAccess, ProcessCommand, RemoteRoute};
+use crate::diagnostic::CommandFailure;
 use crate::store::{HelmStore, HostId, HostRow};
 use anyhow::Context as _;
 use std::{
@@ -388,12 +389,19 @@ impl HostTransport for SystemTransport {
                         .stderr(Stdio::piped())
                         .kill_on_drop(true)
                         .spawn()
-                        .context("spawning the supervisor connection process")?;
+                        .map_err(|error| {
+                            dial_command(&lowered, false, None, &[])
+                                .with_cause(&error.to_string())
+                                .with_message(format!(
+                                    "spawning the supervisor connection process: {error}"
+                                ))
+                        })?;
                     let mut connection = process_connection(
                         child,
                         host.id,
                         route.destination().to_string(),
                         ProcessRoute::for_route(route),
+                        Some(lowered),
                     );
                     if let Some(crate::ssh::SshAccess::Tailscale(peer)) = prepared {
                         connection.tailscale_peer = Some(Box::new(peer));
@@ -467,6 +475,29 @@ impl HostTransport for SystemTransport {
 /// without it rather than holding up a suspension or a removal.
 const RELEASE_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Only the supervisor dial uses this projection. Its argv contains paths to
+/// keys, never key material. Setup and credential delivery have other contracts.
+fn dial_command(
+    command: &ProcessCommand,
+    ssh_started: bool,
+    status: Option<ExitStatus>,
+    stdout: &[u8],
+) -> CommandFailure {
+    CommandFailure::new(
+        "Connecting to the supervisor",
+        ssh_started,
+        command.program.as_os_str(),
+        &command
+            .args
+            .iter()
+            .map(std::ffi::OsString::from)
+            .collect::<Vec<_>>(),
+        status,
+        &[],
+        stdout,
+    )
+}
+
 /// Keep the process alive through either an active reader or failure diagnosis.
 ///
 /// No detached task owns or waits for the child. Dropping the last anchor
@@ -486,8 +517,43 @@ impl Drop for ProcessLifetime {
 /// The reader keeps successful connections alive after the actor drops its
 /// diagnostics owner. Failure diagnosis temporarily holds the other anchor.
 struct ProcessChannel {
-    stdout: tokio::process::ChildStdout,
+    stdout: Option<tokio::process::ChildStdout>,
+    capture: Option<Arc<Mutex<DialOutput>>>,
     _lifetime: Arc<ProcessLifetime>,
+}
+
+/// A wrapper can print a diagnostic on the protocol pipe and exit successfully.
+/// Stop at the first NUL, even after a banner. The frame prefix and ceiling
+/// (R-0V1J5, R-069ZK) make that the latest safe stopping point.
+/// One extra byte lets the display distinguish a full excerpt from a cut one.
+#[derive(Default)]
+struct DialOutput {
+    text: Vec<u8>,
+    remaining: Option<tokio::process::ChildStdout>,
+}
+
+impl DialOutput {
+    const LIMIT: usize = 1024 + 1;
+
+    /// Return whether more bytes could still contribute to the excerpt.
+    fn append(&mut self, bytes: &[u8]) -> bool {
+        const _: () = assert!(farhelm_proto::MAX_FRAME_LEN < 1 << 24);
+        let prefix = bytes.split(|b| *b == 0).next().unwrap_or_default();
+        self.text
+            .extend(prefix.iter().take(Self::LIMIT - self.text.len()));
+        prefix.len() == bytes.len() && self.text.len() < Self::LIMIT
+    }
+}
+
+impl Drop for ProcessChannel {
+    fn drop(&mut self) {
+        // The hello write can fail before we read anything. Or the frame
+        // decoder may reject the first four text bytes before the rest arrive.
+        // Hand the pipe to the existing bounded settle, never a second reader.
+        if let Some(capture) = &self.capture {
+            capture.lock().expect("dial stdout").remaining = self.stdout.take();
+        }
+    }
 }
 
 impl AsyncRead for ProcessChannel {
@@ -496,7 +562,20 @@ impl AsyncRead for ProcessChannel {
         cx: &mut std::task::Context<'_>,
         buf: &mut tokio::io::ReadBuf<'_>,
     ) -> std::task::Poll<std::io::Result<()>> {
-        Pin::new(&mut self.stdout).poll_read(cx, buf)
+        let start = buf.filled().len();
+        let result = Pin::new(self.stdout.as_mut().expect("reader owns stdout")).poll_read(cx, buf);
+        if let Some(capture) = &self.capture
+            && buf.filled().len() > start
+        {
+            let more = capture
+                .lock()
+                .expect("dial stdout")
+                .append(&buf.filled()[start..]);
+            if !more {
+                self.capture = None;
+            }
+        }
+        result
     }
 }
 
@@ -546,6 +625,16 @@ impl ProcessRoute {
             } => Self::NestedSsh {
                 destination: destination.clone(),
             },
+        }
+    }
+
+    /// Whether this route's process is, or runs through, an SSH client.
+    /// Exhaustive so that a new route has to decide what a failed dial on
+    /// it says about SSH, instead of silently counting as SSH (R-48XTJ).
+    fn runs_ssh(&self) -> bool {
+        match self {
+            Self::DirectSsh | Self::NestedSsh { .. } => true,
+            Self::LocalPodman => false,
         }
     }
 }
@@ -614,9 +703,27 @@ pub(crate) struct SshSnapshot {
     pub session_refusal: Option<SshStderrLine>,
     pub connected_marker_seen: bool,
     pub stderr_tail: Vec<SshStderrLine>,
+    pub earlier_lines_omitted: bool,
     pub stderr_eof: bool,
     pub stderr_read_failed: bool,
     pub exit: Option<SshExit>,
+}
+
+impl SshSnapshot {
+    /// Sign-in has no supervisor diagnosis to carry its tail. Apply the
+    /// same display cap before escaping and flag evicted lines as well.
+    pub(crate) fn diagnostic_stderr(&self) -> (Vec<u8>, bool) {
+        let mut bytes = Vec::new();
+        let mut truncated = self.earlier_lines_omitted;
+        for (index, line) in self.stderr_tail.iter().enumerate() {
+            if index > 0 {
+                bytes.push(b'\n');
+            }
+            bytes.extend(line.bytes.iter().take(128));
+            truncated |= line.truncated || line.bytes.len() > 128;
+        }
+        (bytes, truncated)
+    }
 }
 
 /// Read-only observations can outlive the attempt without keeping SSH alive.
@@ -642,6 +749,7 @@ struct SshState {
     process_route: ProcessRoute,
     session_refusal: Option<SshStderrLine>,
     complete: VecDeque<SshStderrLine>,
+    earlier_lines_omitted: bool,
     pending: Vec<u8>,
     pending_truncated: bool,
     connected_marker_seen: bool,
@@ -670,6 +778,7 @@ impl SshObservation {
                 truncated: state.pending_truncated,
             });
         }
+        let earlier_lines_omitted = state.earlier_lines_omitted || tail.len() > 2;
         if tail.len() > 2 {
             tail.remove(0);
         }
@@ -678,6 +787,7 @@ impl SshObservation {
             session_refusal: state.session_refusal.clone(),
             connected_marker_seen: state.connected_marker_seen,
             stderr_tail: tail,
+            earlier_lines_omitted,
             stderr_eof: state.stderr_eof,
             stderr_read_failed: state.stderr_read_failed,
             exit: state.exit.clone(),
@@ -716,6 +826,7 @@ impl SshObservation {
                 state.complete.push_back(line.clone());
                 if state.complete.len() > 2 {
                     state.complete.pop_front();
+                    state.earlier_lines_omitted = true;
                 }
                 diagnostic_lines.push(line);
             }
@@ -744,6 +855,7 @@ impl SshObservation {
             state.complete.push_back(line.clone());
             if state.complete.len() > 2 {
                 state.complete.pop_front();
+                state.earlier_lines_omitted = true;
             }
             line
         });
@@ -764,9 +876,56 @@ impl SshObservation {
 pub struct SshDiagnostics {
     lifetime: Arc<ProcessLifetime>,
     observation: SshObservation,
+    command: Option<Arc<ProcessCommand>>,
+    output: Arc<Mutex<DialOutput>>,
 }
 
 impl SshDiagnostics {
+    /// The manager already includes stderr in the diagnosis with the
+    /// applicable remote remedy. Add only the private command evidence.
+    pub(crate) fn command_failure(&self) -> Option<CommandFailure> {
+        let command = self.command.as_ref()?;
+        let snapshot = self.snapshot();
+        let status = match snapshot.exit {
+            Some(SshExit::Status(status)) => Some(status),
+            _ => None,
+        };
+        let output = self.output.lock().expect("dial stdout");
+        let failure = dial_command(
+            command,
+            snapshot.process_route.runs_ssh(),
+            status,
+            &output.text,
+        );
+        Some(if snapshot.earlier_lines_omitted {
+            failure.stderr_truncated()
+        } else {
+            failure
+        })
+    }
+
+    /// Text can cause a frame error before the child has finished writing.
+    /// Give it the same settle window as EOF without classifying the exit.
+    pub(crate) fn unexpected_stdout(&self) -> bool {
+        !self.output.lock().expect("dial stdout").text.is_empty()
+    }
+
+    /// Read only after the protocol reader relinquishes the pipe, and
+    /// publish each chunk so the outer deadline can snapshot a partial line.
+    async fn finish_stdout(&self) {
+        use tokio::io::AsyncReadExt as _;
+
+        let Some(mut stdout) = self.output.lock().expect("dial stdout").remaining.take() else {
+            return;
+        };
+        let mut buf = [0; DialOutput::LIMIT];
+        while let Ok(n) = stdout.read(&mut buf).await {
+            if n == 0 || !self.output.lock().expect("dial stdout").append(&buf[..n]) {
+                break;
+            }
+        }
+    }
+
     /// Retain historical evidence without retaining a process lifetime.
     pub fn observation(&self) -> SshObservation {
         self.observation.clone()
@@ -787,13 +946,13 @@ impl SshDiagnostics {
         self.observation.snapshot()
     }
 
-    /// Wait for natural child exit and stderr completion under one allowance.
+    /// Wait for natural child exit and both pipes under one allowance.
     ///
     /// Only early transport failures use this; the actor's unchanged whole
     /// attempt deadline surrounds it. A deadline expiry snapshots immediately.
     /// Cancellation of `Child::wait` leaves ownership here for kill-on-drop.
     pub(crate) async fn settle(&self) -> SshSnapshot {
-        let _ = tokio::time::timeout(Duration::from_secs(2), async {
+        let settle_child = async {
             if self.observation.snapshot().exit.is_none() {
                 let result = self.lifetime.child.lock().await.wait().await;
                 self.observation.record_exit(match result {
@@ -811,6 +970,9 @@ impl SshDiagnostics {
                 }
                 finished.await;
             }
+        };
+        let _ = tokio::time::timeout(Duration::from_secs(2), async {
+            tokio::join!(settle_child, self.finish_stdout());
         })
         .await;
         self.snapshot()
@@ -838,6 +1000,7 @@ fn process_connection(
     host: HostId,
     destination: String,
     process_route: ProcessRoute,
+    command: Option<ProcessCommand>,
 ) -> TransportConnection {
     let stdout = child.stdout.take().expect("piped stdout");
     let stdin = child.stdin.take().expect("piped stdin");
@@ -859,10 +1022,12 @@ fn process_connection(
         child: tokio::sync::Mutex::new(child),
         stderr_task: stderr_task.abort_handle(),
     });
+    let output = Arc::new(Mutex::new(DialOutput::default()));
     TransportConnection {
         io: (
             Box::new(ProcessChannel {
-                stdout,
+                stdout: Some(stdout),
+                capture: Some(output.clone()),
                 _lifetime: lifetime.clone(),
             }),
             Box::new(stdin),
@@ -870,6 +1035,8 @@ fn process_connection(
         ssh: Some(SshDiagnostics {
             lifetime,
             observation,
+            command: command.map(Arc::new),
+            output,
         }),
         tailscale_peer: None,
     }
@@ -1183,6 +1350,73 @@ mod tests {
         }
     }
 
+    /// A frame decoder can reject four bytes before the rest of the
+    /// wrapper's message arrives. A failed hello write can skip even those.
+    /// Both cases must retain the unexpected text, stopping at the first
+    /// frame, and record a successful exit without claiming a good hello.
+    #[farhelm_testtrace::test]
+    async fn failed_dial_keeps_text_but_never_the_following_frame() {
+        for read_prefix in [true, false] {
+            let (directory, program) = fake_ssh(
+                r"printf 'Unexpected wrapper failure\000\000\000\016\000\000\000\000\000sensitive'",
+            );
+            let transport = SystemTransport::with_ssh_program(directory.path(), program);
+            let connection = transport.connect(&ssh_row()).await.unwrap();
+            let diagnostics = connection.ssh.unwrap();
+            let (mut reader, _writer) = connection.io;
+            if read_prefix {
+                let mut prefix = [0; 4];
+                reader.read_exact(&mut prefix).await.unwrap();
+                assert_eq!(&prefix, b"Unex");
+                assert!(diagnostics.unexpected_stdout());
+            }
+            drop(reader);
+            diagnostics.settle().await;
+            let failure = diagnostics.command_failure().unwrap();
+            let detail = failure.detail();
+            assert!(detail.contains("Unexpected wrapper failure"));
+            assert!(!detail.contains("sensitive"));
+            assert!(detail.contains("Exit status: 0"));
+            assert!(detail.contains("ssh-fixture"));
+            assert!(detail.contains("BatchMode=yes"));
+        }
+    }
+
+    /// Even a fragmented header must permanently rule out capturing frame
+    /// contents. Conversely a newline-free banner cannot grow the excerpt.
+    #[farhelm_testtrace::test]
+    fn dial_stdout_stops_at_a_frame_or_the_excerpt_bound() {
+        let mut output = DialOutput::default();
+        assert!(!output.append(&[0]));
+        assert!(output.text.is_empty());
+        let mut output = DialOutput::default();
+        assert!(!output.append(&[b'x'; 4096]));
+        assert_eq!(output.text.len(), 1025);
+    }
+
+    /// argv belongs only in local evidence, including when the executable
+    /// never starts and there is no process observation to attach it to.
+    #[farhelm_testtrace::test]
+    async fn missing_dial_program_keeps_private_command_evidence() {
+        let directory = tempfile::tempdir_in("/tmp").unwrap();
+        let transport = SystemTransport::with_ssh_program(
+            directory.path(),
+            directory.path().join("missing-ssh"),
+        );
+        let Err(error) = transport.connect(&ssh_row()).await else {
+            panic!("unexpectedly opened the missing executable");
+        };
+        assert!(!format!("{error:#}").contains("missing-ssh"));
+        let failure = error.downcast_ref::<CommandFailure>().unwrap();
+        assert!(failure.detail().contains("missing-ssh"));
+        assert!(
+            failure
+                .detail()
+                .contains(&std::io::Error::from_raw_os_error(libc::ENOENT).to_string())
+        );
+        assert!(failure.detail().contains("BatchMode=yes"));
+    }
+
     /// stdout may close before the final stderr and natural status. Keeping
     /// diagnostics after the read half drops must preserve that late evidence.
     #[farhelm_testtrace::test]
@@ -1256,7 +1490,8 @@ mod tests {
             .spawn()
             .unwrap();
         let pid = child.id().unwrap();
-        let connection = process_connection(child, 1, "fixture".into(), ProcessRoute::DirectSsh);
+        let connection =
+            process_connection(child, 1, "fixture".into(), ProcessRoute::DirectSsh, None);
         let ((reader, writer), diagnostics) = (connection.io, connection.ssh.unwrap());
         tokio::time::timeout(Duration::from_secs(5), diagnostics.wait_connected())
             .await
@@ -1284,7 +1519,8 @@ mod tests {
             .kill_on_drop(true)
             .spawn()
             .unwrap();
-        let connection = process_connection(child, 1, "fixture".into(), ProcessRoute::DirectSsh);
+        let connection =
+            process_connection(child, 1, "fixture".into(), ProcessRoute::DirectSsh, None);
         let diagnostics = connection.ssh.unwrap();
         let snapshot = diagnostics.settle().await;
         assert!(snapshot.stderr_eof);
@@ -1321,6 +1557,8 @@ mod tests {
             observation.clone(),
         ));
         let diagnostics = SshDiagnostics {
+            command: None,
+            output: Default::default(),
             lifetime: Arc::new(ProcessLifetime {
                 child: tokio::sync::Mutex::new(child),
                 stderr_task: task.abort_handle(),

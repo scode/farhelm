@@ -23,6 +23,16 @@ tag = "permanent"
 reason = "stays in crates/farhelm-helm/src"
 
 [[owns]]
+path = "crates/farhelm-helm/src/diagnostic.rs"
+tag = "permanent"
+reason = "Shared formatting for connection failures from the transport, environment probes and host manager."
+
+[[owns]]
+path = "crates/farhelm-helm/src/connection_failure.json"
+tag = "permanent"
+reason = "The helm produces this example of the diagnostic the GUI renders."
+
+[[owns]]
 path = "crates/farhelm-helm/src/feed.rs"
 tag = "permanent"
 reason = "stays in crates/farhelm-helm/src"

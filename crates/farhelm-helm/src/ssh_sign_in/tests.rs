@@ -1,4 +1,4 @@
-//! The real local process and socket lifetime, with the remote side of SSH replaced by a pipe that stays open.
+//! Real local process and socket lifetimes, with a stand-in for the SSH client.
 
 use super::*;
 use std::os::unix::process::ExitStatusExt as _;
@@ -34,7 +34,7 @@ async fn cancellation_kills_the_owned_process_and_revokes_the_question() {
         child.try_wait().unwrap().is_none(),
         "the counterpart must be alive when the prompt is installed"
     );
-    let mut process = InteractiveChild::new(child);
+    let mut process = InteractiveChild::new(child, true);
     let questions = Questions::default();
     let events = Arc::new(crate::feed::FleetEvents::new());
     let mut changed = events.subscribe();
@@ -115,7 +115,7 @@ async fn a_silent_peer_expires_without_a_sign_in_question() {
         child.try_wait().unwrap().is_none(),
         "premise: the child is live"
     );
-    let mut process = InteractiveChild::new(child);
+    let mut process = InteractiveChild::new(child, true);
     let questions = Questions::default();
     let error = process
         .run(
@@ -137,4 +137,282 @@ async fn a_silent_peer_expires_without_a_sign_in_question() {
         process.cancel().await.unwrap().signal(),
         Some(libc::SIGKILL)
     );
+}
+
+/// Exercise the real inspection, interactive process and final socket check.
+/// The stand-in speaks the same askpass framing as the setup tests, so a
+/// synthetic echo must have made the round trip through the helper socket.
+async fn sign_in_fixture(mode: &str, attempt: Attempt) -> anyhow::Result<()> {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let program = dir.path().join("ssh");
+    std::fs::write(
+        &program,
+        r#"#!/usr/bin/env python3
+import os
+from pathlib import Path
+import socket
+import struct
+import sys
+
+root = Path(__file__).parent
+mode = (root / "mode").read_text()
+if "-O" in sys.argv:
+    if not (root / "ran").exists():
+        print("expected absence", file=sys.stderr)
+        sys.exit(255)
+    if mode == "recovered":
+        sys.exit(0)
+    print("final socket failure", file=sys.stderr)
+    sys.exit(255)
+if "-G" in sys.argv:
+    if mode == "config":
+        print("proxycommand private-config")
+    elif mode == "wrapper":
+        print("Port 22 is blocked by policy")
+        print("Port 2222")
+        print("unfamiliar configuration error")
+    elif mode == "capitalized":
+        print("Host key verification failed.")
+        print("ProxyCommand=proxy --token private-config")
+        print("host private-config")
+        print("user private-config")
+        print("SetEnv TOKEN=private-config")
+        print("User authentication failed.")
+    elif mode == "mixed":
+        print("unexpected wrapper message")
+        print("user private-config")
+        print("futuredirective private-config")
+        print("proxycommand private-config")
+        print("unfamiliar configuration error")
+    else:
+        print(f"controlpath {root}/master")
+    sys.exit(0)
+
+assert sys.argv[-1] == "true" and "BatchMode=no" in sys.argv
+(root / "ran").touch()
+if mode == "early":
+    print("before the question", file=sys.stderr)
+    sys.exit(255)
+if mode == "early-exit":
+    print("x" * 200, file=sys.stderr)
+    print("wrapper output")
+    sys.exit(75)
+with socket.socket(socket.AF_UNIX) as connection:
+    connection.connect(os.environ["FARHELM_SSH_ASKPASS_SOCKET"])
+    connection.sendall(struct.pack("!BH", 0, 5) + b"Code:")
+    with connection.makefile("rb") as response:
+        size = struct.unpack("!H", response.read(2))[0]
+        answer = response.read(size)
+        assert answer == b"fixture-code"
+if mode == "silent":
+    sys.exit(255)
+if mode == "echo":
+    print(answer.decode(), file=sys.stderr)
+if mode == "lost-client":
+    Path(__file__).unlink()
+print("unrelated\x1berror", file=sys.stderr)
+print("wrapper output")
+sys.exit(0 if mode == "missing" else 75)
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::write(dir.path().join("mode"), mode).unwrap();
+    let questions = Arc::new(Questions::default());
+    let events = Arc::new(crate::feed::FleetEvents::new());
+    let mut changed = events.subscribe();
+    questions.publish_to(events);
+    let relay = SignIn::new(
+        dir.path().into(),
+        "/bin/true".into(),
+        Arc::clone(&questions),
+    );
+    let mut on_question = |_: bool| {};
+    let run = relay.establish(
+        &program,
+        "fixture.invalid",
+        SignInAccess::Resolve(ssh::SshAccessKind::UserConfig),
+        &attempt,
+        TEST_WAIT,
+        &mut on_question,
+    );
+    tokio::pin!(run);
+    if !matches!(
+        mode,
+        "early" | "early-exit" | "config" | "wrapper" | "mixed" | "capitalized"
+    ) {
+        tokio::select! {
+            result = &mut run => panic!("SSH ended before asking: {result:?}"),
+            ready = timeout(TEST_WAIT * 2, changed.changed()) => ready.unwrap().unwrap(),
+        }
+        let shown = questions.list();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].prompt, "Code:");
+        if mode == "expire" {
+            // Advance only while the stand-in is blocked waiting for
+            // us. Process launch and teardown use the real clock.
+            tokio::time::pause();
+            tokio::time::advance(QUESTION_LIFETIME + Duration::from_secs(1)).await;
+            tokio::time::resume();
+        } else {
+            let answer = if mode == "cancel" {
+                Answer::Cancel
+            } else {
+                Answer::Send("fixture-code".into())
+            };
+            assert_eq!(
+                questions.reply(&shown[0].id, answer),
+                axum::http::StatusCode::NO_CONTENT
+            );
+        }
+    }
+    timeout(TEST_WAIT * 2, run)
+        .await
+        .expect("SSH fixture and question must finish")
+}
+
+/// A local diagnostic can include an echo from SSH. The ordinary error must
+/// stay safe to report, and setup must discard the same post-question bytes.
+#[farhelm_testtrace::test(flavor = "current_thread")]
+async fn only_the_failed_host_connection_keeps_an_ssh_echo() {
+    for mode in [
+        "echo",
+        "unrelated",
+        "silent",
+        "cancel",
+        "expire",
+        "missing",
+        "lost-client",
+    ] {
+        let error = sign_in_fixture(mode, Attempt::for_sessions(17, false))
+            .await
+            .unwrap_err();
+        assert!(error.is::<SignInNeeded>());
+        let detail = error.downcast_ref::<CommandFailure>().unwrap().detail();
+        assert!(detail.contains("SSH sign-in"));
+        assert!(!detail.contains("expected absence"));
+        assert_eq!(detail.contains("fixture-code"), mode == "echo");
+        for public in [
+            format!("{error:#}"),
+            format!("{error:?}"),
+            format!("{error:#?}"),
+        ] {
+            assert!(!public.contains("fixture-code"));
+            assert!(!public.contains("unrelated"));
+            assert!(!public.contains("wrapper output"));
+        }
+        match mode {
+            "cancel" => assert!(detail.contains("cancelled")),
+            "expire" => assert!(detail.contains("question expired")),
+            "silent" => assert!(detail.contains("Exit status: 255")),
+            "lost-client" => {
+                // Losing the executable before the final check must not
+                // erase the earlier child's result or lift the freeze.
+                assert!(detail.contains("Exit status: 75"));
+                assert!(detail.contains("unrelated"));
+                assert!(detail.contains("Checking the shared SSH connection"));
+                assert!(detail.contains("-O"));
+            }
+            "missing" => {
+                assert!(detail.contains("Exit status: 0"));
+                assert!(detail.contains("final socket failure"));
+                assert!(detail.contains("Exit status: 255"));
+            }
+            _ => {
+                assert!(detail.contains("Exit status: 75"));
+                assert!(detail.contains("unrelated"));
+                assert!(!detail.contains('\x1b'));
+                assert!(detail.contains("wrapper output"));
+                assert!(!detail.contains("final socket failure"));
+            }
+        }
+    }
+    let setup = sign_in_fixture(
+        "echo",
+        Attempt::for_host(17, SharedConnection::Provisioning),
+    )
+    .await
+    .unwrap_err();
+    assert!(setup.is::<SignInNeeded>());
+    assert!(!setup.is::<CommandFailure>());
+    assert!(!setup.is::<BeforeQuestion>());
+}
+
+/// An authenticated master wins even when the remote refuses the throwaway
+/// command. A failure before asking still uses the ordinary retry ladder.
+#[farhelm_testtrace::test]
+async fn a_live_master_supersedes_a_failed_ssh_command() {
+    sign_in_fixture("recovered", Attempt::for_sessions(17, false))
+        .await
+        .unwrap();
+    let error = sign_in_fixture("early", Attempt::for_sessions(17, false))
+        .await
+        .unwrap_err();
+    assert!(error.is::<BeforeQuestion>());
+    assert!(!error.is::<SignInNeeded>());
+    let detail = error.downcast_ref::<CommandFailure>().unwrap().detail();
+    assert!(detail.contains("before the question"));
+    assert!(detail.contains("Exit status: 255"));
+}
+
+/// The manager prints the entire public error chain. Command evidence
+/// must neither duplicate its message nor attribute a cut to the wrong pipe.
+#[farhelm_testtrace::test]
+async fn an_early_exit_keeps_one_public_error_and_marks_the_cut_stream() {
+    let error = sign_in_fixture("early-exit", Attempt::for_sessions(17, false))
+        .await
+        .unwrap_err();
+    let status = ExitStatus::from_raw(75 << 8);
+    assert_eq!(
+        format!("{error:#}"),
+        format!("the SSH sign-in command exited with {status}")
+    );
+    let detail = error.downcast_ref::<CommandFailure>().unwrap().detail();
+    assert!(detail.contains("wrapper output"));
+    assert!(detail.contains("stderr [truncated]"));
+}
+
+/// An unsuccessful config lookup can include wrapper prose or a partial
+/// configuration. A missing control path never makes the latter safe to copy,
+/// and lowercase wrapper text on either side of the dump is still evidence.
+#[farhelm_testtrace::test]
+async fn configuration_is_not_an_ssh_error_excerpt() {
+    let setup = sign_in_fixture(
+        "config",
+        Attempt::for_host(17, SharedConnection::Provisioning),
+    )
+    .await
+    .unwrap_err();
+    assert!(!setup.is::<CommandFailure>());
+    assert_eq!(format!("{setup:#}"), "SSH did not report a shared socket");
+    for mode in ["config", "wrapper", "mixed", "capitalized"] {
+        let error = sign_in_fixture(mode, Attempt::for_sessions(17, false))
+            .await
+            .unwrap_err();
+        let detail = error.downcast_ref::<CommandFailure>().unwrap().detail();
+        assert!(detail.contains("-G"));
+        assert!(detail.contains("Exit status: 0"));
+        assert!(!detail.contains("private-config"));
+        assert!(!detail.contains("Port 2222"));
+        assert_eq!(
+            detail.contains("Port 22 is blocked by policy"),
+            mode == "wrapper"
+        );
+        assert_eq!(
+            detail.contains("unfamiliar configuration error"),
+            matches!(mode, "wrapper" | "mixed")
+        );
+        assert_eq!(
+            detail.contains("Host key verification failed."),
+            mode == "capitalized"
+        );
+        assert_eq!(
+            detail.contains("User authentication failed."),
+            mode == "capitalized"
+        );
+        assert_eq!(
+            detail.contains("unexpected wrapper message"),
+            mode == "mixed"
+        );
+    }
 }

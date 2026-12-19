@@ -2467,6 +2467,7 @@ impl EnvironmentProvider for HookGate {
     ) -> Result<EnvironmentStatus, StatusUnanswered> {
         Err(StatusUnanswered(
             "fixture asks the supervisor directly".into(),
+            None,
         ))
     }
 

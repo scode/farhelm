@@ -4,7 +4,9 @@
 //! therefore uses this helm's labels and canonical identities. An unanswered
 //! create retains its row/name; a retry never removes possible session work.
 
-use super::podman_probe::{CONTAINER_PLACE_UNVERIFIED, PodmanPlaces, ReadyPlace};
+use super::podman_probe::{
+    CONTAINER_PLACE_UNVERIFIED, Check, Observation, PodmanPlaces, ReadyPlace,
+};
 use super::recipes::{BuiltImage, PreparedImage, Recipe};
 use super::*;
 use crate::access::{BaseRoute, ContainerUser, RemoteCommand, RemoteRoute};
@@ -267,7 +269,8 @@ impl Podman {
         place: impl Into<PlaceTarget<'a>> + Send,
         args: Vec<String>,
         bound: Duration,
-    ) -> anyhow::Result<CommandResult> {
+        check: Option<Check>,
+    ) -> anyhow::Result<Observation<CommandResult>> {
         let place = place.into();
         let (_, route, ready) = self.place(place).await?;
         let mut argv = vec![
@@ -278,10 +281,35 @@ impl Podman {
                 .to_owned(),
         ];
         argv.extend(args);
-        self.0
-            .places
-            .command(&route, &argv, place.identity, bound)
-            .await
+        self.observe(place, &route, &argv, bound, check).await
+    }
+
+    /// Only connection checks need a private diagnostic. The commands
+    /// used to create and build resources keep their existing failure paths.
+    async fn observe(
+        &self,
+        place: PlaceTarget<'_>,
+        route: &BaseRoute,
+        argv: &[String],
+        bound: Duration,
+        check: Option<Check>,
+    ) -> anyhow::Result<Observation<CommandResult>> {
+        match check {
+            Some(check) => {
+                self.0
+                    .places
+                    .observe(route, argv, place.identity, bound, check)
+                    .await
+            }
+            None => Ok(Observation {
+                value: self
+                    .0
+                    .places
+                    .command(route, argv, place.identity, bound)
+                    .await?,
+                evidence: None,
+            }),
+        }
     }
 
     /// Only a zero exit is a successful mutation or observation. Existence
@@ -292,7 +320,12 @@ impl Podman {
         args: Vec<String>,
         bound: Duration,
     ) -> anyhow::Result<String> {
-        let output = self.command(place, args, bound).await?;
+        let output = self.command(place, args, bound, None).await?.value;
+        Self::required_text(output)
+    }
+
+    /// Check the exit before interpreting any of the reply as Podman data.
+    fn required_text(output: CommandResult) -> anyhow::Result<String> {
         anyhow::ensure!(
             output.code == Some(0),
             "container command failed (status {:?}): {}",
@@ -309,16 +342,17 @@ impl Podman {
                 place,
                 vec![kind.into(), "exists".into(), "--".into(), id.into()],
                 COMMAND,
+                (kind == "container").then_some(Check::Exists),
             )
             .await?;
-        match (output.code, output.signal) {
+        output.validate(|output| match (output.code, output.signal) {
             (Some(0), None) => Ok(true),
             (Some(1), None) => Ok(false),
             _ => anyhow::bail!(
                 "Podman could not establish {kind} existence: {}",
                 crate::tensorlake::shell::shown(&output.stderr)
             ),
-        }
+        })
     }
 
     /// An inspect failure never proves absence. Canonical IDs are validated
@@ -331,8 +365,8 @@ impl Podman {
         if !self.exists(place, "container", id).await? {
             return Ok(None);
         }
-        let text = self
-            .require(
+        let result = self
+            .command(
                 place,
                 vec![
                     "container".into(),
@@ -343,36 +377,40 @@ impl Podman {
                     id.into(),
                 ],
                 COMMAND,
+                Some(Check::Inspect),
             )
             .await?;
-        let item: serde_json::Value = serde_json::from_str(&text)?;
-        let observed = item["Id"]
-            .as_str()
-            .context("Podman returned no container ID")?
-            .to_owned();
-        canonical(&observed)?;
-        let name = item["Name"]
-            .as_str()
-            .context("Podman returned no container name")?
-            .trim_start_matches('/')
-            .to_owned();
-        anyhow::ensure!(
-            if canonical(id).is_ok() {
-                observed == id
-            } else {
-                name == id
-            },
-            "Podman inspection returned a different container identity; it was left untouched"
-        );
-        Ok(Some(ContainerInfo {
-            id: observed,
-            name,
-            status: item["Status"]
+        result.validate(|output| {
+            let text = Self::required_text(output)?;
+            let item: serde_json::Value = serde_json::from_str(&text)?;
+            let observed = item["Id"]
                 .as_str()
-                .context("Podman returned no container state")?
-                .into(),
-            labels: serde_json::from_value(item["Labels"].clone()).unwrap_or_default(),
-        }))
+                .context("Podman returned no container ID")?
+                .to_owned();
+            canonical(&observed)?;
+            let name = item["Name"]
+                .as_str()
+                .context("Podman returned no container name")?
+                .trim_start_matches('/')
+                .to_owned();
+            anyhow::ensure!(
+                if canonical(id).is_ok() {
+                    observed == id
+                } else {
+                    name == id
+                },
+                "Podman inspection returned a different container identity; it was left untouched"
+            );
+            Ok(Some(ContainerInfo {
+                id: observed,
+                name,
+                status: item["Status"]
+                    .as_str()
+                    .context("Podman returned no container state")?
+                    .into(),
+                labels: serde_json::from_value(item["Labels"].clone()).unwrap_or_default(),
+            }))
+        })
     }
 
     /// Reserved names alone cannot authorize touching shared Podman storage.
@@ -393,13 +431,16 @@ impl Podman {
         name: &str,
         args: Vec<String>,
     ) -> anyhow::Result<String> {
-        let output = self.scoped_output(place, name, args).await?;
-        anyhow::ensure!(
-            output.code == Some(0),
-            "the container could not start: {}",
-            crate::tensorlake::shell::shown(&output.stderr)
-        );
-        Ok(String::from_utf8(output.stdout)?)
+        self.scoped_output(place, name, args, Some(Check::Start))
+            .await?
+            .validate(|output| {
+                anyhow::ensure!(
+                    output.code == Some(0),
+                    "the container could not start: {}",
+                    crate::tensorlake::shell::shown(&output.stderr)
+                );
+                Ok(String::from_utf8(output.stdout)?)
+            })
     }
 
     /// Keep the completed outcome available to create before text parsing.
@@ -409,7 +450,8 @@ impl Podman {
         place: PlaceTarget<'_>,
         name: &str,
         args: Vec<String>,
-    ) -> anyhow::Result<CommandResult> {
+        check: Option<Check>,
+    ) -> anyhow::Result<Observation<CommandResult>> {
         let (_, route, ready) = self.place(place).await?;
         let mut argv = vec![
             "systemd-run".into(),
@@ -427,9 +469,7 @@ impl Podman {
                 .into(),
         ];
         argv.extend(args);
-        self.0
-            .places
-            .command(&route, &argv, place.identity, Duration::from_secs(120))
+        self.observe(place, &route, &argv, Duration::from_secs(120), check)
             .await
     }
 
@@ -599,7 +639,7 @@ impl Podman {
         if bootstrap {
             args.extend(["-c".into(), "exec sleep infinity".into()]);
         }
-        let output = self.scoped_output(place, name, args).await?;
+        let output = self.scoped_output(place, name, args, None).await?.value;
         if output.code != Some(0) {
             let reason = format!(
                 "the container could not start: {}",
@@ -667,8 +707,10 @@ impl Podman {
                     tag.into(),
                 ],
                 IMAGE_WORK,
+                None,
             )
-            .await?;
+            .await?
+            .value;
         if output.code != Some(0) {
             // SSH 255 or a signalled/capture failure leaves the remote outcome
             // unknown. A completed Podman refusal can clear an absent tag.
@@ -1417,7 +1459,7 @@ impl EnvironmentProvider for Podman {
                 observed
                     .identity
                     .as_ref()
-                    .map_err(|reason| anyhow::Error::msg(*reason))?,
+                    .map_err(|reason| anyhow::Error::msg(reason.clone()))?,
             );
         }
         let mut created = false;
@@ -1625,9 +1667,11 @@ impl EnvironmentProvider for Podman {
         }
         .await;
         answer.map_err(|error: anyhow::Error| {
-            StatusUnanswered(format!(
-                "Farhelm could not ask the container host whether the container is running: {error}"
-            ))
+            let command = error.downcast_ref::<crate::diagnostic::CommandFailure>().cloned();
+            StatusUnanswered(
+                format!("Farhelm could not ask the container host whether the container is running: {error}"),
+                command,
+            )
         })
     }
 
