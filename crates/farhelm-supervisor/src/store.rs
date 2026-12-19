@@ -857,6 +857,18 @@ pub struct OfferBasis {
     pub capture_ownership_version: i64,
 }
 
+/// Choice IDs for plain Restart of this direct agent. Keeping them outside
+/// the launch lets Clone, Replace and inheritance keep copying the launch.
+///
+/// The pair replaces both launch selectors. Even two absent IDs are a
+/// choice (leave both settings to the agent). Only SQL NULL means to use
+/// the launch selectors again.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DirectConfigOverrides {
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
 /// What a session's row said about its PREVIOUS run, handed back by
 /// [`SessionStore::begin_relaunch`] so a failed relaunch can put it back
 /// ([`SessionStore::abort_relaunch`]).
@@ -903,13 +915,17 @@ pub struct PriorRun {
     /// back, so a Restart with that started nothing outside the database
     /// leaves the session's settings as they were.
     replaced_launch: Option<String>,
+    /// The prior JSON. A definitive abort restores it even on plain
+    /// Restart, where the column already holds that value.
+    direct_config_overrides: Option<String>,
 }
 
 /// The columns [`SessionStore::begin_relaunch`] reads before deciding
 /// whether it may open a new generation: the outcome quartet, the terminal
 /// address, the current generation, the captured conversation, the current
 /// launch's scope selection, ownership provenance, boot-finality proof and
-/// terminal kind, persistent hook setup, hook diagnostic and handoff expectation in that order.
+/// terminal kind, persistent hook setup, hook diagnostic, handoff expectation
+/// and direct-agent choices in that order.
 ///
 /// Named only because the tuple is wide enough that clippy (rightly) asks
 /// for it; it has exactly one producer and one consumer, both inside that
@@ -926,6 +942,7 @@ type RelaunchBasisColumns = (
     Option<String>,
     i64,
     i64,
+    Option<String>,
 );
 
 /// The columns [`SessionStore::restart_pending_launch`] reads inside its
@@ -960,7 +977,12 @@ type LaunchTakeoverColumns = (
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RelaunchClaim {
     pub generation: i64,
-    pub prior: PriorRun,
+    /// Keep the rollback state out of the inline size of every
+    /// [`RelaunchDecision`], including refusals.
+    pub prior: Box<PriorRun>,
+    /// The choices this generation kept, read under the same transaction
+    /// that fenced out any further reports from the old run.
+    pub direct_config_overrides: Option<DirectConfigOverrides>,
     /// Whether this new generation committed to running under a scope
     /// ([`StoredSession::launch_scoped`]), handed back so the launch that
     /// follows wraps itself exactly as the row now says it did.
@@ -1760,6 +1782,8 @@ pub(crate) enum NotificationAdmission {
 ///   row with no address, a live one interrupted, after the pending create
 ///   reservations of those rows are settled; the table is rebuilt with the
 ///   narrowed `CHECK`. A build at 41 refuses the database (R-BPV4V).
+/// - 43: direct agents' model and effort choices for plain Restart
+///   (R-ZRWZT). Older rows have no recorded choices.
 ///
 /// `may_migrate` is the caller's assertion that it holds this state
 /// directory's exclusivity (see `service::StateDirOwnership`). Upgrading a
@@ -1821,7 +1845,8 @@ fn apply_schema(conn: &Connection, may_migrate: bool) -> anyhow::Result<()> {
                      CHECK (terminal_kind IN ('host', 'agent_host')),
                  persistent_hook_setup TEXT,
                  setup_persistent_hooks_on_create INTEGER NOT NULL DEFAULT 0,
-                 handoff_marker_expected INTEGER NOT NULL DEFAULT 0
+                 handoff_marker_expected INTEGER NOT NULL DEFAULT 0,
+                 direct_config_overrides TEXT
              ) STRICT;
 
              CREATE TABLE supervisor_meta (
@@ -1893,7 +1918,7 @@ fn apply_schema(conn: &Connection, may_migrate: bool) -> anyhow::Result<()> {
                  generation INTEGER NOT NULL,
                  PRIMARY KEY (session_id, generation)
              ) STRICT;
-             PRAGMA user_version = 42;
+             PRAGMA user_version = 43;
              COMMIT;",
         )
         .context("creating schema")?;
@@ -2730,6 +2755,24 @@ fn apply_schema(conn: &Connection, may_migrate: bool) -> anyhow::Result<()> {
     if version == 41 {
         migrate_off_tmux_terminals(conn).context("migrating schema from version 41 to 42")?;
         version = 42;
+    }
+    if version == 42 {
+        let tx = conn.unchecked_transaction()?;
+        // As at step 40, some older migration fixtures rewind only the
+        // version stamp. A real schema 42 never has this column.
+        let present: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('sessions') WHERE name = 'direct_config_overrides')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !present {
+            tx.execute_batch("ALTER TABLE sessions ADD COLUMN direct_config_overrides TEXT;")
+                .context("adding saved model and effort settings for Restart")?;
+        }
+        tx.pragma_update(None, "user_version", 43)?;
+        tx.commit()
+            .context("migrating schema from version 42 to 43")?;
+        version = 43;
     }
     if version == SCHEMA_VERSION {
         return Ok(());
@@ -5026,7 +5069,8 @@ impl SessionStore {
     /// previous launch's setting would be admitted or refused wrongly. The
     /// overwritten launch rides in [`PriorRun`], so a definitive abort
     /// restores it; any other outcome keeps the replacement, because its
-    /// program has started or may have.
+    /// program has started or may have. Even submitting the same launch
+    /// clears the direct agent's choices, subject to that same abort rule.
     pub async fn begin_relaunch_named(
         &self,
         id: &str,
@@ -5054,7 +5098,7 @@ impl SessionStore {
                             "SELECT outcome_state, exit_code, annotation, error_detail, \
                      terminal_address, generation, captured_conversation, launch_scoped, \
                      capture_ownership_version, launch_boot_ended, terminal_kind, persistent_hook_setup, launch_hooked, \
-                     handoff_marker_expected \
+                     handoff_marker_expected, direct_config_overrides \
                      FROM sessions WHERE id = ?1",
                             rusqlite::params![id],
                             |r| {
@@ -5070,6 +5114,7 @@ impl SessionStore {
                                     r.get(11)?,
                                     r.get(12)?,
                                     r.get(13)?,
+                                    r.get(14)?,
                                 ))
                             },
                         )
@@ -5087,6 +5132,7 @@ impl SessionStore {
                         persistent_hook_setup,
                         launch_hooked,
                         handoff_marker_expected,
+                        direct_config_overrides,
                     )) = current
                     else {
                         return Ok(RelaunchDecision::Gone);
@@ -5097,6 +5143,7 @@ impl SessionStore {
                         return Ok(RelaunchDecision::OfferChanged);
                     }
                     let prior = PriorRun {
+                        direct_config_overrides,
                         cleared_capture: if clear_capture {
                             let source: Option<String> = tx.query_row("SELECT conversation_source FROM sessions WHERE id = ?1", [&id], |r| r.get(0))?;
                             Some((captured_conversation.clone(), source, capture_ownership_version))
@@ -5162,17 +5209,26 @@ impl SessionStore {
                     if clear_capture {
                         tx.execute("UPDATE sessions SET captured_conversation = NULL, conversation_source = NULL, capture_ownership_version = 0 WHERE id = ?1", [&id])?;
                     }
-                    if let Some(launch) = &replacement_launch {
+                    let direct_config_overrides = if let Some(launch) = &replacement_launch {
                         tx.execute(
-                            "UPDATE sessions SET session_launch = ?2 WHERE id = ?1",
+                            "UPDATE sessions SET session_launch = ?2, direct_config_overrides = NULL WHERE id = ?1",
                             rusqlite::params![id, launch],
                         )
                         .context("storing the restart-with launch with its generation")?;
-                    }
+                        None
+                    } else {
+                        // A bad row fails plain Restart rather than silently
+                        // switching models. Restart with can still replace it.
+                        prior.direct_config_overrides.as_deref()
+                            .map(serde_json::from_str)
+                            .transpose()
+                            .context("reading the saved model and effort")?
+                    };
                     tx.commit().context("committing the launch generation")?;
                     Ok(RelaunchDecision::Claimed(RelaunchClaim {
                         generation,
-                        prior,
+                        prior: Box::new(prior),
+                        direct_config_overrides,
                         scoped: scope_available,
                     }))
                 },
@@ -5208,7 +5264,8 @@ impl SessionStore {
     /// authorize one launch, not the conversation, so a later launch must
     /// establish its own pair. The outcome, terminal address, kind and scope
     /// selection describe the prior run; they and its boot-finality proof are
-    /// restored together.
+    /// restored together. This also puts back any model and effort
+    /// choices that Restart with cleared.
     ///
     /// The generation itself is deliberately NOT rolled back — it is monotonic,
     /// and a reused number is exactly what would let a stale sentinel or a
@@ -5239,6 +5296,7 @@ impl SessionStore {
         let persistent_hook_setup = prior.persistent_hook_setup.clone();
         let cleared_capture = prior.cleared_capture.clone();
         let replaced_launch = prior.replaced_launch.clone();
+        let direct_config_overrides = prior.direct_config_overrides.clone();
         self.conn
             .call(
                 "relaunch abort task panicked",
@@ -5251,7 +5309,7 @@ impl SessionStore {
                      conversation_source = CASE WHEN ?10 THEN ?12 ELSE conversation_source END, \
                      capture_ownership_version = CASE WHEN ?10 THEN ?13 ELSE capture_ownership_version END, \
                      terminal_kind = ?14, persistent_hook_setup = ?15, launch_hooked = ?16, handoff_marker_expected = ?17, \
-                     session_launch = COALESCE(?18, session_launch) \
+                     session_launch = COALESCE(?18, session_launch), direct_config_overrides = ?19 \
                      WHERE id = ?1 AND generation = ?7",
                     rusqlite::params![
                         id,
@@ -5272,12 +5330,35 @@ impl SessionStore {
                         launch_hooked,
                         handoff_marker_expected,
                         replaced_launch,
+                        direct_config_overrides,
                     ],
                 )
                 .context("restoring the outcome a failed restart replaced")?;
                     Ok(restored > 0)
                 },
             )
+            .await
+    }
+
+    /// Record a settled pair for plain Restart. A late report from a run
+    /// that Restart replaced must never overwrite the new run's choices or
+    /// undo a Restart with. Return false if the run no longer owns the row.
+    pub async fn record_direct_config_overrides(
+        &self,
+        id: &str,
+        generation: i64,
+        overrides: &DirectConfigOverrides,
+    ) -> anyhow::Result<bool> {
+        let id = id.to_string();
+        let json = serde_json::to_string(overrides)?;
+        self.conn
+            .call("recording direct-agent choices panicked", move |conn: &mut Connection| {
+                let changed = conn.execute(
+                    "UPDATE sessions SET direct_config_overrides = ?3 WHERE id = ?1 AND generation = ?2",
+                    rusqlite::params![id, generation, json],
+                ).context("updating the saved model and effort")?;
+                Ok(changed > 0)
+            })
             .await
     }
 
@@ -7474,6 +7555,143 @@ mod tests {
     /// since that is the state a real session spends its life in.
     async fn insert_running(store: &SessionStore, id: &str) {
         insert_running_with_scope(store, id, false).await;
+    }
+
+    /// Upgrade must leave old sessions using their launch selectors. Once
+    /// saved, even a pair of absent IDs overrides those selectors until
+    /// Restart with. Submitting the very same launch must clear the pair
+    /// atomically with the generation change, so a late report from the
+    /// old run cannot put it back. Only a definitive abort can do that.
+    #[farhelm_testtrace::test]
+    async fn schema_43_keeps_direct_choices_until_restart_with() {
+        let (dir, store) = fresh_store().await;
+        let path = dir.path().join("supervisor.db");
+        let id = "direct";
+        let mut row = launching_row(id);
+        row.terminal_kind = TerminalKind::AgentHost;
+        row.launch = farhelm_proto::SessionLaunch::Agent {
+            selection: farhelm_proto::LaunchSelection {
+                harness: farhelm_proto::LaunchHarness::AntigravityAcp,
+                custom_agent: None,
+                model: Some("original".into()),
+                effort: None,
+                permissions: Some(farhelm_proto::LaunchPermission::Yolo),
+                permission_flags: None,
+                wrapper_prefix: None,
+                container: None,
+                workspace_trust: None,
+            },
+            start: vec![
+                "agy".into(),
+                "acp".into(),
+                "--dangerously-skip-permissions".into(),
+            ],
+            resume: None,
+            custom_reporting: None,
+        };
+        let launch = row.launch.clone();
+        store.insert_session(row, None).await.unwrap();
+        drop(store);
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "ALTER TABLE sessions DROP COLUMN direct_config_overrides;
+                 PRAGMA user_version = 42;",
+            )
+            .unwrap();
+        assert!(
+            !column_names(&path, "sessions")
+                .iter()
+                .any(|name| name == "direct_config_overrides")
+        );
+        let store = SessionStore::open(&path, true).await.unwrap();
+        assert_eq!(
+            store
+                .conn
+                .lock()
+                .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
+                .unwrap(),
+            SCHEMA_VERSION
+        );
+        // Read the column independently of the relaunch result. Returning
+        // None while leaving yesterday's choices on disk would look fine
+        // until the next Restart.
+        let saved = || {
+            store
+                .conn
+                .lock()
+                .query_row(
+                    "SELECT direct_config_overrides FROM sessions WHERE id = ?1",
+                    [id],
+                    |row| row.get::<_, Option<String>>(0),
+                )
+                .unwrap()
+                .map(|json| serde_json::from_str::<DirectConfigOverrides>(&json).unwrap())
+        };
+        let open = async |replacement: Option<&farhelm_proto::SessionLaunch>| {
+            claimed(
+                store
+                    .begin_relaunch_named(id, uncaptured_basis(), false, false, None, replacement)
+                    .await
+                    .unwrap(),
+            )
+        };
+        assert_eq!(saved(), None);
+        let first = open(None).await;
+        assert_eq!(first.direct_config_overrides, None);
+        let empty = DirectConfigOverrides {
+            model: None,
+            effort: None,
+        };
+        assert!(
+            store
+                .record_direct_config_overrides(id, first.generation, &empty)
+                .await
+                .unwrap()
+        );
+        assert_eq!(saved().as_ref(), Some(&empty));
+        let plain = open(None).await;
+        assert_eq!(plain.direct_config_overrides, Some(empty.clone()));
+        assert_eq!(saved(), Some(empty.clone()));
+        let choices = DirectConfigOverrides {
+            model: Some("another".into()),
+            effort: Some("high".into()),
+        };
+        assert!(
+            store
+                .record_direct_config_overrides(id, plain.generation, &choices)
+                .await
+                .unwrap()
+        );
+        assert_eq!(saved().as_ref(), Some(&choices));
+        assert_eq!(store.session(id).await.unwrap().unwrap().launch, launch);
+        let edited = open(Some(&launch)).await;
+        assert_eq!(edited.direct_config_overrides, None);
+        assert!(
+            !store
+                .record_direct_config_overrides(id, plain.generation, &empty)
+                .await
+                .unwrap()
+        );
+        assert_eq!(saved(), None);
+        assert!(
+            store
+                .abort_relaunch(id, edited.generation, &edited.prior)
+                .await
+                .unwrap()
+        );
+        assert_eq!(saved().as_ref(), Some(&choices));
+        assert_eq!(open(None).await.direct_config_overrides, Some(choices));
+
+        let stale = open(Some(&launch)).await;
+        assert_eq!(open(None).await.direct_config_overrides, None);
+        assert!(
+            !store
+                .abort_relaunch(id, stale.generation, &stale.prior)
+                .await
+                .unwrap()
+        );
+        assert_eq!(saved(), None);
     }
 
     /// Restart with's launch is stored with the generation that will run it,

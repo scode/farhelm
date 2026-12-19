@@ -28,7 +28,8 @@
 //!    (R-JE2Q9) nor a Restart (R-75ND8) ever starts a new conversation in
 //!    place of the one it names (`AcpDriver::cannot_continue`). The
 //!    adapter's `_meta` rides on whichever call is made.
-//! 3. **Configure**: Guarded's mode, the launch's model and effort, then
+//! 3. **Configure**: Guarded's mode, model and effort (saved choice IDs
+//!    on plain Restart when present, otherwise launch selectors), then
 //!    the initial prompt, one step at a time, each waiting for the previous
 //!    answer. A Guarded conversation must be in an asking mode before
 //!    the other settings go out and stay in one through setup. Losing
@@ -132,7 +133,7 @@ use serde_json::{Value, json};
 
 use super::QueuedPromptIds;
 use super::antigravity::AcpAdapter;
-use super::checkpoint::{FORMAT_V1, FORMAT_V3};
+use super::checkpoint::{FORMAT_V1, FORMAT_V3, FORMAT_V4};
 use super::driver::{
     DirectAgentDriver, DriverPhase, DriverView, Effects, LaunchPlan, OutboundKind, Rehydrate,
     StepBound, held_prompt_label, is_false,
@@ -141,6 +142,7 @@ use super::transcript::{
     MAX_KEPT_LIST, clamp_label, clamp_text, fit_body, fit_locations, fits_stream_id, tool_wire_id,
     wire_id, wire_path,
 };
+use crate::store::DirectConfigOverrides;
 
 /// The ACP protocol version this driver speaks.
 pub(crate) const ACP_PROTOCOL_VERSION: u64 = 1;
@@ -359,12 +361,13 @@ const STEP_BOUND: StepBound = StepBound {
 
 // ---- State --------------------------------------------------------------------
 
-/// The ACP driver's checkpointed state. Part of checkpoint formats 1, 2
-/// and 3: frozen within a format, so a field is never changed or removed,
+/// The ACP driver's checkpointed state. Part of checkpoint formats 1 to
+/// 4: frozen within a format, so a field is never changed or removed,
 /// and a new variant of one of its enums, or a new field, is a new format
 /// (`super::checkpoint`; format 2 added [`Phase::Clearing`] and
 /// [`Call::NewConversation`]; format 3 replaced `open_tools` with
-/// `run_tag`, `next_call` and `calls`, [`state_fits_format`]). Fields of
+/// `run_tag`, `next_call` and `calls`. Format 4 added saved settings and
+/// the pending choice and fallback flags, see [`state_fits_format`]). Fields of
 /// the stream's own types (`meta`, `plan`) are read tolerantly: a later
 /// stream format that cannot read an older one costs the advertised choices
 /// until the agent advertises them again, never the session.
@@ -382,6 +385,16 @@ pub(crate) struct AcpState {
     requests: Vec<PendingRpc>,
     /// What remains of the configure step, front first.
     startup: VecDeque<StartupStep>,
+    /// Format 4. The last accepted pair, independent of later unsolicited
+    /// changes to the live configuration. A pair with both IDs absent
+    /// still overrides the launch's selectors.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    persisted_overrides: Option<SavedChoices>,
+    /// A saved choice was unavailable or refused. A checkpoint can land
+    /// between that warning and the last setup answer, when we finally
+    /// know which pair the agent kept.
+    #[serde(default, skip_serializing_if = "is_false")]
+    config_fallback: bool,
     permissions: Vec<PermissionWait>,
     next_permission: u64,
     turn: Option<Turn>,
@@ -390,7 +403,7 @@ pub(crate) struct AcpState {
     /// Formats 1 and 2's record of the tool calls still running, oldest
     /// first, by the stream ID each was shown under (the agent's own ID as
     /// `wire_id` fitted it). Read only: [`AcpDriver::restore`] turns each
-    /// into an entry of `calls` that keeps its ID, and format 3 never
+    /// into an entry of `calls` that keeps its ID, and no newer format
     /// writes it.
     #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
     open_tools: VecDeque<String>,
@@ -596,6 +609,17 @@ enum Call {
         option_id: String,
         value: String,
         startup: bool,
+        /// An explicit model or effort change. The agent can replace the
+        /// list of options while this request waits, so classify it at
+        /// send time. Earlier formats leave only the live list to go by.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        explicit_override: Option<bool>,
+        /// A bare success still acknowledges the requested ID even if
+        /// the agent withdrew the option meanwhile. Only meaningful
+        /// for an explicit switch (`explicit_override: Some(true)`).
+        /// True denotes effort. The pending model golden omits this bit.
+        #[serde(default, skip_serializing_if = "is_false")]
+        effort_override: bool,
     },
 }
 
@@ -618,8 +642,8 @@ enum StartupStep {
     /// clear's `value` is a choice ID, matched by ID alone
     /// ([`carried_choice`]); a launch's is its selector (or, when the
     /// stream cannot carry that, the choice ID it named before the change),
-    /// matched by ID or label ([`launch_choice`]). The phase tells the two
-    /// apart: a clear's is written only while clearing. Resolved to an
+    /// matched by ID or label ([`launch_choice`]). A plain Restart with
+    /// saved choices matches IDs alone, like a clear. Resolved to an
     /// option and a choice only when the step is due, against the
     /// configuration as the agent last reported it: an earlier step (the
     /// model) can change the options a later one (the effort) picks from,
@@ -635,7 +659,7 @@ enum StartupStep {
     },
 }
 
-/// A setting a clear carries to the fresh conversation
+/// A setting an explicit switch selects or setup carries over
 /// ([`StartupStep::Carry`]). The driver's own name for it, not the
 /// stream's [`ConfigCategory`], so the checkpoint's frozen state does not
 /// follow the stream's types.
@@ -825,7 +849,65 @@ enum TurnEnd {
     Superseded,
 }
 
+/// Format 4 freezes these fields independently of the database encoding.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedChoices {
+    model: Option<String>,
+    effort: Option<String>,
+}
+
+impl SavedChoices {
+    /// Resolve the IDs only as they come due. Guarded can still be
+    /// outstanding, and a model switch can replace the effort list.
+    fn steps(&self, unknown: bool) -> impl Iterator<Item = StartupStep> + '_ {
+        [
+            (Carried::Model, &self.model),
+            (Carried::Effort, &self.effort),
+        ]
+        .into_iter()
+        .filter_map(move |(setting, value)| {
+            Some(StartupStep::Carry {
+                setting,
+                value: value.clone()?,
+                unknown,
+            })
+        })
+    }
+}
+
 impl AcpState {
+    /// Switching models can change or remove the effort option. Always
+    /// take both IDs from the same configuration, as a clear does.
+    fn active_choices(&self) -> SavedChoices {
+        let current = |category| {
+            self.meta
+                .config_options
+                .iter()
+                .find(|option| option.category == category)
+                .map(|option| option.current.clone())
+        };
+        SavedChoices {
+            model: current(ConfigCategory::Model),
+            effort: current(ConfigCategory::Effort),
+        }
+    }
+
+    /// Only the categories exposed by /model and /effort affect Restart.
+    fn model_or_effort(&self, id: &str) -> Option<Carried> {
+        match self
+            .meta
+            .config_options
+            .iter()
+            .find(|option| option.id == id)?
+            .category
+        {
+            ConfigCategory::Model => Some(Carried::Model),
+            ConfigCategory::Effort => Some(Carried::Effort),
+            ConfigCategory::Other => None,
+        }
+    }
+
     fn new(run_tag: u64) -> Self {
         AcpState {
             next_id: 0,
@@ -835,6 +917,8 @@ impl AcpState {
             session_id: None,
             requests: Vec::new(),
             startup: VecDeque::new(),
+            persisted_overrides: None,
+            config_fallback: false,
             permissions: Vec::new(),
             next_permission: 0,
             turn: None,
@@ -991,7 +1075,7 @@ pub(crate) struct AcpDriver {
     /// Restored from a format 1 or 2 state, whose pending requests kept
     /// their title alone: [`DirectAgentDriver::on_restored`] says once why
     /// none of them can be approved. Not saved: the state it leaves is
-    /// written as format 3, so a later restore of it says nothing again,
+    /// written without `open_tools`, so a later restore says nothing again,
     /// as `on_restored` requires.
     explain_unkept: bool,
 }
@@ -1076,7 +1160,7 @@ impl AcpDriver {
         saved: Value,
         ids: QueuedPromptIds,
     ) -> Result<Self, String> {
-        // Formats 1 and 2 always wrote `open_tools`, and format 3 never does
+        // Formats 1 and 2 always wrote `open_tools`, and later formats never do
         // (`state_fits_format`).
         let older_format = saved.get("open_tools").is_some();
         let mut state: AcpState =
@@ -1135,6 +1219,9 @@ impl AcpDriver {
         // driver keeps only when the stream can carry it (`wire_id`), or
         // the launch's own prompt.
         let mut sent_ids = Vec::new();
+        if let Some(pair) = &state.persisted_overrides {
+            sent_ids.extend(pair.model.iter().chain(&pair.effort));
+        }
         for request in &state.requests {
             match &request.call {
                 Call::SetMode { mode_id, .. } => sent_ids.push(mode_id),
@@ -1796,6 +1883,31 @@ impl AcpDriver {
                 Err(()) => return,
             }
         }
+        if plan.exact_config_overrides {
+            let pair = SavedChoices {
+                model: plan.model.clone(),
+                effort: plan.effort.clone(),
+            };
+            steps.extend(pair.steps(false));
+            self.state.persisted_overrides = Some(pair);
+        } else {
+            self.launch_selectors(plan, &mut steps, out);
+        }
+        if let Some(text) = &plan.initial_prompt {
+            steps.push_back(StartupStep::Prompt { text: text.clone() });
+        }
+        self.state.startup = steps;
+        self.state.phase = Phase::Configuring;
+        self.next_startup_step(plan, now_ms, out);
+    }
+
+    /// Only the launch's own selectors may name choices by label.
+    fn launch_selectors(
+        &self,
+        plan: &LaunchPlan,
+        steps: &mut VecDeque<StartupStep>,
+        out: &mut Effects,
+    ) {
         let mut model_step = false;
         for (wanted, category, what) in [
             (&plan.model, ConfigCategory::Model, "model"),
@@ -1847,12 +1959,6 @@ impl AcpDriver {
                 ),
             }
         }
-        if let Some(text) = &plan.initial_prompt {
-            steps.push_back(StartupStep::Prompt { text: text.clone() });
-        }
-        self.state.startup = steps;
-        self.state.phase = Phase::Configuring;
-        self.next_startup_step(plan, now_ms, out);
     }
 
     /// The step that puts a conversation just opened (the launch's, or a
@@ -2007,7 +2113,7 @@ impl AcpDriver {
         }
         loop {
             let Some(step) = self.state.startup.pop_front() else {
-                self.state.phase = Phase::Ready;
+                self.setup_finished();
                 self.send_queued(now_ms, out);
                 return;
             };
@@ -2021,7 +2127,7 @@ impl AcpDriver {
                     // sent, configuring is done. Prompts that arrived while the
                     // session started follow it at once to an agent that takes a
                     // prompt mid-turn; to any other, when its turn ends.
-                    self.state.phase = Phase::Ready;
+                    self.setup_finished();
                     self.send_prompt(text, Vec::new(), now_ms, out);
                     self.send_queued(now_ms, out);
                 }
@@ -2029,16 +2135,27 @@ impl AcpDriver {
                     setting,
                     value,
                     unknown,
-                } => match if self.state.phase == Phase::Clearing {
+                } => match if self.state.phase == Phase::Clearing || plan.exact_config_overrides {
                     carried_choice(&self.state.meta, setting.category(), &value, unknown)
                 } else {
                     launch_choice(&self.state.meta, setting.category(), &value, unknown)
                 } {
                     CarriedChoice::Current => continue,
                     CarriedChoice::Set(option_id, choice) => {
+                        // As with a launch selector, an effort that looked
+                        // current before Restart changed the model may have
+                        // been reset. Only a new report can confirm it.
+                        if self.state.phase == Phase::Configuring
+                            && setting == Carried::Model
+                            && let Some(StartupStep::Carry { unknown, .. }) =
+                                self.state.startup.front_mut()
+                        {
+                            *unknown = true;
+                        }
                         self.send_set_config(option_id, choice, true, out);
                     }
                     CarriedChoice::NotOffered => {
+                        self.state.config_fallback |= self.state.persisted_overrides.is_some();
                         // A clear carries the old conversation's setting; a
                         // launch's effort waits behind its model (`opened`).
                         let text = if self.state.phase == Phase::Clearing {
@@ -2061,6 +2178,16 @@ impl AcpDriver {
             }
             return;
         }
+    }
+
+    /// Commit a fallback only on normal completion. A clear cut short
+    /// by lost output or broken stdin also reaches Ready, but we don't
+    /// know what the agent kept in that case.
+    fn setup_finished(&mut self) {
+        if std::mem::take(&mut self.state.config_fallback) {
+            self.state.persisted_overrides = Some(self.state.active_choices());
+        }
+        self.state.phase = Phase::Ready;
     }
 
     /// The kind a mode or setting request goes out as: a clear's own setup
@@ -2095,10 +2222,17 @@ impl AcpDriver {
         startup: bool,
         out: &mut Effects,
     ) {
+        let setting = if startup {
+            None
+        } else {
+            self.state.model_or_effort(&option_id)
+        };
         let id = self.request(Call::SetConfig {
             option_id: option_id.clone(),
             value: value.clone(),
             startup,
+            explicit_override: (!startup).then_some(setting.is_some()),
+            effort_override: setting == Some(Carried::Effort),
         });
         out.send(
             self.setting_kind(startup),
@@ -2179,24 +2313,19 @@ impl AcpDriver {
     /// all (which never reaches here); one that no longer offers the value
     /// warns that it does not.
     ///
-    /// `None` when the stated value is the one asked for, and also while a
-    /// later change of the same option waits for its answer
-    /// ([`Self::setting_superseded`]). Answers are
+    /// `None` when the stated value is the one asked for. The caller skips
+    /// superseded replies ([`Self::setting_superseded`]). Answers are
     /// assumed to come in request order: an earlier change answered after a
     /// later one is judged on its own and may warn about the later value.
     /// Telling those apart would take a checkpointed record of the last
     /// change sent per option, which nothing else needs.
     fn setting_not_taken(
         &self,
-        id: u64,
         call: (&str, &str, bool),
         label: &str,
         reported: &[Value],
     ) -> Option<String> {
         let (option_id, value, startup) = call;
-        if self.setting_superseded(id, option_id) {
-            return None;
-        }
         let listed = reported
             .iter()
             .find(|option| option.get("id").and_then(Value::as_str) == Some(option_id));
@@ -2416,6 +2545,7 @@ impl AcpDriver {
                 option_id,
                 value,
                 startup: false,
+                ..
             } => {
                 retired.push(format!(
                     "setting {} to {}",
@@ -2620,16 +2750,15 @@ impl AcpDriver {
             );
             return;
         }
-        let carried = [Carried::Model, Carried::Effort].map(|setting| {
-            let current = self
-                .state
-                .meta
-                .config_options
-                .iter()
-                .find(|option| option.category == setting.category())
-                .map(|option| option.current.clone());
-            (setting, current)
-        });
+        let mut pair = self.state.active_choices();
+        // A bare acknowledgment can outlive the menu entry it changed.
+        // Carry that choice too, without overriding a later live value.
+        // Only a clear fills these holes. Doing so when saving a switch
+        // would revive an effort a new model no longer offers.
+        if let Some(saved) = &self.state.persisted_overrides {
+            pair.model = pair.model.or_else(|| saved.model.clone());
+            pair.effort = pair.effort.or_else(|| saved.effort.clone());
+        }
         self.state.session_id = Some(session_id);
         self.state.plan.clear();
         // The old conversation's calls are gone with it. The tag and the
@@ -2657,15 +2786,7 @@ impl AcpDriver {
                 Err(()) => return,
             }
         }
-        for (setting, current) in carried {
-            if let Some(value) = current {
-                steps.push_back(StartupStep::Carry {
-                    setting,
-                    value,
-                    unknown: !options_reported,
-                });
-            }
-        }
+        steps.extend(pair.steps(!options_reported));
         self.state.startup = steps;
         self.next_startup_step(plan, now_ms, out);
     }
@@ -2696,6 +2817,7 @@ impl AcpDriver {
             )
         });
         self.state.startup.clear();
+        self.state.config_fallback = false;
         if opened
             && plan.guarded
             && self.guard_not_applied(
@@ -2762,6 +2884,7 @@ impl AcpDriver {
             )
         });
         self.state.startup.clear();
+        self.state.config_fallback = false;
         self.state.phase = Phase::Ready;
         out.notice(
             NoticeKind::Warning,
@@ -3111,29 +3234,42 @@ impl AcpDriver {
                     option_id,
                     value,
                     startup,
+                    explicit_override,
+                    effort_override,
                 },
                 result,
             ) => {
+                let explicit = match explicit_override {
+                    None => self.state.model_or_effort(&option_id),
+                    Some(false) => None,
+                    Some(true) if effort_override => Some(Carried::Effort),
+                    Some(true) => Some(Carried::Model),
+                };
+                let mut bare = false;
+                let mut accepted = result.is_ok() && !self.setting_superseded(id, &option_id);
                 match result {
                     Ok(result) => {
                         let result: SessionResult = parse(result);
                         match result.config_options {
                             Some(mut options) => {
                                 let label = self.setting_label(&option_id);
-                                if !self.setting_superseded(id, &option_id) {
+                                if accepted {
                                     fill_unstated_current(&mut options, &option_id, &value);
                                 }
                                 self.reported_config_options(config_options(&options));
-                                if let Some(warning) = self.setting_not_taken(
-                                    id,
-                                    (&option_id, &value, startup),
-                                    &label,
-                                    &options,
-                                ) {
+                                if accepted
+                                    && let Some(warning) = self.setting_not_taken(
+                                        (&option_id, &value, startup),
+                                        &label,
+                                        &options,
+                                    )
+                                {
+                                    accepted = false;
                                     out.notice(NoticeKind::Warning, warning);
                                 }
                             }
                             None => {
+                                bare = true;
                                 if let Some(option) = self
                                     .state
                                     .meta
@@ -3141,7 +3277,7 @@ impl AcpDriver {
                                     .iter_mut()
                                     .find(|option| option.id == option_id)
                                 {
-                                    option.current = value;
+                                    option.current.clone_from(&value);
                                 }
                             }
                         }
@@ -3160,7 +3296,22 @@ impl AcpDriver {
                     ),
                 }
                 if startup {
+                    if !accepted && self.state.persisted_overrides.is_some() {
+                        self.state.config_fallback = true;
+                    }
                     self.next_startup_step(plan, now_ms, out);
+                } else if accepted && let Some(setting) = explicit {
+                    let mut pair = self.state.active_choices();
+                    // The reply confirms this side even if an intervening
+                    // update withdrew its control. Don't put the control
+                    // back in the menu. A full reply supplies both sides.
+                    if bare {
+                        match setting {
+                            Carried::Model => pair.model = Some(value),
+                            Carried::Effort => pair.effort = Some(value),
+                        }
+                    }
+                    self.state.persisted_overrides = Some(pair);
                 }
             }
         }
@@ -3931,6 +4082,19 @@ fn is_notification_head(head: &[u8]) -> bool {
 }
 
 impl DirectAgentDriver for AcpDriver {
+    fn settled_config_overrides(&self) -> Option<DirectConfigOverrides> {
+        // DriverPhase::Ready includes Clearing. The pair isn't settled
+        // until the last setup answer, even if the agent reads Idle.
+        if self.state.phase != Phase::Ready {
+            return None;
+        }
+        let pair = self.state.persisted_overrides.as_ref()?;
+        Some(DirectConfigOverrides {
+            model: pair.model.clone(),
+            effort: pair.effort.clone(),
+        })
+    }
+
     fn begin(&mut self, _plan: &LaunchPlan, out: &mut Effects) {
         if self.state.phase != Phase::NotStarted {
             return;
@@ -4319,6 +4483,7 @@ impl DirectAgentDriver for AcpDriver {
             // reports (R-BDDCN): the fresh conversation just never came.
             Phase::Clearing => {
                 self.state.startup.clear();
+                self.state.config_fallback = false;
                 self.state.phase = Phase::Ready;
             }
             Phase::NotStarted | Phase::Initializing | Phase::Opening | Phase::Configuring => {
@@ -4369,7 +4534,7 @@ impl DirectAgentDriver for AcpDriver {
     /// warning saying why, since the ask bar alone would show a question
     /// with its Allow missing and no reason. Only on the restore from the
     /// older format ([`AcpDriver::explain_unkept`]): the state written
-    /// after it is format 3, which a later restore says nothing about.
+    /// after it has no `open_tools`, which distinguishes those old states.
     fn on_restored(&mut self, out: &mut Effects) {
         if self.state.phase == Phase::Ready && !self.conversation_fits() {
             self.drop_queued(&self.unsendable_conversation(), out);
@@ -4512,7 +4677,7 @@ fn fits_rpc_id(id: &Value) -> bool {
     }
 }
 
-/// The fields only checkpoint format 3 holds in the driver's state.
+/// Driver fields required from checkpoint format 3 on.
 const FORMAT_THREE_FIELDS: [&str; 3] = ["run_tag", "next_call", "calls"];
 
 /// Refuse driver state that the checkpoint format its header names cannot
@@ -4520,14 +4685,39 @@ const FORMAT_THREE_FIELDS: [&str; 3] = ["run_tag", "next_call", "calls"];
 /// format 3 field (a permission request's `details` included), or no
 /// `open_tools`, under format 1 or 2, whose writers always wrote
 /// `open_tools` and never the others; `open_tools`, or a
-/// missing format 3 field, under format 3; and under format 1 what only
+/// missing format 3 field, under format 3 or later; and under format 1 what only
 /// format 2 can hold ([`state_in_format_one`]). State that does not read at
 /// all is [`AcpDriver::restore`]'s to refuse.
 pub(crate) fn state_fits_format(format: u16, saved: &Value) -> Result<(), String> {
     let has = |field: &str| saved.get(field).is_some();
+    // Check presence before serde can turn an explicit null or false
+    // into the same state as an absent format 4 field.
+    if format < FORMAT_V4 {
+        if has("persisted_overrides") || has("config_fallback") {
+            return Err("saved configuration requires format 4".to_string());
+        }
+        if let Some(requests) = saved.get("requests").and_then(Value::as_array)
+            && requests.iter().any(|request| {
+                request
+                    .get("call")
+                    // Serde also accepts a struct as a positional array.
+                    .or_else(|| request.get(1))
+                    .is_some_and(|call| {
+                        call.get("explicit_override").is_some()
+                            || call.get("effort_override").is_some()
+                    })
+            })
+        {
+            return Err("a pending model or effort change requires format 4".to_string());
+        }
+    } else if let Some(pair) = saved.get("persisted_overrides")
+        && (pair.get("model").is_none() || pair.get("effort").is_none())
+    {
+        return Err("incomplete saved configuration".to_string());
+    }
     if format < FORMAT_V3 {
         if let Some(field) = FORMAT_THREE_FIELDS.into_iter().find(|field| has(field)) {
-            return Err(format!("`{field}`, which only format 3 holds"));
+            return Err(format!("`{field}`, which requires format 3 or later"));
         }
         if !has("open_tools") {
             return Err("no `open_tools`, which formats 1 and 2 always hold".to_string());
@@ -4539,15 +4729,18 @@ pub(crate) fn state_fits_format(format: u16, saved: &Value) -> Result<(), String
                 .any(|permission| permission.get("details").is_some())
         }) {
             return Err(
-                "a permission request with `details`, which only format 3 holds".to_string(),
+                "a permission request with action details, which requires format 3 or later"
+                    .to_string(),
             );
         }
     } else {
         if has("open_tools") {
-            return Err("`open_tools`, which format 3 never holds".to_string());
+            return Err(format!(
+                "an older list of active tools, which format {format} does not use"
+            ));
         }
         if let Some(field) = FORMAT_THREE_FIELDS.into_iter().find(|field| !has(field)) {
-            return Err(format!("no `{field}`, which format 3 always holds"));
+            return Err(format!("no `{field}`, which format {format} always holds"));
         }
     }
     if format == FORMAT_V1 {
@@ -5107,7 +5300,7 @@ enum CarriedChoice {
 /// conversation under a turn.
 ///
 /// Each check is a property every build that writes checkpoints keeps
-/// (formats 1 to 3, R-AE47K), so no session a running host holds is
+/// (formats 1 to 4, R-AE47K), so no session a running host holds is
 /// refused by it:
 ///
 /// - A turn opens only in a ready session: the launch prompt moves the
@@ -5128,8 +5321,21 @@ enum CarriedChoice {
 ///   the one before.
 /// - A failed run has no pending request: both ways a run fails clear
 ///   them, and a failed run takes no input that sends one.
+/// - Only a refused saved choice can leave a fallback pending. Every
+///   transition to Ready consumes or discards it. Failure can retain it.
 fn consistency_refusal(state: &AcpState) -> Option<String> {
     let failed = matches!(state.phase, Phase::Failed { .. });
+    // Only setup can owe a fallback update. A failed setup can still
+    // hold the flag but never applies it. In Ready it would leak into
+    // the next clear, possibly turning defaults into saved choices.
+    if state.config_fallback
+        && (state.persisted_overrides.is_none()
+            || !(failed || matches!(state.phase, Phase::Configuring | Phase::Clearing)))
+    {
+        return Some(
+            "a model or effort fallback recorded without saved choices or outside setup".into(),
+        );
+    }
     let starting = match &state.phase {
         Phase::Failed { .. } | Phase::Ready => None,
         Phase::Clearing => Some("a conversation clear is being set up"),

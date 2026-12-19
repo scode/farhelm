@@ -185,6 +185,7 @@ use crate::hosts::agent_client::{AgentConnection, AgentEvent, CheckpointReply};
 use crate::hosts::client::{ClientDeadlines, ClientError, ConnectError};
 use crate::hosts::tag::{HostRole, HostTag, TAG_VERSION, UnreadableTag};
 use crate::hosts::terminal::{Child, ProcessRoot, pin_child};
+use crate::store::DirectConfigOverrides;
 
 /// The most stderr lines shown as notices while the agent starts (before
 /// it answers the handshake): what a managed checkout or a login shell
@@ -1568,6 +1569,16 @@ impl Core {
         self.unsaved_opening.is_some()
     }
 
+    /// A clear can settle on different settings in the same step that
+    /// opens the conversation. Until the host saves that step, a reconnect
+    /// can still put us back in the old conversation with its old settings.
+    fn settled_config_overrides(&self) -> Option<DirectConfigOverrides> {
+        if self.opening_unsaved() {
+            return None;
+        }
+        self.driver.settled_config_overrides()
+    }
+
     /// Whether the user removed prompts from the queue in a step no
     /// checkpoint the host accepted holds yet
     /// ([`Self::unsaved_queue_change`]): viewers are shown nothing from
@@ -2726,6 +2737,16 @@ impl DirectAgentHandle {
     #[cfg(test)]
     pub(crate) fn report(&self, status: DirectStatus) {
         self.shared.status.send_replace(status);
+    }
+
+    /// Only the published core can supply settings for Restart. During
+    /// adoption the checkpoint can be behind a switch already committed
+    /// to the store, so `serve` keeps the recovering core private until
+    /// catch-up. A missing value leaves any stored settings in place.
+    #[cfg_attr(not(test), allow(dead_code))] // Used by the service in the next change.
+    pub(crate) fn settled_config_overrides(&self) -> Option<DirectConfigOverrides> {
+        let state = self.shared.state.lock().expect("direct agent state lock");
+        state.core.as_ref()?.settled_config_overrides()
     }
 
     /// Whether `conversation` is a value the session has not yet tried to

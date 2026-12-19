@@ -83,3 +83,10 @@ retired: R-BB46B
 
 - undated (R-78B0E, R-DC0AK, R-K205G, R-QYFNR): supervisor schema 39 began recording YOLO for agent launches with an
   omitted permission; source: I0499.5
+
+## Direct agents' model and effort (schema 43)
+
+- 2026-12-19 (R-ZRWZT, R-QHC43): the maintainer chose to keep mid-session choices for plain Restart even after a host
+  reboot. Schema 43 added `sessions.direct_config_overrides` because the agent host and its checkpoint are gone after a
+  reboot and copies of the launch must still get the original settings. The upgrade left existing rows at SQL `NULL`.
+  Source is the `acp-restart-model-effort` plan, Q1–Q4.

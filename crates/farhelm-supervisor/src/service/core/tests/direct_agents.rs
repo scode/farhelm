@@ -4793,6 +4793,7 @@ fn restart_of_c1() -> Vec<u8> {
     crate::direct_agent::initial_checkpoint(
         farhelm_proto::AgentKind::AntigravityAcp,
         crate::direct_agent::driver::LaunchPlan {
+            exact_config_overrides: false,
             cwd: "/tmp".to_string(),
             conversation: Some("c-1".to_string()),
             model: None,
@@ -7865,6 +7866,7 @@ fn each_run_s_host_starts_with_a_tag_of_its_own() {
     use crate::direct_agent::driver::LaunchPlan;
     use crate::service::core::direct_agents::run_initial_checkpoint;
     let plan = |restart: bool| LaunchPlan {
+        exact_config_overrides: false,
         cwd: "/tmp".to_string(),
         conversation: restart.then(|| "c-1".to_string()),
         model: None,

@@ -1,5 +1,6 @@
 +++
 summary = "The helm-supervisor wire protocol (hello and skew, framing, multiplexing and flow control, request/reply and upcall vocabulary, TCP relay and file-read channels, session identity types, the rule that every wire type exists once, here) and the disposable-environment vocabulary (ProviderKind static policy, recipe shapes and validation grammar)."
+depends = ["crates/farhelm-proto/src/launch"]
 exports = ["crates/farhelm-proto/src/grid","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/farhelm-proto/src/ntfy"]
 implements = ["durability-and-upgrades","hosts-connection","agent-cli-core","security","environments-recipes","environments-credentials","environments-containers","tensorlake-hosts","checkouts","open-url-and-tunnels","session-identity","hosts-ui","environments-sandbox-sessions","terminal-core","direct-agents","session-view","sessions-restart","sessions-lifecycle","session-list","session-status-row","sessions-delete","destructive-consent","harness-grok","agent-integration","notifications-notices","hosts-provisioning"]
 mixed = ["crates/farhelm-proto/src","crates/farhelm-proto/src/ui_channel"]

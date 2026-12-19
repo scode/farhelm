@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 ///
 /// Stored in every checkpoint, the host's initial one included, so a
 /// supervisor that adopts the host learns what it runs from the host alone.
-/// Part of checkpoint formats 1 to 3, so frozen like them: a field is
+/// Part of checkpoint formats 1 to 4, so frozen like them: a field is
 /// never changed or removed (`CONTRACT.md`, R-AE47K).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -32,11 +32,16 @@ pub(crate) struct LaunchPlan {
     /// A conversation to continue (a named start's `--conversation`, or
     /// Restart's resume), or none for a new one.
     pub(crate) conversation: Option<String>,
-    /// The launch's model, applied through the agent's own configuration
+    /// This run's model, applied through the agent's own configuration
     /// once its session is open; `None` keeps the agent's default.
     pub(crate) model: Option<String>,
-    /// The launch's reasoning effort, likewise.
+    /// This run's reasoning effort, likewise.
     pub(crate) effort: Option<String>,
+    /// Format 4. On plain Restart with saved choices, both fields above
+    /// hold exact choice IDs. Even an absent choice replaces the launch's
+    /// selector, leaving that setting up to the agent.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) exact_config_overrides: bool,
     /// Whether the launch is Guarded: the driver switches the agent to its
     /// asking mode before anything else runs. A YOLO launch carries its
     /// flag on the command line instead and leaves the mode alone.
@@ -325,6 +330,10 @@ pub(crate) struct DriverView {
 /// clock). `now_ms` is Unix milliseconds, for the turn timestamps viewers
 /// show.
 pub(crate) trait DirectAgentDriver: Send {
+    /// The pair plain Restart should keep. None means leave the saved
+    /// choices alone, including while a fresh conversation is opening.
+    fn settled_config_overrides(&self) -> Option<crate::store::DirectConfigOverrides>;
+
     /// Start the protocol: the handshake's first message.
     fn begin(&mut self, plan: &LaunchPlan, out: &mut Effects);
     /// One line of the agent's stdout, without its newline.

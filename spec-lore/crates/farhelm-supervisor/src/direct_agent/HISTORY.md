@@ -175,6 +175,12 @@ cited rule; nothing here is a current rule.
 
 ## Restart
 
+- 2026-12-19 (R-AE47K, R-A6JEC, R-BWGME): checkpoint format 4 distinguishes the pair of choice IDs saved for Restart
+  from ordinary launch selectors and records a pending fallback across adoption during setup. Formats 1–3 recorded the
+  active settings without saying whether the user picked them. Inferring a switch from those settings would save startup
+  defaults too, so adopting one of those checkpoints starts with no override. Source is the `acp-restart-model-effort`
+  plan, Q1 and Q4.
+
 - 2026-12-14 (R-BQ832): a direct agent's failed Restart restored the previous run whenever no new agent host remained,
   even when it could not confirm the failed launch's processes swept, and swept before fencing the failed launch's first
   stage and removing its spec. It now unwinds in a terminal Restart's order, keeping the replacement as launching unless

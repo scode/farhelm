@@ -1,7 +1,7 @@
 +++
 summary = "supervisor.db: schema ladder and downgrade fence, durability policy, host identity, create/checkout reservations and their frozen fingerprint encodings, over the SQLite plumbing in farhelm-common."
-depends = ["crates/farhelm-common","crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/checkouts"]
-implements = ["durability-and-upgrades","session-creation","sessions-lifecycle","agent-cli-core","environments-sandbox-sessions","sessions-restart","notifications-notices","session-status-row","sessions-delete","agent-cli-launch","checkouts","harness-custom","harness-grok","hosts-connection","agent-integration"]
+depends = ["crates/farhelm-common","crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/checkouts","crates/farhelm-supervisor/src/checkouts/trash"]
+implements = ["durability-and-upgrades","session-creation","sessions-lifecycle","agent-cli-core","environments-sandbox-sessions","sessions-restart","notifications-notices","session-status-row","sessions-delete","agent-cli-launch","checkouts","harness-custom","harness-grok","hosts-connection","agent-integration","direct-agents"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/store.rs"
@@ -70,6 +70,9 @@ durability-and-upgrades and session-creation parts; the rules for changing the s
   (R-4XKDA).
 - R-D2PVJ: A relaunch writes its new launch's kind as it opens the generation and saves the previous kind; an abort
   restores the kind together with the address.
+- R-ZRWZT: Schema 43 stores a direct agent's model and effort choice IDs separately from its launch. Writes check the
+  generation. Plain Restart keeps the pair, Restart with clears it as the generation opens, and only a definitive abort
+  restores it. Existing rows get SQL `NULL`, distinct from a pair with both choices absent.
 
 **Create fingerprints and what a reservation keeps**
 
@@ -261,6 +264,20 @@ read the way it was written.
 enforced_by:
 test:crates/farhelm-supervisor/src/store.rs::a_relaunch_into_another_kind_writes_it_and_an_abort_restores_the_old_one,
 test:crates/farhelm-supervisor/src/store.rs::a_host_terminal_kind_round_trips_and_survives_an_aborted_relaunch
+
+### R-ZRWZT: A direct agent's choices belong to the session
+
+Schema 43 adds `sessions.direct_config_overrides`, a nullable TEXT column holding a JSON pair of choice IDs (`model`,
+`effort`). SQL `NULL`, the default on upgrade, means to use the launch settings. A pair with both fields null leaves
+both settings to the agent. Keeping the pair separate leaves `session_launch` unchanged outside Restart with (R-E8RX5).
+Replace, Replace with, Clone, `--inherit-agent` and launcher defaults never inherit a mid-session switch.
+
+Recording a pair checks both session ID and generation in the write. In the transaction that opens the generation,
+`begin_relaunch_named` keeps and returns the pair for plain Restart (no replacement launch). A submitted replacement
+clears the column even if the launch compares equal. `PriorRun` keeps the old value so `abort_relaunch` restores it with
+the previous run only on definitive failure (R-C0AHZ).
+
+enforced_by: test:crates/farhelm-supervisor/src/store.rs::schema_43_keeps_direct_choices_until_restart_with
 
 ### R-MD34X: The ordinary create fingerprint
 
