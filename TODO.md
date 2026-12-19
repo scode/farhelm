@@ -322,7 +322,7 @@ links the current step to its larger objective and goes before any assignment (`
   exit with non-JSON output without dumping tailnet data (see also the GUI failure-details entry below). Verify recovery
   without restarting the desktop. The retry timer already works. macOS logs matched `manager.rs` at roughly 0, 1, 3, 7,
   15, 30 and 60 seconds, then every 45 seconds indefinitely. Each retry repeats the lookup with the same PATH, so
-  waiting or retrying by hand can't fix a missed PATH lookup.
+  waiting or retrying by hand can't fix a missed PATH lookup. Plan: `plans/queue/login-path-startup-error.md`.
 
 - **Expose actual host-connection and local-command failure details in the GUI.** Separate from the login PATH and
   `TAILSCALE_BE_CLI=1` entry above, hitting that failure on a new laptop (0.48.0-rc.2, macOS; write-up in
@@ -342,32 +342,34 @@ links the current step to its larger objective and goes before any assignment (`
     bounded, redacted diagnostic. Inspect stdout even on exit 0 (for example, when JSON was expected), without dumping
     tailnet status, credentials, or environment variables.
   - Cover the one-click path with a regression test using a fake status command that exits 0 and prints the GUI error to
-    stdout, verifying the details stay exposed even while the next retry is in progress.
+    stdout, verifying the details stay exposed even while the next retry is in progress. Plan:
+    `plans/queue/host-connection-diagnostics.md`.
 
 - **Fix the readiness race in the descendant PTY test.** This is the terminal-host failure tracked under
   [Deflake](#deflake). Have a separate process write the helper's PID to the readiness FIFO so the helper's stdout stays
   on the PTY throughout. Even `echo $$ >&3` can temporarily redirect stdout. Keep the check at child exit and the check
-  for output afterwards. Close the Deflake entry and remove the test exclusion with the fix.
+  for output afterwards. Close the Deflake entry and remove the test exclusion with the fix. Plan:
+  `plans/queue/descendant-pty-readiness.md`.
 
 - **Settle drafts consistently when leaving prompt history.** Give the shared decisions on each exit from direct-agent
   history one owner. Test draft restoration, history order, command identity and returned-prompt notices without opening
   a window. Keep the GUI regression tests. Stop before moving the rest of the editor. Effort:
-  `efforts/direct-agent-prompt-management.md`.
+  `efforts/direct-agent-prompt-management.md`. Plan: `plans/queue/prompt-history-exit.md`.
 
 - **Make direct-agent message delivery states explicit.** First cover recovery with multiple messages across a
   disconnect, including one the host accepted but hasn't written and one it never accepted. Then replace the coupled
   flags and optional position on `Intent` in `crates/farhelm-supervisor/src/direct_agent/runtime.rs` with an enum. Keep
   checkpoint coverage independent of delivery state. Preserve the wire and checkpoint formats. Effort:
-  `efforts/direct-agent-recovery.md`.
+  `efforts/direct-agent-recovery.md`. Plan: `plans/queue/direct-agent-delivery-state.md`.
 
 - **Share the decision to record cleanup after a failed restart.** Cover a present session, a confirmed deletion and a
   failed lookup for terminal and direct-agent sessions when process cleanup is uncertain. Share the decision where that
   makes the evidence clearer. Keep the tests even if it doesn't. Leave process and socket operations alone. Effort:
-  `efforts/failed-restart-cleanup.md`.
+  `efforts/failed-restart-cleanup.md`. Plan: `plans/queue/failed-restart-cleanup-record.md`.
 
 - **Reuse the terminal-host tests' polling helper.** In `crates/farhelm/tests/`, use `terminal_host_support::eventually`
   in place of the copies in `terminal_host_stop.rs`, `terminal_host_spawn.rs` and `terminal_host_client.rs`. Keep the
-  existing conditions, timeouts and polling intervals.
+  existing conditions, timeouts and polling intervals. Plan: `plans/queue/terminal-test-polling.md`.
 
 - **Audit the entire codebase for overzealous redaction decisions.** I was just planning some stuff with an agent, and
   it kept trying to make ridiculous behavioral decisions because of redaction concerns. Oh my god, SSH might print back
