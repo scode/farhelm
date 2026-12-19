@@ -1351,7 +1351,7 @@ systemd or SSH substrate ran.
   removes nothing. The fixture allows the full Stop grace period, so it takes about a minute. Using the harness is
   described in `.agents/test-worker.md`.
 - `python3 scripts/record-test-run.py --kind development --selection 'portable brick-test harness' --concurrency 'one unittest process' -- python3 -B -m unittest discover -s releasing/mac-vm-test -p 'test_*.py' -v`
-  — validates owned Tart lifecycle, signed-input planning, Rust/Python upgrade-floor agreement and fixed-floor baseline
+  — validates owned Tart lifecycle, signed-input planning, shared guest update selection, Rust/Python upgrade-floor agreement and fixed-floor baseline
   selection, guest execution, model selection shared with Farhelm-launched Codex sessions, native-runtime attestation,
   fixed command operations, durable handoffs, compiled checkpoint contracts, fresh-versus-update installer entrypoints,
   fixed command-only execution and provenance, bounded pre-action provider recovery within the effective checkpoint
