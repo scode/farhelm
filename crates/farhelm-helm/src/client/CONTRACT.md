@@ -126,9 +126,10 @@ starts "Beyond R-..." adds only what the client does past that product rule.
 - R-DZNEH: An ordinary SSH host row stores a `tailscale` bit, false by default, that travels with the destination
   through the handshake's identity write guard, the container place check and plan confirmation.
 - R-4B4CD: With Tailscale on, each SSH boundary resolves the peer with a bounded local `tailscale status --json` and
-  reaches userspace peers via `tailscale nc` (falling back to `/Applications/Tailscale.app/Contents/MacOS/Tailscale` on
-  macOS and unconditionally setting `TAILSCALE_BE_CLI=1` on every Tailscale child), and OpenSSH verifies the host key
-  against a private known-hosts snapshot under the helm's state directory.
+  reaches userspace peers via `tailscale nc` (falling back to `~/Applications/Tailscale.app/Contents/MacOS/Tailscale`
+  then `/Applications/Tailscale.app/Contents/MacOS/Tailscale` on macOS and unconditionally setting `TAILSCALE_BE_CLI=1`
+  on every Tailscale child), and OpenSSH verifies the host key against a private known-hosts snapshot under the helm's
+  state directory.
 - R-B9B3D: A missing Tailscale peer or advertised key stops the connection or provisioning attempt before SSH runs.
 
 **Podman and nested environments**
@@ -411,15 +412,18 @@ review
 Beyond R-8NGCK and R-FQ3VN (the helm resolves a Tailscale host through Tailscale on its own machine and checks its key
 against Tailscale's advertised keys): enabling the bit makes each SSH boundary prepare its access from a bounded local
 `tailscale status --json` request. Discovery checks `PATH` for `tailscale` and, on macOS, falls back to
-`/Applications/Tailscale.app/Contents/MacOS/Tailscale`. OpenSSH receives the resolved address and verifies the host key
-against an immutable, private known-hosts snapshot under the helm's state directory. OpenSSH still reads its config for
-credentials and ports. In Tailscale's userspace networking mode, OpenSSH reaches the peer through `tailscale nc`. Every
-Tailscale child invocation (`status --json` and `nc`) unconditionally sets `TAILSCALE_BE_CLI=1`, regardless of whether
-the executable came from `PATH` or the macOS app-bundle fallback and independent of login-shell `PATH` discovery, so a
-unified macOS `Tailscale.app` binary runs in CLI mode without a wrapper or terminal variables.
+`~/Applications/Tailscale.app/Contents/MacOS/Tailscale` (when `HOME` is set to a non-empty absolute path) and then
+`/Applications/Tailscale.app/Contents/MacOS/Tailscale`, matching Apple's standard user-before-local Applications domain
+precedence. OpenSSH receives the resolved address and verifies the host key against an immutable, private known-hosts
+snapshot under the helm's state directory. OpenSSH still reads its config for credentials and ports. In Tailscale's
+userspace networking mode, OpenSSH reaches the peer through `tailscale nc`. Every Tailscale child invocation
+(`status --json` and `nc`) unconditionally sets `TAILSCALE_BE_CLI=1`, regardless of whether the executable came from
+`PATH` or the macOS app-bundle fallback and independent of login-shell `PATH` discovery, so a unified macOS
+`Tailscale.app` binary runs in CLI mode without a wrapper or terminal variables.
 
 enforced_by: test:/crates/farhelm-helm/src/ssh/tailscale.rs::finds_peers_by_ip_and_name,
 test:/crates/farhelm-helm/src/ssh/tailscale.rs::discovers_executable_cli,
+test:/crates/farhelm-helm/src/ssh/tailscale.rs::macos_app_fallbacks_try_the_users_applications_first,
 test:/crates/farhelm-helm/src/ssh/tailscale.rs::prepares_private_key_snapshots,
 test:/crates/farhelm-helm/src/ssh/tailscale.rs::status_request_runs_the_app_executable_in_cli_mode,
 test:/crates/farhelm-helm/src/ssh/tailscale.rs::userspace_proxy_runs_the_cli_in_cli_mode_from_every_login_shell, review

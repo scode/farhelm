@@ -12,3 +12,7 @@ Farhelm now always runs Tailscale in its command-line mode (`TAILSCALE_BE_CLI=1`
 note section is the maintainer's entry: "Tailscale hosts now work even if the desktop app is the only Tailscale you have
 installed on your laptop. Previously, it would only work if you had the Tailscale CLI on PATH." (Plan
 `force-tailscale-cli-mode`.)
+
+A follow-up PR (plan `tailscale-user-applications`) also finds the app when it is installed only in the user's own
+`~/Applications` folder, checking there before `/Applications`, as macOS itself does. Cite both PRs together for this
+entry; the app's location does not otherwise change anything for the user.
