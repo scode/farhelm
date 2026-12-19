@@ -231,8 +231,8 @@ supervisor use the protocol; they live here because both ends must agree on them
 - R-595EX: Endpoint base URLs, in recipes and in ordinary SSH hosts' credential choices, are http(s) without
   credentials, query or fragment.
 - R-H8X3D: Recipe write bodies are capped at 64 KiB.
-- R-W991D: An undecodable recipe request is refused with a fixed message, and an undecodable stored row fails the
-  listing without quoting its content.
+- R-W991D: An undecodable recipe request is refused 400 with its JSON decode diagnostic, and an undecodable stored row
+  fails the listing with its decode diagnostic (recipes store credential names, never secret values).
 - R-5S7YT: Successful recipe writes bump the invalidation feed, and the Settings list re-reads on each notice.
 
 ## Rules
@@ -799,12 +799,14 @@ test:crates/farhelm-helm/src/hosts.rs::host_credential_saves_refuse_names_the_ca
 
 enforced_by: review
 
-### R-W991D: Undecodable recipes are never quoted
+### R-W991D: Undecodable recipe diagnostics
 
-Why: serde's diagnostic can quote submitted text.
+Recipes store credential names and endpoint URLs, never secret values, so JSON decode diagnostics on write requests and
+stored rows are safe to surface.
 
 enforced_by:
-test:crates/farhelm-helm/src/tensorlake/recipes_tests.rs::an_unreadable_row_fails_the_listing_without_quoting_it, review
+test:crates/farhelm-helm/src/tensorlake/recipes_tests.rs::an_unreadable_row_fails_the_listing_with_its_decode_diagnostic,
+test:crates/farhelm-helm/src/tensorlake/recipes_tests.rs::recipe_writes_report_the_json_error, review
 
 ### R-5S7YT: Recipe writes notify
 

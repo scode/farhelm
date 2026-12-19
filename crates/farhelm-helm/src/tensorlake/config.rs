@@ -32,6 +32,13 @@ pub(crate) struct Config {
 const MAX_KEY_LEN: usize = 4096;
 
 impl Config {
+    /// Both a read and a save decode the row holding the key. Keep the
+    /// diagnosis in either case without retaining a quoted value.
+    fn from_storage(json: &str) -> anyhow::Result<Self> {
+        serde_json::from_str(json)
+            .map_err(|_| crate::store::InvalidStoredSettings("Tensorlake").into())
+    }
+
     /// The saved key, ready to pass to a call.
     pub(crate) fn api_key(&self) -> Option<ApiKey> {
         self.api_key.clone().map(ApiKey::new)
@@ -112,7 +119,8 @@ pub(crate) enum SaveError {
 }
 
 impl HelmStore {
-    /// Read the account row, never the shared preference snapshot.
+    /// Keep decoder text out of every caller's error chain. The stored
+    /// JSON includes the API key and callers include background jobs.
     pub(crate) async fn tensorlake_config(&self) -> anyhow::Result<Config> {
         self.conn()
             .call("tensorlake settings read", |conn| {
@@ -121,9 +129,12 @@ impl HelmStore {
                     [],
                     |row| row.get(0),
                 )?;
-                Ok(serde_json::from_str(&json)?)
+                Config::from_storage(&json)
             })
             .await
+            .inspect_err(|error| {
+                crate::store::warn_storage("could not read Tensorlake settings", error)
+            })
     }
 
     /// Apply one save to the row inside one database operation and return
@@ -141,7 +152,7 @@ impl HelmStore {
                     [],
                     |row| row.get(0),
                 )?;
-                let config = match Config::saved(serde_json::from_str(&previous)?, save) {
+                let config = match Config::saved(Config::from_storage(&previous)?, save) {
                     Ok(config) => config,
                     Err(reason) => return Ok(Err(reason)),
                 };
@@ -153,7 +164,10 @@ impl HelmStore {
                 Ok(Ok(config))
             })
             .await
-            .map_err(|_| SaveError::Storage)?;
+            .map_err(|error| {
+                crate::store::warn_storage("could not save Tensorlake settings", &error);
+                SaveError::Storage
+            })?;
         result.map_err(SaveError::Invalid)
     }
 }

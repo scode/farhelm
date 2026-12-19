@@ -730,6 +730,92 @@ async fn call(harness: &Harness, method: &str, path: &str, body: &str) -> (Statu
     (status, text)
 }
 
+/// A missing catalog table is actionable in the local log. A malformed
+/// settings row must have its own diagnosis without quoting the token
+/// as the decoder can. All three routes still answer fixed 500s (R-TD045).
+#[farhelm_testtrace::test]
+async fn storage_warnings_include_sqlite_errors_but_never_secret_json() {
+    let capture = crate::test_capture::current();
+    let harness = FleetBuilder::new().await.start().await;
+    let bad_config =
+        serde_json::json!({"api_key": FIRST, "create_without_asking": SECOND}).to_string();
+    let decoder = serde_json::from_str::<crate::tensorlake::config::Config>(&bad_config)
+        .err()
+        .expect("invalid boolean");
+    assert!(decoder.to_string().contains(SECOND));
+    let bad_ntfy = serde_json::json!({"token": FIRST, "settings": SECOND}).to_string();
+    let decoder = serde_json::from_str::<crate::ntfy::Config>(&bad_ntfy)
+        .err()
+        .expect("invalid ntfy settings");
+    assert!(decoder.to_string().contains(SECOND));
+    harness
+        .store
+        .conn()
+        .call("break local settings", move |conn| {
+            conn.execute_batch("DROP TABLE credentials")?;
+            assert_eq!(
+                conn.execute("UPDATE ntfy_alerts SET config = ?1", [bad_ntfy])?,
+                1
+            );
+            assert_eq!(
+                conn.execute("UPDATE tensorlake_account SET config = ?1", [bad_config])?,
+                1
+            );
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    for (path, message) in [
+        (
+            "/api/credentials",
+            "Farhelm could not access the credential catalog",
+        ),
+        ("/api/tensorlake", "could not read Tensorlake settings"),
+        ("/api/ntfy-alerts", "could not read ntfy alert settings"),
+    ] {
+        let (status, text) = call(&harness, "GET", path, "").await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(text, message);
+    }
+    let warnings = capture
+        .matching_events(|event| event.level == "WARN")
+        .expect("complete trace evidence");
+    // The fleet can log other storage failures against the same broken
+    // database. Each operation must report its own cause.
+    for (operation, reason) in [
+        (
+            "could not access the credential catalog",
+            "no such table: credentials",
+        ),
+        (
+            "could not read Tensorlake settings",
+            "invalid stored Tensorlake settings",
+        ),
+        (
+            "could not read ntfy alert settings",
+            "invalid stored ntfy settings",
+        ),
+    ] {
+        assert!(
+            warnings.iter().any(|event| {
+                event.fields.get("message").map(String::as_str) == Some(operation)
+                    && event
+                        .fields
+                        .get("error")
+                        .is_some_and(|value| value.contains(reason))
+            }),
+            "missing warning for {operation} with {reason} in {warnings:?}"
+        );
+    }
+    assert!(warnings.iter().all(|event| {
+        event
+            .fields
+            .values()
+            .all(|value| !value.contains(FIRST) && !value.contains(SECOND))
+    }));
+}
+
 /// Successful reads and writes return exactly metadata; collisions, malformed
 /// bodies, kind changes and missing identities cannot disclose submitted text.
 #[farhelm_testtrace::test]

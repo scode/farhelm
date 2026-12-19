@@ -17,6 +17,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-19 (R-CMWQX, R-XYM7C): the maintainer confirmed showing sanitized transport causes and raising the
+  300-character error limit to 512–1024 characters, masking the key before truncation. Source: maintainer decision
+  2026-12-19.
+
 - 2026-12-08 (R-E9DEE): the maintainer decided that an explicit Tensorlake Add probe may create Farhelm's missing SSH
   key, provided the UI signals that it does, settling the open question between P0560.2 (the key is generated only when
   the user asks for it in Settings) and I0633.2 (an add probe ensures the key exists); the Add dialog does not signal

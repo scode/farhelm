@@ -525,7 +525,9 @@ pub(crate) enum ConfigBundleError {
     /// be made beside its database (R-039HR).
     #[error(transparent)]
     StateDirNotUtf8(#[from] StateDirNotUtf8),
-    /// This helm's own storage failed.
+    /// This helm's own storage failed. The route logs the storage cause.
+    /// Keep conversion explicit so a bare `?` on the supplied database
+    /// cannot route its SQLite diagnostics into the log (R-XQSR9).
     #[error("the configuration could not be read or written")]
     Storage(#[source] anyhow::Error),
 }
@@ -552,18 +554,6 @@ pub(crate) struct StateDirNotUtf8 {
 #[derive(Debug, thiserror::Error)]
 #[error("this helm's configuration is larger than a configuration file Farhelm can import")]
 pub(crate) struct ExportTooLarge;
-
-impl From<anyhow::Error> for ConfigBundleError {
-    fn from(error: anyhow::Error) -> Self {
-        Self::Storage(error)
-    }
-}
-
-impl From<rusqlite::Error> for ConfigBundleError {
-    fn from(error: rusqlite::Error) -> Self {
-        Self::Storage(error.into())
-    }
-}
 
 /// A finished export, ready to send to the client.
 ///
@@ -715,7 +705,10 @@ impl HelmStore {
         bytes: Vec<u8>,
     ) -> Result<ConfigBundleInspection, ConfigBundleError> {
         let loaded = self.load_config_bundle(bytes, None).await?;
-        let blockers = self.config_import_database_blockers().await?;
+        let blockers = self
+            .config_import_database_blockers()
+            .await
+            .map_err(ConfigBundleError::Storage)?;
         Ok(ConfigBundleInspection {
             bundle_sha256: loaded.sha256.clone(),
             exported_version: loaded.manifest.farhelm_version.clone(),
@@ -1449,21 +1442,24 @@ fn load_bundle(
             "this configuration file's database is not a database",
         ));
     }
-    let dir = scratch_dir(scratch_parent)?;
+    let dir = scratch_dir(scratch_parent).map_err(ConfigBundleError::Storage)?;
     let path = dir.path().join(DATABASE_MEMBER);
     // R-039HR: never hand SQLite a converted path, as the export does.
     let path_text = path
         .to_str()
-        .context("the helm's state directory path is not valid UTF-8")?;
+        .context("the helm's state directory path is not valid UTF-8")
+        .map_err(ConfigBundleError::Storage)?;
     {
         let mut file = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o600)
             .open(&path)
-            .context("creating the bundle's scratch database")?;
+            .context("creating the bundle's scratch database")
+            .map_err(ConfigBundleError::Storage)?;
         file.write_all(&database)
-            .context("writing the bundle's scratch database")?;
+            .context("writing the bundle's scratch database")
+            .map_err(ConfigBundleError::Storage)?;
     }
     drop(database);
     let mut conn = open_untrusted(path_text)?;
@@ -1609,14 +1605,21 @@ fn open_untrusted(path: &str) -> Result<Connection, ConfigBundleError> {
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .map_err(|_| DAMAGED)?;
-    conn.set_db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
+    // From open onward SQLite is reading the supplied file. Even setup
+    // failures here must not reach the local storage logger (R-XQSR9).
+    conn.set_db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)
+        .map_err(|_| DAMAGED)?;
     conn.set_db_config(
         rusqlite::config::DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA,
         false,
-    )?;
-    conn.pragma_update(None, "trusted_schema", false)?;
-    conn.pragma_update(None, "cell_size_check", true)?;
-    conn.pragma_update(None, "foreign_keys", true)?;
+    )
+    .map_err(|_| DAMAGED)?;
+    conn.pragma_update(None, "trusted_schema", false)
+        .map_err(|_| DAMAGED)?;
+    conn.pragma_update(None, "cell_size_check", true)
+        .map_err(|_| DAMAGED)?;
+    conn.pragma_update(None, "foreign_keys", true)
+        .map_err(|_| DAMAGED)?;
     let check: String = conn
         .query_row("PRAGMA quick_check", [], |row| row.get(0))
         .map_err(|_| DAMAGED)?;
@@ -1651,9 +1654,11 @@ fn check_schema(conn: &Connection) -> Result<(), ConfigBundleError> {
     const DIFFERENT: ConfigBundleError = ConfigBundleError::Malformed(
         "this configuration file's database is not laid out the way Farhelm exports it",
     );
-    let mut expected = Connection::open_in_memory()?;
-    apply_schema(&mut expected, MIGRATION_BUILD)?;
-    let expected = schema_objects(&expected)?;
+    let mut expected =
+        Connection::open_in_memory().map_err(|error| ConfigBundleError::Storage(error.into()))?;
+    apply_schema(&mut expected, MIGRATION_BUILD).map_err(ConfigBundleError::Storage)?;
+    let expected =
+        schema_objects(&expected).map_err(|error| ConfigBundleError::Storage(error.into()))?;
     let actual = schema_objects(conn).map_err(|_| DIFFERENT)?;
     if actual != expected {
         return Err(DIFFERENT);
@@ -2257,14 +2262,14 @@ fn decode_custom_agents(conn: &Connection) -> Result<Vec<BundleCustomAgent>, Con
                     farhelm_proto::check_wrapper_prefix(Some(&words)),
                     "a remembered wrapper command in the bundle is not valid",
                 )?;
-                Ok::<_, ConfigBundleError>(
-                    serde_json::to_string(&words).map_err(anyhow::Error::new)?,
-                )
+                serde_json::to_string(&words)
+                    .map_err(|error| ConfigBundleError::Storage(error.into()))
             })
             .transpose()?;
         agents.push(BundleCustomAgent {
             id,
-            spec_json: serde_json::to_string(&agent).map_err(anyhow::Error::new)?,
+            spec_json: serde_json::to_string(&agent)
+                .map_err(|error| ConfigBundleError::Storage(error.into()))?,
             remembered_wrapper_prefix: remembered,
         });
     }
@@ -2308,7 +2313,8 @@ fn decode_credentials(conn: &Connection) -> Result<Vec<BundleCredential>, Config
         )?;
         credentials.push(BundleCredential {
             name,
-            kind: serde_json::to_string(&kind).map_err(anyhow::Error::new)?,
+            kind: serde_json::to_string(&kind)
+                .map_err(|error| ConfigBundleError::Storage(error.into()))?,
             secret: secret.trim().to_owned(),
         });
     }

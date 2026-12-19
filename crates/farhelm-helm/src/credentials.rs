@@ -1,7 +1,7 @@
 //! A write-only catalog: callers can replace secrets but can only read metadata.
 //!
-//! Secret-bearing rows never implement Debug or Serialize. Routes deliberately
-//! discard database and JSON diagnostics, which can include submitted contents.
+//! Secret-bearing rows never implement Debug or Serialize. JSON errors can
+//! quote pasted tokens. Only local storage causes go to the log (R-TD045).
 //!
 //! Two kinds of consumer select catalog entries by name: environment recipes
 //! (`tensorlake_recipes.spec_json`) and ordinary SSH hosts' own choices
@@ -52,6 +52,13 @@ pub(crate) enum Refusal {
 }
 
 impl Refusal {
+    /// Keep the local database cause available for diagnosis without
+    /// carrying it into the catalog's fixed HTTP 500.
+    fn storage(error: anyhow::Error) -> Self {
+        crate::store::warn_storage("could not access the credential catalog", &error);
+        Self::Storage
+    }
+
     fn response(self) -> Response {
         let (status, reason) = match self {
             Self::Invalid(reason) => (StatusCode::BAD_REQUEST, reason),
@@ -107,7 +114,7 @@ impl HelmStore {
                 Ok(rows)
             })
             .await
-            .map_err(|_| Refusal::Storage)
+            .map_err(Refusal::storage)
     }
 
     /// Create a fixed name and kind, refusing collisions instead of replacing
@@ -145,7 +152,7 @@ impl HelmStore {
                 Ok(Ok(row))
             })
             .await
-            .map_err(|_| Refusal::Storage)?
+            .map_err(Refusal::storage)?
     }
 
     /// Resolve a blank replacement against the current row under the same
@@ -187,7 +194,7 @@ impl HelmStore {
                 Ok(Ok(row))
             })
             .await
-            .map_err(|_| Refusal::Storage)?
+            .map_err(Refusal::storage)?
     }
 
     /// Refuse deletion while any recipe or ordinary SSH host names the
@@ -207,7 +214,7 @@ impl HelmStore {
                 Ok(Ok(deleted))
             })
             .await
-            .map_err(|_| Refusal::Storage)??;
+            .map_err(Refusal::storage)??;
         if deleted == 0 {
             Err(Refusal::Missing)
         } else {

@@ -121,6 +121,10 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
 
 ## Decisions
 
+- 2026-12-19 (R-W991D) The maintainer confirmed during planning of `redaction-audit` that recipe writes and listings
+  should report JSON decode diagnostics. Recipes now refer to credentials by name, so suppressing the diagnostic no
+  longer protects a stored token.
+
 - 2026-12-08 (R-5T2HF, R-7X9TB): decided that an absent `last_activity_at` falls back to `created_at` for the displayed
   age, settling the open question between P0319.1 (which states both "show nothing" and the creation-time stand-in) and
   I0306.2 (fall back to `created_at`); source: resolved on the maintainer's behalf 2026-12-08, at their request, as a

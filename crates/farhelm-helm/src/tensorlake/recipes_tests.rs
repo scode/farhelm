@@ -618,17 +618,16 @@ async fn schema_78_migrates_all_recipe_sources_without_changing_build_state() {
     }
 }
 
-/// Spec: a stored row that does not decode makes the listing an error naming
-/// the recipe, and the error does not quote the stored text.
-///
-/// Why: skipping the row would leave its name taken and invisible; quoting
-/// serde's message could print a token from a hand-edited row into a log or
-/// an HTTP reply.
+/// Skipping an unreadable row would leave its name taken and invisible.
+/// The desktop listing names the row and shows why it failed to decode.
+/// A caller printing the error chain (including the agent relay) only
+/// gets the row name and the part that failed.
 #[farhelm_testtrace::test]
-async fn an_unreadable_row_fails_the_listing_without_quoting_it() {
-    let (_dir, store) = store().await;
-    let planted = format!(r#"{{"size":"{TOKEN}"}}"#);
-    store
+async fn an_unreadable_row_fails_the_listing_with_its_decode_diagnostic() {
+    let harness = helm().await;
+    let planted = r#"{"size":"wrong-size"}"#;
+    harness
+        .store
         .conn()
         .call("plant row", move |conn| {
             conn.execute(
@@ -642,15 +641,49 @@ async fn an_unreadable_row_fails_the_listing_without_quoting_it() {
         .unwrap();
     let error = format!(
         "{:#}",
-        store.tensorlake_recipes().await.err().expect("refused")
+        harness
+            .store
+            .tensorlake_recipe_rows()
+            .await
+            .err()
+            .expect("refused")
     );
     assert!(error.contains("broken"), "{error}");
-    assert!(!error.contains(TOKEN), "{error}");
+    assert!(!error.contains("wrong-size"), "{error}");
+    let (status, text) = call(&harness, "GET", "/api/tensorlake/recipes", None).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(
+        text.contains("broken") && text.contains("wrong-size") && text.contains("line 1 column"),
+        "{text}"
+    );
+
+    // The same listing reads a second JSON column. Falling back to
+    // empty state here could hide a billed resource from cleanup.
+    let valid = serde_json::to_string(&save()).unwrap();
+    harness
+        .store
+        .conn()
+        .call("break only recipe state", move |conn| {
+            let updated = conn.execute(
+                "UPDATE tensorlake_recipes SET spec_json = ?1, state_json = ?2 WHERE name = 'broken'",
+                [valid.as_str(), r#"{"build_started_at":"wrong-time"}"#],
+            )?;
+            assert_eq!(updated, 1);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (status, text) = call(&harness, "GET", "/api/tensorlake/recipes", None).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(
+        text.contains("broken") && text.contains("build state") && text.contains("wrong-time"),
+        "{text}"
+    );
 }
 
 /// One poisoned recipe must not stop schema upgrade or erase its billed state.
-/// Healthy rows still migrate; the later listing remains a safe refusal naming
-/// the bad row without quoting its malformed, potentially secret-bearing bytes.
+/// Healthy rows still migrate and the shared storage error names the bad
+/// row without quoting its bytes to callers outside the desktop listing.
 #[farhelm_testtrace::test]
 async fn schema_78_preserves_malformed_recipe_json_for_safe_listing_refusal() {
     let (dir, store) = store().await;
@@ -823,13 +856,9 @@ async fn routes_create_update_and_delete_with_distinct_refusals() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
-/// Spec: no reply (create, update, list, a validation refusal, a malformed
-/// body) contains a saved or submitted token; reads report only its name.
-///
-/// Why: tokens are write-only, like the ntfy token and the Tensorlake API
-/// key. Every client of the helm can read these routes, and nothing needs a
-/// token back. A malformed body is the subtle case: serde's own diagnostic
-/// quotes the offending value.
+/// A recipe selects a token by name. No reply may resolve it to its saved
+/// value. Even the diagnostic for a legacy embedded token must reject the
+/// field before reading its value.
 #[farhelm_testtrace::test]
 async fn tokens_never_appear_in_replies() {
     let harness = helm().await;
@@ -876,7 +905,7 @@ async fn tokens_never_appear_in_replies() {
         "premise: setup can resolve the saved value, while API replies cannot"
     );
 
-    // A token that fails validation, and bodies that do not decode.
+    // An invalid credential name and an obsolete embedded token.
     let bad = with_claude(
         "http://127.0.0.1:8080",
         Some(&format!("{OTHER_TOKEN} with space")),
@@ -896,16 +925,43 @@ async fn tokens_never_appear_in_replies() {
     })
     .unwrap();
     legacy["recipe"]["claude"]["token"] = serde_json::json!(OTHER_TOKEN);
-    for malformed in [
-        format!(r#"{{"name":"x","recipe":{{"size":"{OTHER_TOKEN}"}}}}"#),
-        format!(r#"{{"name":"x","recipe":{{}},"{OTHER_TOKEN}":1}}"#),
-        serde_json::to_string(&legacy).unwrap(),
+    let (status, body) = call(
+        &harness,
+        "POST",
+        "/api/tensorlake/recipes",
+        Some(legacy.to_string()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        body.contains("unknown field `token`") && !body.contains(OTHER_TOKEN),
+        "{body}"
+    );
+}
+
+/// Both recipe writers reject a malformed definition before checking its
+/// name against the catalog. The editor needs the decoder's explanation
+/// so the user can find the offending field.
+#[farhelm_testtrace::test]
+async fn recipe_writes_report_the_json_error() {
+    let harness = helm().await;
+    for (method, path, malformed) in [
+        (
+            "POST",
+            "/api/tensorlake/recipes",
+            r#"{"name":"x","recipe":{"size":"wrong-size"}}"#,
+        ),
+        (
+            "PUT",
+            "/api/tensorlake/recipes/x",
+            r#"{"size":"wrong-size"}"#,
+        ),
     ] {
-        let (status, body) =
-            call(&harness, "POST", "/api/tensorlake/recipes", Some(malformed)).await;
-        assert_eq!(
-            (status, body.as_str()),
-            (StatusCode::BAD_REQUEST, "invalid recipe")
+        let (status, body) = call(&harness, method, path, Some(malformed.into())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(
+            body.contains("wrong-size") && body.contains("line 1 column"),
+            "{body}"
         );
     }
 }

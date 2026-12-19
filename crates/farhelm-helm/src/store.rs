@@ -1081,6 +1081,44 @@ macro_rules! host_kind_sql {
 // Crate-visible for the helm's `/api/config/*` routes (`config_routes`).
 pub(crate) mod config_bundle;
 
+/// Tell a corrupt settings row apart from a failed database read without
+/// retaining the decoder's message, which can quote a token (R-TD045).
+#[derive(Debug, thiserror::Error)]
+#[error("invalid stored {0} settings")]
+pub(crate) struct InvalidStoredSettings(pub(crate) &'static str);
+
+/// Log only the storage cause of a failure involving local secrets (R-TD045).
+/// An anyhow context, a column conversion or a JSON decoder can quote a
+/// value. The helm binds values as parameters, so ordinary SQLite errors
+/// describe the statement or constraint. A trigger can supply its own
+/// message, so keep only its SQLite code. Never call this for a database
+/// supplied in a configuration bundle (R-XQSR9).
+pub(crate) fn warn_storage(operation: &'static str, error: &anyhow::Error) {
+    let cause = match error.downcast_ref::<rusqlite::Error>() {
+        Some(rusqlite::Error::SqliteFailure(code, _))
+            if code.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_TRIGGER =>
+        {
+            code.to_string()
+        }
+        Some(
+            sql @ (rusqlite::Error::SqliteFailure(..)
+            | rusqlite::Error::SqlInputError { .. }
+            | rusqlite::Error::QueryReturnedNoRows),
+        ) => sql.to_string(),
+        _ => {
+            if let Some(io) = error.downcast_ref::<std::io::Error>() {
+                io.to_string()
+            } else if let Some(invalid) = error.downcast_ref::<InvalidStoredSettings>() {
+                invalid.to_string()
+            } else {
+                tracing::warn!("{operation}");
+                return;
+            }
+        }
+    };
+    tracing::warn!(error = %farhelm_proto::text::escaped(&cause), "{operation}");
+}
+
 /// The SQL condition that holds exactly for an ordinary SSH row
 /// ([`HostKind::Ssh`] as [`HostKind::from_columns`] decodes it): an `ssh`
 /// kind with neither environment column set. For statements outside this
@@ -5356,7 +5394,7 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
         tx.execute_batch(
             "UPDATE tensorlake_recipes SET spec_json = json_remove(spec_json, '$.claude.token', '$.codex.token');
              PRAGMA user_version = 76;",
-        ).map_err(|_| anyhow::anyhow!("could not migrate Tensorlake recipe endpoint credentials"))?;
+        ).context("could not migrate Tensorlake recipe endpoint credentials")?;
         version = 76;
     }
     if version == 76 {
@@ -5376,7 +5414,7 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
         // retired resources must retain their ownership byte for byte. A
         // version-only fixture may already contain the new shape. Guard JSON
         // traversal with CASE so a malformed row survives upgrade for the
-        // listing's existing sanitized refusal instead of blocking the helm.
+        // listing's decode diagnostic instead of blocking the helm.
         tx.execute_batch(
             "UPDATE tensorlake_recipes
              SET spec_json = json_remove(json_set(spec_json,
@@ -5390,7 +5428,7 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
                  THEN json_type(spec_json, '$.source') IS NOT NULL ELSE 0 END;
              PRAGMA user_version = 78;",
         )
-        .map_err(|_| anyhow::anyhow!("could not migrate Tensorlake recipe bases"))?;
+        .context("could not migrate Tensorlake recipe bases")?;
         version = 78;
     }
     if version == 78 {
@@ -6371,7 +6409,10 @@ impl HelmStore {
             conn.pragma_update(None, "foreign_keys", true)
                 .context("enabling sqlite foreign key enforcement")?;
             let schema_version = if let Some(build) = creation_build {
-                apply_schema(&mut conn, build)?;
+                // apply_schema also migrates untrusted imports. Only this
+                // owning open can log SQLite diagnostics (R-XQSR9).
+                apply_schema(&mut conn, build)
+                    .inspect_err(|error| warn_storage("could not migrate helm.db", error))?;
                 ensure_local_row(&conn)?;
                 farhelm_common::db::maintain_on_owning_open(&conn, "helm database");
                 SCHEMA_VERSION

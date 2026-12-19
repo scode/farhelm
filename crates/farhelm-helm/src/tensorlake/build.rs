@@ -234,8 +234,13 @@ pub(crate) use crate::environment::recipes::RecipeState;
 /// than the default: the default would forget recorded IDs of billed
 /// resources.
 pub(super) fn decode_state(name: &str, json: &str) -> anyhow::Result<RecipeState> {
-    serde_json::from_str(json).map_err(|_| {
-        anyhow::anyhow!("Tensorlake recipe {name:?} has build state this build cannot read")
+    serde_json::from_str(json).map_err(|diagnostic| {
+        super::recipes::UnreadableRecipe {
+            name: name.into(),
+            part: "build state",
+            diagnostic,
+        }
+        .into()
     })
 }
 

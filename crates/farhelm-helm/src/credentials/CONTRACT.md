@@ -64,8 +64,10 @@ R-..." adds only what this module does past that product rule.
 - R-ZB1PF: Ordinary credential reads select metadata only, never the secret (only the explicit opt-in configuration
   export bundle carries stored secrets); a save's acknowledgement reads metadata inside the write's own immediate
   transaction.
-- R-TD045: Credential decoder and database diagnostics never reach responses or logs; secret-bearing request types have
-  no Debug, and the GUI and UI channel's generic commands omit request bodies from Debug.
+- R-TD045: Decoder diagnostics on secret-bearing credential JSON never reach responses or logs (host credential choices
+  carry names and URLs only, R-M6FBY), and database diagnostics never reach HTTP responses; local helm logs may record
+  SQLite/OS I/O errors without stored secret values. Secret-bearing request types have no Debug, and the GUI and UI
+  channel's generic commands omit request bodies from Debug.
 - R-FPK9Y: Tokens are at most 4096 visible ASCII bytes, and credential requests are capped at 512 KiB.
 
 **References from recipes and hosts**
@@ -234,12 +236,16 @@ test:/crates/farhelm-helm/src/credentials_tests.rs::concurrent_replacements_ackn
 
 ### R-TD045: Secrets stay out of diagnostics
 
-JSON decoder and database diagnostics never enter responses or logs. Secret-bearing request types have no Debug
+Decoder errors on secret-bearing JSON can quote the submitted value and stay out of responses and logs. Storage failures
+get fixed HTTP 500 replies. The helm may log local SQLite and OS I/O errors through `tracing`, without raw secret-column
+values. Errors from a supplied configuration database stay private (R-XQSR9). Secret-bearing request types have no Debug
 implementation. The GUI and UI channel's generic commands omit request bodies from Debug, because either can carry a
 credential write.
 
 enforced_by:
 test:/crates/farhelm-helm/src/credentials_tests.rs::authentication_and_body_limit_refuse_without_echoing_contents,
+test:/crates/farhelm-helm/src/credentials_tests.rs::storage_warnings_include_sqlite_errors_but_never_secret_json,
+test:/crates/farhelm-helm/src/config_routes_tests.rs::local_bundle_io_errors_reach_only_the_log,
 test:/crates/farhelm-proto/src/ui_channel.rs::command_debug_omits_the_request_body, review
 
 ### R-FPK9Y: Secret bounds
@@ -317,10 +323,11 @@ test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_githu
 
 The route is owned (R-97TAW), names credentials without their values and caps its body at 16 KiB. It requires the
 installation identity from the start of editing (R-KRECB). Explicit null means the registry must still have no identity.
-A body that does not decode (including an omitted identity) gets a fixed 400. Invalid selections and missing or
-wrong-kind catalog references also get 400. The local host, an environment host or a changed identity get 409. An
-unknown host gets 404. That includes an ordinary SSH host whose row Add has written but whose write lock does not exist
-yet. The host is still invisible to clients and Add can still roll the row back (R-1A68K). Each refusal writes nothing.
+A body that does not decode (including an omitted identity) gets 400 with the JSON decode diagnostic, since the route
+carries only credential names and endpoint URLs, never secret values. Invalid selections and missing or wrong-kind
+catalog references also get 400. The local host, an environment host or a changed identity get 409. An unknown host
+gets 404. That includes an ordinary SSH host whose row Add has written but whose write lock does not exist yet. The host
+is still invisible to clients and Add can still roll the row back (R-1A68K). Each refusal writes nothing.
 
 The host write lock covers the identity and reference checks in the write transaction, the commit, the update of the
 connection's selection snapshot (R-VWMFB) and the host feed bump. Shape checks run before it. Adoption holds the same

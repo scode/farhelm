@@ -61,10 +61,12 @@ holds it through its grace period, applies withdrawals, quiet hours and the rate
   try-sends into it.
 - R-69TPN: A fixed 60-second fleet window admits five attempts (failures included), drops the rest, logs once per capped
   window and carries the dropped count to the next alert; no timer sends a summary.
-- R-PX0ES: Each ntfy HTTP request has a five-second timeout, no redirects and no retries, and its response body is
-  ignored.
-- R-KWMXF: ntfy failure reasons are fixed words or an HTTP status; URLs are stripped from errors, cause chains never
-  shown, and no diagnostic includes the topic, token or title.
+- R-PX0ES: Each ntfy HTTP request has a five-second timeout, no redirects and no retries; background alert sends ignore
+  response bodies, and Send test reads non-success response bodies under a small byte cap for bounded masked inline
+  display (R-KWMXF).
+- R-KWMXF: ntfy failure reasons carry a sanitized transport cause (URLs stripped) or an HTTP status, never including the
+  topic, token or title; Send test also shows a bounded, token-and-topic-masked excerpt of an HTTP error response body
+  inline, while background alert logs omit response bodies.
 - R-S7GHN: Dropping the final sender handle aborts the sender task, which holds no handle back to itself or the manager.
 - R-DR9YC: Test-built helms default to offline alerts and inject a loopback client only for alert tests.
 
@@ -268,18 +270,22 @@ enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::fleet_rate_boundary_and
 
 ### R-PX0ES: One bounded request per alert
 
-Beyond R-C4SMG (failed sends are dropped and never retried).
+Only Send test reads a refusal body, up to 6 KiB under the same request timeout. A server can echo the alert, including
+a session title or the agent's reason for being blocked, so background sends ignore the body (R-C4SMG).
 
 enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::stalled_sender_queue_bound_and_timeout,
 test:crates/farhelm-helm/src/ntfy_tests.rs::refusal_and_redirect_do_not_leak_or_retry
 
 ### R-KWMXF: Secret-free failures
 
-Beyond R-C4SMG (failed sends are logged without topic, token or title): reqwest errors have their URL stripped before
-any use.
+Strip the request URL before formatting the transport cause. Mask the token, topic and any alert title before
+truncation. The Send test excerpt masks the token and topic too. Escape unsafe characters in both and show at most 512
+characters. The byte cap leaves room to recognize even a 4096-byte token starting at the last displayed character.
 
 enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::refusal_and_redirect_do_not_leak_or_retry,
-test:crates/farhelm-helm/src/ntfy_tests.rs::connection_failure_is_secret_safe, review
+test:crates/farhelm-helm/src/ntfy_tests.rs::connection_failure_is_secret_safe,
+test:crates/farhelm-helm/src/ntfy_tests.rs::overlapping_secrets_are_masked_before_truncation,
+test:crates/farhelm-helm/src/ntfy_tests.rs::interrupted_refusal_discards_the_partial_echo, review
 
 ### R-S7GHN: The sender's lifetime
 

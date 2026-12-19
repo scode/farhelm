@@ -415,7 +415,7 @@ async fn failures_are_classified_with_the_servers_message() {
         panic!("a 503 is a plain status failure, got {:?}", errors[6]);
     };
     assert_eq!(*status, 503);
-    assert!(message.chars().count() <= 300);
+    assert_eq!(message.chars().count(), 1024);
     assert_eq!(
         errors[7],
         TensorlakeError::Status {
@@ -445,7 +445,11 @@ async fn failures_are_classified_with_the_servers_message() {
 /// nothing.
 #[farhelm_testtrace::test]
 async fn an_echoed_key_is_redacted() {
-    let stub = Stub::start(vec![text(401, &format!("bad token {KEY} given"))]).await;
+    let stub = Stub::start(vec![
+        text(401, &format!("bad token {KEY} given")),
+        text(401, &format!("{}bad {KEY}", " ".repeat(4086))),
+    ])
+    .await;
     let error = stub
         .client()
         .list_sandboxes(&key(), None)
@@ -460,10 +464,24 @@ async fn an_echoed_key_is_redacted() {
     );
     assert_eq!(clean_message("a b", &ApiKey::new(String::new())), "a b");
     // The display cutoff falls inside the echoed key. Its prefix must be redacted too.
-    let prefix = "界".repeat(298);
+    let prefix = "界".repeat(1022);
     assert_eq!(
         clean_message(&format!("{prefix}{KEY}"), &key()),
         format!("{prefix}[A")
+    );
+    // A whitespace-heavy body can hit the byte limit first, splitting
+    // the key long before we have 1024 visible characters.
+    let error = stub
+        .client()
+        .list_sandboxes(&key(), None)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error,
+        TensorlakeError::Auth {
+            status: 401,
+            message: "bad [API key]".into()
+        }
     );
 }
 
@@ -490,7 +508,7 @@ async fn successful_sandbox_status_diagnostics_are_cleaned() {
 /// Why: a connection that never gets an HTTP answer must not look like a
 /// rejected key, and its text must not carry request details.
 ///
-/// Spec: a refused connection is `Transport` with a fixed sentence.
+/// A refused connection is `Transport` with the socket cause but no URL or cursor.
 #[farhelm_testtrace::test]
 async fn an_unreachable_server_is_a_transport_failure() {
     // A bound but non-listening socket reserves a port nobody answers on.
@@ -498,10 +516,17 @@ async fn an_unreachable_server_is_a_transport_failure() {
     socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
     let base = reqwest::Url::parse(&format!("http://{}", socket.local_addr().unwrap())).unwrap();
     let api = HttpTensorlake::new(client_builder().no_proxy().build().unwrap(), base);
-    assert_eq!(
-        api.list_sandboxes(&key(), None).await.unwrap_err(),
-        TensorlakeError::Transport("Farhelm could not connect to Tensorlake".into())
-    );
+    let error = api
+        .list_sandboxes(&key(), Some("private-cursor"))
+        .await
+        .unwrap_err();
+    let TensorlakeError::Transport(reason) = error else {
+        panic!("{error}")
+    };
+    assert!(reason.to_ascii_lowercase().contains("refused"), "{reason}");
+    for secret in [KEY, "http://", "private-cursor"] {
+        assert!(!reason.contains(secret), "{reason}");
+    }
     drop(socket);
 }
 
