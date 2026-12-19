@@ -325,6 +325,11 @@ consequences.
   other-host, and template actions even when "Run farhelm commands without asking" is on, contradicting active
   permissions (`R-4WE27`/`R-532BN`; borderline `high`/`other`, elevated from reviewer's `other`).
 
+- [`trailing-adoption-discards-pin-child-info.md`](trailing-adoption-discards-pin-child-info.md) — Direct-agent
+  `serve()` (`direct_agent/runtime.rs:3637`) discards `pin_child`'s fresher `Info` (which updates
+  `connection.input.drained`), leaving `Delivery::Inherited` intents permanently unsettled if pending input drains or
+  stdin closes while the child stays running during child pinning.
+
 ## Other: correctness, diagnostics, cleanup, or convenience
 
 - [`trailing-r-pryfd-summary-omits-warning-fields.md`](trailing-r-pryfd-summary-omits-warning-fields.md) — Spec text:
@@ -976,3 +981,31 @@ consequences.
   tooling: `releasing/mac-vm-test/trial_commands.py:55-61` preserves ambient `TZ` and omits `-ww`, while
   `trial_monitor.py:44-45` strips `TZ` and passes `-ww`, breaking `observed_prefix()` restart matching when `TZ` differs
   from `/etc/localtime`.
+
+- [`trailing-r-9a5tq-rewrite-and-r-bq832-miscitation.md`](trailing-r-9a5tq-rewrite-and-r-bq832-miscitation.md) — Spec
+  text: `#5732` rewrote `R-9A5TQ` (`service/core/host_launch/CONTRACT.md:148-152,516-528`) to narrow direct-agent
+  deleted-row cleanup to match code without a recorded decision and cited `R-BQ832` for an exemption `R-BQ832` does not
+  state.
+
+- [`trailing-browse-after-escape-keeps-dismissed-pick.md`](trailing-browse-after-escape-keeps-dismissed-pick.md) —
+  `DirectAgentView::browse` (`direct_agent/view.rs:3634-3655`) calls `slash.close()` before `render()` reconciles
+  `Closed::ByUser` when pressing Up after Escape without an intervening view redraw, leaving the dismissed slash pick in
+  `PromptDrafts` across remounts.
+
+- [`trailing-todo-picker-read-efforts-unfenced-status.md`](trailing-todo-picker-read-efforts-unfenced-status.md) —
+  Maintainer tooling: `read_efforts` (`scripts/todo-picker.py:224`) scans whole effort briefs unfenced for `^Status: `,
+  failing on quoted `Status:` lines and accepting fenced `Status: open` for a missing header.
+
+- [`trailing-todo-picker-plan-links-ignores-open-fence.md`](trailing-todo-picker-plan-links-ignores-open-fence.md) —
+  Maintainer tooling: `plan_links` (`scripts/todo-picker.py:245-248`) discards `plans_queue._scan_fences`'s
+  `open_fence`, silently dropping `## Effort` links and bypassing review-page recommendation and `landing.py approve`
+  review-record guards.
+
+- [`trailing-todo-picker-bold-before-colon-links.md`](trailing-todo-picker-bold-before-colon-links.md) — Maintainer
+  tooling: `parse_bucket` (`scripts/todo-picker.py:156,160`) checks `[*]*` only after the colon, missing `**Plan**:` and
+  `**Effort**:` malformed-link labels.
+
+- [`trailing-todo-picker-indented-blank-line-plan.md`](trailing-todo-picker-indented-blank-line-plan.md) — Maintainer
+  tooling: `parse_bucket` (`scripts/todo-picker.py:157,179-185`) checks `line.startswith("  ")` before
+  `line.strip() == ""` and checks `text[plan.end():]` without `.strip()`, rejecting a valid `Plan:` assignment followed
+  by a whitespace-only indented line.
