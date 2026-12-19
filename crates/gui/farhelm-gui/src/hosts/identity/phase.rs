@@ -1,7 +1,7 @@
 //! What a host row says about its host: the phase words beside the dot and their color, the hover on them, and the
 //! detail lines under the row (the destination behind an alias, the evidence for the phase, and the remedy).
 //!
-//! Ported word for word from the old app's `hosts.rs` at reference commit `24bc0580` (`phase_display_label`,
+//! Based on the old app's `hosts.rs` at reference commit `24bc0580` (`phase_display_label`,
 //! `phase_class`, `too_new_title`, `state_detail`, `refresh_detail`, `state_remedy`, `host_row_lines`). The old
 //! `Unrecognized` phase is not ported: the GUI decodes the helm's state into a closed type, and a state it cannot
 //! decode breaks the channel instead of reaching a row.
@@ -15,7 +15,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use farhelm_proto::http::LOCAL_SUPERVISOR_NOT_RUNNING;
 use farhelm_proto::tensorlake::{LifecycleDirection, TunnelState, TunnelView};
-use farhelm_proto::ui_channel::{ConnectionStage, HostStateView, HostView, RefreshView};
+use farhelm_proto::ui_channel::{
+    ConnectionFailure, ConnectionStage, HostStateView, HostView, RefreshView,
+};
 use gpui::SharedString;
 
 use crate::environment_ui::ProviderUi;
@@ -269,6 +271,12 @@ pub(crate) fn hover(state: &HostStateView) -> SharedString {
 /// read it.
 fn pushed(value: &str) -> HostText {
     HostText::from_host(value)
+}
+
+/// The helm formats the whole diagnostic. Treat it as one host value because even a local SSH error
+/// can quote a remote message.
+pub(crate) fn failure_line(line: HostSentence, failure: &ConnectionFailure) -> HostSentence {
+    line.host(&pushed(&failure.detail))
 }
 
 /// An install id the helm pushed for this host, in the identity spelling ([`HostText::identity`]): every space and
@@ -589,9 +597,8 @@ pub(crate) fn evidence(
                 line.host(&pushed(reason))
             }
         }
-        HostStateView::SignInNeeded => {
-            line.text("SSH sign-in ended before you answered the host's prompt.")
-        }
+        // The wait for an explicit retry survives a helm restart. Its reason does not.
+        HostStateView::SignInNeeded => line.text("SSH sign-in did not finish."),
         // A host with a provider gets its provider's words ([`host_evidence`]); these are the old app's words without
         // one, for the unavailable session card, which words its host's phase from the state alone.
         HostStateView::Deleting { failure: None } => line.text("Deleting this host…"),
@@ -702,7 +709,7 @@ pub(crate) fn remedy(
         HostStateView::Retired { .. } => {
             Some(line.text("Choose Retry from this host's menu to reconnect."))
         }
-        HostStateView::SignInNeeded => Some(line.text("Choose Retry in Hosts to sign in again.")),
+        HostStateView::SignInNeeded => Some(line.text("Choose Sign in to try again.")),
         HostStateView::Deleting { failure: Some(_) } => {
             Some(line.text("Choose Retry to try deleting it again."))
         }

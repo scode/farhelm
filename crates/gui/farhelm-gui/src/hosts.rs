@@ -82,7 +82,8 @@
 //! it that the user has not folded, its last provisioning run failed, the last work on it was refused, or it is the
 //! helm's own machine with no supervisor running. The switch is the user's alone: nothing else turns it on, and it is
 //! not saved anywhere (R-VQBJT: "an unpersisted details switch"). The old app turned the switch on for a failed local
-//! setup; the port opens that row instead.
+//! setup; the port opens that row instead. The attention list can also show just one host's last connection failure.
+//! That disclosure is independent of the run's fold and the Details switch.
 //!
 //! A host with a setup, an Update or an uninstall running, or its requests out, shows the run's inline status on a line
 //! of its own under its name in place of the phase words and the inline Update, and an open row shows the run's steps
@@ -156,7 +157,8 @@ use gpui::{
 
 use crate::assets::Icon;
 use crate::components::{
-    Button, Checkbox, HoverHelp, IconButton, MenuStart, StatusMark, Tier, pulse_opacity,
+    Button, Checkbox, HoverHelp, IconButton, MenuStart, StatusMark, Tier, copy_button,
+    pulse_opacity,
 };
 use crate::environment_ui::ProviderUi;
 use crate::focus::{self, Mark};
@@ -255,7 +257,7 @@ pub struct HostsPanel {
     _removal_lines: Subscription,
     /// The same for the uninstall module's removal notice, which shows at the top of the panel.
     _uninstall_notice: Subscription,
-    /// The panel's hold on the ticker ([`Runs`]), for the current UI session only: a reset lets go of it.
+    /// The panel's ticker and failure disclosure ([`Runs`]) both end with the current UI session.
     runs: PerSession<Runs>,
     /// Keeps what the UI keeps about each host's run ([`progress::follow_current`]) up to date with every change of the
     /// current store, whether or not the panel is drawn, so a run's clock starts when it is first pushed even while
@@ -269,6 +271,9 @@ pub struct HostsPanel {
 /// card counts the same elapsed time.
 #[derive(Default)]
 struct Runs {
+    /// The failure opened from Sessions for this visit to Hosts. Only the choice lives here. Retries can change
+    /// the evidence under it without asking for another scroll or focus move.
+    failure_target: Option<(i64, u64)>,
     /// The shared pulse's ticks, held exactly while the panel is drawn in an active window and a row shows a run in
     /// progress (a setup or an Update, pending or running).
     pulse: Option<ticker::Pulsing>,
@@ -301,16 +306,33 @@ impl HostsPanel {
     /// Reaching the panel's ticker hold through [`PerSession::current`] here, on every change of the connection, is
     /// also what drops the pulse and the clock as soon as a reset replaces the UI session, whether or not the panel is
     /// drawn. The rail's state ([`status::follow`]) and the uninstall's removal notice ([`uninstall::follow`]) follow
-    /// the same changes from here.
+    /// the same changes from here. Retire the disclosure on recovery, removal or a different connection.
     fn follow_runs(&mut self, cx: &mut Context<Self>) {
         status::follow(cx);
         uninstall::follow(cx);
-        self.runs.current(cx);
+        let runs = self.runs.current(cx);
+        // A retry after a restored sign-in wait has no previous diagnostic. Keep the user's choice
+        // through that attempt too, so a failure appears as soon as the helm reports it.
+        if let Some((id, incarnation)) = runs.failure_target {
+            let pending = session::current_store(cx).is_some_and(|store| {
+                store
+                    .read(cx)
+                    .collections()
+                    .get::<HostView>(&HostView::key(id))
+                    .is_some_and(|host| {
+                        host.incarnation == incarnation
+                            && !matches!(host.state, HostStateView::Connected { .. })
+                    })
+            });
+            if !pending {
+                runs.failure_target = None;
+            }
+        }
         progress::follow_current(cx);
     }
 
-    /// The sidebar stopped drawing the panel (Sessions shows instead): drop the pulse and the one-second clock. Only a
-    /// drawn panel needs them, and the panel cannot tell it is not drawn, since only drawing runs its code, so without
+    /// Returning to Sessions ends this visit's disclosure and any outstanding focus move. Drop the pulse and
+    /// the one-second clock too. Only a drawn panel needs them, and the panel cannot tell it is hidden, so without
     /// this a pulse taken while Hosts showed would keep the ticker's loop waking ten times a second for a panel nobody
     /// sees (the ticker's rule: no view holds a pulse while it draws no pulsing mark), and the clock would keep its own
     /// loop waking every second. The sidebar calls it where it hides the panel; a reset needs no call
@@ -321,7 +343,9 @@ impl HostsPanel {
     /// hides the panel must call this, and every path that shows it [`HostsPanel::shown`]; one that forgets leaves
     /// warnings raised while Hosts shows, or never acknowledged when it opens.
     pub fn hidden(&mut self, cx: &mut App) {
+        self.reveal = None;
         let runs = self.runs.current(cx);
+        runs.failure_target = None;
         runs.pulse = None;
         runs.clock = None;
         status::closed(cx);
@@ -340,8 +364,7 @@ impl HostsPanel {
 
     /// Bring `host`'s row into view with its menu toggle focused, for the press that took `mark`: the attention list's
     /// Details and its rows (R-QSNZS: they show "Hosts with that host's row in view and its menu toggle focused"),
-    /// which call it right after showing the panel. Nothing else changes: not the Details switch, no row opens, and no
-    /// menu.
+    /// which call it right after showing the panel. Show its failure without opening any other details or menu.
     ///
     /// The panel draws only once shown, and a toggle's focus handle is element state, so the move waits for the frames
     /// that draw the row: the first frame that draws its toggle after this call records where it is, and the frame after
@@ -350,6 +373,7 @@ impl HostsPanel {
     /// frame that draws no row for `host` (it left the registry) drops the reveal for good, so a later host under the
     /// same id is never revealed for it. `_window` is unused: the move happens while the panel draws.
     pub fn reveal(&mut self, host: i64, mark: &Mark, _window: &mut Window, cx: &mut Context<Self>) {
+        self.runs.current(cx).failure_target = failure_target(host, cx);
         self.reveal = Some((host, *mark));
         cx.notify();
     }
@@ -380,8 +404,9 @@ impl HostsPanel {
         cx.notify();
     }
 
-    /// Turn Details on or off, as the switch does.
+    /// An explicit choice of which rows to open supersedes the attention list's one-host disclosure.
     fn set_details(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.runs.current(cx).failure_target = None;
         self.details = on;
         cx.notify();
     }
@@ -465,6 +490,8 @@ pub(crate) fn disclosed(
 /// panel keeps about its run and the inline status worked out from them.
 struct RowInput<'a> {
     host: &'a HostView,
+    /// The attention list chose this host's failure independently of the global Details switch.
+    chosen: bool,
     progress: Option<&'a ProvisioningView>,
     refusal: Option<&'a Failure>,
     seen: Option<&'a progress::Seen>,
@@ -494,6 +521,8 @@ impl Render for HostsPanel {
             .and_then(|(host, _)| self.toggles.get(&host).map(|(_, focus)| focus.clone()));
         let mut toggles = self.toggles(window, cx);
         let reveal = self.take_reveal(before, cx);
+        let runs = self.runs.current(cx);
+        let target = runs.failure_target;
         let operations = session::current_operations(cx);
         let now = ticker::wall_now(cx);
         let zone = local_time::zone(cx);
@@ -501,11 +530,7 @@ impl Render for HostsPanel {
         let seen = progress::seen_now(cx);
         // The running pulse's opacity now, which every row's setup dot and running step share.
         let pulse = pulse_opacity(
-            self.runs
-                .current(cx)
-                .pulse
-                .as_ref()
-                .map_or(0, |pulse| pulse.step(cx)),
+            runs.pulse.as_ref().map_or(0, |pulse| pulse.step(cx)),
             palette.status_pulse_min,
         );
         // Whether a row shows a run in progress (for the pulse), and whether one shows a run's elapsed time (for the
@@ -514,6 +539,7 @@ impl Render for HostsPanel {
         let mut counting = false;
         let mut status = None;
         let mut drawn: Vec<AnyElement> = Vec::new();
+        let mut reveal_failure = None;
         // `None` until the hosts collection arrived: the count is not known yet.
         let mut count = None;
         // Whether any host's Update is available now, which makes Update all available.
@@ -545,7 +571,12 @@ impl Render for HostsPanel {
                 };
                 drawn = hosts
                     .iter()
-                    .map(|host| {
+                    .enumerate()
+                    .map(|(index, host)| {
+                        let chosen = target == Some((host.id, host.incarnation));
+                        if chosen && reveal.is_some() {
+                            reveal_failure = Some(index);
+                        }
                         let key = HostView::key(host.id);
                         let op_key = OpKey::host(&key);
                         let progress = collections.get::<ProvisioningView>(&key);
@@ -564,6 +595,7 @@ impl Render for HostsPanel {
                             || asked_ago.is_some();
                         let input = RowInput {
                             host,
+                            chosen,
                             progress,
                             refusal: operations.and_then(|operations| operations.failure(&op_key)),
                             seen,
@@ -710,7 +742,28 @@ impl Render for HostsPanel {
         if let Some((toggle, mark)) = reveal {
             // Made while this frame draws, so the toggle is focused in it and the row list scrolls before its layout.
             focus::focus_control(&toggle, &mark, window, cx);
+            // The least scroll to show the toggle can leave the entire diagnostic below the fold. Reveal
+            // the row in this layout, starting at its header if it is taller than the viewport.
+            if let Some(index) = reveal_failure
+                && toggle.is_focused(window)
+                && !focus::has_moved_on(&mark, cx)
+            {
+                self.scroll.scroll_to_item(index);
+            }
         }
+        // The last error can extend below the last tab stop. Let the
+        // focused controls page through the rest of the list.
+        let list = div()
+            .id("host-list")
+            .debug_selector(|| "host-list".into())
+            .role(Role::List)
+            .aria_label("Hosts")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .children(drawn);
         div()
             .id("hosts-panel")
             // Tests and the bridge find the panel by this; it records nothing outside test builds.
@@ -726,14 +779,7 @@ impl Render for HostsPanel {
             .children(refused)
             .children(uninstalled)
             .child(focus::scroll_region(
-                div()
-                    .id("host-list")
-                    .role(Role::List)
-                    .aria_label("Hosts")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(div().flex().flex_col().children(drawn)),
+                crate::components::scroll_from_controls(list, &self.scroll),
                 &self.scroll,
             ))
     }
@@ -805,8 +851,8 @@ impl HostsPanel {
     }
 
     /// One host's row (`.host-row`): its header line ending in its menu `toggle` (with the inline status of a run in
-    /// progress under it), then its details while it is open, then the last refusal of work on it, which shows open or
-    /// not, then a run's steps while it is open. `twin` names a host by id for a duplicate's details; `panel` is
+    /// progress under it), then any disclosed connection failure, its details while open, the last refusal of work
+    /// on it (open or not), then a run's steps while open. `twin` names a host by id for a duplicate's details; `panel` is
     /// what a run's Collapse folds it in, and `pulse` the running pulse's opacity for this frame.
     fn row(
         &self,
@@ -940,11 +986,26 @@ impl HostsPanel {
                 )
             }
         };
+        let chosen = input.chosen;
         let lines: Vec<AnyElement> = if open {
             phase::detail_lines(host, twin, input.zone)
                 .into_iter()
                 .map(|(kind, line)| detail_line(kind, line, palette))
                 .collect()
+        } else if chosen
+            && host.state == HostStateView::SignInNeeded
+            && host.connection_failure.is_none()
+        {
+            // A restored sign-in wait has no diagnostic to copy. The phase is all the helm knows.
+            phase::connection_line(
+                host,
+                SharedString::from(format!("host-detail-{id}-0")),
+                twin,
+                input.zone,
+            )
+            .into_iter()
+            .map(|line| detail_line(Kind::Evidence, line, palette))
+            .collect()
         } else {
             Vec::new()
         };
@@ -973,9 +1034,47 @@ impl HostsPanel {
                         .host(&refusal.message),
                 )
         });
-        // The lines under the header (`.host-row-details`): the details while the row is open, then the refusal, which
-        // shows open or not, then the run's steps. Nothing at all when there is none of them, so a closed row is its
-        // header alone.
+        // Keep the failure first. Even when Details is on, lengthy provisioning or tunnel reports shouldn't
+        // push the reason the user opened Hosts out of view. A setup opening its own steps doesn't authorize
+        // showing an unrelated SSH exchange.
+        let failure = host
+            .connection_failure
+            .as_ref()
+            .filter(|_| self.details || chosen)
+            .map(|failure| {
+                let line = phase::failure_line(
+                    HostSentence::new(SharedString::from(format!("host-failure-{id}"))),
+                    failure,
+                );
+                let help =
+                    HostSentence::new(SharedString::from(format!("host-copy-failure-help-{id}")))
+                        .text("Copy the last connection error for ")
+                        .host(&name);
+                // Copy this frame's escaped words. A retry can push a replacement before the click arrives.
+                let copy = copy_button(
+                    format!("host-copy-failure-{id}"),
+                    "Copy",
+                    HoverHelp::sentence(help).beside(),
+                    line.accessible_name(),
+                )
+                .compact();
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .px(px(DETAIL_PAD_X))
+                            .text_size(metrics::TEXT_SM)
+                            .text_color(theme::color(palette.fg_0))
+                            .child("Last connection error")
+                            .child(copy),
+                    )
+                    .child(detail_line(Kind::Evidence, line.with_live_value(), palette))
+            });
         let under = (!lines.is_empty() || refusal.is_some() || run.is_some()).then(|| {
             div()
                 .pb(px(DETAILS_PAD_BOTTOM))
@@ -993,10 +1092,12 @@ impl HostsPanel {
             )
             .flex()
             .flex_col()
+            .flex_none()
             .border_b_1()
             .border_color(theme::color(palette.border_row))
             .hover(|row| row.bg(theme::color(palette.bg_2)))
             .child(main)
+            .children(failure)
             .children(under)
             .into_any_element()
     }
@@ -1058,6 +1159,18 @@ fn add_button(focus: &FocusHandle) -> AnyElement {
         add::open(&opener, &mark, window, cx);
     })
     .into_any_element()
+}
+
+/// Bind the disclosure to the failed connection. A press about a host with no failure must not expose a
+/// later error, even on the same row.
+fn failure_target(id: i64, cx: &App) -> Option<(i64, u64)> {
+    let store = session::current_store(cx)?;
+    let host = store
+        .read(cx)
+        .collections()
+        .get::<HostView>(&HostView::key(id))?;
+    (host.connection_failure.is_some() || host.state == HostStateView::SignInNeeded)
+        .then_some((id, host.incarnation))
 }
 
 /// Host `host` as the registry lists it now, or `None` when the window is inert or it is not listed: how this module's

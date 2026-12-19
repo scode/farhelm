@@ -67,7 +67,8 @@ itself in the session-list part.
 - R-VQBJT: Hosts has one header row with the host count, an unpersisted details switch, the secondary add action and
   Update all.
 - R-NBDPZ: Every expanded host row shows phase words (Connected included); actions open from the row or avatar menu;
-  details show per-row facts (list in detail).
+  details show per-row facts (list in detail). Hosts offers Copy for the connection failure as displayed, including when
+  opened from the attention list.
 - R-X1ZRS: The Update all inside Hosts still considers every remote host whose individual Update is available at the
   click (what it sends: R-67TBP), not only the attention list's rows.
 - R-45V35: Host setup, removal, uninstall and refusal dialogs pin header and answers; a window too short for them
@@ -131,7 +132,8 @@ itself in the session-list part.
 - R-9Z36J: Connecting, connected current, usable newer-build and ordinarily suspended environment hosts need no row
   absent other warnings; a host leaves when it clears.
 - R-QSNZS: Details, or a press on a row outside its button, shows Hosts with that host's row in view and its menu toggle
-  focused; the session filter is unchanged.
+  focused; the session filter is unchanged. The target's last connection failure, if any, comes into view even with the
+  details switch off and stays exposed through retries. The switch keeps its setting.
 
 **The attention list: the amber cue**
 
@@ -382,7 +384,8 @@ review
 
 Every expanded host row shows its phase words, including Connected. Host actions open on demand from the row menu or the
 same menu on its rail avatar, with the older-host update button (R-B6TC1) also available inline. The details switch
-reveals, under every row, the version, identity, session count, remedies, diagnostics and provisioning progress.
+reveals, under every row, the version, identity, session count, remedies, diagnostics and provisioning progress. Hosts
+offers Copy for the connection failure as displayed, including when opened from the attention list.
 
 enforced_by: test:crates/gui/farhelm-gui/src/hosts/tests.rs::every_row_shows_its_name_mark_and_phase_words,
 test:crates/gui/farhelm-gui/src/hosts/tests.rs::details_open_and_close_every_row,
@@ -665,7 +668,8 @@ test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::environment_row
 
 **Details**, or a press on an attention row outside its action button, opens Hosts with that host's row brought into
 view and its menu toggle focused, without changing the session filter. Opening Hosts this way acknowledges warnings as
-any opening of Hosts does (R-6V03Q). Hosts never opens by itself (R-TK8NV).
+any opening of Hosts does (R-6V03Q). Hosts never opens by itself (R-TK8NV). The target's last connection failure, if
+any, comes into view even with the details switch off and stays exposed through retries. The switch keeps its setting.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::details_opens_hosts_at_the_host_with_its_toggle_focused,

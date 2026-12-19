@@ -694,6 +694,9 @@ retired: R-976QA
 - 2026-12-19 (R-9AFPY): The maintainer approved showing SSH’s own errors after a question, accepting that SSH may echo
   an answer in the local GUI and Copy. Farhelm never saves the answer to scrub it from output. Source is the
   host-connection-diagnostics plan.
+- 2026-12-19 (R-H3RQE): The maintainer approved displaying and copying the actual command error, even when a script
+  prints sensitive text or SSH has asked a question. Farhelm omits credentials it supplies and keeps these details out
+  of agent replies and logs. Source is the host-connection-diagnostics plan.
 
 ## Host setup and provisioning
 

@@ -289,6 +289,16 @@ async fn only_the_failed_host_connection_keeps_an_ssh_echo() {
             .unwrap_err();
         assert!(error.is::<SignInNeeded>());
         let detail = error.downcast_ref::<CommandFailure>().unwrap().detail();
+        let view = error
+            .downcast_ref::<CommandFailure>()
+            .unwrap()
+            .clone()
+            .into_sign_in_view();
+        let card = view.sign_in.unwrap();
+        assert!(detail.contains("fixture.invalid"));
+        assert!(!card.contains("fixture.invalid"));
+        assert!(!card.contains("Command:"));
+        assert_eq!(card.contains("fixture-code"), mode == "echo");
         assert!(detail.contains("SSH sign-in"));
         assert!(!detail.contains("expected absence"));
         assert_eq!(detail.contains("fixture-code"), mode == "echo");
