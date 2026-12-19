@@ -208,17 +208,15 @@ fn the_host_outlives_its_child() {
 /// Why: child exit and end of output are different events (SPEC.md, "Child
 /// exit and end of output"); a host that waited for end of output would
 /// report the exit only when the last descendant let go, which can be
-/// never. The helper ignores the hangup on purpose, so nothing but the test
-/// ends it; it records its pid in a file before anything can fail, and the
-/// guard on that file is armed before the host starts. Spec: a child starts
-/// a helper that ignores SIGHUP, waits until the helper reports its pid (so
-/// the helper runs, with the pty slave as its stdout), prints that pid and
-/// exits 4. The exit record with code 4
-/// arrives while the helper still runs (on Linux, still with the slave as
-/// its stdout); on Linux, a line the helper prints when told to after that
-/// arrives after the exit record. (On macOS the kernel revokes the terminal
-/// from the rest of the session when its leader exits, so the helper can no
-/// longer write to it.)
+/// never. The helper ignores the hangup, so the test arms a cleanup guard
+/// for its pid file before starting the host.
+///
+/// Spec: the child reads the helper's pid from the readiness FIFO, prints
+/// it and exits 4. The helper must still be running at the exit record.
+/// On Linux it must still have the pty slave as stdout, and a line printed
+/// on request after that must arrive after the exit record. macOS revokes
+/// the terminal when the session leader exits, so the helper can't write
+/// to it then.
 #[test]
 fn the_exit_is_reported_while_a_descendant_holds_the_pty() {
     let files = tempfile::tempdir().expect("fixture: a directory for the helper");
@@ -229,10 +227,22 @@ fn the_exit_is_reported_while_a_descendant_holds_the_pty() {
     make_fifo(&ready);
     make_fifo(&go);
     let helper = files.path().join("helper.sh");
+    // The parent can exit as soon as it reads the pid, before the helper's
+    // shell restores stdout after `echo $$ > ready`. Even writing to an
+    // already open FIFO with `>&3` temporarily redirects fd 1.
+    // Give both redirections to a separate shell, passing it the helper's
+    // pid. Cleanup needs that pid on disk before the FIFO open can block.
+    // The guard covers only the helper. If the parent dies before opening
+    // the FIFO, the writer itself can be left waiting for a reader.
     std::fs::write(
         &helper,
         format!(
-            "trap '' HUP\necho $$ > '{}'\necho $$ > '{}'\nread x < '{}'\necho helper-after-exit\nexec /bin/sleep 1000\n",
+            r#"trap '' HUP
+/bin/sh -c 'echo "$1" > "$2" && echo "$1" > "$3"' writer "$$" '{}' '{}' || exit 1
+read x < '{}'
+echo helper-after-exit
+exec /bin/sleep 1000
+"#,
             pid_file.display(),
             ready.display(),
             go.display()
