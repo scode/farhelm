@@ -62,6 +62,18 @@ links the current step to its larger objective and goes before any assignment (`
   harder for the user to understand what went wrong, etc., and reevaluate those cases. Plan:
   `plans/queue/redaction-audit.md`.
 
+- **Update the Muse model catalog to currently available models.** Remove the retired `muse-spark-1.3-contributor` model
+  from the launcher catalog (`crates/farhelm-helm/src/launches.rs`) and list only the modern Muse models that are
+  currently available, verifying each model's supported effort levels instead of assuming Spark's list. The
+  `-contributor` model ID is gone — contributor mode is now a model-agnostic mode (`--contributor-mode`) in the client,
+  API, and harness instead. From plan `muse-waiting-status-detection`.
+
+- **Fix the Settings → Notifications waiting-switch description and search indexing.** Under Settings → Notifications
+  (`crates/gui/farhelm-gui/src/settings/ntfy.rs`), the Waiting alert switch note ends with "Other agents never show as
+  waiting.", which is inaccurate because any agent session that marks itself blocked via `farhelm agent notify` shows as
+  waiting. Fix the wording so it accounts for blocked sessions, and check whether the dynamic agent list in that note
+  should also be indexed by Settings search. From plan `muse-waiting-status-detection`.
+
 ## Plan follow-ups
 
 - **Review the two-lane desktop channel before moving more commands.** Check how the shared queue limit, per-lane
