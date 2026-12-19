@@ -286,6 +286,7 @@ Before creating, editing or deleting anything under these paths, read the file n
 
 Each entry: trigger phrases, the file to read in full before the first action, and its fence.
 
+- **P0 trial vX.Y.Z** → `releasing/mac-vm-test/TRIAL.md`. Trial only. Keep disks.
 - **Release brick test** ("brick test release vX.Y.Z", "stop after P0/P1/P2 checks", "did P0/P1/P2 checks succeed?"):
   `releasing/mac-vm-test/BRICK-TEST.md`. Fence: no publication or promotion. Repair safe harness/setup issues and
   continue ("Repair and continue" there). OS/CUA/authentication blocks end that attempt. Keep the evidence and repair
