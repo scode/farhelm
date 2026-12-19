@@ -145,6 +145,11 @@ create is unwound, and how the next start converges after a crash are in this mo
   stream); nothing streams from the old host afterwards.
 - R-B1H60: Restart tries to end the old host before it replies, which keeps Delete out meanwhile; a host it cannot
   confirm ended keeps its record for Delete and the next start (accepted gap in detail).
+- R-9A5TQ: A terminal Restart that finds its row deleted at confirmation sweeps the replacement's tree, ends both hosts
+  and reports unconfirmed cleanup. For either kind of Restart, record pending cleanup only for a proven deletion with a
+  recorded replacement Linux scope. A failed lookup proves no deletion. Given both conditions, record it if the
+  process-tree sweep fails or, for terminals only, if uncertainty about the host or launcher prevents the sweep. Keep
+  any replacement launch record with the obligation.
 
 **Accepted gaps**
 
@@ -507,6 +512,20 @@ Accepted gap: a wedged old host can hold the Restart's reply for the runtime's 1
 verified signal's graces.
 
 enforced_by: review
+
+### R-9A5TQ: A Restart that loses its row
+
+Record the session ID and replacement generation in `supervisor.db` for the startup retry (R-TTSY5). Keep any
+replacement launch record with the obligation. The record can go once the host is confirmed ended and the tree was
+swept.
+
+During a failed terminal start, a launcher that could still start a host makes an empty scope inconclusive. At terminal
+confirmation the sweep comes first, so a host that fails to end after a successful sweep adds no obligation. A directly
+integrated agent's failed start still gets a sweep even if the launcher could still start a host. A successful sweep in
+that case leaves the outcome ambiguous without adding an obligation (R-BQ832).
+
+enforced_by: test:crates/farhelm/tests/e2e/host_relaunches.rs::a_restart_that_loses_to_delete_ends_both_hosts,
+test:crates/farhelm-supervisor/src/service/core/host_restart.rs::a_failed_replacement_keeps_scope_cleanup_when_its_row_is_deleted
 
 ### R-SBF9G: An unconfirmed replacement that died
 

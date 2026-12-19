@@ -2133,8 +2133,8 @@ impl Supervisor {
     /// its new launch `generation`'s scope empty: nothing while the session
     /// exists, a pending scope cleanup (R-TTSY5) once it is gone.
     ///
-    /// This is the terminal Restart's rule (R-9A5TQ), kept for a direct
-    /// agent. A session that still exists keeps the failed generation's
+    /// Only a failed sweep of a recorded scope reaches here (R-9A5TQ).
+    /// A session that still exists keeps the failed generation's
     /// launch record, and its own next Restart or Delete settles that launch
     /// and sweeps its scope ([`Self::settle_earlier_agent_hosts`], or
     /// Delete's settling of every launch record (`Supervisor::session_hosts`)

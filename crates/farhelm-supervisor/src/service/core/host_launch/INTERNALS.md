@@ -60,9 +60,6 @@ CONTRACT.
   its launching row and record; the old host stays reachable by its record.
 - R-XKDVE: A retry that finds the current generation's recorded host gone keeps the launch record until sweep and scope
   are confirmed; a gone socket alone does not let startup reopen an earlier terminal.
-- R-9A5TQ: A Restart that finds its row deleted at confirmation sweeps the new agent's tree and ends both hosts; its
-  error names unconfirmed cleanup, and a replacement scope it cannot confirm gone leaves a scope-cleanup obligation
-  (detail).
 
 **Converging after a crash in a Restart**
 
@@ -82,7 +79,8 @@ CONTRACT.
   trusting the scope check, then looks at the recorded socket.
 - R-SQ6T4: When no terminal holds the recorded socket, a replacement host still answering there with exactly that
   session's agent tag at the recorded generation is shut down after its scope is swept, even if the sweep fails (a
-  direct agent's replacement, through its own protocol, before the sweep); any other host is left alone.
+  direct agent's replacement, through its own protocol, before the sweep); any other host is left alone. R-9A5TQ says
+  when either kind of Restart leaves this obligation.
 - R-7T76F: The retry derives the exact scope name from the recorded generation; if a row or reservation now owns the
   same session ID, it checks only that scope.
 - R-3QJK3: The obligation is retired only when the scope check passes and the host is confirmed gone or ended; host
@@ -297,16 +295,6 @@ test:crates/farhelm-supervisor/src/service/core/host_restart.rs::failed_relaunch
 
 enforced_by: review
 
-### R-9A5TQ: A Restart that loses its row
-
-The replacement's host record can go once its host is confirmed ended and the tree was swept. If Restart cannot confirm
-that the replacement's recorded Linux scope is gone after losing its session row, it records the session ID and launch
-generation in `supervisor.db` as a pending scope cleanup and keeps the replacement's launch record with that obligation,
-for the startup retry (R-TTSY5).
-
-enforced_by: test:crates/farhelm/tests/e2e/host_relaunches.rs::a_restart_that_loses_to_delete_ends_both_hosts,
-test:crates/farhelm-supervisor/src/service/core/host_restart.rs::a_failed_replacement_keeps_scope_cleanup_when_its_row_is_deleted
-
 ### R-HQJ57: Converging from both generations' records
 
 A crash in a Restart leaves both generations' launch records, from which the next start converges with no other state.
@@ -398,13 +386,12 @@ the recorded generation, the retry sweeps the scope and shuts the host down over
 even when the sweep fails. A host whose tag names anything else or cannot be read is left alone, with the record and the
 obligation.
 
-A direct agent's failed Restart leaves the same obligation, with an agent host's launch record, only when its sweep of
-the new scope fails and its session was deleted meanwhile, as a terminal Restart does (R-9A5TQ). While the session
-exists it records none: the failed launch's record stays, and the session's next Restart or its Delete ends that host
-and sweeps that scope (R-BQ832, R-BYFGV). The retry settles a deleted session's record through the agent-host protocol:
-the start is fenced, a socket a runtime holds is never connected to, and a host tagged for exactly that launch is shut
-down before the sweep rather than after, with no child pinned: this sweep takes no roots, and a pin that refused would
-keep that host running at every start. The obligation is still retired only once both are confirmed.
+A direct agent's failed Restart leaves the obligation under R-9A5TQ, keeping any agent-host launch record. While the
+session exists it records none: the failed launch's record stays, and the session's next Restart or its Delete ends that
+host and sweeps that scope (R-BQ832, R-BYFGV). The retry settles a deleted session's record through the agent-host
+protocol: the start is fenced, a socket a runtime holds is never connected to, and a host tagged for exactly that launch
+is shut down before the sweep rather than after, with no child pinned: this sweep takes no roots, and a pin that refused
+would keep that host running at every start. The obligation is still retired only once both are confirmed.
 
 Why: no session's terminal holds it, so only this retry (or the Delete of a session that reuses the ID) would end it,
 and the next start then finds the host gone. A session that still exists has its own Restart and Delete to settle the
