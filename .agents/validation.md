@@ -1351,7 +1351,8 @@ systemd or SSH substrate ran.
   removes nothing. The fixture allows the full Stop grace period, so it takes about a minute. Using the harness is
   described in `.agents/test-worker.md`.
 - `python3 scripts/record-test-run.py --kind development --selection 'portable brick-test harness' --concurrency 'one unittest process' -- python3 -B -m unittest discover -s releasing/mac-vm-test -p 'test_*.py' -v`
-  — validates owned Tart lifecycle, signed-input planning, shared guest update selection, Rust/Python upgrade-floor agreement and fixed-floor baseline
+  — validates owned Tart lifecycle, signed-input planning, shared guest update selection, Rust/Python upgrade-floor agreement and
+  fixed-floor baseline
   selection, guest execution, model selection shared with Farhelm-launched Codex sessions, native-runtime attestation,
   fixed command operations, durable handoffs, compiled checkpoint contracts, fresh-versus-update installer entrypoints,
   fixed command-only execution and provenance, bounded pre-action provider recovery within the effective checkpoint
@@ -1370,8 +1371,9 @@ systemd or SSH substrate ran.
   of feedback, chain fences with recorded skips and stop scopes, independent P0 pairs, the three-stable historical
   upgrade cap, a prerelease plan without an updater pair, stable discovery failure, explicit scope restoration with
   feedback consent, refusal to continue runs planned under the earlier layout, and remote launcher visibility guidance.
-  The operator trial tests cover bounded background sampling, redacted diagnostics, whole-pair assignments, independent probes, installer handoffs, separate reporting and
-  retained pairs using fictional guests. Use a substrate that permits process-group inspection. Linux continuity cases
+  The operator trial tests use fictional guests to check bounded sampling, redaction, whole-pair assignments, ordered
+  guest commands, one consolidated reply, independent results, failed exports and retained disks. Use a substrate
+  that permits process-group inspection. Linux continuity cases
   skip on macOS. These tests prove harness contracts, not native GUI behavior or a release pass. Actual native fixture
   probes and release checks retain their own private evidence. The guest-only Swift geometry helper needs separate SDK
   type-check and read-only runtime validation in an owned disposable guest; the portable suite does not exercise that OS

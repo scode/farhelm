@@ -98,6 +98,16 @@ handoffs and stop. Only the installer pair needs authenticated product agents.
                     run.save()
 
 
+def require_owner(run):
+    """A ready manifest survives its foreground process. Don't issue new work on that alone."""
+    try:
+        with run.tester_owner():
+            raise Refused('trial foreground owner is missing')
+    except Refused as error:
+        if not isinstance(error.__cause__, BlockingIOError):
+            raise
+
+
 def stop(run, pass_id):
     """After evidence export, take the pair out of service before requesting shutdown.
 
@@ -108,6 +118,10 @@ attempt. A still-running guest must never be force-stopped.
         entry = run.selected(pass_id)
         if entry['phase'] not in ('ready', 'failed') or entry.get('pending_task'):
             raise Refused('resolve outstanding work on a prepared trial pair before stopping')
+        if entry.get('tasks') and (not entry.get('evidence')
+                                   or not run.result_evidence_retained({'sha256': entry['evidence']})):
+            raise Refused('missing or changed trial evidence, reconcile before shutdown')
+        require_owner(run)
         control = run.pair(pass_id)
         entry['phase'] = 'retiring'
         run.save()

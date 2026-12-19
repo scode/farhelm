@@ -28,6 +28,13 @@ class TrialLifecycleTests(unittest.TestCase):
             directory = lifecycle.init('v0.25.0', f.profile)
         self.run = lifecycle.load(directory, f.profile)
 
+    def test_owner_is_required(self):
+        """A saved ready pair cannot authorize work when its foreground owner has gone away."""
+        with self.assertRaisesRegex(Refused, 'owner is missing'):
+            lifecycle.require_owner(self.run)
+        with self.run.tester_owner():
+            lifecycle.require_owner(self.run)
+
     def test_native_and_trial_roots_are_disjoint(self):
         """Even explicit native discard cannot delete a trial, or vice versa."""
         self.assertTrue(self.run.path.is_file())
@@ -54,7 +61,16 @@ class TrialLifecycleTests(unittest.TestCase):
                 lifecycle.stop(self.run, pass_id)
             self.assertTrue(all(child.poll() is None for child in children))
             with self.run.locked():
-                self.run.selected(pass_id).pop('pending_task')
+                entry = self.run.selected(pass_id)
+                entry.pop('pending_task')
+                entry['tasks'] = [{'id': 'interrupted'}]
+                entry['evidence'] = {pass_id + '/missing.json': 'lost'}
+                self.run.save()
+            with self.assertRaisesRegex(Refused, 'missing or changed'):
+                lifecycle.stop(self.run, pass_id)
+            self.assertTrue(all(child.poll() is None for child in children))
+            with self.run.locked():
+                self.run.selected(pass_id).update(tasks=[], evidence={})
                 self.run.save()
             lifecycle.stop(self.run, pass_id)
             self.assertTrue(all(child.poll() == 0 for child in children))
