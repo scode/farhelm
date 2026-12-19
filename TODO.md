@@ -189,11 +189,6 @@ links the current step to its larger objective and goes before any assignment (`
     supported by schema migration alone and would require an explicit interchange format or forward-compatible
     versioning if downgrades are ever wanted.
 
-- **Fully underline wrapped terminal links on hover.** Fix the fact that we do not fully underline the entire link when
-  hovering a long URL wrapped across multiple lines in the terminal: the hover tooltip shows the full multi-line URL,
-  but the underline stops short of covering the whole wrapped link, which is confusing. Plan:
-  `plans/queue/wrapped-link-underline.md`.
-
 - **Handle links split across lines inside box-drawn table cells.** When a URL in the terminal wraps across lines inside
   a bordered table cell (breaking mid-URL before a vertical column separator and continuing on the next line of the
   cell), hovering only highlights and previews the split portion on that line, and clicking it misses the rest of the
@@ -211,8 +206,7 @@ links the current step to its larger objective and goes before any assignment (`
     scratch directory) on a Markdown table containing a wrapped URL, capturing raw PTY output to confirm whether Claude
     Code emits truncated OSC 8 targets (for an upstream bug report rather than overriding explicit OSC 8 targets in
     Farhelm under `R-0E2HJ`). Separately decide whether plain printed (non-OSC 8) URLs wrapped across box-drawn table
-    cells also warrant multi-row reconstruction (single-line `U+2500..=U+259F` box-drawing delimiting on plain printed
-    URLs is already covered by `plans/queue/wrapped-link-underline.md`).
+    cells also warrant multi-row reconstruction. Printed URLs already stop at box-drawing and block characters.
 
 ### Drift test feature coverage
 
@@ -233,17 +227,6 @@ links the current step to its larger objective and goes before any assignment (`
   background command, send a second prompt, and expect the first to end `end_turn` while the command keeps running.
   Today the drift categories under `crates/farhelm/tests/e2e/real_agent_capture/drift/` skip `AntigravityAcp` and
   nothing exercises ACP.
-
-- **Address why a wrapped long link gets the "differs from where it goes" warning.** An agent printed a bullet of the
-  form `Unsubscribe from <list> (<https URL>) — 16 emails`, where "Unsubscribe from <list>" is a link and the URL in
-  parentheses (a mailing list's unsubscribe link, about 600 characters with a long `unsubscribedata=` query) is also
-  shown as underlined link text, wrapped across five rows of the terminal. Hovering the first rows shows the red warning
-  "The link text mentions an address that differs from where it goes". Under "Text mentions:" it shows only the URL up
-  to the end of the second wrapped row; under "Actually goes to:" it shows the host in bold and then the full URL, with
-  the part after the end of the second row (rows three to five) highlighted as the difference. The host is the same in
-  both. Hovering the third row instead shows the normal link tooltip (host in bold, full URL) with no warning. The
-  status bar shows "5 warnings · f2 to view". In full, the link text and the target are the same address. Plan:
-  `plans/queue/wrapped-link-underline.md`.
 
 ## Linux support
 

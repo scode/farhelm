@@ -386,17 +386,26 @@ test:crates/gui/farhelm-grid-model/src/link_claims/tests.rs::trailing_url_punctu
 
 ### R-4F29C: Reading link text across rows
 
-The text includes links an agent continues after indentation with cursor movement. Restarting a hyperlink without an
-explicit id right where its previous piece ended, with the same target, continues that hyperlink, across soft wraps too.
-A cursor-positioned continuation can keep its own link identity when the preceding piece was already joined to an
-earlier anonymous piece on the previous row. The text stops at the boundary between different link identities. Rows join
-where the hyperlink's text fills one row to its last column and continues at the start of the next, as a wrap draws it,
-whether the terminal wrapped it or the program moved to the next row itself.
+The text stops at a change of hyperlink identity. Two anonymous pieces (no explicit id) with exactly the same target
+count as one when they touch on a row or meet edge to edge across rows. A piece that inherited an earlier piece's
+identity need not pass it on across a break that fails both tests, even if the program kept the link open there. Edge to
+edge means the link reaches the last text column and resumes at column zero, whether the terminal wrapped it or the
+program moved the cursor itself.
+
+Away from the edge, a restart at column zero can be the start of a separate line. Only an indented restart can continue
+the anonymous link in that case, when the pieces look like a word wrapped by the program. The first piece must end the
+non-space text on its row and the next must start the non-space text on the next row, with only spaces before it. No
+unseen ink may intervene. The leading token of the next piece must be wider in terminal columns than the space left on
+the first row after allowing four columns for a right margin. Short links stacked with room to spare stay separate, even
+when their destinations match. Only edge-to-edge pieces join unconditionally in the warning's reading. Indented
+continuations follow R-6P3VV. Both count towards the same budget (R-ZS6G6).
 
 enforced_by:
 test:crates/gui/farhelm-grid-model/tests/links.rs::labels_over_several_rows_join_and_separate_at_their_seams,
 test:crates/gui/farhelm-grid-model/tests/links.rs::a_hyperlink_that_fills_its_row_joins_the_next_row_without_a_wrap,
-test:crates/gui/farhelm-grid-model/tests/links.rs::osc_precedence_and_generated_continuation_identity
+test:crates/gui/farhelm-grid-model/tests/links.rs::osc_precedence_and_generated_continuation_identity,
+test:crates/gui/farhelm-grid-model/tests/links.rs::codex_six_row_bulleted_url,
+test:crates/gui/farhelm-grid-model/tests/links.rs::short_stacked_links_do_not_inherit_identity_from_their_destination
 
 ### R-6P3VV: Row breaks a program made
 
@@ -464,12 +473,14 @@ test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_hyperlink_relabell
 
 Accepted: unlinked text around the hyperlink is outside the comparison; a program that chooses its own line breaks or
 uses separate hyperlinks can still split an address into pieces none of which looks like one; a host continued after a
-break (`https://github.com` above `.evil.test/`) that joins into the target is quiet; a row that is entirely hidden ends
-the text without counting as hidden; two hyperlinks to one target on a row share hidden text; an invisible character
-before an address whose visible text is the target itself is not a disguise; site names on endings left off the common
-list (docs.rs) count only with a path; a `_` glued before a host (`secure_paypal.com/login`) hides it; a git remote such
-as `git@host:path` claims the rest of its word, so an address glued after it is not seen; `www.` followed by a single
-name with an ending off the list (`www.intranet/x`) is not an address; a change to the link that is undone between a
-press and its release is not noticed. The ordinary display, which always names the real host, is what remains.
+break (`https://github.com` above `.evil.test/`) that joins into the target is quiet only when the pieces form one
+hyperlink (R-4F29C). With separate anonymous links too short to wrap, the first address still warns. A row that is
+entirely hidden ends the text without counting as hidden; two hyperlinks to one target on a row share hidden text; an
+invisible character before an address whose visible text is the target itself is not a disguise; site names on endings
+left off the common list (docs.rs) count only with a path; a `_` glued before a host (`secure_paypal.com/login`) hides
+it; a git remote such as `git@host:path` claims the rest of its word, so an address glued after it is not seen; `www.`
+followed by a single name with an ending off the list (`www.intranet/x`) is not an address; a change to the link that is
+undone between a press and its release is not noticed. The ordinary display, which always names the real host, is what
+remains.
 
 enforced_by: review

@@ -1,6 +1,7 @@
 //! Cell-owned terminal links, adapted from the old web client's grid-buffer.js (reference commit 24bc0580).
-//! Search windows and generated OSC 8 identity rules match the MIT/xterm-derived
-//! client (LICENSE-PORTED). Opening and disclosure admission belong to the UI.
+//! Search windows come from the MIT/xterm-derived client (LICENSE-PORTED).
+//! Generated OSC 8 identities also account for cursor-positioned redraws (R-4F29C).
+//! Opening and disclosure admission belong to the UI.
 
 use crate::{
     GridModel, GridRow, GridRun, Link, Position, Selection, SelectionMode, colors, constant_regex,
@@ -184,8 +185,8 @@ fn visible_link<'r>(model: &GridModel, run: &'r GridRun) -> Option<&'r Arc<Link>
         .filter(|_| !colors::unseen(model.palette(), run, model.state()))
 }
 
-/// Resolve numeric emulator-generated ids only through contiguous pieces of the
-/// same URI that the terminal draws. The per-question cache bounds repeated row lookbacks to linear work
+/// Resolve numeric emulator-generated ids through adjacent pieces and likely wraps of the
+/// same URI. The per-question cache bounds repeated row lookbacks to linear work
 /// and shares existing Arc<Link> values rather than cloning long target strings.
 pub(super) struct Identities<'a> {
     model: &'a GridModel,
@@ -211,20 +212,80 @@ impl<'a> Identities<'a> {
             .is_some_and(|(a, b)| generated(a) && generated(b) && a.uri == b.uri)
     }
 
-    /// Index of the preceding row's visible link at a soft-wrap seam. Padding and unseen runs break the seam.
-    fn previous_piece(&self, line: u64) -> Option<usize> {
-        let index = self.model.wrap_seam(line)?;
-        let (_, row) = self.model.selection_line(line)?;
-        let (_, previous) = self.model.selection_line(line.checked_sub(1)?)?;
-        Self::joins(
-            visible_link(self.model, &previous.runs[index]),
-            visible_link(self.model, &row.runs[0]),
-        )
-        .then_some(index)
+    /// The run indices on either side of a restart (R-4F29C). A TUI can move the
+    /// cursor to the next row itself, so the terminal's wrap flag can't decide this.
+    fn previous_piece(&self, line: u64) -> Option<(usize, usize)> {
+        let above = line.checked_sub(1)?;
+        if self.model.has_screen_break_after(above) {
+            return None;
+        }
+        let (cols, row) = self.model.selection_line(line)?;
+        let (width, previous) = self.model.selection_line(above)?;
+        let visible = |run| visible_link(self.model, run);
+        if let Some(last) = self.model.edge_seam(line)
+            && Self::joins(visible(&previous.runs[last]), visible(&row.runs[0]))
+        {
+            return Some((last, 0));
+        }
+
+        // Look at raw text before checking visibility. Skipping concealed ink
+        // here would let a gap masquerade as the padding around a hanging indent.
+        let end = previous.text_columns(width);
+        let ink = |run: &GridRun| run.text.bytes().any(|b| b != b' ');
+        let last = previous.runs.iter().rposition(|r| r.col < end && ink(r))?;
+        let first = row.runs.iter().position(ink)?;
+        let head = &previous.runs[last];
+        let tail = &row.runs[first];
+        // At column zero only an edge seam distinguishes this from a new line.
+        // Reserve the margin allowance for a hanging indent (R-4F29C).
+        if tail.col == 0
+            || tail.col >= row.text_columns(cols)
+            || head.text.ends_with(' ')
+            || tail.text.starts_with(' ')
+            || !Self::joins(visible(head), visible(tail))
+        {
+            return None;
+        }
+
+        // The ink search skips runs of spaces. A style change can put the
+        // link's own separating space in such a run on either side of the break.
+        if previous.runs.get(last + 1).is_some_and(|next| {
+            next.col < end
+                && next.col == head.col + head.width
+                && Self::joins(visible(head), visible(next))
+        }) || row.runs[..first].last().is_some_and(|before| {
+            before.col + before.width == tail.col && Self::joins(visible(before), visible(tail))
+        }) {
+            return None;
+        }
+
+        // A redraw can split even one word into several runs. Count occupied
+        // columns, including both cells of a wide glyph, up to the first space.
+        let mut at = tail.col;
+        for run in &row.runs[first..] {
+            if run.col != at || !Self::joins(visible(tail), visible(run)) {
+                break;
+            }
+            if let Some(space) = run.text.find(' ') {
+                if run.is_plain_flow() {
+                    at += space as u16;
+                }
+                break;
+            }
+            at += run.width;
+        }
+        let token = at.min(row.text_columns(cols)) - tail.col;
+        let remaining = end.saturating_sub(head.col + head.width);
+        // Programs can wrap before the terminal edge. An exact fit inside the
+        // margin still leaves us without evidence of a wrap.
+        const RIGHT_MARGIN: u16 = 4;
+        (token > remaining.saturating_sub(RIGHT_MARGIN)).then_some((last, first))
     }
 
-    /// A lookup follows at most 128 predecessor rows, exactly as the pinned
-    /// identity resolver. Cache values contain no back-reference to grid rows.
+    /// One resolved key per run, absent for unseen, padding and unlinked runs.
+    /// Cached keys share links without retaining references to the rows.
+    /// Include one more row than a complete label can occupy, counting the row
+    /// itself. Otherwise the last row of a long chain could see a complete suffix.
     pub(super) fn row(&mut self, line: u64) -> &[Option<Arc<Link>>] {
         let mut pending = Vec::new();
         let mut at = line;
@@ -232,8 +293,9 @@ impl<'a> Identities<'a> {
             if self.rows.contains_key(&at) || self.model.selection_line(at).is_none() {
                 break;
             }
-            pending.push(at);
-            if self.previous_piece(at).is_none() {
+            let seam = self.previous_piece(at);
+            pending.push((at, seam));
+            if seam.is_none() {
                 break;
             }
             let Some(previous) = at.checked_sub(1) else {
@@ -241,7 +303,7 @@ impl<'a> Identities<'a> {
             };
             at = previous;
         }
-        for at in pending.into_iter().rev() {
+        for (at, seam) in pending.into_iter().rev() {
             // Only lines whose row exists were pushed above, so this never skips in practice.
             let Some((cols, row)) = self.model.selection_line(at) else {
                 continue;
@@ -249,7 +311,10 @@ impl<'a> Identities<'a> {
             let above = at
                 .checked_sub(1)
                 .and_then(|previous| self.rows.get(&previous))
-                .and_then(|keys| keys.get(self.previous_piece(at)?));
+                .and_then(|keys| {
+                    let (last, first) = seam?;
+                    Some((first, keys.get(last)?))
+                });
             let text_end = row.text_columns(cols);
             let mut keys: Vec<Option<Arc<Link>>> = Vec::with_capacity(row.runs.len());
             for (index, run) in row.runs.iter().enumerate() {
@@ -264,7 +329,7 @@ impl<'a> Identities<'a> {
                         && Self::joins(visible_link(self.model, before), Some(link))
                 }) {
                     keys[index - 1].clone()
-                } else if let Some(above) = above.filter(|_| index == 0) {
+                } else if let Some((_, above)) = above.filter(|(first, _)| index == *first) {
                     above.clone()
                 } else {
                     Some(link.clone())
@@ -298,27 +363,12 @@ impl GridRow {
 }
 
 impl GridModel {
-    /// The geometry of a soft-wrap seam before `line`: `Some` with the index of the previous row's last text run when
-    /// the previous row wraps into this one and [`GridModel::edge_seam`] holds. `None` for every other boundary.
-    ///
-    /// This is only where the cells meet, not whether a link continues across them: link identity ([`Identities`])
-    /// adds its own test of the two runs.
-    pub(crate) fn wrap_seam(&self, line: u64) -> Option<usize> {
-        let previous = line.checked_sub(1)?;
-        let (_, row) = self.selection_line(previous)?;
-        if !self.wraps_after(previous, row) {
-            return None;
-        }
-        self.edge_seam(line)
-    }
-
     /// Where the previous row's text meets `line` edge to edge, whatever the wrap flag says: `Some` with the index of
     /// the previous row's last text run when that run reaches the previous row's last text column (a wide-wrap pad
     /// column is not text) and this row's first run starts at column 0. `None` for every other boundary.
     ///
-    /// [`GridModel::wrap_seam`] adds the wrap flag for link identity. The hover's label reader (`link_disclosure.rs`)
-    /// uses this geometry alone, because a program that fills a row and moves to the next one itself (CR LF at the
-    /// edge, or cursor positioning) draws exactly what a wrap draws, and the user reads the two pieces as one word.
+    /// Identity and label reading both use this geometry. An indented continuation
+    /// can share identity too, but keeps a hard seam for the warning (R-XZPGE).
     pub(crate) fn edge_seam(&self, line: u64) -> Option<usize> {
         let (_, row) = self.selection_line(line)?;
         row.runs.first().filter(|run| run.col == 0)?;
