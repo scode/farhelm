@@ -132,11 +132,6 @@ links the current step to its larger objective and goes before any assignment (`
   `trailing-closed-agent-leaves-put-back-note`. Effort: `efforts/direct-agent-prompt-management.md`. Plan:
   `plans/queue/closed-editor-notice.md`.
 
-- **Test retrying `/clear` after a disconnect.** Have the first reply arrive while the user is waiting for the second
-  `/clear`. Check which conversation gets the next prompt, what warning the user sees and that the late reply can’t
-  settle the retry. Keep this step to tests. Effort: `efforts/direct-agent-recovery.md`. Plan:
-  `plans/queue/clear-retry-late-reply.md`.
-
 ## Near term
 
 - **Make the main agent tab closeable like any other terminal tab.** Allow closing the main agent tab on its own while
