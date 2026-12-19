@@ -5794,67 +5794,211 @@ fn a_click_whose_destination_is_not_fully_visible_is_refused(cx: &mut TestAppCon
     );
 }
 
-/// The display follows the pointer from one hyperlink row to the next (each row of a wrapped hyperlink is its own link
-/// to the grid model), and survives a click: the press closes the popover, as any press outside one does, and it comes
+/// The same display stays open across rows and survives a click. The press closes the popover and it comes
 /// back while the pointer rests, so a second click opens too. Once, moving between rows closed both displays and every
 /// click after was refused.
-#[gpui::test]
-fn the_display_follows_wrapped_rows_and_returns_after_a_click(cx: &mut TestAppContext) {
-    let mut h = harness(cx);
-    let asked = h.fake().attach();
-    let mut replay = screen(asked.cols, asked.rows, "", serde_json::Value::Null);
-    replay[2] = serde_json::from_value(serde_json::json!({
-        "t":"rows",
-        "rows":[
-            [0,{"w":true,"r":[[0,10,"first half",[0,-1,-1],0]]}],
-            [1,{"w":false,"r":[[0,11,"second half",[0,-1,-1],0]]}]
-        ],
-        "links":[["1","https://example.com/wrapped"]]
-    }))
-    .unwrap();
-    for message in replay {
-        h.fake().output(message);
-    }
-    h.fake().replay_complete();
-    settle(h.cx);
-    let owner = h.owner.clone();
-    h.choose(&owner);
-    let (row0, row1) = (h.at_cell(2, 0), h.at_cell(2, 1));
-    h.rest_on(row0);
-    assert_eq!(h.disclosure_shown(), (true, false));
-    h.rest_on(row1);
-    assert_eq!(
-        h.disclosure_shown(),
-        (true, false),
-        "the next row has a display too"
-    );
-    h.cx.simulate_mouse_down(row1, MouseButton::Left, Modifiers::none());
-    h.cx.simulate_mouse_up(row1, MouseButton::Left, Modifiers::none());
-    settle(h.cx);
-    redraw(h.cx);
-    assert_eq!(
-        h.cx.opened_url().as_deref(),
-        Some("https://example.com/wrapped")
-    );
-    assert_eq!(
-        h.disclosure_shown(),
-        (true, false),
-        "the display is back while the pointer rests"
-    );
-    // Replace the fake platform's recorded URL so a dropped second click cannot pass on the first click's result.
-    h.cx.update(|_, cx| cx.open_url("https://example.com/previous"));
-    assert_eq!(
-        h.cx.opened_url().as_deref(),
-        Some("https://example.com/previous")
-    );
-    h.cx.simulate_mouse_down(row1, MouseButton::Left, Modifiers::none());
-    h.cx.simulate_mouse_up(row1, MouseButton::Left, Modifiers::none());
-    settle(h.cx);
-    assert_eq!(
-        h.cx.opened_url().as_deref(),
-        Some("https://example.com/wrapped"),
-        "a second click opens too"
-    );
+#[test]
+fn the_display_follows_wrapped_rows_and_returns_after_a_click() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach_rows(
+            serde_json::json!([
+                [0,{"w":true,"r":[[0,10,"first half",[0,-1,-1],0]]}],
+                [1,{"w":false,"r":[[0,11,"second half",[0,-1,-1],0]]}]
+            ]),
+            serde_json::json!([["1", "https://example.com/wrapped"]]),
+        );
+        let owner = h.owner.clone();
+        h.choose(&owner);
+        let (row0, row1) = (h.at_cell(2, 0), h.at_cell(2, 1));
+        h.rest_on(row0);
+        assert_eq!(h.disclosure_shown(), (true, false));
+        let generation = h.read(|owner, _| owner.disclosure.as_ref().unwrap().generation);
+        h.rest_on(row1);
+        assert_eq!(
+            h.read(|owner, cx| owner.committed.as_ref().unwrap().read(cx).hover_cell()),
+            Some((2, 1)),
+            "the pointer actually moved onto the second row"
+        );
+        assert_eq!(
+            h.read(|owner, _| owner.disclosure.as_ref().unwrap().generation),
+            generation
+        );
+        assert_eq!(
+            h.disclosure_shown(),
+            (true, false),
+            "the next row has a display too"
+        );
+        // Release two pixels above the press, across the row boundary, with no intervening selection drag.
+        let boundary = (row0.y + row1.y) / 2.;
+        let down = point(row1.x, boundary + px(1.));
+        let up = point(row1.x, boundary - px(1.));
+        h.rest_on(down);
+        assert_eq!(h.read(|owner, cx| owner.link_cell(down, cx)), Some((2, 1)));
+        assert_eq!(h.read(|owner, cx| owner.link_cell(up, cx)), Some((2, 0)));
+        h.cx.simulate_mouse_down(down, MouseButton::Left, Modifiers::none());
+        h.cx.simulate_mouse_up(up, MouseButton::Left, Modifiers::none());
+        settle(h.cx);
+        redraw(h.cx);
+        assert_eq!(
+            h.cx.opened_url().as_deref(),
+            Some("https://example.com/wrapped")
+        );
+        assert_eq!(
+            h.disclosure_shown(),
+            (true, false),
+            "the display is back while the pointer rests"
+        );
+        // Replace the fake platform's recorded URL so a dropped second click cannot pass on the first click's result.
+        h.cx.update(|_, cx| cx.open_url("https://example.com/previous"));
+        assert_eq!(
+            h.cx.opened_url().as_deref(),
+            Some("https://example.com/previous")
+        );
+        h.click_at(up);
+        assert_eq!(
+            h.cx.opened_url().as_deref(),
+            Some("https://example.com/wrapped"),
+            "a second click opens too"
+        );
+    });
+}
+
+/// Scrolling between two rows of the same link leaves the destination panel valid. It can't
+/// vouch for the new cell under the pointer until the grid has painted again.
+#[test]
+fn a_wrapped_link_waits_for_the_scrolled_cell_to_paint() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let target = "https://example.com/wrapped";
+        let asked = h.fake().attach();
+        let mut replay = first_screen(asked.cols, asked.rows, "");
+        replay[2] = serde_json::from_value(serde_json::json!({
+            "t":"rows","links":[["tag",target]],"rows":[
+                [0,{"w":false,"r":[[0,5,"first",[0,-1,-1],0]]}],
+                [1,{"w":false,"r":[[0,6,"second",[0,-1,-1],0]]}]
+            ]
+        }))
+        .unwrap();
+        replay.push(history(1, asked.cols));
+        for message in replay {
+            h.fake().output(message);
+        }
+        h.fake().replay_complete();
+        settle(h.cx);
+        let owner = h.owner.clone();
+        h.choose(&owner);
+        let at = h.at_cell(2, 1);
+        h.rest_on(at);
+        assert_eq!(h.disclosure_shown(), (true, false));
+        let view = h.read(|owner, _| owner.committed.clone().unwrap());
+        // Dispatch before leaving the update. The simulated mouse helpers can
+        // service the pending repaint before they deliver the press.
+        h.cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                let link = view.hovered_link().unwrap().clone();
+                assert_eq!(view.line_at_row(1), Some(2));
+                assert!(view.painted_grid.get().is_some());
+                view.scroll_lines(-1, cx);
+                assert_eq!(view.line_at_row(1), Some(1));
+                assert_eq!(view.hovered_link(), Some(&link));
+                assert!(view.painted_grid.get().is_none());
+            });
+            let link = owner.read(cx).pressed_link(at, cx).unwrap();
+            assert_eq!(owner.read(cx).click_visibility(&link, window, cx), Ok(()));
+            window.dispatch_event(
+                PlatformInput::MouseDown(MouseDownEvent {
+                    position: at,
+                    button: MouseButton::Left,
+                    modifiers: Modifiers::none(),
+                    click_count: 1,
+                    first_mouse: false,
+                }),
+                cx,
+            );
+            assert!(owner.read(cx).link_press.is_none());
+            window.dispatch_event(
+                PlatformInput::MouseUp(MouseUpEvent {
+                    position: at,
+                    button: MouseButton::Left,
+                    modifiers: Modifiers::none(),
+                    click_count: 1,
+                }),
+                cx,
+            );
+        });
+        settle(h.cx);
+        redraw(h.cx);
+        assert_eq!(h.cx.opened_url(), None);
+        h.rest_on(at);
+        assert_eq!(h.disclosure_shown(), (true, false));
+        h.click_at(at);
+        assert_eq!(h.cx.opened_url().as_deref(), Some(target));
+    });
+}
+
+/// A single span per row loses the second piece. A single bounding span also makes hidden cells look clickable.
+/// Even the final space in an otherwise visible run must stay bare when it pads a wide wrap.
+#[test]
+fn a_wrapped_hyperlink_underlines_every_visible_stretch() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let uri = "https://example.com/";
+        let hidden = farhelm_grid_model::style_flags::HIDDEN;
+        h.attach_rows(
+            serde_json::json!([
+                [0,{"w":true,"p":true,"r":[[74,4,"abc ",[0,-1,-1],0]]}],
+                [1,{"w":false,"r":[[0,2,"界",[0,-1,-1],0],[2,1,"x",[hidden,-1,-1],0],
+                    [3,2,"ab",[0,-1,-1],0],[5,1,"y",[0,0,-1],0],[6,2,"cd",[0,-1,-1],0]]}]
+            ]),
+            serde_json::json!([["1", uri]]),
+        );
+        let owner = h.owner.clone();
+        h.choose(&owner);
+        let on = h.at_cell(6, 1);
+        assert_eq!(h.hover_at(on).as_deref(), Some(uri));
+        assert_eq!(h.disclosure_shown(), (true, true));
+        assert_eq!(
+            h.read(AttachedTerminal::underlined_rows),
+            [(0, 74..77), (1, 0..2), (1, 3..5), (1, 6..8)]
+        );
+    });
+}
+
+/// The cells under the pointer and the destination stay unchanged. A new address on the preceding row must
+/// still trigger a warning, and replacing it during a click must invalidate the press.
+#[test]
+fn a_sibling_row_rewrite_refreshes_the_hover_and_invalidates_a_press() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let uri = "https://evil.example/";
+        h.attach_rows(
+            serde_json::json!([
+                [0,{"w":false,"r":[[0,22,"open the dashboard now",[0,-1,-1],0]]}],
+                [1,{"w":false,"r":[[0,4,"here",[0,-1,-1],0]]}]
+            ]),
+            serde_json::json!([["1", uri]]),
+        );
+        let owner = h.owner.clone();
+        h.choose(&owner);
+        let on = h.at_cell(2, 1);
+        assert_eq!(h.hover_at(on).as_deref(), Some(uri));
+        assert_eq!(h.disclosure_shown(), (true, false));
+        h.relabel_hyperlink("https://bank.example/x", uri, 2);
+        redraw(h.cx);
+        assert_eq!(h.disclosure_shown(), (true, true));
+        h.cx.simulate_mouse_down(on, MouseButton::Left, Modifiers::none());
+        settle(h.cx);
+        assert!(h.read(|owner, _| owner.link_press.is_some()));
+        h.relabel_hyperlink("open the dashboard now", uri, 3);
+        h.cx.simulate_mouse_up(on, MouseButton::Left, Modifiers::none());
+        settle(h.cx);
+        assert_eq!(h.cx.opened_url(), None);
+        redraw(h.cx);
+        assert_eq!(h.disclosure_shown(), (true, false));
+        h.click_at(on);
+        assert_eq!(h.cx.opened_url().as_deref(), Some(uri));
+    });
 }
 
 /// The refusal's advice has to work: after a refused click, hovering again brings the display back and a click then

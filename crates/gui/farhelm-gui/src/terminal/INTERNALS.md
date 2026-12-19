@@ -61,6 +61,8 @@ displays and clicks, file copy, what the terminal carries across a UI-session re
 - R-PZMVY: A file click needs a painted display at press and the same display and ready check at release, with the link
   found again from the live text; a new check never inherits an earlier press.
 - R-KA8SW: Web links show their underline and pointing hand immediately, without a host check.
+- R-HVC9C: `TerminalView::underlined_rows` gives every nonempty visible range of the hovered web link on each shown
+  non-notice row, excluding wide-wrap padding. The view refreshes on changes to any row of the link, including history.
 - R-H88KA: A file click reopens the disclosed canonical path independently.
 - R-E8249: When a clickable link has a display, a click is refused before any open or transfer if the display lies
   outside the content area or another Farhelm surface (a surface that blocks the pointer, or the sequence pill, the
@@ -284,6 +286,15 @@ test:files/tests.rs::a_click_right_after_output_changed_the_path_is_judged_on_th
 
 enforced_by: test:attached/tests.rs::a_printed_web_address_hovers_and_opens_on_a_click
 
+### R-HVC9C: The underline follows the link across the viewport
+
+Only the painting stops at the viewport edge. A history update can change the warning on an OSC 8 hyperlink whose first
+row is above the view even when no visible cell changed (R-7ED6A). Even when the link stays the same, repainting
+restores the record that history damage invalidated (R-ESYF1).
+
+enforced_by: test:attached/tests.rs::a_wrapped_hyperlink_underlines_every_visible_stretch,
+test:tests.rs::a_hyperlink_that_begins_in_history_underlines_only_visible_rows, review
+
 ### R-H88KA: A file click reopens the disclosed path
 
 enforced_by: review
@@ -316,7 +327,7 @@ test:attached/tests.rs::a_sequence_pill_over_a_link_display_refuses_the_click
 
 ### R-ESYF1: A link press must hit the painted cell
 
-enforced_by: review
+enforced_by: test:attached/tests.rs::a_wrapped_link_waits_for_the_scrolled_cell_to_paint, review
 
 ### R-MAM83: A wrapped web link resolves whole
 

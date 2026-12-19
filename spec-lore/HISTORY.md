@@ -1204,6 +1204,10 @@ retired: R-M5WZD
   terminals and the desktop app's module rule read "terminal text" to include the transcript; source: answered on the
   maintainer's behalf 2026-12-10 by the plans landing monitor, on a block of the `directly-integrated-harnesses-acp`
   plan
+- 2026-12-19 (R-BTRYC, R-7ED6A, R-WESKB): the maintainer confirmed that the underline, warning and click follow the
+  whole wrapped link. A change on another row can invalidate a press and change a warning under a resting pointer.
+  Beyond the label budget only the hovered stretch underlines, keeping the incomplete warning and full destination.
+  Source: planning answers for `wrapped-link-underline`.
 
 ## Attachments, file links and downloads
 

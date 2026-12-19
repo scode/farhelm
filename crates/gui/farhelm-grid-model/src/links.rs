@@ -7,7 +7,7 @@ use crate::{
 };
 use regex::Regex;
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashSet},
     sync::{Arc, LazyLock},
 };
 use url::Url;
@@ -16,9 +16,10 @@ use url::Url;
 // the detector's boundaries tied to its actual ECMAScript source.
 pub(super) const JS_SPACE: &str =
     r"\x09-\x0D\x20\u{A0}\u{1680}\u{2000}-\u{200A}\u{2028}\u{2029}\u{202F}\u{205F}\u{3000}\u{FEFF}";
+// A table border can sit flush against a URL, including its last character (R-D3RVW).
 static URLS: LazyLock<Regex> = LazyLock::new(|| {
     constant_regex(
-        &r#"(?:https?|HTTPS?):[/]{2}[^%s"'!*(){}|\\^<>`]*[^%s"':,.!?{}|\\^~\[\]`()<>]"#
+        &r#"(?:https?|HTTPS?):[/]{2}[^%s\u{2500}-\u{259F}"'!*(){}|\\^<>`]*[^%s\u{2500}-\u{259F}"':,.!?{}|\\^~\[\]`()<>]"#
             .replace("%s", JS_SPACE),
     )
 });
@@ -49,22 +50,13 @@ pub struct TerminalLink {
     pub uri: String,
     pub ranges: Vec<Selection>,
     pub evidence: BTreeSet<u64>,
-    /// A program hyperlink's visible text on its row (its runs' text, joined), so a relabel of the same cells and
-    /// target makes it a different link: what the user agreed to under a resting pointer, or between a press and its
-    /// release, includes the label the destination display judged. Only this row's text: R-7ED6A lets the display skip
-    /// later redraws of other rows, and a label spread over rows is judged whole by the display itself. Empty for a
-    /// printed web address, whose text is its target (`uri`).
+    /// Visible text derived from `osc` in grid order, with no separators. Empty over budget or for printed links.
     pub label: String,
-    /// Whether a multi-row OSC 8 label has another visible stretch with the same tag on this row. A second
-    /// stretch appearing (new output, or a reveal) can change the disclosure to a warning even when the hovered
-    /// stretch itself stays the same. Nothing reads this field directly: it is part of the link's equality, which
-    /// is how a resting hover's destination display learns that it must be judged again.
-    pub osc_label_ambiguous: bool,
-    /// Whether this row has an unseen run with something to draw ([`colors::unseen`], [`colors::draws_something`])
-    /// that belongs to a program hyperlink with this link's target. That is the hover's evidence that part of the
-    /// link's text is out of sight, so a run turning unseen or seen again (a color change, or the program's OSC 10/11)
-    /// can add or drop the warning while the hovered stretch's own text and range stay the same. Like
-    /// `osc_label_ambiguous`, it exists for the link's equality only. Always `false` for printed links and paths.
+    /// The boundaries the flat text loses, including where adjacent pieces must be judged separately.
+    /// Clones of a hover and a pending press share the snapshot, so both compare against the same evidence.
+    pub osc: Option<Arc<crate::OscLabel>>,
+    /// Unseen ink with this destination anywhere in the retained `osc` reading. False without a
+    /// reading, including over budget, where it says nothing about the omitted rows.
     pub unseen: bool,
 }
 
@@ -233,7 +225,7 @@ impl<'a> Identities<'a> {
 
     /// A lookup follows at most 128 predecessor rows, exactly as the pinned
     /// identity resolver. Cache values contain no back-reference to grid rows.
-    pub(super) fn row(&mut self, line: u64) -> Vec<Option<Arc<Link>>> {
+    pub(super) fn row(&mut self, line: u64) -> &[Option<Arc<Link>>] {
         let mut pending = Vec::new();
         let mut at = line;
         for _ in 0..=128 {
@@ -281,7 +273,7 @@ impl<'a> Identities<'a> {
             }
             self.rows.insert(at, keys);
         }
-        self.rows.get(&line).cloned().unwrap_or_default()
+        self.rows.get(&line).map(Vec::as_slice).unwrap_or_default()
     }
 }
 
@@ -347,97 +339,39 @@ impl GridModel {
         colors::unseen(self.palette(), run, self.state()) && colors::draws_something(&run.text)
     }
 
-    /// Every visible OSC 8 stretch on this row precedes plain URLs. All OSC targets keep ownership of their cells.
+    /// Resolves every OSC 8 identity on the row, including its neighbors within the label budget,
+    /// even for a single hit test. This keeps hit testing and enumeration in the same precedence order.
+    /// Each OSC 8 occurrence appears once, ordered by its first visible stretch on this row, before
+    /// printed URLs. A single result can cover disjoint stretches and extend beyond the queried row.
+    /// When over budget, each visible stretch gets its own fallback result (R-53NPC).
     /// Text detection walks only the pinned 2048-character neighboring window and preserves UTF-16 ownership across
     /// soft wraps.
     /// Unseen cells break a printed URL: concealed text, and text drawn too close to its background to read
     /// ([`crate::colors::unseen`]). A plain click opens the address without showing it first, so it may only open what
     /// the user can actually see. The URL simply ends before such a cell, as it would before a real space; its
     /// visible part still links. A program hyperlink leaves the same unseen runs out of its label, ranges and
-    /// continuation ([`visible_link`]), and flags its row's unseen runs with its target ([`TerminalLink::unseen`]).
+    /// continuation ([`visible_link`]), and flags unseen runs on its rows with its target ([`TerminalLink::unseen`]).
     pub fn row_links(&self, line: u64) -> Vec<TerminalLink> {
-        let Some((cols, row)) = self.selection_line(line) else {
+        if self.selection_line(line).is_none() {
             return Vec::new();
-        };
+        }
         let mut identities = Identities::new(self);
-        let keys = identities.row(line);
+        let keys = identities.row(line).to_vec();
         let mut found: Vec<TerminalLink> = Vec::new();
-        let mut previous_stretch = HashMap::new();
-        let text_end = row.text_columns(cols);
-        // The targets of this row's unseen runs that have something to draw, judged once per row rather than per
-        // stretch: each needs a color resolution, and a row holds few distinct targets.
-        let mut hidden_targets: Vec<&str> = Vec::new();
-        for run in row.runs.iter().filter(|run| run.col < text_end) {
-            if let Some(link) = &run.link
-                && !hidden_targets.contains(&link.uri.as_str())
-                && self.hides_ink(run)
-            {
-                hidden_targets.push(&link.uri);
+        // One walk per identity, even when several of its pieces are on this row. Lone-row pieces still
+        // yield separate links, so restore cell order if another identity sits between them.
+        let mut seen = HashSet::new();
+        for key in keys.iter().flatten() {
+            if seen.insert((&key.id, &key.uri)) {
+                self.resolve_osc(&mut identities, line, key, &mut found);
             }
         }
-        for (run, key) in row.runs.iter().zip(&keys) {
-            let Some(key) = key else { continue };
-            let end = (run.col + run.width).min(text_end);
-            let text = if end < run.col + run.width && run.is_plain_flow() {
-                &run.text[..usize::from(end - run.col)]
-            } else {
-                &run.text
-            };
-            if let Some(last) = found.last_mut().filter(|last| {
-                matches!(&last.kind, LinkKind::Osc { id } if *id == key.id)
-                    && last.uri == key.uri
-                    && last.ranges[0].end.col == run.col
-            }) {
-                last.ranges[0].end.col = end;
-                last.label.push_str(text);
-                continue;
-            }
-            let mut first = line;
-            let carries = |keys: Vec<Option<Arc<Link>>>| {
-                keys.iter()
-                    .flatten()
-                    .any(|link| link.as_ref() == key.as_ref())
-            };
-            while line - first < 128
-                && first.checked_sub(1).is_some_and(|above| {
-                    !self.has_screen_break_after(above) && carries(identities.row(above))
-                })
-            {
-                first -= 1;
-            }
-            let mut last = line;
-            while last - line < 128
-                && !self.has_screen_break_after(last)
-                && last
-                    .checked_add(1)
-                    .is_some_and(|below| carries(identities.row(below)))
-            {
-                last += 1;
-            }
-            // A lone row's stretches have separate disclosures. If the label crosses rows, a second visible
-            // stretch here prevents reconstructing it, even when our own range and label did not change.
-            let earlier = if first != last {
-                previous_stretch.insert((key.id.as_str(), key.uri.as_str()), found.len())
-            } else {
-                None
-            };
-            if let Some(index) = earlier {
-                found[index].osc_label_ambiguous = true;
-            }
-            found.push(TerminalLink {
-                kind: LinkKind::Osc { id: key.id.clone() },
-                uri: key.uri.clone(),
-                ranges: vec![Selection::new(
-                    Position { line, col: run.col },
-                    Position { line, col: end },
-                    SelectionMode::Linear,
-                )],
-                evidence: (first.saturating_sub(1)..=last.saturating_add(1)).collect(),
-                label: text.to_owned(),
-                osc_label_ambiguous: earlier.is_some(),
-                unseen: hidden_targets.contains(&key.uri.as_str()),
-            });
-        }
+        found.sort_by_key(|link| {
+            link.ranges
+                .iter()
+                .find(|range| range.start.line == line)
+                .map(|range| range.start.col)
+        });
         let Some((first, last)) = self.url_window(line) else {
             return found;
         };
@@ -498,7 +432,7 @@ impl GridModel {
                     ranges,
                     evidence: (first.saturating_sub(1)..=last.saturating_add(1)).collect(),
                     label: String::new(),
-                    osc_label_ambiguous: false,
+                    osc: None,
                     unseen: false,
                 });
             }

@@ -54,12 +54,12 @@ the same text redrawn keeps it" by `a_rewrite_under_the_pointer_withdraws_the_ch
 `the_modifier_click_opens_only_what_the_helm_offered`. Withdrawn by R-017WP, which made every hyperlink that is not a
 web address inert: "a relabelled OSC 8 file link is checked afresh and downloads" (its printed-path counterpart, other
 text over the same cells, is `a_rewrite_under_the_pointer_withdraws_the_check_only_when_the_paths_text_changes`; the
-inert hyperlink is attached/tests.rs `a_hyperlink_that_is_not_a_web_address_is_inert`). Dropped, by the product spec's
-own decision: a change to only an adjacent row of a hovered link judged again (the warning "need not follow later
-redraws of other rows while the pointer rests", R-7ED6A). Superseded: a pointer move between a relabel and its paint
-(the browser's frame timing; the GPUI view looks the hover up again as the output applies). Its attachment cases by
-crates/gui/farhelm-gui/src/terminal/attachments/tests.rs: the paste through the attachment rules (a copied file winning
-over the text the clipboard also carries, and its host path typed as a paste) by
+inert hyperlink is attached/tests.rs `a_hyperlink_that_is_not_a_web_address_is_inert`). A change to only an adjacent row
+of a hovered link is judged again (R-7ED6A), covered by attached/tests.rs
+`a_sibling_row_rewrite_refreshes_the_hover_and_invalidates_a_press`. Superseded: a pointer move between a relabel and
+its paint (the browser's frame timing; the GPUI view looks the hover up again as the output applies). Its attachment
+cases by crates/gui/farhelm-gui/src/terminal/attachments/tests.rs: the paste through the attachment rules (a copied file
+winning over the text the clipboard also carries, and its host path typed as a paste) by
 `a_pasted_file_is_uploaded_and_its_host_path_typed`, and the drop that uploads the file and types its path by
 `two_dropped_files_are_typed_as_two_words_in_order` (a native drop navigates nowhere, so that half needs no test).
 

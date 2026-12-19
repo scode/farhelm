@@ -15,7 +15,7 @@
 //! - the whole text couldn't be read, so an address could hide in what wasn't (incomplete);
 //! - part of the text is drawn where the user can't see it (hidden).
 //!
-//! The work splits in two. The **label reader** ([`GridModel::read_label`]) walks out from the hovered row over every
+//! The work splits in two. The **label reader** ([`GridModel::resolve_osc`]) walks out from the hovered row over every
 //! row the same hyperlink continues on, collects each row's visible stretches and the seam before it, and notes unseen
 //! text with the same destination. The **verdict** ([`verdict`]) turns that into the warning. Unseen text never reaches
 //! the label: identity already leaves it out ([`crate::links`]'s `visible_link`), exactly as conceal always did.
@@ -28,9 +28,12 @@
 
 use crate::link_claims::{self, MismatchKind, RowText, Seam};
 use crate::links::{Identities, is_js_space};
-use crate::{GridModel, LinkKind, TerminalLink, web_target};
+use crate::{
+    GridModel, Link, LinkKind, Position, Selection, SelectionMode, TerminalLink, web_target,
+};
 use std::collections::VecDeque;
 use std::ops::Range;
+use std::sync::Arc;
 use url::Url;
 
 /// Fully rendered text for one web target. Neither the host nor the target is ever shortened, and the host is never
@@ -216,9 +219,10 @@ const MAX_ROWS: usize = 128;
 const MAX_UNITS: usize = 8192;
 
 /// One contiguous visible piece of the hovered hyperlink on one row.
+#[derive(Debug, PartialEq, Eq)]
 struct Stretch {
-    /// The column the piece starts at, which is how the hovered piece of a one-row label is found again.
-    from: u16,
+    /// The visible cells that supplied this text, excluding any wide-wrap pad.
+    range: Selection,
     text: String,
 }
 
@@ -237,74 +241,57 @@ enum RowSeam {
     Break,
 }
 
-/// What one row holds of the hovered hyperlink.
+/// A resolved row keeps its stretches separate for the ambiguous-label judgment (R-QFVNG).
+#[derive(Debug, PartialEq, Eq)]
 struct LabelRow {
     stretches: Vec<Stretch>,
-    /// UTF-16 units over all the row's stretches, for the budget.
-    units: usize,
-    /// Per run: whether it is a visible run of the hovered hyperlink. A soft seam needs it of the runs at the seam.
-    keyed: Vec<bool>,
-    /// Unseen text with this destination before the first stretch, and after the last one.
-    hidden_before: bool,
-    hidden_after: bool,
-    /// Unseen text with this destination anywhere on the row: the hidden reason's evidence.
-    hidden: bool,
-    /// How this row continues the previous label row; `None` on the first.
+    /// Compare the actual hidden text as well as its location. Replacing one concealed character with
+    /// another can leave the warning unchanged while invalidating a press (R-WESKB). Several independent
+    /// stretches on one row can share the same hidden runs, which never enter the displayed text.
+    hidden: Arc<[(u16, String)]>,
+    /// Absent on the first row, including a lone stretch judged independently.
     seam_before: Option<RowSeam>,
 }
 
-/// A hyperlink's label as the reader found it.
-enum Label {
-    /// Longer than the budget. Nothing read is evidence of anything, so the verdict is incomplete and shows no text.
-    OverBudget,
-    Read {
-        /// Top to bottom. Every row has at least one stretch.
-        rows: Vec<LabelRow>,
-        /// The column the hovered stretch starts at, on the one row of a one-row label.
-        hovered: u16,
-    },
+/// The OSC 8 evidence underlying a hit, in reading order. A missing reading means the budget was
+/// exceeded. In that case the hit ranges alone cannot distinguish the fallback from a complete link.
+#[derive(Debug, PartialEq, Eq)]
+pub struct OscLabel(Option<Vec<LabelRow>>);
+
+impl OscLabel {
+    /// Whether only the hit stretch could be retained (R-53NPC).
+    pub fn over_budget(&self) -> bool {
+        self.0.is_none()
+    }
 }
 
 impl GridModel {
-    /// The hover's text for a program hyperlink with a web destination, `None` for any other link.
-    ///
-    /// The label is read and judged afresh on every call. A resting hover's display keeps the answer it got when the
-    /// hover started; [`TerminalLink`]'s equality is how the display learns it must ask again (R-7ED6A: the warning
-    /// need not follow later redraws of other rows while the pointer rests).
+    /// Judge the snapshot that supplied the hit ranges. Callers revalidate against a fresh hit before
+    /// opening, since the grid may have changed since this link was drawn.
     pub fn link_disclosure(&self, link: &TerminalLink) -> Option<LinkDisclosure> {
         let target = web_target(&link.uri, matches!(link.kind, LinkKind::Text))?;
-        let warning = match self.read_label(link) {
-            Some(label) => verdict(label, &target),
-            None => None,
-        };
+        let warning = link.osc.as_ref().and_then(|label| verdict(label, &target));
         Some(LinkDisclosure::of(&target, warning))
     }
 
-    /// Read the hovered program hyperlink's label: every row the hyperlink continues on, outward from the hovered one.
-    ///
-    /// `None` for a printed link, which has no label of its own, and for a link whose row no longer shows it.
-    ///
-    /// The walk uses one identity lookup for its whole duration and resolves the hovered row first, so its idea of which
-    /// cells are this hyperlink is the hit test's ([`GridModel::row_links`] resolves the same way): rows above are then
-    /// answered from the lookup's cache wherever the hovered row's resolution already passed through them. It continues
-    /// through rows that show the hyperlink in more than one stretch, and stops at a row that shows none of it (a row
-    /// that is entirely unseen included), at the boundary between the primary history and an alternate screen, or past
-    /// the budget.
-    fn read_label(&self, link: &TerminalLink) -> Option<Label> {
-        let LinkKind::Osc { id } = &link.kind else {
-            return None;
-        };
-        let range = link.ranges.first()?;
-        let line = range.start.line;
-        let mut identities = Identities::new(self);
-        let hovered = self.label_row(&mut identities, line, id, &link.uri);
-        if hovered.stretches.is_empty() {
-            return None;
-        }
-        let mut units = hovered.units;
-        let mut first = line;
+    /// Append one whole multi-row link, or one link per visible stretch on the queried row when
+    /// the identity is confined to that row or exceeds the budget (R-53NPC). Lone stretches each
+    /// get their own budget. On overflow the reading is absent and the evidence covers only the
+    /// rows reached and their immediate neighbors, so it can depend on the starting row.
+    pub(super) fn resolve_osc(
+        &self,
+        identities: &mut Identities<'_>,
+        line: u64,
+        key: &Link,
+        found: &mut Vec<TerminalLink>,
+    ) {
+        let hovered = self.label_row(identities, line, key);
+        let mut units = hovered.units();
         let mut rows = VecDeque::from([hovered]);
-        for up in [true, false] {
+        let mut first = line;
+        let mut last = line;
+        let mut over = false;
+        'walk: for up in [true, false] {
             let mut at = line;
             while let Some(next) = if up {
                 at.checked_sub(1)
@@ -314,126 +301,147 @@ impl GridModel {
                 if self.has_screen_break_after(at.min(next)) {
                     break;
                 }
-                let row = self.label_row(&mut identities, next, id, &link.uri);
+                let row = self.label_row(identities, next, key);
                 if row.stretches.is_empty() {
                     break;
                 }
-                units += row.units;
+                units += row.units();
                 if rows.len() >= MAX_ROWS || units > MAX_UNITS {
-                    return Some(Label::OverBudget);
+                    over = true;
+                    break 'walk;
                 }
                 if up {
                     rows.push_front(row);
                     first = next;
                 } else {
                     rows.push_back(row);
+                    last = next;
                 }
                 at = next;
             }
         }
-        let mut rows: Vec<LabelRow> = rows.into();
-        if let [row] = rows.as_slice() {
-            // A one-row label's stretches are separate labels, each with its own budget; only the hovered one counts.
-            let over = row
-                .stretches
-                .iter()
-                .find(|stretch| stretch.from == range.start.col)
-                .map_or(row.units, |stretch| stretch.text.encode_utf16().count());
-            if over > MAX_UNITS {
-                return Some(Label::OverBudget);
+        let emit = |ranges, reading: Option<Vec<LabelRow>>| {
+            let rows = reading.as_deref().unwrap_or_default();
+            TerminalLink {
+                kind: LinkKind::Osc { id: key.id.clone() },
+                uri: key.uri.clone(),
+                ranges,
+                evidence: (first.saturating_sub(1)..=last.saturating_add(1)).collect(),
+                label: rows
+                    .iter()
+                    .flat_map(|row| &row.stretches)
+                    .map(|s| s.text.as_str())
+                    .collect(),
+                unseen: rows.iter().any(|row| !row.hidden.is_empty()),
+                osc: Some(Arc::new(OscLabel(reading))),
             }
+        };
+        if over || rows.len() == 1 {
+            // On a lone row a large sibling can't spend this stretch's budget. Conversely a multi-row
+            // overflow must warn even for a tiny piece at the very end of the link.
+            let Some(row) = rows.remove((line - first) as usize) else {
+                return;
+            };
+            for stretch in row.stretches {
+                let ranges = vec![stretch.range];
+                let reading =
+                    (!over && stretch.text.encode_utf16().count() <= MAX_UNITS).then(|| {
+                        vec![LabelRow {
+                            stretches: vec![stretch],
+                            hidden: row.hidden.clone(),
+                            seam_before: None,
+                        }]
+                    });
+                found.push(emit(ranges, reading));
+            }
+            return;
         }
+
+        let mut rows: Vec<_> = rows.into();
         for index in 1..rows.len() {
-            // The walk read consecutive lines from `first`, so row `index` is line `first + index`.
-            let soft = self
-                .edge_seam(first + index as u64)
-                .is_some_and(|seam| rows[index - 1].keyed.get(seam) == Some(&true))
-                && rows[index].keyed.first() == Some(&true);
+            let above = &rows[index - 1];
+            let below = &rows[index];
+            let previous = &above.stretches[above.stretches.len() - 1].range;
+            let next = &below.stretches[0].range;
+            // edge_seam checks the grid geometry. Both pieces also have to own the runs at the seam,
+            // or we'd join across unrelated text (possibly even a hidden suffix).
+            let soft = next.start.col == 0
+                && self.edge_seam(next.start.line).is_some_and(|index| {
+                    self.selection_line(previous.start.line)
+                        .is_some_and(|(_, row)| previous.end.col > row.runs[index].col)
+                });
             rows[index].seam_before = Some(if soft {
                 RowSeam::Soft
-            } else if rows[index - 1].hidden_after || rows[index].hidden_before {
+            } else if above.hidden.iter().any(|(col, _)| *col >= previous.end.col)
+                || below.hidden.iter().any(|(col, _)| *col < next.start.col)
+            {
                 RowSeam::Break
             } else {
                 RowSeam::Hard
             });
         }
-        Some(Label::Read {
-            rows,
-            hovered: range.start.col,
-        })
+        let ranges = rows
+            .iter()
+            .flat_map(|row| &row.stretches)
+            .map(|s| s.range)
+            .collect();
+        found.push(emit(ranges, Some(rows)));
     }
 
-    /// One row of the label walk: the hyperlink `(id, uri)`'s visible stretches on `line`, and the unseen text there with
-    /// the same destination. A row that doesn't exist reads as one with no stretches, which ends the walk.
-    ///
-    /// Unseen text is matched by destination alone, not by link identity: an unseen run has no visible identity to
-    /// match ([`crate::links`]'s `visible_link`), and a second hyperlink to the same place on the row sharing the
-    /// evidence errs toward warning.
-    fn label_row(
-        &self,
-        identities: &mut Identities<'_>,
-        line: u64,
-        id: &str,
-        uri: &str,
-    ) -> LabelRow {
-        let mut out = LabelRow {
-            stretches: Vec::new(),
-            units: 0,
-            keyed: Vec::new(),
-            hidden_before: false,
-            hidden_after: false,
-            hidden: false,
-            seam_before: None,
-        };
-        let Some((cols, row)) = self.selection_line(line) else {
-            return out;
-        };
-        let text_end = row.text_columns(cols);
-        out.keyed = identities
-            .row(line)
-            .iter()
-            .map(|key| {
-                key.as_ref()
-                    .is_some_and(|key| key.id == id && key.uri == uri)
-            })
-            .collect();
-        let mut spans: Vec<(u16, u16)> = Vec::new();
-        let mut inside = false;
-        // Columns of unseen runs with this destination that have something to draw.
-        let mut hidden: Vec<u16> = Vec::new();
-        for (run, &keyed) in row.runs.iter().zip(&out.keyed) {
-            if run.col >= text_end {
-                break;
-            }
-            if keyed {
-                match spans.last_mut() {
-                    Some((_, to)) if inside && *to == run.col => *to = run.col + run.width,
-                    _ => spans.push((run.col, run.col + run.width)),
+    /// Merge adjacent runs of the same visible identity, clipping off wide-wrap padding. Unseen runs
+    /// have no visible identity, so they contribute evidence by destination alone (R-F5PSM).
+    fn label_row(&self, identities: &mut Identities<'_>, line: u64, key: &Link) -> LabelRow {
+        let mut stretches: Vec<Stretch> = Vec::new();
+        let mut hidden = Vec::new();
+        if let Some((cols, row)) = self.selection_line(line) {
+            let text_end = row.text_columns(cols);
+            for (run, visible) in row.runs.iter().zip(identities.row(line)) {
+                if run.col >= text_end {
+                    break;
+                }
+                let end = (run.col + run.width).min(text_end);
+                let text = if end < run.col + run.width && run.is_plain_flow() {
+                    &run.text[..usize::from(end - run.col)]
+                } else {
+                    &run.text
+                };
+                if visible.as_deref() == Some(key) {
+                    if let Some(last) = stretches.last_mut().filter(|s| s.range.end.col == run.col)
+                    {
+                        last.range.end.col = end;
+                        last.text.push_str(text);
+                    } else {
+                        stretches.push(Stretch {
+                            range: Selection::new(
+                                Position { line, col: run.col },
+                                Position { line, col: end },
+                                SelectionMode::Linear,
+                            ),
+                            text: text.into(),
+                        });
+                    }
+                } else if run.link.as_ref().is_some_and(|link| link.uri == key.uri)
+                    && self.hides_ink(run)
+                {
+                    hidden.push((run.col, text.to_owned()));
                 }
             }
-            inside = keyed;
-            if run.link.as_ref().is_some_and(|link| link.uri == uri) && self.hides_ink(run) {
-                hidden.push(run.col);
-            }
         }
-        out.stretches = spans
-            .iter()
-            .map(|&(from, to)| Stretch {
-                from,
-                text: row.text(from, to.min(text_end)),
-            })
-            .collect();
-        out.units = out
-            .stretches
-            .iter()
-            .map(|stretch| stretch.text.encode_utf16().count())
-            .sum();
-        if let (Some(&(start, _)), Some(&(_, end))) = (spans.first(), spans.last()) {
-            out.hidden_before = hidden.iter().any(|&col| col < start);
-            out.hidden_after = hidden.iter().any(|&col| col >= end);
+        LabelRow {
+            stretches,
+            hidden: hidden.into(),
+            seam_before: None,
         }
-        out.hidden = !hidden.is_empty();
-        out
+    }
+}
+
+impl LabelRow {
+    /// Sum the visible pieces only. Artificial separators for display don't spend the text budget.
+    fn units(&self) -> usize {
+        self.stretches
+            .iter()
+            .map(|s| s.text.encode_utf16().count())
+            .sum()
     }
 }
 
@@ -452,9 +460,9 @@ impl GridModel {
 ///   own label, as the old client had it. It mismatches when it does with its hard seams read as [`separates`] says
 ///   and also with every hard seam joined; the reason is the first reading's.
 ///
-/// Every label adds hidden when unseen text with its destination is on one of its rows.
-fn verdict(label: Label, target: &Url) -> Option<LinkWarning> {
-    let Label::Read { rows, hovered } = label else {
+/// Every in-budget label adds hidden when unseen text with its destination is on one of its rows.
+fn verdict(label: &OscLabel, target: &Url) -> Option<LinkWarning> {
+    let Some(rows) = &label.0 else {
         return Some(LinkWarning {
             reasons: vec![WarningReason::Incomplete],
             label: String::new(),
@@ -463,7 +471,7 @@ fn verdict(label: Label, target: &Url) -> Option<LinkWarning> {
             more: 0,
         });
     };
-    let hidden = rows.iter().any(|row| row.hidden);
+    let hidden = rows.iter().any(|row| !row.hidden.is_empty());
     let mut reasons = Vec::new();
     let mut address = None;
     let mut address_parsed = None;
@@ -489,25 +497,15 @@ fn verdict(label: Label, target: &Url) -> Option<LinkWarning> {
             .collect();
         let pieces: Vec<(&str, Option<RowSeam>)> = texts
             .iter()
-            .zip(&rows)
+            .zip(rows)
             .map(|(text, row)| (text.as_str(), row.seam_before))
             .collect();
         read_seams(&pieces).label
     } else {
-        let pieces: Vec<(&str, Option<RowSeam>)> = match rows.as_slice() {
-            [row] => {
-                let stretch = row
-                    .stretches
-                    .iter()
-                    .find(|stretch| stretch.from == hovered)
-                    .or(row.stretches.first())?;
-                vec![(stretch.text.as_str(), None)]
-            }
-            _ => rows
-                .iter()
-                .map(|row| (row.stretches[0].text.as_str(), row.seam_before))
-                .collect(),
-        };
+        let pieces: Vec<_> = rows
+            .iter()
+            .map(|row| (row.stretches[0].text.as_str(), row.seam_before))
+            .collect();
         let complete = judge_complete(&pieces, target);
         if let Some(found) = complete.mismatch {
             reasons.push(found.kind.into());

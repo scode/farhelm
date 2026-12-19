@@ -621,16 +621,17 @@ impl TerminalView {
         self.update_shown_rows();
         let hovered_changed = self.refresh_hovered_link();
         let grid_changed = changed || reset || scrolled_change || hovered_changed;
-        // A wrapped printed link can start in history even if the visible cells did not change.
+        // A wrapped web link can start in history even if the visible cells did not change.
         if grid_changed || history_changed {
             self.painted_grid.set(None);
         }
-        let hovered_printed = self
+        let hovered_web = self
             .hovered_link
             .as_ref()
-            .is_some_and(|link| link.kind == LinkKind::Text);
-        // A new hover will request its own paint. An existing printed link needs a usable paint right away.
-        if grid_changed || (history_changed && hovered_printed) || self.selection != selection {
+            .is_some_and(|link| matches!(link.kind, LinkKind::Text | LinkKind::Osc { .. }));
+        // Even if the hovered link stayed equal, history damage withdrew the paint record.
+        // Restore it now so the next press can check which cell was painted (R-ESYF1).
+        if grid_changed || (history_changed && hovered_web) || self.selection != selection {
             cx.notify();
         }
     }
@@ -722,8 +723,8 @@ impl TerminalView {
         })
     }
 
-    /// What the destination display of `link` shows, as the grid model judges it now; `None` for a link that is not a
-    /// web address.
+    /// Judge the evidence captured at lookup. Hover equality keeps the displayed link current.
+    /// A link without a web address has no destination display.
     pub fn link_disclosure(
         &self,
         link: &TerminalLink,
@@ -780,7 +781,7 @@ impl TerminalView {
         })
     }
 
-    /// The hovered link's covered columns on each view row it reaches, for the element's underline.
+    /// Project each stretch independently. Joining the outer endpoints would underline gaps, including hidden ink.
     fn underlined_rows(&self) -> Vec<(usize, Range<u16>)> {
         let Some(link) = &self.hovered_link else {
             return Vec::new();
@@ -790,20 +791,18 @@ impl TerminalView {
         }
         (0..self.shown.len())
             .filter(|&row| matches!(self.shown[row], ShownRow::Line(_)))
-            .filter_map(|row| {
-                let line = self.line_at_row(u16::try_from(row).ok()?)?;
-                let covered = link
-                    .ranges
-                    .iter()
-                    .map(|range| range.columns(line, self.cols))
-                    .find(|columns| !columns.is_empty())?;
-                Some((row, covered))
+            .filter_map(|row| Some((row, self.line_at_row(u16::try_from(row).ok()?)?)))
+            .flat_map(|(row, line)| {
+                link.ranges.iter().filter_map(move |range| {
+                    let columns = range.columns(line, self.cols);
+                    (!columns.is_empty()).then_some((row, columns))
+                })
             })
             .collect()
     }
 
     /// The press must hit the same grid cell in the last paint. Pointer movement alone leaves that paint usable.
-    fn printed_link_was_painted(&self, at: Point<Pixels>, cell: (u16, u16)) -> bool {
+    fn web_link_was_painted(&self, at: Point<Pixels>, cell: (u16, u16)) -> bool {
         self.painted_grid.get().is_some_and(|painted| {
             let delta = at - painted.origin;
             painted.clip.contains(&at)

@@ -64,8 +64,11 @@ open-url-and-tunnels part.
 - R-D1QPV: A click on a printed terminal link uses the last drawn grid at the press position, so grid or scrollback
   updates before the next draw can make it do nothing (accepted).
 
-**Disclosing a program's hyperlink**
+**Hovering web links**
 
+- R-BTRYC: Hovering a web link underlines every visible stretch across its rows, skipping gaps, wide-wrap padding and
+  concealed or hidden cells. Separate pieces on a lone row underline independently. Over budget (R-ZS6G6), only the
+  hovered stretch underlines, with the full destination and the incomplete warning from every row.
 - R-EFMN6: Hovering an OSC 8 hyperlink first shows its exact target in full, wrapped not shortened, with its host
   emphasized.
 - R-7RPY1: The hover discloses the target only while fully visible and uncovered; a click (or a Cmd-click tunnel open)
@@ -104,9 +107,8 @@ open-url-and-tunnels part.
   the hyperlink still owns those cells.
 - R-V3QEA: Concealed or hidden ink of the hyperlink's target on its rows makes the hover warn that text is hard to see
   and makes split rows incomplete; a row that shows none of the hyperlink ends its text and does not count.
-- R-7ED6A: The warning is judged when the hover starts and need not follow later redraws of other rows while the pointer
-  rests, though text on the hovered row turning hidden or visible is judged again; the destination display stays
-  authoritative.
+- R-7ED6A: The warning is judged when the hover starts and again whenever visible or hidden text changes on any row of
+  the hyperlink within the label budget (R-ZS6G6) while the pointer rests. The destination display stays authoritative.
 - R-6KVKF: The warning is an aid, not a guarantee: a listed set of disguises go unwarned, and the always-shown real host
   is what remains (accepted; list in detail).
 
@@ -270,6 +272,16 @@ test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_printed_web_addres
 Accepted by the maintainer.
 
 enforced_by: review
+
+### R-BTRYC: Which stretches underline
+
+For a program's hyperlink the same rows and pieces count for the underline as for the warning (R-CS2FZ, R-0E2HJ). When
+the text is too long to check, the short underline says only which piece the pointer is on.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_wrapped_hyperlink_underlines_every_visible_stretch,
+test:crates/gui/farhelm-gui/src/terminal/tests.rs::a_hyperlink_that_begins_in_history_underlines_only_visible_rows,
+test:crates/gui/farhelm-gui/src/terminal/tests.rs::an_over_budget_hyperlink_underlines_only_the_hovered_stretch, review
 
 ### R-EFMN6: The hover shows the exact target
 
@@ -444,6 +456,7 @@ test:crates/gui/farhelm-grid-model/tests/links.rs::a_concealed_only_row_breaks_a
 ### R-7ED6A: When the warning is judged
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_sibling_row_rewrite_refreshes_the_hover_and_invalidates_a_press,
 test:crates/gui/farhelm-grid-model/tests/links.rs::a_run_turning_hidden_on_the_hovered_row_changes_the_link,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_hyperlink_relabelled_under_the_pointer_is_judged_again
 

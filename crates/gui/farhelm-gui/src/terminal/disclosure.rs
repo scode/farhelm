@@ -457,8 +457,7 @@ impl Render for RefusalPill {
     }
 }
 
-/// The panel's view: one disclosure, as the grid model judged it when the hover started (R-7ED6A: the warning is
-/// judged then and need not follow later redraws while the pointer rests).
+/// One judgment of a hyperlink. The owner replaces the panel when the hovered link changes (R-7ED6A).
 pub(crate) struct DisclosureView {
     host: HostText,
     /// The whole destination, never shortened: the panel wraps it instead.

@@ -31,7 +31,7 @@ pub use farhelm_proto::grid::{
     Style, TerminalState, style_flags,
 };
 use farhelm_proto::grid::{GridStreamCheck, Row};
-pub use link_disclosure::{LinkDisclosure, LinkWarning, WarningReason};
+pub use link_disclosure::{LinkDisclosure, LinkWarning, OscLabel, WarningReason};
 pub use links::{LinkKind, TerminalLink, tunnel_port, web_target};
 pub use paths::text_links;
 pub use selection::{Position, Selection, SelectionMode};

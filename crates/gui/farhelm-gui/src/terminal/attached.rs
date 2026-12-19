@@ -2984,11 +2984,10 @@ impl AttachedTerminal {
 
     /// Keep the destination display in step with the hovered link, as the owner draws, and return the anchor to draw.
     ///
-    /// A hyperlink under the pointer gets a display, opened after this frame once its anchor has been drawn. Another
-    /// link (the next row of a wrapped one counts as another, since each row is its own link to the grid model), no
-    /// link, or a display that a press closed, once the press has ended, gets a fresh one or none. One closed with no
-    /// press (Escape) stays closed until the hover changes. No display shows after a refused click until the pointer
-    /// moves to another cell, and none opens while a dialog or menu holds the keyboard.
+    /// A hyperlink under the pointer gets a display, opened after this frame once its anchor has been drawn. Crossing
+    /// rows within the same link keeps that anchor. Changing links or ending a press that closed the display gets a
+    /// fresh display or none. Escape dismisses the display until the hover changes. No display shows after a refused
+    /// click until the pointer moves to another cell, and none opens while a dialog or menu holds the keyboard.
     fn place_disclosure(
         &mut self,
         window: &mut Window,
@@ -3890,10 +3889,12 @@ impl AttachedTerminal {
             if link.file_path().is_none() && LinkClick::current(cx) == LinkClick::Program {
                 return false;
             }
-            link.kind != LinkKind::Text
-                || self.link_cell(event.position, cx).is_some_and(|cell| {
-                    view.read(cx).printed_link_was_painted(event.position, cell)
-                })
+            // A scroll can put another row of the same hyperlink under the pointer.
+            // The disclosure still matches, but the cell has yet to paint (R-ESYF1).
+            link.kind == LinkKind::Path
+                || self
+                    .link_cell(event.position, cx)
+                    .is_some_and(|cell| view.read(cx).web_link_was_painted(event.position, cell))
         });
         self.link_press = admitted.map(|link| LinkPress {
             destination: self
