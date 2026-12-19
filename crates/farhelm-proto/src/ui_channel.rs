@@ -984,6 +984,10 @@ pub const TERMINAL_TEXT_SIZE_RANGE: std::ops::RangeInclusive<u32> = 9..=28;
 pub struct ConnectionFailure {
     /// Bounded, untrusted display text. Never interpret it as a command.
     pub detail: String,
+    /// For the unavailable session card after sign-in. The command
+    /// arguments belong only in host details (R-SD8RV).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in: Option<String>,
 }
 
 impl std::fmt::Debug for ConnectionFailure {
@@ -1635,6 +1639,7 @@ mod tests {
     fn connection_failure_is_private_in_debug_including_channel_payloads() {
         let failure = ConnectionFailure {
             detail: "private-ssh-error".into(),
+            sign_in: Some("private-ssh-error".into()),
         };
         let value = serde_json::json!({ "connection_failure": failure });
         assert_eq!(value["connection_failure"]["detail"], failure.detail);

@@ -249,7 +249,8 @@ pub use farhelm_proto::is_development_build;
 /// second one of its own — the point of routing an agent's questions
 /// through the helm is that the agent and the user see one fleet, and two
 /// assemblies would eventually disagree. Only the GUI can receive this
-/// view whole. The relay's projection omits private connection failures.
+/// view whole. The relay's projection omits private connection failures
+/// (R-H3RQE).
 /// This takes `&AppState` and no axum
 /// extractor, so there is nothing to unwrap for a non-HTTP caller.
 pub(crate) async fn host_views(state: &AppState) -> anyhow::Result<Vec<HostView>> {

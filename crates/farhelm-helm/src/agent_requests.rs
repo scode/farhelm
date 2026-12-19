@@ -5201,7 +5201,7 @@ async fn session_listing(
 }
 
 /// Project one host view down to what an agent is told about it.
-/// Limit connection status to the phase. The local GUI's evidence can
+/// Limit connection status to the phase (R-H3RQE). The local GUI's evidence can
 /// include SSH output from after a sign-in question.
 ///
 /// A free function, not a method, so the mapping is testable without a
@@ -6268,6 +6268,7 @@ mod tests {
         );
         view.connection_failure = Some(farhelm_proto::ui_channel::ConnectionFailure {
             detail: "private-ssh-error".into(),
+            sign_in: Some("private-ssh-error".into()),
         });
         let gui = serde_json::to_value(&view).unwrap();
         assert_eq!(gui["connection_failure"]["detail"], "private-ssh-error");

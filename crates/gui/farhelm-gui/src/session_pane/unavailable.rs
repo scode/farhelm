@@ -23,7 +23,8 @@
 //! - **What it says** ([`Notice`]): the heading names the cause in the session list's own words (`status::cause`), so
 //!   the row and the card cannot disagree on it; under it the explanation, which is the host's remedy where waiting
 //!   will not help and otherwise says that the host is not answering and that the view reattaches by itself; then the
-//!   smaller diagnostics, the host's evidence line from the Hosts panel. Both come from the host's phase lines
+//!   smaller diagnostics, the host's evidence line from the Hosts panel. For a failed sign-in this includes
+//!   SSH's own error when available. Both come from the host's phase lines
 //!   (`hosts::identity::phase`), so the card and the host's row say the same thing.
 //! - **Focus.** The card is home while it shows, so focus never rests on a terminal that takes nothing: an inert
 //!   terminal holds no focus (`AttachedTerminal::set_inert`), so when the host drops away while one of the open
@@ -224,7 +225,18 @@ pub(crate) fn notice(
     let detail = HostSentence::new(DETAIL_ID);
     // The card's evidence line after the host's name. A lifecycle request names the provider as Hosts does.
     let evidence_line = || named(detail.clone(), false).text(": ");
-    let evidence = |host: &HostView| phase::evidence(evidence_line(), &host.state, &twin, zone);
+    let evidence = |host: &HostView| {
+        // Use the card text when available. The full diagnostic can name the destination behind an alias (R-SD8RV).
+        if host.state == HostStateView::SignInNeeded
+            && let Some(message) = host
+                .connection_failure
+                .as_ref()
+                .and_then(|f| f.sign_in.as_deref())
+        {
+            return evidence_line().host(&HostText::from_host(message));
+        }
+        phase::evidence(evidence_line(), &host.state, &twin, zone)
+    };
     let (explanation, detail) = match lookup {
         HostLookup::Pending => (named(explanation.text("Checking "), true).text("…"), None),
         HostLookup::Failed => (
