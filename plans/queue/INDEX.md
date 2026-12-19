@@ -6,4 +6,4 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight d75c23] `hidden-clear-history.md` — Protect queued prompts when browsing history
 - [complete] `two-prompt-retractions.md` — Test recovery after taking back two queued prompts
 - [in-flight 5e12bd] `restart-helper-checks.md` — Share matching checks for late starts after Restart fails
-- [pending] `restart-delete-processes.md` — Investigate whether deleting a restarting session can leave processes running
+- [in-flight 7b20f1] `restart-delete-processes.md` — Investigate whether deleting a restarting session can leave processes running
