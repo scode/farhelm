@@ -477,8 +477,8 @@ pub(super) fn terminal_cut_row(
     let Some(set) = cut_row_terminal(state) else {
         return ground.into_any_element();
     };
-    // The strip grows along its parent's main axis to keep New terminal at its right end, so it sits in a row of its
-    // own, as it does in the session header, rather than straight in the column, where it would grow downward.
+    // Give the strip a row of its own as in the session header. It grows to the full width even when New terminal
+    // sits beside the last tab (R-VH1YW). Directly in the column it would grow downward instead.
     ground
         .child(
             div()

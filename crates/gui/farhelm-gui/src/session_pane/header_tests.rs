@@ -3046,19 +3046,23 @@ fn a_pill_at_650_pixels_condenses_the_actions_beside_it() {
 }
 
 /// The old app condensed its actions only for measured pressure: "a wide row keeps its ordinary spacing even with
-/// tunnels" (the old stylesheet's comment on `.actions-compact`). The strip takes the left region's free width, so its
-/// New terminal stays at the tab area's right end, just left of the pill (R-VH1YW), where adding a tab
-/// never moves it. Specified: in a 1400-pixel pane, once a remote session's terminal lists one tunnel to a very long
-/// host name, the pill is drawn and Stop, Restart and the gap between them have the same widths as before the pill
-/// showed; the tab strip is at least 112 pixels wide and ends left of the pill; and New terminal ends where the strip
-/// ends, both before and after the pill showed.
+/// tunnels" (the old stylesheet's comment on `.actions-compact`). Even with only the Agent tab, the strip needs to
+/// take the free width or the pill would follow New terminal across the row (R-VH1YW).
+///
+/// At 1400 pixels, opening a tunnel to a very long host name leaves New terminal beside the Agent tab and keeps
+/// Stop, Restart and their spacing unchanged. The pill sits across the usual six-pixel gap from the actions.
 #[test]
 fn a_wide_pane_keeps_the_ordinary_actions_beside_a_pill() {
-    use crate::terminal::set::{ADD_ID, STRIP_FLOOR_BESIDE_PILL, STRIP_ID};
-    let ends_the_strip = |nodes: &[gpui::DriverNode]| {
+    use crate::terminal::set::{ADD_ID, AGENT_TAB_ID, STRIP_FLOOR_BESIDE_PILL, STRIP_ID};
+    let check_placement = |nodes: &[gpui::DriverNode]| {
         let strip = only_node(nodes, STRIP_ID).bounds;
+        let last = only_node(nodes, AGENT_TAB_ID).bounds;
         let add = only_node(nodes, ADD_ID).bounds;
-        (strip.right() - add.right()).abs() < px(1.)
+        // A 1-pixel divider with a 2-pixel margin and a 4-pixel strip gap on each side.
+        assert!(
+            (add.left() - last.right() - px(13.)).abs() < px(1.) && add.right() < strip.right(),
+            "New terminal follows the last tab with room to spare: {last:?}, {add:?}, {strip:?}"
+        );
     };
     let mut pane = RealPane::open(1400., remote_session());
     let before = pane.draw();
@@ -3072,10 +3076,7 @@ fn a_wide_pane_keeps_the_ordinary_actions_beside_a_pill() {
         )
     };
     let ordinary = gap(&before);
-    assert!(
-        ends_the_strip(&before),
-        "New terminal ends the strip without a pill"
-    );
+    check_placement(&before);
     pane.open_tunnel(&long_host());
     let nodes = pane.draw();
     let pill = only_node(&nodes, "session-tunnel-pill").bounds;
@@ -3090,13 +3091,15 @@ fn a_wide_pane_keeps_the_ordinary_actions_beside_a_pill() {
             && strip.origin.x + strip.size.width <= pill.origin.x,
         "the strip keeps its floor beside the pill: strip {strip:?}, pill {pill:?}"
     );
+    check_placement(&nodes);
+    let actions = only_node(&nodes, "session-header-actions").bounds;
     assert!(
-        ends_the_strip(&nodes),
-        "New terminal ends the strip beside the pill"
+        (actions.left() - pill.right() - px(6.)).abs() < px(1.),
+        "the pill stays beside the actions: {pill:?}, actions {actions:?}"
     );
 }
 
-/// The strip grows to keep New terminal at the tab area's right end, but a short row still takes width from the strip
+/// The strip grows to keep the pill beside the actions (R-VH1YW), but a short row still takes width from the strip
 /// and the pill in proportion to their content, as the old app's `.tab-strip { flex: 0 1 auto; min-width: 112px }`
 /// did, and the 112-pixel floor keeps a strip with little content from shrinking below it while the pill has width to
 /// give. A strip that grew with no basis of its own (`flex_1`) would leave the pill its whole content width until the
@@ -3169,8 +3172,8 @@ fn a_short_row_shares_its_width_with_the_strip_down_to_its_floor() {
 
 /// Opening more terminals than fit used to leave New terminal at the end of the tabs, scrolled out of view, so the user
 /// could not reach it to open another (TODO.md's "Keep the new-terminal button reachable when terminal tabs
-/// overflow"). Pinned at the strip's right end, it stays in view however many tabs are open, and the main tab, pinned
-/// at the left end, likewise (the overflowing-tabs plan's decision). Specified: in a 900-pixel pane, for a container
+/// overflow"). While tabs overflow, the strip keeps New terminal at the right and the main tab at the left
+/// (R-VH1YW). Specified: in a 900-pixel pane, for a container
 /// environment's session with twelve shell tabs, the last tab is not wholly visible (the premise: the tabs overflow the
 /// strip), while New terminal is drawn whole, ends inside the strip, and ends left of the first text size control; and
 /// the Agent tab is drawn whole, starting the strip, outside the part that scrolls, which holds the last shell tab.

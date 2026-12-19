@@ -225,6 +225,10 @@ where a later entry describes one of those decisions at more length, it repeats 
   section under General, always listed with this helm as its scope, rather than placing it under App, which stays
   limited to an active desktop updater; the same change reconciled the rule with the shipped **Custom agents** group;
   source: planning questions page of the `config-export-import` plan
+- 2026-12-19 (R-VH1YW, R-Z8SP5) The maintainer confirmed in the `new-terminal-button-placement` plan that New terminal
+  follows the last tab while tabs fit. Pinning it across the empty space had kept a second click from closing the tab
+  just opened. Instead, that tab ignores pointer closes until the pointer leaves it once. Keyboard access stays
+  immediate.
 
 ## Durability and upgrades
 

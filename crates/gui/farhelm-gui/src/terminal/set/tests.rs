@@ -356,6 +356,10 @@ impl Window<'_> {
                 "session-terminal-close-t2:shown",
                 "session-terminal-close-t2:hidden",
             ),
+            "t3" => (
+                "session-terminal-close-t3:shown",
+                "session-terminal-close-t3:hidden",
+            ),
             _ => panic!("no reveal selectors for {tab}"),
         };
         test_support::redraw(self.cx);
@@ -2187,21 +2191,51 @@ impl Window<'_> {
     }
 }
 
-/// The plan's acceptance criterion: the overflow controls appear only when the shell tabs actually overflow, and go
+/// Only the divider and its usual spacing belong between the last tab and New terminal. Require spare room too,
+/// since a strip that fits exactly would also pass with New terminal pinned to the right.
+fn assert_new_terminal_follows_last_tab(window: &mut Window, last: &'static str) {
+    assert!(window.drawn_whole(last));
+    assert!(window.node(super::OVERFLOW_CONTROLS_ID).is_none());
+    let last = test_support::bounds(window.cx, last);
+    let add = test_support::bounds(window.cx, super::ADD_ID);
+    let strip = test_support::bounds(window.cx, STRIP_ID);
+    assert!(add.right() < strip.right(), "New {add:?}, strip {strip:?}");
+    assert!(
+        (add.right() - last.right() - gpui::px(super::PINNED_ADD_WIDTH)).abs() < gpui::px(1.),
+        "last tab {last:?}, New {add:?}"
+    );
+}
+
+/// While overflow controls show, the strip has to measure the room it would have without them. A lead box that
+/// stopped growing too early would leave the controls stuck on screen even after widening to fit all three tabs.
+#[gpui::test]
+fn widening_the_strip_returns_new_terminal_to_the_last_tab(cx: &mut TestAppContext) {
+    let mut window = open(cx, snapshot(&["t1", "t2", "t3"]));
+    window
+        .cx
+        .simulate_resize(gpui::size(gpui::px(1000.), gpui::px(700.)));
+    settle(window.cx);
+    assert!(window.drawn_whole(super::ALL_TABS_ID));
+    assert!(!window.drawn_whole(T3_TAB));
+    window
+        .cx
+        .simulate_resize(gpui::size(gpui::px(1600.), gpui::px(700.)));
+    settle(window.cx);
+    assert!(!drawn(window.cx, super::OVERFLOW_CONTROLS_ID));
+    assert_new_terminal_follows_last_tab(&mut window, T3_TAB);
+}
+
+/// The overflow controls appear only when the shell tabs actually overflow and go
 /// again once they fit, rather than sticking because the controls themselves took the room the tabs needed. Specified:
 /// with three tabs (the premise: Terminal 3 drawn whole) no overflow control is drawn; listing twenty (the premise:
 /// Terminal 20 not drawn whole) draws the scroll buttons and the all-tabs button, each whole, between the last visible
 /// tab and New terminal, the back button disabled at the strip's start and the forward one enabled; listing three
-/// again draws none.
+/// again puts New terminal back beside Terminal 3. Only while overflowing does New terminal end the strip.
 #[gpui::test]
 fn overflow_controls_show_only_while_the_shell_tabs_overflow(cx: &mut TestAppContext) {
     use super::{ADD_ID, ALL_TABS_ID, OVERFLOW_CONTROLS_ID, SCROLL_BACK_ID, SCROLL_FORWARD_ID};
     let mut window = open(cx, snapshot(&["t1", "t2", "t3"]));
-    assert!(window.drawn_whole(T3_TAB), "the premise: three tabs fit");
-    assert!(
-        window.node(OVERFLOW_CONTROLS_ID).is_none(),
-        "no overflow controls while the tabs fit"
-    );
+    assert_new_terminal_follows_last_tab(&mut window, T3_TAB);
 
     let ids = tab_ids(20);
     let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
@@ -2215,6 +2249,11 @@ fn overflow_controls_show_only_while_the_shell_tabs_overflow(cx: &mut TestAppCon
     }
     let controls = test_support::bounds(window.cx, OVERFLOW_CONTROLS_ID);
     let add = test_support::bounds(window.cx, ADD_ID);
+    let strip = test_support::bounds(window.cx, STRIP_ID);
+    assert!(
+        (strip.right() - add.right()).abs() < gpui::px(1.),
+        "New {add:?}, strip {strip:?}"
+    );
     let tabs = test_support::bounds(window.cx, super::STRIP_TABS_ID);
     assert!(
         controls.left() >= tabs.right() && controls.right() <= add.left(),
@@ -2224,10 +2263,7 @@ fn overflow_controls_show_only_while_the_shell_tabs_overflow(cx: &mut TestAppCon
     assert!(!window.disabled(SCROLL_FORWARD_ID), "tabs after the end");
 
     window.push_tabs(&["t1", "t2", "t3"]);
-    assert!(
-        window.node(OVERFLOW_CONTROLS_ID).is_none(),
-        "the controls go once the tabs fit again"
-    );
+    assert_new_terminal_follows_last_tab(&mut window, T3_TAB);
 }
 
 /// The scroll buttons are the pointer's way through an overflowing strip without a wheel; they must move it a useful
@@ -3013,30 +3049,47 @@ fn new_terminal_opens_a_tab_and_shows_it(cx: &mut TestAppContext) {
     assert_eq!(window.chosen().as_deref(), Some("t2"));
 }
 
-/// The accident this plan set out to remove, in the form its landing found: pressing New terminal twice without moving
-/// the pointer. When New terminal sat right after the last tab, the tab the first press opened took its place, and the
-/// second press landed on that tab's × (shown, since the pointer was over the tab), which asked to close the shell just
-/// opened, or with Skip session confirmations on closed it at once. New terminal is now pinned at the tab area's right
-/// end (the plan's 2026-11-27 decision; R-VH1YW). Specified, with Skip session confirmations off and
-/// on, and Terminal 1 already open: a press at New terminal's center sends one `POST /api/sessions/a/tabs`; once it is
-/// answered with t2 and the row lists t1 and t2 (the premise: Terminal 2 and its × are drawn, away from that point, and
-/// New terminal's center has not moved), a second press at the same point sends another `POST /api/sessions/a/tabs`
-/// and nothing else, and draws no close question.
+/// When the new tab replaces New terminal under the pointer, pressing again must neither ask to close that tab
+/// nor close it. Leaving the whole tab once restores the ordinary hover and close behavior.
 #[gpui::test]
-fn a_second_new_terminal_press_at_the_same_spot_opens_another_tab(cx: &mut TestAppContext) {
+fn a_second_press_at_new_terminals_old_spot_cannot_close_the_new_tab(cx: &mut TestAppContext) {
     second_new_terminal_press(cx, false);
 }
 
-/// [`a_second_new_terminal_press_at_the_same_spot_opens_another_tab`] with Skip session confirmations on, where a
-/// press on the new tab's × would have closed it with no question at all.
+/// With Skip session confirmations enabled a stray click would kill the shell outright. The same click must send
+/// nothing until the pointer leaves, then send exactly one close without a question.
 #[gpui::test]
-fn a_second_new_terminal_press_at_the_same_spot_opens_another_tab_when_skipping_questions(
-    cx: &mut TestAppContext,
-) {
+fn a_second_press_at_new_terminals_old_spot_cannot_skip_consent(cx: &mut TestAppContext) {
     second_new_terminal_press(cx, true);
 }
 
-/// The double-press scenario of the two tests above, with Skip session confirmations `skip`.
+/// Leave the open request pending so the test can choose when the pointer moves and which arrives first, the
+/// session row or the reply. Keep the press point in window coordinates across the change of layout.
+fn press_new_terminal(window: &mut Window) -> (Point<Pixels>, u64) {
+    let agent = window.stream_of(None);
+    window.go_live(agent, "agent");
+    tab_requests(&mut window.helm);
+    let at = test_support::center(window.cx, super::ADD_ID);
+    window.point_at(at);
+    window.cx.simulate_click(at, Modifiers::none());
+    settle(window.cx);
+    let sent = tab_requests(&mut window.helm);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].1, farhelm_helm_client::Method::Post);
+    assert_eq!(sent[0].2, "/api/sessions/a/tabs");
+    (at, sent[0].0)
+}
+
+/// The accident requires the new tab's close slot to land under the stationary pointer. Check the actual target
+/// so a change in spacing can't turn the test into a press on the tab's name.
+fn assert_disarmed_slot(window: &mut Window, at: Point<Pixels>) {
+    let close = test_support::bounds(window.cx, "session-terminal-close-t2");
+    assert!(close.contains(&at), "old + at {at:?}, close slot {close:?}");
+    assert_eq!(window.close_shown("t2"), Some(false));
+}
+
+/// Push the row first with Skip on, and answer first with Skip off. The pushed row can already
+/// put the close slot under the pointer while the reply identifying the new shell is still outstanding.
 fn second_new_terminal_press(cx: &mut TestAppContext, skip: bool) {
     let mut window = open(
         cx,
@@ -3046,65 +3099,333 @@ fn second_new_terminal_press(cx: &mut TestAppContext, skip: bool) {
             snapshot(&["t1"])
         },
     );
+    let (at, request) = press_new_terminal(&mut window);
+    if skip {
+        window.push_tabs(&["t1", "t2"]);
+        assert_disarmed_slot(&mut window, at);
+        window.cx.simulate_click(at, Modifiers::none());
+        settle(window.cx);
+        assert_eq!(tab_requests(&mut window.helm), []);
+        assert_eq!(window.questions(), (None, 0));
+    }
+    window
+        .helm
+        .reply(request, 200, Some(json!({ "tab": { "id": "t2" } })));
+    settle(window.cx);
+    if !skip {
+        window.push_tabs(&["t1", "t2"]);
+    }
+    assert_disarmed_slot(&mut window, at);
+    window.cx.simulate_click(at, Modifiers::none());
+    settle(window.cx);
+    assert_eq!(tab_requests(&mut window.helm), []);
+    assert_eq!(window.questions(), (None, 0));
+    assert_disarmed_slot(&mut window, at);
+
+    // Moving off the slot onto the name is still inside the tab. Returning to the slot must offer no close help.
+    let name = on_name(&mut window, T2_TAB);
+    window.point_at(name);
+    assert_eq!(window.close_shown("t2"), Some(false));
+    window.point_at(at);
+    let help = |window: &mut Window| {
+        test_support::advance(window.cx, crate::layers::HOVER_DELAY);
+        window
+            .cx
+            .update(|w, cx| crate::layers::shown_tooltip(w, cx))
+            .expect("the slot has hover help")
+            .text
+            .to_string()
+    };
+    assert_eq!(help(&mut window), "Terminal 2");
+    assert_disarmed_slot(&mut window, at);
+    window.cx.simulate_click(at, Modifiers::none());
+    settle(window.cx);
+    assert!(
+        window
+            .cx
+            .update(|w, cx| crate::layers::shown_tooltip(w, cx))
+            .is_none()
+    );
+    assert_eq!(window.questions(), (None, 0));
+    assert_eq!(tab_requests(&mut window.helm), []);
+
+    let away = away_from_the_strip(&mut window);
+    window.point_at(away);
+    window.point_at(at);
+    assert_eq!(window.close_shown("t2"), Some(true));
+    assert!(help(&mut window).starts_with("Close Terminal 2"));
+    window.cx.simulate_click(at, Modifiers::none());
+    settle(window.cx);
+    if skip {
+        assert_eq!(window.questions(), (None, 0));
+        assert_eq!(deleted(&mut window.helm), ["t2"]);
+    } else {
+        assert_eq!(
+            window.questions(),
+            (Some("Close Terminal 2?".to_owned()), 1)
+        );
+        assert_eq!(tab_requests(&mut window.helm), []);
+    }
+}
+
+/// An answer frees the session for another open even when the first tab hasn't appeared yet. The
+/// shortcut supersedes the first choice of focus, but can't make a stationary click safe (R-Z8SP5).
+#[gpui::test]
+fn another_open_does_not_arm_a_tab_still_waiting_for_its_row(cx: &mut TestAppContext) {
+    let mut window = open(cx, skipping(&["t1"]));
+    let (at, request) = press_new_terminal(&mut window);
+    window
+        .helm
+        .reply(request, 200, Some(json!({ "tab": { "id": "t2" } })));
+    settle(window.cx);
+    keys(window.cx, crate::actions::NEW_TERMINAL_TAB_CHORD);
+    let sent = tab_requests(&mut window.helm);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].1, farhelm_helm_client::Method::Post);
+    window
+        .helm
+        .reply(sent[0].0, 200, Some(json!({ "tab": { "id": "t3" } })));
+    settle(window.cx);
+    window.push_tabs(&["t1", "t2", "t3"]);
+    assert_eq!(window.chosen().as_deref(), Some("t3"));
+    assert_disarmed_slot(&mut window, at);
+    window.cx.simulate_click(at, Modifiers::none());
+    settle(window.cx);
+    assert_eq!(tab_requests(&mut window.helm), []);
+    assert_eq!(window.questions(), (None, 0));
+}
+
+/// The first mouse move after the tab appears can take the pointer straight off it. Re-entry
+/// must reveal the close even if no movement within the tab preceded the exit.
+#[gpui::test]
+fn leaving_a_new_tab_directly_arms_its_close(cx: &mut TestAppContext) {
+    let mut window = open_under_pointer(cx);
+    let at = window.cx.update(|w, _| w.mouse_position());
+    let away = away_from_the_strip(&mut window);
+    window.point_at(away);
+    window.point_at(at);
+    assert_eq!(window.close_shown("t2"), Some(true));
+}
+
+/// The keyboard tab's row can beat both its reply and a timed-out pointer open. Only the reply
+/// tells us it can take clicks immediately. The later shell still needs protection with Skip on.
+#[gpui::test]
+fn a_keyboard_reply_after_a_timeout_arms_only_its_own_tab(cx: &mut TestAppContext) {
+    let mut window = open(cx, skipping(&["t1"]));
+    let (at, request) = press_new_terminal(&mut window);
+    window
+        .helm
+        .reply(request, 504, Some(json!({"error":"still opening"})));
+    settle(window.cx);
+    keys(window.cx, crate::actions::NEW_TERMINAL_TAB_CHORD);
+    let sent = tab_requests(&mut window.helm);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].1, farhelm_helm_client::Method::Post);
+    window.push_tabs(&["t1", "t2"]);
+    assert_disarmed_slot(&mut window, at);
+    window
+        .helm
+        .reply(sent[0].0, 200, Some(json!({"tab":{"id":"t2"}})));
+    settle(window.cx);
+    assert_eq!(window.close_shown("t2"), Some(true));
+    let next = test_support::center(window.cx, super::ADD_ID);
+    window.point_at(next);
+    window.push_tabs(&["t1", "t2", "t3"]);
+    assert!(test_support::bounds(window.cx, "session-terminal-close-t3").contains(&next));
+    assert_eq!(window.close_shown("t3"), Some(false));
+    window.cx.simulate_click(next, Modifiers::none());
+    settle(window.cx);
+    assert_eq!(tab_requests(&mut window.helm), []);
+    assert_eq!(window.questions(), (None, 0));
+}
+
+/// A timeout leaves the host working. If the shell shows up later, the same stationary click
+/// would still kill it without asking when Skip is on.
+#[gpui::test]
+fn a_late_tab_after_a_timeout_keeps_its_close_disarmed(cx: &mut TestAppContext) {
+    late_tab_after_error(cx, 504);
+}
+
+/// The supervisor can start the shell and lose its reply on the way back to the helm. The
+/// first row after reconnect still needs the guard even though the window received a 500.
+#[gpui::test]
+fn a_late_tab_after_a_lost_host_reply_keeps_its_close_disarmed(cx: &mut TestAppContext) {
+    late_tab_after_error(cx, 500);
+}
+
+/// Deliver the ambiguous reply before listing the tab, keeping the pointer at the collision point.
+fn late_tab_after_error(cx: &mut TestAppContext, status: u16) {
+    let mut window = open(cx, skipping(&["t1"]));
+    let (at, request) = press_new_terminal(&mut window);
+    window
+        .helm
+        .reply(request, status, Some(json!({"error": "no answer"})));
+    settle(window.cx);
+    window.push_tabs(&["t1", "t2"]);
+    assert_disarmed_slot(&mut window, at);
+    window.cx.simulate_click(at, Modifiers::none());
+    settle(window.cx);
+    assert_eq!(tab_requests(&mut window.helm), []);
+    assert_eq!(window.questions(), (None, 0));
+}
+
+/// A modal's backdrop takes hover away without the pointer leaving the tab. Dismissing it by
+/// keyboard must not turn the next click at New terminal's old position into a close.
+#[gpui::test]
+fn covering_a_new_tab_with_a_dialog_does_not_arm_its_close(cx: &mut TestAppContext) {
+    let mut window = open(cx, skipping(&["t1"]));
+    let (at, request) = press_new_terminal(&mut window);
+    window
+        .helm
+        .reply(request, 200, Some(json!({"tab":{"id":"t2"}})));
+    settle(window.cx);
+    window.push_tabs(&["t1", "t2"]);
+    assert_disarmed_slot(&mut window, at);
+    keys(window.cx, crate::actions::RENAME_SESSION_CHORD);
+    assert!(window.focus_inside("rename-title"));
+    keys(window.cx, "escape");
+    assert!(!test_support::any_open(window.cx));
+    assert_disarmed_slot(&mut window, at);
+    window.cx.simulate_click(at, Modifiers::none());
+    settle(window.cx);
+    assert_eq!(tab_requests(&mut window.helm), []);
+    assert_eq!(window.questions(), (None, 0));
+}
+
+/// If the pointer moved away before the shell appeared, there's no accidental second press to guard against.
+/// The first deliberate hover must reveal the close button.
+#[gpui::test]
+fn a_tab_opened_away_from_the_pointer_arms_on_first_hover(cx: &mut TestAppContext) {
+    let mut window = open(cx, snapshot(&["t1"]));
+    let (at, request) = press_new_terminal(&mut window);
+    let away = away_from_the_strip(&mut window);
+    window.point_at(away);
+    window
+        .helm
+        .reply(request, 200, Some(json!({ "tab": { "id": "t2" } })));
+    settle(window.cx);
+    window.push_tabs(&["t1", "t2"]);
+    assert_eq!(window.chosen().as_deref(), Some("t2"));
+    assert_eq!(window.close_shown("t2"), Some(false));
+    window.point_at(at);
+    assert_eq!(window.close_shown("t2"), Some(true));
+}
+
+/// Enter on New terminal can also put a close slot under a stationary pointer. There's no second pointer press
+/// to guard against in that case, so the ordinary hover should work immediately.
+#[gpui::test]
+fn opening_with_enter_keeps_the_new_tabs_hover_close_live(cx: &mut TestAppContext) {
+    let mut window = open(cx, snapshot(&["t1"]));
     let agent = window.stream_of(None);
     window.go_live(agent, "agent");
     tab_requests(&mut window.helm);
-    let posts = |sent: &[(u64, farhelm_helm_client::Method, String)]| {
-        sent.iter()
-            .map(|(_, method, path)| (*method, path.clone()))
-            .collect::<Vec<_>>()
-    };
-    let open_one = vec![(
-        farhelm_helm_client::Method::Post,
-        "/api/sessions/a/tabs".to_owned(),
-    )];
-
     let at = test_support::center(window.cx, super::ADD_ID);
-    window.cx.simulate_click(at, gpui::Modifiers::none());
-    settle(window.cx);
+    window.point_at(at);
+    let set = window.set();
+    let add = window.cx.update(|_, cx| set.read(cx).add_focus.clone());
+    window.focus(&add);
+    assert_eq!(
+        test_support::focused_id(window.cx).as_deref(),
+        Some(super::ADD_ID)
+    );
+    keys(window.cx, "enter");
     let sent = tab_requests(&mut window.helm);
-    assert_eq!(posts(&sent), open_one, "the first press opens a tab");
-    window.push_tabs(&["t1", "t2"]);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].1, farhelm_helm_client::Method::Post);
     window
         .helm
         .reply(sent[0].0, 200, Some(json!({ "tab": { "id": "t2" } })));
     settle(window.cx);
-    // The premise: Terminal 2 and its × are drawn, so whatever moved to make room for them has moved, and New terminal
-    // has not. Without the new tab on screen, a press at `at` would reach New terminal under any layout.
-    let nodes = test_support::frame(window.cx);
-    let drawn = |id: &str| {
-        nodes
-            .iter()
-            .find(|node| node.element_id.as_deref() == Some(id))
-            .map(|node| node.bounds)
-            .unwrap_or_else(|| panic!("the premise: {id} is drawn"))
-    };
-    let (tab, close) = (
-        drawn(&tab_element_id("t2")),
-        drawn(&super::close_element_id("t2")),
-    );
-    assert!(
-        !close.contains(&at) && !tab.contains(&at),
-        "the premise: the second press is not aimed at Terminal 2: tab {tab:?}, × {close:?}, press {at:?}"
-    );
-    assert_eq!(
-        test_support::center(window.cx, super::ADD_ID),
-        at,
-        "the premise: New terminal stayed where it was"
-    );
+    window.push_tabs(&["t1", "t2"]);
+    assert!(test_support::bounds(window.cx, "session-terminal-close-t2").contains(&at));
+    assert_eq!(window.close_shown("t2"), Some(true));
+}
 
-    window.cx.simulate_click(at, gpui::Modifiers::none());
+/// Leave the pointer over the disarmed slot for keyboard input. Keyboard users shouldn't have to move it to
+/// get at either the button or the shortcut.
+fn open_under_pointer(cx: &mut TestAppContext) -> Window<'_> {
+    let mut window = open(cx, snapshot(&["t1"]));
+    let (at, request) = press_new_terminal(&mut window);
+    window.push_tabs(&["t1", "t2"]);
+    window
+        .helm
+        .reply(request, 200, Some(json!({ "tab": { "id": "t2" } })));
     settle(window.cx);
-    let sent = tab_requests(&mut window.helm);
+    assert_eq!(window.chosen().as_deref(), Some("t2"));
+    assert_disarmed_slot(&mut window, at);
+    window
+}
+
+/// Disabling the button would take it out of Tab order. Tab from the new tab must reach and reveal its close,
+/// and Enter there must ask to close that shell without first moving the pointer.
+#[gpui::test]
+fn a_new_tabs_disarmed_close_still_takes_tab_and_enter(cx: &mut TestAppContext) {
+    let mut window = open_under_pointer(cx);
+    let (tab, _) = window.tab_handles("t2");
+    window.focus(&tab);
+    assert_eq!(test_support::focused_id(window.cx).as_deref(), Some(T2_TAB));
+    keys(window.cx, "tab");
     assert_eq!(
-        posts(&sent),
-        open_one,
-        "the second press opens another tab and closes nothing (skip {skip})"
+        test_support::focused_id(window.cx).as_deref(),
+        Some("session-terminal-close-t2")
     );
+    assert_eq!(window.close_shown("t2"), Some(true));
+    // Revealing the button by keyboard doesn't mean the pointer has left the tab.
+    let at = window.cx.update(|w, _| w.mouse_position());
+    assert!(test_support::bounds(window.cx, "session-terminal-close-t2").contains(&at));
+    window.cx.simulate_click(at, Modifiers::none());
+    settle(window.cx);
+    assert_eq!(window.questions(), (None, 0));
+    assert_eq!(tab_requests(&mut window.helm), []);
+    assert_eq!(
+        test_support::focused_id(window.cx).as_deref(),
+        Some("session-terminal-close-t2")
+    );
+    keys(window.cx, "enter");
+    assert_eq!(
+        window.questions(),
+        (Some("Close Terminal 2?".to_owned()), 1)
+    );
+}
+
+/// The close chord acts on the shown shell independently of hover. It must ask about the new tab immediately
+/// and reveal the button the question hangs from. A press on that anchor must reach the window's input
+/// tracker without answering the question. Stopping it in capture would leave the keyboard ring up.
+#[gpui::test]
+fn the_close_chord_works_before_the_pointer_leaves_a_new_tab(cx: &mut TestAppContext) {
+    let mut window = open_under_pointer(cx);
+    let set = window.set();
+    assert!(window.cx.update(|w, cx| {
+        set.read(cx)
+            .shown()
+            .is_some_and(|shown| shown.read(cx).focus_handle().is_focused(w))
+    }));
+    keys(window.cx, close_chord());
+    assert_eq!(
+        window.questions(),
+        (Some("Close Terminal 2?".to_owned()), 1)
+    );
+    assert_eq!(window.close_shown("t2"), Some(true));
+    let at = window.cx.update(|w, _| w.mouse_position());
+    assert!(test_support::bounds(window.cx, "session-terminal-close-t2").contains(&at));
+    assert!(!test_support::bounds(window.cx, "prompt").contains(&at));
     assert!(
-        !test_support::drawn(window.cx, "prompt-confirm"),
-        "no close question opened"
+        window
+            .cx
+            .update(|w, cx| crate::focus::last_input_was_keyboard(w, cx))
     );
+    window.cx.simulate_click(at, Modifiers::none());
+    settle(window.cx);
+    assert!(
+        !window
+            .cx
+            .update(|w, cx| crate::focus::last_input_was_keyboard(w, cx))
+    );
+    assert_eq!(
+        window.questions(),
+        (Some("Close Terminal 2?".to_owned()), 1)
+    );
+    assert_eq!(tab_requests(&mut window.helm), []);
 }
 
 /// R-V4P1S: once the user has moved on, a result moves no focus. Here the reply comes before the

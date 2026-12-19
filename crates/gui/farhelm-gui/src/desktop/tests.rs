@@ -1218,17 +1218,20 @@ mod mac {
     /// the row decides nothing, the tab under it is not chosen, and the × asks its question. Specified: with session a
     /// open listing two shell tabs, a press on Terminal 2 decides no drag and chooses that tab; a press in the gap
     /// between the Agent tab and Terminal 1, one in the gap between Terminal 1 and Terminal 2, one in the open strip
-    /// between Terminal 2 and New terminal (pinned at the strip's right end, so that space only exists since then), and
-    /// one above Terminal 1 inside the row, drag; a press on Terminal 1's × decides nothing, leaves Terminal 1 unchosen
-    /// and opens its close question; once a is listed stale (the card drawn, the tab no longer a focus stop: the
-    /// premise), a press on Terminal 2 still decides no drag.
+    /// after New terminal (R-VH1YW), and one above Terminal 1 inside the row, drag. A press on Terminal 1's × leaves
+    /// Terminal 1 unchosen and opens its close question. Where New terminal just opened Terminal 3, the still-hidden
+    /// × must keep the press too, or moving the pointer with the button down would drag the window (R-Z8SP5).
+    /// Once a is listed stale, a press on Terminal 2 still decides no drag.
     #[gpui::test]
     fn the_top_rows_tabs_keep_their_presses_live_or_inert_and_the_strip_around_them_drags(
         cx: &mut TestAppContext,
     ) {
         use crate::session_list::menu_tests::{push, snapshot};
-        use crate::terminal::set::{ADD_ID, AGENT_TAB_ID, close_element_id, tab_element_id};
+        use crate::terminal::set::{
+            ADD_ID, AGENT_TAB_ID, STRIP_ID, close_element_id, tab_element_id,
+        };
         let mut main = test_support::open_main(cx, snapshot(&[(session("a"), 2)], false));
+        main.cx.simulate_resize(size(px(1600.), px(800.)));
         test_support::settle(main.cx);
         let (first, second) = (tab_element_id("tab-0"), tab_element_id("tab-1"));
         let node = |cx: &mut VisualTestContext, id: &str| {
@@ -1262,21 +1265,14 @@ mod mac {
         let gap = px((f32::from(tab.right()) + f32::from(next.left())) / 2.);
         let between = gpui::point(gap, tab.center().y);
         assert_eq!(press_at(main.cx, between), drag, "between two shell tabs");
-        // New terminal is pinned at the strip's right end, so a wide row leaves open strip between the last tab and it.
         let add = drawn(main.cx, ADD_ID);
+        let strip = drawn(main.cx, STRIP_ID);
         assert!(
-            next.right() + px(24.) < add.left(),
-            "the premise: New terminal sits well clear of the last tab"
+            next.right() <= add.left() && add.right() + px(24.) < strip.right(),
+            "the premise: room after New terminal inside the strip: {next:?}, {add:?}, {strip:?}"
         );
-        let open = gpui::point(
-            px((f32::from(next.right()) + f32::from(add.left())) / 2.),
-            next.center().y,
-        );
-        assert_eq!(
-            press_at(main.cx, open),
-            drag,
-            "between the last tab and New terminal"
-        );
+        let open = gpui::point(add.right() + px(12.), add.center().y);
+        assert_eq!(press_at(main.cx, open), drag, "after New terminal");
         let at = drawn(main.cx, &close_element_id("tab-0")).center();
         assert_eq!(press_at(main.cx, at), None, "a shell tab's ×");
         assert_ne!(
@@ -1292,10 +1288,47 @@ mod mac {
         );
         test_support::keys(main.cx, "escape");
 
+        // Leave the pointer where the new tab's × will appear. Moving onto the slot after the tab appears would
+        // exercise an ordinary hover instead of the disarmed close.
+        let at = drawn(main.cx, ADD_ID).center();
+        main.cx
+            .simulate_mouse_move(at, None, gpui::Modifiers::none());
+        test_support::settle(main.cx);
+        main.cx.simulate_click(at, gpui::Modifiers::none());
+        test_support::settle(main.cx);
+        let mut opened = false;
+        for command in main.helm.commands() {
+            if command.method == farhelm_helm_client::Method::Post
+                && command.path == "/api/sessions/a/tabs"
+            {
+                opened = true;
+                main.helm.reply(
+                    command.id,
+                    200,
+                    Some(serde_json::json!({ "tab": { "id": "tab-2" } })),
+                );
+            }
+        }
+        assert!(opened, "New terminal sent its request");
+        test_support::settle(main.cx);
+        push(&mut main.helm, &["a"], &[(session("a"), 3)], main.cx);
+        let close = drawn(main.cx, &close_element_id("tab-2"));
+        assert!(
+            close.contains(&at)
+                && test_support::drawn(main.cx, "session-terminal-close-tab-2:hidden"),
+            "the premise: the disarmed × is under the pointer: {close:?}, {at:?}"
+        );
+        assert_eq!(
+            press_at(main.cx, at),
+            None,
+            "the disarmed × keeps its press"
+        );
+        assert!(!test_support::drawn(main.cx, "prompt"));
+
         push(
             &mut main.helm,
             &["a"],
-            &[(session("a").stale(), 2)],
+            &[(session("a").stale(), 3)],
             main.cx,
         );
         let inert = node(main.cx, &second);

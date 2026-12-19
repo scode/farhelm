@@ -86,8 +86,8 @@ impl Left {
     ///
     /// With floors, the strip and the pill each sit in a box that shrinks as its child would on its own (GPUI's default
     /// `flex_shrink: 1` and automatic basis) but never below its floor. The strip's box also grows into the region's
-    /// free width, as the strip does without one, so its New terminal stays at the region's right end beside the pill;
-    /// the strip fills it and keeps scrolling its tabs sideways when the box is narrower than they are. Growing does not
+    /// free width, as the strip does without one. This keeps the pill beside the actions even when New terminal sits
+    /// well to its left (R-VH1YW). The strip fills the box and scrolls its tabs when they overflow. Growing does not
     /// change how a short region is shared: the basis stays the content's width, so the strip and the pill still give
     /// up width in proportion to their content. The pill's box is a block, so the pill takes its whole width whatever
     /// its own content asks for.
@@ -96,10 +96,8 @@ impl Left {
     pub(super) fn build(self, floors: Option<(Pixels, Pixels)>) -> AnyElement {
         let floored =
             |child: AnyElement, floor: Pixels| div().min_w(floor).child(child).into_any_element();
-        // The strip's box takes the region's free width, as the strip does without a box: its New terminal stays at the
-        // region's right end, before the pill (`TerminalSet::strip`). `flex_auto` rather than `flex_1`, which would
-        // zero the basis and so let the pill take its whole width before the strip gave up any. The box is a flex row
-        // so the strip inside can fill it.
+        // `flex_1` would zero the basis and let the pill take its whole width before the strip gave up any. The
+        // box is a flex row so the strip inside can fill it and measure all the room available to its tabs.
         let strip_box = |child: AnyElement, floor: Pixels| {
             div()
                 .flex()
