@@ -44,6 +44,15 @@ links the current step to its larger objective and goes before any assignment (`
   Claude endpoints lands, or making the check pass with a dummy key or by accepting the login prompt, which would leave
   the tokenless request untested. The product change itself is still needed. From plan `drift-credential-delivery`.
 
+- **Revisit discarding the output of background jobs left over from the startup PATH lookup.** On 2026-12-19 the landing
+  monitor answered a block on your behalf. When the desktop app runs your login shell at startup to learn PATH, it now
+  keeps a short excerpt of the shell's error output for its startup refusal. A background job that your startup files
+  start during that lookup inherits the same error output. The plan is to keep reading that output after the lookup and
+  throw it away until every such job has closed it, so those jobs behave as before: their writes succeed and the output
+  is discarded. The executor had instead closed the pipe when the shell exited, so such a job is killed on its next
+  write to error output. The plan had described a private temporary file, which a job like that could grow on disk
+  without limit after the file is deleted. Those two were the alternatives. From plan `redaction-audit`.
+
 ## Immediate
 
 - **Audit the entire codebase for overzealous redaction decisions.** I was just planning some stuff with an agent, and
