@@ -505,11 +505,16 @@ pub(crate) trait EnvironmentProvider: Send + Sync {
         deletion: &crate::tensorlake::build::DeleteGuard,
     ) -> anyhow::Result<()>;
     /// Read cached place availability and local account state only, never
-    /// contacting a host. The recipe places read calls it, and the UI channel
-    /// re-runs that read after every fleet bump, so it must start no Podman
-    /// check. Adding a host from a recipe and an agent's launch request call it
-    /// too, to admit a place before their own fresh check.
+    /// contacting a host. A launch refusal can reach an agent, so this
+    /// projection must omit private command evidence.
     async fn places(&self) -> anyhow::Result<Vec<EnvironmentPlace>>;
+
+    /// Recipe cards may include a local diagnosis for the same refusal.
+    /// The UI channel re-reads these after each fleet bump, so this must
+    /// never start a check. Most providers have only one projection.
+    async fn places_for_gui(&self) -> anyhow::Result<Vec<EnvironmentPlace>> {
+        self.places().await
+    }
 
     /// Session launches may prepare a built Tensorlake source but may never
     /// start a billed software build. Podman builds lazily at its place.
@@ -618,7 +623,7 @@ impl Providers {
         }
         first.map_or(Ok(()), Err)
     }
-    /// Aggregate cached availability only. Explicit field destructuring makes
+    /// Aggregate cached availability for the GUI only. Explicit field destructuring makes
     /// a new slot require a decision here as well as in ordinary dispatch.
     pub(crate) async fn places(&self) -> anyhow::Result<Vec<EnvironmentPlace>> {
         #[cfg(not(test))]
@@ -631,7 +636,7 @@ impl Providers {
         } = self;
         let mut places = Vec::new();
         for provider in [tensorlake, podman].into_iter().flatten() {
-            places.extend(provider.places().await?);
+            places.extend(provider.places_for_gui().await?);
         }
         Ok(places)
     }
@@ -736,6 +741,9 @@ impl TestProvider {
 impl EnvironmentProvider for TestProvider {
     async fn places(&self) -> anyhow::Result<Vec<EnvironmentPlace>> {
         self.actual().places().await
+    }
+    async fn places_for_gui(&self) -> anyhow::Result<Vec<EnvironmentPlace>> {
+        self.actual().places_for_gui().await
     }
     async fn rebuild_recipe(
         &self,

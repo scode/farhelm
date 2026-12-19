@@ -5,7 +5,8 @@
 //! create retains its row/name; a retry never removes possible session work.
 
 use super::podman_probe::{
-    CONTAINER_PLACE_UNVERIFIED, Check, Observation, PodmanPlaces, ReadyPlace,
+    CONTAINER_PLACE_UNVERIFIED, Check, Observation, PodmanPlaces, ProbeAudience, ReadyPlace,
+    command_failure, failed_absence_check, manager_read_failure, shown, shown_failure,
 };
 use super::recipes::{BuiltImage, PreparedImage, Recipe};
 use super::*;
@@ -262,6 +263,36 @@ impl Podman {
         Ok((row, route, ready))
     }
 
+    /// Admission and Settings use the same cached availability. Only
+    /// Settings gets the check's stderr alongside the failed prerequisite.
+    async fn cached_places(
+        &self,
+        audience: ProbeAudience,
+    ) -> anyhow::Result<Vec<EnvironmentPlace>> {
+        Ok(self
+            .0
+            .store
+            .list_hosts()
+            .await?
+            .into_iter()
+            .filter(|row| row.kind.can_host_environments())
+            .map(|row| {
+                let reason = match self.0.places.view_for(&row, audience) {
+                    Ok(view) if view.usable => None,
+                    Ok(view) => Some(
+                        view.reason
+                            .unwrap_or_else(|| "this host needs a Podman check".into()),
+                    ),
+                    Err(_) => Some("this host cannot run containers".into()),
+                };
+                EnvironmentPlace {
+                    place: Place::PodmanHost(row.id),
+                    reason,
+                }
+            })
+            .collect())
+    }
+
     /// Resolve the current route and executable at each operation boundary.
     /// argv is data, including user-selected image references and accounts.
     async fn command<'a>(
@@ -328,9 +359,8 @@ impl Podman {
     fn required_text(output: CommandResult) -> anyhow::Result<String> {
         anyhow::ensure!(
             output.code == Some(0),
-            "container command failed (status {:?}): {}",
-            output.code,
-            crate::tensorlake::shell::shown(&output.stderr)
+            "{}",
+            command_failure("container command failed", &output)
         );
         String::from_utf8(output.stdout).context("Podman returned invalid text")
     }
@@ -349,8 +379,11 @@ impl Podman {
             (Some(0), None) => Ok(true),
             (Some(1), None) => Ok(false),
             _ => anyhow::bail!(
-                "Podman could not establish {kind} existence: {}",
-                crate::tensorlake::shell::shown(&output.stderr)
+                "{}",
+                command_failure(
+                    &format!("Podman could not check whether the {kind} exists"),
+                    &output
+                )
             ),
         })
     }
@@ -436,8 +469,8 @@ impl Podman {
             .validate(|output| {
                 anyhow::ensure!(
                     output.code == Some(0),
-                    "the container could not start: {}",
-                    crate::tensorlake::shell::shown(&output.stderr)
+                    "{}",
+                    command_failure("the container could not start", &output)
                 );
                 Ok(String::from_utf8(output.stdout)?)
             })
@@ -494,8 +527,8 @@ impl Podman {
     /// They travel only through private stdin, never a nested shell's argv.
     /// A failure shows the script's error output, because that is where a
     /// build step says what went wrong (the base's missing requirement, the
-    /// package manager's last lines), with every proxy value masked first,
-    /// because a tool can echo its proxy and a proxy URL can carry a password.
+    /// package manager's last lines). A tool can echo the proxy URL, so
+    /// mask its credentials before taking the tail.
     async fn script(
         &self,
         place: PlaceTarget<'_>,
@@ -505,7 +538,8 @@ impl Podman {
         bound: Duration,
     ) -> anyhow::Result<String> {
         let (_, _, ready) = self.place(place).await?;
-        self.script_with_proxy(place, container, user, script, bound, &ready.proxy)
+        let route = self.route(place, container, user).await?;
+        self.script_with_proxy(place, &route, script, bound, &ready.proxy)
             .await
     }
 
@@ -516,15 +550,13 @@ impl Podman {
     async fn script_with_proxy(
         &self,
         place: PlaceTarget<'_>,
-        container: &str,
-        user: ContainerUser,
+        route: &RemoteRoute,
         script: &str,
         bound: Duration,
         proxy: &BTreeMap<String, String>,
     ) -> anyhow::Result<String> {
         let script = format!("{}\n{script}", build::proxy_exports(proxy));
-        let route = self.route(place, container, user).await?;
-        let RemoteRoute::PodmanExec { via, .. } = &route else {
+        let RemoteRoute::PodmanExec { via, .. } = route else {
             unreachable!()
         };
         let output = self
@@ -536,6 +568,7 @@ impl Podman {
                 place.identity,
                 script.as_bytes(),
                 bound,
+                |stderr| mask_proxy_credentials(stderr, proxy),
             )
             .await
             .map_err(|error| {
@@ -546,24 +579,24 @@ impl Podman {
                 {
                     error
                 } else {
-                    anyhow::anyhow!("container setup command failed or timed out")
+                    anyhow::anyhow!(
+                        "container setup failed: {}",
+                        shown_failure(&mask_proxy_credentials(&format!("{error:#}"), proxy))
+                    )
                 }
             })?;
         if output.code != Some(0) {
             // A step killed outright (out of memory, say) or one that exits
             // without a word still needs a reason on record: its status.
             let shown = script_failure_output(&output.stderr, proxy);
+            let detail = if shown.is_empty() {
+                "no error output"
+            } else {
+                &shown
+            };
             anyhow::bail!(
-                "container setup failed: {}",
-                if shown.is_empty() {
-                    match (output.code, output.signal) {
-                        (Some(code), _) => format!("exit status {code}, with no error output"),
-                        (None, Some(signal)) => format!("terminated by signal {signal}"),
-                        (None, None) => "terminated without an exit status".to_string(),
-                    }
-                } else {
-                    shown
-                }
+                "container setup failed ({}): {detail}",
+                output.failure_status()
             );
         }
         Ok(String::from_utf8(output.stdout)?)
@@ -641,10 +674,7 @@ impl Podman {
         }
         let output = self.scoped_output(place, name, args, None).await?.value;
         if output.code != Some(0) {
-            let reason = format!(
-                "the container could not start: {}",
-                crate::tensorlake::shell::shown(&output.stderr)
-            );
+            let reason = command_failure("the container could not start", &output);
             return Err(if definite_refusal(&output) {
                 anyhow::anyhow!(CreateRefused { reason })
             } else {
@@ -714,18 +744,20 @@ impl Podman {
         if output.code != Some(0) {
             // SSH 255 or a signalled/capture failure leaves the remote outcome
             // unknown. A completed Podman refusal can clear an absent tag.
-            if definite_refusal(&output) && !self.exists(place, "image", tag).await? {
+            let reason = command_failure("image capture failed", &output);
+            if definite_refusal(&output)
+                && !self
+                    .exists(place, "image", tag)
+                    .await
+                    .map_err(|lookup| failed_absence_check(&reason, lookup))?
+            {
                 let pending = tag.to_owned();
                 self.edit(recipe, place.host, move |state| {
                     state.retired_images.retain(|id| id != &pending)
                 })
                 .await?;
             }
-            anyhow::bail!(
-                "image capture failed (status {:?}): {}",
-                output.code,
-                crate::tensorlake::shell::shown(&output.stderr)
-            );
+            anyhow::bail!(reason);
         }
         let image = String::from_utf8(output.stdout)?.trim().to_owned();
         image_id(&image)?;
@@ -744,22 +776,31 @@ impl Podman {
     /// resolution systemd applies. Writing and scrubbing share this so a scrub
     /// before a capture removes exactly the file a session's install would
     /// write, wherever this image's manager keeps its configuration.
+    /// This reads the entire environment inside the container. The ordinary
+    /// script filter only knows the proxies we supplied, so discard errors
+    /// that might quote other manager values (R-Q0BDK).
     async fn proxy_directory(
         &self,
         place: PlaceTarget<'_>,
         id: &str,
         user: &ContainerUser,
     ) -> anyhow::Result<String> {
+        // Resolve the place first. A failed probe or a changed destination
+        // has its own diagnosis and cannot have read the environment yet.
+        let (_, _, ready) = self.place(place).await?;
+        let route = self.route(place, id, user.clone()).await?;
         let environment = self
-            .script(
+            .script_with_proxy(
                 place,
-                id,
-                user.clone(),
+                &route,
                 "systemctl --user show-environment",
                 COMMAND,
+                &ready.proxy,
             )
-            .await?;
-        let manager = crate::units::ManagerEnvironment::from_show_environment_exact(&environment)?;
+            .await
+            .map_err(manager_read_failure)?;
+        let manager = crate::units::ManagerEnvironment::from_show_environment_exact(&environment)
+            .map_err(manager_read_failure)?;
         let directory = match manager.get_exact("XDG_CONFIG_HOME") {
             crate::units::ManagerValue::Value(value)
                 if std::path::Path::new(&value).is_absolute() =>
@@ -818,6 +859,9 @@ impl Podman {
             ".{PROXY_BOOT_FILE}.farhelm-tmp-{}",
             uuid::Uuid::new_v4()
         ));
+        // This transfer carries the credential-bearing file itself. Keep
+        // the installer's private failure policy even though the subsequent
+        // restart can report the reason systemctl refused it.
         backend
             .install_bytes(&target, text.as_bytes(), path, &temporary, 0o600)
             .await
@@ -855,7 +899,8 @@ impl Podman {
                     .join(" ")
             ));
         }
-        self.script_with_proxy(place, id, user.clone(), &script, COMMAND, values)
+        let route = self.route(place, id, user.clone()).await?;
+        self.script_with_proxy(place, &route, &script, COMMAND, values)
             .await?;
         Ok(())
     }
@@ -1314,28 +1359,10 @@ impl EnvironmentProvider for Podman {
         self.clean_images(name, deletion).await
     }
     async fn places(&self) -> anyhow::Result<Vec<EnvironmentPlace>> {
-        Ok(self
-            .0
-            .store
-            .list_hosts()
-            .await?
-            .into_iter()
-            .filter(|row| row.kind.can_host_environments())
-            .map(|row| {
-                let reason = match self.0.places.view(&row) {
-                    Ok(view) if view.usable => None,
-                    Ok(view) => Some(
-                        view.reason
-                            .unwrap_or_else(|| "this host needs a Podman check".into()),
-                    ),
-                    Err(_) => Some("this host cannot run containers".into()),
-                };
-                EnvironmentPlace {
-                    place: Place::PodmanHost(row.id),
-                    reason,
-                }
-            })
-            .collect())
+        self.cached_places(ProbeAudience::Admission).await
+    }
+    async fn places_for_gui(&self) -> anyhow::Result<Vec<EnvironmentPlace>> {
+        self.cached_places(ProbeAudience::Desktop).await
     }
 
     /// Prefer the live job to a recorded pair. The source guard protects a
@@ -1517,7 +1544,16 @@ impl EnvironmentProvider for Podman {
                     false,
                 )
                 .await;
-            let info = self.inspect(place, &current.name).await?;
+            // The launch reports the error chain. Add only the run's public
+            // message and keep the failed inspection as the source, since
+            // the run's refusal alone cannot establish absence.
+            let info =
+                self.inspect(place, &current.name)
+                    .await
+                    .map_err(|lookup| match &result {
+                        Ok(_) => lookup,
+                        Err(error) => lookup.context(shown_failure(&error.to_string())),
+                    })?;
             let info = match (result, info) {
                 (Ok(id), Some(info)) => {
                     anyhow::ensure!(info.id == id, "the created container identity changed");
@@ -1614,9 +1650,12 @@ impl EnvironmentProvider for Podman {
                     .restart(&target, crate::units::SUPERVISOR_UNIT_NAME)
                     .await
                     .map_err(|error| {
-                        anyhow::anyhow!(error.redacted_reason(
-                            "could not restart Farhelm with the container's proxy settings"
-                        ))
+                        anyhow::anyhow!(
+                            "could not restart the Farhelm supervisor with the container's proxy settings — {}",
+                            error
+                                .map_stderr(|stderr| mask_proxy_credentials(stderr, &proxy))
+                                .rendered()
+                        )
                     })?;
             }
             (Some(_), Some(_)) => {
@@ -1875,31 +1914,30 @@ fn proxy_file(values: &BTreeMap<String, String>) -> String {
         .collect()
 }
 
-/// The shown tail of a failed container setup script's error output, with
-/// every proxy value the script was given masked.
-///
-/// A build step's error output is the only place it says why it stopped (the
-/// base's missing requirement, which R-XSY62 says the build names, or apt's
-/// last lines), so it is shown. But the script ran with the container host's
-/// proxies exported, and a tool can print them (curl and apt both do in some
-/// failures), and a proxy URL may carry a user name and password. So each
-/// non-empty value is masked whole, and so is its URL user information and
-/// that part's password on their own, longest first, in case a tool prints
-/// only the credentials. A password shorter than four characters is not
-/// masked on its own: masking every occurrence of so short a string would
-/// garble the message, and the whole value and user information still are.
-/// This does not catch a value a tool prints transformed (percent-decoded,
-/// say); the masking narrows what reaches the host's details, it does not
-/// make error output safe to publish.
+/// A setup error needs its last lines, after masking complete credentials.
+/// Failed captures and supervisor restarts pass the masked text straight to
+/// BackendFailure::rendered instead, since it quotes stderr itself.
 fn script_failure_output(stderr: &str, proxies: &BTreeMap<String, String>) -> String {
+    shown(&mask_proxy_credentials(stderr, proxies))
+}
+
+/// Keep the proxy host and bypass list readable when a tool explains
+/// where it tried to connect. Mask userinfo before the password alone,
+/// so replacing the password doesn't leave the username behind. Short
+/// passwords only get masked as part of the userinfo because replacing
+/// them everywhere can garble unrelated words. Exact matches miss a
+/// transformed credential (e.g. after percent decoding, R-Q0BDK).
+fn mask_proxy_credentials(stderr: &str, proxies: &BTreeMap<String, String>) -> String {
     const MASK: &str = "[proxy setting hidden]";
     let mut secrets: Vec<&str> = Vec::new();
-    for value in proxies.values().filter(|value| !value.is_empty()) {
-        secrets.push(value);
+    for (name, value) in proxies {
+        if name.eq_ignore_ascii_case("no_proxy") {
+            continue;
+        }
         let authority = value
             .split_once("://")
             .map_or(value.as_str(), |(_, rest)| rest);
-        let authority = authority.split('/').next().unwrap_or(authority);
+        let authority = authority.split(['/', '?', '#']).next().unwrap_or(authority);
         if let Some((userinfo, _)) = authority.rsplit_once('@') {
             if !userinfo.is_empty() {
                 secrets.push(userinfo);
@@ -1916,5 +1954,5 @@ fn script_failure_output(stderr: &str, proxies: &BTreeMap<String, String>) -> St
     for secret in secrets {
         masked = masked.replace(secret, MASK);
     }
-    crate::tensorlake::shell::shown(&masked)
+    masked
 }

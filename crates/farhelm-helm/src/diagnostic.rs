@@ -18,6 +18,9 @@ use crate::manager::{peer_text, peer_text_capped};
 pub(crate) struct CommandFailure {
     public: String,
     detail: String,
+    /// Settings and the launcher can show a failed prerequisite without
+    /// exposing the full invocation behind the host alias (R-SD8RV).
+    inline: Option<String>,
     /// Byte ranges inserted by the formatter. A sign-in can have two
     /// commands, and arbitrary peer text can look like either one.
     invocations: Vec<std::ops::Range<usize>>,
@@ -112,6 +115,7 @@ impl CommandFailure {
         Self {
             public: step.to_owned(),
             detail,
+            inline: None,
             invocations: Vec::new(),
         }
     }
@@ -121,6 +125,19 @@ impl CommandFailure {
     pub(crate) fn with_message(mut self, public: String) -> Self {
         self.public = public;
         self
+    }
+
+    /// Attach a bounded, single-line diagnostic for the local GUI. Like
+    /// the full command detail, it stays out of Display and Debug.
+    pub(crate) fn with_inline(mut self, reason: String) -> Self {
+        self.inline = Some(reason);
+        self
+    }
+
+    /// Only the GUI can include this text, even when the same observation
+    /// decides whether to admit an agent launch (R-H3RQE).
+    pub(crate) fn inline(&self) -> Option<&str> {
+        self.inline.as_deref()
     }
 
     /// A wrapper can time out or fail to spawn before it prints anything.

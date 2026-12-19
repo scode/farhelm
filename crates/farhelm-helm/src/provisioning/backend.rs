@@ -321,6 +321,7 @@ pub(crate) enum ActionOutcome {
 pub(crate) struct BackendFailure {
     pub(crate) context: String,
     stderr: String,
+    incomplete_stderr: bool,
     safe_refusal: Option<crate::transport::SessionLimitRefusal>,
 }
 
@@ -351,12 +352,51 @@ impl std::fmt::Display for BackendFailure {
 impl std::error::Error for BackendFailure {}
 
 impl BackendFailure {
+    /// Podman knows which proxy credentials or verification digests the
+    /// command could echo. Mask them while exact matches are still possible,
+    /// before `rendered` escapes the text or truncates it inside a secret.
+    pub(crate) fn map_stderr(mut self, sanitize: impl FnOnce(&str) -> String) -> Self {
+        // A failed drain can cut a password or challenge in two. The
+        // masker knows only the whole value. A normal exit can still
+        // have a complete diagnostic without a trailing newline.
+        if self.incomplete_stderr {
+            self.stderr
+                .truncate(self.stderr.rfind('\n').map_or(0, |i| i + 1));
+        }
+        self.stderr = sanitize(&self.stderr);
+        self
+    }
+
+    /// A failed capture has no reliable exit status or stdout. Pass its
+    /// stderr through the same per-line formatter as a completed command.
+    /// Callers must mask private inputs with `map_stderr` first.
+    pub(crate) fn into_capture_output(self) -> CommandResult {
+        CommandResult {
+            code: None,
+            signal: None,
+            stdout: Vec::new(),
+            stderr: self.stderr,
+        }
+    }
+
     pub(super) fn new(context: impl Into<String>, stderr: impl Into<String>) -> Self {
         Self {
             context: context.into(),
             stderr: stderr.into(),
+            incomplete_stderr: false,
             safe_refusal: None,
         }
+    }
+
+    /// Keep the prefix for ordinary commands. Only callers masking
+    /// private data need to know the last line might be incomplete.
+    fn failed_drain(context: &str, failure: DrainFailure) -> Self {
+        let mut error = Self::new(
+            format!("reading {context} {} ({})", failure.stream, failure.detail),
+            String::from_utf8_lossy(&failure.prefix),
+        );
+        error.incomplete_stderr = failure.stream == "stderr";
+        error
     }
 
     /// A failed cleanup adds context but leaves the install guard's
@@ -375,6 +415,7 @@ impl BackendFailure {
         Self {
             context: reason.to_string(),
             stderr,
+            incomplete_stderr: false,
             safe_refusal: Some(reason),
         }
     }
@@ -390,7 +431,8 @@ impl BackendFailure {
     }
 
     /// Bound and escape host stderr for progress and delivery warnings.
-    /// Use only on steps where the command did not receive a secret.
+    /// Stderr must already be safe to show. Podman masks proxy secrets
+    /// first with `map_stderr`. Credential uploads use `redacted_reason`.
     pub(crate) fn rendered(&self) -> String {
         let status = if self.safe_refusal.is_some() {
             " (SSH exit status 255)"
@@ -2374,9 +2416,11 @@ async fn capture_child_with_status(
             Err(error) => {
                 terminate_child(&mut child).await;
                 let _ = join_orphaned_readers([stdout_task, stderr_task]).await;
+                // Like a pipe read error, a local wait error belongs in
+                // the context. Callers can withhold child stderr entirely.
                 return Err(BackendFailure::new(
-                    format!("waiting for {context}"),
-                    error.to_string(),
+                    format!("waiting for {context}: {error}"),
+                    "",
                 ));
             }
         },
@@ -2384,10 +2428,7 @@ async fn capture_child_with_status(
             let failure = failure.expect("stream drain signal sender disappeared");
             terminate_child(&mut child).await;
             let _ = join_orphaned_readers([stdout_task, stderr_task]).await;
-            return Err(BackendFailure::new(
-                format!("reading {context} {} ({})", failure.stream, failure.detail),
-                String::from_utf8_lossy(&failure.prefix),
-            ));
+            return Err(BackendFailure::failed_drain(context, failure));
         }
         _ = tokio::time::sleep_until(deadline) => {
             terminate_child(&mut child).await;
@@ -2606,10 +2647,7 @@ async fn finish_child_output(
     let stdout = stdout.map_err(|detail| BackendFailure::new(failed("stdout", detail), ""))?;
     let stderr = stderr.map_err(|detail| BackendFailure::new(failed("stderr", detail), ""))?;
     if let Ok(failure) = signal_rx.try_recv() {
-        return Err(BackendFailure::new(
-            format!("reading {context} {} ({})", failure.stream, failure.detail),
-            String::from_utf8_lossy(&failure.prefix),
-        ));
+        return Err(BackendFailure::failed_drain(context, failure));
     }
     #[cfg(unix)]
     let signal = {
@@ -3407,7 +3445,7 @@ impl ProvisioningBackend for SystemBackend {
         self.require_shell_within(
             target,
             &format!("systemctl --user restart -- {unit}"),
-            "restarting the supervisor unit",
+            "systemctl --user restart",
             RESTART_SUPERVISOR_TIMEOUT,
         )
         .await?;
