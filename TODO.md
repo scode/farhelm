@@ -331,12 +331,6 @@ links the current step to its larger objective and goes before any assignment (`
 
 ## Plan follow-ups
 
-- **Share the checks for a session that could still start after Restart failed.** Cover terminal and direct-agent
-  restarts where the helper that starts the replacement might still be running. Check how Farhelm stops that helper and
-  checks again for a newly started session. Share the common checks where the evidence and timing agree. Keep the
-  different cleanup order and keep the tests even if sharing would hide a difference. Effort:
-  `efforts/failed-restart-cleanup.md`. Plan: `plans/queue/restart-helper-checks.md`.
-
 - **Check whether deleting a session during Restart can leave processes running.** Trace how a directly integrated agent
   can start and then find its session deleted before Farhelm records success. Check whether the normal controls or
   another deletion path can cause that timing. Compare terminal sessions. If reachable, test whether the agent or a

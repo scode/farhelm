@@ -4161,6 +4161,98 @@ struct RecordOnlyAgentLaunch {
     record: AgentLaunchRecord,
 }
 
+#[cfg(all(test, target_os = "linux"))]
+mod failed_restart_tests {
+    use super::*;
+
+    /// Finding the socket vacant on the first attempt to end the host
+    /// doesn't settle the start. The helper must report a late answer
+    /// and leave that host alone. Direct spawn has no hook for forcing
+    /// MayRemain, so this stops at the verdict. It doesn't exercise the
+    /// caller's sweep or publication of the replacement as launching.
+    #[farhelm_testtrace::test(flavor = "multi_thread")]
+    async fn failed_direct_restart_checks_again_after_the_starter_ends() {
+        use super::super::{host_restart::waiting_replacement, tests::StateDir};
+        use crate::hosts;
+
+        for late in [false, true] {
+            let state = StateDir::new();
+            let id = uuid::Uuid::new_v4().to_string();
+            let name = hosts::free_agent_host_name(state.path()).unwrap();
+            let socket = name.socket_in(&hosts::agents_dir(state.path()));
+            let (sup, starter) =
+                waiting_replacement(state.path(), crate::scope::ScopeManager::disabled(), {
+                    let dir = state.path().to_path_buf();
+                    let name = name.clone();
+                    let tag = HostTag {
+                        session_id: id.clone(),
+                        created_ns: hosts::tag::creation_stamp(),
+                        role: HostRole::Agent { generation: 2 },
+                    };
+                    move || {
+                        late.then(|| {
+                            hosts::start_agent_host(
+                                &hosts::test_program::unit_test_host_program(),
+                                &dir,
+                                name.clone(),
+                                AgentChildSpec {
+                                    argv: vec!["/bin/true".into()],
+                                    cwd: dir.clone(),
+                                    env: vec![],
+                                    journal_cap: DEFAULT_AGENT_JOURNAL_CAP,
+                                    initial_checkpoint: None,
+                                },
+                                &tag,
+                            )
+                            .unwrap()
+                        })
+                    }
+                })
+                .await;
+            let failed = LaunchArtifacts::for_launch(state.path(), &id, 2);
+            let record = AgentLaunchRecord {
+                socket: name,
+                starter,
+            }
+            .encode();
+            std::fs::write(failed.host(), &record).unwrap();
+            assert!(starter.is_running().unwrap());
+            assert!(matches!(
+                AgentConnection::connect_with(&socket, ClientDeadlines::default()).await,
+                Err(ConnectError::Gone(_))
+            ));
+            assert!(
+                sup.end_agent_host_rooted(&socket, &id)
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(starter.is_running().unwrap());
+
+            let result = sup.fence_failed_direct_restart_start(&id, 2, &failed).await;
+            assert!(!starter.is_running().unwrap());
+            assert_eq!(std::fs::read_to_string(failed.host()).unwrap(), record);
+            if late {
+                let error = result.unwrap_err();
+                assert!(
+                    format!("{error:#}").contains("is still running"),
+                    "{error:#}"
+                );
+                let (connection, info) =
+                    AgentConnection::connect_with(&socket, ClientDeadlines::default())
+                        .await
+                        .unwrap();
+                let tag = HostTag::decode(&info.tag).unwrap();
+                assert_eq!(tag.session_id, id);
+                assert_eq!(tag.role, HostRole::Agent { generation: 2 });
+                sup.shut_down_agent_host(&socket, connection).await.unwrap();
+            } else {
+                result.expect("nothing started");
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod listed_status_tests {
     use super::listed_status;
