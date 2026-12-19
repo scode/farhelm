@@ -4,3 +4,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 
 - [`host-connection-diagnostics`](reports/host-connection-diagnostics.report.md) landed 2026-12-19 in #5734, #5735: Show why a host connection failed
 - [`acp-restart-model-effort`](reports/acp-restart-model-effort.report.md) landed 2026-12-19 in #5752, #5754: Persist Antigravity /model and /effort across Restart
+- [`terminal-host-high-water-tests`](reports/terminal-host-high-water-tests.report.md) landed 2026-12-19 in #5759: Port high-water-mark shutdown tests to terminal-host and update TESTING.md
