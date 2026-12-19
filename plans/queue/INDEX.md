@@ -5,4 +5,4 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight 4d3b53] `host-connection-diagnostics.md` — Show why a host connection failed
 - [landing 9a59fc] `two-prompt-retractions.md` — Test recovery after taking back two queued prompts
 - [complete] `restart-helper-checks.md` — Share matching checks for late starts after Restart fails
-- [in-flight 7b20f1] `restart-delete-processes.md` — Investigate whether deleting a restarting session can leave processes running
+- [complete] `restart-delete-processes.md` — Investigate whether deleting a restarting session can leave processes running
