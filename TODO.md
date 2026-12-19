@@ -345,12 +345,6 @@ links the current step to its larger objective and goes before any assignment (`
     stdout, verifying the details stay exposed even while the next retry is in progress. Plan:
     `plans/queue/host-connection-diagnostics.md`.
 
-- **Fix the readiness race in the descendant PTY test.** This is the terminal-host failure tracked under
-  [Deflake](#deflake). Have a separate process write the helper's PID to the readiness FIFO so the helper's stdout stays
-  on the PTY throughout. Even `echo $$ >&3` can temporarily redirect stdout. Keep the check at child exit and the check
-  for output afterwards. Close the Deflake entry and remove the test exclusion with the fix. Plan:
-  `plans/queue/descendant-pty-readiness.md`.
-
 - **Settle drafts consistently when leaving prompt history.** Give the shared decisions on each exit from direct-agent
   history one owner. Test draft restoration, history order, command identity and returned-prompt notices without opening
   a window. Keep the GUI regression tests. Stop before moving the rest of the editor. Effort:
@@ -901,13 +895,6 @@ links the current step to its larger objective and goes before any assignment (`
 ## Tricky bugs
 
 ## Deflake
-
-- **Wait for the terminal-host helper to restore stdout in the descendant PTY test.**
-  `the_exit_is_reported_while_a_descendant_holds_the_pty` in `crates/terminal-host/tests/host_lifecycle.rs` failed in
-  the v0.44.1 Linux release gate when it sampled stdout during the helper's readiness FIFO write. Failure evidence
-  `0363fbf7-7a8f-4f6d-b2cb-b627e371d917`. The isolated retry `f1492329-18dc-4d14-a6c6-6610282d20f5` and hosted retry job
-  `137328954707` passed the test. The fixture should make the descriptor restoration observable before asserting that
-  the descendant still owns a PTY.
 
 ### Difficult deflake
 
