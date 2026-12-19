@@ -25,6 +25,8 @@ import time
 from urllib.request import urlopen
 import uuid
 
+import update_path as discovery
+
 from control import Control, Refused, atomic_json
 from continuity import require_progress
 from machine_profile import Profile, discover, filesystem_id, require_shared_storage
@@ -96,18 +98,8 @@ The executor's separate stopped acknowledgement remains a caller prerequisite.
 # Release discovery is read-only; the old source describes the update mechanism.
 # Public metadata is bounded here, while verification and installation run in guests.
 def version(tag):
-    """Order the repository's stable, RC and dev tags by SemVer precedence.
-
-The limited release grammar prevents tags from becoming arbitrary Git options
-or URL paths. Numeric components have no ambiguous leading-zero spelling.
-"""
-    number = r'(0|[1-9][0-9]*)'
-    match = re.fullmatch(r'v' + number + r'\.' + number + r'\.' + number
-                         + r'(?:-(rc|dev)\.' + number + r')?', tag)
-    if not match:
-        raise Refused('use an exact stable, rc.N or dev.N release tag')
-    major, minor, patch, kind, sequence = match.groups()
-    return (int(major), int(minor), int(patch), int(kind is None), kind or '', int(sequence or 0))
+    """Keep malformed release names on the coordinator's refusal path."""
+    return discovery.version(tag, error=Refused)
 
 
 class Source:
@@ -174,12 +166,8 @@ def download(url):
 
 
 def update_path(candidate, latest, supports_override):
-    """Choose from the observed public default and the actual old app's capability."""
-    target, promoted = version(candidate), version(latest)
-    if promoted[3] != 1 or target < promoted:
-        raise Refused('public default changed beyond this candidate; inspect and replan')
-    return ('ordinary' if latest == candidate else
-            'override' if target[3] == 1 and supports_override else 'manual')
+    """Apply the same discovery rules at planning and at the guest action boundary."""
+    return discovery.update_path(candidate, latest, supports_override, error=Refused)
 
 
 def plan(candidate, latest, source, floor=UPGRADE_FLOOR):

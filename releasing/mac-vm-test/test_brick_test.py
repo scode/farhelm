@@ -174,6 +174,13 @@ session checks their own results even when the native drag is unavailable.
         rc = plan('v0.25.0-rc.1', 'v0.24.0', source, floor='v0.23.0')
         self.assertTrue(all(v['update_path'] == 'manual' for v in rc['passes'] if v['update_path'] is not None))
 
+    def test_staged_selection_refuses_an_advanced_or_invalid_default(self):
+        """The guest must stop at the same boundary without importing the host controller."""
+        from update_path import update_path
+        for latest in ('v0.26.0', 'v0.24.0-rc.1', 'invalid'):
+            with self.subTest(latest=latest), self.assertRaises(ValueError):
+                update_path('v0.25.0', latest, True)
+
     def test_promoted_candidate_is_an_ordinary_rehearsal(self):
         """After-publication testing still uses older versions, never candidate-to-itself."""
         result = plan('v0.24.0', 'v0.24.0', FakeSource(), floor='v0.23.0')
