@@ -62,12 +62,15 @@ stack, marking a PR ready, a merge, a TODO or docs PR), and also at moments that
 replacement monitor would otherwise repeat: before each notification you send (except the one reporting that a records
 push failed), right after recording a block as left for the maintainer, when stopping, and at the end of every round.
 `scripts/plans-landing/landing.py` does the pushes its own commands need (`claim`, each PR's turn inside `land`,
-`record`, `land-docs-prs`, `round-end`); push by hand before the GitHub steps you take yourself. A failed push (the tool
-exiting non-zero, inside a `landing.py` command or run by hand) means: do not take that step, notify, leave any landing
-claim where it is (this is not a block and not a `stop-landing`), write `stopped` with the reason to the Status section,
-and stop. Writing the log needs the records remote too, since `path landing` fetches first; when it cannot be reached,
-write the Status line by hand in `log.md` in the directory `path landing` printed earlier (the landing slot's clone:
-`log.md` in `farhelm/landing/` under `~/.fh-records/clones/landing/`).
+`record`, `land-docs-prs`, `round-end`); push by hand before the GitHub steps you take yourself. A usage error (exit 2
+from a hand-run `records` call or from `landing.py`, or running `cargo xtask` from a subdirectory) is a bad command line
+to fix and rerun before proceeding (`plans/.agents/outside-files.md`, "Files outside the repository"). An operational
+records failure (exit 1 from `records`, a `cargo` build failure, or a records failure inside a `landing.py` command)
+means: do not take that step, notify, leave any landing claim where it is (this is not a block and not a
+`stop-landing`), write `stopped` with the reason to the Status section, and stop. Writing the log needs the records
+remote too, since `path landing` fetches first; when it cannot be reached, write the Status line by hand in `log.md` in
+the directory `path landing` printed earlier (the landing slot's clone: `log.md` in `farhelm/landing/` under
+`~/.fh-records/clones/landing/`).
 
 ### A landing round
 
@@ -128,9 +131,10 @@ restart the watcher with that status's head as baseline and any block left for t
 `--ignore-blocked`. A block the monitor made itself at landing and is already answering needs only the restart.
 Answering goes through GitHub alone and does not touch the checkout, so it can run beside the round's checks; its TODO
 entries stay pending in the monitor log until the round ends, as step 4 there says. A block wake never changes the
-round: the list above still holds, and a plan that completed meanwhile waits for the next round. Any other exit means
-the mid-round wake is not working: record it in the log and carry on without it, since the round's end answers blocks
-anyway. Stop it before starting the watcher between rounds.
+round: the list above still holds, and a plan that completed meanwhile waits for the next round. If it exits with a
+usage or argument error (`wake watcher exit 2: usage: ...` or an `idle-watch.ts` argument error), fix the command line
+and start it again once. Any other exit means the mid-round wake is not working: record it in the log and carry on
+without it, since the round's end answers blocks anyway. Stop it before starting the watcher between rounds.
 
 Before anything merges, review on purpose what has landed on main since each complete plan's stack was based, and what
 is about to land together: the diffs, not the titles, read against each other. Look for interactions that produce no
@@ -308,8 +312,8 @@ watcher's baseline.
 
 `scripts/plans-landing/idle-watch.ts` runs the watcher below and handles its `idle` exit itself as the list says
 (`queue status`, then a restart with the same commit), waking the session only for a change, an actionable flag, a block
-it was not told to ignore, or an error that retrying cannot fix (HTTP 401, 403 or 404). Run it the way the watcher is
-run.
+it was not told to ignore, a watcher usage error, or an error that retrying cannot fix (HTTP 401, 403 or 404). Run it
+the way the watcher is run.
 
 - Start
   `scripts/plans-watch.sh --repo <OWNER/NAME> --baseline-from <commit> --wake-check <checkout>/scripts/plans-queue.py --wake-for lander --max-wait 6600`,
@@ -328,7 +332,11 @@ run.
   `stopped` with the reason, and stop. Otherwise keep restarting the watcher with `--interval 1800 --max-wait 3600`, as
   executors do (`plans/.agents/watching.md`), until one exits `changed` or `idle`, which also restores the default
   interval and cap; an outage still being retried is not notified.
-- `usage:` (status 2) or anything else: notify, write `stopped` with the reason, and stop.
+- `usage:` (status 2 from `plans-watch.sh`, `wake watcher exit 2: usage: ...` with status 0 from `idle-watch.ts`, or an
+  `idle-watch.ts` argument error such as `--baseline-from is required` with status 1): the command line is wrong. Fix
+  the arguments from the error line and start the watcher again once; if that also fails with a usage error, notify,
+  write `stopped` with the reason, and stop.
+- Anything else: notify, write `stopped` with the reason, and stop.
 
 Rewrite the Status section on every wake, at the end of every round, when stopping, and whenever you check on a long
 validation run, so whoever reads it sees what the monitor last did; when the maintainer says stop, write

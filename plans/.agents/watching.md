@@ -55,8 +55,9 @@ tokens per wake-up for the Codex executors, mostly cached input, measured on 202
   - No output line and a status of 128 or more: something other than the agent killed the watcher (a harness limit on
     background commands, say). Start it again once with the same commit; if that one is killed too, notify and stop
     monitoring.
-  - `usage:` (status 2) or anything else: the invocation is wrong, so restarting cannot help. Notify and stop
-    monitoring.
+  - `usage:` (status 2): the command line is wrong. Fix the arguments from the error line and start the watcher again
+    once; if that also exits with status 2, notify and stop monitoring.
+  - Anything else: notify and stop monitoring.
 - A harness that cannot wake a session when a background command exits runs the watcher in the foreground instead, with
   a `--max-wait` shorter than its own command timeout. In Codex that is a run without a connected client to receive the
   callback: a one-shot `codex exec`, or a native spawned subagent, which Codex will not wake with queued input.
