@@ -68,6 +68,7 @@ pub(crate) fn plan() -> LaunchPlan {
         conversation: None,
         model: None,
         effort: None,
+        exact_config_overrides: false,
         guarded: false,
         initial_prompt: None,
         system_prompt_append: Some("read the farhelm instructions".to_string()),
@@ -8637,5 +8638,317 @@ fn only_a_heads_notification_envelope_rules_out_lost_output() {
         ("empty", b""),
     ] {
         assert!(!is_notification_head(head), "{what}");
+    }
+}
+
+/// Send a user choice and keep its request ID so a test can delay the
+/// reply until after another choice or an output gap.
+fn switch(agent: &mut Agent, option: &str, value: &str) -> Value {
+    agent
+        .input(DirectAgentInput::SetConfigOption {
+            option_id: option.into(),
+            value: value.into(),
+        })
+        .expect("offered setting");
+    agent.expect_request("session/set_config_option")
+}
+
+/// Both absent still means the launch's selectors stay out of Restart.
+fn pair(model: Option<&str>, effort: Option<&str>) -> Option<DirectConfigOverrides> {
+    Some(DirectConfigOverrides {
+        model: model.map(String::from),
+        effort: effort.map(String::from),
+    })
+}
+
+/// An unsolicited menu change can remove the control before a bare
+/// acknowledgment. Even across adoption the requested side must stick,
+/// without resurrecting a withdrawn option in the viewer.
+#[test]
+fn bare_success_keeps_the_switch_after_option_withdrawal() {
+    for (index, value, expected) in [
+        (0, "pro", pair(Some("pro"), Some("low"))),
+        (1, "high", pair(Some("flash"), Some("high"))),
+    ] {
+        let mut agent = idle(plan());
+        let mut options = config();
+        options[index]["id"] = json!("custom");
+        agent.update(json!({"sessionUpdate":"config_option_update", "configOptions":options}));
+        switch(&mut agent, "custom", value);
+        options.as_array_mut().unwrap().remove(index);
+        agent.update(json!({"sessionUpdate":"config_option_update", "configOptions":options}));
+        let saved = agent.driver.save();
+        agent.driver =
+            AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one()).unwrap();
+        agent.answer("session/set_config_option", json!({}));
+        assert_eq!(agent.driver.settled_config_overrides(), expected);
+        assert_eq!(agent.driver.view().meta.config_options.len(), 1);
+
+        // The next conversation can offer the control again. A newer
+        // live companion value takes precedence over its older snapshot.
+        options[0]["currentValue"] = json!(if index == 0 { "high" } else { "pro" });
+        agent.update(json!({"sessionUpdate":"config_option_update", "configOptions":options}));
+        agent.input(DirectAgentInput::NewConversation).unwrap();
+        let offered = if index == 0 {
+            config_at("flash", "high")
+        } else {
+            config_at("pro", "low")
+        };
+        agent.answer(
+            "session/new",
+            json!({"sessionId":"s2","configOptions":offered}),
+        );
+        let request = &agent.sent.last().unwrap()["params"];
+        assert_eq!(request["configId"], config()[index]["id"]);
+        assert_eq!(request["value"], value);
+        agent.answer(
+            "session/set_config_option",
+            json!({"configOptions":config_at("pro","high")}),
+        );
+        assert_eq!(agent.driver.settled_config_overrides(), expected);
+
+        // If it stays unavailable, only a normal fallback can retire it.
+        agent.update(json!({"sessionUpdate":"config_option_update", "configOptions":options}));
+        agent.input(DirectAgentInput::NewConversation).unwrap();
+        agent.answer("session/new", json!({"sessionId":"s3","configOptions":[]}));
+        assert!(
+            warnings(&agent)
+                .iter()
+                .any(|warning| warning.contains(value))
+        );
+        assert_eq!(agent.driver.settled_config_overrides(), pair(None, None));
+    }
+}
+
+/// A model switch can reset effort or drop it altogether. Both commands
+/// must save the resulting pair, even across a checkpoint in mid-request
+/// after the agent withdrew the list that identified the model option.
+#[test]
+fn an_accepted_switch_saves_the_resulting_pair() {
+    let mut agent = idle(LaunchPlan {
+        effort: Some("high".into()),
+        ..plan()
+    });
+    assert_eq!(
+        agent.driver.settled_config_overrides(),
+        None,
+        "launch selectors"
+    );
+    switch(&mut agent, "model", "pro");
+    agent.update(json!({"sessionUpdate":"config_option_update", "configOptions":[]}));
+    assert!(agent.driver.view().meta.config_options.is_empty());
+    let saved = agent.driver.save();
+    assert!(state_fits_format(FORMAT_V3, &saved).is_err());
+    agent.driver = AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one()).unwrap();
+    agent.answer(
+        "session/set_config_option",
+        json!({"configOptions": config_at("pro","low")}),
+    );
+    assert_eq!(
+        agent.driver.settled_config_overrides(),
+        pair(Some("pro"), Some("low"))
+    );
+    switch(&mut agent, "thinking", "high");
+    agent.answer("session/set_config_option", json!({}));
+    assert_eq!(
+        agent.driver.settled_config_overrides(),
+        pair(Some("pro"), Some("high"))
+    );
+
+    agent.input(DirectAgentInput::NewConversation).unwrap();
+    assert_eq!(agent.driver.settled_config_overrides(), None);
+    agent.answer(
+        "session/new",
+        json!({"sessionId":"s2", "configOptions":config_at("pro","high")}),
+    );
+    assert_eq!(
+        agent.driver.settled_config_overrides(),
+        pair(Some("pro"), Some("high"))
+    );
+    switch(&mut agent, "model", "flash");
+    agent.answer(
+        "session/set_config_option",
+        json!({"configOptions": [config()[0]]}),
+    );
+    assert_eq!(
+        agent.driver.settled_config_overrides(),
+        pair(Some("flash"), None)
+    );
+}
+
+/// Live metadata can change on an unrelated or superseded reply. Neither
+/// that nor an unanswered or refused switch gives Restart a choice.
+#[test]
+fn only_explicit_accepted_changes_override_the_launch() {
+    let mut agent = Agent::new(plan());
+    let mut options = config();
+    let mut other = options[0].clone();
+    other["category"] = json!("other");
+    other["id"] = json!("other");
+    options.as_array_mut().unwrap().push(other);
+    agent.open(json!({}), json!({"configOptions": options}));
+    switch(&mut agent, "other", "pro");
+    agent.answer("session/set_config_option", json!({}));
+    assert_eq!(agent.driver.settled_config_overrides(), None);
+
+    let early = switch(&mut agent, "model", "pro");
+    switch(&mut agent, "model", "flash");
+    agent.line(json!({"jsonrpc":"2.0", "id":early,"result":{}}));
+    assert_eq!(agent.driver.settled_config_overrides(), None);
+    agent.fail("session/set_config_option", "refused");
+    assert_eq!(agent.driver.settled_config_overrides(), None);
+    switch(&mut agent, "model", "flash");
+    agent.answer(
+        "session/set_config_option",
+        json!({"configOptions":config_at("pro","low")}),
+    );
+    assert_eq!(agent.driver.settled_config_overrides(), None);
+    let late = switch(&mut agent, "model", "flash");
+    agent.gap();
+    agent.line(json!({"jsonrpc":"2.0", "id":late, "result":{}}));
+    assert_eq!(agent.driver.settled_config_overrides(), None);
+    agent.input(DirectAgentInput::NewConversation).unwrap();
+    agent.answer("session/new", json!({"sessionId":"s2","configOptions":[]}));
+    assert_eq!(agent.driver.state.phase, Phase::Ready);
+    assert_eq!(agent.driver.settled_config_overrides(), None);
+}
+
+/// Open the resumed conversation with the agent's defaults, leaving the
+/// saved settings for the test to accept or refuse.
+fn restart_with_choices(model: &str, effort: Option<&str>) -> Agent {
+    let mut agent = Agent::new(LaunchPlan {
+        exact_config_overrides: true,
+        model: Some(model.into()),
+        effort: effort.map(String::from),
+        ..continuing(true)
+    });
+    agent.open(
+        json!({"sessionCapabilities":{"resume":{}}}),
+        json!({"sessionId":"c-42", "configOptions":config()}),
+    );
+    agent
+}
+
+/// Labels can be reused for unrelated choices. A saved model and a
+/// deferred effort both require exact IDs. An absent effort stays absent
+/// even when the new agent offers one.
+#[test]
+fn restart_matches_only_saved_ids() {
+    let model = restart_with_choices("Pro", None);
+    assert_eq!(model.methods(), ["initialize", "session/resume"]);
+    assert!(
+        warnings(&model)
+            .iter()
+            .any(|text| text.contains("model Pro"))
+    );
+    assert_eq!(
+        model.driver.settled_config_overrides(),
+        pair(Some("flash"), Some("low"))
+    );
+    for effort in [Some("High"), None] {
+        let mut agent = restart_with_choices("pro", effort);
+        assert_eq!(agent.sent.last().unwrap()["params"]["configId"], "model");
+        agent.answer(
+            "session/set_config_option",
+            json!({"configOptions":config_at("pro","low")}),
+        );
+        assert_eq!(
+            agent.methods(),
+            ["initialize", "session/resume", "session/set_config_option"]
+        );
+        assert_eq!(
+            warnings(&agent)
+                .iter()
+                .any(|text| text.contains("effort High")),
+            effort.is_some()
+        );
+        assert_eq!(
+            agent.driver.settled_config_overrides(),
+            pair(Some("pro"), effort.map(|_| "low"))
+        );
+    }
+}
+
+/// Start with a saved pro/high pair and let a clear try to carry it.
+fn clearing_saved_choices(options: Value) -> Agent {
+    let mut agent = idle(plan());
+    switch(&mut agent, "model", "pro");
+    agent.answer(
+        "session/set_config_option",
+        json!({"configOptions":config_at("pro","high")}),
+    );
+    assert_eq!(
+        agent.driver.settled_config_overrides(),
+        pair(Some("pro"), Some("high"))
+    );
+    agent.input(DirectAgentInput::NewConversation).unwrap();
+    agent.answer(
+        "session/new",
+        json!({"sessionId":"s2","configOptions":options}),
+    );
+    agent
+}
+
+/// The model refusal can be checkpointed before the effort succeeds.
+/// Restart and clear must both wait for that last answer and remember
+/// what the agent kept so the refusal won't repeat on every Restart.
+#[test]
+fn a_rejected_choice_updates_the_pair_only_after_setup() {
+    for mut agent in [
+        restart_with_choices("pro", Some("high")),
+        clearing_saved_choices(config()),
+    ] {
+        assert_eq!(agent.sent.last().unwrap()["params"]["configId"], "model");
+        agent.fail("session/set_config_option", "unavailable");
+        assert!(
+            warnings(&agent)
+                .iter()
+                .any(|text| text.contains("unavailable"))
+        );
+        assert_eq!(agent.sent.last().unwrap()["params"]["configId"], "thinking");
+        assert_eq!(agent.driver.settled_config_overrides(), None);
+        let saved = agent.driver.save();
+        agent.driver =
+            AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one()).unwrap();
+        agent.answer("session/set_config_option", json!({}));
+        assert_eq!(
+            agent.driver.settled_config_overrides(),
+            pair(Some("flash"), Some("high"))
+        );
+    }
+    for mut agent in [
+        restart_with_choices("pro", None),
+        clearing_saved_choices(config()),
+    ] {
+        agent.answer("session/set_config_option", json!({"configOptions":[]}));
+        assert!(!warnings(&agent).is_empty());
+        assert_eq!(agent.driver.settled_config_overrides(), pair(None, None));
+    }
+    let absent = clearing_saved_choices(json!([]));
+    assert_eq!(warnings(&absent).len(), 2);
+    assert_eq!(absent.driver.settled_config_overrides(), pair(None, None));
+}
+
+/// A clear can return to Ready without ever learning which effort took.
+/// Even a model refusal already seen must leave the prior pair intact.
+#[test]
+fn a_clear_cut_short_discards_its_pending_fallback() {
+    for gap in [true, false] {
+        let mut agent = clearing_saved_choices(config());
+        agent.fail("session/set_config_option", "unavailable");
+        assert_eq!(agent.sent.last().unwrap()["params"]["configId"], "thinking");
+        assert!(agent.driver.state.config_fallback);
+        if gap {
+            agent.gap();
+        } else {
+            agent
+                .driver
+                .on_undelivered(OutboundKind::ClearSetup, &mut Effects::default());
+        }
+        assert!(!agent.driver.state.config_fallback);
+        assert_eq!(
+            agent.driver.settled_config_overrides(),
+            pair(Some("pro"), Some("high"))
+        );
     }
 }

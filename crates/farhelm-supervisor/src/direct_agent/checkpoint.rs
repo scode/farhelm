@@ -33,7 +33,7 @@
 //! its one format whatever the session is doing (a clear in flight or not),
 //! so a checkpoint's format never depends on that.
 //!
-//! Format 3, the one this build writes, has format 2's body, and changes
+//! Format 3 has format 2's body, and changes
 //! one part: the ACP driver's state gives every tool call instance a stream
 //! ID of its own (R-5B6V2), so it holds the run's tag, its call count and
 //! the calls it remembers (`calls`) in place of formats 1 and 2's list of
@@ -44,7 +44,13 @@
 //! as corrupt, and so is one under format 3's header that holds
 //! `open_tools` (`super::acp::state_fits_format`).
 //!
-//! All three formats decode through the same reader. The
+//! Format 4 adds the distinction between the launch's selectors and the
+//! exact choice IDs a Restart carries. The driver also remembers accepted
+//! switches and whether setup still owes an update after a fallback.
+//! Even an explicit default for one of those fields under an earlier
+//! header is corrupt. Check for the keys before applying serde defaults.
+//!
+//! All four formats decode through the same reader. The
 //! parts that hold the stream's own types (transcript events, the driver's
 //! session meta and plan) are kept as JSON values and decoded tolerantly:
 //! the stream's types change with the helm protocol, and an event a later
@@ -70,7 +76,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::driver::{LaunchPlan, OutboundKind};
-use super::transcript::{MAX_EVENT_BYTES, TRANSCRIPT_EVENTS, cut_to_fit, encoded_len, fit_event};
+use super::transcript::{
+    MAX_EVENT_BYTES, TRANSCRIPT_EVENTS, cut_to_fit, encoded_len, fit_event, fits_stream_id,
+};
 
 /// The blob's first four bytes.
 pub(crate) const MAGIC: [u8; 4] = *b"FHDA";
@@ -84,10 +92,14 @@ pub(crate) const FORMAT_V1: u16 = 1;
 /// values (module docs).
 pub(crate) const FORMAT_V2: u16 = 2;
 
-/// Checkpoint format 3, the format this build writes: format 2's body, whose
+/// Checkpoint format 3, format 2's body, whose
 /// ACP driver state remembers tool call instances by minted stream IDs
 /// (module docs).
 pub(crate) const FORMAT_V3: u16 = 3;
+
+/// This build writes format 4, including when no model or effort was
+/// switched. The header alone tells an older reader to leave it alone.
+pub(crate) const FORMAT_V4: u16 = 4;
 
 /// The most a checkpoint this build writes may hold. Well under the agent
 /// host's `MAX_CHECKPOINT` (16 MiB): the budgets below keep a checkpoint
@@ -121,14 +133,12 @@ pub(crate) const MAX_INTENT_BYTES: usize = 2 * 1024 * 1024;
 /// The most stderr lines kept for an error excerpt.
 pub(crate) const MAX_STDERR_TAIL: usize = 5;
 
-// ---- Formats 1 to 3 ---------------------------------------------------------------
+// ---- Formats 1 to 4 ---------------------------------------------------------------
 //
 // Frozen: R-AE47K. Fields are never renamed, retyped or removed, and none
-// is added; a change is format 4. The types keep format 1's names: formats
-// 2 and 3 have the same body, and format 3 differs only in the driver's
-// state inside it.
+// is added without a new format. The outer body keeps format 1's shape.
 
-/// The body of formats 1 to 3, as this build writes it (in format 3).
+/// The common body, as this build writes it (in format 4).
 #[derive(Debug, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CheckpointV1Out {
@@ -138,11 +148,12 @@ pub(crate) struct CheckpointV1Out {
     pub(crate) runtime: RuntimeV1Out,
 }
 
-/// The body of formats 1 to 3, as any build reads it.
+/// Keep the plan verbatim until we check which fields its header allows.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct CheckpointV1In {
-    plan: LaunchPlan,
+struct CheckpointV1In<'a> {
+    #[serde(borrow)]
+    plan: &'a serde_json::value::RawValue,
     protocol: String,
     driver: Value,
     runtime: RuntimeV1In,
@@ -281,12 +292,12 @@ impl Unreadable {
     /// newer build that writes a format this one knows keeps its frozen
     /// fields as they were (R-AE47K), so this build still reads it.
     pub(crate) fn is_newer_format(&self) -> bool {
-        matches!(self, Self::Format(format) if *format > FORMAT_V3)
+        matches!(self, Self::Format(format) if *format > FORMAT_V4)
     }
 }
 
 /// Encode a body as a checkpoint of the format this build writes,
-/// [`FORMAT_V3`]. A body over [`CHECKPOINT_BUDGET`] is shed from the oldest
+/// [`FORMAT_V4`]. A body over [`CHECKPOINT_BUDGET`] is shed from the oldest
 /// transcript until it fits, with the drop marked; the set-aside transcript
 /// of an interrupted history load goes first.
 ///
@@ -295,7 +306,7 @@ pub(crate) fn encode(mut body: CheckpointV1Out) -> Vec<u8> {
     loop {
         let mut blob = Vec::with_capacity(64 * 1024);
         blob.extend_from_slice(&MAGIC);
-        blob.extend_from_slice(&FORMAT_V3.to_be_bytes());
+        blob.extend_from_slice(&FORMAT_V4.to_be_bytes());
         serde_json::to_writer(&mut blob, &body).expect("a checkpoint body always encodes");
         if blob.len() <= CHECKPOINT_BUDGET {
             return blob;
@@ -339,14 +350,11 @@ pub(crate) fn decode(blob: &[u8]) -> Result<Restored, Unreadable> {
     }
     let version = u16::from_be_bytes([blob[4], blob[5]]);
     match version {
-        // One body for all three: formats 2 and 3 changed no field of it,
-        // only what values the driver's state and the intents' kinds may
-        // hold, which their own readers take (module docs).
-        FORMAT_V1 => decode_body(&blob[6..])
+        FORMAT_V1 => decode_body(version, &blob[6..])
             .and_then(only_format_one)
             .and_then(|restored| driver_fits(FORMAT_V1, restored)),
-        FORMAT_V2 | FORMAT_V3 => {
-            decode_body(&blob[6..]).and_then(|restored| driver_fits(version, restored))
+        FORMAT_V2 | FORMAT_V3 | FORMAT_V4 => {
+            decode_body(version, &blob[6..]).and_then(|restored| driver_fits(version, restored))
         }
         other => Err(Unreadable::Format(other)),
     }
@@ -385,15 +393,49 @@ fn only_format_one(restored: Restored) -> Result<Restored, Unreadable> {
     Ok(restored)
 }
 
-/// Decode and check the body of a checkpoint in format 1, 2 or 3.
-fn decode_body(body: &[u8]) -> Result<Restored, Unreadable> {
+/// Check presence before applying defaults, even for a false flag. Decode
+/// from the original bytes so duplicate fields still fail. Only exact
+/// choices have the stream ID bound. A launch selector can be a label.
+fn decode_plan(format: u16, raw: &str) -> Result<LaunchPlan, Unreadable> {
+    let bad = |error: serde_json::Error| Unreadable::Body(error.to_string());
+    if !raw.starts_with('{') {
+        return Err(Unreadable::Body(
+            "the saved launch settings are not a JSON object".into(),
+        ));
+    }
+    if format < FORMAT_V4
+        && serde_json::from_str::<Value>(raw)
+            .map_err(bad)?
+            .get("exact_config_overrides")
+            .is_some()
+    {
+        return Err(Unreadable::Body(format!(
+            "a format {format} checkpoint contains saved model and effort settings, which require format 4"
+        )));
+    }
+    let plan: LaunchPlan = serde_json::from_str(raw).map_err(bad)?;
+    if plan.exact_config_overrides
+        && plan
+            .model
+            .iter()
+            .chain(&plan.effort)
+            .any(|id| !fits_stream_id(id))
+    {
+        return Err(bound("invalid model or effort choice ID".into()));
+    }
+    Ok(plan)
+}
+
+/// Decode and check the common body, including the plan's format-specific fields.
+fn decode_body(format: u16, body: &[u8]) -> Result<Restored, Unreadable> {
     // The body must be an object: serde reads a struct from an array too,
     // which no writer of this format produced.
     if body.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
         return Err(Unreadable::Body("the body is not a JSON object".into()));
     }
-    let body: CheckpointV1In =
+    let body: CheckpointV1In<'_> =
         serde_json::from_slice(body).map_err(|error| Unreadable::Body(error.to_string()))?;
+    let plan = decode_plan(format, body.plan.get())?;
     let runtime = body.runtime;
     if runtime.transcript.len() > TRANSCRIPT_EVENTS {
         return Err(bound(format!(
@@ -465,7 +507,7 @@ fn decode_body(body: &[u8]) -> Result<Restored, Unreadable> {
         .map(|line| super::transcript::clamp_text(line, 512))
         .collect();
     Ok(Restored {
-        plan: body.plan,
+        plan,
         protocol: body.protocol,
         driver: body.driver,
         transcript: restore_events(runtime.transcript),

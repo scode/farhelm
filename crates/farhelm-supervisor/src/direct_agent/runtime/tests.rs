@@ -4358,6 +4358,83 @@ fn a_published_clear_survives_a_reconnect_whose_journal_lost_the_answer() {
     assert_eq!(older.status().conversation.as_deref(), Some("s1"));
 }
 
+/// A checkpoint can predate an accepted switch, and a clear can fall
+/// back to different settings before the host has saved the opening.
+/// Neither intermediate value should reach the store. Once published,
+/// even a fallback to no settings at all must be visible to Restart.
+#[test]
+fn restart_settings_wait_for_publication_and_a_saved_clear() {
+    let handle = DirectAgentHandle::reporting(DirectStatus {
+        link: Link::Connecting,
+        core: None,
+    });
+    let mut core = core();
+    core.begin(1);
+    stdout(&mut core, OPENED, 2);
+    let options = |current: &str| {
+        serde_json::json!([{
+            "id": "model", "name": "Model", "category": "model", "currentValue": current,
+            "options": [{"value": "a", "name": "A"}, {"value": "b", "name": "B"}]
+        }])
+    };
+    stdout(
+        &mut core,
+        &agent_line(serde_json::json!({
+            "jsonrpc": "2.0", "method": "session/update",
+            "params": {"sessionId": "s1", "update": {
+                "sessionUpdate": "config_option_update", "configOptions": options("a")
+            }}
+        })),
+        3,
+    );
+    core.on_input(
+        DirectAgentInput::SetConfigOption {
+            option_id: "model".into(),
+            value: "b".into(),
+        },
+        4,
+    )
+    .expect("offered choice");
+    stdout(
+        &mut core,
+        &agent_line(serde_json::json!({
+            "jsonrpc": "2.0", "id": 2, "result": {"configOptions": options("b")}
+        })),
+        5,
+    );
+    let selected = Some(DirectConfigOverrides {
+        model: Some("b".into()),
+        effort: None,
+    });
+    assert_eq!(core.settled_config_overrides(), selected);
+    assert_eq!(handle.settled_config_overrides(), None, "still private");
+    handle.shared.state.lock().expect("state").core = Some(core);
+    assert_eq!(handle.settled_config_overrides(), selected);
+
+    let fallback = Some(DirectConfigOverrides {
+        model: None,
+        effort: None,
+    });
+    with_core(&handle, |core| {
+        core.on_input(DirectAgentInput::NewConversation, 6)
+            .expect("idle");
+        core.recorded_through(core.input_mark());
+        assert_eq!(core.settled_config_overrides(), None, "clearing");
+        stdout(
+            core,
+            &agent_line(serde_json::json!({
+                "jsonrpc": "2.0", "id": 3, "result": {"sessionId": "s2", "configOptions": []}
+            })),
+            7,
+        );
+        assert!(core.opening_unsaved());
+        assert_eq!(core.driver.settled_config_overrides(), fallback);
+    });
+    assert_eq!(handle.settled_config_overrides(), None, "unsaved opening");
+    with_core(&handle, |core| core.recorded_through(core.input_mark()));
+    assert_eq!(handle.settled_config_overrides(), fallback);
+}
+
 /// Why: an attach is served from the core, which switches to a cleared
 /// conversation in the step that reads the agent's answer. A snapshot taken
 /// then would show a viewer the switch before any checkpoint holds it, and
@@ -6308,6 +6385,7 @@ pub(crate) fn launch(initial_prompt: Option<&str>) -> Vec<u8> {
             conversation: None,
             model: None,
             effort: None,
+            exact_config_overrides: false,
             guarded: false,
             initial_prompt: initial_prompt.map(str::to_string),
             system_prompt_append: None,
@@ -6888,11 +6966,10 @@ async fn reading_deferred_output_again_checks_the_socket_folder_first() {
 // ---- Golden checkpoint adoption (R-AE47K) ----------------------------------------------
 //
 // Each format's golden blobs are adopted by a real runtime against a real
-// agent host. Formats 1 and 2 share four states (`initial`,
+// agent host. All formats share four states (`initial`,
 // `restart-carried`, `mid-turn`, `restart-plan`), so one helper per state
 // adopts that state's blob and checks what it must show, whichever
-// format's file it came from; only format 2's clear in flight has checks
-// of its own.
+// format's file it came from. The clear fixtures start with format 2.
 
 /// Format `format`'s checked-in golden blob `name`. Read only: the goldens
 /// are never regenerated (R-AE47K).
@@ -7025,8 +7102,10 @@ done"#,
 
 /// Adopt a golden `mid-turn` blob under an agent that reads and never
 /// answers: the runtime takes over the turn with its pending permission
-/// request (Waiting) and the turn's transcript.
-async fn adopts_golden_mid_turn(blob: Vec<u8>) {
+/// request (Waiting) and the turn's transcript. From format 3 on the
+/// request and the call it names must share the minted stream ID.
+async fn adopts_golden_mid_turn(format: u16) {
+    let blob = golden_blob(format, "mid-turn");
     let mid = host("exec cat >/dev/null", blob).await;
     let handle = DirectAgentHandle::start(mid.config.clone());
     until(&handle, "the golden mid-turn state", |status| {
@@ -7035,6 +7114,20 @@ async fn adopts_golden_mid_turn(blob: Vec<u8>) {
     .await;
     let (snapshot, _) = handle.attach().expect("attach");
     assert!(said(&transcript_of(&snapshot)).contains("I'll edit lib.rs."));
+    if format >= 3 {
+        let minted = "c0123456789abcdef-0";
+        let DirectAgentOutput::Snapshot(state) = &snapshot else {
+            panic!("a snapshot")
+        };
+        assert_eq!(
+            state.pending_permissions[0].tool_call.as_deref(),
+            Some(minted)
+        );
+        assert!(transcript_of(&snapshot).iter().any(|event| matches!(
+            event,
+            DirectAgentOutput::ToolCallStarted { id, .. } if id == minted
+        )));
+    }
     handle.close();
     drop(mid.dir);
 }
@@ -7094,7 +7187,7 @@ done"#,
 async fn golden_checkpoints_are_adopted() {
     adopts_golden_initial(golden_blob(1, "initial")).await;
     adopts_golden_restart_carried(golden_blob(1, "restart-carried")).await;
-    adopts_golden_mid_turn(golden_blob(1, "mid-turn")).await;
+    adopts_golden_mid_turn(1).await;
     adopts_golden_restart_plan(golden_blob(1, "restart-plan")).await;
 }
 
@@ -7115,18 +7208,24 @@ async fn golden_checkpoints_are_adopted() {
 /// transcript's and none of the old conversation's.
 #[tokio::test(flavor = "multi_thread")]
 async fn format_two_golden_checkpoints_are_adopted() {
+    adopts_golden_launches_and_clears(2).await;
+}
+
+/// Exercise all six states shared by formats 2 and later, including the
+/// two points at which a supervisor can leave a clear unfinished.
+async fn adopts_golden_launches_and_clears(format: u16) {
     let conversation =
         |handle: &DirectAgentHandle| handle.status().core.and_then(|core| core.conversation);
     let old_reply = DirectAgentOutput::AssistantTextDelta {
         text: "I fixed the build.".to_string(),
     };
 
-    adopts_golden_initial(golden_blob(2, "initial")).await;
-    adopts_golden_restart_carried(golden_blob(2, "restart-carried")).await;
-    adopts_golden_mid_turn(golden_blob(2, "mid-turn")).await;
-    adopts_golden_restart_plan(golden_blob(2, "restart-plan")).await;
+    adopts_golden_initial(golden_blob(format, "initial")).await;
+    adopts_golden_restart_carried(golden_blob(format, "restart-carried")).await;
+    adopts_golden_mid_turn(format).await;
+    adopts_golden_restart_plan(golden_blob(format, "restart-plan")).await;
 
-    let opening = host(SH_AGENT, golden_blob(2, "clear-opening")).await;
+    let opening = host(SH_AGENT, golden_blob(format, "clear-opening")).await;
     let handle = DirectAgentHandle::start(opening.config.clone());
     until(
         &handle,
@@ -7152,7 +7251,7 @@ async fn format_two_golden_checkpoints_are_adopted() {
     handle.close();
     drop(opening.dir);
 
-    let configuring = host(SH_AGENT, golden_blob(2, "clear-configuring")).await;
+    let configuring = host(SH_AGENT, golden_blob(format, "clear-configuring")).await;
     let handle = DirectAgentHandle::start(configuring.config.clone());
     // A clear reads Idle throughout, so Idle alone says only that the
     // checkpoint was adopted; the held prompt's turn ending, seen in the
@@ -7214,58 +7313,62 @@ fn a_refused_reconnect_must_identify_the_same_run_as_the_retained_error() {
     }
 }
 
-/// Why: R-AE47K: format 3 is what this build writes, so a running host
-/// holds one of its checkpoints when a later build adopts it, and the
+/// Why: R-AE47K: a running host can still hold format 3, and the
 /// adoption must keep every tool call under the stream ID its run minted:
 /// a permission request pending about a call must still name that call's
 /// drawer (R-5B6V2, R-N40W8).
 ///
-/// Specified: a host started with format 3's golden initial checkpoint
+/// Adopt all six launch, restart, turn and clear states as for format 2.
+/// A host started with format 3's golden initial checkpoint
 /// runs its launch plan and settles Idle in `s1`; one started with the
 /// golden mid-turn checkpoint is adopted Waiting, its transcript showing
 /// the edit under the first stream ID the fixture's run minted, and its
 /// pending request naming that ID.
 #[tokio::test(flavor = "multi_thread")]
 async fn format_three_golden_checkpoints_are_adopted() {
-    let golden = |name: &str| golden_blob(3, name);
-    let initial = host(SH_AGENT, golden("initial")).await;
-    let handle = DirectAgentHandle::start(initial.config.clone());
-    until(&handle, "the golden plan's first turn", |status| {
-        session(status) == SessionStatus::Idle
-    })
-    .await;
-    assert_eq!(
-        handle
-            .status()
-            .core
-            .and_then(|core| core.conversation)
-            .as_deref(),
-        Some("s1")
-    );
-    handle.close();
-    drop(initial.dir);
+    adopts_golden_launches_and_clears(3).await;
+}
 
-    let minted = "c0123456789abcdef-0";
-    let mid = host("exec cat >/dev/null", golden("mid-turn")).await;
-    let handle = DirectAgentHandle::start(mid.config.clone());
-    until(&handle, "the golden mid-turn state", |status| {
-        session(status) == SessionStatus::Waiting
+/// Format 4 must recover the user's later switch even if the supervisor
+/// went away before saving it to the database. A silent agent leaves the
+/// checkpoint as the only possible source of the new choice.
+#[tokio::test(flavor = "multi_thread")]
+async fn format_four_golden_checkpoints_are_adopted() {
+    adopts_golden_launches_and_clears(4).await;
+    let switched = host("exec cat >/dev/null", golden_blob(4, "switched")).await;
+    let handle = DirectAgentHandle::start(switched.config.clone());
+    until(&handle, "the switched conversation", |status| {
+        status.link == Link::Connected && session(status) == SessionStatus::Idle
     })
     .await;
-    let (snapshot, _) = handle.attach().expect("attach");
-    let DirectAgentOutput::Snapshot(state) = &snapshot else {
-        panic!("a snapshot")
-    };
-    assert_eq!(
-        state.pending_permissions[0].tool_call.as_deref(),
-        Some(minted)
-    );
-    assert!(transcript_of(&snapshot).iter().any(|event| matches!(
-        event,
-        DirectAgentOutput::ToolCallStarted { id, .. } if id == minted
-    )));
+    let choices = handle.settled_config_overrides().expect("accepted switch");
+    assert_eq!(choices.model.as_deref(), Some("flash"));
+    assert_eq!(choices.effort, None);
     handle.close();
-    drop(mid.dir);
+    drop(switched.dir);
+
+    // Both requests have reached stdin. Only their answers are missing.
+    // The pending switch already reads Idle, so wait for the pair itself.
+    for (name, model, effort) in [
+        ("pending", "flash", None),
+        ("fallback", "pro", Some("high")),
+    ] {
+        let agent = host(
+            r#"echo '{"jsonrpc":"2.0","id":2,"result":{}}'
+exec cat >/dev/null"#,
+            golden_blob(4, name),
+        )
+        .await;
+        let handle = DirectAgentHandle::start(agent.config.clone());
+        until_core(&handle, name, |core| {
+            core.settled_config_overrides().is_some_and(|pair| {
+                pair.model.as_deref() == Some(model) && pair.effort.as_deref() == effort
+            })
+        })
+        .await;
+        handle.close();
+        drop(agent.dir);
+    }
 }
 
 /// Why: R-HADPJ: a checkpoint this build cannot read must leave the live

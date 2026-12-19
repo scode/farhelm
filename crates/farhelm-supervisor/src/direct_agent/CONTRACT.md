@@ -1,6 +1,6 @@
 +++
 summary = "Directly integrated agents in the supervisor: the runtime that drives an agent host and speaks the agent's protocol (ACP for Antigravity (ACP)), status derivation, checkpoints readable forever, write-ahead delivery of what the user does, the bounded transcript, pending permission requests across reconnects, viewers served a snapshot and live events, prompts delivered by other agents; and the lifecycle side: re-adoption across supervisor restarts, Restart, Stop, Delete, protocol capture and the agent-host orphan reclaim."
-depends = ["crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store","crates/agent-host"]
+depends = ["crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store","crates/agent-host"]
 implements = ["direct-agents","environments-credentials","agent-integration","agent-cli-launch","session-status-row","terminal-core","sessions-restart","sessions-lifecycle","sessions-delete","durability-and-upgrades","harness-antigravity","launch-agent-options","session-creation","process-cleanup","notifications-alerts","checkouts","destructive-consent","host-operation-waits","hosts-provisioning","session-view"]
 
 [[owns]]
@@ -183,6 +183,96 @@ path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v3/rest
 tag = "permanent"
 reason = "checkpoint format 3 golden's expected view (never regenerated)"
 
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v4/clear-configuring.blob"
+tag = "permanent"
+reason = "checkpoint format 4 golden (permanent surface, never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v4/clear-configuring.view.json"
+tag = "permanent"
+reason = "checkpoint format 4 golden's expected view (never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v4/clear-opening.blob"
+tag = "permanent"
+reason = "checkpoint format 4 golden (permanent surface, never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v4/clear-opening.view.json"
+tag = "permanent"
+reason = "checkpoint format 4 golden's expected view (never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v4/initial.blob"
+tag = "permanent"
+reason = "checkpoint format 4 golden (permanent surface, never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v4/initial.view.json"
+tag = "permanent"
+reason = "checkpoint format 4 golden's expected view (never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v4/mid-turn.blob"
+tag = "permanent"
+reason = "checkpoint format 4 golden (permanent surface, never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v4/mid-turn.view.json"
+tag = "permanent"
+reason = "checkpoint format 4 golden's expected view (never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v4/restart-carried.blob"
+tag = "permanent"
+reason = "checkpoint format 4 golden (permanent surface, never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v4/restart-carried.view.json"
+tag = "permanent"
+reason = "checkpoint format 4 golden's expected view (never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v4/restart-plan.blob"
+tag = "permanent"
+reason = "checkpoint format 4 golden (permanent surface, never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v4/restart-plan.view.json"
+tag = "permanent"
+reason = "checkpoint format 4 golden's expected view (never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v4/switched.blob"
+tag = "permanent"
+reason = "checkpoint format 4 golden (permanent surface, never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v4/switched.view.json"
+tag = "permanent"
+reason = "checkpoint format 4 golden's expected view (never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v4/pending.blob"
+tag = "permanent"
+reason = "checkpoint format 4 golden (permanent surface, never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v4/pending.view.json"
+tag = "permanent"
+reason = "checkpoint format 4 golden's expected view (never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v4/fallback.blob"
+tag = "permanent"
+reason = "checkpoint format 4 golden (permanent surface, never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v4/fallback.view.json"
+tag = "permanent"
+reason = "checkpoint format 4 golden's expected view (never regenerated)"
+
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
@@ -253,10 +343,12 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 
 **The protocol**
 
-- R-A6JEC: Apply mode, model and effort before the first turn and after `/clear`, and warn when the answer to any
-  setting change, the user's own included, reports the option at another value or does not offer the value asked for;
-  named starts continue by resume or load or fail (uncontinuable runs capture nothing new and withdraw Restart of that
-  launch; unusable or >128 B opening IDs fail; load replay, superseded changes and answer order in detail).
+- R-A6JEC: Apply mode, model and effort before the first turn and after `/clear`. Save the active pair on an accepted
+  `/model` or `/effort`. When plain Restart carries it, its exact IDs replace both launch selectors (an absent ID leaves
+  that setting to the agent), and a fallback at Restart or `/clear` updates it only when setup finishes normally. Warn
+  when any setting answer, the user's own included, reports another value or omits the requested choice. A named start
+  continues by resume or load or fails (uncontinuable runs capture nothing new and withdraw Restart of that launch;
+  unusable or >128 B opening IDs fail; load replay, superseded changes and answer order in detail).
 - R-GB1W8: Unhandled agent updates show once as a dim notice, unhandled agent requests are refused, and non-protocol
   output is noticed a few times then skipped (detail).
 - R-3CZP5: Switching to an unrestricted mode latches YOLO for the run (kept across `/clear`); a Guarded launch that
@@ -383,17 +475,26 @@ renamed, retyped or removed, and a change that cannot keep that is a new format 
 golden blobs are adopted by a real runtime against a real host, not only decoded, and are never regenerated: a new
 format adds its own beside them.
 
-Format 3 is what this build writes. It is a new number because tool calls get stream IDs of their own (R-5B6V2): the
-driver's state saves the run's tag, its call counter and the calls it still matches the agent's messages to, where
-formats 1 and 2 saved the IDs of the calls left running. Format 3 also keeps each pending permission request's whole
-action and each running call's last reported one, whose title is the call's own as R-2G0T3 defines it, each read as
-unknown when absent, and whether a running call's last report held content Farhelm cannot show, read as not when absent.
-Formats 1 and 2 are still read and adopted, and each call they left running keeps its ID, which also serves as the agent
-ID its later messages are matched by; a request they held, having no action, is offered and answered only as a refusal,
-with a warning saying why (R-2G0T3), and a call they left running keeps no action, so a request about it is cancelled
-until the agent's own update gives the call's whole action again (R-2G0T3). A blob whose driver state does not fit its
-header's format, format 3's fields under an older header or an older format's under format 3's, is refused as unreadable
-(R-HADPJ), since no writer produced one.
+Format 4 is what this build writes. It extends format 3 with `LaunchPlan`'s flag distinguishing exact model and effort
+IDs from launch selectors, `AcpState`'s saved pair and pending fallback, and the category of a pending explicit switch
+(R-A6JEC). Adoption of formats 1–3 starts with ordinary selectors and no saved pair. Accepted gap: a switch already made
+in such a run is indistinguishable from the opening defaults, so only a new switch can save a pair for Restart.
+
+Check field presence in the raw JSON. Refuse format 4's fields in either `plan` or `driver` under a format 1–3 header,
+even when false or null. Refuse `open_tools` from formats 1 and 2 under format 3 or 4. Override IDs in either object
+must fit the stream's ID bound. Violations make the checkpoint unreadable (R-HADPJ).
+
+Format 3 is still read and adopted. It gives tool calls stream IDs of their own (R-5B6V2). The driver's state saves the
+run's tag, its call counter and the calls it still matches the agent's messages to, where formats 1 and 2 saved the IDs
+of the calls left running. Format 3 also keeps each pending permission request's whole action and each running call's
+last reported one, whose title is the call's own as R-2G0T3 defines it, each read as unknown when absent, and whether a
+running call's last report held content Farhelm cannot show, read as not when absent. Formats 1 and 2 are still read and
+adopted, and each call they left running keeps its ID, which also serves as the agent ID its later messages are matched
+by; a request they held, having no action, is offered and answered only as a refusal, with a warning saying why
+(R-2G0T3), and a call they left running keeps no action, so a request about it is cancelled until the agent's own update
+gives the call's whole action again (R-2G0T3). A blob whose driver state does not fit its header's format, format 3's
+fields under an older header or an older format's under format 3's, is refused as unreadable (R-HADPJ), since no writer
+produced one.
 
 Format 2's body is format 1's, field for field; it is a new number because the driver's state and the record's message
 kinds can hold values format 1's readers refuse, those of a conversation clear in progress (R-BWGME). A blob under
@@ -419,6 +520,10 @@ test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_driver_st
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_running_call_in_an_older_checkpoint_keeps_its_stream_id,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_running_call_adopted_from_format_two_keeps_its_stream_id,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_three_golden_checkpoints_are_adopted,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::format_four_blobs_match_the_golden_fixtures,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_four_golden_checkpoints_are_adopted,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::override_fields_require_format_four,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::override_ids_must_fit_the_stream,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_late_update_reaches_a_call_that_already_ended,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_about_an_adopted_call_under_a_digest_shaped_id_is_cancelled,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_request_adopted_without_its_action_offers_only_a_refusal,
@@ -718,17 +823,33 @@ and effort the cleared conversation had, which may be the user's later picks rat
 new conversation does not already have them, each judged against the configuration the agent reports when its turn
 comes, so an effort whose options the model's change replaced is set on the new ones; a value is sent although it looks
 current only while the agent has not yet reported the new conversation's options. A carried value is the choice ID the
-old conversation reported, matched by ID alone, never by a choice's label as a launch's selector may be. A launch's own
-effort waits the same way behind a model it changes: it is judged when its turn comes, against the configuration the
-model's answer reports, its selector matched by choice ID or label as at launch, and is sent although it looks current
-until that answer reports the options; one not offered then is a warning, leaving the agent's own. An answer to any
-setting change (a launch's or a clear's setup step, or the user's own) that reports the option at another value, or
+old conversation reported. For each setting missing from that conversation's current menu, carry its saved ID if any.
+Match by ID alone, never by a choice's label as a launch's selector may be. A launch's own effort waits the same way
+behind a model it changes: it is judged when its turn comes, against the configuration the model's answer reports. A
+launch's own selectors match by choice ID first, then by label ignoring ASCII case. Effort is sent although it looks
+current until that answer reports the options; one not offered then is a warning, leaving the agent's own. An answer to
+any setting change (a launch's or a clear's setup step, or the user's own) that reports the option at another value, or
 omits the option or the value, is a warning saying what the agent reports, and the session keeps what it reported; one
 that lists the option without a current value but still offers the value asked for is taken as having made it. A change
 superseded by a later pending change of the same option is not judged. Answers are assumed to come in request order
 (accepted gap): one answered after a later change can warn about the later value. The launch's other modes are not set
 again: the new conversation starts in the agent's own. The runtime reports the new conversation for capture by the rule
 above, so Restart continues it, and a run whose agent can continue no conversation still captures nothing.
+
+An accepted mid-session `/model` or `/effort` saves the resulting active pair of choice IDs for Restart (R-ZRWZT).
+Changing the model can also change the effort. When the new model offers no effort option, save the pair with effort
+absent. When the answer gives no options, the changed value and the last report of the other setting are all the session
+has to go on. Only explicit `SetConfig` requests for Model or Effort qualify. Opening defaults, other categories,
+superseded replies, RPC errors, changes the agent did not take and requests retired on lost output (R-2G0T3) save
+nothing.
+
+When plain Restart carries a saved pair, it replaces both launch selectors. An absent ID leaves that setting to the
+agent. After Guarded, match the model and then the deferred effort by exact choice ID alone, as on `/clear`. If either
+choice is unavailable, the agent rejects it or the RPC fails, warn in the transcript and leave the agent's setting in
+place. On such a fallback at Restart or `/clear`, update an existing pair to what the agent kept once setup finishes
+normally, even if neither option remains. A failed Guarded setup or setup cut short by lost output or broken stdin never
+makes that update. Report the pair for storage only from a caught-up runtime in `Phase::Ready`, with no cleared
+conversation awaiting its checkpoint.
 
 Every prompt, setting and cancel names the conversation, so its ID must be non-empty, free of control characters and at
 most 128 bytes, the size a conversation clear already requires of a new conversation (the capture's bound); the
@@ -755,6 +876,8 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_carried_effort_i
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_clear_opens_a_fresh_conversation_on_the_running_agent,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::launch_settings_apply_one_at_a_time_before_the_initial_prompt,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_launch_effort_is_chosen_after_its_model,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_accepted_switch_saves_the_resulting_pair,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_rejected_choice_updates_the_pair_only_after_setup,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_setting_answer_that_reports_another_value_warns,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_opening_without_a_usable_conversation_fails_the_start,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::no_instructions_means_no_meta,
@@ -882,10 +1005,11 @@ message, a queued prompt or a discard may have been lost. Nothing lost is sent a
 tool calls and advertised commands are dropped, every viewer is detached to attach again (R-ZE9PQ), and the new
 conversation is the run's: the one prompts go to and the one reported for capture (R-A6JEC). A Guarded launch's asking
 mode, then the model and effort, are applied to it (R-A6JEC); Guarded failing fails the run (R-3CZP5), and a model or
-effort the new conversation does not offer is a warning, leaving the agent's own. The YOLO latch stays as it was
-(R-3CZP5). A permission request that arrives while a clear runs, or names a conversation other than the run's, is
-answered cancelled at once with a warning, never shown: the user has left that conversation, or does not have the new
-one yet.
+effort the new conversation does not offer or take is a warning, leaving the agent's own. The saved pair survives
+`Phase::Clearing` into `Phase::Ready`. Only a fallback followed by normal completion updates it (R-A6JEC). A clear never
+creates a pair where there was none. The YOLO latch stays as it was (R-3CZP5). A permission request that arrives while a
+clear runs, or names a conversation other than the run's, is answered cancelled at once with a warning, never shown: the
+user has left that conversation, or does not have the new one yet.
 
 When the agent refuses, or answers without naming a conversation, naming the one it already had, or naming one Farhelm
 cannot record as the captured conversation (R-K32D7), a warning says the conversation was not cleared. Its transcript,
@@ -901,8 +1025,8 @@ first whole line after lost output, is still read (R-2G0T3). A clear request or 
 (R-650Q4) ends the clear the same way, without failing the run, since nothing can reach the agent any more, and drops
 the prompts held for it, each with a warning.
 
-The request is written ahead like a prompt (R-650Q4), and a clear in progress is saved in the checkpoint (formats 2 and
-3, R-AE47K), so a supervisor that adopts the host mid-clear finishes it.
+The request is written ahead like a prompt (R-650Q4), and a clear in progress is saved in the checkpoint (from format 2
+on, R-AE47K), so a supervisor that adopts the host mid-clear finishes it.
 
 The switch to the new conversation is published only once the host has accepted a checkpoint holding it, which the step
 naming it asks for at once. Before that, a runtime rebuilt from the older checkpoint needs the agent's answer from the

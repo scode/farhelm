@@ -162,6 +162,7 @@ mod tests {
             conversation: None,
             model: None,
             effort: None,
+            exact_config_overrides: false,
             guarded: true,
             initial_prompt: None,
             system_prompt_append: append.map(str::to_string),

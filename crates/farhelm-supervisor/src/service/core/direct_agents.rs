@@ -1446,6 +1446,7 @@ impl Supervisor {
             .map_err(HostSpawnFailure::Spec)?;
         let plan =
             LaunchPlan {
+                exact_config_overrides: false,
                 cwd: cwd.clone(),
                 conversation: start.conversation,
                 model: selection

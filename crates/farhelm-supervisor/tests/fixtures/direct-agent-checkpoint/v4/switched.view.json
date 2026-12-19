@@ -1,0 +1,29 @@
+{
+  "snapshot": {
+    "meta": {
+      "config_options": [
+        {
+          "category": "model",
+          "choices": [
+            {
+              "id": "pro",
+              "name": "Pro"
+            },
+            {
+              "id": "flash",
+              "name": "Flash"
+            }
+          ],
+          "current": "flash",
+          "id": "model",
+          "name": "Model"
+        }
+      ],
+      "mid_turn_prompts": true
+    },
+    "phase": "ready",
+    "run": "unknown",
+    "t": "snapshot"
+  },
+  "status": "CoreStatus { run_id: None, phase: Ready, turn: None, waiting: false, exit: None, error: None, last_activity_ms: 5, conversation: Some(\"conv-1\"), yolo_latched: false, ended_before_opening: false }"
+}
