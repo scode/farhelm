@@ -187,12 +187,28 @@ links the current step to its larger objective and goes before any assignment (`
 
 - **Fully underline wrapped terminal links on hover.** Fix the fact that we do not fully underline the entire link when
   hovering a long URL wrapped across multiple lines in the terminal: the hover tooltip shows the full multi-line URL,
-  but the underline stops short of covering the whole wrapped link, which is confusing.
+  but the underline stops short of covering the whole wrapped link, which is confusing. Plan:
+  `plans/queue/wrapped-link-underline.md`.
 
 - **Handle links split across lines inside box-drawn table cells.** When a URL in the terminal wraps across lines inside
   a bordered table cell (breaking mid-URL before a vertical column separator and continuing on the next line of the
   cell), hovering only highlights and previews the split portion on that line, and clicking it misses the rest of the
   link and opens the wrong or an invalid location.
+  - Findings from 2026-12-19 investigation: screenshot inspection showed Farhelm's OSC 8 destination preview panel (bold
+    host plus target, no mismatch warning) with the target URI itself already truncated right at the column border
+    (`.../permali` on row 2 while `nk/<id>/)` continued un-underlined on row 3). On that build, Farhelm only opened that
+    preview panel for OSC 8 program hyperlinks (and Mac remote-localhost tunnel hints), never for plain printed external
+    URLs—which proves the program inside the terminal wrapped the cell first and emitted an OSC 8 hyperlink with an
+    already-truncated target.
+  - Live capture of Codex 0.179.0 via `scripts/agent-tui.py` showed Codex draws borderless `━━━` tables (no vertical `│`
+    column borders) and emits the full target URI on both wrapped rows of a table cell, so the broken box-drawn table
+    was not Codex—it was likely Claude Code or another box-table TUI.
+  - Next step: test Claude Code via `scripts/agent-tui.py` (with maintainer go-ahead for its folder-trust prompt in a
+    scratch directory) on a Markdown table containing a wrapped URL, capturing raw PTY output to confirm whether Claude
+    Code emits truncated OSC 8 targets (for an upstream bug report rather than overriding explicit OSC 8 targets in
+    Farhelm under `R-0E2HJ`). Separately decide whether plain printed (non-OSC 8) URLs wrapped across box-drawn table
+    cells also warrant multi-row reconstruction (single-line `U+2500..=U+259F` box-drawing delimiting on plain printed
+    URLs is already covered by `plans/queue/wrapped-link-underline.md`).
 
 ### Drift test feature coverage
 
@@ -226,7 +242,8 @@ links the current step to its larger objective and goes before any assignment (`
   to the end of the second wrapped row; under "Actually goes to:" it shows the host in bold and then the full URL, with
   the part after the end of the second row (rows three to five) highlighted as the difference. The host is the same in
   both. Hovering the third row instead shows the normal link tooltip (host in bold, full URL) with no warning. The
-  status bar shows "5 warnings · f2 to view". In full, the link text and the target are the same address.
+  status bar shows "5 warnings · f2 to view". In full, the link text and the target are the same address. Plan:
+  `plans/queue/wrapped-link-underline.md`.
 
 ## Linux support
 
