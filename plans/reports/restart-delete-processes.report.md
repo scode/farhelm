@@ -75,3 +75,46 @@ TODO and the trace found no supported sequence to reproduce.
 Opus 5.5 at high effort found no correctness issues. I clarified the locks, the single serving supervisor and what could
 survive a forced deletion in the PR rationale. The whole PR passed spec review at 423a247f. The checker reported
 unrelated warnings. I skipped the wording review because no in-app text changed.
+
+### Landing
+
+#### What else landed
+
+This was the only plan in its round. Since its PR was based, main gained three plans from the previous round: a desktop
+fix that keeps a hidden command pick when browsing a directly integrated agent's prompt history (hidden-clear-history,
+#5742), and two supervisor test additions: recovery after taking back two queued prompts (two-prompt-retractions, #5741)
+and checks for late hosts after a failed Restart (restart-helper-checks, #5743).
+
+restart-helper-checks added its tests inside the supervisor's Restart code for terminal sessions and for directly
+integrated agents, which is the code this investigation traced. The additions only build into tests. The Restart, Delete
+and session-storage code the report's conclusions rest on is unchanged, and the landing's cross-plan review found no
+interaction and nothing in the report made untrue. The only rebase conflict was in TODO.md, where this plan and main
+each removed different entries; all removals were kept.
+
+#### The landing's spec review
+
+It ran, because main had gained code since the PR's base, and was clean. The only change removes this plan's TODO entry,
+so no rule is affected, and the reviewer found the report's conclusions consistent with the specs: for example, the
+specs already say Restart keeps Delete out while it holds the session.
+
+The reviewer noted one gap. The specs say what a terminal Restart does if its session was deleted by the time it
+confirms the replacement: it sweeps the replacement's processes, ends both hosts and reports that cleanup is
+unconfirmed. They say nothing about the same case for a directly integrated agent. There, Restart only tries to end the
+new host, so the previous host, or a program that ignores shutdown, could keep running with nothing recorded to clean it
+up later. The report describes the same difference. The investigation found no supported way to reach this case, so the
+landing changed nothing. Recording it in the specs as an accepted gap is your call. I recommend leaving it until work on
+cleanup after Restart reopens it; if you want it recorded now, ask for a follow-up.
+
+#### Fixes the landing made
+
+None.
+
+#### Checks
+
+Checks run now, on the plan's PR rebased onto the latest main, which is the tree that landed:
+`python3 -B scripts/spec-for check` (0 errors), `dprint check TODO.md` and `python3 -B scripts/todo-picker.py check`.
+
+Reused: the executor's `git diff --check` run, since the rebase left the plan's own diff unchanged.
+
+Skipped: all runtime tests, since the only change removes a TODO entry; the investigation itself traced code rather than
+running a reproduction, because it found no supported way to reach the case it was looking for.
