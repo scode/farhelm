@@ -184,10 +184,6 @@ consequences.
   another session or shell tab wipes the kept slash pick before the switch occurs, letting Enter run Farhelm's `/clear`
   on return.
 
-- [`trailing-history-walk-hidden-slash-drops-pick.md`](trailing-history-walk-hidden-slash-drops-pick.md) — Starting a
-  history walk (`DirectAgentView::browse`) while the slash menu is open-but-hidden (`lacks_room`) drops the live pick
-  from `Browse` and `PromptDraft`, letting Enter run Farhelm's `/clear` and discard host-queued prompts.
-
 - [`trailing-tab-completes-unseen-moved-slash-default.md`](trailing-tab-completes-unseen-moved-slash-default.md) —
   `DirectAgentView::complete_slash` skips `in_view` and `moved_default` when `highlighted` is `None`, letting Tab+Enter
   bypass the default guard and run an unseen swapped command or scrolled-out-of-view `/clear` (borderline

@@ -1286,9 +1286,9 @@ pub(crate) struct Slash {
     pub(crate) completed: Option<Completed>,
     /// The user closed the menu over this draft (Escape, a press outside): it stays closed until their next edit.
     pub(crate) dismissed: bool,
-    /// The row the menu showed highlighted when it closed because its anchor went (the editor no longer drawn: the
-    /// surface inert under the unavailable host's card, its pane not shown), with the draft it was picked over. Nobody
-    /// dismissed that menu, so the pick is still the user's, only no longer shown, and Enter refuses to let the draft
+    /// The highlighted row and its draft when the editor went away (an unavailable host, a pane no longer shown)
+    /// or a history walk closed the hidden menu. During a walk the set-aside draft holds the pick so it can't
+    /// affect a recalled prompt. Nobody dismissed the menu, so Enter refuses to let the draft
     /// stand in for it until the user edits the draft (R-51AQN), unless it is the command [`Slash::completed`] sends.
     /// Like the completed command it is kept with the draft (`drafts::PromptDraft::pick`), so a view made again (a
     /// session switch, the pane dropped while the host is lost) opens on it too.
@@ -1455,8 +1455,8 @@ impl Slash {
         Some(Closed::ByUser)
     }
 
-    /// Record `pick`, the row a menu that closed with its anchor showed highlighted, as lost over `draft`
-    /// ([`Slash::lost`]), and drop the highlight, which a closed menu never holds.
+    /// Keep the highlighted row with its draft when the menu closes automatically, either
+    /// with its anchor or as a history walk starts. A closed menu has no highlight of its own.
     pub(crate) fn lose(&mut self, pick: Option<SharedString>, draft: String) {
         self.lost = pick.map(|row| LostPick { row, draft });
         self.highlighted = None;
