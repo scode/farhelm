@@ -7,4 +7,4 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `prompt-history-exit.md` — Keep drafts safe when leaving prompt history
 - [in-flight 808dcd] `direct-agent-delivery-state.md` — Distinguish retries from duplicate messages
 - [in-flight 900585] `failed-restart-cleanup-record.md` — Record cleanup after a failed restart
-- [in-flight 5e4d03] `terminal-test-polling.md` — Share the terminal tests’ polling helper
+- [complete] `terminal-test-polling.md` — Share the terminal tests’ polling helper
