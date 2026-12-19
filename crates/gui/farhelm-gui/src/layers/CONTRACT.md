@@ -1,6 +1,6 @@
 +++
 summary = "The layer manager and notices: the one owner of overlays (dialogs, popovers, menus, approval region, pills, cues, tooltips), the z-order ladder and link-cover check; the notice center (alone posts and withdraws banners and approval cards), the session row bell, the host rail's notices panel and status sounds."
-depends = ["crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/desktop","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/store"]
+depends = ["crates/farhelm-helm-client","crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/desktop","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/store"]
 wire_depends = ["crates/farhelm-helm/src/notices","crates/farhelm-helm/src/ui_channel"]
 implements = ["keyboard-focus","desktop-chrome-and-ui","agent-cli-approvals","terminal-links","file-links","notifications-alerts","notifications-notices","hosts-ui","helm-connection","launcher-flow","templates-quick-launch","session-status-row","open-url-and-tunnels","direct-agents","session-list","session-view","checkouts-trash"]
 
@@ -202,8 +202,8 @@ bell, the host rail's notices panel, status sounds).
 - R-PNXHJ: The banner stack scrolls at half the window's content height; new banners scroll into view without moving
   focus.
 - R-85PA5: Session-row bells, the rail's notices panel and the status chimes are not notice-center surfaces.
-- R-J9MZ8: Every rail notices panel close sends one read mark; a notice that arrived after the last drawn frame stays
-  unread.
+- R-J9MZ8: Closing the rail notices panel sends one read mark if the last drawn list had unread notices, otherwise none.
+  A notice that arrived after that frame stays unread.
 - R-3K871: Clear resolved sends the last drawn list's resolved ids; the helm deletes those still resolved when it acts.
 - R-N4R0V: The trash cleanup notice's actions go through the Trash dialog's own command and guards.
 - R-GJKXH: The session row bell's list draws notification text as peer text and greys resolved entries, leaving them out
@@ -942,8 +942,9 @@ enforced_by: review
 
 ### R-J9MZ8: One read mark per panel close
 
-Beyond R-K4XZ4 (closing marks the last drawn list read): every close sends one read mark. Drawing can include an
-arriving notice before that frame reaches the screen; a notice that arrived after that frame stays unread.
+Beyond R-K4XZ4, one read mark covers all unread notices in the last drawn list. If there are none, the panel sends
+nothing. Drawing can include an arriving notice before that frame reaches the screen; a notice that arrived after that
+frame stays unread.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/rail_notices/tests.rs::every_close_path_marks_only_the_unread_notices_shown,

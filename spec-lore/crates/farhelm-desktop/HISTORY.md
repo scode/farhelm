@@ -4,6 +4,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## The desktop binary
 
+- 2026-12-19 (R-0Q0JE, R-4XSVF, R-GX2M8, R-R41H3, R-359X4, R-H3HCV, R-PH6ZJ): the maintainer confirmed a 30-second limit
+  on macOS and Linux and an actionable startup refusal on lookup failure. Earlier builds kept the inherited PATH on
+  lookup failure or a five-second timeout. Tools outside it stayed unavailable for that run. The old app-wide notice
+  recorded neither the PATH nor the failure cause, so a retained row cannot establish a timeout.
+
 - undated (R-9ET1B): until the GPUI app was wired in, the `farhelm-desktop` binary ran the bootstrap without a window;
   at the spec split it opens the GUI window (`crates/farhelm-desktop/src/lib.rs` calls `farhelm_gui::bootstrap::run`);
   source: I0030.4.

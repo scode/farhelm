@@ -22,7 +22,7 @@
 use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{self, Write};
 use std::os::unix::process::CommandExt as _;
@@ -198,39 +198,19 @@ pub unsafe fn run() -> anyhow::Result<()> {
         .then(farhelm_supervisor::launch::passwd_shell_for_euid)
         .flatten();
     let shell = farhelm_supervisor::launch::resolve_shell_from(env_shell, passwd_shell);
-    let session_start_path = match login_path::lookup(Path::new(&shell), login_path::TIMEOUT) {
-        Ok(path) => {
-            let original = std::env::var_os("PATH");
-            // Recorded before the swap, so a relaunch can hand it on.
-            let _ = INHERITED_PATH.set(original.clone());
-            let inherited = original
-                .unwrap_or_else(|| farhelm_supervisor::service::DEFAULT_SESSION_PATH.into());
-            // SAFETY: per run's contract this is still the only thread.
-            // Logging, forwarding and a successful lookup start no threads
-            // here. Only a timeout can start a reaper, and it keeps PATH.
-            unsafe { std::env::set_var("PATH", path) };
-            Some(inherited)
-        }
-        Err(error) => {
-            match error {
-                login_path::LookupError::Start(error) => {
-                    tracing::warn!(%error, "could not run the interactive login shell to read PATH")
-                }
-                login_path::LookupError::NoPath => {
-                    tracing::warn!("the interactive login shell did not leave a usable PATH")
-                }
-                login_path::LookupError::Timeout => {
-                    tracing::warn!("the interactive login shell did not finish within five seconds")
-                }
-            }
-            None
-        }
-    };
+    let login = login_path::lookup(Path::new(&shell), login_path::TIMEOUT);
+    let original = std::env::var_os("PATH");
     let announcements_path = std::env::var_os(ANNOUNCEMENTS_PATH_ENV);
     let announcements_from_bell =
         announcements_path.as_deref() == Some(OsStr::new(BRICK_ANNOUNCEMENTS_PATH));
     let mut desktop =
-        match DesktopBootstrap::start(session_start_path.as_deref(), announcements_path) {
+        match bootstrap_with_login_path(login, original.as_deref(), |path, session_path| {
+            let _ = INHERITED_PATH.set(original.clone());
+            // SAFETY: per run's contract this is still the only thread.
+            // Only a timeout can start a reaper, and then we never get here.
+            unsafe { std::env::set_var("PATH", path) };
+            DesktopBootstrap::start(session_path, announcements_path)
+        }) {
             Ok(desktop) => desktop,
             Err(error) => refuse_and_exit(&format!("farhelm-desktop: {error:#}")),
         };
@@ -346,6 +326,20 @@ fn readout_feed(
         })
     });
     (first, next)
+}
+
+/// Only a successful lookup can start the desktop. Keep the two paths
+/// distinct (R-C9ZH7) and leave the process-wide swap to the caller so
+/// the startup decision is testable without changing the environment.
+fn bootstrap_with_login_path<T>(
+    login: Result<OsString, login_path::LookupError>,
+    original: Option<&OsStr>,
+    start: impl FnOnce(&OsStr, &OsStr) -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    let path = login.map_err(|error| anyhow::anyhow!("{error}"))?;
+    let session_path =
+        original.unwrap_or_else(|| OsStr::new(farhelm_supervisor::service::DEFAULT_SESSION_PATH));
+    start(&path, session_path)
 }
 
 /// Why this launch must refuse for want of a Wayland session, or `None` when it has one (or is not on Linux).
@@ -526,7 +520,6 @@ fn embedded_helm_args(
     ensure_hosts: Option<PathBuf>,
     ssh_askpass_program: Option<PathBuf>,
     devbuild: bool,
-    login_path_available: bool,
     announcements_path: Option<std::ffi::OsString>,
 ) -> farhelm_helm::HelmArgs {
     farhelm_helm::HelmArgs {
@@ -537,7 +530,8 @@ fn embedded_helm_args(
         port: 0,
         state_dir,
         devbuild,
-        desktop_login_path_available: Some(login_path_available),
+        // A failed lookup never reaches bootstrap (R-PH6ZJ).
+        desktop_login_path_available: Some(true),
         ssh_askpass_program,
         ensure_hosts,
         payload_dir: helm_payload_dir(),
@@ -583,7 +577,7 @@ impl DesktopBootstrap {
     /// A supervisor this launch starts is detached and outlives the app; it
     /// is monitored only until startup is done.
     fn start(
-        session_start_path: Option<&OsStr>,
+        session_start_path: &OsStr,
         announcements_path: Option<std::ffi::OsString>,
     ) -> anyhow::Result<Self> {
         let state_dir = desktop_state_dir()?;
@@ -695,7 +689,6 @@ impl DesktopBootstrap {
         }
         drop(app_lock);
 
-        let login_path_available = session_start_path.is_some();
         let (ready_tx, ready_rx) = mpsc::channel::<farhelm_helm::EmbeddedReady>();
         let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
         let helm_state = state_dir.clone();
@@ -708,7 +701,6 @@ impl DesktopBootstrap {
                         ensure_hosts,
                         Some(farhelm),
                         devbuild,
-                        login_path_available,
                         announcements_path,
                     ),
                     Some(std::sync::Arc::new(|url: &str| {
@@ -1270,10 +1262,8 @@ fn rotated_supervisor_log(state_dir: &Path, kept: File) -> File {
     }
 }
 
-/// The PATH this app instance was started with, set once by [`run`] only when
-/// startup replaced the process PATH with the login shell's. The inner `None`
-/// records a launch that had no PATH at all; an unset cell means startup kept
-/// the inherited PATH, so the process environment already holds it.
+/// Set before [`run`] replaces PATH. An absent PATH must stay absent
+/// on relaunch, even though sessions get a default in that case.
 static INHERITED_PATH: std::sync::OnceLock<Option<std::ffi::OsString>> = std::sync::OnceLock::new();
 
 /// Start the next app instance with the PATH this one was started with.
@@ -1329,9 +1319,9 @@ struct SpawnInputs<'a> {
     /// `absolute`'s file, read before the spawn, for the record.
     program: &'a ProgramFile,
     state_dir: &'a Path,
-    /// The app's PATH before its login shell ran. Only the supervisor's
-    /// session children start from it, since their login shells run again.
-    session_start_path: Option<&'a OsStr>,
+    /// The app's inherited PATH, or `DEFAULT_SESSION_PATH` if absent.
+    /// Only session children start from it, since their login shells run again.
+    session_start_path: &'a OsStr,
 }
 
 impl SpawnInputs<'_> {
@@ -1441,10 +1431,7 @@ impl SpawnInputs<'_> {
             // own: refusing as "replaced by another installation", or never
             // reopening itself.
             .env_remove(bundle::REOPENED_ENV)
-            .env_remove(SESSION_START_PATH_ENV);
-        if let Some(path) = self.session_start_path {
-            command.env(SESSION_START_PATH_ENV, path);
-        }
+            .env(SESSION_START_PATH_ENV, self.session_start_path);
         detach_from_terminal(&mut command);
         let child = command.spawn().with_context(|| {
             format!(
@@ -1851,16 +1838,71 @@ mod tests {
     use std::net::TcpListener;
     use std::time::Instant;
 
+    /// Even the failure paths that never started a shell must stop before
+    /// bootstrap can replace a supervisor. Show a remedy without including
+    /// private paths from a wrapped I/O error. Only a real timeout should
+    /// tell the user that Farhelm waited the full 30 seconds.
+    #[test]
+    fn login_path_failures_refuse_before_bootstrap() {
+        use login_path::LookupError;
+        assert_eq!(login_path::TIMEOUT, Duration::from_secs(30));
+        let other = io::ErrorKind::Other.to_string();
+        for (error, reason) in [
+            (
+                LookupError::Start(io::Error::other("private\nfile")),
+                other.as_str(),
+            ),
+            (
+                LookupError::Start(io::Error::from_raw_os_error(libc::ECHILD)),
+                "os error",
+            ),
+            (LookupError::NoPath, "usable PATH"),
+            (LookupError::Timeout, "wait for input"),
+        ] {
+            let timed_out = matches!(error, LookupError::Timeout);
+            let message =
+                bootstrap_with_login_path::<()>(Err(error), Some(OsStr::new("private")), |_, _| {
+                    panic!("bootstrap ran")
+                })
+                .unwrap_err()
+                .to_string();
+            assert!(message.contains(reason), "{message}");
+            assert_eq!(message.contains("30 seconds"), timed_out, "{message}");
+            assert!(message.contains("reopen Farhelm"), "{message}");
+            assert!(
+                !message.contains("private") && !message.contains('\n'),
+                "{message}"
+            );
+        }
+    }
+
+    /// Sessions run their own login shells. Feeding them the desktop's
+    /// resolved PATH would apply shell startup files twice (R-C9ZH7).
+    #[test]
+    fn login_path_is_for_tools_only() {
+        for original in [Some("/initial"), Some(""), None] {
+            let (tools, sessions) = bootstrap_with_login_path(
+                Ok("/tools".into()),
+                original.map(OsStr::new),
+                |tools, sessions| Ok((tools.to_owned(), sessions.to_owned())),
+            )
+            .unwrap();
+            assert_eq!(tools, "/tools");
+            assert_eq!(
+                sessions,
+                original.unwrap_or(farhelm_supervisor::service::DEFAULT_SESSION_PATH)
+            );
+        }
+    }
+
     /// Restart to update and the missing-version reopen start the next app
     /// instance with this one's environment, so both pass their command
     /// through [`restore_inherited_path`]; otherwise the next instance would
     /// hand the login PATH to a supervisor as the sessions' starting PATH
     /// (R-NGYT5). This checks only the mapping from the recorded value to the
-    /// command's PATH, without touching the test process's environment: a
-    /// launch that kept its PATH changes nothing, a replaced one restores the
-    /// original, and a launch that had no PATH starts the next instance
-    /// without one. That the two relaunch commands call it is not covered
-    /// here.
+    /// command's PATH, without touching the test process's environment.
+    /// Before the swap the command needs no override. After it, even the
+    /// absence of PATH has to be restored.
     #[test]
     fn a_relaunch_gets_the_path_this_instance_was_started_with() {
         let path_of = |command: &Command| {
@@ -1946,14 +1988,8 @@ mod tests {
             .to_string(),
         )
         .unwrap();
-        let mut args = embedded_helm_args(
-            dir.path().join("state"),
-            Some(file),
-            None,
-            false,
-            true,
-            None,
-        );
+        let mut args = embedded_helm_args(dir.path().join("state"), Some(file), None, false, None);
+        assert_eq!(args.desktop_login_path_available, Some(true));
         // A test helm never reaches the release origin, even when this suite runs on a release-versioned build.
         args.check_announcements = false;
         let (ready_tx, ready) = mpsc::channel();
@@ -3107,7 +3143,7 @@ mod tests {
                 absolute: farhelm,
                 program: &program,
                 state_dir: &state,
-                session_start_path: None,
+                session_start_path: OsStr::new("/bin"),
             }
             .check_program_runs()
         };
@@ -3146,7 +3182,7 @@ mod tests {
                 absolute,
                 program: &program,
                 state_dir: &state,
-                session_start_path: None,
+                session_start_path: OsStr::new("/bin"),
             }
             .check_prerequisites()
         };

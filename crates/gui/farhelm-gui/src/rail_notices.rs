@@ -23,11 +23,11 @@
 //!   again, its Close, and keyboard focus leaving it each close it (the layer manager's popover that lets Tab through
 //!   closes when focus leaves it, R-K4XZ4's "leaving the panel with keyboard focus"); Escape, the bell and Close return
 //!   focus to where it was before the panel opened (R-DK175): the bell only if it held focus then.
-//! - **Every close ends in one read mark.** The panel's view goes with its layer, and its release sends
-//!   `POST /api/notices/marks` marking read the unread notices the last frame drew, and nothing else, so a notice that
-//!   arrived after that frame stays unread. It is a keyless send and best effort, as the session bell's mark is: a
-//!   failure is only logged, and the bell stays loud until the panel is next closed (R-K4XZ4: a failed best-effort mark
-//!   may leave it loud until another close).
+//! - **Every close sends at most one read mark** (R-J9MZ8). The panel's view goes with its layer, and if the last frame
+//!   drew any unread notices, its release sends `POST /api/notices/marks` marking read those notices, and nothing else,
+//!   so a notice that arrived after that frame stays unread. It is a keyless send and best effort, as the session
+//!   bell's mark is: a failure is only logged, and the bell stays loud until the panel is next closed (R-K4XZ4: a
+//!   failed best-effort mark may leave it loud until another close).
 //! - **Clear resolved removes only the resolved notices the panel showed**, as a keyless send whose refusal the panel
 //!   shows (R-0GZCQ: a failed clear surfaces like any other operation). The helm pushes the change before it answers.
 //! - **The trash cleanup notice's actions belong to the Trash.** Retry now asks the Trash for one attempt through the
@@ -683,8 +683,8 @@ fn detail_entry(
 /// Draw one record and the actions appropriate to its condition. A trash cleanup notice (`.rail-notice`) shows the host
 /// and what happened, the checkout's repository and last measured size, the reason in red (greyed with the rest once
 /// resolved), when it last failed (to the minute, in the viewer's local time), and for an unresolved notice the promise
-/// of a retry at the host's supervisor restart with Retry now beside Open Trash. A session-limit or desktop startup
-/// notice offers Send feedback. A late Delete carries the host’s cleanup details, and an agent's blocked report
+/// of a retry at the host's supervisor restart with Retry now beside Open Trash. Session limits and historical login
+/// PATH notices offer Send feedback. A late Delete carries the host’s cleanup details, and an agent's blocked report
 /// (`farhelm agent notify`) names its session and host above the agent's reason.
 /// A host the registry does not list is named "Unknown host", as the old panel said;
 /// trash reports keep their original host name while the registry load is pending.
@@ -720,8 +720,8 @@ fn entry(
             return feedback_notice_entry(
                 notice,
                 title,
-                "Programs Farhelm runs (like ssh) fell back to the app's default PATH for this launch.",
-                "This should only happen if an interactive login shell takes more than 5 seconds to start. Please send feedback if you see this.",
+                "On an earlier launch, Farhelm used the PATH it inherited to find tools like ssh.",
+                "Tools outside that PATH may have been unavailable.",
                 button,
                 bell,
                 palette,

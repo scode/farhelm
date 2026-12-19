@@ -341,8 +341,8 @@ pub struct HelmArgs {
     /// Devbuilds seed an unset remote-update choice off before any fleet work starts.
     /// The same remote hosts may be in use from a released app.
     pub devbuild: bool,
-    /// Whether this desktop launch read the login shell PATH. `None` leaves
-    /// the existing notice alone when a helm starts without that observation.
+    /// Only `Some(true)` resolves a historical login PATH notice (R-R41H3).
+    /// A helm without a successful desktop observation leaves it alone.
     pub desktop_login_path_available: Option<bool>,
     /// The version-matched Farhelm CLI that OpenSSH runs as the local helper. Test helms can omit interactive SSH.
     pub ssh_askpass_program: Option<PathBuf>,
@@ -1548,10 +1548,10 @@ async fn serve_with_ready(
             .await
             .context("defaulting remote updates off for a devbuild")?;
     }
-    if let Some(available) = args.desktop_login_path_available
-        && let Err(error) = store.record_desktop_login_path(available).await
+    if args.desktop_login_path_available == Some(true)
+        && let Err(error) = store.resolve_desktop_login_path_notice().await
     {
-        tracing::warn!(%error, "could not record the desktop login PATH notice");
+        tracing::warn!(%error, "could not resolve the desktop login PATH notice");
     }
     // Compiled-in entries are ready for the initial client read. Network
     // announcements can arrive later and publish through the UI feed.
@@ -2101,14 +2101,15 @@ mod tests {
         }
     }
 
-    /// The actual serving startup owns one app-wide PATH condition. A
-    /// standalone helm has no observation and a recurrent failure stays
-    /// quiet after resolution and on later failures while still unresolved.
+    /// Only a successful desktop lookup can settle an older launch's PATH
+    /// notice. Starting the helm must preserve its identity until cleared
+    /// and must never bring the retired warning back.
     #[farhelm_testtrace::test]
     async fn desktop_login_path_notice_tracks_startup_and_resolution() {
-        use crate::notices::{Notice, NoticeContent};
+        use crate::notices::{Notice, NoticeContent, tests::INSERT_HISTORICAL_PATH_NOTICE};
 
-        // Request shutdown at readiness after applying the startup observation.
+        /// Exercise real startup with shutdown already requested so we can
+        /// inspect the committed notice history after serving stops.
         async fn observe(dir: &std::path::Path, available: Option<bool>) -> Vec<Notice> {
             let (ready_tx, ready_rx) = std::sync::mpsc::channel();
             let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
@@ -2144,13 +2145,21 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path();
         assert!(observe(path, Some(true)).await.is_empty());
-        let first = observe(path, Some(false)).await;
+        let store = crate::store::HelmStore::open(&path.join("helm.db"))
+            .await
+            .unwrap();
+        store
+            .connection_for_test()
+            .lock()
+            .execute(INSERT_HISTORICAL_PATH_NOTICE, [])
+            .unwrap();
+        let first = store.notices().await.unwrap().notices;
+        drop(store);
         assert_eq!(first.len(), 1);
         let notice = &first[0];
         assert_eq!(notice.content, NoticeContent::DesktopLoginPathUnavailable);
         assert_eq!(notice.host, None);
         assert!(!notice.read && !notice.resolved);
-        assert_eq!(observe(path, Some(false)).await, first);
         assert_eq!(observe(path, None).await, first);
 
         let resolved = Notice {
@@ -2162,19 +2171,11 @@ mod tests {
             observe(path, Some(true)).await.as_slice(),
             std::slice::from_ref(&resolved)
         );
-        let reopened = Notice {
-            resolved: false,
-            ..resolved.clone()
-        };
-        assert_eq!(
-            observe(path, Some(false)).await.as_slice(),
-            std::slice::from_ref(&reopened)
-        );
-        assert_eq!(observe(path, Some(false)).await, [reopened]);
-        assert_eq!(observe(path, Some(true)).await, [resolved]);
+        // No current desktop sends false, but the API still accepts it.
+        assert_eq!(observe(path, Some(false)).await, [resolved]);
 
-        // The regular Clear resolved command deletes this row. A later
-        // failure must have a new identity and make the bell unread again.
+        // Simulate Clear resolved. Check the stored read bit too, since
+        // the notice reader reports every resolved row as read.
         let store = crate::store::HelmStore::open(&path.join("helm.db"))
             .await
             .unwrap();
@@ -2183,15 +2184,14 @@ mod tests {
                 .connection_for_test()
                 .lock()
                 .execute(
-                    "DELETE FROM notices WHERE id = ?1 AND resolved = 1",
+                    "DELETE FROM notices WHERE id = ?1 AND resolved = 1 AND read = 1",
                     [notice.id],
                 )
                 .unwrap(),
             1
         );
-        let again = observe(path, Some(false)).await;
-        assert_eq!(again.len(), 1);
-        assert!(again[0].id > notice.id && !again[0].read && !again[0].resolved);
+        drop(store);
+        assert!(observe(path, Some(false)).await.is_empty());
     }
 
     /// A second helm on another port refuses before it opens (and so

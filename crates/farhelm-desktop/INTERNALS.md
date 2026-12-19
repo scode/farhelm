@@ -22,13 +22,15 @@ supervisor, the saved window frame, and quit. The window side of the frame is th
   in-process helm restarter.
 - R-GNYSX: After the second-launch check and before any runtime starts, the app runs the sessions' interactive login
   shell to learn the login PATH (a passwd lookup when `$SHELL` is unusable; how the shell runs in detail).
-- R-H3HCV: The login-shell lookup is bounded at five seconds, then SIGKILL to its process group; a failed lookup keeps
-  the inherited PATH and logs a warning.
+- R-H3HCV: The app gives the interactive login shell 30 seconds. On timeout it sends SIGKILL to the shell's process
+  group and reaps the shell in the background if needed. A lookup error, unusable PATH or timeout refuses startup before
+  bootstrap through R-8A7GJ. The refusal gives the reason, remedy and, on timeout, the limit, without shell output or
+  environment contents.
 - R-FG4ZV: The app applies only PATH from the login shell, while it is still single-threaded; that reaches by-name tool
   lookups in the app, the embedded helm and a supervisor it starts.
 - R-NGYT5: Restart to update and the missing-version reopen give the next app instance the PATH this instance inherited.
-- R-PH6ZJ: The app hands its login PATH lookup result to the embedded helm before the helm serves; it reconciles one
-  app-wide notice, which a successful lookup resolves.
+- R-PH6ZJ: Before serving, the embedded helm resolves any login PATH notice left by an earlier desktop version. A helm
+  started without a desktop result leaves it alone. No launch creates or reopens one.
 - R-JG7GH: At startup the app reads its installation's record through its own app folder before it resolves its version.
 - R-QN65Y: If its own version's `farhelm` is gone but the same installation moved on to another version whose program is
   there, the app reopens itself once through a helper, marked with `FARHELM_DESKTOP_REOPENED`.
@@ -128,11 +130,13 @@ enforced_by: test:src/login_path.rs::noisy_startup_preserves_the_shells_path_byt
 
 ### R-H3HCV: The lookup is bounded
 
-After five seconds the app sends SIGKILL to the shell's process group, and reaps the shell in the background if the
-kernel has yet to report its exit.
+The timeout covers the shell wait after the shell selection in R-GNYSX. If the kernel has yet to report the shell's exit
+after SIGKILL, reaping runs in the background. The refusal omits shell output and environment contents.
 
 enforced_by: test:src/login_path.rs::timeout_ends_the_startup_process_group,
-test:src/login_path.rs::distinguishes_a_shell_that_cannot_start_from_one_without_a_path
+test:src/login_path.rs::distinguishes_a_shell_that_cannot_start_from_one_without_a_path,
+test:src/login_path.rs::slow_startup_can_finish_within_the_shell_deadline,
+test:src/lib.rs::login_path_failures_refuse_before_bootstrap
 
 ### R-FG4ZV: Only PATH, applied early
 
@@ -151,8 +155,7 @@ enforced_by: test:src/lib.rs::a_relaunch_gets_the_path_this_instance_was_started
 
 ### R-PH6ZJ: The lookup result and its notice
 
-Beyond R-R41H3 (a later successful lookup resolves the notice): the result reconciles the notice through the same
-condition lifecycle as the session ceilings, and a helm started without a desktop result leaves the notice alone.
+The app reaches the helm only on success (R-H3HCV). Resolution follows R-R41H3 and R-DEVQF.
 
 enforced_by: test:crates/farhelm-helm/src/lib.rs::desktop_login_path_notice_tracks_startup_and_resolution, review
 

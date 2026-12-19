@@ -80,7 +80,8 @@ and feedback-announcements-help parts; the waiting policy and the sender are in 
   host and session and wakes the notices feed; a timely client reply adds nothing to the notice history (an agent
   Delete's notice is still saved even when its reply is timely: R-3SVK0).
 - R-T383X: Marking a late Delete's notice read also resolves it.
-- R-359X4: The login PATH notice has a fixed message and stores no path values; failure details stay in the desktop log.
+- R-359X4: Historical login PATH notices remain readable with a fixed message. The helm stores no PATH values or failure
+  details in them and never creates a new one.
 - R-GFYXA: `GET /api/notices` returns history newest first; `POST /api/notices/marks` needs an explicit action and exact
   IDs, and deletes only resolved rows.
 - R-WBM3M: A failure to save trash observations keeps the host's listing and returns a separate optional `notice_error`;
@@ -180,9 +181,6 @@ read mark is what resolves it.
 enforced_by: test:crates/farhelm-helm/src/notices.rs::a_late_checkout_notice_can_be_cleared_after_it_is_read
 
 ### R-359X4: The login PATH notice holds no paths
-
-The desktop's failed login PATH lookup raises one app-wide notice whose message is fixed: failure details stay in the
-desktop log and no path values are stored in the notice.
 
 enforced_by: review
 
