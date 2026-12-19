@@ -310,10 +310,8 @@ fn server_changed(saved: &str, draft: &str) -> bool {
     }
 }
 
-/// What the waiting switch covers, worded from each built-in agent's [`WaitingAlertSupport`]: an alert follows a
-/// session's Waiting status, which only an agent's own screen reader produces, so the wording comes from the same answer
-/// the supervisor's readers are pinned to rather than from a list kept here (the plan `agent-blocked-notifications`
-/// asked for exactly that, so a new agent cannot be left out or wrongly promised alerts).
+/// Describe the waiting switch from each built-in agent's [`WaitingAlertSupport`]. A separate list here could
+/// miss an agent whose screen reader or protocol has learned to report a new kind of prompt.
 pub(super) fn waiting_agents() -> String {
     let named = |support: WaitingAlertSupport| -> Vec<&'static str> {
         LaunchHarness::BUILT_INS
@@ -1542,35 +1540,17 @@ mod tests {
         assert_eq!(form.save().token.as_deref(), Some(""));
     }
 
-    /// The waiting switch's wording must name exactly the agents whose waits Farhelm can see, from the same answer the
-    /// supervisor's readers are pinned to, and must not promise alerts for an agent read by change counting alone.
-    /// Specified: Claude Code, Codex and Antigravity (ACP) are named for questions and approvals (the ACP variant's
-    /// permission requests are read from its protocol), Muse Code and the TUI Antigravity for the folder-trust
-    /// question only, and Goose, Pi, Cursor and the shells are not named.
+    /// Pin the switch's exact wording so adding a built-in or changing its coverage requires a deliberate
+    /// review of what Settings promises. Codex, Claude Code, Muse Code and Antigravity (ACP) appear in
+    /// `LaunchHarness::BUILT_INS` order for questions and approvals. Only the terminal version of Antigravity
+    /// appears for folder trust alone. Agents that never report Waiting stay unnamed.
     #[test]
     fn the_waiting_switch_names_the_agents_whose_waits_are_read() {
-        let words = waiting_agents();
-        assert!(
-            words.starts_with("Covers questions and approvals in ")
-                && words.contains("Claude Code")
-                && words.contains("Codex")
-                && words.contains("Antigravity (ACP)"),
-            "{words}"
+        assert_eq!(
+            waiting_agents(),
+            "Covers questions and approvals in Codex, Claude Code, Muse Code and Antigravity (ACP). \
+             In Antigravity, only folder-trust prompts. Other agents never show as waiting."
         );
-        assert!(
-            words.contains("In Muse Code and Antigravity, only folder-trust prompts.")
-                || words.contains("In Antigravity and Muse Code, only folder-trust prompts."),
-            "{words}"
-        );
-        let named: Vec<&str> = words
-            .split(|c: char| !c.is_alphanumeric())
-            .filter(|word| !word.is_empty())
-            .collect();
-        for absent in [
-            "Goose", "Pi", "Cursor", "Bash", "Zsh", "OMP", "Grok", "OpenCode",
-        ] {
-            assert!(!named.contains(&absent), "{absent} in {words}");
-        }
     }
 
     /// The blocked switch says which agents Farhelm asks to notify, from the same answer the supervisor's delivery is

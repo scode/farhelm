@@ -140,14 +140,15 @@ test:crates/farhelm-supervisor/src/service/status.rs::the_quiet_sample_threshold
 ### R-9PXZ6: Dedicated readers
 
 The dedicated readers of Claude Code, Codex and Muse recognize what those agents draw (their busy indicators, their
-input prompt at rest, and verified question dialogs, of which Muse's reader knows only workspace trust) and answer from
-that, so an idle agent's own redraws read idle. A screen they recognize as carrying no state (a menu the user opened)
-leaves the previous status in place, and a screen they do not recognize at all falls back to the generic reader
-(R-H041Z). Antigravity (TUI) recognizes the workspace trust question and uses generic activity for other screens.
+input prompt at rest, and verified question and approval dialogs) and answer from that, so an idle agent's own redraws
+read idle. A screen they recognize as carrying no state (a menu the user opened) leaves the previous status in place,
+and a screen they do not recognize at all falls back to the generic reader (R-H041Z). Antigravity (TUI) recognizes the
+workspace trust question and uses generic activity for other screens.
 
 enforced_by: test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::claude_working_line_is_recognized_by_shape,
 test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::codex_composer_is_recognized_by_layout_not_content,
 test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::muse_reader_recognizes_only_a_current_trust_question,
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::muse_dialogs_take_precedence_over_work,
 test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::unrecognized_claude_and_codex_screens_fall_back_to_change_counting,
 test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::antigravity_reads_only_the_current_trust_menu, review
 

@@ -15,8 +15,9 @@ Claude's positional attribution (R-4425D) and pin rules (R-9V221 points at them)
 
 - R-JP4QM: Muse Guarded is `muse --permission-profile :auto-review` (AI reviewer and workspace sandbox); YOLO is
   `muse --yolo` (no approval prompts or sandbox, workspace trusted for the run).
-- R-WY0MX: Muse's screen reader recognizes Working, Thinking, the composer at rest and the workspace-trust question;
-  other screens use generic activity status (known gap in detail).
+- R-WY0MX: Muse's reader recognizes Working, Thinking, Calling tools and the composer at rest. Recognized trust,
+  question and shell approval dialogs read Waiting even during work. The model picker preserves status. Unfamiliar
+  layouts can miss a wait (limits in detail).
 - R-SHZAK: Muse's trust setting adds `--trust-workspace` to agent launches Farhelm composes in any directory; with it
   off, YOLO or Muse's own configuration can still grant trust.
 - R-90Y1P: Muse is subject to the agent-version support rule (R-J5SR4).
@@ -62,13 +63,17 @@ test:crates/farhelm-helm/src/launches.rs::guarded_modes_pin_fresh_and_resume_arg
 
 ### R-WY0MX: What Muse's screen reader recognizes
 
-Working and Thinking are recognized above the composer.
+The work indicator sits above the composer. Only the workspace-trust menu counts for the trust hint. The user opens
+`/model` to change a setting, so its choices are no evidence of a wait.
 
-Known gap: Muse's other in-conversation questions and approval dialogs have not been verified and are not recognized;
-unfamiliar screens show generic activity status.
+Known gap: the verified in-conversation layouts are a single `request_user_input` question with choices and a
+single-stage shell approval with the approval judge off. Other layouts, including any different prompt after automatic
+review, can look idle if the composer is still visible. Screens with no recognized content use generic activity status.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::muse_reader_recognizes_only_a_current_trust_question,
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::muse_dialogs_take_precedence_over_work,
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::muse_model_picker_preserves_status,
 test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::muse_working_indicator_must_sit_above_the_current_composer,
 test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::muse_unrecognized_screens_keep_generic_history
 

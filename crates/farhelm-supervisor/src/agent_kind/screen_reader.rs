@@ -692,15 +692,15 @@ fn is_antigravity_status_row(line: &str) -> bool {
 }
 
 // ---------------------------------------------------------------------
-// Muse Code (observed on 1.4.14)
+// Muse Code (observed on 1.4.14 and 1.5.1)
 // ---------------------------------------------------------------------
 
-/// Muse's explicit turn indicator and ruled composer distinguish work from rest.
+/// Read work, rest and pending questions from Muse's captured controls,
+/// leaving the previous status in place while the model picker is open.
 ///
-/// Both Working and Thinking were captured above the composer during an offline
-/// echo turn. The title is unnecessary: the on-screen instruction carries the
-/// evidence. Trust is the only captured question shape; unfamiliar dialogs keep
-/// change counting rather than borrowing another agent's question vocabulary.
+/// The ruled composer anchors work and rest. A question sits above it and
+/// a shell approval replaces it, both with a spinner still in the title.
+/// Only the startup menu also supplies the workspace-trust hint.
 struct MuseReader;
 
 impl ScreenReader for MuseReader {
@@ -722,14 +722,106 @@ impl ScreenReader for MuseReader {
             return Reading::anchored(ScreenState::Waiting);
         }
         let lines = content_lines(screen.text);
+        if muse_model_picker(&lines) {
+            return Reading::anchored(ScreenState::Unknown);
+        }
         let Some(top_rule) = muse_composer_top(&lines) else {
+            if muse_shell_approval(&lines) {
+                return Reading::anchored(ScreenState::Waiting);
+            }
             return generic_reading(counts);
         };
+        if muse_question(&lines[..top_rule]) {
+            return Reading::anchored(ScreenState::Waiting);
+        }
         if top_rule > 0 && is_muse_working_line(lines[top_rule - 1]) {
             return Reading::anchored(ScreenState::Working);
         }
         Reading::anchored(ScreenState::Idle)
     }
+}
+
+/// The model picker replaces the status footer below the composer. Its
+/// confirm key belongs to a user-opened menu, so it supplies no status.
+fn muse_model_picker(lines: &[&str]) -> bool {
+    let [body @ .., controls] = lines else {
+        return false;
+    };
+    controls.trim() == "↑↓ move · enter confirm · esc go back"
+        && body
+            .windows(2)
+            .any(|pair| is_muse_rule(pair[0]) && pair[1].trim() == "Choose model")
+}
+
+/// A shell approval replaces the composer itself. The caller rules out
+/// the composer first because a draft can quote even the entire menu.
+/// This can miss a real approval when an earlier submitted prompt follows
+/// a horizontal rule and looks like the start of a draft.
+fn muse_shell_approval(lines: &[&str]) -> bool {
+    let [
+        body @ ..,
+        "Change approval defaults in /permissions",
+        bottom,
+        footer,
+    ] = lines
+    else {
+        return false;
+    };
+    if !is_muse_rule(bottom) || !footer.contains(" · ") {
+        return false;
+    }
+    let Some(top) = body.iter().rposition(|line| is_muse_rule(line)) else {
+        return false;
+    };
+    let menu = &body[top + 1..];
+    menu.first() == Some(&"Would you like to run the following command?")
+        && menu
+            .iter()
+            .any(|line| line.ends_with(". Allow this stage once (y)"))
+        && menu
+            .last()
+            .is_some_and(|line| line.ends_with(". Abort the entire command (esc)"))
+}
+
+/// The question tool keeps running while it waits. Require its timer and
+/// the form's last choice and controls just above the composer. A reply
+/// ending in an exact copy of that whole form is indistinguishable here.
+fn muse_question(above_composer: &[&str]) -> bool {
+    let Some(header) = above_composer.iter().rposition(|line| {
+        is_muse_rule(line) || line.starts_with(['❯', '◆']) || line.contains(" Request user input ")
+    }) else {
+        return false;
+    };
+    let Some((_, timer)) = above_composer[header]
+        .split_once(' ')
+        .and_then(|(_, line)| line.strip_prefix("Request user input "))
+        .and_then(|tool| tool.rsplit_once(" — running ("))
+    else {
+        return false;
+    };
+    if !timer.starts_with(|c: char| c.is_ascii_digit()) || !timer.ends_with(')') {
+        return false;
+    }
+
+    // Word wrapping can split both the last choice and the key hints.
+    // Keep the full wording so a fragment alone can't trigger an alert.
+    let form = above_composer[header + 1..]
+        .iter()
+        .flat_map(|line| line.split_whitespace())
+        .collect::<Vec<_>>()
+        .join(" ");
+    form.split_once("⟩ ")
+        .is_some_and(|(_, choice)| choice.starts_with(|c: char| c.is_ascii_digit()))
+        && form.contains("1. ")
+        && form.ends_with(
+            ". Tell Muse what to do instead Type a direct instruction instead of answering. \
+             Enter to select · ↑/↓ to move · Tab for an optional note · Esc to interrupt",
+        )
+}
+
+/// Both the composer and the command approval occupy a ruled box.
+fn is_muse_rule(line: &str) -> bool {
+    !line.is_empty() && line.chars().all(|c| c == '─')
 }
 
 /// Locate Muse's current composer, excluding submitted prompts in the transcript.
@@ -742,13 +834,12 @@ fn muse_composer_top(lines: &[&str]) -> Option<usize> {
     let [.., bottom_rule, footer] = lines else {
         return None;
     };
-    let is_rule = |line: &str| !line.is_empty() && line.chars().all(|c| c == '─');
-    if !is_rule(bottom_rule) || !footer.contains(" · ") {
+    if !is_muse_rule(bottom_rule) || !footer.contains(" · ") {
         return None;
     }
     (1..lines.len() - 2)
         .rev()
-        .find(|&index| lines[index].starts_with('❯') && is_rule(lines[index - 1]))
+        .find(|&index| lines[index].starts_with('❯') && is_muse_rule(lines[index - 1]))
         .map(|index| index - 1)
 }
 
@@ -769,6 +860,7 @@ fn is_muse_working_line(line: &str) -> bool {
     let Some(timer) = rest
         .strip_prefix("Working (")
         .or_else(|| rest.strip_prefix("Thinking ("))
+        .or_else(|| rest.strip_prefix("Calling tools ("))
     else {
         return false;
     };
@@ -1657,6 +1749,90 @@ mod tests {
         let completed = format!("{trust}\nThe workspace is trusted.");
         assert!(!reader.trust_prompt(&completed));
         assert!(!read(AgentKind::Muse, &completed, "").anchored);
+    }
+
+    const MUSE_QUESTION: &str =
+        include_str!("../../tests/fixtures/screens/muse/1.5.1/waiting-question.txt");
+    const MUSE_SHELL: &str =
+        include_str!("../../tests/fixtures/screens/muse/1.5.1/waiting-shell.txt");
+
+    /// The shell approval keeps a busy line that would mean work above a
+    /// composer. The question form occupies that slot with its controls.
+    /// Both waits should trigger alerts without a workspace-trust hint.
+    #[test]
+    fn muse_dialogs_take_precedence_over_work() {
+        let reader = reader_for(AgentKind::Muse);
+        let idle = include_str!("../../tests/fixtures/screens/muse/1.5.1/idle-new.txt");
+        let (_, composer) = idle.split_once("\n─").expect("idle top rule");
+        let busy = MUSE_SHELL
+            .lines()
+            .find(|line| line.contains("Calling tools ("))
+            .expect("approval still shows its tool call");
+        let working = format!("{busy}\n─{composer}");
+        assert_eq!(
+            read(AgentKind::Muse, &working, ""),
+            Reading::anchored(ScreenState::Working)
+        );
+        for dialog in [MUSE_QUESTION, MUSE_SHELL] {
+            assert!(!reader.trust_prompt(dialog));
+            assert_eq!(
+                read(AgentKind::Muse, dialog, ""),
+                Reading::anchored(ScreenState::Waiting)
+            );
+        }
+    }
+
+    /// Row breaks alone shouldn't hide a pending question. Conversely, the
+    /// same controls quoted below a finished tool don't ask for an answer.
+    #[test]
+    fn muse_question_allows_wrapped_controls_but_requires_a_running_tool() {
+        let wrapped = MUSE_QUESTION
+            .replace("direct instruction", "direct\n    instruction")
+            .replace("Tab for", "Tab\n  for");
+        assert!(wrapped.contains("direct\n    instruction") && wrapped.contains("Tab\n  for"));
+        assert_eq!(
+            read(AgentKind::Muse, &wrapped, ""),
+            Reading::anchored(ScreenState::Waiting)
+        );
+        let finished = wrapped.replace(" — running (", " — finished (");
+        assert_ne!(finished, wrapped);
+        assert_eq!(
+            read(AgentKind::Muse, &finished, ""),
+            Reading::anchored(ScreenState::Idle)
+        );
+    }
+
+    /// Opening /model should preserve the previous status even though the
+    /// menu asks the user to confirm a choice and the composer stays visible.
+    #[test]
+    fn muse_model_picker_preserves_status() {
+        let picker = include_str!("../../tests/fixtures/screens/muse/1.5.1/unknown-model.txt");
+        assert!(!reader_for(AgentKind::Muse).trust_prompt(picker));
+        assert_eq!(
+            read(AgentKind::Muse, picker, ""),
+            Reading::anchored(ScreenState::Unknown)
+        );
+    }
+
+    /// Quoting the controls in a reply or a multiline draft must leave the
+    /// session idle. Use the real dialog wording, including its last key hint.
+    #[test]
+    fn muse_dialog_text_in_transcript_or_draft_is_not_waiting() {
+        let idle = include_str!("../../tests/fixtures/screens/muse/1.5.1/idle-new.txt");
+        let (above, below) = idle.split_once("\n❯\n").expect("idle composer");
+        let (_, composer) = idle.split_once("\n─").expect("idle top rule");
+        let (question, _) = MUSE_QUESTION.split_once("\n─").expect("composer top");
+        let (approval, _) = MUSE_SHELL.rsplit_once("\n─").expect("approval bottom");
+        for quoted in [question, approval] {
+            let transcript = format!("{quoted}\n◆ That was the dialog.\n─{composer}");
+            let draft = format!("{above}\n❯ Explain this dialog\n{quoted}\n{below}");
+            for text in [transcript, draft] {
+                assert_eq!(
+                    read(AgentKind::Muse, &text, ""),
+                    Reading::anchored(ScreenState::Idle)
+                );
+            }
+        }
     }
 
     /// Working-shaped text in the transcript or an unsent draft is not a turn

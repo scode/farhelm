@@ -78,15 +78,15 @@ until the harness crate exists.
   readers do not ask for the title.
 - R-B2YZD: In the dedicated readers a waiting prompt wins over a busy indicator, and a recognized screen with no state
   reads "can't tell" so the previous reading stands.
-- R-H5FRR: Muse's reader anchors idle on its composer and footer, working on an adjacent Working or Thinking line, and
-  waiting on its trust menu first (accepted gap in detail).
+- R-H5FRR: Muse's recognized trust, question and shell approval menus read Waiting ahead of work and rest. The model
+  picker reads Unknown. Unfamiliar layouts and text indistinguishable from a dialog or draft can mislead the reader
+  (accepted gaps in detail).
 - R-554ZY: The dedicated readers' rules are held to real screens captured from the vendors' current releases, except
-  four layouts seen in drift runs and held to hand-written screens until each layout is captured (accepted gap in
-  detail).
+  layouts no capture shows yet, held to hand-made or assembled screens until captured (accepted gap; cases in detail).
 - R-A47QM: Reader rules are tested against captures under `crates/farhelm-supervisor/tests/fixtures/screens/`,
   re-captured in a real terminal host; captures made in tmux before November 2026 stay.
-- R-JBW6Q: The older Muse trust-only fixtures stay as trust-question evidence; the 1.4.14 directory also holds working
-  and idle captures.
+- R-JBW6Q: Keep Muse 1.4.10-R6427.1 as trust-question evidence. Both 1.4.14 and 1.5.1 cover trust, work and rest. The
+  1.5.1 captures also cover a shell approval, a question and the model picker.
 - R-4RG51: Permission-footer grids live under `crates/farhelm-supervisor/tests/fixtures/status-lines/`, apart from the
   activity fixtures, each with its vendor version and capture date.
 
@@ -386,7 +386,8 @@ test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::claude_trust_pro
   (`waiting-derived-trust-quit`, derived from that capture), and the Back menu as a live drift run saw it on 0.175.0,
   whose footer adds `^c quit`. The Back choice requires `esc back`, optionally followed by `^c quit`, and Quit requires
   `esc quit`.
-- Muse uses its captured 1.4.10-R6427.1 and 1.4.14 startup trust menus.
+- Muse uses its 1.4.10-R6427.1, 1.4.14 and 1.5.1 startup trust menus. Only the workspace question with its trust and
+  quit choices and current footer counts. An in-conversation wait gives no trust evidence.
 - Antigravity uses its captured 1.5.13 trust menu and its current confirmation footer. The model and effort may share
   the footer's row or, as a live drift run saw on 1.5.27, sit alone on an indented row below it. Accepted gap: any
   indented `<text> · <text>` row that is the last row below an otherwise intact trust menu, with only blank rows between
@@ -464,38 +465,65 @@ review
 
 ### R-H5FRR: Muse's reader
 
-Beyond R-WY0MX: the reader is based on manually captured 1.4.14 screens. A ruled `❯` composer followed by its
-model/workspace footer anchors idle; an adjacent `Working (… · esc to interrupt)` or `Thinking (… · esc to interrupt)`
-line above it anchors working. The timer begins with an ASCII digit; the animated glyph, provider, workspace and
-permission label are not fixed. The current workspace-trust menu anchors waiting and takes precedence over work. Unknown
-screens use generic change counting; neither hook events nor the terminal title supplies Muse status.
+Beyond R-WY0MX, the anchors come from the screens in R-JBW6Q. A ruled `❯` composer followed by its model/workspace
+footer anchors idle. Immediately above it, `Working`, `Thinking` or `Calling tools` followed by `(… · esc to interrupt)`
+anchors working. The timer begins with an ASCII digit. The animated glyph, provider, workspace and permission label are
+not fixed.
 
-Accepted gap: no Muse in-conversation question or approval dialog has been verified.
+The current workspace-trust menu (R-PQ813) and two dialogs captured on 1.5.1 anchor Waiting even while a tool shows as
+running. Their position matters because the transcript and an unsent draft can repeat dialog text.
+
+- A `Request user input` form shows a running timer and a selected numbered choice. Its final choice
+  (`Tell Muse what to do instead`) and the select, move, note and interrupt key hints sit immediately above the
+  composer. Word breaks between rows in that choice and the hints still count if the full wording survives.
+- The shell confirmation replaces the composer. Its command question, allow and abort choices and `/permissions` hint
+  occupy the last ruled box above the status footer.
+
+The `Choose model` menu with its move, confirm and go-back footer anchors Unknown (R-B2YZD). Unrecognized screens use
+generic change counting. Neither hook events nor the terminal title supplies Muse status.
+
+Accepted gaps:
+
+- The captures cover one question with choices and a single-stage shell command with the approval judge off. Free-text
+  and multi-question forms, multi-stage commands, edit approvals and escalations from `:auto-review` are unverified. A
+  question can read Idle if the header wraps or the choices or key hints are clipped.
+- A transcript ending with the same running question and controls immediately above the composer can read Waiting.
+  Conversely, a draft quoting the shell menu should stay idle. A submitted prompt just below a horizontal rule can look
+  like the start of such a draft and hide a real shell approval.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::muse_working_indicator_must_sit_above_the_current_composer,
 test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::muse_reader_recognizes_only_a_current_trust_question,
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::muse_dialogs_take_precedence_over_work,
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::muse_question_allows_wrapped_controls_but_requires_a_running_tool,
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::muse_model_picker_preserves_status,
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::muse_dialog_text_in_transcript_or_draft_is_not_waiting,
 test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::muse_unrecognized_screens_keep_generic_history,
 test:crates/farhelm-supervisor/src/agent_kind/screen_fixtures.rs::screen_fixtures_read_as_the_state_they_were_captured_in
 
 ### R-554ZY: Readers are held to real screens
 
-The capture procedure is `docs/agent-screen-fixtures.md`.
+For the capture procedure, see R-A47QM.
 
-The captures predate four layouts. Until a capture covers each one, its unit test uses a screen reconstructed from the
-live drift run. Claude Code 2.1.341 showed a new model-picker footer (R-B2YZD) and a finished turn with the old
-background wait still above the reply and turn-end line (R-SGKRV). Codex 0.175.0 showed a trust footer with `^c quit`,
-and Antigravity 1.5.27 showed model and effort on their own row below the trust menu (both R-PQ813).
+Some layouts have no capture of their own. Until a capture covers each one, its tests use a hand-made screen: a
+`*-derived-*` fixture (`docs/agent-screen-fixtures.md`), or a screen written or assembled in a unit test. Four such
+layouts were seen in live drift runs, and their screens are reconstructed from those runs. Claude Code 2.1.341 showed a
+new model-picker footer (R-B2YZD) and a finished turn with the old background wait still above the reply and turn-end
+line (R-SGKRV). Codex 0.175.0 showed a trust footer with `^c quit`, and Antigravity 1.5.27 showed model and effort on
+their own row below the trust menu (both R-PQ813). Muse 1.5.1's `Calling tools` line was captured only above a shell
+approval (R-H5FRR); its Working test places that captured line above the captured idle composer. Claude's
+`running Stop hook · ` timer prefix (R-SGKRV) and Muse question controls broken across rows (R-H5FRR) are tested only on
+hand-written or edited screens.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/agent_kind/screen_fixtures.rs::screen_fixtures_read_as_the_state_they_were_captured_in
 
 ### R-A47QM: The screen fixtures
 
-`scripts/capture-agent-screens.py` re-captures the fixtures from the installed agents, each run in a real terminal host
-with the environment a supervisor gives an agent and the supervisor's emulator answering its queries (the hidden
-`farhelm internal agent-screen`; the procedure is `docs/agent-screen-fixtures.md`). Versions captured before November
-2026 come from a tmux pane and stay.
+`scripts/capture-agent-screens.py` re-captures Claude Code and Codex screens as described in
+`docs/agent-screen-fixtures.md`. Muse screens are captured by hand with `scripts/agent-tui.py`. Both run the agent in a
+real terminal host with the environment a supervisor gives an agent and the supervisor's emulator answering its queries.
+Versions captured before November 2026 come from a tmux pane and stay.
 
 Why: agents in terminal hosts started before 0.36.0 still have the tmux environment that draws those screens.
 

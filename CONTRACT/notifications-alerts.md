@@ -18,8 +18,8 @@ agent-integration part; the notice bell is in the notifications-notices part.
   default on except turn finished.
 - R-EPBN2: **Sounds** has four switches saving separate helm preferences, each row with its own play button.
 - R-XJ4F9: The sound switches are helm preferences shared by every client, not per-device settings.
-- R-E7RV8: Only Claude, Codex and Antigravity (ACP) report Waiting generally; Muse and Antigravity (TUI) report it for
-  workspace trust only and may show Idle while awaiting an answer (accepted).
+- R-E7RV8: Only Claude, Codex, Muse and Antigravity (ACP) report Waiting generally (Muse layout limits in R-WY0MX).
+  Antigravity (TUI) reports it for workspace trust only and may show Idle while awaiting an answer (accepted).
 - R-KTGQA: The open session stays quiet while its window is active.
 - R-J5VZS: Initial session and approval state is silent; status sounds follow the sidebar's host selector and filters,
   and changing that view silently records statuses.
@@ -127,14 +127,15 @@ enforced_by: test:crates/gui/farhelm-gui/src/sounds/owner/tests.rs::the_switches
 
 ### R-E7RV8: Which agents can trigger the waiting sound
 
-Claude and Codex report Waiting. Antigravity (ACP) reports Waiting exactly while it asks a permission question over its
-protocol (R-CGZ9J). Muse and Antigravity (TUI) report Waiting for the workspace trust question only.
+Claude, Codex and Muse report Waiting for recognized questions and approvals (R-9PXZ6, R-WY0MX). Antigravity (ACP)
+reports Waiting exactly while it asks a permission question over its protocol (R-CGZ9J).
 
-Accepted gap: Muse and Antigravity (TUI) can show Idle while waiting for an answer to an in-conversation question, so
-that wait plays no waiting sound. Which screens each agent's reader recognizes is in the agent-integration part
-(R-FN3KM).
+Accepted gap: Antigravity (TUI) reports Waiting only for workspace trust (R-FN3KM). It can show Idle while waiting for
+an answer to an in-conversation question, so that wait plays no waiting sound.
 
-enforced_by: review
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/screen_fixtures.rs::waiting_alert_support_matches_the_captured_waiting_screens,
+review
 
 ### R-KTGQA: The open session stays quiet
 

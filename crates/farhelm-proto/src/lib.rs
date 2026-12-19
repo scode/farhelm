@@ -2011,15 +2011,12 @@ crate::enum_with_all! {
     }
 }
 
-/// Which of an agent's waits Farhelm can see on its screen, and so can send a waiting-for-answer alert for
-/// ([`AgentKind::waiting_alert_support`]).
+/// Which prompts can put a session in Waiting and trigger a waiting-for-answer alert.
 ///
-/// A waiting alert follows a session's Waiting status, which only an agent-specific screen reader can produce; a kind
-/// read by change counting alone never reads Waiting, so it never alerts. Settings words its waiting switch's
-/// supported agents from this, so the list cannot drift from what the readers do.
+/// Settings uses [`AgentKind::waiting_alert_support`] to group agents by prompt coverage (R-GY219).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaitingAlertSupport {
-    /// Questions, permission requests and other approvals the agent asks on its screen.
+    /// In-conversation questions or approval requests, including permission requests over a direct agent's protocol.
     QuestionsAndApprovals,
     /// Only the agent's startup workspace-trust question.
     WorkspaceTrustOnly,
@@ -2091,18 +2088,18 @@ impl AgentKind {
         }
     }
 
-    /// Which waits of this agent the supervisor's screen reader reports as Waiting, and so which waiting-for-answer
-    /// alerts it can get. The supervisor's captured-screen tests pin this against its readers
-    /// (`agent_kind::screen_fixtures`), so a reader that learns a new kind of question fails until this says so.
+    /// Which prompts Settings can list for this agent (R-GY219). The supervisor's
+    /// `agent_kind::screen_fixtures` tests compare this answer with captured waits
+    /// so the list keeps up when a reader learns a new prompt.
     #[warn(clippy::wildcard_enum_match_arm)]
     pub const fn waiting_alert_support(self) -> WaitingAlertSupport {
         match self {
             // Antigravity (ACP)'s waits are the protocol's own permission requests, read exactly rather than from
             // its screen.
-            Self::Claude | Self::Codex | Self::AntigravityAcp => {
+            Self::Claude | Self::Codex | Self::Muse | Self::AntigravityAcp => {
                 WaitingAlertSupport::QuestionsAndApprovals
             }
-            Self::Muse | Self::Antigravity => WaitingAlertSupport::WorkspaceTrustOnly,
+            Self::Antigravity => WaitingAlertSupport::WorkspaceTrustOnly,
             Self::Goose | Self::Pi | Self::Omp | Self::Grok | Self::Custom | Self::Generic => {
                 WaitingAlertSupport::None
             }

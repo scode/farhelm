@@ -1,0 +1,42 @@
+
+  Muse Code 1.5.1
+
+  Skills: 48 loaded · 1 warning (ctrl+o to expand)
+
+❯ Use request_user_input now to ask me to choose between blue and green. Do not use any other tools.
+
+◇ Thinking (0s · esc to interrupt)
+
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  muse-ember-1.1 · xhigh · /tmp/fhc-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/dialogs · Launch overrides
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

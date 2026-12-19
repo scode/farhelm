@@ -57,7 +57,9 @@
 //!   silent-hook warning. The helm's `agent_requests::agent_label` chooses
 //!   the closed-vocabulary label agents see in session listings.
 //!   Muse shares Claude's positional capture and has its own screen reader
-//!   for work, rest and workspace trust.
+//!   for work, rest, workspace trust, questions, shell approvals and the
+//!   model picker. `AgentKind::waiting_alert_support` in the proto crate
+//!   tells Settings which waits each integration can report.
 //! - **When Restart becomes available.** `AgentKind::display_name` and
 //!   `AgentKind::restart_readiness` in the `farhelm-proto` crate root: the
 //!   agent's name for people and the moment it normally reports a
