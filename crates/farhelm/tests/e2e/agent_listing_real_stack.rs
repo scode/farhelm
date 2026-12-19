@@ -561,7 +561,7 @@ async fn browser_link_cli_waits_without_fencing_and_reports_each_answer() {
 /// would, and return its stdout — the lifecycle verbs' extra positional and
 /// `--session` arguments fit the same `args` slice `hosts`/`sessions` pass
 /// as a single element.
-async fn agent_command_args(
+pub(crate) async fn agent_command_args(
     args: &[&str],
     session: &str,
     token: &str,
@@ -1687,7 +1687,7 @@ pub(crate) async fn await_local_host(client: &reqwest::Client, base: &str) {
 /// at once, with no GUI connected), and the agent YOLO rule would refuse every
 /// command launch. Turning the real settings on, rather than any bypass, keeps
 /// the production path under test (the plan's R4).
-async fn allow_agents_without_asking(client: &reqwest::Client, base: &str) {
+pub(crate) async fn allow_agents_without_asking(client: &reqwest::Client, base: &str) {
     let hosts = get_json(client, &format!("{base}/api/hosts")).await;
     let local = hosts["hosts"]
         .as_array()

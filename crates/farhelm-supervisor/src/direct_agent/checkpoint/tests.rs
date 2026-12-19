@@ -678,7 +678,7 @@ fn format_three_blobs_match_the_golden_fixtures() {
 /// Specified: [`check_adopted`] for format 4's fixtures in `v4/`, including
 /// an accepted switch. The blob this build writes for each state
 /// is in format 4, with the same body as its golden outside
-/// [`STREAM_TYPED`].
+/// [`STREAM_TYPED`] and the separately pinned switch position.
 #[test]
 fn format_four_blobs_match_the_golden_fixtures() {
     let written = v4_fixtures();
@@ -686,7 +686,14 @@ fn format_four_blobs_match_the_golden_fixtures() {
     let goldens = check_adopted(FORMAT_V4, &names);
     for ((name, blob), (_, golden)) in written.into_iter().zip(goldens) {
         let (written_header, written_body) = frozen_part(&blob);
-        let (_, golden_body) = frozen_part(&golden);
+        let (_, mut golden_body) = frozen_part(&golden);
+        if name == "switched" {
+            // The original format 4 fixture predates the optional reply
+            // position. Keep adopting it at zero. The scripted switch
+            // above ends at byte 329, so pin that encoding too.
+            assert!(golden_body["driver"].get("accepted_at").is_none());
+            golden_body["driver"]["accepted_at"] = json!(329);
+        }
         assert_eq!(
             written_header,
             header(FORMAT_V4),

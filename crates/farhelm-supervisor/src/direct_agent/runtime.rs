@@ -619,6 +619,10 @@ pub(crate) struct Core {
     /// the clear in the old conversation (R-BWGME). Not checkpointed: a
     /// core rebuilt from a checkpoint holding the step has it saved.
     unsaved_opening: Option<u64>,
+    /// A switch may have settled just before the clear, between ticks.
+    /// Keep it available even if setup fails or replaces it with a
+    /// fallback before the opening's checkpoint is acknowledged.
+    before_clear: Option<DirectConfigOverrides>,
     /// The agent's output is deferred at `offset` (module docs, "Deferring
     /// the agent's output"): the host's output, gap, exit and stream-closed
     /// records are ignored until [`Self::resume_output`], and viewers'
@@ -700,6 +704,7 @@ impl Core {
             unsaved_queue_change: None,
             repeat_recovery_warnings: Vec::new(),
             unsaved_opening: None,
+            before_clear: None,
             deferred: false,
         };
         core.told_phase = core.direct_agent_phase();
@@ -737,6 +742,7 @@ impl Core {
             run_id: None,
             plan: restored.plan,
             protocol,
+            before_clear: driver.prior_choices(),
             driver,
             transcript: Transcript::from_events(restored.transcript, restored.earlier_omitted),
             set_aside: restored
@@ -1029,7 +1035,10 @@ impl Core {
         }
         self.last_activity_ms = self.last_activity_ms.max(now_ms);
         let mut out = Effects::default();
-        self.driver.on_line(line, &self.plan, now_ms, &mut out);
+        // A single host record can contain several replies. Each needs
+        // its own position, stable even if replay splits the record.
+        self.driver
+            .on_line(line, &self.plan, now_ms, &mut out, self.offset);
         self.apply(out, now_ms);
     }
 
@@ -1435,6 +1444,13 @@ impl Core {
                 return Err("the prompt is too large".to_string());
             }
         }
+        // A second clear while the first is pending must not replace
+        // the last publishable pair with provisional settings.
+        if matches!(input, DirectAgentInput::NewConversation)
+            && let Some(pair) = self.settled_config_overrides()
+        {
+            self.before_clear = Some(pair);
+        }
         let mut out = Effects::default();
         self.driver.on_input(input, &self.plan, now_ms, &mut out)?;
         self.apply(out, now_ms);
@@ -1559,6 +1575,10 @@ impl Core {
         }
         if self.unsaved_opening.is_some_and(|seq| seq < mark) {
             self.unsaved_opening = None;
+            // Another clear can begin before this acknowledgement.
+            // Its prior pair now includes any fallback from the first
+            // clear. In Ready the ordinary accessor takes over instead.
+            self.before_clear = self.driver.prior_choices();
         }
     }
 
@@ -2628,6 +2648,10 @@ pub(crate) struct DirectAgentHandle {
     /// The conversation the session last tried to commit from this runtime's
     /// report ([`Self::first_commit_attempt`]).
     commit_attempted: Arc<Mutex<Option<String>>>,
+    /// Last pair and acceptance position handled by this runtime. The
+    /// ticker and Restart sample different clones of the handle, so
+    /// the cache belongs to both.
+    committed_config_overrides: Arc<Mutex<Option<DirectConfigOverrides>>>,
     /// Set by [`Self::close_for_stop`]: this runtime was closed only because
     /// an orderly supervisor stop had begun, not because its launch failed
     /// or its session was deleted. Shared without the runtime, so the
@@ -2694,6 +2718,7 @@ impl DirectAgentHandle {
             _closer: Arc::new(CloseOnDrop(Arc::clone(&shared))),
             shared,
             commit_attempted: Arc::new(Mutex::new(None)),
+            committed_config_overrides: Arc::default(),
             stop_closed: Arc::default(),
         }
     }
@@ -2726,6 +2751,7 @@ impl DirectAgentHandle {
             _closer: Arc::new(CloseOnDrop(Arc::clone(&shared))),
             shared,
             commit_attempted: Arc::new(Mutex::new(None)),
+            committed_config_overrides: Arc::default(),
             stop_closed: Arc::default(),
         }
     }
@@ -2742,11 +2768,25 @@ impl DirectAgentHandle {
     /// Only the published core can supply settings for Restart. During
     /// adoption the checkpoint can be behind a switch already committed
     /// to the store, so `serve` keeps the recovering core private until
-    /// catch-up. A missing value leaves any stored settings in place.
-    #[cfg_attr(not(test), allow(dead_code))] // Used by the service in the next change.
+    /// catch-up. A gap can still hide that switch, so the store also
+    /// compares acceptance positions. A missing value leaves any stored
+    /// settings in place.
     pub(crate) fn settled_config_overrides(&self) -> Option<DirectConfigOverrides> {
         let state = self.shared.state.lock().expect("direct agent state lock");
-        state.core.as_ref()?.settled_config_overrides()
+        let core = state.core.as_ref()?;
+        core.settled_config_overrides()
+            .or_else(|| core.before_clear.clone())
+    }
+
+    /// The capture claim serializes writers across the store call. Drop
+    /// this guard before awaiting that call and update the cache only
+    /// after success so a failed write stays eligible for retry.
+    pub(crate) fn committed_config_overrides(
+        &self,
+    ) -> std::sync::MutexGuard<'_, Option<DirectConfigOverrides>> {
+        self.committed_config_overrides
+            .lock()
+            .expect("direct agent config commit lock")
     }
 
     /// Whether `conversation` is a value the session has not yet tried to
@@ -3734,6 +3774,13 @@ async fn serve(
             restored.driver.clone(),
             super::QueuedPromptIds::process(),
         )?;
+        // Only the host supplies the checkpoint offset. Accepting a
+        // position beyond it could fence out genuine later switches.
+        if driver.config_accepted_at() > offset {
+            return Err(Unreadable::Bound(
+                "the saved model and effort settings are newer than the checkpoint".into(),
+            ));
+        }
         Ok::<_, Unreadable>(Core::restore(restored, offset, driver, protocol))
     })
     .await;

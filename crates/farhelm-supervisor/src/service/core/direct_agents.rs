@@ -44,7 +44,8 @@
 //! conversation), and nothing else. Activity time moves on every line the
 //! agent prints, and a hint per line would refresh every helm continuously.
 //! The ticker dates activity and commits the conversation the agent reported
-//! (`service::ticker`), as it does for terminals.
+//! (`service::ticker`), as it does for terminals. It also saves the settled
+//! model and effort for plain Restart. Those don't show in the listing.
 //!
 //! # Orderly stop
 //!
@@ -1332,6 +1333,9 @@ pub(super) struct SpawnedDirect {
 /// command: the conversation to continue, the first prompt and the
 /// instructions, plus the transcript a Restart carries.
 pub(super) struct DirectStart {
+    /// Only a plain Restart can carry a saved pair. A missing choice
+    /// within the pair leaves that setting to the agent.
+    pub(super) config_overrides: Option<crate::store::DirectConfigOverrides>,
     pub(super) conversation: Option<String>,
     pub(super) initial_prompt: Option<String>,
     pub(super) extra_instructions: Option<String>,
@@ -1444,18 +1448,29 @@ impl Supervisor {
             )
             .await
             .map_err(HostSpawnFailure::Spec)?;
-        let plan =
-            LaunchPlan {
-                exact_config_overrides: false,
-                cwd: cwd.clone(),
-                conversation: start.conversation,
-                model: selection
+        // A saved pair replaces both launch selectors. Falling back one
+        // field at a time would resurrect the launch's effort after a
+        // switch to a model with no effort option.
+        let (model, effort, exact_config_overrides) = match start.config_overrides {
+            Some(saved) => (saved.model, saved.effort, true),
+            None => (
+                selection
                     .as_ref()
                     .and_then(|selection| selection.model.clone()),
-                effort: selection
+                selection
                     .as_ref()
                     .and_then(|selection| selection.effort.as_ref())
                     .map(|effort| effort.as_cli_arg().to_string()),
+                false,
+            ),
+        };
+        let plan =
+            LaunchPlan {
+                cwd: cwd.clone(),
+                conversation: start.conversation,
+                model,
+                effort,
+                exact_config_overrides,
                 // Guarded unless the launch asked for YOLO, which its command
                 // line carries as the agent's own flag.
                 guarded: selection.as_ref().is_none_or(|selection| {
@@ -2962,6 +2977,73 @@ impl Supervisor {
         }
     }
 
+    /// Save a newly reported acceptance silently since nothing in the
+    /// listing changes. Restart passes its lifecycle claim. The ticker
+    /// tries to claim only when something changed. As with conversation
+    /// capture, the sample can be obsolete by the time we own the claim.
+    ///
+    /// No sample leaves the stored pair alone. A failed write must
+    /// reach Restart before it stops the only agent that knows the pair.
+    pub(crate) async fn commit_direct_config_overrides(
+        &self,
+        entry: &SessionEntry,
+        lifecycle: Option<&super::KeyedGuard>,
+    ) -> anyhow::Result<()> {
+        let Some(direct) = entry.direct.as_ref() else {
+            return Ok(());
+        };
+        let changed = || {
+            direct
+                .settled_config_overrides()
+                .filter(|pair| direct.committed_config_overrides().as_ref() != Some(pair))
+        };
+        if !self.may_record() || changed().is_none() {
+            return Ok(());
+        }
+        let id = &entry.info.id;
+        // The old agent can still take input during the settle. Don't
+        // let the ticker change Restart's decision under it. If Restart
+        // refuses, the next pass will pick up the switch. Tab attaches
+        // can have to retry while the claim is held, so check for a
+        // changed pair before taking it.
+        let _ticker_claim = if lifecycle.is_none() {
+            let Some(claim) = self.lifecycle_locks.try_claim(id) else {
+                return Ok(());
+            };
+            Some(claim)
+        } else {
+            None
+        };
+        let _capture_claim = self.claim_capture_for_report(id).await;
+        let Some(pair) = changed() else {
+            return Ok(());
+        };
+        self.store
+            .record_direct_config_overrides(id, entry.generation, &pair)
+            .await?;
+        *direct.committed_config_overrides() = Some(pair);
+        Ok(())
+    }
+
+    /// Read the row independently of the runtime and its commit cache.
+    /// Listings deliberately expose only launch settings, so they cannot
+    /// tell a test what a plain Restart after a reboot would use.
+    #[cfg(any(test, feature = "test-seams"))]
+    pub fn saved_direct_config_for_test(
+        &self,
+        id: &str,
+    ) -> Option<crate::store::DirectConfigOverrides> {
+        let json: Option<String> = rusqlite::Connection::open(self.state_dir.join("supervisor.db"))
+            .expect("open supervisor.db")
+            .query_row(
+                "SELECT direct_config_overrides FROM sessions WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .expect("the session exists");
+        json.map(|value| serde_json::from_str(&value).expect("stored model and effort"))
+    }
+
     /// Commit `conversation`, the identity session `entry`'s direct agent
     /// reported over its protocol, as the session's captured conversation:
     /// what Restart resumes (R-H4XZZ). The same generation-fenced write and
@@ -3039,6 +3121,10 @@ impl Supervisor {
     /// ([`continues_none_refusal`]); a Restart with another launch resumes the
     /// kept capture, or the conversation it names.
     ///
+    /// Plain Restart uses any model and effort saved before settling the
+    /// old hosts. Submitting Restart with clears those choices even if the
+    /// launch is unchanged. A definitive abort restores them with the run.
+    ///
     /// `restart_with` may replace the launch with another direct agent
     /// launch; a switch between a direct agent and a terminal agent is
     /// refused, since the two run in different hosts and resume in
@@ -3105,7 +3191,7 @@ impl Supervisor {
     ) -> anyhow::Result<farhelm_proto::SessionInfo> {
         use super::{ErrorKind, RequestError};
         let id = entry.info.id.clone();
-        let launch = restart_with.unwrap_or_else(|| entry.info.launch.clone());
+        let launch = restart_with.as_ref().unwrap_or(&entry.info.launch);
         if !runs_direct(entry.snapshot.kind) || !runs_direct(launch.agent_kind()) {
             return Err(RequestError::new(
                 ErrorKind::Conflict,
@@ -3366,7 +3452,7 @@ impl Supervisor {
             .into());
         }
 
-        let replacement = (launch != entry.info.launch).then_some(&launch);
+        // Even submitting the identical launch clears the saved choices.
         let claim = self
             .store
             .begin_relaunch_named(
@@ -3378,7 +3464,7 @@ impl Supervisor {
                 self.scope_selected(&id).await,
                 false,
                 Some(crate::store::TerminalKind::AgentHost),
-                replacement,
+                restart_with.as_ref(),
             )
             .await;
         let claim = match claim {
@@ -3408,20 +3494,23 @@ impl Supervisor {
         let generation = claim.generation;
         let scope = super::launch_scope_unit(&id, generation, claim.scoped);
         self.detach_for_restart(&id).await;
-        let integration = IntegrationSnapshot::of(&launch);
+        let integration = IntegrationSnapshot::of(launch);
         let spawned = self
             .spawn_direct_agent_in_host(
                 &id,
                 &session_token,
                 generation,
                 argv,
-                ShellSource::of(&launch, crate::agent_kind::LaunchPhase::Start),
+                ShellSource::of(launch, crate::agent_kind::LaunchPhase::Start),
                 &integration,
-                FarhelmArgsMode::of(&launch, crate::agent_kind::LaunchPhase::Start),
+                FarhelmArgsMode::of(launch, crate::agent_kind::LaunchPhase::Start),
                 &launch_cwd,
                 scope.as_deref(),
                 None,
                 DirectStart {
+                    // Use exactly what the new generation kept, including
+                    // after a reboot when there is no runtime to ask.
+                    config_overrides: claim.direct_config_overrides,
                     conversation: Some(conversation),
                     initial_prompt: None,
                     extra_instructions,
@@ -3565,7 +3654,7 @@ impl Supervisor {
                         }
                         self.publish_ambiguous_direct_restart(
                             entry,
-                            &launch,
+                            launch,
                             generation,
                             scope,
                             remaining.as_deref(),

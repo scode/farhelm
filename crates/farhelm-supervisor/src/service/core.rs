@@ -5120,7 +5120,9 @@ pub(crate) fn notification_cell()
 ///   alongside `admission`.
 /// - `sampling_admission`: taken at the top of a ticker pass with nothing
 ///   else held, and kept across the pass, which takes `sessions`, lifecycle
-///   claims (work-start persistence, tab reaping), and `report_drain`.
+///   claims (work-start persistence, tab reaping, direct-agent settings),
+///   and `report_drain`. Saving settings takes the capture claim under
+///   the lifecycle claim, in the same order as Restart.
 /// - `host_scan`, in the create chain after `working_copy_operations` and
 ///   before `sessions`: a create starting its agent in a terminal host
 ///   holds it shared from just before the host's first stage starts until
@@ -12300,6 +12302,7 @@ impl Supervisor {
                 launch_scope.as_deref(),
                 preparation,
                 DirectStart {
+                    config_overrides: None,
                     conversation: named_conversation.clone(),
                     initial_prompt: prompt.clone(),
                     extra_instructions: extra_instructions.clone(),
@@ -13267,6 +13270,15 @@ impl Supervisor {
         // reported may not be committed yet, and the offer below reads the
         // store.
         self.commit_direct_conversation(&entry).await;
+        // Include a switch accepted since the last tick, even for Restart
+        // with. Its definitive abort must put that choice back. The
+        // lifecycle claim keeps the ticker from saving later switches while
+        // Restart settles the old hosts.
+        self.commit_direct_config_overrides(&entry, Some(&lifecycle))
+            .await
+            .context(
+                "Nothing was restarted. Try again. Farhelm couldn't save the model and effort",
+            )?;
         // Read from the STORE rather than the in-memory mirror: a restart
         // resumes what SURVIVED (`session_snapshot`'s own docs), and the
         // filled resume argv is built there from the durable identity.

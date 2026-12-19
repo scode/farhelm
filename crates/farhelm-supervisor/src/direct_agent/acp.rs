@@ -390,6 +390,11 @@ pub(crate) struct AcpState {
     /// still overrides the launch's selectors.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     persisted_overrides: Option<SavedChoices>,
+    /// Format 4. Keep the accepting reply's position across replay. The
+    /// checkpoint itself may be much newer if a gap hid a later switch.
+    /// A pair carried into a fresh host starts at zero.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    accepted_at: u64,
     /// A saved choice was unavailable or refused. A checkpoint can land
     /// between that warning and the last setup answer, when we finally
     /// know which pair the agent kept.
@@ -918,6 +923,7 @@ impl AcpState {
             requests: Vec::new(),
             startup: VecDeque::new(),
             persisted_overrides: None,
+            accepted_at: 0,
             config_fallback: false,
             permissions: Vec::new(),
             next_permission: 0,
@@ -1055,6 +1061,9 @@ struct AcpPermissionOption {
 /// The ACP driver for one agent run, with its harness's adapter.
 pub(crate) struct AcpDriver {
     state: AcpState,
+    /// Position supplied for this line alone. Only a reply that settles
+    /// a new choice copies it into the checkpoint.
+    line_end: u64,
     adapter: &'static dyn AcpAdapter,
     /// The id of each prompt in `state.queued`, in the same order
     /// (`QueuedPrompt::id` on the stream, R-6A50T). Kept in step with the
@@ -1119,6 +1128,7 @@ impl AcpDriver {
     ) -> Self {
         AcpDriver {
             state: AcpState::new(run_tag),
+            line_end: 0,
             adapter,
             queued_ids: VecDeque::new(),
             ids,
@@ -1423,6 +1433,7 @@ impl AcpDriver {
         let queued_ids = state.queued.iter().map(|_| ids.next()).collect();
         Ok(AcpDriver {
             state,
+            line_end: 0,
             adapter,
             queued_ids,
             ids,
@@ -2185,7 +2196,7 @@ impl AcpDriver {
     /// know what the agent kept in that case.
     fn setup_finished(&mut self) {
         if std::mem::take(&mut self.state.config_fallback) {
-            self.state.persisted_overrides = Some(self.state.active_choices());
+            self.accept_pair(self.state.active_choices());
         }
         self.state.phase = Phase::Ready;
     }
@@ -3311,7 +3322,7 @@ impl AcpDriver {
                             Carried::Effort => pair.effort = Some(value),
                         }
                     }
-                    self.state.persisted_overrides = Some(pair);
+                    self.accept_pair(pair);
                 }
             }
         }
@@ -4081,18 +4092,44 @@ fn is_notification_head(head: &[u8]) -> bool {
     envelope.payload && envelope.method && !envelope.id
 }
 
+impl AcpDriver {
+    /// Even an identical pair is a new decision. After a gap the store
+    /// can hold a later choice than the one the driver recovered.
+    fn accept_pair(&mut self, pair: SavedChoices) {
+        self.state.persisted_overrides = Some(pair);
+        self.state.accepted_at = self.line_end;
+    }
+
+    /// The checkpoint holds the previous pair until setup finishes normally.
+    fn saved_pair(&self) -> Option<DirectConfigOverrides> {
+        let pair = self.state.persisted_overrides.as_ref()?;
+        Some(DirectConfigOverrides {
+            accepted_at: self.state.accepted_at,
+            model: pair.model.clone(),
+            effort: pair.effort.clone(),
+        })
+    }
+}
+
 impl DirectAgentDriver for AcpDriver {
+    fn config_accepted_at(&self) -> u64 {
+        self.state.accepted_at
+    }
+
     fn settled_config_overrides(&self) -> Option<DirectConfigOverrides> {
         // DriverPhase::Ready includes Clearing. The pair isn't settled
         // until the last setup answer, even if the agent reads Idle.
         if self.state.phase != Phase::Ready {
             return None;
         }
-        let pair = self.state.persisted_overrides.as_ref()?;
-        Some(DirectConfigOverrides {
-            model: pair.model.clone(),
-            effort: pair.effort.clone(),
-        })
+        self.saved_pair()
+    }
+
+    fn prior_choices(&self) -> Option<DirectConfigOverrides> {
+        match self.state.phase {
+            Phase::Clearing | Phase::Failed { .. } => self.saved_pair(),
+            _ => None,
+        }
     }
 
     fn begin(&mut self, _plan: &LaunchPlan, out: &mut Effects) {
@@ -4119,7 +4156,15 @@ impl DirectAgentDriver for AcpDriver {
         );
     }
 
-    fn on_line(&mut self, line: &[u8], plan: &LaunchPlan, now_ms: u64, out: &mut Effects) {
+    fn on_line(
+        &mut self,
+        line: &[u8],
+        plan: &LaunchPlan,
+        now_ms: u64,
+        out: &mut Effects,
+        end_offset: u64,
+    ) {
+        self.line_end = end_offset;
         let message = match serde_json::from_slice::<Value>(line) {
             Ok(Value::Object(message)) => message,
             _ => {
@@ -4680,20 +4725,26 @@ fn fits_rpc_id(id: &Value) -> bool {
 /// Driver fields required from checkpoint format 3 on.
 const FORMAT_THREE_FIELDS: [&str; 3] = ["run_tag", "next_call", "calls"];
 
+/// Omit the fresh host's baseline from the frozen driver encoding.
+fn is_zero(position: &u64) -> bool {
+    *position == 0
+}
+
 /// Refuse driver state that the checkpoint format its header names cannot
 /// hold (R-AE47K), so a header never claims a format its body breaks: a
 /// format 3 field (a permission request's `details` included), or no
 /// `open_tools`, under format 1 or 2, whose writers always wrote
 /// `open_tools` and never the others; `open_tools`, or a
-/// missing format 3 field, under format 3 or later; and under format 1 what only
-/// format 2 can hold ([`state_in_format_one`]). State that does not read at
+/// missing format 3 field, under format 3 or later; saved choices or their
+/// position before format 4, or a position without choices in any format;
+/// and under format 1 what only format 2 can hold ([`state_in_format_one`]). State that does not read at
 /// all is [`AcpDriver::restore`]'s to refuse.
 pub(crate) fn state_fits_format(format: u16, saved: &Value) -> Result<(), String> {
     let has = |field: &str| saved.get(field).is_some();
-    // Check presence before serde can turn an explicit null or false
+    // Check presence before serde can turn an explicit null, zero or false
     // into the same state as an absent format 4 field.
     if format < FORMAT_V4 {
-        if has("persisted_overrides") || has("config_fallback") {
+        if has("persisted_overrides") || has("config_fallback") || has("accepted_at") {
             return Err("saved configuration requires format 4".to_string());
         }
         if let Some(requests) = saved.get("requests").and_then(Value::as_array)
@@ -4714,6 +4765,11 @@ pub(crate) fn state_fits_format(format: u16, saved: &Value) -> Result<(), String
         && (pair.get("model").is_none() || pair.get("effort").is_none())
     {
         return Err("incomplete saved configuration".to_string());
+    } else if has("accepted_at") && !has("persisted_overrides") {
+        return Err(
+            "the checkpoint records when settings changed but omits the saved model and effort"
+                .to_string(),
+        );
     }
     if format < FORMAT_V3 {
         if let Some(field) = FORMAT_THREE_FIELDS.into_iter().find(|field| has(field)) {

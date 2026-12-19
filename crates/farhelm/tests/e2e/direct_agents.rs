@@ -847,49 +847,17 @@ async fn a_clear_after_a_restart_opens_a_fresh_conversation() {
     );
 }
 
-/// Spec (R-QHC43, R-X68AF, R-SEM24): a model and effort a viewer picks
-/// (`/model`, `/effort`) last only for the agent's run: a Restart starts
-/// the agent again with the model and effort the session was launched
-/// with, applied to the resumed conversation, and the new run shows those
-/// as current.
-///
-/// Why: the decision recorded in plan `acp-slash-commands` (2026-12-11)
-/// is that a choice does not carry across Restart, so the session row and details
-/// bar, which name the launch's settings, stay true after a Restart.
-/// Carrying the choice instead is a separate decision; this test is the
-/// fence that keeps it from happening by accident.
-#[farhelm_testtrace::test]
-async fn a_restart_starts_again_from_the_launchs_model_and_effort() {
-    let h = direct_harness().await;
-    let fake = FakeAcp::new();
-    let mut launch = fake.launch(&[]);
-    let SessionLaunch::Agent { selection, .. } = &mut launch else {
-        unreachable!("an agent launch");
-    };
-    selection.model = Some("pro".to_string());
-    selection.effort = Some(farhelm_proto::launch::LaunchEffortValue::Known(
-        farhelm_proto::launch::LaunchEffort::High,
-    ));
-    let session = create(&h, &fake, launch, "text first-answer").await;
-    wait_for_status(&h, &session.id, SessionStatus::Idle).await;
-    // The fake agent opens on flash and low, so the launch's settings are
-    // sent to it once each.
-    assert_eq!(
-        config_values_sent(&fake, "model"),
-        ["pro"],
-        "{}",
-        fake.received()
-    );
-    assert_eq!(
-        config_values_sent(&fake, "thinking"),
-        ["high"],
-        "{}",
-        fake.received()
-    );
+// ---- Which settings survive a restart ----------------------------------------------
 
+/// Pick a pair that the fake never opens on. Wait for each answer separately
+/// so neither request can supersede the other. The returned viewer is still
+/// attached for tests that immediately clear the conversation.
+async fn pick_pro_high(h: &Harness, id: &str) -> DirectViewer {
+    wait_for_status(h, id, SessionStatus::Idle).await;
     let mut viewer = DirectViewer::connect(&h.sup).await;
-    viewer.attach(&session.id, 2).await;
-    for (option_id, value) in [("model", "flash"), ("thinking", "low")] {
+    viewer.attach(id, 2).await;
+    assert_settings(&viewer, 2, "flash", Some("low"));
+    for (option_id, value) in [("model", "pro"), ("thinking", "high")] {
         viewer
             .input(
                 2,
@@ -908,33 +876,333 @@ async fn a_restart_starts_again_from_the_launchs_model_and_effort() {
             })
             .await;
     }
+    assert_settings(&viewer, 2, "pro", Some("high"));
+    viewer
+}
 
-    let mut restarted = restart_and_attach(&h, &session).await;
-    restarted
-        .until("the launch's model and effort on the new run", |viewer| {
-            let shown = |id| {
-                viewer
-                    .on(5)
-                    .iter()
-                    .rev()
-                    .find_map(|event| option_shown(event, id))
-            };
-            shown("model") == Some("pro") && shown("thinking") == Some("high")
+/// Read both options from the same metadata update. Looking back for
+/// each value separately would miss a model that dropped the effort menu.
+fn assert_settings(viewer: &DirectViewer, channel: u32, model: &str, effort: Option<&str>) {
+    let event = viewer
+        .on(channel)
+        .iter()
+        .rev()
+        .find(|event| {
+            matches!(
+                event,
+                DirectAgentOutput::Snapshot(_) | DirectAgentOutput::SessionMetaUpdated(_)
+            )
+        })
+        .expect("the attached viewer has metadata");
+    assert_eq!(model_shown(event), Some(model), "{event:?}");
+    assert_eq!(option_shown(event, "thinking"), effort, "{event:?}");
+}
+
+/// Restart must use the accepted pair even before a periodic commit. The
+/// harness has no ticker. The launch still describes what was requested at
+/// launch, and explicitly submitting that same launch clears both choices
+/// for this and later runs (R-QHC43, R-X68AF, R-SEM24).
+#[farhelm_testtrace::test]
+async fn a_restart_keeps_the_viewers_model_and_effort() {
+    let h = direct_harness().await;
+    let fake = FakeAcp::new();
+    let mut launch = fake.launch(&[]);
+    let SessionLaunch::Agent { selection, .. } = &mut launch else {
+        unreachable!("an agent launch");
+    };
+    selection.model = Some("flash".to_string());
+    selection.effort = Some(farhelm_proto::launch::LaunchEffort::Low.into());
+    let session = create(&h, &fake, launch.clone(), "text first-answer").await;
+    pick_pro_high(&h, &session.id).await;
+    assert_eq!(
+        h.sup.saved_direct_config_for_test(&session.id),
+        None,
+        "no ticker has saved the switch yet"
+    );
+
+    let restarted = restart_and_attach(&h, &session).await;
+    assert_settings(&restarted, 5, "pro", Some("high"));
+    assert_eq!(fake.calls("session/resume"), 1, "{}", fake.received());
+    assert_eq!(config_values_sent(&fake, "model"), ["pro", "pro"]);
+    assert_eq!(config_values_sent(&fake, "thinking"), ["high", "high"]);
+    let listed = wait_for_status(&h, &session.id, SessionStatus::Idle).await;
+    assert_eq!(listed.launch, launch);
+
+    h.client
+        .restart_session_with(&session.id, true, Some(launch), None)
+        .await
+        .expect("Restart with");
+    assert_eq!(h.sup.saved_direct_config_for_test(&session.id), None);
+    wait_for_status(&h, &session.id, SessionStatus::Idle).await;
+    let mut reset = DirectViewer::connect(&h.sup).await;
+    reset.attach(&session.id, 3).await;
+    assert_settings(&reset, 3, "flash", Some("low"));
+    let next = restart_and_attach(&h, &session).await;
+    assert_settings(&next, 5, "flash", Some("low"));
+}
+
+/// A viewer learns the answer before the periodic commit. Wait for the
+/// durable pair and a resumable conversation before simulating a reboot
+/// or making an assertion about what the helm remembers.
+async fn wait_for_saved_pair(h: &Harness, id: &str) {
+    wait_for_listing_with(
+        || async {
+            let snapshot = snapshot_of(h, id).await;
+            Ok((
+                snapshot.restart_offer,
+                h.sup.saved_direct_config_for_test(id),
+            ))
+        },
+        WAIT_SECS,
+        "the ticker to commit the conversation and both accepted settings",
+        |(offer, pair)| {
+            *offer == RestartOffer::Resume
+                && pair.as_ref().is_some_and(|p| {
+                    p.model.as_deref() == Some("pro") && p.effort.as_deref() == Some("high")
+                })
+        },
+    )
+    .await;
+}
+
+/// After a reboot there is no live driver or checkpoint to ask. The
+/// supervisor can recover the pair only from the session row, and only
+/// if the ticker committed it before the machine went away.
+#[farhelm_testtrace::test]
+async fn restart_after_reboot_keeps_the_viewers_model_and_effort() {
+    let seams = |boot: &'static str| SupervisorSeams {
+        boot_id: Arc::new(move || Ok(Some(boot.to_string()))),
+        ..scopeless_seams()
+    };
+    let h = harness_with_seams(SupervisorTimeouts::default(), seams("before")).await;
+    let serving = crate::hook_identity::ServeTask::spawn(&h.sup, h.state.path()).await;
+    let fake = FakeAcp::new();
+    let session = create(&h, &fake, fake.launch(&[]), "text first-answer").await;
+    pick_pro_high(&h, &session.id).await;
+    wait_for_saved_pair(&h, &session.id).await;
+    serving.stop().await;
+    let h = h
+        .restart_supervisor(|state| async move {
+            end_all_terminals(&state).await;
+            assert!(agent_sockets(&state).is_empty());
+            new_supervisor(
+                &state,
+                farhelm_bin().into(),
+                SupervisorTimeouts::default(),
+                seams("after"),
+            )
+            .await
+            .expect("post-reboot supervisor")
         })
         .await;
+    // Boot classification precedes the asynchronous check of the old
+    // socket. Wait because Restart refuses while that check is outstanding.
+    // Once the host is gone, drop even its handle to exercise a row
+    // with no runtime from which to recover the settings.
+    wait_for_listing(
+        &h.client,
+        WAIT_SECS,
+        "the previous agent host to be gone",
+        |rows| {
+            rows.iter().any(|row| {
+                row.id == session.id
+                    && row.terminal_missing
+                    && row.status == SessionStatus::Interrupted
+            })
+        },
+    )
+    .await;
+    h.sup
+        .forget_agent_terminal_for_test(&session.id)
+        .await
+        .unwrap();
+    let row = snapshot_of(&h, &session.id).await;
+    assert_eq!(row.restart_offer, RestartOffer::Resume);
+    let restarted = restart_and_attach(&h, &session).await;
+    assert_settings(&restarted, 5, "pro", Some("high"));
     assert_eq!(fake.calls("session/resume"), 1, "{}", fake.received());
-    assert_eq!(
-        config_values_sent(&fake, "model"),
-        ["pro", "flash", "pro"],
-        "{}",
-        fake.received()
-    );
-    assert_eq!(
-        config_values_sent(&fake, "thinking"),
-        ["high", "low", "high"],
-        "{}",
-        fake.received()
-    );
+    assert!(!restarted.text(5).contains("first-answer"));
+}
+
+/// A missing effort option drops only the saved effort. Both ways of
+/// reopening a conversation must warn once, even though Restart carries
+/// the previous transcript. When effort returns, the old choice must not.
+#[farhelm_testtrace::test]
+async fn restart_and_clear_forget_an_unavailable_effort_after_warning_once() {
+    let h = direct_harness().await;
+    for clear in [false, true] {
+        let fake = FakeAcp::new();
+        let gate = fake.work.path().join("omit-effort");
+        let launch = fake.launch(&["--omit-effort-while", gate.to_str().unwrap()]);
+        let session = create(&h, &fake, launch, "text first-answer").await;
+        let mut viewer = pick_pro_high(&h, &session.id).await;
+        std::fs::write(&gate, "").unwrap();
+        let mut fresh = if clear {
+            viewer.input(2, &DirectAgentInput::NewConversation).await;
+            viewer
+                .until("the clear", |v| v.detached.contains_key(&2))
+                .await;
+            let mut fresh = DirectViewer::connect(&h.sup).await;
+            fresh.attach(&session.id, 5).await;
+            fresh
+        } else {
+            restart_and_attach(&h, &session).await
+        };
+        let count = |v: &DirectViewer| {
+            warnings(v.on(5))
+                .into_iter()
+                .filter(|text| text.contains("does not offer effort high"))
+                .count()
+        };
+        fresh
+            .until("the unavailable effort warning", |v| count(v) > 0)
+            .await;
+        assert_settings(&fresh, 5, "pro", None);
+        if clear {
+            // A warning can arrive while the clear still holds prompts.
+            // Delivery proves the new conversation is ready for Restart.
+            fresh.input(5, &prompt_input("text after-clear", &[])).await;
+            fresh
+                .until("delivery after the clear", |v| v.turns_finished(5) == 1)
+                .await;
+        }
+        let next = restart_and_attach(&h, &session).await;
+        let saved = h.sup.saved_direct_config_for_test(&session.id).unwrap();
+        assert_eq!(saved.model.as_deref(), Some("pro"));
+        assert_eq!(saved.effort, None);
+        assert_settings(&next, 5, "pro", None);
+        assert_eq!(count(&next), 1, "{:?}", warnings(next.on(5)));
+        std::fs::remove_file(&gate).unwrap();
+        let restored = restart_and_attach(&h, &session).await;
+        assert_settings(&restored, 5, "pro", Some("low"));
+        assert_eq!(count(&restored), 1, "{:?}", warnings(restored.on(5)));
+    }
+}
+
+/// An authenticated CLI Restart must resume with the same pair as the UI.
+/// New sessions, including those copied from a running session, use its
+/// launch. Exercise the helm's history too, since that is where the
+/// launcher gets the choices it offers again (R-QHC43, R-KJ5VF).
+#[farhelm_testtrace::test]
+async fn agent_restart_keeps_the_choices_but_new_sessions_use_the_launch() {
+    use crate::agent_listing_real_stack::{
+        agent_command_args, allow_agents_without_asking, await_local_host, bare_session_id,
+        session_token,
+    };
+    use crate::hook_identity::ServeTask;
+    use serde_json::json;
+
+    let fake = FakeAcp::new();
+    let h = direct_harness().await;
+    let serving = ServeTask::spawn(&h.sup, h.state.path()).await;
+    let helm = start_helm(h.state.path()).await;
+    let client = helm.client();
+    await_local_host(&client, &helm.base).await;
+    allow_agents_without_asking(&client, &helm.base).await;
+
+    // The wrapper ignores the appended agy and acp words. Each process
+    // names its own conversation even though Clone copies the wrapper.
+    std::fs::write(
+        fake.work.path().join("agent.sh"),
+        format!(
+            "exec {} fake-acp --session-id \"$FARHELM_SESSION_ID\"\n",
+            shell_words::quote(fixtures_bin())
+        ),
+    )
+    .unwrap();
+    let mut selection = fake.launch(&[]).agent_selection().unwrap().clone();
+    selection.wrapper_prefix = Some(vec!["/bin/sh".into(), "./agent.sh".into()]);
+    let sessions = format!("{}/api/sessions", helm.base);
+    let body = json!({"cwd": fake.cwd(), "launch": selection});
+    let (status, created) = post(&client, &sessions, body.clone()).await;
+    assert!(status.is_success(), "{created}");
+    let target: SessionInfo = serde_json::from_str(&created).unwrap();
+    let id = bare_session_id(&target.id);
+    let list = wait_for_listing_with(
+        || async { Ok(serde_json::from_value(get_json(&client, &sessions).await)?) },
+        WAIT_SECS,
+        "the helm offers Restart",
+        |list: &farhelm_proto::ui_channel::SessionList| {
+            list.sessions.iter().any(|row| {
+                row.info.id == target.id && row.info.restart_offer == RestartOffer::Resume
+            })
+        },
+    )
+    .await;
+    let host = list
+        .sessions
+        .iter()
+        .find(|row| row.info.id == target.id)
+        .unwrap()
+        .host;
+    let history_url = format!("{}/api/launch-history?host={host}", helm.base);
+    let history = get_json(&client, &history_url).await;
+    assert_eq!(history["launches"][0]["selection"], json!(selection));
+    let previous = pick_pro_high(&h, &id).await.run_at_attach(2);
+    wait_for_saved_pair(&h, &id).await;
+    assert_eq!(get_json(&client, &history_url).await, history);
+
+    // A different session supplies the credential so the Restart cannot
+    // tear down its own caller.
+    let (status, created) = post(&client, &sessions, body.clone()).await;
+    assert!(status.is_success(), "{created}");
+    let controller: SessionInfo = serde_json::from_str(&created).unwrap();
+    wait_for_status(&h, &bare_session_id(&controller.id), SessionStatus::Idle).await;
+    let token = session_token(h.state.path(), &controller.id).await;
+    let socket = h.state.path().join("supervisor.sock");
+    agent_command_args(
+        &["restart", "--session", &target.id, "--stop-if-running"],
+        &controller.id,
+        &token,
+        &socket,
+    )
+    .await;
+    let row = wait_for_status(&h, &id, SessionStatus::Idle).await;
+    assert_eq!(row.launch, target.launch);
+    let mut viewer = DirectViewer::connect(&h.sup).await;
+    viewer.attach(&id, 2).await;
+    assert_ne!(viewer.run_at_attach(2), previous);
+    assert_settings(&viewer, 2, "pro", Some("high"));
+
+    let cloned = agent_command_args(
+        &[
+            "clone",
+            "--source-session",
+            &target.id,
+            "--host",
+            "this machine",
+        ],
+        &controller.id,
+        &token,
+        &socket,
+    )
+    .await;
+    let clone_id = bare_session_id(cloned.trim());
+    assert_ne!(clone_id, id);
+    let clone = wait_for_status(&h, &clone_id, SessionStatus::Idle).await;
+    assert_eq!(clone.launch, target.launch);
+    // Check the clone's opening settings before switching them too, so
+    // both forms of Replace have a source with an accepted override.
+    pick_pro_high(&h, &clone_id).await;
+    wait_for_saved_pair(&h, &clone_id).await;
+    for (source, request) in [
+        (target.id.as_str(), json!({})),
+        (cloned.trim(), json!({"with": body})),
+    ] {
+        let (status, result) =
+            post(&client, &format!("{sessions}/{source}/replace"), request).await;
+        assert!(status.is_success(), "{result}");
+        let replacement: SessionInfo = serde_json::from_str(&result).unwrap();
+        assert_ne!(replacement.id, source);
+        assert_eq!(replacement.launch, target.launch);
+        let replacement_id = bare_session_id(&replacement.id);
+        wait_for_status(&h, &replacement_id, SessionStatus::Idle).await;
+        let mut fresh = DirectViewer::connect(&h.sup).await;
+        fresh.attach(&replacement_id, 3).await;
+        assert_settings(&fresh, 3, "flash", Some("low"));
+    }
+    helm.stop().await;
+    serving.stop().await;
 }
 
 /// Spec (R-D4659, R-S4ME6):
