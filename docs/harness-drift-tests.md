@@ -14,6 +14,7 @@ python3 -B scripts/run-harness-drift.py --no-upgrade --harness grok
 python3 -B scripts/run-harness-drift.py --no-upgrade --category model_selection
 python3 -B scripts/run-harness-drift.py --no-upgrade --category named_conversation
 python3 -B scripts/run-harness-drift.py --no-upgrade --category instructions_delivery
+python3 -B scripts/run-harness-drift.py --no-upgrade --category credential_delivery
 python3 -B scripts/run-harness-drift.py --no-upgrade --category conversation_rotation --harness pi
 python3 -B scripts/run-harness-drift.py --no-upgrade --category persistent_hooks
 python3 -B scripts/run-harness-drift.py --no-upgrade --category screen_status
@@ -170,6 +171,17 @@ Farhelm records the trust in Claude's configuration, which the case reads from a
 The `instructions_delivery` category asks an agent in two fresh sessions which command its startup context gives for
 `$farhelm`. The enabled run must name the command, and the disabled run must answer that it received no command. Both
 sessions must report a conversation Farhelm can reopen.
+
+The `credential_delivery` category checks what reaches an API endpoint when a recipe supplies Claude Code or Codex
+credentials. Each agent starts twice, once with a synthetic bearer token and once without one. A local HTTP server
+checks the Authorization header on the Messages or Responses request and rejects the request with a 401. The rejection
+is deliberate. You need no vendor login and spend no model turns. Each agent gets a fresh home and configuration
+directory and keeps them for both launches so the second request can catch a leftover token. The launch shell uses
+`/usr/bin/python3` and skips your startup files. Codex starts without an `auth.json`.
+
+The tokenless check has a known failure. On 2026-12-19 Claude Code 2.1.353 showed “Not logged in · Please run /login”
+with an empty token, even in a fresh home. It never sent the Messages request. The test reports FAILED because the
+endpoint should receive the request without an Authorization header. Signing in would defeat the purpose of the check.
 
 The `conversation_rotation` category changes the conversation inside a running agent, with the agent's own commands, and
 checks that Farhelm follows: there is no new launch for Farhelm to notice, so only the agent's report tells it. Each
@@ -333,7 +345,8 @@ the installed `codex` once more as `codex app-server --listen stdio://` to ask w
 which spends no turn but lets Codex start its own network requests, as any Codex start does. The cases that use a
 private `CODEX_HOME` pass it through the session's launch environment rather than a wrapper prefix, so both the question
 and Codex itself see the private home; a launch whose question goes unanswered fails to start. A `CODEX_HOME` your shell
-startup files export wins over it and sends those cases to that directory instead.
+startup files export wins over it and sends those cases to that directory instead, except in `credential_delivery`,
+which skips those files.
 
 So each such case builds a private copy of the vendor's directory (`GROK_HOME` for Grok, the whole `HOME` for
 Antigravity). Every entry in it is a symlink to your real one, except the files Farhelm's setup writes and the
@@ -360,10 +373,11 @@ that has no drift profile.
 
 ## Prerequisites
 
-The `browser_opener` cases need no login. Cases that spend model turns use your existing vendor credentials. You do not
-need to set up any agent's hooks first. The runner handles updates and each case handles hook setup as described above.
-An agent running this suite reports a missing login as COULD NOT RUN and reports an UPGRADE FAILED line with the agent
-and the updater's reason. The rules in `.agents/real-agent-tui.md` apply.
+The `browser_opener` and `credential_delivery` cases need no login. Cases that spend model turns use your existing
+vendor credentials. You do not need to set up any agent's hooks first. The runner handles updates and each case handles
+hook setup as described above. An agent running this suite reports a missing login as COULD NOT RUN, except the known
+`credential_delivery` failure described above, where Claude's login prompt is the FAILED result. It reports an UPGRADE
+FAILED line with the agent and the updater's reason. The rules in `.agents/real-agent-tui.md` apply.
 
 ## Reading the result
 
