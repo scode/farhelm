@@ -1,0 +1,36 @@
+# Keep cleanup after a failed restart consistent
+
+Status: open
+
+A failed restart can leave a replacement running or a launcher still capable of starting one. If the session was deleted
+in the meantime there may be no later Restart or Delete to finish cleaning up. Keep the common safety decisions
+consistent for terminal and direct-agent sessions.
+
+[#5563](https://github.com/scode/farhelm/pull/5563/changes) brought failed direct-agent restart closer to the terminal
+safeguards. [#5548](https://github.com/scode/farhelm/pull/5548/changes) and
+[#5571](https://github.com/scode/farhelm/pull/5571/changes) show related drift in deletion and startup cleanup. Leave
+those two operations out of the first step.
+
+## Constraints
+
+Start in `crates/farhelm-supervisor/src/service/core.rs` and `core/direct_agents.rs` at
+`leave_failed_direct_restart_scope` and its callers. Reuse the terminal path's session lookup. Avoid extra I/O and keep
+checks on the same side of each lock and await. A failed lookup doesn't establish that a row is gone. Distinguish an
+unconfirmed process sweep from uncertainty about whether the host can still start. Preserve host-specific identity
+checks, protocols, process roots and refusal behavior. Don't broaden startup cleanup.
+
+Preserve behavior except for actual drift in the decision being shared. Correct that in this plan with a regression test
+and a focused fix PR explaining the intended rule and the evidence. Respect spec and approval requirements. For example,
+a failed save currently adds context to the terminal error and gets logged on the direct-agent path. Different error
+reporting alone doesn't establish drift in when to record cleanup. Report unrelated bugs separately.
+
+## Direction and reassessment
+
+Start with whether to record pending scope cleanup. Record it when the sweep is unconfirmed and the session row is known
+to be gone. Share the write too if both callers can still handle errors naturally. Keep useful tests even if an
+extraction would hide the evidence each caller has or merely rename a boolean expression.
+
+Did sharing the decision make it harder for the two paths to diverge without hiding meaningful differences? Only then
+consider sharing how to fence a late launcher and check the socket again. A later question is when it's safe to restore
+the previous record instead of retaining the replacement as launching. Stop if the differences in adoption, transcript
+or history carryover, or cleanup order would require a general host lifecycle abstraction.
