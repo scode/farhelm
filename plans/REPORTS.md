@@ -7,3 +7,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`prompt-history-exit`](reports/prompt-history-exit.report.md) landed 2026-12-19 in #5729: Keep drafts safe when leaving prompt history
 - [`failed-restart-cleanup-record`](reports/failed-restart-cleanup-record.report.md) landed 2026-12-19 in #5732: Record cleanup after a failed restart
 - [`terminal-test-polling`](reports/terminal-test-polling.report.md) landed 2026-12-19 in #5731: Share the terminal tests’ polling helper
+- [`direct-agent-delivery-state`](reports/direct-agent-delivery-state.report.md) landed 2026-12-19 in #5730, #5733: Distinguish retries from duplicate messages
