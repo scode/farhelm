@@ -323,11 +323,6 @@ links the current step to its larger objective and goes before any assignment (`
     stdout, verifying the details stay exposed even while the next retry is in progress. Plan:
     `plans/queue/host-connection-diagnostics.md`.
 
-- **Settle drafts consistently when leaving prompt history.** Give the shared decisions on each exit from direct-agent
-  history one owner. Test draft restoration, history order, command identity and returned-prompt notices without opening
-  a window. Keep the GUI regression tests. Stop before moving the rest of the editor. Effort:
-  `efforts/direct-agent-prompt-management.md`. Plan: `plans/queue/prompt-history-exit.md`.
-
 - **Make direct-agent message delivery states explicit.** First cover recovery with multiple messages across a
   disconnect, including one the host accepted but hasn't written and one it never accepted. Then replace the coupled
   flags and optional position on `Intent` in `crates/farhelm-supervisor/src/direct_agent/runtime.rs` with an enum. Keep
