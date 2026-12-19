@@ -14,6 +14,12 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Vendor observations
 
+- 2026-12-19 (R-H5FRR, R-JBW6Q, R-PQ813): in a fresh directory, `muse --model muse-ember-1.1` on Muse Code 1.5.1 showed
+  the same trust choices and `Use Up/Down or 1/2, then Enter. Esc quits.` footer as 1.4.14. With
+  `--trust-workspace --approval-mode untrusted --approval-judge off --disable-sandbox` added, Muse kept the composer
+  below `Request user input` while the question was pending, replaced it with the command approval while showing
+  `Calling tools`, and put `Choose model` below it for `/model`. The edit probe produced no approval prompt. Source:
+  `scripts/agent-tui.py` captures in `crates/farhelm-supervisor/tests/fixtures/screens/muse/1.5.1/`.
 - undated (R-7DXMB): the configuration-file precedence the Claude trust edit follows was observed for Claude 2.1.300;
   source: I0385.1
 - undated (R-CYWCE): Claude 2.1.300 was observed to use `<selected-config-path>.lock` even when the selected

@@ -1,0 +1,42 @@
+
+  Muse Code 1.5.1
+
+  Skills: 48 loaded · 1 warning (ctrl+o to expand)
+
+❯ Use request_user_input now to ask me to choose between blue and green. Do not use any other tools.
+
+◆ Asking you to choose.
+
+◈ Request user input Color — running (32s)
+
+  Which color do you choose?
+
+  ⟩ 1. Blue                          Choose blue.
+    2. Green                         Choose green.
+    3. None of the above             Optionally, add details in notes (tab).
+    4. Tell Muse what to do instead  Type a direct instruction instead of answering.
+
+  Enter to select · ↑/↓ to move · Tab for an optional note · Esc to interrupt
+
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  muse-ember-1.1 · xhigh · /tmp/fhc-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/dialogs · Launch overrides
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
