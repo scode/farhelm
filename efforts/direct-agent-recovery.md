@@ -1,0 +1,36 @@
+# Make direct-agent recovery failures cheap to test
+
+Status: open
+
+When a connection drops, the supervisor needs to distinguish input the host never accepted, input it accepted but hasn't
+written, and input the agent already received. Make the important sequences cheap to check repeatedly without
+reproducing a disconnect at just the right instant.
+
+[#5450](https://github.com/scode/farhelm/pull/5450/changes) and
+[#5464](https://github.com/scode/farhelm/pull/5464/changes) dealt with durable publication and warnings across a clear.
+[#5612](https://github.com/scode/farhelm/pull/5612/changes) distinguished a clear the agent couldn't have seen.
+[#5616](https://github.com/scode/farhelm/pull/5616/changes) covered overlong replies.
+
+## Constraints
+
+Use the synchronous core and existing fixtures in `crates/farhelm-supervisor/src/direct_agent/`. Start from
+`checkpoint/tests.rs` and `runtime/tests.rs`. Assert which byte ranges the supervisor offers again, which reach the
+agent and which remain pending. Unaccepted input can be retried. Identical prompt text alone proves nothing about
+duplicate delivery. Keep checkpoint coverage independent of delivery state, preserve wire and checkpoint formats and
+retain golden tests and async coverage for publication order.
+
+Preserve behavior. If consolidating duplicate delivery rules exposes drift in those exact rules, correct it in the same
+plan. Pin the intended outcome in a regression test and explain the evidence in a focused fix PR. Respect spec and
+approval requirements. Finding an unrelated bug while writing tests doesn't authorize a fix.
+
+## Direction and reassessment
+
+Put the multi-message cases in the first PR of the delivery-state change. Vary the written position, a lost
+acknowledgement and a second disconnect. Then make contradictory delivery states unrepresentable. Keep evidence of how
+far an inherited message remained unwritten with that state.
+
+Did the tests distinguish legitimate retry from duplicate delivery and expose the relevant recovery boundaries? If so,
+consider checkpoint acceptance either side of queue removal, then ambiguous clears. Compare durable commitments and
+warnings. A restored prompt can have a new ID and an unrecorded change can roll back with a warning. Distinguish
+reconnecting a live runtime from rebuilding one. Stop at explicit cases unless a reliable way to predict the outcomes
+makes bounded generation worthwhile.

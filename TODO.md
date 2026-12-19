@@ -26,7 +26,8 @@ investigation evidence within "Deflake"; that placement does not establish that 
 product fix out of "Deflake" rather than changing user-visible behavior as a test correction.
 
 Only a final ``Plan: `plans/queue/<slug>.md`.`` assigns an entry to a queued plan. Use ``From plan `<slug>`.`` for the
-origin of a decision or leftover. The picker still offers those entries.
+origin of a decision or leftover. The picker still offers those entries. An optional ``Effort: `efforts/<slug>.md`.``
+links the current step to its larger objective and goes before any assignment (`efforts/AGENTS.md`).
 
 ## Definite simplification
 
@@ -348,10 +349,21 @@ origin of a decision or leftover. The picker still offers those entries.
   on the PTY throughout. Even `echo $$ >&3` can temporarily redirect stdout. Keep the check at child exit and the check
   for output afterwards. Close the Deflake entry and remove the test exclusion with the fix.
 
+- **Settle drafts consistently when leaving prompt history.** Give the shared decisions on each exit from direct-agent
+  history one owner. Test draft restoration, history order, command identity and returned-prompt notices without opening
+  a window. Keep the GUI regression tests. Stop before moving the rest of the editor. Effort:
+  `efforts/direct-agent-prompt-management.md`.
+
 - **Make direct-agent message delivery states explicit.** First cover recovery with multiple messages across a
   disconnect, including one the host accepted but hasn't written and one it never accepted. Then replace the coupled
   flags and optional position on `Intent` in `crates/farhelm-supervisor/src/direct_agent/runtime.rs` with an enum. Keep
-  checkpoint coverage independent of delivery state. Preserve the wire and checkpoint formats.
+  checkpoint coverage independent of delivery state. Preserve the wire and checkpoint formats. Effort:
+  `efforts/direct-agent-recovery.md`.
+
+- **Share the decision to record cleanup after a failed restart.** Cover a present session, a confirmed deletion and a
+  failed lookup for terminal and direct-agent sessions when process cleanup is uncertain. Share the decision where that
+  makes the evidence clearer. Keep the tests even if it doesn't. Leave process and socket operations alone. Effort:
+  `efforts/failed-restart-cleanup.md`.
 
 - **Reuse the terminal-host tests' polling helper.** In `crates/farhelm/tests/`, use `terminal_host_support::eventually`
   in place of the copies in `terminal_host_stop.rs`, `terminal_host_spawn.rs` and `terminal_host_client.rs`. Keep the
