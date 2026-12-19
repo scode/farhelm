@@ -329,10 +329,6 @@ links the current step to its larger objective and goes before any assignment (`
   checkpoint coverage independent of delivery state. Preserve the wire and checkpoint formats. Effort:
   `efforts/direct-agent-recovery.md`. Plan: `plans/queue/direct-agent-delivery-state.md`.
 
-- **Reuse the terminal-host tests' polling helper.** In `crates/farhelm/tests/`, use `terminal_host_support::eventually`
-  in place of the copies in `terminal_host_stop.rs`, `terminal_host_spawn.rs` and `terminal_host_client.rs`. Keep the
-  existing conditions, timeouts and polling intervals. Plan: `plans/queue/terminal-test-polling.md`.
-
 - **Audit the entire codebase for overzealous redaction decisions.** I was just planning some stuff with an agent, and
   it kept trying to make ridiculous behavioral decisions because of redaction concerns. Oh my god, SSH might print back
   the password after an authentication failure, so we can't give the user the actual fucking error that happened. This

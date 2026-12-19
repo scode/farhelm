@@ -14,6 +14,8 @@
 //! SIGKILL, never relying on the client under test); connecting and its
 //! outcome classes; the stream; input; ending a host.
 
+mod terminal_host_support;
+
 use farhelm_supervisor::hosts::client::ClientDeadlines;
 use farhelm_supervisor::hosts::{
     ChildSpec, ClientError, ConnectError, Gone, HostConnection, HostEvent, HostProcess, HostRole,
@@ -25,8 +27,9 @@ use std::time::{Duration, Instant};
 use terminal_host::protocol::{
     ChildExit, MAX_INPUT, MIN_JOURNAL_CAP, Position, Size, SnapshotRejection,
 };
+use terminal_host_support::eventually;
 
-/// How long any single wait in these tests may take before it fails.
+/// Local deadline for fixture operations. [`eventually`] has its own timeout.
 const WAIT: Duration = Duration::from_secs(10);
 
 // ---- Fixtures ------------------------------------------------------------------
@@ -225,21 +228,7 @@ fn process_state(pid: u32) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_owned()
 }
 
-/// Whether `condition` holds within [`WAIT`].
-fn eventually(mut condition: impl FnMut() -> bool) -> bool {
-    let deadline = Instant::now() + WAIT;
-    loop {
-        if condition() {
-            return true;
-        }
-        if Instant::now() >= deadline {
-            return false;
-        }
-        // sleep-ok: polling interval for a process or file the test owns.
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
+/// Whether the process exits within [`terminal_host_support::WAIT`]. A zombie already counts as gone.
 fn gone_within(pid: u32) -> bool {
     eventually(|| !exists(pid))
 }
