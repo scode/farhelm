@@ -11,7 +11,10 @@ Run with `python3 scripts/test-todo-picker.py`; stdlib only, no network.
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
+import json
 import pathlib
 import sys
 import tempfile
@@ -81,6 +84,8 @@ class ParsingTest(unittest.TestCase):
         self.assertEqual(picker.parse_bucket(assigned, "Immediate")[0].plan, "new")
         with self.assertRaisesRegex(picker.PickerError, "one final"):
             picker.parse_bucket(assigned + " Plan: `plans/queue/another.md`.", "Immediate")
+        with self.assertRaisesRegex(picker.PickerError, "nested"):
+            picker.parse_bucket(assigned + "\n  - more work", "Immediate")
 
     def test_a_file_left_for_review_does_not_count_as_a_queued_plan(self):
         """Checking file existence alone would hide a leftover from landing until report approval."""
@@ -121,6 +126,81 @@ class ParsingTest(unittest.TestCase):
         doc, planned = picker.skeleton(TODO, "near term")
         self.assertEqual([e["key"] for e in doc["entries"]], ["Alpha thing.", "Beta thing."])
         self.assertEqual([e.key for e in planned], ["Planned thing."])
+
+
+class EffortsTest(unittest.TestCase):
+    """Exercise the handoff from a TODO to a plan and back to the maintainer using real files."""
+
+    def setUp(self):
+        """Start with an empty queue so no sibling test can supply a missing assignment."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = pathlib.Path(tmp.name)
+        self.queue = self.root / "plans/queue"
+        self.queue.mkdir(parents=True)
+        self.index = self.queue / "INDEX.md"
+        self.index.touch()
+        self.reports = self.root / "plans/REPORTS.md"
+        self.reports.touch()
+        (self.root / "efforts").mkdir()
+        self.brief = self.root / "efforts/connect.md"
+        self.brief.write_text("# Connect\n\nStatus: open\n", encoding="utf-8")
+        self.step = "## Immediate\n- **First.** From plan `old`. Effort:\n  `efforts/connect.md`."
+        self.plan = self.queue / "first.md"
+        self.queued = "- [pending] `first.md` — connect\n"
+        self.assigned = self.step + " Plan: `plans/queue/first.md`."
+
+    def test_abandonment_keeps_only_the_stale_source_out_of_selection(self):
+        """A source decision in one bucket must not strand a different bucket or offer duplicate work."""
+        path = self.root / "TODO.md"
+        path.write_text(self.assigned + "\n## Other\n- **Second.** Still available.", encoding="utf-8")
+        with contextlib.redirect_stderr(io.StringIO()) as err, contextlib.redirect_stdout(io.StringIO()) as out:
+            args = ["--todo", str(path)]
+            self.assertEqual(picker.main(args + ["check"]), 1)
+            self.assertEqual(picker.main(args + ["skeleton", "--bucket", "Other"]), 0)
+        self.assertIn("no queued plan first", err.getvalue())
+        self.assertEqual([row["key"] for row in json.loads(out.getvalue())["entries"]], ["Second."])
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(picker.check_board(self.root, self.assigned, strict=False)["connect"].state, "check source")
+        self.assertEqual(picker.skeleton(self.assigned, "Immediate")[0]["entries"], [])
+
+    def test_only_one_current_step_and_only_while_open(self):
+        """The picker must not offer parallel increments or revive parked work by accident."""
+        self.assertEqual(picker.skeleton(self.step, "Immediate")[0]["entries"][0]["effort"], "connect")
+        with self.assertRaisesRegex(picker.PickerError, "one open"):
+            picker.check_board(self.root, self.step + "\n## Later\n- **Second.** Effort: `efforts/connect.md`.")
+        for status in ("paused", "finished"):
+            self.brief.write_text(f"# Connect\n\nStatus: {status}\n", encoding="utf-8")
+            self.assertEqual(picker.check_board(self.root, "")["connect"].state, status)
+            with self.assertRaisesRegex(picker.PickerError, "one open"):
+                picker.check_board(self.root, self.step)
+        self.brief.unlink()
+        with self.assertRaisesRegex(picker.PickerError, "missing effort"):
+            picker.check_board(self.root, self.step)
+
+    def test_follow_up_and_approval_without_a_todo(self):
+        """A follow-up reuses the plan. Only approval frees the effort for another increment."""
+        def state(todo=""):
+            return picker.check_board(self.root, todo)["connect"].state
+
+        self.assertEqual(state(self.step), "todo")
+        self.index.write_text(self.queued, encoding="utf-8")
+        self.plan.touch()
+        with self.assertRaisesRegex(picker.PickerError, "matching plan"):
+            state(self.assigned)
+        self.plan.write_text("## Effort\n\n`efforts/connect.md`\n", encoding="utf-8")
+        self.assertEqual(state(self.assigned), "queued")
+        self.index.write_text("", encoding="utf-8")
+        self.reports.write_text("- [`first`](reports/first.report.md) landed 2026-10-01 in #1: done\n", encoding="utf-8")
+        self.assertEqual(state(), "review")
+        with self.assertRaisesRegex(picker.PickerError, "matching plan"):
+            state(self.step)
+        self.reports.write_text("", encoding="utf-8")
+        self.index.write_text(self.queued, encoding="utf-8")
+        self.assertEqual(state(), "queued")
+        self.index.write_text("", encoding="utf-8")
+        self.plan.unlink()
+        self.assertEqual(state(), "reassess")
 
 
 class ValidationTest(unittest.TestCase):

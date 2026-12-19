@@ -76,7 +76,11 @@ has nothing to do with the `Planned` bucket, which means something else (see TOD
 Reserve the final ``Plan: `plans/queue/<slug>.md`.`` for the plan that will address that TODO. On a decision, follow-up
 or retained remainder, use ``From plan `<slug>`.`` for provenance. Otherwise the picker skips new work as already
 assigned. Check with `python3 -B scripts/todo-picker.py check` before planning and on the planning PR. Resolve dangling
-references against the plan's history and any abandonment decision before offering the work again.
+references against the plan's history and any abandonment decision before offering the work again. Report unrelated
+pre-existing dangling assignments and continue with unaffected work. Put references after any nested bullets.
+
+An optional ``Effort: `efforts/<slug>.md`.`` immediately precedes the assignment. The plan keeps its own link through
+review (`efforts/AGENTS.md`). Never treat later ideas in a brief as planned work.
 
 ## Follow-up TODO entries
 

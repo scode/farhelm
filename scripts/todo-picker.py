@@ -1,7 +1,13 @@
 #!/usr/bin/env python3
-"""Extract unplanned TODO entries, with a legacy standalone checklist server.
+"""Extract unplanned TODO entries and show efforts across planning, landing and review.
 
-The "todo planning flow" in `plans/AGENTS.md` uses only `skeleton` from this tool. Its page and submissions use the
+`check` validates references. `efforts` prints the same board's effort summaries, including open efforts with
+no current step. The latter need a decision even if there is no report left to review. See efforts/AGENTS.md.
+Only a final Plan assignment after all nested bullets takes an item out of selection. "From plan" records
+history. With a queue next to TODO.md, discovery warns about stale assignments and still skips those items.
+For standalone --todo copies only the syntax is available. Run check in the checkout to verify the links.
+
+The "todo planning flow" in `plans/AGENTS.md` uses `skeleton` and `efforts`. Its page and submissions use the
 `interactive-artifact` skill; do not run this script's legacy `serve` command for that flow. The remaining description
 covers the standalone server retained here.
 
@@ -62,7 +68,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 # A plan reference as plans/AGENTS.md has TODO entries spell it. dprint can wrap the line before the backticked path,
 # but never inside it, so matching the joined entry text is enough.
-PLAN_REF = re.compile(r"Plan: `plans/queue/([a-z0-9][a-z0-9-]*)\.md`")
+PLAN_REF = re.compile(r"(?<!\S)Plan:\s+`plans/queue/([a-z0-9][a-z0-9-]*)\.md`\.")
+EFFORT_REF = re.compile(r"(?<!\S)Effort:\s+`efforts/([a-z0-9][a-z0-9-]*)\.md`\.")
 BOLD_HANDLE = re.compile(r"^\*\*(.+?)\*\*")
 
 
@@ -83,6 +90,7 @@ class Entry:
     group: str | None
     text: str
     plan: str | None
+    effort: str | None = None
 
 
 # ---- Parsing TODO.md --------------------------------------------------------------------------------------------------
@@ -111,7 +119,7 @@ def resolve_bucket(todo_text: str, requested: str) -> str:
     raise PickerError(f"no bucket named {requested!r} in TODO.md; buckets are: {', '.join(names)}")
 
 
-def parse_bucket(todo_text: str, bucket: str) -> list[Entry]:
+def parse_bucket(todo_text: str, bucket: str, *, require_keys: bool = True) -> list[Entry]:
     """Return the top-level entries of one bucket, in file order, including ones that already have a plan.
 
     The bucket runs from its `## ` heading to the next `## ` heading; `###` subheadings inside it become the entries'
@@ -135,11 +143,15 @@ def parse_bucket(todo_text: str, bucket: str) -> list[Entry]:
         # A source can have one current assignment. A previous plan is provenance ("From plan `slug`.").
         # Never let a reference buried in an example or an old paragraph silently hide the rest of an entry.
         plan = PLAN_REF.search(text)
-        if "Plan: `plans/queue/" in text and (
-            not plan or text[plan.end():] != "." or text.count("Plan: `plans/queue/") != 1
-        ):
-            raise PickerError(f"{key}: expected one final Plan reference")
-        entries.append(Entry(key=key, group=current_group, text=text, plan=plan.group(1) if plan else None))
+        assignments = re.findall(r"(?<!\S)Plan:\s*`?plans/queue/", text)
+        if assignments and (not plan or text[plan.end():] or len(assignments) != 1):
+            raise PickerError(f"{bucket}: {key}: expected one final Plan reference after all nested bullets")
+        effort = EFFORT_REF.search(text)
+        links = re.findall(r"(?<!\S)Effort:\s*`?efforts/", text)
+        if links and (not effort or len(links) != 1
+                      or text[effort.end():].strip() != (plan.group() if plan else "")):
+            raise PickerError(f"{key}: expected one Effort reference before any Plan assignment")
+        entries.append(Entry(key, current_group, text, plan[1] if plan else None, effort[1] if effort else None))
         current = None
 
     for line in todo_text.splitlines():
@@ -168,24 +180,102 @@ def parse_bucket(todo_text: str, bucket: str) -> list[Entry]:
 
     keys = [entry.key for entry in entries]
     duplicates = sorted({key for key in keys if keys.count(key) > 1})
-    if duplicates:
+    if require_keys and duplicates:
         raise PickerError(f"bucket {bucket!r} has entries sharing a key, so they cannot be told apart: {duplicates}")
     return entries
 
 
-def check_board(root: Path, todo_text: str) -> None:
+@dataclass
+class Effort:
+    """Only the maintainer's disposition lives in the brief. Work in progress comes from its real owners."""
+
+    title: str
+    disposition: str
+    todo: str | None = None
+    bucket: str | None = None
+    plan: str | None = None
+    state: str = "reassess"
+
+
+def read_efforts(root: Path) -> dict[str, Effort]:
+    """Discover even a paused effort with no incoming links. Never guess that a malformed brief is finished."""
+    efforts = {}
+    for path in sorted((root / "efforts").glob("*.md")):
+        if path.name == "AGENTS.md":
+            continue
+        text = path.read_text(encoding="utf-8")
+        title = re.match(r"# (.+)", text)
+        statuses = re.findall(r"^Status: (.*)$", text, re.MULTILINE)
+        if (not re.fullmatch(r"[a-z0-9][a-z0-9-]*", path.stem) or not title or not title[1].strip()
+                or len(statuses) != 1 or statuses[0] not in ("open", "paused", "finished")):
+            raise PickerError(f"invalid effort {path.name}: check slug, title and Status per efforts/AGENTS.md")
+        effort = Effort(title[1], statuses[0])
+        if effort.disposition != "open":
+            effort.state = effort.disposition
+        efforts[path.stem] = effort
+    return efforts
+
+
+def check_board(root: Path, todo_text: str, *, strict: bool = True) -> dict[str, Effort]:
     """A stale assignment hides work indefinitely. Check the queue before trusting a skip.
 
     A landed plan still has a file until review. Only INDEX membership means it can still address this TODO.
-    Never silently reoffer a broken reference, either. Abandonment may still need a source decision.
+    Between abandonment and the source PR an assignment can legitimately dangle. Discovery warns and
+    keeps the source out of the picker. The explicit check fails so the problem stays visible.
     """
     queue = root / "plans/queue"
     index = (queue / "INDEX.md").read_text(encoding="utf-8")
     active = set(re.findall(r"^- \[[^\]]+\] `([a-z0-9-]+)\.md` — ", index, re.MULTILINE))
+    efforts = read_efforts(root)
+    reports = (root / "plans/REPORTS.md").read_text(encoding="utf-8") if efforts else ""
+    landed = set(re.findall(r"^- \[`([a-z0-9-]+)`\]\(reports/", reports, re.MULTILINE))
+    # The last code PR removes the TODO before review. The plan keeps the association through landing,
+    # including a follow-up round with no TODO. A verbatim TODO quoted inside a goal isn't a second assignment.
+    for path in sorted(queue.glob("*.md")):
+        if path.name == "INDEX.md":
+            continue
+        text = path.read_text(encoding="utf-8")
+        headers = re.findall(r"^## Effort *$", text, re.MULTILINE)
+        if not headers:
+            continue
+        link = re.search(r"^## Effort *\n\s*`efforts/([a-z0-9][a-z0-9-]*)\.md`$", text, re.MULTILINE)
+        if len(headers) != 1 or not link or link[1] not in efforts:
+            raise PickerError(f"{path.name}: invalid or missing effort")
+        effort = efforts[link[1]]
+        if effort.plan:
+            raise PickerError(f"{link[1]}: multiple plans ({effort.plan}, {path.stem})")
+        if path.stem not in active | landed:
+            raise PickerError(f"{path.name}: missing queue or report entry")
+        if path.stem in active and effort.disposition != "open":
+            raise PickerError(f"{path.name}: queued plan needs an open effort")
+        effort.plan = path.stem
+        effort.state = "queued" if path.stem in active else "review"
+
+    stale = []
     for bucket in bucket_names(todo_text):
-        for entry in parse_bucket(todo_text, bucket):
-            if entry.plan and (entry.plan not in active or not (queue / f"{entry.plan}.md").is_file()):
-                raise PickerError(f"{bucket}: {entry.key}: no queued plan {entry.plan}. Check the source before replanning.")
+        for entry in parse_bucket(todo_text, bucket, require_keys=strict):
+            dangling = entry.plan and (entry.plan not in active or not (queue / f"{entry.plan}.md").is_file())
+            if dangling:
+                stale.append(f"{bucket}: {entry.key}: no queued plan {entry.plan}. Check the source before replanning.")
+            if entry.effort:
+                if entry.effort not in efforts:
+                    raise PickerError(f"{entry.key}: missing effort {entry.effort}")
+                effort = efforts[entry.effort]
+                if effort.todo or effort.disposition != "open" or (
+                    entry.plan != effort.plan and not (dangling and not effort.plan)
+                ):
+                    raise PickerError(f"{entry.key}: {entry.effort} needs one open increment and matching plan")
+                effort.todo = entry.key
+                effort.bucket = bucket
+                if dangling:
+                    effort.state = "check source"
+                elif not entry.plan:
+                    effort.state = "todo"
+    if stale and strict:
+        raise PickerError("\n".join(stale))
+    for warning in stale:
+        print(warning, file=sys.stderr)
+    return efforts
 
 
 # ---- Summaries file ---------------------------------------------------------------------------------------------------
@@ -202,7 +292,8 @@ def skeleton(todo_text: str, requested_bucket: str) -> tuple[dict, list[Entry]]:
     doc = {
         "bucket": bucket,
         "entries": [
-            {"key": entry.key, "group": entry.group, "text": entry.text, "label": "", "tldr": ""}
+            {"key": entry.key, "group": entry.group, "text": entry.text, "label": "", "tldr": "",
+             **({"effort": entry.effort} if entry.effort else {})}
             for entry in entries
             if not entry.plan
         ],
@@ -472,6 +563,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--todo", type=Path, default=REPO_ROOT / "TODO.md", help="TODO.md to read (default: the repo's)")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("check", help="check the board against the plans queue next to TODO.md")
+    sub.add_parser("efforts", help="list efforts, including those with no current TODO or plan")
     sk = sub.add_parser("skeleton", help="print the summaries file to fill in")
     sk.add_argument("--bucket", default=DEFAULT_BUCKET, help=f"bucket heading (default: {DEFAULT_BUCKET!r})")
     sv = sub.add_parser("serve", help="validate a filled-in summaries file and serve the page")
@@ -481,8 +573,11 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         todo_text = args.todo.read_text(encoding="utf-8")
-        if args.command == "check" or args.todo.resolve() == REPO_ROOT / "TODO.md":
-            check_board(args.todo.parent, todo_text)
+        if args.command in ("check", "efforts") or (args.todo.parent / "plans/queue/INDEX.md").is_file():
+            efforts = check_board(args.todo.parent, todo_text, strict=args.command == "check")
+            if args.command == "efforts":
+                print(json.dumps({slug: vars(item) for slug, item in efforts.items()}, indent=2, ensure_ascii=False))
+                return 0
         if args.command == "check":
             return 0
         if args.command == "skeleton":
