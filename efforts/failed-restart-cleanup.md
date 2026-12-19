@@ -34,3 +34,19 @@ Did sharing the decision make it harder for the two paths to diverge without hid
 consider sharing how to fence a late launcher and check the socket again. A later question is when it's safe to restore
 the previous record instead of retaining the replacement as launching. Stop if the differences in adoption, transcript
 or history carryover, or cleanup order would require a general host lifecycle abstraction.
+
+## Review of failed-restart-cleanup-record
+
+[#5732](https://github.com/scode/farhelm/pull/5732/changes) covers both kinds of session when a restart fails. Only
+confirmed deletion leaves a retry after uncertain process cleanup. A read failure proves nothing about deletion. The
+paired tests keep that decision consistent without moving either lookup.
+
+A separate investigation in Plan follow-ups covers deletion discovered after a replacement agent has started. We can
+check that risk independently of how much code the failed starts can share.
+
+Continue. Next TODO in Plan follow-ups
+
+**Share the checks for a session that could still start after Restart failed.** Cover terminal and direct-agent restarts
+where the helper that starts the replacement might still be running. Check how Farhelm stops that helper and checks
+again for a newly started session. Share the common checks where the evidence and timing agree. Keep the different
+cleanup order and keep the tests even if sharing would hide a difference.
