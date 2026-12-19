@@ -35,15 +35,6 @@ links the current step to its larger objective and goes before any assignment (`
 
 ## Plan decisions to revisit
 
-- **Revisit pinning New terminal at the right end of the session's tab area.** On 2026-11-27 the landing monitor,
-  landing `terminal-tab-hover-close` (#5096), blocked it because pressing `+` (New terminal) twice without moving the
-  pointer pressed the new tab's close button the second time (the new tab's left slot lands where `+` was), and answered
-  the block on your behalf: `+` stays at the right end of the space the tabs can use, just left of the tunnel pill, so
-  adding a tab never moves it. With few tabs open it sits away from them, with empty space between. The alternatives
-  were putting `+` left of the shell tabs (beside the first tab's close slot), disarming a new tab's close button until
-  the pointer leaves it, or landing as built. From plan `terminal-tab-hover-close`. Plan:
-  `plans/queue/new-terminal-button-placement.md`.
-
 - **Revisit delivering the credential drift tests with Claude's tokenless check failing.** On 2026-12-19 the landing
   monitor answered a block on your behalf: on a clean host, Claude Code 2.1.353 asks for a login instead of sending a
   prompt to a custom endpoint configured with no token, so a user whose local Claude-compatible server needs no

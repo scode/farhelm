@@ -45,12 +45,12 @@ terminal-core part; process cleanup in general is the process-cleanup part.
 
 **The tab strip**
 
-- R-Z8SP5: A shell tab's close button sits at its left in the mark slot and shows on hover, focus, an open confirmation
-  or a close in flight, without moving anything.
+- R-Z8SP5: A shell tab's close button sits at its left in the mark slot and shows on hover (except while disarmed after
+  opening by pointer click on New terminal), focus, an open confirmation or a close in flight, without moving anything.
 - R-YQNFR: The main terminal's tab has no mark or close button and stays at the strip's left end however far the shell
   tabs scroll, except in R-E6XQE's narrow strip.
-- R-VH1YW: New terminal stays at the strip's right end however many tabs are open, and only the shell tabs between
-  scroll, except in R-E6XQE's narrow strip.
+- R-VH1YW: New terminal sits after the rightmost tab while the tabs fit and stays at the strip's right end while shell
+  tabs scroll, except in R-E6XQE's narrow strip.
 - R-E6XQE: A strip too narrow for the main tab, New terminal and a control's width of shell tabs scrolls the main tab
   and New terminal with the shell tabs.
 - R-VTMCW: However a tab becomes shown, the strip scrolls it into view once; later manual scrolling is kept unless a
@@ -242,7 +242,11 @@ test:crates/farhelm-supervisor/src/service/core.rs::tab_reap_follows_the_tabs_ow
 ### R-Z8SP5: A shell tab's close button
 
 The slot otherwise shows a terminal mark, so no close button sits beside New terminal. Nothing in the strip moves when
-the button shows. Tab reaches it right after its tab even while it is not shown.
+the button shows. Tab reaches it right after its tab even while it is not shown. When a pointer click on New terminal
+opens a shell tab, that tab's close button stays hidden and ignores pointer hover and clicks until the pointer leaves
+that tab once; keyboard focus, Tab order, and the close chord still work immediately. If that open is refused with a 500
+or 504, the shell may still have opened, so until the view closes a newly listed tab that no reply has named starts the
+same way; a keyboard open's own reply arms its tab.
 
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_agent_terminals_tab_has_no_close_control,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_tabs_close_shows_while_the_pointer_is_over_its_tab,
@@ -250,6 +254,18 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::keyboard_focus_on_a_tab_o
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::an_open_close_question_keeps_its_close_shown,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_closing_tabs_close_stays_shown_until_the_helm_answers,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::showing_a_close_moves_nothing_in_the_strip,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_second_press_at_new_terminals_old_spot_cannot_close_the_new_tab,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_second_press_at_new_terminals_old_spot_cannot_skip_consent,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_tab_opened_away_from_the_pointer_arms_on_first_hover,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::opening_with_enter_keeps_the_new_tabs_hover_close_live,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::another_open_does_not_arm_a_tab_still_waiting_for_its_row,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::leaving_a_new_tab_directly_arms_its_close,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_late_tab_after_a_timeout_keeps_its_close_disarmed,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_late_tab_after_a_lost_host_reply_keeps_its_close_disarmed,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_keyboard_reply_after_a_timeout_arms_only_its_own_tab,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::covering_a_new_tab_with_a_dialog_does_not_arm_its_close,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_new_tabs_disarmed_close_still_takes_tab_and_enter,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_close_chord_works_before_the_pointer_leaves_a_new_tab,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::tab_reaches_each_tab_then_its_close_then_new_terminal, review
 
 ### R-YQNFR: The main tab stays at the left
@@ -261,14 +277,18 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_main_tab_stays_pinned
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::many_tabs_keep_new_terminal_in_view_at_the_strips_end,
 review
 
-### R-VH1YW: New terminal stays at the right
+### R-VH1YW: New terminal follows the last tab until the tabs overflow
 
-Adding a tab never moves it, so a second press at the same spot opens another tab rather than reaching the new tab's
-close button.
+While tabs fit, New terminal follows the last tab so it stays beside the tabs rather than stranded across empty strip
+space; once shell tabs overflow, only the shell tabs scroll between the main tab and New terminal, keeping New terminal
+in view at the strip's right end. To prevent a second pointer press at the same spot from closing the tab just opened, a
+tab opened by clicking New terminal starts with its hover-close button disarmed until the pointer leaves that tab
+(R-Z8SP5).
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_second_new_terminal_press_at_the_same_spot_opens_another_tab,
-test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_second_new_terminal_press_at_the_same_spot_opens_another_tab_when_skipping_questions,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::overflow_controls_show_only_while_the_shell_tabs_overflow,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::widening_the_strip_returns_new_terminal_to_the_last_tab,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::a_wide_pane_keeps_the_ordinary_actions_beside_a_pill,
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::many_tabs_keep_new_terminal_in_view_at_the_strips_end
 
 ### R-E6XQE: The narrow strip

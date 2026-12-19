@@ -60,16 +60,16 @@
 //!   shown, so the last tab's × sat right beside New terminal and a press meant for New terminal kept closing a shell
 //!   (the maintainer's TODO entry, "Stop accidental terminal tab closes when creating a new terminal"). Now each shell
 //!   tab starts with a fixed leading slot showing a terminal mark, and the × takes that same place, instead of the
-//!   mark, while the pointer is over the tab, keyboard focus is on the tab or its ×, the tab's close question is open,
-//!   or its close is in flight ([`TerminalSet::strip`]). Nothing moves when it shows: the × is always drawn, over the
+//!   mark, on hover (unless disarmed), keyboard focus on the tab or its ×, an open question or a close in flight
+//!   ([`TerminalSet::strip`]). Nothing moves when it shows. The × is always drawn, over the
 //!   slot and transparent while it is not shown, so it keeps its place in Tab's order (the tab, then its ×) and its
 //!   anchor for the question, and the strip's layout never depends on the pointer. The Agent tab has neither mark
 //!   nor ×.
 //!
-//! - **Only the shell tabs scroll.** The main tab (Agent, or Shell) is pinned at the strip's left end and New terminal
-//!   at its right end, outside the part that scrolls, so however many tabs are open the main terminal stays one press
-//!   away (the maintainer's decision for the overflowing-tabs plan, `terminal-tab-overflow-ux`) and adding a tab never
-//!   moves New terminal. A strip too narrow to pin both and still show a control's width of shell tabs (a 650-pixel
+//! - **Only the shell tabs scroll.** New terminal follows the last tab until the tabs overflow, then stays at the
+//!   right while the main tab stays at the left (R-VH1YW). Clicking New terminal can put the new tab's ×
+//!   under the pointer. Until the pointer leaves that tab, its × takes only keyboard input (R-Z8SP5).
+//!   A strip too narrow for the main tab, New terminal and a control's width of shell tabs (a 650-pixel
 //!   pane beside a tunnel pill, where the top row's fit leaves the strip less than the main tab's own width) puts
 //!   everything back in the scrolling part instead, so every control stays reachable ([`StripLayout`]).
 //!
@@ -147,12 +147,11 @@ use crate::theme;
 /// How many tabs are attached at most (the old app's `MAX_MOUNTED_TAB_ISLANDS`). See the module docs.
 pub(crate) const MAX_ATTACHED_TABS: usize = 32;
 
-/// The strip's element id: the whole tab area, the main tab pinned at its left, the scrolling shell tabs, and New
-/// terminal pinned after them.
+/// Element id of the whole tab area, including the free width after New terminal when the tabs fit (R-VH1YW).
 pub(crate) const STRIP_ID: &str = "session-terminal-tabs";
 
 /// The element id of the strip's part that scrolls: the shell tabs, without the main tab before them or the divider
-/// and New terminal after them, which stay put at the strip's ends; in a strip too narrow to pin those
+/// and New terminal after them, which stay put during scrolling. In a strip too narrow to pin those
 /// ([`StripLayout::Scrolling`]), all of them ([`TerminalSet::strip`]).
 pub(crate) const STRIP_TABS_ID: &str = "session-terminal-tabs-scroll";
 
@@ -297,6 +296,52 @@ impl TabHover {
     }
 }
 
+/// While true, the tab's × ignores hover and pointer presses. The reply can identify a keyboard open before
+/// or after its first draw. Keep observing ordinary hover so clearing the guard restores the ×
+/// under a resting pointer without waiting for another move (R-Z8SP5).
+#[derive(Clone)]
+struct CloseGuard(Entity<bool>);
+
+impl CloseGuard {
+    /// Release once, on a geometric exit or a reply identifying a keyboard open.
+    fn release(&self, cx: &mut App) {
+        self.0.update(cx, |guarded, cx| {
+            if std::mem::take(guarded) {
+                cx.notify();
+            }
+        });
+    }
+
+    /// A modal backdrop takes hover away without moving the pointer. Observe the visible tab directly
+    /// until the first exit, including moves under a backdrop and departures from the window. The
+    /// paint check also covers a tab that arrives or scrolls into place after the pointer moved away.
+    fn watch_exit(self, scroll: ScrollHandle) -> impl IntoElement {
+        canvas(
+            |_, _, _| (),
+            move |bounds, (), window, cx| {
+                let visible = bounds.intersect(&scroll.bounds());
+                if !visible.contains(&window.mouse_position()) {
+                    window.defer(cx, move |_, cx| self.release(cx));
+                    return;
+                }
+                let moved = self.clone();
+                window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, _, cx| {
+                    if phase == gpui::DispatchPhase::Capture && !visible.contains(&event.position) {
+                        moved.release(cx);
+                    }
+                });
+                window.on_mouse_event(move |_: &gpui::MouseExitEvent, phase, _, cx| {
+                    if phase == gpui::DispatchPhase::Capture {
+                        self.release(cx);
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0()
+    }
+}
+
 /// The element id of the line under the strip saying why closing shell tab `id` was refused.
 pub(crate) fn close_refusal_id(id: &str) -> String {
     format!("session-terminal-close-refusal-{id}")
@@ -317,7 +362,7 @@ const ADD_DIVIDER_WIDTH: f32 = 1.;
 /// `.tab-add-divider`'s margin on each side, beyond the strip's gaps.
 const ADD_DIVIDER_MARGIN: f32 = 2.;
 
-/// The width New terminal takes when pinned at the strip's end: the gap before the divider, the divider and its
+/// The width New terminal takes outside the scrolling part: the gap before the divider, the divider and its
 /// 2-pixel margins, the gap after it, and the button.
 const PINNED_ADD_WIDTH: f32 =
     STRIP_GAP + ADD_DIVIDER_MARGIN + ADD_DIVIDER_WIDTH + ADD_DIVIDER_MARGIN + STRIP_GAP + ADD_SIDE;
@@ -563,8 +608,8 @@ fn fade_edges(
 /// depend on the layout ([`StripLayout::at`]), so the strip settles on one within a frame of any change of width.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum StripLayout {
-    /// The main tab at the strip's left end and the divider and New terminal at its right end, outside the scrolling
-    /// part, which holds only the shell tabs.
+    /// Only the shell tabs scroll. New terminal follows them, so it reaches the right end as they fill the strip
+    /// (R-VH1YW).
     Pinned,
     /// Everything in the scrolling part, in the same order: the main tab, the shell tabs, the divider and New terminal.
     /// For a strip too narrow to pin the ends and still leave the shell tabs a control's width, where a pinned end would
@@ -573,8 +618,7 @@ enum StripLayout {
     /// There is no middle tier with New terminal still pinned and only the main tab scrolling, although that would keep
     /// New terminal in place in more strips: the band it would cover includes the strip's floor beside a tunnel pill
     /// ([`STRIP_FLOOR_BESIDE_PILL`], 112 pixels), where a pinned New terminal would leave the shell tabs about 75
-    /// pixels, less than one tab, while scrolling everything shows a whole tab. So in that band New terminal moves as
-    /// tabs are added, as it did before it was pinned at all.
+    /// pixels, less than one tab, while scrolling everything shows a whole tab.
     Scrolling,
 }
 
@@ -811,6 +855,8 @@ struct Tab {
     /// Its ×'s focus handle, kept with the tab for the same reason, and so the strip can tell when the × holds focus
     /// ([`TerminalSet::reveal_focused`]).
     close_focus: FocusHandle,
+    /// Protect the first hover independently of whether this tab ends up selected.
+    guard: CloseGuard,
 }
 
 /// A control in the strip that keyboard focus can rest on, as [`TerminalSet::reveal_focused`] tells them apart: each
@@ -1093,9 +1139,19 @@ pub struct TerminalSet {
     /// busy or available again starts a new one ([`DrawnTab`]), and so does the strip turning inert or live
     /// ([`DrawnChoice`]). A `RefCell` for the same reason as `close_anchors`.
     shown_choice: RefCell<ActionFrame<DrawnChoice>>,
-    /// A tab New terminal opened that the pushed row does not list yet, with the press that asked and its window: it is
-    /// chosen once it is listed if the user waited.
+    /// The last open whose reply beat the row, with its input mark and window for choosing it if the user waited.
     opened: Option<(String, Mark, AnyWindowHandle)>,
+    /// Protect unidentified arrivals between admission of a pointer open and its reply.
+    /// One bit suffices because the session's operation key serializes pointer and keyboard opens.
+    opening_by_pointer: bool,
+    /// A 500 can mean the supervisor link broke after sending the open. A 504 leaves the host working.
+    /// Either way, for the rest of this view an unidentified arrival could be that shell. A keyboard
+    /// reply can lift the guard, even after the first draw.
+    pointer_open_unresolved: bool,
+    /// Activation source by id for replies still awaiting a row. A later press supersedes the focus choice but cannot arm
+    /// an earlier tab's ×. A shell that exits before ever being listed leaves its id here until the view
+    /// closes, since an unrelated push can't tell us whether the tab is gone or simply hasn't arrived.
+    opened_by_pointer: HashMap<String, bool>,
     /// Follows the pushed row's tab list.
     _tabs_follow: session::ObservingCurrent,
     /// Routes upload notices left by retired terminals, including a tab closed in this set.
@@ -1156,6 +1212,9 @@ impl TerminalSet {
             close_anchors: RefCell::new(HashMap::new()),
             shown_choice: RefCell::new(ActionFrame::default()),
             opened: None,
+            opening_by_pointer: false,
+            pointer_open_unresolved: false,
+            opened_by_pointer: HashMap::new(),
             _tabs_follow: tabs_follow,
             _carried: carried,
         };
@@ -1474,6 +1533,15 @@ impl TerminalSet {
         cx.notify();
     }
 
+    /// Decide whether this tab starts disarmed, consuming its recorded source if known.
+    /// An unidentified row cannot settle a pending pointer open, since
+    /// another tab (including a late arrival after a timeout) may have reached the strip first.
+    fn disarm_new_tab(&mut self, id: &str) -> bool {
+        self.opened_by_pointer
+            .remove(id)
+            .unwrap_or(self.opening_by_pointer || self.pointer_open_unresolved)
+    }
+
     /// Bring the tabs in line with the pushed row: keep the terminals of tabs still listed, make terminals for new
     /// ones, and choose a predecessor from the old order when the selected tab disappears.
     fn follow_tabs(&mut self, cx: &mut Context<Self>) {
@@ -1523,6 +1591,7 @@ impl TerminalSet {
         let metrics = crate::terminal::CellMetrics::measure(super::text_size::current(cx), cx);
         for (index, id) in listed.into_iter().enumerate() {
             let mut tab = old.remove(&id).unwrap_or_else(|| Tab {
+                guard: CloseGuard(cx.new(|_| self.disarm_new_tab(&id))),
                 id,
                 terminal: None,
                 _attach: None,
@@ -1673,11 +1742,11 @@ impl TerminalSet {
 
     /// The strip for the top row's left region: the agent terminal's tab pinned at the strip's left end, then one tab
     /// per shell tab, each choosing its terminal and with its × over the leading slot at its left, in a part that
-    /// scrolls sideways when it runs out of room, then a divider and New terminal pinned at the strip's right end
+    /// scrolls sideways when it runs out of room, then a divider and New terminal (R-VH1YW)
     /// (R-57121: "only the tab strip takes the remaining width, and its tabs scroll horizontally when needed"). A strip
     /// too narrow to pin both ends puts them in the scrolling part instead ([`StripLayout`]).
     ///
-    /// The strip and its scrolling part grow into free width but keep an automatic basis, their content's width, so
+    /// Only the strip grows into free width. Both it and its scrolling part keep their content width as a basis, so
     /// that beside a tunnel pill a short row takes width from the strip and the pill in proportion to their content, as
     /// the old app's `.tab-strip { flex: 0 1 auto }` did, down to the strip's floor (`session_pane::header`'s fit). That
     /// content width is the same in either layout (the same items and gaps either way), so the strip's width, which
@@ -1693,8 +1762,8 @@ impl TerminalSet {
     /// ([`TerminalSet::overflow_controls`]); the layout check after the frame decides whether they show next frame
     /// ([`TerminalSet::settle_overflow`]).
     ///
-    /// A shell tab's × shows, in place of its terminal mark, while the pointer is over the tab's box (not while the set
-    /// is inert), keyboard focus is on the tab or its ×, its close question is open ([`TerminalSet::asking`]), or its
+    /// A shell tab's × replaces its terminal mark while the pointer is over the tab's box (unless inert or disarmed,
+    /// R-Z8SP5), keyboard focus is on the tab or its ×, its close question is open ([`TerminalSet::asking`]), or its
     /// close is in flight (see the module docs for why it moved there). How it is drawn holds three invariants:
     ///
     /// - **It is always drawn.** Only its opacity follows the reveal. Mounting it only on hover would change the strip's
@@ -1702,8 +1771,8 @@ impl TerminalSet {
     ///   painting can disagree; `components::copy_field` has the rule against `group_hover` layout changes), and would
     ///   take the × out of Tab's order and its question's anchor out of the frame until the pointer came back.
     /// - **It is drawn over the tab, as the tab's sibling, not inside it.** Inside the button it would be a control in a
-    ///   control. Drawn after the tab, it comes after it in Tab's order. Its box stops a primary press there, after the
-    ///   × has armed its own click, so the tab under it neither arms its click nor takes focus from the same press (the
+    ///   control. Drawn after the tab, it comes after it in Tab's order. Its box stops a primary press there, before
+    ///   the × can arm a click if disarmed and afterwards otherwise. The tab under it never gets the same press (the
     ///   pattern `components::mark_toggle` documents). The gaps between tabs stay empty background for the macOS title
     ///   band's drag.
     /// - **Nothing moves when it shows.** The tab lays out its leading slot whether the mark or the × shows, and the ×
@@ -1755,17 +1824,24 @@ impl TerminalSet {
             .shown
             .then(|| drawn.tabs + px(STRIP_GAP) - drawn.controls);
         let mut close_anchors = HashMap::new();
-        let listed: Vec<(String, FocusHandle, FocusHandle)> = this
+        let listed: Vec<_> = this
             .tabs
             .iter()
-            .map(|tab| (tab.id.clone(), tab.focus.clone(), tab.close_focus.clone()))
+            .map(|tab| {
+                (
+                    tab.id.clone(),
+                    tab.focus.clone(),
+                    tab.close_focus.clone(),
+                    tab.guard.clone(),
+                )
+            })
             .collect();
         let agent_focus = this.agent_focus.clone();
         let add_focus = this.add_focus.clone();
         // The controls that scroll, which a fade must not paint over while one holds focus ([`paint_edge_fades`]).
         let mut fade_guarded: Vec<FocusHandle> = listed
             .iter()
-            .flat_map(|(_, focus, close_focus)| [focus.clone(), close_focus.clone()])
+            .flat_map(|(_, focus, close_focus, _)| [focus.clone(), close_focus.clone()])
             .collect();
         if layout == StripLayout::Scrolling {
             fade_guarded.extend([agent_focus.clone(), add_focus.clone()]);
@@ -1837,7 +1913,7 @@ impl TerminalSet {
             StripLayout::Pinned => (Vec::new(), Some(main_tab)),
             StripLayout::Scrolling => (vec![main_tab], None),
         };
-        for (index, (id, focus, close_focus)) in listed.into_iter().enumerate() {
+        for (index, (id, focus, close_focus, guard)) in listed.into_iter().enumerate() {
             let label = tab_label(index);
             let closing = closing(&key, &id, cx);
             let selected = chosen.as_deref() == Some(id.as_str());
@@ -1848,13 +1924,14 @@ impl TerminalSet {
             );
             close_anchors.insert(id.clone(), anchor.clone());
             let hover = TabHover::of(&id, window, cx);
+            let disarmed = *guard.0.read(cx);
             // An inert strip takes no presses, so the pointer over it reveals nothing; a question or a close already
             // under way still shows whose it is.
             let hovered = hover.hovered(cx) && !inert;
             let asked = asking
                 .as_ref()
                 .is_some_and(|(asked, layer)| *asked == id && layers::is_open(*layer, window, cx));
-            let revealed = hovered
+            let revealed = (hovered && !disarmed)
                 || focus.is_focused(window)
                 || close_focus.is_focused(window)
                 || asked
@@ -1862,14 +1939,21 @@ impl TerminalSet {
             let close = {
                 let set = set.clone();
                 let (id, label, anchor) = (id.clone(), label.clone(), anchor.clone());
+                let help = if disarmed && !revealed {
+                    // The mark identifies the terminal. Pressing it would do neither a switch nor a close.
+                    label.clone()
+                } else if disarmed {
+                    format!(
+                        "Close {label} and stop its shell and running processes. To click here, move the pointer off the tab and back first."
+                    )
+                } else {
+                    format!("Close {label} and stop its shell and running processes")
+                };
                 IconButton::new(
                     close_element_id(&id),
                     Icon::Close,
                     format!("Close {label}"),
-                    HoverHelp::tooltip(format!(
-                        "Close {label} and stop its shell and running processes"
-                    ))
-                    .below(),
+                    HoverHelp::tooltip(help).below(),
                     Role::Button,
                 )
                 .tier(Tier::TerminalTabClose { on_fill: selected })
@@ -1905,15 +1989,34 @@ impl TerminalSet {
                         })
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(close)
-                        .child(anchor.track()),
+                        .child(anchor.track())
+                        // Last child gets the first bubble listener, ahead of the button's focus and click.
+                        // Stopping capture instead would hide the press from the window's outside-press handlers.
+                        // Leave hover intact for the mark's help. Even when focus reveals the ×, only the
+                        // keyboard can activate it until the pointer leaves (R-Z8SP5).
+                        .when(disarmed, |slot| {
+                            slot.child(
+                                div()
+                                    .absolute()
+                                    .inset_0()
+                                    .cursor_default()
+                                    .on_any_mouse_down(|_, window, cx| {
+                                        window.prevent_default();
+                                        cx.stop_propagation();
+                                    }),
+                            )
+                        }),
                 );
             items.push(
                 div()
-                    .id(SharedString::from(pill_element_id(&id)))
                     .relative()
                     .flex_none()
                     .rounded(theme::metrics::RADIUS_SM)
+                    .id(SharedString::from(pill_element_id(&id)))
                     .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
+                    .when(disarmed, |pill| {
+                        pill.child(guard.watch_exit(scroll.clone()))
+                    })
                     .on_hover(move |hovered, _, cx| hover.set(*hovered, cx))
                     // The shown tab's accent fill is its own, and the tab draws its hover accent under the pointer.
                     .when(hovered && !selected, |pill| {
@@ -1981,18 +2084,22 @@ impl TerminalSet {
             .square(px(ADD_SIDE))
             .focus(&add_focus)
             .disabled(inert || refused)
-            .on_click(move |_, window, cx| {
+            .on_click(move |event, window, cx| {
                 let mark = Mark::take(cx);
                 let handle = window.window_handle();
-                TerminalSet::open_tab(&set, mark, handle, cx);
+                // A key can arrive between mouse down and up. Use this activation's source, not the window's
+                // last input modality. The button sends a keyboard click for Enter and Space.
+                TerminalSet::open_tab(
+                    &set,
+                    mark,
+                    handle,
+                    !matches!(event, gpui::ClickEvent::Keyboard(_)),
+                    cx,
+                );
             })
         };
-        // The shell tabs scroll in a part of their own that takes the strip's free width, and the divider and New
-        // terminal come after it, outside it: New terminal stays at the tab area's right end however many tabs are
-        // open, and in view while the tabs scroll. A new tab therefore never takes New terminal's place under the
-        // pointer, where a second press would land on the new tab's × (the plan's 2026-11-27 decision; R-VH1YW).
-        // The main tab sits before that part, outside it too, so it stays one press away however far
-        // the shell tabs scroll. A strip too narrow to pin both keeps them in the scrolling part ([`StripLayout`]).
+        // Keep the divider and New terminal together after the last tab, inside the scrolling part only in the
+        // narrow layout (R-VH1YW).
         let mut pinned_add = Vec::new();
         let end = match layout {
             StripLayout::Pinned => &mut pinned_add,
@@ -2007,7 +2114,7 @@ impl TerminalSet {
             .flex_row()
             .items_center()
             .gap(px(STRIP_GAP))
-            .flex_auto()
+            .flex_initial()
             .min_w_0()
             // The gap after the pinned main tab belongs to the first shell tab: a scrolling part with nothing in it
             // takes none, so the strip's content is the same width in either layout ([`StripLayout::at`]).
@@ -2019,7 +2126,7 @@ impl TerminalSet {
             .children(items);
         // The scrolling part sits in a box of its own that takes its place in the flow: the edge fades paint over it,
         // and while the overflow controls show, the box's cap gives back their width to the strip's content width
-        // ([`Overflow`]). It adds nothing to the layout otherwise: it grows and shrinks as the scrolling part did.
+        // ([`Overflow`]). Like its contents it can shrink but leaves any spare width after New terminal.
         let fades = {
             let scroll = scroll.clone();
             let ground = theme::color(palette.bg_1);
@@ -2038,20 +2145,21 @@ impl TerminalSet {
             .flex()
             .flex_row()
             .items_center()
-            .flex_auto()
+            .flex_initial()
             .min_w_0()
             .when_some(cap, |tabs, cap| tabs.max_w(cap))
             .child(tabs)
             .child(fades);
-        // The pinned main tab and the scrolling part share a box that takes the strip's free width, as the scrolling
-        // part does on its own in the narrow layout, so New terminal stays at the strip's right end and the shell tabs
-        // get the room between.
+        // While the controls show, keep them and New terminal flush right even when the strip widens. Otherwise
+        // settle_overflow would measure only the capped tabs and controls, never see the extra room and keep the
+        // controls up forever. Once they go, let New terminal follow the last tab again.
         let lead = match pinned_main {
             Some(main_tab) => div()
                 .flex()
                 .flex_row()
                 .items_center()
-                .flex_auto()
+                .flex_initial()
+                .when(drawn.shown, |lead| lead.flex_auto())
                 .min_w_0()
                 .child(main_tab)
                 .child(tabs)
@@ -2498,9 +2606,8 @@ impl TerminalSet {
     }
 
     /// The strip's layout for its next draw, from its and its main tab's widths as last laid out ([`StripLayout::at`]).
-    /// Pinned, adding a tab never moves New terminal, so a second press where it was lands on it again rather than on
-    /// the new tab's × (the plan's 2026-11-27 decision), and the main tab stays in view however far the shell tabs
-    /// scroll. A strip too narrow for that appears only beside a tunnel pill in the narrowest panes the top row
+    /// Pinned, the main tab and New terminal stay in view however far the shell tabs scroll (R-VH1YW).
+    /// A strip too narrow for that appears only beside a tunnel pill in the narrowest panes the top row
     /// supports; there everything scrolls, so every control can still be scrolled into view when focused. Before the
     /// strip's first layout its width is unknown, and it is pinned. The strip corrects a layout its new widths overturn
     /// in the next frame ([`TerminalSet::strip`]).
@@ -2554,8 +2661,15 @@ impl TerminalSet {
     /// the new tab, the tab is chosen and its terminal takes focus if the user has not moved on since `mark`, as the
     /// old app selected a tab it opened; a refusal shows on the session's row and header ("Open tab: " and the helm's
     /// words). Not keyed for retries: a duplicate tab is visible and closes on its own, and the button sends once per
-    /// press.
-    fn open_tab(set: &Entity<TerminalSet>, mark: Mark, window: AnyWindowHandle, cx: &mut App) {
+    /// press. Record a pointer press as soon as the operation is admitted, since the strip can draw the new
+    /// tab before this request gets its reply. Neither the shortcut nor Enter or Space needs that guard.
+    fn open_tab(
+        set: &Entity<TerminalSet>,
+        mark: Mark,
+        window: AnyWindowHandle,
+        by_pointer: bool,
+        cx: &mut App,
+    ) {
         let key = set.read(cx).key.clone();
         let (Some(operations), Ok(path)) = (
             session::current_operations(cx),
@@ -2573,25 +2687,40 @@ impl TerminalSet {
         let weak = set.downgrade();
         let started = operations.update(cx, |operations, cx| {
             operations.start(&OpKey::session(&key), command, cx, move |settled, cx| {
+                let Some(set) = weak.upgrade() else {
+                    return;
+                };
+                set.update(cx, |set, _| {
+                    if std::mem::take(&mut set.opening_by_pointer)
+                        && matches!(&settled.outcome, Outcome::Refused(r) if matches!(r.status, 500 | 504))
+                    {
+                        set.pointer_open_unresolved = true;
+                    }
+                });
                 let Outcome::Done(Some(body)) = &settled.outcome else {
                     return;
                 };
                 let Some(id) = body["tab"]["id"].as_str().map(str::to_owned) else {
                     return;
                 };
-                let Some(set) = weak.upgrade() else {
-                    return;
-                };
-                if set.read(cx).tabs.iter().any(|tab| tab.id == id) {
+                if let Some(tab) = set.read(cx).tabs.iter().find(|tab| tab.id == id) {
+                    if !by_pointer {
+                        tab.guard.clone().release(cx);
+                    }
                     choose_in(&set, id, mark, window, cx);
                 } else {
                     // The reply can beat the pushed row. The mark must still hold when the tab is listed.
-                    set.update(cx, |set, _| set.opened = Some((id, mark, window)));
+                    set.update(cx, |set, _| {
+                        set.opened_by_pointer.insert(id.clone(), by_pointer);
+                        set.opened = Some((id, mark, window));
+                    });
                 }
             })
         });
         if let Err(not_started) = started {
             tracing::debug!(?not_started, "New terminal sent nothing");
+        } else if by_pointer {
+            set.update(cx, |set, _| set.opening_by_pointer = true);
         }
     }
 
@@ -2606,7 +2735,7 @@ impl TerminalSet {
             return;
         }
         let mark = Mark::take(cx);
-        TerminalSet::open_tab(set, mark, window.window_handle(), cx);
+        TerminalSet::open_tab(set, mark, window.window_handle(), false, cx);
     }
 
     /// Close the shown shell tab from a shortcut (R-453WA: Ctrl+Shift+W on Linux, Cmd+W on a Mac), as

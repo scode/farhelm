@@ -364,8 +364,8 @@ linux/session-status-segments--dark.png 0aeb8c7ab680f49604fde27b933d90227cc17594
 linux/session-status-segments--light.png 89c7374a57a5010ff3c886455dbad9ea114d73a8
 linux/session-summary-card--dark.png 90570aaecd191057236c81a43939823d22660b9e
 linux/session-summary-card--light.png b0530f4f0f917f918b1f44a2c9110e9e8af97e78
-linux/session-toolbar--dark.png b4dea80ed45a5ee1bdac6eaea69eb0fa6c5e8b6c
-linux/session-toolbar--light.png d288510a3ff62291613526039264dc05a16407eb
+linux/session-toolbar--dark.png 3fc429087c0d2a3adc0450be0e935f87e0134511
+linux/session-toolbar--light.png 6280ba273d32f1d8b2c5e23a069a679f19fd4006
 linux/session-unavailable--dark.png 4a582bccd585c7c7676f193a9ca58d65ef0a5b89
 linux/session-unavailable--light.png b6240ede25b1246f033a4cad332bb96da7d249cf
 linux/settings-antigravity--dark.png fd587cecd33519464945be0eab41f0c19959421f
@@ -490,8 +490,8 @@ linux/ssh-sign-in-needed--dark.png 84d3de46c29f4347bf337df54378f5816bc15f11
 linux/ssh-sign-in-needed--light.png bae24960ffd05c23e962c0353f2488f79051bcd7
 linux/ssh-sign-in-notice--dark.png a6fd7d3bb0a16641371afc13e9fa0fe440577043
 linux/ssh-sign-in-notice--light.png e0056ca5436a8339af7b551744330879a8b0b415
-linux/stop-and-suspend-outcomes--dark.png 1fe90901f0cd7a46306522d722c0c48fe1284aaf
-linux/stop-and-suspend-outcomes--light.png f3479ce5c15f2ae4f48eeaab29aef14863838a8e
+linux/stop-and-suspend-outcomes--dark.png 4aa9f2df43be02e451a52bd80414751b8c107d0e
+linux/stop-and-suspend-outcomes--light.png a608bd107c01795e94676b1b7665eba7e57089ac
 linux/stop-while-launching-confirmation--dark.png c3957f90e00e547d344cbe2c30c82d422fa6788d
 linux/stop-while-launching-confirmation--light.png 461029972c41cb65751d517584c6b0203c9ee88b
 linux/switch--dark.png 7b2651bfe584447fd4daea73e59508a1dac0cd54
@@ -532,8 +532,8 @@ linux/terminal-covered-link--dark.png 45008a504e4a7029b38e807462d3793437599621
 linux/terminal-covered-link--light.png 4b4b02bfea1626165fe9754e131dca2f8cad2efa
 linux/terminal-cursors--dark.png 3459e566da4c53c46bf870d97660f696ab9a150d
 linux/terminal-cursors--light.png 132a4374cd6c6d9f0caf116436286f67a99df8e9
-linux/terminal-cut-session-row--dark.png fed4db489569c17cf9361920fba894dd2e32a855
-linux/terminal-cut-session-row--light.png 9f0601f8f786f81e85615c9e6c8099dc51bb4879
+linux/terminal-cut-session-row--dark.png 7a3ceb1aac0f4cd30279176ea1884dfc55a8b93d
+linux/terminal-cut-session-row--light.png e5c6d44ac672ace8f7d39fc0bc3fc20e920b2829
 linux/terminal-delete-scrim--dark.png 003f83508000483997e7455343e31346be48de97
 linux/terminal-delete-scrim--light.png ce2e00db3c93831342dec1b7910dad3ff4aa65eb
 linux/terminal-file-disclosures--dark.png 8c36a3e82e2f1aa1c18bfbcb1e80fa60caf809f7
