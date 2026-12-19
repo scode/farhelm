@@ -323,12 +323,6 @@ links the current step to its larger objective and goes before any assignment (`
     stdout, verifying the details stay exposed even while the next retry is in progress. Plan:
     `plans/queue/host-connection-diagnostics.md`.
 
-- **Make direct-agent message delivery states explicit.** First cover recovery with multiple messages across a
-  disconnect, including one the host accepted but hasn't written and one it never accepted. Then replace the coupled
-  flags and optional position on `Intent` in `crates/farhelm-supervisor/src/direct_agent/runtime.rs` with an enum. Keep
-  checkpoint coverage independent of delivery state. Preserve the wire and checkpoint formats. Effort:
-  `efforts/direct-agent-recovery.md`. Plan: `plans/queue/direct-agent-delivery-state.md`.
-
 - **Audit the entire codebase for overzealous redaction decisions.** I was just planning some stuff with an agent, and
   it kept trying to make ridiculous behavioral decisions because of redaction concerns. Oh my god, SSH might print back
   the password after an authentication failure, so we can't give the user the actual fucking error that happened. This

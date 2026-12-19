@@ -1891,8 +1891,8 @@ impl Supervisor {
     /// publishes the session with no runtime), or which the startup reload
     /// could not settle (a socket directory refused then, say), gets its
     /// transcript and pending questions back without a supervisor restart.
-    /// The runtime adopts the host from its checkpoint, so nothing the run
-    /// already sent is sent again, the first prompt included (R-650Q4).
+    /// Adoption leaves the first prompt to checkpoint recovery (R-650Q4).
+    /// Issuing it here as well could give the agent the same prompt twice.
     ///
     /// Best effort, and silent towards the caller: the retry's answer is
     /// that the session was created, which holds whatever this finds. A
