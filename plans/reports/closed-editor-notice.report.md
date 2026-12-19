@@ -58,3 +58,54 @@ the desktop notice changed, the GUI tests check the drawn and accessible text, a
 Opus 5.5 at high effort found no correctness issues. I strengthened the tests as described above, simplified the wording
 helper’s input and clarified the comments and changelog context. The whole PR was reviewed clean against the specs at
 4d5f1614. Gemini 4 Neon at high effort found no in-app wording issues.
+
+### Landing
+
+#### What else landed
+
+This was the only plan in its round. Since the PR's base, main gained one other plan, clear-retry-late-reply (#5750),
+which adds a supervisor test for a late reply to a retried `/clear`, plus bookkeeping: the record of the latest periodic
+code review and the review items it queued. None of it touches the desktop app's handling of returned prompts, and the
+landing's cross-plan review found no interaction with this plan. The only rebase conflict was in TODO.md, where this
+plan and main each removed a different entry; both removals were kept. Otherwise the rebase left the plan's changes
+exactly as the executor delivered and tested them.
+
+Two queued review items describe nearby desktop behavior after the agent closes: a prompt taken back from the queue that
+may still have reached the agent, and a paste into a closed session. This change leaves both as they were, so both items
+still stand.
+
+#### The landing's spec review
+
+It ran, because main had gained code since the PR's base, and was clean. The plan's change to the rule for the
+returned-prompt notice (R-A70GF) matches the wording approved in the plan, and the code and new tests agree with it.
+Nothing main gained changes a rule or what the plan relies on.
+
+The reviewer noted a few optional items that need nothing now. The desktop agent pane's spec has no history entry
+recording your choice to retire the notice when the editor closes while keeping the draft; no rule requires one. The
+notes that name a refused prompt or one taken back from the queue can still suggest pressing Up after the agent closes,
+which the plan left out of scope and the report already mentions. One small wording issue in the pane's specs predates
+this change: "lost its connection" in the rule for how a session closes (R-F20D9) means the agent lost its session, not
+that the connection dropped.
+
+#### Fixes the landing made
+
+None.
+
+#### Checks
+
+Checks run now, on the plan's PR rebased onto the latest main, which is the tree that landed:
+`python3 -B scripts/spec-for check` (0 errors), `cargo fmt -p farhelm-gui -- --check`, `dprint check` on the changed
+Markdown, `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+`python3 scripts/check-agents-md.py`, `python -B scripts/check-test-sleeps.py` (no unexplained delays) and
+`git diff --check` on the PR's changes. All passed. After the merge, the landing confirmed that main matches the tested
+tree apart from the queue's own files.
+
+Reused: the executor's recorder runs of `cargo nextest run -p farhelm-gui --lib -E 'test(/^direct_agent::/)'` (runs
+5a1969d4-b1b2-406f-802c-1326a6eec135 and 83ab3aab-a355-4248-80e8-c969137a6c19, 476 passed each) and its
+`cargo clippy -p farhelm-gui --all-targets -- -D warnings`. The later test run and the clippy run covered the PR as
+delivered (`4d5f1614`); the earlier run preceded the executor's review edits. Since then main gained only the supervisor
+test from clear-retry-late-reply and bookkeeping, none of which the desktop app builds or depends on, and the rebase
+left the PR's own code identical, so the tested code is the code that landed.
+
+Skipped: broader suites and screenshot comparisons, for the executor's reason: only the desktop notice changed, the
+desktop tests check its drawn and accessible text, and no screenshot covers this case.
