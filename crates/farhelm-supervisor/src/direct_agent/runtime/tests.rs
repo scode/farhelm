@@ -3344,6 +3344,171 @@ fn a_replacement_warns_about_an_unsaved_retraction() {
     assert!(snapshot_queue(&after).is_empty());
 }
 
+/// A removal has no agent input to replay. Its checkpoint can have the
+/// same output offset as the previous one, so keep the coverage mark
+/// taken with this body even if another removal arrives before acceptance.
+fn retraction_checkpoint(core: &mut Core) -> (CheckpointV1Out, u64, u64) {
+    assert!(core.delivered(), "a retraction added pending input");
+    let body = core.checkpoint_body();
+    assert!(body.runtime.intents.is_empty());
+    (body, core.offset(), core.input_mark())
+}
+
+/// Rebuild with the same question and turn, and no agent input to replay.
+/// Only the displaced core knows about a removal that didn't stick.
+/// A supervisor process restart would lose that evidence.
+fn replacement_after_retractions(old: &Core, body: CheckpointV1Out, offset: u64) -> Core {
+    let DirectAgentOutput::Snapshot(before) = old.snapshot() else {
+        panic!("expected a snapshot");
+    };
+    assert_eq!(before.pending_permissions.len(), 1);
+    assert!(before.turn.is_some());
+    let mut replacement = from_checkpoint(body, offset);
+    replacement.warn_about_lost_input(old);
+    assert!(replacement.delivered(), "no agent input to replay");
+    let DirectAgentOutput::Snapshot(snapshot) = replacement.snapshot() else {
+        panic!("expected a snapshot");
+    };
+    assert_eq!(snapshot.pending_permissions, before.pending_permissions);
+    assert_eq!(snapshot.turn, before.turn);
+    replacement
+}
+
+/// Two removals can share an output offset. Only the checkpoint body
+/// tells a replacement which prompts are still queued (R-650Q4).
+///
+/// In the desktop order each removal reaches the viewer as soon as it
+/// sticks. Losing the connection after only the first was saved brings
+/// back the older prompt with one warning. Saving both leaves an empty
+/// queue and no warning.
+#[test]
+fn two_retractions_survive_only_as_far_as_the_accepted_checkpoint() {
+    two_retractions_across_a_disconnect(false);
+}
+
+/// An older acknowledgement must leave a later removal unsaved (R-05KGH).
+/// In this synthetic order the core must hold both updates and then
+/// publish them in order, with the same recovery and warnings as when
+/// each removal was acknowledged in turn.
+#[test]
+fn a_late_checkpoint_acknowledgement_cannot_publish_a_second_retraction() {
+    two_retractions_across_a_disconnect(true);
+}
+
+/// Take back both prompts behind a permission question, newest first.
+/// Delay the first acceptance past the second removal only in the
+/// synthetic case. Neither removal should produce any agent input.
+fn two_retractions_across_a_disconnect(delayed: bool) {
+    let mut state = shared_with_history();
+    let core = state.core.as_mut().expect("core");
+    queue_behind_question(core);
+    assert_eq!(prompts_in_record(core), ["working"]);
+    all_written(core);
+    sync_viewers(&mut state);
+    let mut viewer = state.viewers.subscribe();
+    let core = state.core.as_mut().expect("core");
+    core.on_input(
+        DirectAgentInput::SendPrompt {
+            text: "newer".into(),
+            attachments: vec![],
+        },
+        8,
+    )
+    .expect("queued behind the same question");
+    sync_viewers(&mut state);
+    let published = drain(&mut viewer);
+    let [
+        DirectAgentOutput::QueueUpdated {
+            prompts,
+            retracted: None,
+        },
+    ] = published.as_slice()
+    else {
+        panic!("expected the published queue, got {published:?}");
+    };
+    let [older, newer] = prompts.as_slice() else {
+        panic!("expected two prompts, got {prompts:?}");
+    };
+    assert_eq!(
+        (older.text.as_str(), newer.text.as_str()),
+        ("held", "newer")
+    );
+    assert_ne!(older.id, newer.id);
+    let first_update = DirectAgentOutput::QueueUpdated {
+        prompts: vec![older.clone()],
+        retracted: Some(newer.id),
+    };
+    let second_update = DirectAgentOutput::QueueUpdated {
+        prompts: vec![],
+        retracted: Some(older.id),
+    };
+
+    let core = state.core.as_mut().expect("core");
+    assert!(core.delivered(), "only queued prompts remain");
+    core.take_urgent();
+    core.on_input(DirectAgentInput::RetractQueued { id: newer.id }, 9)
+        .expect("take back newest");
+    assert!(core.take_urgent());
+    assert_eq!(snapshot_queue(core), ["held"]);
+    let (first, offset, mark) = retraction_checkpoint(core);
+    sync_viewers(&mut state);
+    assert!(drain(&mut viewer).is_empty());
+    if !delayed {
+        state.core.as_mut().expect("core").recorded_through(mark);
+        sync_viewers(&mut state);
+        assert_eq!(drain(&mut viewer), std::slice::from_ref(&first_update));
+    }
+
+    let core = state.core.as_mut().expect("core");
+    core.on_input(DirectAgentInput::RetractQueued { id: older.id }, 10)
+        .expect("take back remaining prompt");
+    assert!(core.take_urgent());
+    assert!(snapshot_queue(core).is_empty());
+    assert!(core.delivered());
+    sync_viewers(&mut state);
+    assert!(drain(&mut viewer).is_empty());
+    if delayed {
+        state.core.as_mut().expect("core").recorded_through(mark);
+        sync_viewers(&mut state);
+        assert!(drain(&mut viewer).is_empty(), "both updates must wait");
+    }
+
+    // Compare the restored prompts by content since
+    // prompt ids belong to the live queue. Keep the original core
+    // to try the same disconnect one checkpoint later.
+    let core = state.core.as_mut().expect("core");
+    assert!(
+        core.queue_change_unsaved(),
+        "the second removal is still pending"
+    );
+    let mut partial = replacement_after_retractions(core, first, offset);
+    assert_eq!(snapshot_queue(&partial), ["held"]);
+    let events = partial.take_fresh();
+    let notices = warnings(&events);
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(notices.len(), 1, "{events:?}");
+    assert!(
+        notices[0].contains("taken back from the queue may still be sent")
+            && notices[0].contains("Check the current queue"),
+        "{notices:?}"
+    );
+
+    let (second, offset, mark) = retraction_checkpoint(core);
+    core.recorded_through(mark);
+    assert!(!core.queue_change_unsaved());
+    sync_viewers(&mut state);
+    let expected = if delayed {
+        vec![first_update, second_update]
+    } else {
+        vec![second_update]
+    };
+    assert_eq!(drain(&mut viewer), expected);
+    let mut complete =
+        replacement_after_retractions(state.core.as_ref().expect("core"), second, offset);
+    assert!(snapshot_queue(&complete).is_empty());
+    assert!(complete.take_fresh().is_empty());
+}
+
 /// Why: a viewer sees a step's events together only because the runtime
 /// publishes each step whole, as one [`DirectEventBatch`]. The viewer
 /// sender's own tests feed it batches they build, so they cannot catch a
