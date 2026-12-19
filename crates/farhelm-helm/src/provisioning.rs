@@ -801,7 +801,7 @@ mod tests {
                             .await
                             .is_ok_and(|metadata| !metadata.is_file())
                     {
-                        return Err(BackendFailure::new(super::backend::DESTINATION_CHANGED, ""));
+                        return Err(BackendFailure::new(super::backend::NOT_REGULAR, ""));
                     }
                     let current = match tokio::fs::read(destination).await {
                         Ok(bytes) => Some(bytes),
@@ -7239,12 +7239,12 @@ master.touch()
             "premise: the preflight reached the silent peer"
         );
         assert!(questions.list().is_empty());
-        assert_eq!(
-            outcome,
-            SshSignInOutcome::Failed {
-                reason: "the supervisor probe timed out".into()
-            }
-        );
+        // The timeout killed SSH locally. It has no remote exit status.
+        let SshSignInOutcome::Failed { reason } = outcome else {
+            panic!("a silent SSH peer cannot have signed in");
+        };
+        assert!(reason.contains("SSH sign-in timed out"));
+        assert!(!reason.contains("Exit status"));
 
         // Remove must complete while the registered check is still asking, then close its question and SSH process.
         let host = harness
@@ -8383,7 +8383,11 @@ if gate.exists():
                 } else {
                     "The Tailscale peer changed"
                 };
-                assert!(format!("{view:?}").contains(reason), "{view:?}");
+                let message = view.message.as_deref().expect("peer drift refusal");
+                assert!(
+                    message.contains(reason),
+                    "{change}: expected {reason:?} in the refusal"
+                );
                 assert_eq!(harness.fleet.host_requests(host), list_requests);
                 assert_eq!(receipt.exists(), change == "during-sign-in");
                 assert_eq!(
@@ -12632,7 +12636,8 @@ if gate.exists():
 
     /// Checking the linked bytes would let a replacement destroy the image's
     /// settings alias even when those bytes match. Both transports must keep
-    /// the alias and its target together.
+    /// the alias and its target together and distinguish this refusal from
+    /// a concurrent edit, which delivery would retry immediately.
     #[cfg(unix)]
     #[farhelm_testtrace::test]
     async fn conditional_settings_install_preserves_a_matching_symlink() {
@@ -12675,7 +12680,7 @@ if gate.exists():
                 )
                 .await
                 .unwrap_err();
-            assert_eq!(error.context, super::backend::DESTINATION_CHANGED);
+            assert_eq!(error.context, super::backend::NOT_REGULAR);
             assert_eq!(tokio::fs::read_link(&path).await.unwrap(), source);
             assert_eq!(tokio::fs::read_to_string(&source).await.unwrap(), "old");
             assert!(!temporary.exists());
@@ -14126,7 +14131,7 @@ if gate.exists():
         )
         .await
         .expect_err("a non-file temporary cannot be ignored as absent");
-        assert!(error.context.contains("removing owned file"));
+        assert!(error.context.contains("removing file"));
         assert_eq!(
             tokio::fs::read(&blocked_destination).await.unwrap(),
             b"preserved"

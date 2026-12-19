@@ -165,14 +165,7 @@ impl SignIn {
             &access,
         )?;
         Ok(matches!(
-            check_master(
-                program,
-                &args,
-                deadline,
-                SharedConnection::Provisioning,
-                false
-            )
-            .await?,
+            check_master(program, &args, deadline, false).await?,
             Master::Live
         ))
     }
@@ -199,7 +192,7 @@ impl SignIn {
         let args = ssh::ssh_base_args(destination, &self.state_dir, connection, &access)?;
         let sessions = connection == SharedConnection::Supervisor;
         if matches!(
-            check_master(program, &args, deadline, connection, false).await?,
+            check_master(program, &args, deadline, false).await?,
             Master::Live
         ) {
             return Ok(());
@@ -210,7 +203,7 @@ impl SignIn {
             .await
             .context("waiting for an SSH sign-in turn")?;
         if matches!(
-            check_master(program, &args, deadline, connection, false).await?,
+            check_master(program, &args, deadline, false).await?,
             Master::Live
         ) {
             return Ok(());
@@ -277,12 +270,12 @@ impl SignIn {
         let child = command
             .spawn()
             .context("starting SSH sign-in")
-            .map_err(|error| launch_failure(&command, "SSH sign-in", connection, error))?;
-        let mut process = InteractiveChild::new(child, sessions);
+            .map_err(|error| launch_failure(&command, "SSH sign-in", error))?;
+        let mut process = InteractiveChild::new(child);
         let result = process
             .run(listener, &self.questions, attempt, deadline, on_question)
             .await;
-        if process.has_asked() {
+        if process.asked {
             on_question(false);
         }
         let status = match result {
@@ -293,14 +286,11 @@ impl SignIn {
                 // question text nor answers are part of those errors.
                 let cause = (!error.is::<SignInNeeded>() && !error.is::<BeforeQuestion>())
                     .then(|| format!("{error:#}"));
-                let failure = if process.has_asked() {
+                let failure = if process.asked {
                     SignInNeeded.into()
                 } else {
                     error
                 };
-                if !sessions {
-                    return Err(failure);
-                }
                 // A local kill is no evidence of a natural exit by SSH.
                 let mut evidence = process.output.failure(&command, process.step, None).await;
                 if let Some(cause) = cause {
@@ -315,7 +305,6 @@ impl SignIn {
             program,
             &args,
             Instant::now() + connect_timeout,
-            connection,
             sessions && status.success(),
         )
         .await;
@@ -325,7 +314,7 @@ impl SignIn {
             Err(error) => {
                 let evidence = error.downcast_ref::<CommandFailure>().cloned();
                 (
-                    if process.has_asked() {
+                    if process.asked {
                         SignInNeeded.into()
                     } else {
                         error
@@ -334,9 +323,6 @@ impl SignIn {
                 )
             }
         };
-        if !sessions {
-            return Err(error);
-        }
         let step = if status.success() {
             "SSH sign-in finished, but Farhelm could not verify the shared connection"
         } else {
@@ -378,15 +364,7 @@ fn attach(error: anyhow::Error, detail: CommandFailure) -> anyhow::Error {
 
 /// A spawn error has no exit status or child output. Preserve the local
 /// cause, including the underlying OS error when the caller added context.
-fn launch_failure(
-    command: &Command,
-    step: &str,
-    connection: SharedConnection,
-    error: anyhow::Error,
-) -> anyhow::Error {
-    if connection == SharedConnection::Provisioning {
-        return error;
-    }
+fn launch_failure(command: &Command, step: &str, error: anyhow::Error) -> anyhow::Error {
     let evidence =
         command_failure(command, step, false, None, &[], &[]).with_cause(&format!("{error:#}"));
     attach(error, evidence)
@@ -431,15 +409,14 @@ async fn check_master(
     program: &Path,
     args: &[String],
     deadline: Instant,
-    connection: SharedConnection,
     explain_missing: bool,
 ) -> anyhow::Result<Master> {
     let mut command = inspection(program, args, &["-O", "check"]);
     let step = "Checking the shared SSH connection";
     let mut child = command
         .spawn()
-        .map_err(|error| launch_failure(&command, step, connection, error.into()))?;
-    let mut output = SignInOutput::new(&mut child, true);
+        .map_err(|error| launch_failure(&command, step, error.into()))?;
+    let mut output = SignInOutput::new(&mut child);
     let result = timeout_at(deadline, child.wait())
         .await
         .context("checking the shared SSH socket timed out")
@@ -450,7 +427,6 @@ async fn check_master(
             output.failure(&command, step, Some(status)).await,
         ))),
         Ok(_) => Ok(Master::Missing(None)),
-        Err(error) if connection == SharedConnection::Provisioning => Err(error),
         Err(error) => {
             let evidence = output
                 .failure(&command, step, None)
@@ -473,13 +449,15 @@ async fn control_path(
     let step = "Reading the shared SSH socket path";
     let mut child = command
         .spawn()
-        .map_err(|error| launch_failure(&command, step, connection, error.into()))?;
+        .map_err(|error| launch_failure(&command, step, error.into()))?;
     let mut stdout = child
         .stdout
         .take()
         .expect("ssh -G stdout is piped")
         .take(128 * 1024);
-    let mut output = SignInOutput::new(&mut child, true);
+    // The drainer owns stderr while we read the configuration. A full
+    // stderr pipe must never block SSH before it finishes writing stdout.
+    let mut output = SignInOutput::new(&mut child);
     let mut config = Vec::new();
     let mut exit = None;
     let result: anyhow::Result<PathBuf> = async {
@@ -504,9 +482,12 @@ async fn control_path(
     .await;
     match result {
         Ok(path) => Ok(path),
-        Err(error) if connection == SharedConnection::Provisioning => Err(error),
         Err(error) => {
-            observe_outside_config(&config, &output.stdout);
+            // Hosts also shows wrapper prose (R-H3RQE). Setup never
+            // includes any part of the configuration stream.
+            if connection == SharedConnection::Supervisor {
+                observe_outside_config(&config, &output.stdout);
+            }
             let evidence = output
                 .failure(&command, step, exit)
                 .await
@@ -584,53 +565,39 @@ struct SignInOutput {
     stderr: SshObservation,
     stdout: SshObservation,
     drain: Option<tokio::task::JoinHandle<()>>,
-    question_seen: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl SignInOutput {
-    /// Setup still discards everything after the first question. Only a
-    /// failed sessions sign-in can surface a peer's echo in the local GUI.
-    fn new(child: &mut Child, sessions: bool) -> Self {
+    /// Both setup and sessions can show SSH's own error after a question.
+    /// Only the GUI detail of CommandFailure may carry those bytes (R-9242Z).
+    fn new(child: &mut Child) -> Self {
         let stderr = SshObservation::new();
         let stdout = SshObservation::new();
-        let question_seen = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let drain = child.stderr.take().map(|pipe| {
             let out = child.stdout.take();
             let err_tail = stderr.clone();
             let out_tail = stdout.clone();
-            let asked = Arc::clone(&question_seen);
             tokio::spawn(async move {
-                tokio::join!(
-                    Self::read(pipe, err_tail, || sessions
-                        || !asked.load(std::sync::atomic::Ordering::Acquire)),
-                    async {
-                        if let Some(out) = out {
-                            Self::read(out, out_tail, || true).await;
-                        }
-                    },
-                );
+                tokio::join!(Self::read(pipe, err_tail), async {
+                    if let Some(out) = out {
+                        Self::read(out, out_tail).await;
+                    }
+                });
             })
         });
         Self {
             stderr,
             stdout,
             drain,
-            question_seen,
         }
     }
 
-    /// Even after setup stops retaining output we must drain it. A blocked
+    /// Keep draining even when the diagnostic tail is full. A blocked
     /// SSH child cannot finish authenticating or leave us its master.
-    async fn read(
-        mut pipe: impl tokio::io::AsyncRead + Unpin,
-        tail: SshObservation,
-        retain: impl Fn() -> bool,
-    ) {
+    async fn read(mut pipe: impl tokio::io::AsyncRead + Unpin, tail: SshObservation) {
         let mut bytes = [0u8; 4096];
         while let Ok(count @ 1..) = pipe.read(&mut bytes).await {
-            if retain() {
-                tail.observe_chunk(&bytes[..count]);
-            }
+            tail.observe_chunk(&bytes[..count]);
         }
     }
 
@@ -689,20 +656,16 @@ struct InteractiveChild {
     child: Child,
     helper: Option<UnixStream>,
     output: SignInOutput,
+    /// Once SSH asks, a failure freezes retries even after the user answers.
+    asked: bool,
     step: &'static str,
 }
 
 impl InteractiveChild {
-    /// Once any question was shown, another automatic attempt could prompt again after the user chose to stop.
-    fn has_asked(&self) -> bool {
-        self.output
-            .question_seen
-            .load(std::sync::atomic::Ordering::Acquire)
-    }
-
-    fn new(mut child: Child, sessions: bool) -> Self {
+    fn new(mut child: Child) -> Self {
         Self {
-            output: SignInOutput::new(&mut child, sessions),
+            output: SignInOutput::new(&mut child),
+            asked: false,
             child,
             helper: None,
             step: "SSH sign-in",
@@ -757,9 +720,7 @@ impl InteractiveChild {
                 Err(error) => return Err(error).context("reading the SSH question"),
             };
             deadline = Instant::now() + QUESTION_LIFETIME;
-            self.output
-                .question_seen
-                .store(true, std::sync::atomic::Ordering::Release);
+            self.asked = true;
             on_question(true);
             let mut question = questions.open(
                 SshQuestion {
@@ -812,7 +773,7 @@ impl InteractiveChild {
     /// Preserve the public failure classification. After a question the
     /// only public information is the freeze, even on exit 255.
     async fn without_master(&mut self, status: ExitStatus) -> anyhow::Error {
-        if self.has_asked() {
+        if self.asked {
             SignInNeeded.into()
         } else if status.success() {
             anyhow::anyhow!("SSH signed in but did not leave a shared connection")
@@ -833,7 +794,7 @@ impl InteractiveChild {
     /// Before a question opens, carry only real diagnostic evidence into the ordinary connection failure.
     fn expired(&mut self) -> anyhow::Error {
         self.step = "SSH sign-in timed out";
-        if self.has_asked() {
+        if self.asked {
             SignInNeeded.into()
         } else {
             BeforeQuestion {

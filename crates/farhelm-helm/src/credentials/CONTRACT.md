@@ -82,8 +82,9 @@ R-..." adds only what this module does past that product rule.
 - R-VGMBW: A credential replacement or host credentials save waits for delivery at most the helm's host reply bound,
   counted from its handler's start; being saved already, it is not refused, and hosts still being delivered to are
   reported as not delivered.
-- R-4TX2C: A replacement's `SavedCredential` reply acknowledges the committed metadata plus fixed per-host failure
-  reasons; create returns the metadata directly.
+- R-4TX2C: A replacement's `SavedCredential` reply acknowledges the committed metadata plus per-host failure reasons
+  (including bounded non-secret command diagnostics, OS I/O errors or parser locations, never secret values or raw file
+  content); create returns the metadata directly.
 - R-Y6F9Q: One absolute timeout bounds all candidates, lock waits and remote operations (SSH commands or supervisor
   requests) of a replacement push, with four hosts processed concurrently.
 - R-T15QW: A save reports only failures affecting its selected slots, including an earlier failure that kept a slot from
@@ -144,8 +145,9 @@ R-..." adds only what this module does past that product rule.
 - R-B3HPR: Delivery warning changes invalidate the host feed and show in host details regardless of connection phase;
   they turn rail color amber unless a blocking (red) phase keeps its own, and appear in the attention list unless a row
   that outranks them takes the host (R-2CZJV).
-- R-JS8RW: Read and parse failures of agent settings omit file contents and parser details, so tokens stay out of
-  progress.
+- R-JS8RW: Read failures of agent settings report bounded, control-escaped command stderr and exit status (never file
+  contents); parse failures report the structural error kind and line/column without quoting file content or secret
+  values.
 
 **GitHub**
 
@@ -175,8 +177,9 @@ R-..." adds only what this module does past that product rule.
   disposable session hosts the home's trust entry, preserving other keys and the home's permissions.
 - R-QK8V7: An install or an already satisfied document settles the seed slot; a failure warns and retries on
   reconnection.
-- R-VH8QE: A symlinked or non-regular ~/.claude.json that prevents a required update is left in place with the generic
-  agent-settings read or install warning, and the slot stays pending and retries on reconnection.
+- R-VH8QE: A symlinked or non-regular ~/.claude.json that prevents a required update is left in place with a warning
+  naming that cause (symlink or non-regular file prevents seeding), and the slot stays pending and retries on
+  reconnection.
 - R-2HNFA: Files over 1 MiB and transfers outlasting the seed's budget stay pending, and a concurrent Claude write can
   be lost (accepted).
 
@@ -558,19 +561,25 @@ enforced_by: review
 
 ### R-B3HPR: Warnings reach the host feed
 
-Beyond R-JP9V3 (a failed delivery turns the host's status and mark amber with a sanitized reason, unless a blocking red
-phase keeps its own): warning changes invalidate the host feed and project through host details independently of
-connection phase. Rail color and the attention list follow them only where nothing outranks them: a blocking (red) host
-phase keeps its color (R-X5SGW), and a row that outranks a problem keeps the host's attention row: an SSH sign-in row
-(R-9ZQ3Y), live setup, Update or uninstall progress or an environment's working **Deleting** row (R-2CZJV, R-JPHQX,
-R-EQYJ5), or a required protocol-skew Update (R-2CZJV, R-JPHQX).
+Beyond R-JP9V3 (a failed delivery turns the host's status and mark amber with a bounded, control-escaped, secret-free
+reason, unless a blocking red phase keeps its own): warning changes invalidate the host feed and project through host
+details independently of connection phase. Rail color and the attention list follow them only where nothing outranks
+them: a blocking (red) host phase keeps its color (R-X5SGW), and a row that outranks a problem keeps the host's
+attention row: an SSH sign-in row (R-9ZQ3Y), live setup, Update or uninstall progress or an environment's working
+**Deleting** row (R-2CZJV, R-JPHQX, R-EQYJ5), or a required protocol-skew Update (R-2CZJV, R-JPHQX).
 
 enforced_by: review
 
 ### R-JS8RW: Settings failures never quote the file
 
+Read commands carry no Farhelm-supplied secret bytes on stdin and never print file contents on stderr. Parse diagnostics
+for ~/.claude.json, ~/.claude/settings.json and ~/.codex/config.toml may name the structural error kind and line/column
+(computed from byte spans for TOML rather than rendering toml_edit source snippets) but must never quote raw file
+contents or values.
+
 enforced_by:
 test:/crates/farhelm-helm/src/provisioning/agent_endpoints.rs::incompatible_codex_documents_fail_without_echoing_contents,
+test:/crates/farhelm-helm/src/provisioning/agent_endpoints.rs::malformed_settings_report_only_the_kind_and_location,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::backend_failures_leave_saved_values_and_safe_warnings
 
 ### R-GEKT5: First GitHub delivery sets up gh
@@ -671,11 +680,13 @@ test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::claude_
 
 ### R-VH8QE: A seed the destination prevents
 
-This applies when the symlinked or non-regular file prevents a required update. An install refusal from the destination
-check uses the same one retry as a concurrent edit (R-17FTZ). The warning and retry recur on reconnection while the
-destination still prevents seeding.
+If a symlink or non-regular file prevents seeding, warn at once. The immediate retry for concurrent edits (R-17FTZ)
+applies to changed contents or a change in whether the file exists. Reconnection retries the seed and repeats the
+warning if the destination still prevents seeding.
 
-enforced_by: review
+enforced_by:
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::linked_onboarding_warns_without_an_immediate_retry,
+review
 
 ### R-2HNFA: Seed limits
 

@@ -372,6 +372,10 @@ retired: R-CVE73
   token without TLS; the rule had described the allowance as one for a private ntfy server; source: the maintainer's
   planning answers of 2026-12-13 for the `spec-text-accuracy` plan (triage outcome
   `trailing-spec-text-product-parts.md`).
+- 2026-12-19 (R-BN9KY): The maintainer confirmed that Farhelm must protect the secrets it manages even when the sender
+  has local authority. The possibility that a script or user file might echo sensitive text does not justify hiding
+  ordinary operational errors. Cross-session and agent CLI restrictions still apply. Source is decision 1 of the
+  redaction-audit plan.
 
 ## Destructive consent
 
@@ -701,6 +705,12 @@ retired: R-976QA
 - 2026-12-19 (R-H3RQE): The maintainer approved displaying and copying the actual command error, even when a script
   prints sensitive text or SSH has asked a question. Farhelm omits credentials it supplies and keeps these details out
   of agent replies and logs. Source is the host-connection-diagnostics plan.
+- 2026-12-19 (R-9AFPY): The maintainer extended the local display of SSH errors after a question to Add host, Setup,
+  Update and Uninstall preflights. This includes Copy where already offered. Source is decision 2 of the redaction-audit
+  plan.
+- 2026-12-19 (R-JP9V3): The maintainer approved showing bounded, escaped stderr and exit status for non-secret delivery
+  commands and the kind and location of settings parse errors. Secret values and file contents stay out of the warning.
+  Source is decision 3 of the redaction-audit plan.
 
 ## Host setup and provisioning
 

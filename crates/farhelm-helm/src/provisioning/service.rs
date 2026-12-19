@@ -834,6 +834,22 @@ impl ProductionProvisioning {
 }
 
 impl ProvisioningService {
+    /// A skewed host can enter SignInNeeded without changing incarnation.
+    /// Both admission and a late sign-in failure must still belong to an
+    /// entry and connection that need the update.
+    pub(super) fn automatic_connection_matches(
+        &self,
+        host: HostId,
+        entry: &str,
+        incarnation: u64,
+    ) -> bool {
+        self.manager.status(host).is_some_and(|current| {
+            current.entry_uuid == entry
+                && current.incarnation == incarnation
+                && automatic::connection_needs_update(&current.state, &self.helm_build())
+        })
+    }
+
     /// Give an owned fixture the same installer seams without retaining the
     /// service, manager or delivery hook. The injected backend must implement
     /// the explicit checkpoint guard; its default still refuses preparation.
@@ -2218,17 +2234,11 @@ impl ProvisioningService {
         if self.store.preferences().await?.auto_update_remote_hosts == Some(false) {
             return Ok(None);
         }
-        let helm_build = self.helm_build();
         let (run_id, slot) = {
             let mut memory = self.memory.lock().await;
-            // A skewed host can move to SignInNeeded with the same token. Recheck the update
-            // rule alongside entry and incarnation, with no await before the busy claim.
+            // Keep the final connection check adjacent to the busy claim.
             if memory.manual_ssh_handoff_active(host)
-                || !self.manager.status(host).is_some_and(|current| {
-                    current.entry_uuid == entry_uuid
-                        && current.incarnation == incarnation
-                        && automatic::connection_needs_update(&current.state, &helm_build)
-                })
+                || !self.automatic_connection_matches(host, &entry_uuid, incarnation)
             {
                 return Ok(None);
             }

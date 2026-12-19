@@ -18,10 +18,12 @@ use tokio::sync::{oneshot, watch};
 use tokio::time::Instant;
 
 use super::backend::BackendFailure;
-use super::plan::ProvisioningTarget;
-use super::service::ProvisioningService;
+use super::http::{ProvisioningView, RunStatus};
+use super::plan::{ProvisioningOperation, ProvisioningTarget};
+use super::service::{ProvisioningMemory, ProvisioningService};
 use crate::AppState;
 use crate::access::RemoteRoute;
+use crate::diagnostic::CommandFailure;
 use crate::ssh::{SharedConnection, SshAccessKind};
 use crate::ssh_sign_in::{Attempt, BeforeQuestion, SignIn, SignInAccess, SignInNeeded};
 use crate::store::{HostId, HostRow};
@@ -52,9 +54,12 @@ struct SetupRoute {
 }
 
 /// Automatic cancellation releases the retry opportunity. A real sign-in failure consumes it.
+/// The listener logs failures, so it gets only the public explanation. SSH can echo an answer
+/// in the GUI completion's reason (R-9AFPY).
 #[derive(Clone, Debug)]
 pub(super) enum SetupSettlement {
-    Finished(SshSignInOutcome),
+    Ready,
+    Failed(String),
     /// The UI receives Ready, but the listener must give up this continuation.
     ReadyForManualAction,
     Released,
@@ -76,6 +81,50 @@ type SetupOutcome = watch::Receiver<Option<SetupSettlement>>;
 struct Completion {
     view: SshSignInCompletion,
     at: Instant,
+}
+
+/// An automatic check without a manual caller has no dialog waiting
+/// for its completion. Its failure belongs in Update progress (R-6WP69).
+struct AutomaticProgress {
+    incarnation: u64,
+    /// Busy alone misses a newer operation that already finished.
+    previous_run: Option<String>,
+}
+
+impl AutomaticProgress {
+    /// Publish only a view. No plan or run was admitted, and the listener
+    /// still owns retry policy (R-ZXJSR). The caller holds provisioning
+    /// memory from this check through publication.
+    fn publish_failure(
+        self,
+        service: &ProvisioningService,
+        memory: &mut ProvisioningMemory,
+        check: &ActiveAttempt,
+        reason: &str,
+    ) {
+        let Some((host, entry)) = &check.route.entry else {
+            return;
+        };
+        if memory.busy.contains(host)
+            || memory.runs.get(host).and_then(|run| run.run_id.as_ref())
+                != self.previous_run.as_ref()
+            || !service.automatic_connection_matches(*host, entry, self.incarnation)
+        {
+            return;
+        }
+        memory.runs.insert(
+            *host,
+            ProvisioningView {
+                host_id: *host,
+                run_id: Some(check.attempt.id.clone()),
+                operation: Some(ProvisioningOperation::Update),
+                status: RunStatus::Failed,
+                steps: Vec::new(),
+                message: Some(reason.to_owned()),
+                outcome_unknown: false,
+            },
+        );
+    }
 }
 
 /// A detached preflight can need cancellation before its first SSH question exists.
@@ -138,9 +187,7 @@ impl AutomaticSignIn {
         let closed = self.outcome.has_changed().is_err();
         self.outcome.borrow().clone().or_else(|| {
             closed.then(|| {
-                SetupSettlement::Finished(SshSignInOutcome::Failed {
-                    reason: "The SSH sign-in check ended without a result".into(),
-                })
+                SetupSettlement::Failed("The SSH sign-in check ended without a result".into())
             })
         })
     }
@@ -153,12 +200,7 @@ impl AutomaticSignIn {
             outcome
                 .wait_for(Option::is_some)
                 .await
-                .is_ok_and(|settled| {
-                    matches!(
-                        &*settled,
-                        Some(SetupSettlement::Finished(SshSignInOutcome::Ready))
-                    )
-                })
+                .is_ok_and(|settled| matches!(&*settled, Some(SetupSettlement::Ready)))
         }
     }
 
@@ -290,7 +332,7 @@ impl SetupSignIn {
         pending: Pending,
         service: &Arc<ProvisioningService>,
     ) -> String {
-        self.start(pending, service, true).0
+        self.start(pending, service, None).0
     }
 
     /// Activate an eligible automatic check. Its lifetime belongs to the scan's pending state.
@@ -298,8 +340,23 @@ impl SetupSignIn {
         self: &Arc<Self>,
         pending: Pending,
         service: &Arc<ProvisioningService>,
+        incarnation: u64,
+        memory: &ProvisioningMemory,
     ) -> AutomaticSignIn {
-        let (attempt, outcome) = self.start(pending, service, false);
+        let previous_run = pending
+            .route
+            .entry
+            .as_ref()
+            .and_then(|(host, _)| memory.runs.get(host))
+            .and_then(|view| view.run_id.clone());
+        let (attempt, outcome) = self.start(
+            pending,
+            service,
+            Some(AutomaticProgress {
+                incarnation,
+                previous_run,
+            }),
+        );
         AutomaticSignIn {
             attempt,
             outcome,
@@ -313,8 +370,9 @@ impl SetupSignIn {
         self: &Arc<Self>,
         pending: Pending,
         service: &Arc<ProvisioningService>,
-        manual: bool,
+        automatic: Option<AutomaticProgress>,
     ) -> (String, SetupOutcome) {
+        let manual = automatic.is_none();
         let Pending {
             mut attempt,
             route,
@@ -377,10 +435,9 @@ impl SetupSignIn {
                         || row.destination.as_deref() != Some(route.destination.as_str())
                         || row.ssh_access() != Some(route.access)
                     {
-                        return Err(BackendFailure::new(
-                            "The SSH connection settings changed. Start the check again.",
-                            "",
-                        ));
+                        anyhow::bail!(
+                            "The SSH connection settings changed. Start the check again."
+                        );
                     }
                     Some(guard)
                 } else {
@@ -396,14 +453,17 @@ impl SetupSignIn {
             };
             let result = tokio::select! {
                 biased;
-                _ = cancel => Err(BackendFailure::new("SSH sign-in was cancelled", "")),
+                _ = cancel => Err(anyhow::anyhow!("SSH sign-in was cancelled")),
                 result = wait => result,
             };
-            let outcome = match result {
-                Ok(()) => SshSignInOutcome::Ready,
-                Err(error) => SshSignInOutcome::Failed {
-                    reason: error.rendered(),
-                },
+            let (outcome, settlement) = match result {
+                Ok(()) => (SshSignInOutcome::Ready, SetupSettlement::Ready),
+                Err(error) => (
+                    SshSignInOutcome::Failed {
+                        reason: gui_reason(&error),
+                    },
+                    SetupSettlement::Failed(log_reason(&error)),
+                ),
             };
             let handoff = {
                 // A caller must be able to join until the completion is already readable.
@@ -412,6 +472,16 @@ impl SetupSignIn {
                 let mut active = setup.active.lock().expect("SSH setup active mutex");
                 let mut completed = setup.completed.lock().expect("SSH setup completion mutex");
                 let now = Instant::now();
+                // A released attempt is already absent. Only a delivered
+                // manual request has a reader for the completion. A priority
+                // reservation during planning alone doesn't give it one.
+                if let Some(progress) = automatic
+                    && let Some(check) = active.get(&attempt.id)
+                    && !check.manual
+                    && let SshSignInOutcome::Failed { reason } = &outcome
+                {
+                    progress.publish_failure(&service, &mut memory, check, reason);
+                }
                 let manual_host = active
                     .get(&attempt.id)
                     .filter(|active| active.automatic && active.prefers_manual)
@@ -431,7 +501,7 @@ impl SetupSignIn {
                     at: now,
                     view: SshSignInCompletion {
                         attempt: attempt.id.clone(),
-                        outcome: outcome.clone(),
+                        outcome,
                     },
                 });
                 settled.send_if_modified(|state| {
@@ -441,7 +511,7 @@ impl SetupSignIn {
                     *state = Some(if manual_host.is_some() {
                         SetupSettlement::ReadyForManualAction
                     } else {
-                        SetupSettlement::Finished(outcome)
+                        settlement
                     });
                     true
                 });
@@ -505,8 +575,9 @@ impl SetupSignIn {
         }
     }
 
-    /// Accepted work already has a progress record and can wait on its task. A failure from this check enters the
-    /// same preflight failure path as an unreachable or changed supervisor.
+    /// Confirmed manual runs report failures directly through in-memory GUI progress.
+    /// The error can contain an SSH echo and must stay out of logs. Automatic Update
+    /// only asks during planning, where the listener gets a separate summary.
     pub(super) async fn establish_for_run(
         &self,
         transport: &ProvisioningTarget,
@@ -524,14 +595,17 @@ impl SetupSignIn {
             &Attempt::for_host(host, SharedConnection::Provisioning),
         )
         .await
+        .map_err(|error| BackendFailure::new(gui_reason(&error), ""))
     }
 
+    /// Leave command evidence attached until the caller knows whether
+    /// the recipient is the GUI or the automatic update listener.
     async fn wait(
         &self,
         destination: &str,
         access: SignInAccess<'_>,
         attempt: &Attempt,
-    ) -> Result<(), BackendFailure> {
+    ) -> anyhow::Result<()> {
         self.relay
             .establish(
                 self.program.as_path(),
@@ -542,30 +616,6 @@ impl SetupSignIn {
                 &mut |_| {},
             )
             .await
-            .map_err(|error| {
-                if error.is::<SignInNeeded>() {
-                    BackendFailure::new(
-                        "SSH sign-in stopped before the host was connected. Try again.",
-                        "",
-                    )
-                } else if let Some(failure) = error.downcast_ref::<BeforeQuestion>() {
-                    let stderr = failure
-                        .snapshot
-                        .stderr_tail
-                        .iter()
-                        .map(|line| String::from_utf8_lossy(&line.bytes))
-                        .collect::<Vec<_>>()
-                        .join(" / ");
-                    let detail = if failure.timed_out {
-                        "the supervisor probe timed out"
-                    } else {
-                        "SSH could not connect or log in to the host"
-                    };
-                    BackendFailure::new(detail, stderr)
-                } else {
-                    BackendFailure::new(error.to_string(), "")
-                }
-            })
     }
 
     fn list(&self) -> Vec<SshSignInCompletion> {
@@ -577,6 +627,57 @@ impl SetupSignIn {
             .filter(|entry| now - entry.at < RETAIN)
             .map(|entry| entry.view.clone())
             .collect()
+    }
+}
+
+/// Hosts shows a separate status and remedy beside the sign-in card.
+/// Setup has just one line for both, including when SSH says nothing.
+fn classification(error: &anyhow::Error) -> Option<&'static str> {
+    if error.is::<SignInNeeded>() {
+        Some("SSH sign-in stopped before the host was connected. Try again.")
+    } else {
+        error.downcast_ref::<BeforeQuestion>().map(|failure| {
+            if failure.timed_out {
+                "SSH sign-in timed out"
+            } else {
+                "SSH could not connect or log in to the host"
+            }
+        })
+    }
+}
+
+/// Only BeforeQuestion proves the tail predates any answer. The GUI card
+/// can include an echo, even when the same attempt also has a safe summary.
+fn log_reason(error: &anyhow::Error) -> String {
+    let Some(summary) = classification(error) else {
+        return format!("{error:#}");
+    };
+    let Some(failure) = error.downcast_ref::<BeforeQuestion>() else {
+        return summary.to_owned();
+    };
+    let (stderr, truncated) = failure.snapshot.diagnostic_stderr();
+    let mut tail = String::from_utf8_lossy(&stderr).into_owned();
+    if truncated {
+        tail.push_str(" [truncated]");
+    }
+    BackendFailure::new(summary, tail).rendered()
+}
+
+/// Setup can appear outside Hosts. Use the same bounded, escaped text as
+/// the sign-in card so the command line can't reveal an aliased destination.
+fn gui_reason(error: &anyhow::Error) -> String {
+    let card = error
+        .downcast_ref::<CommandFailure>()
+        .and_then(|failure| failure.clone().into_sign_in_view().sign_in);
+    match (classification(error), card) {
+        (Some(_), Some(card)) if error.is::<SignInNeeded>() => {
+            format!("SSH sign-in stopped before the host was connected ({card}). Try again.")
+        }
+        // The timeout card already starts with the diagnosis.
+        (Some(summary), Some(card)) if !card.starts_with(summary) => format!("{summary} ({card})"),
+        (Some(summary), None) => summary.to_owned(),
+        (_, Some(card)) => card,
+        (None, None) => format!("{error:#}"),
     }
 }
 

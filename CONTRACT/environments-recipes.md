@@ -50,7 +50,8 @@ Tensorlake hosts in the tensorlake-hosts part.
 - R-64NN4: Each host serializes credential deliveries and remembers successes per setting: unchanged reconnects do no
   file work, and a later failure does not undo an earlier success.
 - R-JP9V3: A failed credential delivery leaves the connection usable, turns the host's status and mark amber (a blocking
-  red phase keeps its red, R-X5SGW) with a sanitized reason, and retries only on next connection or replacement.
+  red phase keeps its red, R-X5SGW) with a bounded, control-escaped, secret-free reason, and retries only on next
+  connection or replacement. See detail for required command diagnostics and settings parse locations.
 - R-GS2BM: Saving a replacement commits first, waits at most 20 seconds for delivery, and reports
   `Saved; not delivered to <host>: <reason>` for failed or late hosts.
 - R-T5PPV: Ending a host's connected phase cancels its pending credential pushes before further transport work.
@@ -315,10 +316,13 @@ test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::unchange
 
 ### R-JP9V3: A failed delivery
 
-The sanitized reason shows in the host's details. The next connection or credential replacement retries; there is no
-periodic retry, timer or separate retry worker. A host whose phase already waits for someone to act (a protocol skew, an
-identity or ownership refusal, a duplicate, a retired entry, a stopped environment, a failed delete) keeps that phase's
-red status and mark; the warning still shows in its details and hover words.
+The reason shows in the host's details: non-secret preparation, check, and helper steps preserve bounded,
+control-escaped command stderr and exit status, and settings parse failures report the structural error kind and
+location without quoting file contents or secret values; steps that carry Farhelm-managed secret bytes never include
+those secret values. The next connection or credential replacement retries; there is no periodic retry, timer or
+separate retry worker. A host whose phase already waits for someone to act (a protocol skew, an identity or ownership
+refusal, a duplicate, a retired entry, a stopped environment, a failed delete) keeps that phase's red status and mark;
+the warning still shows in its details and hover words.
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::backend_failures_leave_saved_values_and_safe_warnings,

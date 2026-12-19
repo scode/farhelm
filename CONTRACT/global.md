@@ -99,7 +99,8 @@ are the qualities Farhelm is built around.
   user makes by accident; what the user deliberately set up outside Farhelm is their intent (limits in detail).
 - R-BN9KY: A supervisor trusts its owning helm, not the reverse: the helm and GUI treat remote supervisor messages and
   agent-controlled output as untrusted, a remote host must not gain unauthorized execution or access to secrets on the
-  helm's machine or another host through Farhelm, and redaction holds even against senders with local authority.
+  helm's machine or another host through Farhelm, and Farhelm's secret-redaction promises hold even against senders with
+  local authority without discarding ordinary operational error evidence.
 - R-RCF9H: Farhelm does not store or ship agent vendor OAuth or consumer subscription credentials onto hosts on the
   user's behalf, for terms-of-service reasons (user-supplied custom base images and arbitrary endpoint tokens in
   detail); introducing or reintroducing any such support requires an explicit decision made with a human in the loop
@@ -418,8 +419,15 @@ enforced_by: review
 ### R-BN9KY: Directional trust
 
 The supervisor trusts its owning helm to administer it, launch processes and forward user input. A remote host must not
-gain unauthorized execution or access to secrets on the helm's machine or on another host through Farhelm. Existing
-redaction promises remain requirements even where the sender already has local account authority.
+gain unauthorized execution or access to secrets on the helm's machine or on another host through Farhelm.
+
+Secret-redaction promises for Farhelm-managed secrets (saved credentials, API keys, ntfy tokens and topics, SSH sign-in
+answers, and untrusted cross-boundary bundles or secret-bearing request bodies) remain requirements even where the
+sender already has local account authority. Those protections do not justify discarding ordinary operational error
+evidence — such as bounded, control-escaped command stderr and exit status on non-secret commands, OS I/O errors, local
+SQLite storage errors in logs, sanitized HTTP transport causes, structural parse error locations, or non-secret paths —
+out of hypothetical fear that an external program or user file might echo sensitive text; cross-session and agent-CLI
+disclosure boundaries still apply.
 
 enforced_by: review
 

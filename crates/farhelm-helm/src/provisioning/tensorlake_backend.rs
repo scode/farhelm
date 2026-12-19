@@ -1,7 +1,6 @@
 //! Environment login preparation and bounded reads on the selected route.
-//! Secrets only travel through captured stdout and upload stdin. Read failures
-//! discard peer diagnostics; only a locally typed SSH session-limit refusal
-//! survives redaction so a container place can name its actual access failure.
+//! Settings bytes travel through captured stdout and upload stdin. A failed
+//! read can report status and stderr without quoting the file (R-JS8RW).
 
 use super::*;
 
@@ -145,17 +144,24 @@ impl SystemBackend {
             )
         };
         let size_script = format!(
-            "if [ ! -e {path} ] && [ ! -L {path} ]; then exit 75; fi; [ -f {path} ] || exit 78; wc -c < {path}"
+            "if [ ! -e {path} ] && [ ! -L {path} ]; then exit 75; fi; \
+             [ -f {path} ] || {{ echo 'the settings file is a symlink or not a regular file' >&2; exit 78; }}; \
+             wc -c < {path}"
         );
         let size = self
             .run_shell(target, &size_script, COMMAND_TIMEOUT)
-            .await
-            .map_err(|error| error.redacted(failure()))?;
+            .await?;
         if size.code == Some(75) {
             return Ok(None);
         }
         if size.code != Some(0) {
-            return Err(failure());
+            return Err(BackendFailure::new(
+                format!(
+                    "could not check the agent settings file ({})",
+                    size.failure_status()
+                ),
+                size.stderr,
+            ));
         }
         let size = std::str::from_utf8(&size.stdout)
             .ok()
@@ -164,23 +170,20 @@ impl SystemBackend {
             .ok_or_else(failure)?;
         let mut bytes = Vec::with_capacity(size);
         for block in 0..size.div_ceil(32768) {
-            let script = format!("dd if={path} bs=32768 skip={block} count=1 2>/dev/null");
+            let script = format!("dd if={path} bs=32768 skip={block} count=1");
             let out = self
-                .run_shell(target, &script, COMMAND_TIMEOUT)
-                .await
-                .map_err(|error| error.redacted(failure()))?;
-            if out.code != Some(0) {
-                return Err(failure());
-            }
+                .require_shell(target, &script, "could not read the agent settings")
+                .await?;
             bytes.extend(out.stdout);
         }
         let after = self
-            .run_shell(target, &size_script, COMMAND_TIMEOUT)
-            .await
-            .map_err(|error| error.redacted(failure()))?;
-        if bytes.len() != size
-            || after.code != Some(0)
-            || String::from_utf8_lossy(&after.stdout).trim() != size.to_string()
+            .require_shell(
+                target,
+                &size_script,
+                "could not recheck the agent settings file",
+            )
+            .await?;
+        if bytes.len() != size || String::from_utf8_lossy(&after.stdout).trim() != size.to_string()
         {
             return Err(failure());
         }

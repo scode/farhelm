@@ -72,9 +72,9 @@ pub struct RunAccepted {
     pub run_id: String,
 }
 
-/// One host's provisioning progress: the run this helm process retains for it, or an explicit idle view for a host
-/// that has none.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+/// One host's retained progress, or an explicit idle view. An automatic Update
+/// that failed at sign-in uses the check's id and has no steps.
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ProvisioningView {
     /// The registry id of the host the run is for.
     pub host_id: i64,
@@ -91,6 +91,20 @@ pub struct ProvisioningView {
     /// words, to tell "may still exist" from "not launched". Absent on the wire, and so false, on every other run.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub outcome_unknown: bool,
+}
+
+/// An SSH echo can be in the message or the first step of a confirmed
+/// run. Keep both out of Debug even through a collection (R-9AFPY).
+impl std::fmt::Debug for ProvisioningView {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProvisioningView")
+            .field("host_id", &self.host_id)
+            .field("run_id", &self.run_id)
+            .field("operation", &self.operation)
+            .field("status", &self.status)
+            .field("outcome_unknown", &self.outcome_unknown)
+            .finish_non_exhaustive()
+    }
 }
 
 /// One frozen action of a plan as the user sees it before and during a run. The id remains the executor's stable label;

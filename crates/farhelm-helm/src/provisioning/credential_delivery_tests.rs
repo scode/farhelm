@@ -41,7 +41,9 @@ async fn claude_onboarding_retries_without_interrupting_credentials() {
     assert_eq!(f.snapshot().await.env["ANTHROPIC_AUTH_TOKEN"], FIRST);
     assert_eq!(
         f.delivery.warning(f.row.id).as_deref(),
-        Some("Claude Code first-run setup is pending (~/.claude.json must be a JSON object)")
+        Some(
+            "Claude Code first-run setup is pending (~/.claude.json: unexpected end of JSON at line 1, column 26)"
+        )
     );
     assert_eq!(tokio::fs::read(&config).await.unwrap(), broken);
     assert!(
@@ -95,6 +97,43 @@ async fn claude_onboarding_retries_without_interrupting_credentials() {
         "a stamped host needs no settings I/O"
     );
     assert_eq!(tokio::fs::read(&config).await.unwrap(), user_edit);
+}
+
+/// A second merge cannot repair an image's symlink. Leave it and its
+/// target intact and keep the seed pending for a later connection.
+#[cfg(unix)]
+#[farhelm_testtrace::test]
+async fn linked_onboarding_warns_without_an_immediate_retry() {
+    let f = Fixture::new(false).await;
+    let path = f.home.join(".claude.json");
+    let source = f.home.join("image.json");
+    tokio::fs::write(&source, b"{}").await.unwrap();
+    tokio::fs::symlink(&source, &path).await.unwrap();
+    assert_eq!(tokio::fs::read(&path).await.unwrap(), b"{}");
+    let _lease = f.delivery.enter(&f.row);
+    f.delivery.connect(&f.row, &f.events).await;
+    assert_eq!(
+        f.delivery.warning(f.row.id).as_deref(),
+        Some(
+            "Claude Code first-run setup is pending (~/.claude.json is a symlink or not a regular file)"
+        )
+    );
+    assert_eq!(
+        f.operations()
+            .iter()
+            .filter(|op| *op == "read-claude-onboarding")
+            .count(),
+        1
+    );
+    assert_eq!(tokio::fs::read_link(path).await.unwrap(), source);
+    assert_eq!(tokio::fs::read(source).await.unwrap(), b"{}");
+    assert!(
+        !f.delivery
+            .read_record(&f.row)
+            .await
+            .unwrap()
+            .claude_onboarding_seeded
+    );
 }
 
 /// A real session-owned row gets inherited home trust even in Claude's None mode.
@@ -2118,7 +2157,7 @@ async fn codex_cleanup_failure_preserves_the_claude_slot() {
     f.stamp_legacy_codex().await;
     tokio::fs::create_dir(f.home.join(".codex")).await.unwrap();
     let codex = f.home.join(".codex/config.toml");
-    tokio::fs::write(&codex, b"[invalid fictional-private-marker")
+    tokio::fs::write(&codex, b"key = !fictional-private-marker")
         .await
         .unwrap();
     let _lease = f.delivery.enter(&f.row);
@@ -2133,7 +2172,7 @@ async fn codex_cleanup_failure_preserves_the_claude_slot() {
     assert!(!warning.contains("fictional-private-marker"));
     assert_eq!(
         warning,
-        "Codex recipe credential cleanup is pending (~/.codex/config.toml is not valid TOML)"
+        "Codex recipe credential cleanup is pending (~/.codex/config.toml: TOML syntax error at line 1, column 7)"
     );
     f.replace("git-work", "fictional-github-replacement").await;
     assert!(
@@ -2242,32 +2281,46 @@ async fn tokenless_codex_waits_for_hello_and_keeps_unstamped_settings() {
     assert!(!f.operations().iter().any(|op| op == "read-agent-settings"));
 }
 
-/// Each backend failure is mapped at the delivery boundary; transport context
-/// and stderr must not reach the warning or saved-with-failure acknowledgement.
+/// Both the host warning and the save acknowledgement keep escaped stderr
+/// on reads and directory creation. Uploads can carry credentials on stdin,
+/// so their failures must still omit both backend context and stderr.
 /// The failed file stays absent or unchanged until retry. The repaired launch gets
 /// both tokens from the managed launch file after legacy Codex cleanup succeeds.
 #[farhelm_testtrace::test]
 async fn backend_failures_leave_saved_values_and_safe_warnings() {
+    let diagnostic = |operation: &str| {
+        format!(r#"planted failure in {operation}: host stderr "\u{{1b}}[31mhost said no\nnext""#)
+    };
     for (operation, reason) in [
         (
             "read-home",
-            "Codex recipe credential cleanup is pending (could not read the sandbox's home directory)",
+            format!(
+                "Codex recipe credential cleanup is pending ({})",
+                diagnostic("read-home")
+            ),
         ),
         (
             "read-agent-settings",
-            "Codex recipe credential cleanup is pending (could not read the agent settings)",
+            format!(
+                "Codex recipe credential cleanup is pending ({})",
+                diagnostic("read-agent-settings")
+            ),
         ),
         (
             "create-directories",
-            "could not prepare the managed launch credentials directory",
+            format!(
+                "could not prepare the folder for launch credentials — {}",
+                diagnostic("create-directories")
+            ),
         ),
         (
             "write-unit",
-            "Codex recipe credential cleanup is pending (could not install the agent settings)",
+            "Codex recipe credential cleanup is pending (could not install the agent settings)"
+                .to_owned(),
         ),
         (
             "wrote-agent-credentials",
-            "could not install the managed launch credentials",
+            "could not install the managed launch credentials".to_owned(),
         ),
     ] {
         let f = Fixture::new(true).await;
@@ -2283,12 +2336,14 @@ async fn backend_failures_leave_saved_values_and_safe_warnings() {
         f.delivery.connect(&f.row, &f.events).await;
         let host_warning = match operation {
             "read-home" => format!(
-                "Claude Code first-run setup is pending (could not read the sandbox's home directory). {reason}"
+                "Claude Code first-run setup is pending ({}). {reason}",
+                diagnostic(operation)
             ),
             "create-directories" => format!(
-                "Claude Code first-run setup is pending (could not prepare the agent settings directory). {reason}"
+                "Claude Code first-run setup is pending (could not prepare the agent settings folder — {}). {reason}",
+                diagnostic(operation)
             ),
-            _ => reason.into(),
+            _ => reason.clone(),
         };
         assert_eq!(
             f.delivery.warning(f.row.id).as_deref(),
@@ -2306,10 +2361,11 @@ async fn backend_failures_leave_saved_values_and_safe_warnings() {
             .await;
         assert_eq!(failures.len(), 1);
         assert_eq!(failures[0].reason, reason);
-        assert!(
-            !serde_json::to_string(&failures)
+        assert_eq!(
+            serde_json::to_string(&failures)
                 .unwrap()
-                .contains("host said no")
+                .contains("host said no"),
+            !matches!(operation, "write-unit" | "wrote-agent-credentials")
         );
         assert_eq!(f.store.credentials().await.unwrap()[0].revision, 2);
         if matches!(operation, "create-directories" | "wrote-agent-credentials") {
@@ -2549,7 +2605,8 @@ fn request(method: &str, path: &str, body: String) -> Request<Body> {
         .unwrap()
 }
 
-/// Replacement responses may carry metadata and fixed failure reasons only.
+/// Check the whole save response for both credentials before decoding.
+/// Unknown fields carrying a secret could otherwise disappear in serde.
 async fn replace_route(harness: &Harness, token: &str) -> SavedCredential {
     let response = harness
         .router()

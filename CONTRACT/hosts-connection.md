@@ -175,8 +175,8 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
 - R-K0SBY: After a sign-in question is cancelled, expires after two minutes, or sign-in fails, the host waits for an
   explicit retry, even across a helm restart, while a failure before any question still retries automatically.
 - R-9AFPY: Farhelm sends answers to SSH without saving, logging or adding them to diagnostics. If SSH itself prints an
-  answer in its error text, that text can appear in the local GUI and in what the user copies. Farhelm does not keep
-  answers to search for them in command output.
+  answer in its error text, that text can appear in the local GUI and in what the user copies, but never in logs,
+  persistent state or agent replies. Farhelm does not keep answers to search for them in command output.
 - R-1DB87: A sign-in question can open beside a visible **Answer** or **Sign in** control in the attention row, Hosts or
   the unavailable session card; pressing one opens the pending question there.
 - R-D1FSJ: The sign-in popover shows the purpose and the host's question with line breaks kept and control characters
@@ -748,6 +748,10 @@ test:crates/farhelm-helm/src/manager.rs::an_edit_lifts_a_restored_sign_in_freeze
 Farhelm sends answers to SSH without saving, logging or adding them to diagnostics. If SSH itself prints an answer in
 its error text, that text can appear in the local GUI and in what the user copies. Farhelm does not keep answers to
 search for them in command output.
+
+This applies to interactive SSH sign-in for both host connections and setup preflights (Add host, Setup, Update, and
+Uninstall); post-question SSH error text stays in local GUI display (and Copy where offered) only, never in logs,
+persistent state, or agent replies.
 
 enforced_by: review
 
