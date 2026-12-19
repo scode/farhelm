@@ -19,6 +19,8 @@
 //! pid; the cleanup under test is never the only thing standing between a
 //! failing test and a leaked host.
 
+mod terminal_host_support;
+
 use farhelm_supervisor::hosts::{ChildSpec, HostRole, HostTag, SpawnError, spawn_host};
 use std::io::{Read as _, Write as _};
 use std::os::unix::fs::FileTypeExt as _;
@@ -29,8 +31,9 @@ use std::time::{Duration, Instant};
 use terminal_host::protocol::{
     ClientMessage, HostMessage, MAX_FRAME, Size, decode_host, encode_client, split_frame,
 };
+use terminal_host_support::eventually;
 
-/// How long any single wait in these tests may take before it fails.
+/// Local deadline for fixture operations. [`eventually`] has its own timeout.
 const WAIT: Duration = Duration::from_secs(10);
 
 // ---- Fixtures -----------------------------------------------------------------
@@ -179,24 +182,9 @@ fn running(pid: u32) -> bool {
     !state.is_empty() && !state.starts_with('Z')
 }
 
-/// Whether `pid` stops running within [`WAIT`].
+/// Whether `pid` stops running within [`terminal_host_support::WAIT`].
 fn gone_within(pid: u32) -> bool {
     eventually(|| !running(pid))
-}
-
-/// Whether `condition` holds within [`WAIT`].
-fn eventually(mut condition: impl FnMut() -> bool) -> bool {
-    let deadline = Instant::now() + WAIT;
-    loop {
-        if condition() {
-            return true;
-        }
-        if Instant::now() >= deadline {
-            return false;
-        }
-        // sleep-ok: polling interval for an observable owned by the test.
-        std::thread::sleep(Duration::from_millis(20));
-    }
 }
 
 /// `pid`'s command line, its arguments joined by spaces.

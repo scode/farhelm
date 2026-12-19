@@ -3,14 +3,9 @@
 //! and a host (a terminal host, or an agent host) started with a raw child
 //! spec.
 //!
-//! `terminal_host_registry.rs` uses most of it, and
-//! `terminal_host_runtime.rs` its async poll. Each test binary compiles
-//! this module whole and uses its own part, hence the allowance for what
-//! one of them leaves unused. The older
-//! terminal-host test binaries (`terminal_host_spawn.rs`,
-//! `terminal_host_client.rs`, `terminal_host_entry.rs`) still carry their
-//! own copies of these helpers; they move here when those files are next
-//! changed, rather than in a change that other work in flight also edits.
+//! Each test binary compiles this module whole but uses only part of it.
+//! The spawn and client tests, for example, share the blocking poll but
+//! decide separately how to tell whether a process is still running.
 
 #![allow(
     dead_code,

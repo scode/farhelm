@@ -43,8 +43,9 @@ use std::time::{Duration, Instant};
 use terminal_host::protocol::{
     ClientMessage, HostMessage, MAX_FRAME, Size, decode_client, encode_host, split_frame,
 };
+use terminal_host_support::eventually;
 
-/// How long any single wait in these tests may take before it fails.
+/// Local deadline for fixture operations. [`eventually`] has its own timeout.
 const WAIT: Duration = Duration::from_secs(10);
 
 /// How long one run of the command may take before the test kills it: well
@@ -256,21 +257,6 @@ fn command_line(pid: u32) -> String {
         .output()
         .expect("running ps");
     String::from_utf8_lossy(&output.stdout).into_owned()
-}
-
-/// Whether `condition` holds within [`WAIT`].
-fn eventually(mut condition: impl FnMut() -> bool) -> bool {
-    let deadline = Instant::now() + WAIT;
-    loop {
-        if condition() {
-            return true;
-        }
-        if Instant::now() >= deadline {
-            return false;
-        }
-        // sleep-ok: polling interval for a process or file the test owns.
-        std::thread::sleep(Duration::from_millis(20));
-    }
 }
 
 /// What one run of the command did.
