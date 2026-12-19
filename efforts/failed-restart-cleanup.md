@@ -1,6 +1,6 @@
 # Keep cleanup after a failed restart consistent
 
-Status: open
+Status: finished
 
 A failed restart can leave a replacement running or a launcher still capable of starting one. If the session was deleted
 in the meantime there may be no later Restart or Delete to finish cleaning up. Keep the common safety decisions
@@ -50,3 +50,13 @@ Continue. Next TODO in Plan follow-ups
 where the helper that starts the replacement might still be running. Check how Farhelm stops that helper and checks
 again for a newly started session. Share the common checks where the evidence and timing agree. Keep the different
 cleanup order and keep the tests even if sharing would hide a difference.
+
+## Review of restart-helper-checks
+
+[#5743](https://github.com/scode/farhelm/pull/5743/changes) tests that both paths check again for a replacement once the
+helper that starts it has stopped. They already share the check that stops the helper. A late answer can stop terminal
+cleanup before the process sweep. A direct agent can complete the sweep and still have to keep the replacement marked as
+launching.
+
+Finish. Sharing more would hide that difference. The tests stop short of applying the final decision to restore the
+previous run. If direct-agent startup changes, that’s where a test of the whole Restart operation would help.

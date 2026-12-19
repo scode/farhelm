@@ -47,3 +47,16 @@ Continue. Next TODO in Plan follow-ups
 available space, then go up into history and back down. Preserve the choice and test that Enter can’t silently run
 Farhelm’s `/clear` and discard queued prompts. Cover the existing review item
 `trailing-history-walk-hidden-slash-drops-pick`.
+
+## Review of hidden-clear-history
+
+[#5742](https://github.com/scode/farhelm/pull/5742/changes) keeps the highlighted command with the draft when browsing
+history closes a hidden menu. Returning to the draft or reopening the pane now asks for a fresh choice on Enter instead
+of silently clearing the queue. The remaining notice problem happens outside history.
+
+Continue. Next TODO in Plan follow-ups
+
+**Retire the returned-prompt notice when the editor disappears.** Reproduce the case where Farhelm returns a prompt to
+the editor and the agent then exits. Reuse the existing rule for retiring the message that says the prompt is in the
+editor. Test that information about other prompts in history stays accurate. Cover the existing review item
+`trailing-closed-agent-leaves-put-back-note`.

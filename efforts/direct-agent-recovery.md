@@ -48,3 +48,15 @@ Continue. Next TODO in Plan follow-ups
 **Check recovery after taking back two queued prompts.** Disconnect after the host has saved only the first removal,
 then repeat with both saved. Compare the restored queue, what the user saw before the disconnect and when Farhelm warns
 that a prompt may still be sent. Use the existing direct-agent recovery fixtures.
+
+## Review of two-prompt-retractions
+
+[#5741](https://github.com/scode/farhelm/pull/5741/changes) checks what the user saw against what the host saved. If
+only the first removal was saved, one prompt returns with a warning. Saving both leaves an empty queue without that
+warning. Use explicit cases again to check a late reply while a retry is pending.
+
+Continue. Next TODO in Plan follow-ups
+
+**Test retrying `/clear` after a disconnect.** Have the first reply arrive while the user is waiting for the second
+`/clear`. Check which conversation gets the next prompt, what warning the user sees and that the late reply can’t settle
+the retry. Keep this step to tests.
