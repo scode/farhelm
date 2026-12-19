@@ -4,4 +4,4 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 
 - [in-flight 65f73c] `redaction-audit.md` — Audit and relax overzealous redaction across Farhelm (after `host-connection-diagnostics.md`)
 - [in-flight 0008f3] `new-terminal-button-placement.md` — Unpin New terminal (+) button when tabs fit and disarm new-tab hover close
-- [complete] `drift-credential-delivery.md` — Add zero-cost loopback drift tests for Claude and Codex endpoint credential delivery
+- [landing 88cb02] `drift-credential-delivery.md` — Add zero-cost loopback drift tests for Claude and Codex endpoint credential delivery
