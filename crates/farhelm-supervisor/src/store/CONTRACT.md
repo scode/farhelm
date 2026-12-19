@@ -71,8 +71,8 @@ durability-and-upgrades and session-creation parts; the rules for changing the s
 - R-D2PVJ: A relaunch writes its new launch's kind as it opens the generation and saves the previous kind; an abort
   restores the kind together with the address.
 - R-ZRWZT: Schema 43 stores a direct agent's model and effort choice IDs separately from its launch. Writes check the
-  generation. Plain Restart keeps the pair, Restart with clears it as the generation opens, and only a definitive abort
-  restores it. Existing rows get SQL `NULL`, distinct from a pair with both choices absent.
+  generation and reply order. Plain Restart keeps the pair, Restart with clears it, and only a definitive abort restores
+  it. Existing rows get SQL `NULL`, distinct from a pair with both choices absent.
 
 **Create fingerprints and what a reservation keeps**
 
@@ -267,17 +267,23 @@ test:crates/farhelm-supervisor/src/store.rs::a_host_terminal_kind_round_trips_an
 
 ### R-ZRWZT: A direct agent's choices belong to the session
 
-Schema 43 adds `sessions.direct_config_overrides`, a nullable TEXT column holding a JSON pair of choice IDs (`model`,
-`effort`). SQL `NULL`, the default on upgrade, means to use the launch settings. A pair with both fields null leaves
-both settings to the agent. Keeping the pair separate leaves `session_launch` unchanged outside Restart with (R-E8RX5).
-Replace, Replace with, Clone, `--inherit-agent` and launcher defaults never inherit a mid-session switch.
+Schema 43 adds `sessions.direct_config_overrides`, a nullable TEXT column holding the choice IDs (`model`, `effort`) and
+a reply position (`accepted_at`) as JSON. SQL `NULL`, the default on upgrade, means to use the launch settings. A pair
+with both IDs null leaves both settings to the agent. Keeping the pair separate leaves `session_launch` unchanged
+outside Restart with (R-E8RX5). Replace, Replace with, Clone, `--inherit-agent` and launcher defaults never inherit a
+mid-session switch.
 
-Recording a pair checks both session ID and generation in the write. In the transaction that opens the generation,
-`begin_relaunch_named` keeps and returns the pair for plain Restart (no replacement launch). A submitted replacement
-clears the column even if the launch compares equal. `PriorRun` keeps the old value so `abort_relaunch` restores it with
-the previous run only on definitive failure (R-C0AHZ).
+Recording a pair checks both session ID and generation in the write. Within that transaction, replace an existing pair
+only for a strictly later reply, even if the IDs are unchanged. Use the host's combined output offset when the runtime
+finishes reading the reply that established the pair. A runtime that caught up across a gap may have missed that reply.
 
-enforced_by: test:crates/farhelm-supervisor/src/store.rs::schema_43_keeps_direct_choices_until_restart_with
+In the transaction that opens the generation, `begin_relaunch_named` keeps and returns the pair for plain Restart,
+resetting its position to zero for the fresh host. A submitted replacement clears the column even if the launch compares
+equal. Only on definitive failure does `abort_relaunch` restore the previous host's JSON from `PriorRun`, including its
+position (R-C0AHZ).
+
+enforced_by: test:crates/farhelm-supervisor/src/store.rs::schema_43_keeps_direct_choices_until_restart_with,
+test:crates/farhelm-supervisor/src/store.rs::direct_choices_follow_reply_order_within_one_host
 
 ### R-MD34X: The ordinary create fingerprint
 

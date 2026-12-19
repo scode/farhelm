@@ -1859,6 +1859,14 @@ retired: R-0TFT7
   the session's developer configuration and that a chat message could not override it. The clause sits in the framing
   rather than in Farhelm's default "What counts as blocked" wording so that users with their own criteria get it too
   (R-ZVSZZ). Source: the planning answers for the `override-blocked-notify-instruction` plan.
+- 2026-12-19 (R-QHC43, R-RXD4A): the maintainer reversed the landing monitor's 2026-12-11 decision to keep a choice only
+  for the run and approved the new R-QHC43 paragraph word for word. Either accepted command (`/model` or `/effort`)
+  saves the resulting pair for this session across plain Restart, even after a reboot. If Restart or `/clear` cannot
+  apply a saved choice, warn and save what the agent kept once setup settles, so the next Restart need not warn again.
+  Restart with opens on the launch settings and submitting it clears the pair even for the same launch. The row and
+  details bar still describe the launch and the status line shows live settings. Replace, Replace with, Clone,
+  `--inherit-agent` and launcher defaults never inherit the switches. Source: the maintainer's planning answers for
+  `acp-restart-model-effort`.
 
 ## Agent CLI
 

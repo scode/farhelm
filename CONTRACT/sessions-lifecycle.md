@@ -73,8 +73,10 @@ the environments-sandbox-sessions and environments-containers parts.
   applying any edit (comparison rules in detail).
 - R-THAT6: In Restart with, search results and recent setups that set a held field show disabled and never apply, even
   when they name its current value; their help says which field is fixed, and a pick that reaches one is refused.
-- R-RXD4A: The Restart with launcher shows current settings, marks edited fields, and keeps its primary action inactive
-  until a setting changes or a conversation is entered.
+- R-RXD4A: The Restart with launcher shows the session's stored launch settings (for a directly integrated agent, launch
+  settings rather than mid-session `/model` or `/effort` choices, and submitting it clears any persisted choices:
+  R-QHC43), marks edited fields, and keeps its primary action inactive until a setting changes or a conversation is
+  entered.
 - R-0B625: An agent launch with a stored resume command, or a protocol-resumable direct launch, offers Restart with even
   without a captured conversation, then requiring a conversation (registration rules in detail). A launch that selected
   old Grok never offers Restart with, even for a named conversation.
@@ -349,6 +351,9 @@ test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::restart_with_refu
 test:crates/gui/farhelm-gui/src/launcher/recents_view_tests.rs::replace_and_restart_show_recent_setups_disabled
 
 ### R-RXD4A: Restart with starts from the current settings
+
+For a directly integrated agent, submitting Restart with replaces the launch and clears any persisted mid-session
+`/model` or `/effort` choices (R-QHC43).
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_with_marks_an_edited_command,
 review

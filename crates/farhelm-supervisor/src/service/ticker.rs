@@ -1190,7 +1190,9 @@ async fn tick(
 /// ended-session publish's is. The conversation its protocol reported
 /// is committed as the session's captured identity once it differs from
 /// the committed one (`Supervisor::record_direct_conversation`), which is
-/// what makes Restart available (R-H4XZZ). Exits are not here: the observer
+/// what makes Restart available (R-H4XZZ). Its settled model and effort
+/// are saved separately, even if its conversation hasn't changed.
+/// Exits are not here: the observer
 /// records them from the runtime's evidence (`status::direct_evidence`).
 /// Stops between sessions, like the sampling loop.
 async fn direct_agents_pass(sup: &Arc<Supervisor>, stop: &mut oneshot::Receiver<()>) {
@@ -1243,6 +1245,9 @@ async fn direct_agents_pass(sup: &Arc<Supervisor>, stop: &mut oneshot::Receiver<
             persist_work_started(sup, entry, true).await;
         }
         sup.commit_direct_conversation(entry).await;
+        if let Err(error) = sup.commit_direct_config_overrides(entry, None).await {
+            warn!(session = %entry.info.id, %error, "could not save the agent's model and effort");
+        }
     }
 }
 
@@ -6189,6 +6194,43 @@ mod tests {
             "the exit publishes what the session held"
         );
         assert_eq!(entry.session.held_activity_at.load(Ordering::Relaxed), 0);
+    }
+
+    /// A runtime can report no settled pair while opening or clearing.
+    /// The ticker must preserve the last durable choice and its position,
+    /// without waking the helm for settings the session list never shows.
+    #[farhelm_testtrace::test]
+    async fn a_tick_without_settled_choices_keeps_the_saved_pair_silently() {
+        use crate::direct_agent::driver::DriverPhase;
+        let state = StateDir::new();
+        let sup = supervisor_with(&state, SupervisorSeams::default()).await;
+        let handle = crate::direct_agent::DirectAgentHandle::reporting(direct_status(
+            DriverPhase::Starting,
+            false,
+            0,
+            None,
+        ));
+        let entry = install_durable_direct_entry(&sup, "s1", handle.clone()).await;
+        let pair = crate::store::DirectConfigOverrides {
+            model: Some("pro".into()),
+            effort: None,
+            accepted_at: 1024,
+        };
+        assert!(
+            sup.store
+                .record_direct_config_overrides("s1", entry.generation, &pair)
+                .await
+                .unwrap()
+        );
+        assert_eq!(sup.saved_direct_config_for_test("s1").as_ref(), Some(&pair));
+        assert_eq!(handle.settled_config_overrides(), None);
+        let mut hints = crate::service::hints::test_support::HintProbe::attach(&sup).await;
+        let (_keep_running, mut stop) = oneshot::channel::<()>();
+        direct_agents_pass(&sup, &mut stop).await;
+        assert_eq!(sup.saved_direct_config_for_test("s1"), Some(pair));
+        hints
+            .expect_no_hint(Duration::from_secs(1), "no listed value changed")
+            .await;
     }
 
     /// Why: once the ended-session publish stopped treating live direct

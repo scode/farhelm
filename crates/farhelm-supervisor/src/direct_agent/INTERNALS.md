@@ -40,14 +40,18 @@ reclaim do with agent hosts.
   prompts and its agent runs, and an unnamed Restart whose target differs from the runtime's conversation when it
   chooses its transcript; a clear finishing later keeps that matching pair, R-BPTZ2), settles all other recorded agent
   hosts (and current launch when no runtime), re-checks held prompts, consent and state as the old runtime closes,
-  sweeps pinned trees, starts a fresh host carrying the transcript and conversation, and ends the old host while keeping
-  shell tabs (refusal and unwind matrix in detail).
+  sweeps pinned trees, starts a fresh host carrying the transcript, conversation and (on plain Restart) any persisted
+  model/effort overrides, and ends the old host while keeping shell tabs (Restart with clears the overrides, refusal and
+  unwind matrix in detail).
 - R-BYFGV: Stop sweeps the pinned child tree and keeps the host for the final transcript; Delete preflights all recorded
   runs without displacing the active runtime, sweeps every verified child tree, and ends the runtime and verified hosts
   over kept connections, else by verified signal (an unanswering recorded host only on unconditional Delete; detail).
-- R-K32D7: Ticker and Restart commit protocol-reported conversations under the capture claim (generation-fenced, once
-  per value except store retries, never from a restored core still catching up (detail) or an uncheckpointed clear, hook
-  reports refused); uncontinuable runs capture nothing new and withdraw Restart of that launch (detail).
+- R-K32D7: Ticker and Restart commit protocol-reported conversations and settled mid-session model/effort overrides
+  under the capture claim. Writes check the generation and never come from a restored core still catching up (detail) or
+  an uncheckpointed clear. Each reported conversation is tried once per runtime, except after a store failure. Settings
+  writes also check the accepting reply's position, even for the same choices (detail). Restart refuses on a failed
+  settings write. Hook reports are refused. Uncontinuable runs capture no new conversation and withdraw Restart of that
+  launch (detail).
 
 **Supervisor stop and start**
 
@@ -196,6 +200,13 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_recove
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_retried_create_adopts_its_launch_when_the_confirmation_cannot_be_written
 
 ### R-BQ832: Restart
+
+Plain Restart takes both selectors for `LaunchPlan` from the session's stored `direct_config_overrides` if present
+(exact IDs, R-A6JEC), otherwise from the launch. The decision-time commit (R-K32D7) is the cutoff. A switch while
+Restart settles earlier launches comes too late for this Restart, much as a later clear does for the conversation
+decision (R-BPTZ2). After a host reboot the same stored pair works without a runtime or a transcript to carry. Restart
+with always uses the submitted launch and clears the pair when it opens the generation, even for an identical launch.
+Only a definitive failure restores it (R-C0AHZ).
 
 The conversation is the one a named Restart with gives (R-RG0ME), else the captured one, or the runtime's own when the
 capture has not been committed yet; with none of these, Restart is refused (R-S249S). Refusals come before anything
@@ -402,14 +413,38 @@ run as in a conversation not yet recorded (R-BQ832). Each reported value is trie
 warns once; one that failed on the store is tried again. A hook report for such a session is refused: the agent has no
 hook, and a report would be a second, unchecked source of identity.
 
-When the runtime's agent advertised no way to continue a conversation, it reports none, so nothing is committed and a
-capture an earlier run made is kept as it is: the commit never erases one. Restart is withdrawn for such a run without
-touching the capture (`CONTRACT.md`, R-A6JEC): every offer read from a live session entry, the listing's included,
-derives Restart as unavailable from the runtime's flag, and the Restart decision refuses, on the same flag, every
-Restart of the same launch, plain or with, named or not. A Restart with another launch resumes the kept capture, or the
-conversation it names.
+When the runtime's agent advertised no way to continue a conversation, it reports none, so no conversation is committed
+and a capture an earlier run made is kept as it is: the commit never erases one. Restart is withdrawn for such a run
+without touching the capture (`CONTRACT.md`, R-A6JEC): every offer read from a live session entry, the listing's
+included, derives Restart as unavailable from the runtime's flag, and the Restart decision refuses, on the same flag,
+every Restart of the same launch, plain or with, named or not. A Restart with another launch resumes the kept capture,
+or the conversation it names.
+
+Independently of conversation capture, the ticker and Restart re-read the settled model and effort under the capture
+claim (R-A6JEC). Restart does so before taking the session snapshot, even for Restart with, so a definitive abort can
+restore a choice just made. The ticker skips this write while the lifecycle claim is held (R-BQ832). Only a published
+core with the driver in `Phase::Ready` and no unsaved conversation opening can supply a new pair. A switch accepted
+before a clear remains available through setup and failure, even if the last tick missed it. If saving the pair fails,
+Restart returns the error before stopping the agent so the next attempt can retry. If the runtime reports none, the
+stored value stays put. The pair stays out of the listing, so its changes alone send no `SessionsChanged` (R-MQYER). An
+OS crash or power loss can lose the newest choice just as it can lose a conversation (R-0DVA3, R-GC9N8).
+
+Even a caught-up core can hold an older pair. The ticker can save a switch before the next checkpoint and the host can
+then trim the reply. Replay retires the request (R-2G0T3), and even the next checkpoint can still hold the earlier pair.
+Each pair keeps its acceptance position through checkpoint and adoption. That's the host output offset at the end of the
+reply that accepted the switch or finished a fallback. A carried pair starts at zero on a new host. Refuse a position
+beyond the checkpoint's offset (R-HADPJ). A write can replace a saved pair only at a strictly later position (R-ZRWZT).
+
+Remember the last pair and position handled by this runtime, including a stale write the store ignored. Skip a report
+that matches both. Retry on store errors. A later acceptance of the same choices counts again since the store may have
+seen a switch the runtime missed.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_gap_and_another_adoption_keep_the_original_switch_position,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_saved_switch_cannot_be_ahead_of_its_checkpoint,
+test:crates/farhelm-supervisor/src/service/ticker.rs::a_tick_without_settled_choices_keeps_the_saved_pair_silently,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_tick_skips_a_claimed_session_and_retries_a_failed_model_write,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::restart_retries_a_switch_accepted_just_before_a_clear,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_commit_attempt_lost_to_the_store_is_tried_again,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restarts_capture_waits_for_a_commit_in_flight,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_restored_core_catches_up_through_the_tail_and_any_reported_exit,

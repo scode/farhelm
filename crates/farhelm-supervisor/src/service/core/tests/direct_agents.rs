@@ -3077,6 +3077,181 @@ async fn a_failed_restart_keeps_its_previous_host_adoptable_under_the_new_genera
         .expect("end the host");
 }
 
+/// Make the agent offer a model switch. Its ordinary empty success
+/// response acknowledges the requested choice.
+#[cfg(target_os = "linux")]
+fn agent_offering_models() -> String {
+    with_models(SH_AGENT)
+}
+
+/// Keep the same model menu when the fixture also gates a clear.
+#[cfg(target_os = "linux")]
+fn with_models(agent: &str) -> String {
+    let script = agent.replacen(
+        r#""modes":"#,
+        r#""configOptions":[{"id":"model","name":"Model","category":"model","currentValue":"flash","options":[{"value":"flash","name":"Flash"},{"value":"pro","name":"Pro"}]}],"modes":"#,
+        1,
+    );
+    assert_ne!(script, agent);
+    script
+}
+
+/// Leave a switch accepted but still absent from SQLite. No ticker runs
+/// in this fixture, so Restart has to commit it at decision time for a
+/// definitive abort to be able to put it back.
+#[cfg(target_os = "linux")]
+async fn switch_before_restart(sup: &Supervisor, id: &str, runtime: &DirectAgentHandle) {
+    select_pro(runtime).await;
+    assert_eq!(sup.saved_direct_config_for_test(id), None);
+}
+
+/// Wait for this particular answer. The agent can already be reporting
+/// "pro" when the user selects it again after a gap.
+#[cfg(target_os = "linux")]
+async fn select_pro(runtime: &DirectAgentHandle) {
+    let before = runtime.settled_config_overrides();
+    let (_, mut events) = runtime.attach().unwrap();
+    runtime
+        .input(DirectAgentInput::SetConfigOption {
+            option_id: "model".into(),
+            value: "pro".into(),
+        })
+        .unwrap();
+    tokio::time::timeout(WAIT, async {
+        while runtime.settled_config_overrides() == before {
+            events.recv().await.expect("the runtime stays attached");
+        }
+    })
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "model switch did not settle: before {before:?}, now {:?}, status {:?}",
+            runtime.settled_config_overrides(),
+            runtime.status()
+        )
+    });
+    let accepted = runtime.settled_config_overrides().unwrap();
+    assert_eq!(accepted.model.as_deref(), Some("pro"));
+    assert_eq!(accepted.effort, None);
+    assert!(accepted.accepted_at > before.map_or(0, |pair| pair.accepted_at));
+}
+
+/// After a gap the runtime can still report "pro" although the ticker
+/// saved a later switch to "flash" before reconnecting. Ignore the old
+/// report, but let a new choice of "pro" through the ticker's cache.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_tick_distinguishes_a_stale_model_from_a_new_choice_of_the_same_model() {
+    let state = StateDir::new();
+    let stored =
+        stored_direct_session_running(&state, &agent_offering_models(), launch(None), Some("s1"))
+            .await;
+    let sup = &stored.sup;
+    let runtime = published_runtime(sup, &stored.id).await;
+    until_caught_up(&runtime, "the first conversation").await;
+    let entry = sup.sessions.lock().await[&stored.id].clone();
+    switch_before_restart(sup, &stored.id, &runtime).await;
+    let stale = runtime.settled_config_overrides().unwrap();
+
+    // Put SQLite ahead of the runtime as a lost answer would. Only
+    // ordering matters here. The next real answer spans more than one byte.
+    let newer = crate::store::DirectConfigOverrides {
+        model: Some("flash".into()),
+        effort: None,
+        accepted_at: stale.accepted_at + 1,
+    };
+    assert!(
+        sup.store
+            .record_direct_config_overrides(&stored.id, entry.generation, &newer)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        sup.saved_direct_config_for_test(&stored.id).as_ref(),
+        Some(&newer)
+    );
+    assert!(runtime.committed_config_overrides().is_none());
+    sup.commit_direct_config_overrides(&entry, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        sup.saved_direct_config_for_test(&stored.id).as_ref(),
+        Some(&newer)
+    );
+    assert_eq!(runtime.committed_config_overrides().as_ref(), Some(&stale));
+
+    select_pro(&runtime).await;
+    let fresh = runtime.settled_config_overrides().unwrap();
+    assert!(fresh.accepted_at > newer.accepted_at);
+    sup.commit_direct_config_overrides(&entry, None)
+        .await
+        .unwrap();
+    assert_eq!(sup.saved_direct_config_for_test(&stored.id), Some(fresh));
+    runtime.close();
+    sup.end_agent_host(&stored.socket, &stored.id)
+        .await
+        .unwrap();
+}
+
+/// A tick that loses the lifecycle claim must leave Restart's decision
+/// alone. A later tick that loses its write must retry. Neither the write
+/// nor its retry changes anything listed, so neither should wake the helm.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_tick_skips_a_claimed_session_and_retries_a_failed_model_write() {
+    let state = StateDir::new();
+    // Start the runtime ourselves. A reloading supervisor would also
+    // watch its status, racing the hint check with the adoption hint.
+    let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+        .await
+        .unwrap();
+    let id = "s1";
+    let host = host(&agent_offering_models(), launch(None)).await;
+    let mut entry = entry_with(None, LastOutcome::Running);
+    entry.direct = Some(DirectAgentHandle::start(host.config.clone()));
+    sup.store
+        .insert_session(direct_row(id, entry.generation), None)
+        .await
+        .unwrap();
+    let runtime = entry.direct.as_ref().unwrap();
+    until_caught_up(runtime, "the first conversation").await;
+    let lifecycle = sup.lifecycle_locks.claim(id).await;
+    switch_before_restart(&sup, id, runtime).await;
+    sup.commit_direct_config_overrides(&entry, None)
+        .await
+        .unwrap();
+    assert_eq!(sup.saved_direct_config_for_test(id), None);
+    drop(lifecycle);
+
+    let mut hints = crate::service::hints::test_support::HintProbe::attach(&sup).await;
+    let execute = |sql: &str| {
+        rusqlite::Connection::open(state.path().join("supervisor.db"))
+            .unwrap()
+            .execute_batch(sql)
+            .unwrap();
+    };
+    execute(
+        "CREATE TRIGGER refuse_switch BEFORE UPDATE OF direct_config_overrides ON sessions
+             BEGIN SELECT RAISE(ABORT, 'injected'); END;",
+    );
+    sup.commit_direct_config_overrides(&entry, None)
+        .await
+        .unwrap_err();
+    assert_eq!(sup.saved_direct_config_for_test(id), None);
+    assert!(runtime.committed_config_overrides().is_none());
+    execute("DROP TRIGGER refuse_switch;");
+    sup.commit_direct_config_overrides(&entry, None)
+        .await
+        .unwrap();
+    let saved = sup.saved_direct_config_for_test(id).unwrap();
+    assert_eq!(saved.model.as_deref(), Some("pro"));
+    assert_eq!(runtime.committed_config_overrides().as_ref(), Some(&saved));
+    hints
+        .expect_no_hint(Duration::from_secs(1), "saving a switch is silent")
+        .await;
+    runtime.close();
+}
+
 /// Why: a Restart whose new host cannot start puts the previous run back
 /// under the generation it claimed, and the previous agent is gone by then
 /// (the Restart swept it before the claim), so the observer soon reads that
@@ -3087,7 +3262,8 @@ async fn a_failed_restart_keeps_its_previous_host_adoptable_under_the_new_genera
 /// session whose agent ran; the spec also holds the session's spawn
 /// credential. A terminal Restart's unwind removes its spec the same way.
 ///
-/// Specified: a consenting Restart of a running session in a supervisor with
+/// Plain Restart and Restart with the same launch restore even a switch the
+/// ticker hadn't saved yet. A consenting Restart in a supervisor with
 /// no host program fails while starting the new host (after its spec was
 /// prepared); the claimed generation's spec (`<id>.2.json`) is gone; the
 /// entry carries generation 2 and a runtime on the previous host's socket,
@@ -3097,11 +3273,34 @@ async fn a_failed_restart_keeps_its_previous_host_adoptable_under_the_new_genera
 #[cfg(target_os = "linux")]
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn a_definitive_failed_restart_removes_its_spec_and_records_the_previous_exit() {
+    for replace_launch in [false, true] {
+        check_definitive_abort(replace_launch, false).await;
+    }
+}
+
+/// A clear with no queued prompts needn't finish before Restart. If
+/// the write fails, the old runtime must remain available for retry.
+/// The retry must save the switch even though setup is still pending.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn restart_retries_a_switch_accepted_just_before_a_clear() {
+    check_definitive_abort(false, true).await;
+}
+
+/// Both paths must restore the switch with its original position.
+/// The generation advances, but the previous host keeps its journal.
+#[cfg(target_os = "linux")]
+async fn check_definitive_abort(replace_launch: bool, clearing: bool) {
     use crate::direct_agent::runtime::Link;
     use crate::direct_agent::runtime::tests::launch;
 
     let state = StateDir::new();
-    let stored = stored_direct_session(&state, launch(None), Some("s1")).await;
+    let agent = if clearing {
+        with_models(&clear_gated_agent(&state.path().join("clear-gate")))
+    } else {
+        agent_offering_models()
+    };
+    let stored = stored_direct_session_running(&state, &agent, launch(None), Some("s1")).await;
     let runtime = published_runtime(&stored.sup, &stored.id).await;
     until(&runtime, "the session to open", |status| {
         status.link == Link::Connected && status.session_status() == SessionStatus::Idle
@@ -3113,9 +3312,51 @@ async fn a_definitive_failed_restart_removes_its_spec_and_records_the_previous_e
 
     // A unit-test supervisor has no host program unless a test names one,
     // so the new host's start fails definitively, with nothing left running.
+    switch_before_restart(&stored.sup, &stored.id, &runtime).await;
+    let accepted = runtime.settled_config_overrides().unwrap();
+    if clearing {
+        runtime
+            .input(DirectAgentInput::NewConversation)
+            .expect("begin clear");
+        crate::direct_agent::runtime::tests::assert_waiting_for_clear(&runtime);
+        assert!(!runtime.clear_holds_prompts());
+        let db = rusqlite::Connection::open(state.path().join("supervisor.db")).unwrap();
+        db.execute_batch(
+            "CREATE TRIGGER refuse_switch BEFORE UPDATE OF direct_config_overrides ON sessions
+             BEGIN SELECT RAISE(ABORT, 'injected'); END;",
+        )
+        .unwrap();
+        let error = stored
+            .sup
+            .restart_session(&stored.id, true, None, None)
+            .await
+            .unwrap_err();
+        assert!(format!("{error:#}").contains("injected"), "{error:#}");
+        assert_eq!(
+            stored
+                .sup
+                .store
+                .session(&stored.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .generation,
+            1
+        );
+        assert!(runtime.committed_config_overrides().is_none());
+        runtime
+            .attach()
+            .expect("the old runtime still serves viewers");
+        db.execute_batch("DROP TRIGGER refuse_switch;").unwrap();
+        crate::direct_agent::runtime::tests::assert_waiting_for_clear(&runtime);
+    }
+    let launch = stored.sup.sessions.lock().await[&stored.id]
+        .info
+        .launch
+        .clone();
     let error = stored
         .sup
-        .restart_session(&stored.id, true, None, None)
+        .restart_session(&stored.id, true, replace_launch.then_some(launch), None)
         .await
         .expect_err("the new host cannot start");
     let chain = format!("{error:#}");
@@ -3129,6 +3370,11 @@ async fn a_definitive_failed_restart_removes_its_spec_and_records_the_previous_e
     );
     let row = stored.sup.store.session(&stored.id).await.unwrap().unwrap();
     assert_eq!(row.generation, 2, "the claimed generation stands");
+    assert_eq!(
+        stored.sup.saved_direct_config_for_test(&stored.id),
+        Some(accepted),
+        "the definitive abort restores the choice and its position before restarting"
+    );
     let entry = stored.sup.sessions.lock().await[&stored.id].clone();
     assert_eq!(entry.generation, 2);
     let reopened = entry.direct.clone().expect("a runtime is published again");
@@ -3278,9 +3524,20 @@ async fn a_direct_restart_whose_confirmation_fails_reports_it_and_keeps_the_new_
 /// the sweep's cause. The row keeps the claimed generation as launching,
 /// and the entry is published under that generation as launching with no
 /// runtime (no new host remains to read), rather than the previous run.
+/// Only Restart with clears the switch, even with the identical launch.
 #[cfg(target_os = "linux")]
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn a_failed_restart_whose_sweep_fails_keeps_the_replacement_and_says_why() {
+    for replace_launch in [false, true] {
+        check_ambiguous_restart(replace_launch).await;
+    }
+}
+
+/// An ambiguous failure keeps whatever the new generation claimed.
+/// Plain Restart keeps the pair at position zero in the new host's
+/// journal. Restart with clears it even with an identical launch.
+#[cfg(target_os = "linux")]
+async fn check_ambiguous_restart(replace_launch: bool) {
     use crate::direct_agent::runtime::Link;
     use crate::direct_agent::runtime::tests::launch;
 
@@ -3292,7 +3549,7 @@ async fn a_failed_restart_whose_sweep_fails_keeps_the_replacement_and_says_why()
     let (watched, seen) = (Arc::clone(&spec_at_sweep), Arc::clone(&spec_seen));
     let stored = stored_direct_session_with(
         &state,
-        SH_AGENT,
+        &agent_offering_models(),
         launch(None),
         Some("s1"),
         FaultHooks {
@@ -3322,9 +3579,14 @@ async fn a_failed_restart_whose_sweep_fails_keeps_the_replacement_and_says_why()
 
     // A unit-test supervisor has no host program unless a test names one,
     // so the new host's start fails with nothing of it left running.
+    switch_before_restart(&stored.sup, &stored.id, &runtime).await;
+    let launch = stored.sup.sessions.lock().await[&stored.id]
+        .info
+        .launch
+        .clone();
     let error = stored
         .sup
-        .restart_session(&stored.id, true, None, None)
+        .restart_session(&stored.id, true, replace_launch.then_some(launch), None)
         .await
         .expect_err("the new host cannot start");
     let chain = format!("{error:#}");
@@ -3348,6 +3610,24 @@ async fn a_failed_restart_whose_sweep_fails_keeps_the_replacement_and_says_why()
 
     let row = stored.sup.store.session(&stored.id).await.unwrap().unwrap();
     assert_eq!(row.generation, 2, "the claimed generation stands");
+    assert_eq!(
+        runtime
+            .committed_config_overrides()
+            .as_ref()
+            .unwrap()
+            .model
+            .as_deref(),
+        Some("pro"),
+        "the old generation recorded the switch before opening the new one"
+    );
+    assert_eq!(
+        stored.sup.saved_direct_config_for_test(&stored.id),
+        (!replace_launch).then(|| crate::store::DirectConfigOverrides {
+            model: Some("pro".into()),
+            effort: None,
+            accepted_at: 0,
+        })
+    );
     assert_eq!(
         row.outcome,
         LastOutcome::Launching,

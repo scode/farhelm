@@ -331,11 +331,12 @@ runs it; Esc closes the menu without clearing the draft or cancelling a turn. Th
 active model and effort alongside the mode when the agent advertises them.
 
 `/model` and `/effort` change the session's advertised configuration options, and an unrecognized `/command` submitted
-with `Enter` is forwarded as a normal prompt. A `/model` or `/effort` choice lasts for the agent's run and carries over
-across `/clear` while the new conversation still offers that choice; if it does not, Farhelm warns and leaves the
-agent's own setting in place. Restart starts again from the launch's model and effort on the same terms (warning and
-leaving the agent's own setting if the restarted conversation does not offer it), and Restart with opens on those launch
-settings.
+with `Enter` is forwarded as a normal prompt. An accepted `/model` or `/effort` choice persists for that session across
+`/clear` and plain Restart (including after a host reboot, where no live agent process remains) while the new or
+restarted conversation still offers that choice; if it does not, Farhelm warns, leaves the agent's own setting in place,
+and updates the persisted choice to what the agent kept. Replace, Replace with, Clone, and launcher defaults still use
+the session's original launch settings, never mid-session `/model` or `/effort` choices. Restart with opens on the
+session's launch settings and, when submitted, clears any persisted `/model` or `/effort` choices.
 
 The command menu separates Farhelm's built-in commands from commands the agent advertises with quiet section headers,
 Farhelm's mark versus the session's harness mark, truncation-safe origin pills that stay visible even when long command
@@ -370,7 +371,10 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::escape_closes_the_menu_an
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_menu_opens_above_the_editor_and_any_waiting_request,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_status_line_shows_the_model_and_effort_beside_the_mode,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_clear_discards_the_queue_for_good_and_keeps_its_viewer,
-test:crates/farhelm/tests/e2e/direct_agents.rs::a_restart_starts_again_from_the_launchs_model_and_effort, review
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_restart_keeps_the_viewers_model_and_effort,
+test:crates/farhelm/tests/e2e/direct_agents.rs::restart_after_reboot_keeps_the_viewers_model_and_effort,
+test:crates/farhelm/tests/e2e/direct_agents.rs::restart_and_clear_forget_an_unavailable_effort_after_warning_once,
+test:crates/farhelm/tests/e2e/direct_agents.rs::agent_restart_keeps_the_choices_but_new_sessions_use_the_launch, review
 
 ### R-RRTQ6: Host-side durability
 

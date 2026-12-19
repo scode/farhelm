@@ -4358,16 +4358,9 @@ fn a_published_clear_survives_a_reconnect_whose_journal_lost_the_answer() {
     assert_eq!(older.status().conversation.as_deref(), Some("s1"));
 }
 
-/// A checkpoint can predate an accepted switch, and a clear can fall
-/// back to different settings before the host has saved the opening.
-/// Neither intermediate value should reach the store. Once published,
-/// even a fallback to no settings at all must be visible to Restart.
-#[test]
-fn restart_settings_wait_for_publication_and_a_saved_clear() {
-    let handle = DirectAgentHandle::reporting(DirectStatus {
-        link: Link::Connecting,
-        core: None,
-    });
+/// The agent opened on A and accepted a switch to B. Only the latter
+/// can seed Restart. Both models are still offered for later switches.
+fn switched_to_b() -> Core {
     let mut core = core();
     core.begin(1);
     stdout(&mut core, OPENED, 2);
@@ -4402,20 +4395,33 @@ fn restart_settings_wait_for_publication_and_a_saved_clear() {
         })),
         5,
     );
+    all_written(&mut core);
+    core
+}
+
+/// A checkpoint can predate an accepted switch, and a clear can fall
+/// back to different settings before the host has saved the opening.
+/// Neither intermediate value should reach the store. Once published,
+/// even a fallback to no settings at all must be visible to Restart,
+/// including if another clear started before the acknowledgement.
+#[test]
+fn restart_settings_wait_for_publication_and_a_saved_clear() {
+    let handle = DirectAgentHandle::reporting(DirectStatus {
+        link: Link::Connecting,
+        core: None,
+    });
+    let core = switched_to_b();
     let selected = Some(DirectConfigOverrides {
         model: Some("b".into()),
         effort: None,
+        accepted_at: core.offset(),
     });
     assert_eq!(core.settled_config_overrides(), selected);
     assert_eq!(handle.settled_config_overrides(), None, "still private");
     handle.shared.state.lock().expect("state").core = Some(core);
     assert_eq!(handle.settled_config_overrides(), selected);
 
-    let fallback = Some(DirectConfigOverrides {
-        model: None,
-        effort: None,
-    });
-    with_core(&handle, |core| {
+    let fallback = with_core(&handle, |core| {
         core.on_input(DirectAgentInput::NewConversation, 6)
             .expect("idle");
         core.recorded_through(core.input_mark());
@@ -4428,11 +4434,104 @@ fn restart_settings_wait_for_publication_and_a_saved_clear() {
             7,
         );
         assert!(core.opening_unsaved());
+        let fallback = Some(DirectConfigOverrides {
+            model: None,
+            effort: None,
+            accepted_at: core.offset(),
+        });
         assert_eq!(core.driver.settled_config_overrides(), fallback);
+        fallback
     });
-    assert_eq!(handle.settled_config_overrides(), None, "unsaved opening");
-    with_core(&handle, |core| core.recorded_through(core.input_mark()));
+    assert_eq!(
+        handle.settled_config_overrides(),
+        selected,
+        "the unsaved opening cannot replace the previous choice"
+    );
+    let mark = with_core(&handle, |core| {
+        let mark = core.input_mark();
+        core.on_input(DirectAgentInput::NewConversation, 8)
+            .expect("second clear");
+        core.recorded_through(mark - 1);
+        assert!(core.opening_unsaved());
+        assert_eq!(core.driver.phase(), DriverPhase::Ready);
+        assert_eq!(
+            core.driver.prior_choices(),
+            fallback,
+            "second clear pending"
+        );
+        assert_eq!(core.driver.settled_config_overrides(), None);
+        mark
+    });
+    assert_eq!(handle.settled_config_overrides(), selected);
+    with_core(&handle, |core| core.recorded_through(mark));
     assert_eq!(handle.settled_config_overrides(), fallback);
+}
+
+/// The ticker can save A before the host checkpoints its answer.
+/// If replay then loses that answer, even a checkpoint taken after
+/// the gap must identify B as older than A. Choosing B again, though,
+/// must give the store a position newer than A.
+#[test]
+fn a_gap_and_another_adoption_keep_the_original_switch_position() {
+    let mut live = switched_to_b();
+    let b = live.settled_config_overrides().expect("accepted B");
+    assert_eq!(b.model.as_deref(), Some("b"));
+    let choose = |value: &str| DirectAgentInput::SetConfigOption {
+        option_id: "model".into(),
+        value: value.into(),
+    };
+    live.on_input(choose("a"), 6).expect("offered A");
+    live.assign(1_000);
+    let (start, bytes) = live.next_unsent().expect("switch to A");
+    let end = start + bytes.len() as u64;
+    let at = live.offset();
+    let pending = live.checkpoint_body();
+    live.recorded_through(live.input_mark());
+    live.mark_sent(start);
+    live.acknowledged(end, agent_host::protocol::InputOutcome::Written);
+
+    // The answer straddles records and ends before the record does.
+    let answer = agent_line(serde_json::json!({"jsonrpc":"2.0","id":3,"result":{}}));
+    stdout(&mut live, &answer[..10], 7);
+    stdout(&mut live, &[&answer[10..], b"\n"].concat(), 8);
+    let a = live.settled_config_overrides().expect("accepted A");
+    assert_eq!(a.model.as_deref(), Some("a"));
+    assert_eq!(a.accepted_at, at + answer.len() as u64);
+    assert!(b.accepted_at < a.accepted_at && a.accepted_at < live.offset());
+
+    let mut recovered = from_checkpoint(pending, at);
+    let info = info_with_output(end, end, live.offset());
+    recovered.reconcile(&info);
+    recovered.on_gap(at, live.offset(), 9);
+    assert_eq!(recovered.offset(), live.offset());
+    assert_eq!(recovered.settled_config_overrides().as_ref(), Some(&b));
+    let mut adopted = from_checkpoint(recovered.checkpoint_body(), recovered.offset());
+    adopted.reconcile(&info);
+    assert_eq!(adopted.settled_config_overrides().as_ref(), Some(&b));
+
+    adopted.on_input(choose("b"), 10).expect("offered B");
+    all_written(&mut adopted);
+    stdout(
+        &mut adopted,
+        &agent_line(serde_json::json!({"jsonrpc":"2.0","id":4,"result":{}})),
+        11,
+    );
+    let again = adopted
+        .settled_config_overrides()
+        .expect("accepted B again");
+    assert_eq!(again.model, b.model);
+    assert_eq!(again.accepted_at, adopted.offset());
+    assert!(again.accepted_at > a.accepted_at);
+}
+
+/// Pin a service test's pending clear and the presence of a prior
+/// switch independently of the pair the handle supplies.
+pub(crate) fn assert_waiting_for_clear(handle: &DirectAgentHandle) {
+    with_core(handle, |core| {
+        assert!(core.driver.prior_choices().is_some());
+        assert_eq!(core.settled_config_overrides(), None);
+        assert_eq!(core.driver.phase(), DriverPhase::Ready);
+    });
 }
 
 /// Why: an attach is served from the core, which switches to a cleared
@@ -7369,6 +7468,35 @@ exec cat >/dev/null"#,
         handle.close();
         drop(agent.dir);
     }
+}
+
+/// Only adoption can compare a saved choice to the host's offset. A
+/// valid body from later in the stream at offset zero must be refused
+/// before its settings can suppress later writes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_saved_switch_cannot_be_ahead_of_its_checkpoint() {
+    let mut core = switched_to_b();
+    assert!(
+        core.settled_config_overrides()
+            .expect("accepted B")
+            .accepted_at
+            > 0
+    );
+    let host = host(
+        "exec cat >/dev/null",
+        checkpoint::encode(core.checkpoint_body()),
+    )
+    .await;
+    let handle = DirectAgentHandle::start(host.config.clone());
+    until(&handle, "the offset refusal", |status| {
+        matches!(&status.link,
+            Link::Unavailable { stopped: Some(Stopped::Unusable), reason, .. }
+            if reason.contains("newer than the checkpoint"))
+    })
+    .await;
+    assert_eq!(handle.settled_config_overrides(), None);
+    handle.close();
+    drop(host.dir);
 }
 
 /// Why: R-HADPJ: a checkpoint this build cannot read must leave the live

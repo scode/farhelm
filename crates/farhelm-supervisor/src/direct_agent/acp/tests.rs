@@ -142,16 +142,24 @@ impl Agent {
 
     /// The agent writes one line.
     fn line(&mut self, line: Value) {
+        self.line_at(line, 0);
+    }
+
+    /// Supply a host position only for tests that distinguish replies
+    /// by their order in the journal.
+    fn line_at(&mut self, line: Value, end_offset: u64) {
         self.now += 1;
         let mut out = Effects::default();
         let bytes = serde_json::to_vec(&line).expect("encodes");
-        self.driver.on_line(&bytes, &self.plan, self.now, &mut out);
+        self.driver
+            .on_line(&bytes, &self.plan, self.now, &mut out, end_offset);
         self.take(out);
     }
 
     fn raw(&mut self, bytes: &[u8]) {
         let mut out = Effects::default();
-        self.driver.on_line(bytes, &self.plan, self.now, &mut out);
+        self.driver
+            .on_line(bytes, &self.plan, self.now, &mut out, 0);
         self.take(out);
     }
 
@@ -4889,7 +4897,8 @@ fn a_carried_effort_is_chosen_after_the_model_it_depends_on() {
 /// conversation, names mode `yolo` and that a YOLO launch runs it in that
 /// mode; nothing after the failed step is sent (no setting, no prompt);
 /// the prompt held for it is dropped with a warning; YOLO is not latched;
-/// and a later prompt or clear is refused.
+/// and a later prompt or clear is refused. Adoption after failure must
+/// still recover the effort accepted before the clear.
 #[test]
 fn a_guarded_clear_that_cannot_be_guarded_fails_the_run() {
     let guarded = LaunchPlan {
@@ -4925,6 +4934,12 @@ fn a_guarded_clear_that_cannot_be_guarded_fails_the_run() {
     };
 
     let mut no_mode = idle(guarded.clone());
+    switch(&mut no_mode, "thinking", "high");
+    no_mode.answer("session/set_config_option", json!({}));
+    let prior = no_mode
+        .driver
+        .settled_config_overrides()
+        .expect("accepted effort");
     no_mode
         .input(DirectAgentInput::NewConversation)
         .expect("an idle session clears");
@@ -4938,6 +4953,13 @@ fn a_guarded_clear_that_cannot_be_guarded_fails_the_run() {
     assert_eq!(methods_from_new(&no_mode, 1), vec!["session/new"]);
     assert_eq!(no_mode.fresh_transcripts, 1, "the new conversation opened");
     failed(&mut no_mode);
+    let restored = AcpDriver::restore(
+        &ADAPTER,
+        no_mode.driver.save(),
+        QueuedPromptIds::starting_at_one(),
+    )
+    .unwrap();
+    assert_eq!(restored.prior_choices(), Some(prior));
 
     let mut refused = idle(guarded);
     refused
@@ -8656,9 +8678,57 @@ fn switch(agent: &mut Agent, option: &str, value: &str) -> Value {
 /// Both absent still means the launch's selectors stay out of Restart.
 fn pair(model: Option<&str>, effort: Option<&str>) -> Option<DirectConfigOverrides> {
     Some(DirectConfigOverrides {
+        accepted_at: 0,
         model: model.map(String::from),
         effort: effort.map(String::from),
     })
+}
+
+/// Even an explicit zero claims a format 4 field. Check presence
+/// before decoding can make it indistinguishable from an absent field.
+#[test]
+fn a_choice_position_requires_format_four_and_a_saved_pair() {
+    let agent = idle(plan());
+    let mut saved = agent.driver.save();
+    assert!(saved.get("accepted_at").is_none());
+    state_fits_format(FORMAT_V3, &saved).unwrap();
+    state_fits_format(FORMAT_V4, &saved).unwrap();
+    saved["accepted_at"] = json!(0);
+    assert!(state_fits_format(FORMAT_V3, &saved).is_err());
+    assert!(state_fits_format(FORMAT_V4, &saved).is_err());
+}
+
+/// A recovered driver may have missed a switch already saved in the
+/// database. A new choice of the very same pair must still outrank it.
+/// A clear keeps that position until a fallback actually settles.
+#[test]
+fn saved_choices_keep_the_position_of_the_reply_that_settled_them() {
+    let mut agent = idle(plan());
+    for position in [1024, 2048] {
+        let id = switch(&mut agent, "model", "pro");
+        agent.line_at(json!({"jsonrpc":"2.0", "id":id, "result":{}}), position);
+        let saved = agent.driver.save();
+        // The format 4 goldens start at offset zero and omit this field.
+        assert_eq!(saved["accepted_at"], json!(position));
+        state_fits_format(FORMAT_V4, &saved).unwrap();
+        agent.driver =
+            AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one()).unwrap();
+        assert_eq!(agent.driver.config_accepted_at(), position);
+        let pair = agent.driver.settled_config_overrides().unwrap();
+        assert_eq!(pair.model.as_deref(), Some("pro"));
+        assert_eq!(pair.accepted_at, position);
+    }
+
+    agent.input(DirectAgentInput::NewConversation).unwrap();
+    assert_eq!(agent.driver.prior_choices().unwrap().accepted_at, 2048);
+    let id = agent.expect_request("session/new");
+    agent.line_at(
+        json!({"jsonrpc":"2.0", "id":id, "result":{"sessionId":"s2", "configOptions":[]}}),
+        3072,
+    );
+    let fallback = agent.driver.settled_config_overrides().unwrap();
+    assert_eq!(fallback.model, None);
+    assert_eq!(fallback.accepted_at, 3072);
 }
 
 /// An unsolicited menu change can remove the control before a bare

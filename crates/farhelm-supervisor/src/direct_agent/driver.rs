@@ -334,10 +334,28 @@ pub(crate) trait DirectAgentDriver: Send {
     /// choices alone, including while a fresh conversation is opening.
     fn settled_config_overrides(&self) -> Option<crate::store::DirectConfigOverrides>;
 
+    /// Recover the last settled pair during a clear's setup or after failure.
+    /// The runtime uses it when adopting or acknowledging a checkpoint
+    /// while a clear still hides the ordinary Ready sample.
+    fn prior_choices(&self) -> Option<crate::store::DirectConfigOverrides>;
+
+    /// The output position that established the saved pair, even while
+    /// setup hides it. Restore checks it against the checkpoint offset.
+    /// Zero means no choice has been accepted on this host.
+    fn config_accepted_at(&self) -> u64;
+
     /// Start the protocol: the handshake's first message.
     fn begin(&mut self, plan: &LaunchPlan, out: &mut Effects);
-    /// One line of the agent's stdout, without its newline.
-    fn on_line(&mut self, line: &[u8], plan: &LaunchPlan, now_ms: u64, out: &mut Effects);
+    /// One line of stdout without its newline. `end_offset` is the host's
+    /// output position after the line, including the newline if present.
+    fn on_line(
+        &mut self,
+        line: &[u8],
+        plan: &LaunchPlan,
+        now_ms: u64,
+        out: &mut Effects,
+        end_offset: u64,
+    );
     /// What the user did in the direct surface (or a prompt delivered for
     /// another agent). An `Err` is a refusal the viewer is told about, with
     /// nothing sent or discarded. A `/clear` that only discards queued

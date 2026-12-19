@@ -113,6 +113,11 @@ pub struct Options {
     /// creates it.
     #[arg(long)]
     pub hold_start_while: Option<std::path::PathBuf>,
+    /// While this file exists, omit the effort option even after a model
+    /// switch. A test can change what the next conversation offers without
+    /// changing the launch or restarting the fake for a clear.
+    #[arg(long)]
+    pub omit_effort_while: Option<std::path::PathBuf>,
     /// Take a prompt during a turn the way Antigravity does (module docs,
     /// "A prompt during a turn"): the open turn is answered `end_turn` at
     /// once and its running commands carry into the new turn.
@@ -308,14 +313,26 @@ impl Agent {
             { "id": "yolo", "name": "Bypass permissions" } ] })
     }
 
+    /// Return the whole menu for every reply. Dropping effort only in
+    /// session/new would let the model change bring it back before the
+    /// supervisor decides whether it can restore the previous effort.
     fn config(&self) -> Value {
-        json!([
-            { "id": "model", "name": "Model", "category": "model", "currentValue": self.model,
-              "options": [ { "value": "flash", "name": "Flash" }, { "value": "pro", "name": "Pro" } ] },
-            { "id": "thinking", "name": "Thinking", "category": "thought_level",
-              "currentValue": self.thought,
-              "options": [ { "value": "low", "name": "Low" }, { "value": "high", "name": "High" } ] },
-        ])
+        let mut options = vec![json!({
+            "id": "model", "name": "Model", "category": "model", "currentValue": self.model,
+            "options": [ { "value": "flash", "name": "Flash" }, { "value": "pro", "name": "Pro" } ]
+        })];
+        if !self
+            .options
+            .omit_effort_while
+            .as_ref()
+            .is_some_and(|path| path.exists())
+        {
+            options.push(json!({
+                "id": "thinking", "name": "Thinking", "category": "thought_level", "currentValue": self.thought,
+                "options": [ { "value": "low", "name": "Low" }, { "value": "high", "name": "High" } ]
+            }));
+        }
+        Value::Array(options)
     }
 
     /// Handle one message outside a turn's own waits.

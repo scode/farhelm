@@ -867,6 +867,12 @@ pub struct OfferBasis {
 pub struct DirectConfigOverrides {
     pub model: Option<String>,
     pub effort: Option<String>,
+    /// Host output offset when the runtime finishes reading the reply
+    /// that established this pair. Zero for choices carried into a fresh host.
+    /// Catching up across a gap can miss a newer reply, so the current
+    /// read position would overstate how recent these choices are.
+    #[serde(default)]
+    pub accepted_at: u64,
 }
 
 /// What a session's row said about its PREVIOUS run, handed back by
@@ -915,8 +921,8 @@ pub struct PriorRun {
     /// back, so a Restart with that started nothing outside the database
     /// leaves the session's settings as they were.
     replaced_launch: Option<String>,
-    /// The prior JSON. A definitive abort restores it even on plain
-    /// Restart, where the column already holds that value.
+    /// A definitive abort brings the previous host back under the new
+    /// generation. Restore its exact JSON, including its reply position.
     direct_config_overrides: Option<String>,
 }
 
@@ -5071,6 +5077,8 @@ impl SessionStore {
     /// restores it; any other outcome keeps the replacement, because its
     /// program has started or may have. Even submitting the same launch
     /// clears the direct agent's choices, subject to that same abort rule.
+    /// A plain Restart carries the choices into a fresh host, so only
+    /// their reply position starts over.
     pub async fn begin_relaunch_named(
         &self,
         id: &str,
@@ -5216,13 +5224,21 @@ impl SessionStore {
                         )
                         .context("storing the restart-with launch with its generation")?;
                         None
+                    } else if let Some(json) = &prior.direct_config_overrides {
+                        // Fail plain Restart on unreadable choices. Falling
+                        // back to launch settings could silently switch models.
+                        let mut choices: DirectConfigOverrides = serde_json::from_str(json)
+                            .context("reading the saved model and effort")?;
+                        // A fresh host's output starts over at byte zero.
+                        // Its first reply must be able to replace this pair.
+                        choices.accepted_at = 0;
+                        tx.execute(
+                            "UPDATE sessions SET direct_config_overrides = ?2 WHERE id = ?1",
+                            rusqlite::params![id, serde_json::to_string(&choices)?],
+                        ).context("keeping the saved model and effort for the restarted session")?;
+                        Some(choices)
                     } else {
-                        // A bad row fails plain Restart rather than silently
-                        // switching models. Restart with can still replace it.
-                        prior.direct_config_overrides.as_deref()
-                            .map(serde_json::from_str)
-                            .transpose()
-                            .context("reading the saved model and effort")?
+                        None
                     };
                     tx.commit().context("committing the launch generation")?;
                     Ok(RelaunchDecision::Claimed(RelaunchClaim {
@@ -5340,9 +5356,10 @@ impl SessionStore {
             .await
     }
 
-    /// Record a settled pair for plain Restart. A late report from a run
-    /// that Restart replaced must never overwrite the new run's choices or
-    /// undo a Restart with. Return false if the run no longer owns the row.
+    /// Record a settled pair only if its run still owns the row and
+    /// its reply is newer than any saved for this host. Return false
+    /// for either kind of stale report, including an equal-position
+    /// replay that reconstructed the other setting from incomplete output.
     pub async fn record_direct_config_overrides(
         &self,
         id: &str,
@@ -5351,12 +5368,27 @@ impl SessionStore {
     ) -> anyhow::Result<bool> {
         let id = id.to_string();
         let json = serde_json::to_string(overrides)?;
+        let accepted_at = overrides.accepted_at;
         self.conn
             .call("recording direct-agent choices panicked", move |conn: &mut Connection| {
-                let changed = conn.execute(
+                let tx = conn.transaction()?;
+                // SQLite's signed integers can't compare the whole u64
+                // range exactly. Keep the comparison inside the transaction.
+                let saved: Option<String> = tx.query_row(
+                    "SELECT direct_config_overrides FROM sessions WHERE id = ?1 AND generation = ?2",
+                    rusqlite::params![id, generation],
+                    |row| row.get::<_, Option<String>>(0),
+                ).optional()?.flatten();
+                if let Some(saved) = saved
+                    && serde_json::from_str::<DirectConfigOverrides>(&saved)?.accepted_at >= accepted_at
+                {
+                    return Ok(false);
+                }
+                let changed = tx.execute(
                     "UPDATE sessions SET direct_config_overrides = ?3 WHERE id = ?1 AND generation = ?2",
                     rusqlite::params![id, generation, json],
                 ).context("updating the saved model and effort")?;
+                tx.commit()?;
                 Ok(changed > 0)
             })
             .await
@@ -7557,16 +7589,9 @@ mod tests {
         insert_running_with_scope(store, id, false).await;
     }
 
-    /// Upgrade must leave old sessions using their launch selectors. Once
-    /// saved, even a pair of absent IDs overrides those selectors until
-    /// Restart with. Submitting the very same launch must clear the pair
-    /// atomically with the generation change, so a late report from the
-    /// old run cannot put it back. Only a definitive abort can do that.
-    #[farhelm_testtrace::test]
-    async fn schema_43_keeps_direct_choices_until_restart_with() {
-        let (dir, store) = fresh_store().await;
-        let path = dir.path().join("supervisor.db");
-        let id = "direct";
+    /// Give the direct agent a launch selector so even a saved pair
+    /// with no model has a different meaning from the original launch.
+    fn direct_launching_row(id: &str) -> StoredSession {
         let mut row = launching_row(id);
         row.terminal_kind = TerminalKind::AgentHost;
         row.launch = farhelm_proto::SessionLaunch::Agent {
@@ -7589,6 +7614,20 @@ mod tests {
             resume: None,
             custom_reporting: None,
         };
+        row
+    }
+
+    /// Upgrade must leave old sessions using their launch selectors. Once
+    /// saved, even a pair of absent IDs overrides those selectors until
+    /// Restart with. Submitting the very same launch must clear the pair
+    /// atomically with the generation change, so a late report from the
+    /// old run cannot put it back. Only a definitive abort can do that.
+    #[farhelm_testtrace::test]
+    async fn schema_43_keeps_direct_choices_until_restart_with() {
+        let (dir, store) = fresh_store().await;
+        let path = dir.path().join("supervisor.db");
+        let id = "direct";
+        let row = direct_launching_row(id);
         let launch = row.launch.clone();
         store.insert_session(row, None).await.unwrap();
         drop(store);
@@ -7642,6 +7681,7 @@ mod tests {
         let empty = DirectConfigOverrides {
             model: None,
             effort: None,
+            accepted_at: 0,
         };
         assert!(
             store
@@ -7656,6 +7696,7 @@ mod tests {
         let choices = DirectConfigOverrides {
             model: Some("another".into()),
             effort: Some("high".into()),
+            accepted_at: u64::MAX,
         };
         assert!(
             store
@@ -7681,7 +7722,15 @@ mod tests {
                 .unwrap()
         );
         assert_eq!(saved().as_ref(), Some(&choices));
-        assert_eq!(open(None).await.direct_config_overrides, Some(choices));
+        let carried = DirectConfigOverrides {
+            accepted_at: 0,
+            ..choices
+        };
+        assert_eq!(
+            open(None).await.direct_config_overrides,
+            Some(carried.clone())
+        );
+        assert_eq!(saved(), Some(carried));
 
         let stale = open(Some(&launch)).await;
         assert_eq!(open(None).await.direct_config_overrides, None);
@@ -7692,6 +7741,67 @@ mod tests {
                 .unwrap()
         );
         assert_eq!(saved(), None);
+    }
+
+    /// A gap can leave an adopted host reporting choices older than the
+    /// ones on disk. Even a repeat of the same choice advances the reply
+    /// position. A failed Restart must restore that position for the old
+    /// host, while a fresh host gets to start counting from zero.
+    #[farhelm_testtrace::test]
+    async fn direct_choices_follow_reply_order_within_one_host() {
+        let (_dir, store) = fresh_store().await;
+        let id = "direct";
+        let row = direct_launching_row(id);
+        let generation = row.generation;
+        store.insert_session(row, None).await.unwrap();
+        let save = async |generation, model: &str, accepted_at| {
+            store
+                .record_direct_config_overrides(
+                    id,
+                    generation,
+                    &DirectConfigOverrides {
+                        model: Some(model.into()),
+                        effort: None,
+                        accepted_at,
+                    },
+                )
+                .await
+                .unwrap()
+        };
+        let restart = async || {
+            claimed(
+                store
+                    .begin_relaunch_named(id, uncaptured_basis(), false, false, None, None)
+                    .await
+                    .unwrap(),
+            )
+        };
+        let latest = u64::MAX - 1;
+        assert!(save(generation, "a", latest - 2).await);
+        assert!(save(generation, "a", latest).await);
+        assert!(!save(generation, "b", latest - 1).await);
+        assert!(!save(generation, "b", latest).await);
+
+        let failed = restart().await;
+        let carried = failed.direct_config_overrides.unwrap();
+        assert_eq!(carried.model.as_deref(), Some("a"));
+        assert_eq!(carried.accepted_at, 0);
+        assert!(
+            store
+                .abort_relaunch(id, failed.generation, &failed.prior)
+                .await
+                .unwrap()
+        );
+        assert!(!save(failed.generation, "b", latest).await);
+        assert!(save(failed.generation, "b", latest + 1).await);
+
+        let fresh = restart().await;
+        assert_eq!(
+            fresh.direct_config_overrides.unwrap().model.as_deref(),
+            Some("b")
+        );
+        assert!(save(fresh.generation, "a", 1).await);
+        assert_eq!(restart().await.direct_config_overrides.unwrap(), carried);
     }
 
     /// Restart with's launch is stored with the generation that will run it,

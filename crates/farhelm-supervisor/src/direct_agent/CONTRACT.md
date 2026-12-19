@@ -482,7 +482,8 @@ in such a run is indistinguishable from the opening defaults, so only a new swit
 
 Check field presence in the raw JSON. Refuse format 4's fields in either `plan` or `driver` under a format 1–3 header,
 even when false or null. Refuse `open_tools` from formats 1 and 2 under format 3 or 4. Override IDs in either object
-must fit the stream's ID bound. Violations make the checkpoint unreadable (R-HADPJ).
+must fit the stream's ID bound. Format 4's optional `accepted_at` on the driver requires a saved pair and cannot exceed
+the checkpoint's output offset. Its absence means zero. Violations make the checkpoint unreadable (R-HADPJ).
 
 Format 3 is still read and adopted. It gives tool calls stream IDs of their own (R-5B6V2). The driver's state saves the
 run's tag, its call counter and the calls it still matches the agent's messages to, where formats 1 and 2 saved the IDs
@@ -523,6 +524,7 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_three_g
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::format_four_blobs_match_the_golden_fixtures,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_four_golden_checkpoints_are_adopted,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::override_fields_require_format_four,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_choice_position_requires_format_four_and_a_saved_pair,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::override_ids_must_fit_the_stream,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_late_update_reaches_a_call_that_already_ended,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_about_an_adopted_call_under_a_digest_shaped_id_is_cancelled,
@@ -848,8 +850,13 @@ agent. After Guarded, match the model and then the deferred effort by exact choi
 choice is unavailable, the agent rejects it or the RPC fails, warn in the transcript and leave the agent's setting in
 place. On such a fallback at Restart or `/clear`, update an existing pair to what the agent kept once setup finishes
 normally, even if neither option remains. A failed Guarded setup or setup cut short by lost output or broken stdin never
-makes that update. Report the pair for storage only from a caught-up runtime in `Phase::Ready`, with no cleared
-conversation awaiting its checkpoint.
+makes that update. Report a new pair for storage only from a caught-up runtime in `Phase::Ready`, with no cleared
+conversation awaiting its checkpoint. The last settled pair remains available during a clear and after its failure
+(R-K32D7).
+
+Save the host's output offset at the end of the reply that accepts a switch or finishes setup after a fallback, even
+when the pair looks unchanged. A pair carried into a new host starts at zero. A gap can hide an answer already saved in
+the database, so catching up or taking another checkpoint must never advance the recovered pair's position.
 
 Every prompt, setting and cancel names the conversation, so its ID must be non-empty, free of control characters and at
 most 128 bytes, the size a conversation clear already requires of a new conversation (the capture's bound); the
@@ -877,6 +884,7 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::a_clear_opens_a_fresh_conversati
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::launch_settings_apply_one_at_a_time_before_the_initial_prompt,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_launch_effort_is_chosen_after_its_model,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_accepted_switch_saves_the_resulting_pair,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::saved_choices_keep_the_position_of_the_reply_that_settled_them,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_rejected_choice_updates_the_pair_only_after_setup,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_setting_answer_that_reports_another_value_warns,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_opening_without_a_usable_conversation_fails_the_start,
