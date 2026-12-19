@@ -135,6 +135,19 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
   hover and to screen readers.
 - R-HJNNB: Reconnecting to a host uses bounded retries, then periodic low-frequency re-probing, so a host that comes
   back resurfaces by itself.
+- R-FNM4N: For a failed host connection, Hosts identifies the failed step and whether SSH started for that step. An
+  environment status result or timeout without command evidence says nothing about SSH. Within the running helm the last
+  failure stays available separately from current progress through backoff and automatic or manual retries. It ends when
+  the connection succeeds, the host settles in another state (a new failure, a refusal, version skew, Suspended or
+  Stopped), or the target or connection changes (an edit, an adoption, or a Suspend, Resume or removal hold).
+- R-H3RQE: When a local command prevents a host connection, Hosts shows which step failed, whether SSH started for that
+  step, the executable and arguments, the exit status when available and the command’s actual error text. Include
+  unexpected text on standard output even on exit 0. Show unfamiliar errors too. Bound the excerpt, mark truncation and
+  escape control characters. Copy gives the user the same diagnostic. Omit credential values Farhelm supplies. Do not
+  append the process environment, dump Tailscale status or SSH configuration, or quote protocol data as an error. Show
+  SSH’s actual error even after a sign-in question. Preserve the other protections for secrets. A user’s own script can
+  print sensitive text in its errors. Farhelm does not try to infer every secret in arbitrary text. Keep the new command
+  details out of agent replies and logs. The existing SSH log relay is unchanged.
 - R-72Z0W: Hosts replaces the session content with the complete host management surface; each host row and its rail
   avatar share one actions menu.
 - R-Q9DND: Leaving or hiding Hosts never stops a running host operation or hides its confirmation dialog.
@@ -617,6 +630,31 @@ For example, a host that comes back overnight reappears without user action.
 
 enforced_by: test:crates/farhelm-helm/src/manager.rs::active_retries_follow_the_ladder_then_settle_into_reprobing,
 test:crates/farhelm-helm/src/manager.rs::a_returning_host_reconnects_on_the_reprobe_cadence
+
+### R-FNM4N: The last failure during retries
+
+SSH can run during sign-in before the helm opens the supervisor connection. Starting SSH alone establishes neither login
+nor contact with a supervisor.
+
+A settled state other than a new failure carries its own diagnosis and remedy, so it replaces the retained failure
+rather than standing beside it.
+
+enforced_by: review
+
+### R-H3RQE: Command errors in Hosts and Copy
+
+When a local command prevents a host connection, Hosts shows which step failed, whether SSH started for that step, the
+executable and arguments, the exit status when available and the command’s actual error text. Include unexpected text on
+standard output even on exit 0. Show unfamiliar errors too. Bound the excerpt, mark truncation and escape control
+characters. Copy gives the user the same diagnostic.
+
+Omit credential values Farhelm supplies. Do not append the process environment, dump Tailscale status or SSH
+configuration, or quote protocol data as an error. Show SSH’s actual error even after a sign-in question. Preserve the
+other protections for secrets. A user’s own script can print sensitive text in its errors. Farhelm does not try to infer
+every secret in arbitrary text. Keep the new command details out of agent replies and logs. The existing SSH log relay
+is unchanged.
+
+enforced_by: review
 
 ### R-72Z0W: The Hosts surface
 

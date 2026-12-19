@@ -1417,6 +1417,216 @@ fn reveal_focuses_a_far_rows_toggle_and_scrolls_it_into_view(cx: &mut TestAppCon
     );
 }
 
+/// A provisioning fold controls the steps alone. Opening a connection failure must work even under a
+/// folded run, and changing the global switch supersedes that one-host choice.
+#[gpui::test]
+fn revealing_a_failure_keeps_the_setup_folded(cx: &mut TestAppContext) {
+    let mut row = host(3, "ssh", connecting(2, None));
+    row.connection_failure = Some(farhelm_proto::ui_channel::ConnectionFailure {
+        detail: "ssh: connection closed".into(),
+        sign_in: None,
+    });
+    let running = setup_run(
+        RunStatus::Running,
+        [
+            StepStatus::Completed,
+            StepStatus::Running,
+            StepStatus::Pending,
+        ],
+    );
+    let (_fake, panel, cx) = open_panel(cx, vec![hosts(&[row]), progress(&[running])]);
+    test_support::click(cx, "host-run-fold-3");
+    let nodes = frame(cx);
+    assert!(node(&nodes, "host-run-3").is_none());
+    assert!(node(&nodes, "host-failure-3").is_none());
+    cx.update(|window, cx| {
+        let mark = crate::focus::Mark::take(cx);
+        panel.update(cx, |panel, cx| panel.reveal(3, &mark, window, cx));
+    });
+    test_support::settle(cx);
+    let nodes = frame(cx);
+    assert_eq!(label(&nodes, "host-failure-3"), "ssh: connection closed");
+    assert_eq!(
+        crate::session_list::host_rail::tests::hover_help(cx, "host-copy-failure-3").as_deref(),
+        Some("Copy the last connection error for dev@build-box.invalid")
+    );
+    assert!(node(&nodes, "host-run-3").is_none());
+    assert!(!details_switch(&nodes));
+    test_support::click(cx, "host-details-toggle");
+    assert!(node(&frame(cx), "host-failure-3").is_some());
+    test_support::click(cx, "host-details-toggle");
+    assert!(node(&frame(cx), "host-failure-3").is_none());
+}
+
+/// A restarted helm knows to wait for Sign in, but has lost the command evidence. The row still
+/// explains the wait in one click without guessing which interaction failed. The user's disclosure
+/// survives the next attempt, which initially has no evidence, but not a UI reset to the same helm.
+#[gpui::test]
+fn attention_explains_a_restored_sign_in_wait(cx: &mut TestAppContext) {
+    let (mut fake, cx) = main_with_runs(cx, &[]);
+    let mut listed = reference_hosts();
+    listed[1].state = HostStateView::SignInNeeded;
+    push(&mut fake, hosts(&listed), cx);
+    assert!(test_support::drawn(cx, "host-attention-open-2"));
+    test_support::click(cx, "host-attention-open-2");
+    test_support::settle(cx);
+    let nodes = frame(cx);
+    assert_eq!(details(&nodes, 2), ["SSH sign-in did not finish."]);
+    assert!(!details_switch(&nodes));
+    assert!(node(&nodes, "host-copy-failure-2").is_none());
+    assert_eq!(
+        test_support::focused_id(cx).as_deref(),
+        Some("host-menu-toggle-2")
+    );
+
+    listed[1].state = HostStateView::Connecting {
+        attempt: 1,
+        stage: ConnectionStage::WaitingForSignIn,
+        last_error: None,
+    };
+    push(&mut fake, hosts(&listed), cx);
+    assert!(node(&frame(cx), "host-copy-failure-2").is_none());
+    listed[1].state = HostStateView::SignInNeeded;
+    listed[1].connection_failure = Some(farhelm_proto::ui_channel::ConnectionFailure {
+        detail: "SSH sign-in · Exit status: 255".into(),
+        sign_in: None,
+    });
+    push(&mut fake, hosts(&listed), cx);
+    let nodes = frame(cx);
+    assert_eq!(
+        label(&nodes, "host-failure-2"),
+        "SSH sign-in · Exit status: 255"
+    );
+    assert!(node(&nodes, "host-copy-failure-2").is_some());
+    assert!(!details_switch(&nodes));
+
+    fake.break_channel();
+    test_support::settle(cx);
+    fake.connect(vec![
+        crate::session_list::tests::listing(&[], &[]),
+        crate::session_list::tests::preferences(&[], None),
+        hosts(&listed),
+        progress(&[]),
+    ]);
+    test_support::settle(cx);
+    test_support::click(cx, "hosts-panel-toggle");
+    let nodes = frame(cx);
+    assert!(node(&nodes, "host-menu-toggle-2").is_some());
+    assert!(node(&nodes, "host-copy-failure-2").is_none());
+    assert!(node(&nodes, "host-failure-2").is_none());
+}
+
+/// The helm's fake Tailscale command exits successfully with a GUI error on stdout. Its test checks this
+/// fixture against the pushed diagnostic during a blocked retry. Follow both attention controls through
+/// to the clipboard so neither a second disclosure nor a retry can hide the original error.
+#[test]
+fn attention_reveals_and_copies_only_the_chosen_hosts_connection_failure() {
+    use crate::session_list::tests::{listing, open_main, preferences};
+    use farhelm_proto::ui_channel::ConnectionFailure;
+
+    // Hosts retains its scroll offset across visits. Begin each route in a fresh window and check
+    // where a manual opening places the target before asking the attention list to reveal it.
+    for action in ["host-attention-details-40", "host-attention-open-40"] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let failure: ConnectionFailure = serde_json::from_str(include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../farhelm-helm/src/connection_failure.json"
+            )))
+            .unwrap();
+            let failed = |id| {
+                let mut row = host(
+                    id,
+                    "ssh",
+                    HostStateView::Unreachable {
+                        cause: "transport-failure".into(),
+                        last_error: "Tailscale status failed".into(),
+                    },
+                );
+                row.tailscale = true;
+                row.connection_failure = Some(failure.clone());
+                row
+            };
+            let mut listed: Vec<_> = (10..40).map(|id| host(id, "ssh", connected())).collect();
+            let target = listed.len();
+            listed.extend([failed(40), failed(41)]);
+            let (mut fake, cx) = open_main(
+                cx,
+                vec![
+                    listing(&[], &[]),
+                    preferences(&[], None),
+                    hosts(&listed),
+                    progress(&[]),
+                ],
+            );
+            cx.simulate_resize(size(px(950.), px(600.)));
+            test_support::settle(cx);
+
+            test_support::click(cx, "hosts-panel-toggle");
+            test_support::settle(cx);
+            assert!(
+                test_support::bounds(cx, "host-menu-toggle-40").top()
+                    >= test_support::bounds(cx, "host-list").bottom()
+            );
+            test_support::click(cx, "hosts-panel-toggle");
+            test_support::settle(cx);
+            assert!(test_support::drawn(cx, action));
+            test_support::click(cx, action);
+            test_support::settle(cx);
+            let nodes = frame(cx);
+            assert_eq!(
+                test_support::focused_id(cx).as_deref(),
+                Some("host-menu-toggle-40")
+            );
+            assert!(!details_switch(&nodes));
+            assert!(node(&nodes, "host-failure-41").is_none());
+            let panel = test_support::bounds(cx, "host-list");
+            let diagnostic = node(&nodes, "host-failure-40").unwrap();
+            assert!(
+                diagnostic.bounds.top() >= panel.top()
+                    && diagnostic.bounds.bottom() <= panel.bottom()
+            );
+            let shown = label(&nodes, "host-failure-40");
+            assert!(painted(&nodes).contains("Tailscale GUI"));
+            for part in [
+                "Reading Tailscale status",
+                "tailscale status --json",
+                "Exit status: 0",
+                "The Tailscale GUI failed to start: Cannot run Tailscale GUI. Another instance is already running.",
+            ] {
+                assert!(shown.contains(part), "missing {part}");
+            }
+            listed[target].state = connecting(2, None);
+            push(&mut fake, hosts(&listed), cx);
+            assert_eq!(label(&frame(cx), "host-failure-40"), shown);
+            let writes = cx.update(|_, cx| crate::components::clipboard_writes(cx));
+            test_support::click(cx, "host-copy-failure-40");
+            assert_eq!(
+                cx.read_from_clipboard().and_then(|item| item.text()),
+                Some(shown)
+            );
+            assert_eq!(
+                cx.update(|_, cx| crate::components::clipboard_writes(cx)),
+                writes + 1
+            );
+
+            listed[target].state = HostStateView::SignInNeeded;
+            listed[target].connection_failure = Some(ConnectionFailure {
+                detail: "ssh: closed\u{202e}".into(),
+                sign_in: None,
+            });
+            push(&mut fake, hosts(&listed), cx);
+            assert_eq!(label(&frame(cx), "host-failure-40"), "ssh: closed<U+202E>");
+            listed[target].state = connected();
+            listed[target].connection_failure = None;
+            push(&mut fake, hosts(&listed), cx);
+            assert!(node(&frame(cx), "host-failure-40").is_none());
+            listed[target] = failed(40);
+            push(&mut fake, hosts(&listed), cx);
+            assert!(node(&frame(cx), "host-failure-40").is_none());
+        });
+    }
+}
+
 // ---- Layout, with the real text system -----------------------------------------------------------------------------
 
 /// Why this matters: a host's name is unbounded user data, and the old row let the name give way first (its 4em floor

@@ -18,6 +18,9 @@ use crate::manager::{peer_text, peer_text_capped};
 pub(crate) struct CommandFailure {
     public: String,
     detail: String,
+    /// Byte ranges inserted by the formatter. A sign-in can have two
+    /// commands, and arbitrary peer text can look like either one.
+    invocations: Vec<std::ops::Range<usize>>,
 }
 
 impl fmt::Debug for CommandFailure {
@@ -43,6 +46,7 @@ impl CommandFailure {
     ) -> Self {
         let mut failure = Self::reason(step, ssh_started, "");
         let detail = &mut failure.detail;
+        let start = detail.len();
         detail.push_str(" · Command:");
         // The remote invocation can include an entire shell script. Bound
         // it separately so it can't crowd out the error that explains it.
@@ -71,6 +75,7 @@ impl CommandFailure {
             }
             remaining = remaining.saturating_sub(n + 1);
         }
+        failure.invocations.push(start..detail.len());
         if let Some(status) = status {
             use std::os::unix::process::ExitStatusExt as _;
             append_exit(detail, status.code(), status.signal());
@@ -107,6 +112,7 @@ impl CommandFailure {
         Self {
             public: step.to_owned(),
             detail,
+            invocations: Vec::new(),
         }
     }
 
@@ -147,6 +153,12 @@ impl CommandFailure {
     /// both commands so the check's exit isn't attributed to sign-in.
     pub(crate) fn and_then_command(mut self, next: Self) -> Self {
         self.detail.push_str(" · ");
+        let offset = self.detail.len();
+        self.invocations.extend(
+            next.invocations
+                .into_iter()
+                .map(|r| r.start + offset..r.end + offset),
+        );
         self.detail.push_str(&next.detail);
         self
     }
@@ -161,6 +173,20 @@ impl CommandFailure {
     pub(crate) fn into_view(self) -> ConnectionFailure {
         ConnectionFailure {
             detail: self.detail,
+            sign_in: None,
+        }
+    }
+
+    /// Outside Hosts the invocation would disclose the destination behind
+    /// an alias (R-SD8RV). Keep SSH's own words and the observed status.
+    pub(crate) fn into_sign_in_view(self) -> ConnectionFailure {
+        let mut card = self.detail.clone();
+        for range in self.invocations.into_iter().rev() {
+            card.replace_range(range, "");
+        }
+        ConnectionFailure {
+            detail: self.detail,
+            sign_in: Some(card),
         }
     }
 }

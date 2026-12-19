@@ -783,6 +783,31 @@ fn words_for(state: HostStateView) -> (String, String, Option<String>) {
     }))
 }
 
+/// A failed sign-in can follow a submitted answer. Show SSH's own words while available and make no
+/// claim about the answer when only the durable wait for Retry survives.
+#[test]
+fn sign_in_uses_the_completed_attempt_or_only_the_known_phase() {
+    let mut host = known(HostStateView::SignInNeeded);
+    let card =
+        |host: &HostView| lines(&notice("buildbox", HostLookup::Known(host), None, |_| None));
+    assert_eq!(
+        card(&host).2.as_deref(),
+        Some("buildbox: SSH sign-in did not finish.")
+    );
+    host.connection_failure = Some(farhelm_proto::ui_channel::ConnectionFailure {
+        detail: "SSH sign-in · SSH started: yes · Command: ssh private.invalid · Exit status: 255 · stderr: \"connection closed\"".into(),
+        sign_in: Some("SSH sign-in · SSH started: yes · Exit status: 255 · stderr: \"connection closed\"".into()),
+    });
+    let (_, remedy, detail) = card(&host);
+    assert_eq!(remedy, "Choose Sign in to try again.");
+    assert_eq!(
+        detail.as_deref(),
+        Some(
+            "buildbox: SSH sign-in · SSH started: yes · Exit status: 255 · stderr: \"connection closed\""
+        )
+    );
+}
+
 /// The unavailable card identifies who is handling the request, so leaving Hosts for a session keeps the same
 /// evidence visible. Pin the provider, direction and time for both kinds of environment.
 #[test]

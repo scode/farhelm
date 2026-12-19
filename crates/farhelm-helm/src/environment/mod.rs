@@ -429,7 +429,7 @@ pub(crate) enum EnvironmentStatus {
 
 /// No status answer was obtained. The complete provider-written sentence is
 /// suitable as a refusal or as context after a failed independent dial.
-/// Only the local GUI may see the accompanying command evidence.
+/// Only the local GUI may see the accompanying command evidence (R-H3RQE).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct StatusUnanswered(
     pub(crate) String,
