@@ -2736,6 +2736,148 @@ fn from_checkpoint(body: CheckpointV1Out, offset: u64) -> Core {
     Core::restore(restored, offset, driver, protocol)
 }
 
+// ---- Write-ahead delivery across disconnects (R-650Q4) ---------------------------
+
+/// Rebuild from the checkpoint taken before A went out. It still holds
+/// A, B and C even though A was acknowledged and B was offered before
+/// the disconnect. Short messages keep the byte ranges visible.
+fn checkpoint_with_b_in_flight() -> Core {
+    let mut old = idle_with_history();
+    let outbound = [b"a\n".as_slice(), b"bb\n", b"cccc\n"]
+        .into_iter()
+        .map(|bytes| crate::direct_agent::driver::Outbound {
+            kind: OutboundKind::PermissionAnswer,
+            bytes: bytes.to_vec(),
+        })
+        .collect();
+    old.apply(
+        Effects {
+            outbound,
+            ..Effects::default()
+        },
+        5,
+    );
+    assert!(old.assign(100));
+    let stored = old.checkpoint_body();
+    old.recorded_through(old.input_mark());
+    assert_eq!(old.next_unsent(), Some((100, b"a\n".to_vec())));
+    old.mark_sent(100);
+    old.acknowledged(102, InputOutcome::Written);
+    assert_eq!(old.next_unsent(), Some((102, b"bb\n".to_vec())));
+    old.mark_sent(102);
+    assert_eq!(old.next_unsent(), Some((105, b"cccc\n".to_vec())));
+
+    let mut rebuilt = from_checkpoint(stored, old.offset());
+    let positions: Vec<_> = rebuilt
+        .checkpoint_body()
+        .runtime
+        .intents
+        .into_iter()
+        .map(|intent| intent.start)
+        .collect();
+    assert_eq!(positions, [Some(100), Some(102), Some(105)]);
+    rebuilt
+}
+
+/// A lost acknowledgement leaves the same checkpoint as a lost offer.
+/// Only input positions tell a legitimate retry from a duplicate (R-650Q4).
+///
+/// A (100..102) is done. B (102..105) must drain its unwritten suffix.
+/// Only C (105..110) needs a position again. On a second disconnect
+/// only a rebuild can find C unaccepted and retry it (R-P9XSW).
+#[test]
+fn only_unaccepted_input_is_offered_again_across_two_disconnects() {
+    let message = |start, bytes: &[u8]| IntentV1 {
+        start: Some(start),
+        bytes: checkpoint::base64(bytes),
+        kind: OutboundKind::PermissionAnswer,
+    };
+    let pending = [message(102, b"bb\n"), message(105, b"cccc\n")];
+    for written in [102, 103, 105] {
+        for (accepted, written_c) in [(105, 105), (110, 107), (110, 110)] {
+            let mut live = checkpoint_with_b_in_flight();
+            let offset = live.offset();
+            live.reconcile(&info_with_output(105, written, offset));
+            assert_eq!(live.has_inherited(), written < 105);
+            if written < 105 {
+                // Only a wholly unwritten B rules out a reply in the
+                // output already journaled when the host answered Info.
+                assert_eq!(live.intents[0].unsent_through(offset), written == 102);
+                assert!(!live.intents[0].unsent_through(offset + 1));
+            }
+            assert!(live.waits_to_send());
+            assert_eq!(live.next_unsent(), None, "C lost its position");
+            assert!(live.unrecorded_user_messages().is_empty());
+
+            // As in flush, assignment requires a checkpoint even though
+            // the earlier one already covered C for loss warnings.
+            assert!(live.assign(105));
+            let stored = live.checkpoint_body();
+            let expected = if written < 105 {
+                &pending[..]
+            } else {
+                &pending[1..]
+            };
+            assert_eq!(stored.runtime.intents, expected);
+            live.recorded_through(live.input_mark());
+
+            // C is the next candidate even while B is pending. The client
+            // waits for B to drain (R-2EFTN), tested separately in
+            // input_waits_for_nothing_pending_and_then_goes_one_at_a_time.
+            assert_eq!(live.next_unsent(), Some((105, b"cccc\n".to_vec())));
+            if written < 105 {
+                live.settle_inherited(&info_with_output(105, 104, offset));
+                assert!(live.has_inherited(), "one byte of B still pending");
+                live.settle_inherited(&info_with_output(105, 105, offset));
+            }
+            assert_eq!(live.checkpoint_body().runtime.intents, &pending[1..]);
+            assert_eq!(live.next_unsent(), Some((105, b"cccc\n".to_vec())));
+            live.mark_sent(105);
+            assert!(!live.waits_to_send());
+            assert_eq!(live.next_unsent(), None);
+
+            // A fresh adoption from the pre-offer checkpoint may still
+            // see B. A deferred re-read keeps the core that offered C
+            // and requires a later checkpoint accepted on that connection.
+            // By then the host has necessarily accepted C.
+            let mut rebuilt = from_checkpoint(stored, offset);
+            assert_eq!(rebuilt.intents.len(), expected.len());
+            rebuilt.reconcile(&info_with_output(accepted, written_c, offset));
+            rebuilt.warn_about_lost_input(&live);
+            assert!(warnings(&rebuilt.take_fresh()).is_empty());
+            let kept = (accepted == 110).then(|| {
+                live.reconcile(&info_with_output(accepted, written_c, offset));
+                ("kept", live)
+            });
+            for (what, mut core) in [("rebuilt", rebuilt)].into_iter().chain(kept) {
+                let case = format!(
+                    "{what}, B written to {written}, C accepted to {accepted}, written to {written_c}"
+                );
+                assert_eq!(core.has_inherited(), written_c < accepted, "{case}");
+                assert_eq!(core.next_unsent(), None, "{case}");
+                assert_eq!(core.assign(accepted), accepted == 105, "{case}");
+                if accepted == 105 {
+                    assert_eq!(core.checkpoint_body().runtime.intents, &pending[1..]);
+                    core.recorded_through(core.input_mark());
+                    assert_eq!(core.next_unsent(), Some((105, b"cccc\n".to_vec())));
+                    core.mark_sent(105);
+                    core.acknowledged(110, InputOutcome::Written);
+                } else if written_c < accepted {
+                    assert_eq!(
+                        core.checkpoint_body().runtime.intents,
+                        &pending[1..],
+                        "{case}"
+                    );
+                    core.settle_inherited(&info_with_output(110, 110, offset));
+                }
+                assert!(core.delivered(), "{case}");
+            }
+        }
+    }
+}
+
+// ---- Clearing a conversation with history ----------------------------------------
+
 /// [`idle_with_history`] as the runtime's shared state, its viewers brought
 /// up to date.
 fn shared_with_history() -> SharedState {
