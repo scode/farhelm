@@ -14,6 +14,7 @@ from __future__ import annotations
 import importlib.util
 import pathlib
 import sys
+import tempfile
 import unittest
 
 SCRIPT = pathlib.Path(__file__).resolve().parent / "todo-picker.py"
@@ -71,6 +72,32 @@ def filled(doc: dict) -> dict:
 class ParsingTest(unittest.TestCase):
     """How buckets and entries are read; the keys tie the skeleton to the served page."""
 
+    def test_provenance_survives_a_second_assignment(self):
+        """A decision from an earlier plan stays selectable until a plan actually takes it on."""
+        source = "## Immediate\n- **Revisit.** From plan `old`."
+        doc, _ = picker.skeleton(source, "Immediate")
+        self.assertEqual([item["key"] for item in doc["entries"]], ["Revisit."])
+        assigned = source + " Plan:\n  `plans/queue/new.md`."
+        self.assertEqual(picker.parse_bucket(assigned, "Immediate")[0].plan, "new")
+        with self.assertRaisesRegex(picker.PickerError, "one final"):
+            picker.parse_bucket(assigned + " Plan: `plans/queue/another.md`.", "Immediate")
+
+    def test_a_file_left_for_review_does_not_count_as_a_queued_plan(self):
+        """Checking file existence alone would hide a leftover from landing until report approval."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            queue = root / "plans/queue"
+            queue.mkdir(parents=True)
+            index = queue / "INDEX.md"
+            index.write_text("- [held] `planned-thing.md` — later\n", encoding="utf-8")
+            with self.assertRaisesRegex(picker.PickerError, "no queued plan planned-thing"):
+                picker.check_board(root, TODO)
+            (queue / "planned-thing.md").touch()
+            picker.check_board(root, TODO)
+            index.write_text("", encoding="utf-8")
+            with self.assertRaisesRegex(picker.PickerError, "no queued plan planned-thing"):
+                picker.check_board(root, TODO)
+
     def test_bucket_names_match_loosely(self):
         """The maintainer names buckets from memory, so case and punctuation must not matter."""
         self.assertEqual(picker.resolve_bucket(TODO, "near-term"), "Near term")
@@ -116,7 +143,7 @@ class ValidationTest(unittest.TestCase):
     def test_entry_planned_since_skeleton_is_refused(self):
         """An entry planned after the skeleton was written would otherwise be offered for planning again."""
         doc, _ = picker.skeleton(TODO, "Near term")
-        planned = TODO.replace("Do the alpha thing", "Plan: `plans/queue/alpha.md`. Do the alpha thing")
+        planned = TODO.replace("wraps onto a second line.", "wraps onto a second line. Plan: `plans/queue/alpha.md`.")
         with self.assertRaisesRegex(picker.PickerError, "unexpected"):
             picker.validate(planned, filled(doc))
 

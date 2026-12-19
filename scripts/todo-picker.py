@@ -62,7 +62,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 # A plan reference as plans/AGENTS.md has TODO entries spell it. dprint can wrap the line before the backticked path,
 # but never inside it, so matching the joined entry text is enough.
-PLAN_REF = re.compile(r"Plan: `plans/queue/([^`]+)\.md`")
+PLAN_REF = re.compile(r"Plan: `plans/queue/([a-z0-9][a-z0-9-]*)\.md`")
 BOLD_HANDLE = re.compile(r"^\*\*(.+?)\*\*")
 
 
@@ -132,7 +132,13 @@ def parse_bucket(todo_text: str, bucket: str) -> list[Entry]:
         first = current[0].strip()
         handle = BOLD_HANDLE.match(first)
         key = handle.group(1) if handle else first
+        # A source can have one current assignment. A previous plan is provenance ("From plan `slug`.").
+        # Never let a reference buried in an example or an old paragraph silently hide the rest of an entry.
         plan = PLAN_REF.search(text)
+        if "Plan: `plans/queue/" in text and (
+            not plan or text[plan.end():] != "." or text.count("Plan: `plans/queue/") != 1
+        ):
+            raise PickerError(f"{key}: expected one final Plan reference")
         entries.append(Entry(key=key, group=current_group, text=text, plan=plan.group(1) if plan else None))
         current = None
 
@@ -165,6 +171,21 @@ def parse_bucket(todo_text: str, bucket: str) -> list[Entry]:
     if duplicates:
         raise PickerError(f"bucket {bucket!r} has entries sharing a key, so they cannot be told apart: {duplicates}")
     return entries
+
+
+def check_board(root: Path, todo_text: str) -> None:
+    """A stale assignment hides work indefinitely. Check the queue before trusting a skip.
+
+    A landed plan still has a file until review. Only INDEX membership means it can still address this TODO.
+    Never silently reoffer a broken reference, either. Abandonment may still need a source decision.
+    """
+    queue = root / "plans/queue"
+    index = (queue / "INDEX.md").read_text(encoding="utf-8")
+    active = set(re.findall(r"^- \[[^\]]+\] `([a-z0-9-]+)\.md` — ", index, re.MULTILINE))
+    for bucket in bucket_names(todo_text):
+        for entry in parse_bucket(todo_text, bucket):
+            if entry.plan and (entry.plan not in active or not (queue / f"{entry.plan}.md").is_file()):
+                raise PickerError(f"{bucket}: {entry.key}: no queued plan {entry.plan}. Check the source before replanning.")
 
 
 # ---- Summaries file ---------------------------------------------------------------------------------------------------
@@ -450,6 +471,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--todo", type=Path, default=REPO_ROOT / "TODO.md", help="TODO.md to read (default: the repo's)")
     sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("check", help="check the board against the plans queue next to TODO.md")
     sk = sub.add_parser("skeleton", help="print the summaries file to fill in")
     sk.add_argument("--bucket", default=DEFAULT_BUCKET, help=f"bucket heading (default: {DEFAULT_BUCKET!r})")
     sv = sub.add_parser("serve", help="validate a filled-in summaries file and serve the page")
@@ -459,6 +481,10 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         todo_text = args.todo.read_text(encoding="utf-8")
+        if args.command == "check" or args.todo.resolve() == REPO_ROOT / "TODO.md":
+            check_board(args.todo.parent, todo_text)
+        if args.command == "check":
+            return 0
         if args.command == "skeleton":
             doc, planned = skeleton(todo_text, args.bucket)
             for entry in planned:

@@ -19,6 +19,9 @@ call it makes for the maintainer on a blocked plan in "Plan decisions to revisit
 entry is removed, remove the matching line in `deflake/known-flakes.txt` in the same PR: the deflake sweep reads that
 file as its exclusion list, so a stale line is a test that never runs again.
 
+Only the final ``Plan: `plans/queue/<slug>.md`.`` assigns work. Record origins as ``From plan `<slug>`.`` so the picker
+can still offer the item. Run `python3 -B scripts/todo-picker.py check` to find dangling assignments.
+
 "tldr todo", "what's in the todo", and similar requests mean the FULL list, grouped under the file's own bucket
 headings, in the file's order, one to two sentences per entry: what it is and, when the entry says so, why or the first
 step. Every entry, not a selection — the point is to see the whole board at a glance. Bold a short handle at the start
