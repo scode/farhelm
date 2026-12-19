@@ -34,3 +34,17 @@ consider checkpoint acceptance either side of queue removal, then ambiguous clea
 warnings. A restored prompt can have a new ID and an unrecorded change can roll back with a warning. Distinguish
 reconnecting a live runtime from rebuilding one. Stop at explicit cases unless a reliable way to predict the outcomes
 makes bounded generation worthwhile.
+
+## Review of direct-agent-delivery-state
+
+[#5730](https://github.com/scode/farhelm/pull/5730/changes) distinguishes retries from duplicate input across two
+disconnects using the byte positions the host reports. [#5733](https://github.com/scode/farhelm/pull/5733/changes) made
+delivery state explicit and kept checkpoint coverage independent. One retraction is already covered by
+`a_replacement_warns_about_an_unsaved_retraction`. Two let us check a checkpoint that covers only the first removal.
+Leave ambiguous clears for later.
+
+Continue. Next TODO in Plan follow-ups
+
+**Check recovery after taking back two queued prompts.** Disconnect after the host has saved only the first removal,
+then repeat with both saved. Compare the restored queue, what the user saw before the disconnect and when Farhelm warns
+that a prompt may still be sent. Use the existing direct-agent recovery fixtures.
