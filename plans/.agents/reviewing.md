@@ -49,29 +49,35 @@ one-at-a-time walkthrough.
 
 The page holds every report in `REPORTS.md`, oldest first, cut down to what the maintainer can act on; they made this
 concise form the default on 2026-10-23. Each report gets, in this order: its PRs and summary line; one or two sentences
-on what was done, in plain product terms; then only the plausible leftover bugs and follow-ups that matter: real gaps,
-known wrong behavior, risky untested paths with a concrete consequence, and genuine product decisions still needed, each
-of those marked "Decision needed:". Filter a report's "Open questions" and Landing notes independently rather than
-passing every listed question through: mark an item "Decision needed:" only when there is a real product call the
-maintainer might plausibly answer differently from the default. Drop routine spec-wording alignments (such as tightening
-a summary line to match already-approved detail and code) and negligible accepted-gap housekeeping unless a genuinely
-noticeable user-facing guarantee is at stake. Keep each item concise — one or two clear sentences when that is enough,
-or as much concrete user-facing context as a decision needs so the maintainer can actually understand and act on it
-without opening the report — and a plan with nothing left says so. Leave out checks that ran, a database schema version
-bump on its own, changelog and release bookkeeping, documentation polish or stale user-facing docs pages (handled by
-dedicated docs refreshes, `website/AGENTS.md`, "Regular changes do not edit docs pages"), stale comments, test hygiene,
-screenshot refreshes, what the landing already fixed, flakes already recorded, caveats that are design choices the
-maintainer already made, and notes that something was not tried on a real Mac or in the real desktop app, unless the
-untried case is particular or risky. A leftover that a later commit verifiably resolved may say so beside it. Then the
-full report, collapsed; then a picker with an "approve" choice and a free-text field. Use the plan's slug as its stable
-picker id. The summary and the leftovers are the session's own clarified restatement of what the report and its Landing
-section raise (verified against the code or diffs whenever the report is unclear), never unrelated new review findings.
-The skill's Submit and wait mechanism collects the choices, comments and suggestions.
+on what was done, in plain product terms; then only the plausible leftover bugs and follow-ups that matter. Look for
+real gaps, known wrong behavior and risky untested paths with a concrete consequence. Filter a report's "Open questions"
+and Landing notes independently. Reserve "Decision needed:" for an unanticipated issue outside the effort and existing
+plans that requires a real product call the maintainer might plausibly answer differently from the default. Drop routine
+spec-wording alignments (such as tightening a summary line to match already-approved detail and code) and negligible
+accepted-gap housekeeping unless a genuinely noticeable user-facing guarantee is at stake. Keep each item concise — one
+or two clear sentences when that is enough, or as much concrete user-facing context as a decision needs so the
+maintainer can actually understand and act on it without opening the report — and a plan with nothing left says so.
+Leave out checks that ran, a database schema version bump on its own, changelog and release bookkeeping, documentation
+polish or stale user-facing docs pages (handled by dedicated docs refreshes, `website/AGENTS.md`, "Regular changes do
+not edit docs pages"), stale comments, test hygiene, screenshot refreshes, what the landing already fixed, flakes
+already recorded, caveats that are design choices the maintainer already made, and notes that something was not tried on
+a real Mac or in the real desktop app, unless the untried case is particular or risky. A leftover that a later commit
+verifiably resolved may say so beside it. Then the full report, collapsed; then a picker with an "approve" choice and a
+free-text field. Use the plan's slug as its stable picker id. The summary and the leftovers are the session's own
+clarified restatement of what the report and its Landing section raise (verified against the code or diffs whenever the
+report is unclear), never unrelated new review findings. The skill's Submit and wait mechanism collects the choices,
+comments and suggestions.
 
 For each plan with a `## Effort` section, read `efforts/AGENTS.md` and the linked brief. Review the report's
 reassessment against the result on main. Include the evidence and your recommendation in the page summary's
 `recommendation` field. Show the same separate decision in a one-at-a-time walkthrough. Say what the proposed next TODO
 would cover, even if the report lists several possibilities, or why you would stop.
+
+Before flagging a decision, check the brief, earlier review decisions and work already tracked for the issue. Leave
+anticipated later work out of the leftovers. When it bears on the next step, discuss it once in the effort
+recommendation. Choosing whether to take that step belongs to the effort picker alone. If new evidence raises a separate
+question, explain what was unexpected and ask only about that consequence. Keep it separate when clarifying what
+Continue should capture, too. Apply the same distinction in a walkthrough.
 
 Write the body fragment as `page.html` in a private directory inside your scratch directory (`AGENTS.md`, "Agent scratch
 space"). `scripts/plans-landing/landing.py review-page` builds it from your summaries, written as JSON
