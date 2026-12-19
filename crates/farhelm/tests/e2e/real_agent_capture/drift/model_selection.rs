@@ -1,4 +1,4 @@
-//! Check the model a CLI actually selects when Farhelm launches it. The catalog supplies the inputs, while the
+//! Check the model a CLI actually selects when Farhelm launches it. [`drift_catalog`] supplies the inputs, while the
 //! agent's own active-model display supplies the evidence.
 
 use super::*;
@@ -20,13 +20,19 @@ fn uses_openrouter(harness: LaunchHarness) -> bool {
     }
 }
 
-/// Keep a case tied to the shipped catalog as the meaning of "latest" changes with a release.
-async fn execute(harness: LaunchHarness) -> DriftResult {
-    let profile = profile(harness).expect("a model-selection case has a drift profile");
-    let models: Vec<_> = farhelm_helm::launcher_catalog()
+/// The named launches exercise each family's latest model, including any substitution in [`drift_catalog`].
+fn current_models(harness: LaunchHarness) -> Vec<String> {
+    drift_catalog()
         .into_iter()
         .filter(|model| model.harness == harness && model.latest)
-        .collect();
+        .map(|model| model.id)
+        .collect()
+}
+
+/// Try all the available models so that one failed launch doesn't hide drift in another family.
+async fn execute(harness: LaunchHarness) -> DriftResult {
+    let profile = profile(harness).expect("a model-selection case has a drift profile");
+    let models = current_models(harness);
     if models.is_empty() {
         return Err(anyhow::anyhow!("the launcher has no current models for {harness:?}").into());
     }
@@ -39,7 +45,7 @@ async fn execute(harness: LaunchHarness) -> DriftResult {
     let named = models
         .iter()
         .filter(|_| !requires_openrouter || has_openrouter)
-        .map(|model| Some(model.id.as_str()));
+        .map(|model| Some(model.as_str()));
     if requires_openrouter && !has_openrouter {
         unavailable.push("OpenRouter models: OPENROUTER_API_KEY is missing".to_owned());
     }
@@ -194,7 +200,7 @@ fn screen_proves_model(harness: LaunchHarness, screen: &str, expected: Option<&s
         }),
         Muse => expected.is_some_and(|id| {
             line.split_once(" · ")
-                .is_some_and(|(model, _)| model == id && model.starts_with("muse-spark-"))
+                .is_some_and(|(model, _)| model == id && model.starts_with("muse-"))
         }),
         Goose => line
             .split_once("● new session · ")
@@ -309,6 +315,19 @@ fn model_selection_covers_every_built_in_harness_that_offers_models() {
     }
 }
 
+/// The ordinary profile and catalog-driven cases choose their models independently. Changing the profile alone
+/// would leave model selection and effort checks trying to launch the retired contributor model.
+#[farhelm_testtrace::test]
+fn muse_catalog_cases_exercise_the_live_profile_model() {
+    let muse = profile(LaunchHarness::Muse).unwrap();
+    assert_eq!(muse.model, Some(MUSE_DRIFT_MODEL));
+    assert!(
+        current_models(LaunchHarness::Muse)
+            .iter()
+            .any(|id| id == MUSE_DRIFT_MODEL)
+    );
+}
+
 /// A provider mismatch or a model appearing only in a warning does not establish selection.
 #[farhelm_testtrace::test]
 fn the_selected_model_needs_active_model_evidence() {
@@ -359,13 +378,13 @@ fn the_selected_model_needs_active_model_evidence() {
     ));
     assert!(screen_proves_model(
         Muse,
-        "muse-spark-1.3-contributor · auto-review",
-        Some("muse-spark-1.3-contributor")
+        "muse-ember-1.1 · xhigh · workspace · launch overrides",
+        Some("muse-ember-1.1")
     ));
     assert!(!screen_proves_model(
         Muse,
-        "muse-spark-1.3-contr… · auto-review",
-        Some("muse-spark-1.3-contributor")
+        "muse-ember-1… · auto-review",
+        Some("muse-ember-1.1")
     ));
     assert!(screen_proves_model(
         Omp,

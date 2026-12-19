@@ -89,6 +89,9 @@ Goose, Pi and OMP also start without provider or model flags and check that the 
 explicit OpenRouter models need `OPENROUTER_API_KEY`. The no-flag check still runs without it, but the case is then
 reported as COULD NOT RUN.
 
+Muse cases use `muse-ember-1.1`. In `model_selection` and `reasoning_effort` it replaces the retired Spark contributor
+model still in the launcher catalog. These cases check Ember as a custom model, with the launcher's effort choices.
+
 A Codex retirement prompt can appear before the composer opens. The affected model is reported as unavailable when the
 prompt asks the user to choose between keeping it and switching to its replacement.
 
@@ -194,14 +197,21 @@ launches Guarded, and Antigravity gets an empty trusted-workspace list for that 
 then each start a trusted session. The composer must read as a recognized Idle, and a turn must read as Working, be
 listed as Running, and return to Idle. On Claude and Codex the turn runs a slow shell command that needs approval, and
 the approval dialog must read as Waiting, with no trust flag raised, before the case approves it and the command writes
-its file. Muse's turn runs no tool, because Muse's own sandbox cannot start inside the test's session scope. Claude then
-asks a question through `AskUserQuestion`, which must read as Waiting; the case dismisses it unanswered. Last, Claude
-opens its transcript view (Ctrl+O) and both Claude and Codex open the model picker. Each must read as a recognized
-overlay while the listed status stays Idle across several samples. The overlays come last so that a misread one does not
-hide the other checks. The trusted sessions spend one turn on Muse, one on Codex and two on Claude; the untrusted
-launches spend none. The supervisor samples every 250 ms in these cases instead of every two seconds, so that a short
-Working state is sampled before it ends. Each case prints every change it sees in the reading and the listed status,
-with the screen's last rows, so a failure shows what came before it.
+its file. Claude then asks a question through `AskUserQuestion`, which must read as Waiting. The case dismisses it
+unanswered.
+
+Muse completes a text turn, asks a question through `request_user_input` and, after the case interrupts the question and
+sees Idle again, asks to run `touch sample.txt`. Both dialogs must read and list as Waiting with neither trust flag
+raised. The case ends there to avoid sending any key to the shell approval. The supervisor's screen fixtures cover
+Muse's model picker. This trusted launch alone uses `--approval-mode untrusted --approval-judge off --disable-sandbox`
+so Muse asks the user and avoids starting its own sandbox inside the test's systemd scope.
+
+Claude opens its transcript view (Ctrl+O) and both Claude and Codex open the model picker. Each must read as a
+recognized overlay while the listed status stays Idle across several samples. Checking overlays last keeps a misread
+overlay from hiding other failures. The trusted sessions spend three turns on Muse, one on Codex and two on Claude. The
+untrusted launches spend none. The supervisor samples every 250 ms in these cases instead of every two seconds, so that
+a short Working state is sampled before it ends. Each case prints every change it sees in the reading and the listed
+status, with the screen's last rows, so a failure shows what came before it.
 
 The `subagent_rejection` category checks that children of the session's agent cannot take over its conversation, for the
 six agents whose capture accepts reports only from the session's own agent process: Claude, Codex, Muse, OMP, Grok and

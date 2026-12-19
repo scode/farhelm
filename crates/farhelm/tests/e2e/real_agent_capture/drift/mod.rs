@@ -102,6 +102,22 @@ struct Harness {
     update_override: Option<UpdateOverride>,
 }
 
+/// Muse retired the contributor model still in the launcher. Keep the ordinary turns and the two categories that
+/// choose models from the catalog on the same working model.
+const MUSE_DRIFT_MODEL: &str = "muse-ember-1.1";
+
+/// Substitute only the retired ID so future catalog additions get exercised. The effort boundaries still come
+/// from the launcher. The live cases send Ember as a custom model through the ordinary launch compiler.
+fn drift_catalog() -> Vec<farhelm_proto::launcher::LaunchCatalogModel> {
+    let mut models = farhelm_helm::launcher_catalog();
+    for model in &mut models {
+        if model.id == "muse-spark-1.3-contributor" {
+            model.id = MUSE_DRIFT_MODEL.to_owned();
+        }
+    }
+    models
+}
+
 /// Only built-in agents available for new terminal launches get a live test profile.
 #[warn(clippy::wildcard_enum_match_arm)]
 fn profile(kind: LaunchHarness) -> Option<Harness> {
@@ -178,10 +194,10 @@ fn profile(kind: LaunchHarness) -> Option<Harness> {
         ),
         Muse => (
             "muse",
-            Some("muse-spark-1.3-contributor"),
+            Some(MUSE_DRIFT_MODEL),
             None,
-            // Startup warnings can truncate the model name in the composer footer.
-            &["muse-spark-1.3-"][..],
+            // Muse 1.5.1 showed the full Ember ID in the 133-column captures.
+            &[MUSE_DRIFT_MODEL][..],
             Some(HookWitness::MatchingIdentity),
             true,
             Some(UpdateOverride::Muse),

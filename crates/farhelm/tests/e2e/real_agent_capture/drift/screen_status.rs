@@ -5,9 +5,10 @@
 //! Each harness with a recognized workspace-trust question gets a fresh untrusted launch whose question must read as
 //! anchored Waiting, list the session as Waiting and raise the session's trust flag; the question is never answered.
 //! Each harness whose reader recognizes its agent's screens also gets a trusted session in which the composer reads as
-//! anchored Idle, a turn reads as anchored Working (listed Running) and back to Idle, and, for Claude and Codex, an
-//! approval or question dialog reads as Waiting and a model picker or transcript view as Unknown, which leaves the
-//! listed Idle in place.
+//! anchored Idle, a turn reads as anchored Working (listed Running) and back to Idle, and a shell approval reads as
+//! Waiting. Claude and Muse also ask a question. On Claude and Codex a model picker or transcript view must read
+//! Unknown, which leaves the listed Idle in place. Muse ends at the shell approval so no key goes to that prompt.
+//! The supervisor's captured screens cover Muse's model picker.
 //!
 //! The readings come from [`read_screen_for_test`], which reads the live screen the way the sampler does, and the
 //! listed status and flags from the supervisor's session listing, so a case checks both what the reader concludes and
@@ -241,10 +242,8 @@ enum Activity {
     ClaudeDialogs,
     /// Idle, a shell-command approval as Waiting, its run as Working, and the model picker as Unknown.
     CodexDialogs,
-    /// Idle and a turn as Working. Muse's reader recognizes no question but the trust one, so there is no dialog to
-    /// check, and the turn needs no tool: Muse's own sandbox cannot start inside the test's session scope
-    /// (bubblewrap's loopback setup is refused there), and a no-tools Muse turn lasts tens of seconds anyway.
-    MuseTurn,
+    /// Idle, a text turn as Working, then a `request_user_input` question and a shell approval as Waiting.
+    MusePrompts,
 }
 
 /// The activity checks for each harness whose reader recognizes its agent's screens. Exhaustive for the same reason as
@@ -255,26 +254,32 @@ fn activity(harness: LaunchHarness) -> Option<Activity> {
     match harness {
         Claude => Some(Activity::ClaudeDialogs),
         Codex => Some(Activity::CodexDialogs),
-        Muse => Some(Activity::MuseTurn),
+        Muse => Some(Activity::MusePrompts),
         Antigravity | AntigravityAcp | Goose | GrokBuild | Grok | Pi | Omp | Cursor | OpenCode
         | Bash | Zsh | Custom => None,
     }
 }
 
 impl Activity {
-    /// The permission words the session launches with, where the drift profile's own launch would not ask before a
-    /// shell command: Claude's Guarded is `--permission-mode auto`, which approves routine Bash calls itself, and
-    /// Codex's lets the workspace be written without asking. Muse keeps the profile's launch, since its turn runs no
-    /// tool.
+    /// These launches need a visible shell approval. Claude's Guarded mode approves routine Bash calls itself,
+    /// and Codex's lets the workspace be written without asking. Muse must ask the user instead of its approval judge.
     ///
     /// Claude 2.1.341 no longer accepts `--permission-mode default`; `manual` asks before Bash calls, and it is also
     /// what the permission category launches Claude with. Codex runs in a read-only sandbox asking on request, as the
     /// screen captures do (`scripts/capture-agent-screens.py`): writing the marker then needs an approval.
-    fn permission_flags(self) -> Option<&'static [&'static str]> {
+    fn permission_flags(self) -> &'static [&'static str] {
         match self {
-            Activity::ClaudeDialogs => Some(&["--permission-mode", "manual"]),
-            Activity::CodexDialogs => Some(&["-a", "on-request", "-s", "read-only"]),
-            Activity::MuseTurn => None,
+            Activity::ClaudeDialogs => &["--permission-mode", "manual"],
+            Activity::CodexDialogs => &["-a", "on-request", "-s", "read-only"],
+            // Bubblewrap's loopback setup is refused inside the test's systemd scope. Keep this override local
+            // to the trusted launch. The test leaves the shell approval unanswered.
+            Activity::MusePrompts => &[
+                "--approval-mode",
+                "untrusted",
+                "--approval-judge",
+                "off",
+                "--disable-sandbox",
+            ],
         }
     }
 }
@@ -292,15 +297,14 @@ async fn check_activity(
 ) -> DriftResult {
     let mut selection = ordinary_selection(harness, profile);
     selection.workspace_trust = Some(true);
-    if let Some(flags) = activity.permission_flags() {
-        selection.permissions = Some(LaunchPermission::Custom);
-        selection.permission_flags = Some(flags.iter().map(|word| (*word).to_owned()).collect());
-    }
+    selection.permissions = Some(LaunchPermission::Custom);
+    let flags = activity.permission_flags();
+    selection.permission_flags = Some(flags.iter().map(|word| (*word).to_owned()).collect());
     let extra_config = match activity {
         Activity::ClaudeDialogs => {
             Some(private_config::PrivateConfig::prepare_claude_trust as ExtraPrivateConfig)
         }
-        Activity::CodexDialogs | Activity::MuseTurn => None,
+        Activity::CodexDialogs | Activity::MusePrompts => None,
     };
     with_drift_supervisor_using(
         profile,
@@ -327,7 +331,7 @@ async fn check_activity(
                 match activity {
                     Activity::ClaudeDialogs => claude_dialogs(&mut session).await,
                     Activity::CodexDialogs => codex_dialogs(&mut session).await,
-                    Activity::MuseTurn => muse_turn(&mut session).await,
+                    Activity::MusePrompts => muse_dialogs(&mut session).await,
                 }
             })
             .await
@@ -401,8 +405,10 @@ async fn codex_dialogs(session: &mut Session<'_, '_>) -> DriftResult {
         .await
 }
 
-/// Muse's reader: a no-tools turn reads Working and its end Idle.
-async fn muse_turn(session: &mut Session<'_, '_>) -> DriftResult {
+/// Muse keeps the composer under a question and can leave a busy indicator above a shell approval. Both must
+/// read Waiting without raising either trust flag. Keep the completed text turn as independent evidence that
+/// ordinary work reads Working and returns to Idle even if the dialogs appear too quickly to sample their startup.
+async fn muse_dialogs(session: &mut Session<'_, '_>) -> DriftResult {
     let (prompt, reply) = split_nonce_prompt();
     session.submit(&prompt).await?;
     session
@@ -410,7 +416,30 @@ async fn muse_turn(session: &mut Session<'_, '_>) -> DriftResult {
         .await?;
     session.idle_after(Some(&reply), None).await?;
     session.turned = true;
-    Ok(())
+
+    session
+        .submit_once(
+            "Use request_user_input now to ask me to choose between blue and green. Do not use any other tools.",
+        )
+        .await?;
+    session
+        .dialog("Muse's request_user_input question", |screen| {
+            screen.contains("request user input") && screen.contains("enter to select")
+        })
+        .await?;
+    session.keys(b"\x1b").await;
+    session.idle_after(None, None).await?;
+
+    session
+        .submit_once("Run this exact shell command now: touch sample.txt. Use the shell tool only.")
+        .await?;
+    session
+        .dialog("Muse's shell approval", |screen| {
+            screen
+                .lines()
+                .any(|line| line.trim() == "$ touch sample.txt")
+        })
+        .await
 }
 
 // ---------------------------------------------------------------------
@@ -531,19 +560,13 @@ impl<'t, 'c> Session<'t, 'c> {
             .await;
     }
 
-    /// Type `text`, wait for its echo, then send Enter on its own, so that no composer takes the Enter as part of a
-    /// paste; send Enter again while the agent stays at an Idle composer.
+    /// Type `text`, wait for its echo, then send Enter on its own. Stop there for Muse's dialogs. A dialog
+    /// misread as Idle would take a retried Enter as an answer.
     ///
     /// The echo is one more occurrence of `text` on screen than before typing, not merely its presence, which is all
     /// `Terminal::type_text` checks: Codex's welcome screen already lists `/model`, and an earlier prompt's echo can
     /// still be on screen.
-    ///
-    /// The Enter is resent, up to [`ENTER_ATTEMPTS`] times in all, while every poll for [`ENTER_WAIT`] after it still
-    /// reads an anchored Idle: Codex 0.175.0 draws its composer and echoes typing before its startup completes, but
-    /// drops an Enter sent in that window, leaving the prompt in the composer. Every case here submits something that
-    /// leaves Idle (a turn, a dialog or an overlay) for longer than [`ENTER_WAIT`], so a resent Enter only ever lands
-    /// on a composer that ignored the first.
-    async fn submit(&mut self, text: &str) -> DriftResult {
+    async fn submit_once(&mut self, text: &str) -> DriftResult {
         let before = self
             .terminal
             .host
@@ -569,8 +592,15 @@ impl<'t, 'c> Session<'t, 'c> {
             }
             pace().await;
         }
+        self.keys(b"\r").await;
+        Ok(())
+    }
+
+    /// Codex 0.175.0 draws its composer and echoes typing before its startup completes, but drops an Enter
+    /// sent in that window. Retry while every poll for [`ENTER_WAIT`] still reads an anchored Idle.
+    async fn submit(&mut self, text: &str) -> DriftResult {
+        self.submit_once(text).await?;
         for attempt in 1..=ENTER_ATTEMPTS {
-            self.keys(b"\r").await;
             let deadline = tokio::time::Instant::now() + ENTER_WAIT;
             loop {
                 if self.observe().await?.reading != anchored(ScreenState::Idle) {
@@ -581,7 +611,10 @@ impl<'t, 'c> Session<'t, 'c> {
                 }
                 pace().await;
             }
-            println!("Enter #{attempt} left the composer Idle; sending it again");
+            if attempt < ENTER_ATTEMPTS {
+                println!("Enter #{attempt} left the composer Idle; sending it again");
+                self.keys(b"\r").await;
+            }
         }
         Err(anyhow::anyhow!(
             "the composer stayed Idle after {ENTER_ATTEMPTS} Enters for {text:?}\n{}",
