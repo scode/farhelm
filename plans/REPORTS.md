@@ -2,3 +2,4 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
+- [`descendant-pty-readiness`](reports/descendant-pty-readiness.report.md) landed 2026-12-19 in #5727: Fix the terminal test’s readiness race
