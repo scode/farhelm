@@ -35,166 +35,6 @@ links the current step to its larger objective and goes before any assignment (`
 
 ## Plan decisions to revisit
 
-- **Revisit accepting that of two quick Wayland pastes into an agent's prompt box the earlier one may land.** On
-  2026-12-15 the landing monitor answered the `direct-agent-surface-and-composer` plan's landing block on your behalf.
-  The prompt box of a directly integrated agent now reads the clipboard files first, then images, then text; on Wayland
-  another program's text arrives a moment later, and your triage asked that it be dropped if you paste again before it
-  arrives. When the plain text has already been handed to the text-input library's own paste (which keeps one line per
-  cursor with several cursors), a second quick paste is dropped and the first lands, so with a clipboard that changed in
-  between you get the older text. Every other text field behaves the same way. The monitor accepted it and asked for the
-  pasting rule (R-5W6NH) to say so. The alternative was making a second paste always win, by bringing back the
-  multi-cursor paste bug or writing paste handling the library does not provide. From plan
-  `direct-agent-surface-and-composer`.
-
-- **Revisit letting an automatic update whose sign-in you just answered run beside another host's automatic update.** On
-  2026-12-13 the landing monitor answered the `host-provisioning-and-creds-ui` plan's block on your behalf. Automatic
-  updates now run one host at a time in a slot of their own, so a host whose sign-in (password or second factor) you
-  answer while another host updates could wait until its answer lapsed and ask you again. The monitor chose to start
-  that host's update right away, beside the running one and still outside the four slots shared with work you start,
-  which adds an exception to the one-at-a-time rule (R-R4XDT). The alternatives were keeping strictly one at a time and
-  accepting a repeat sign-in, or holding the signed-in connection open until the slot frees. From plan
-  `host-provisioning-and-creds-ui`.
-
-- **Revisit letting an automatic update start early when its sign-in check succeeds without asking you.** On 2026-12-14
-  the landing monitor answered the `host-provisioning-and-creds-ui` plan's landing block on your behalf. The earlier
-  exception lets a host's automatic update start beside another host's running update once you answer its sign-in. The
-  code also takes that path when the sign-in check succeeds without asking (a key that became usable meanwhile), so
-  updates can overlap once per such check. The monitor accepted that and had the rules reworded to match (R-R4XDT). The
-  alternative was changing the code so an unanswered success waits its turn, at the risk of its connection lapsing and
-  you being asked to sign in. From plan `host-provisioning-and-creds-ui`.
-
-- **Revisit accepting that an Antigravity drawer's fold choice can reset or move to another call after lost output.** On
-  2026-12-13 the landing monitor answered the `permission-request-integrity` plan's landing block on your behalf. A tool
-  call's drawer you folded or opened can go back to its default, or pass its state to another call, when the process
-  that keeps the agent running discarded output while nothing was attached and the supervisor then stopped twice within
-  about two seconds. The monitor accepted it as a known limitation (R-W4Y0S, R-Q76YA); approvals are unaffected. The
-  alternative was sending the plan back to number calls by their position in the agent's output. From plan
-  `permission-request-integrity`.
-
-- **Revisit accepting a one-time jump under a scrolled-up reader when a replayed Antigravity conversation becomes
-  ready.** On 2026-12-13 the landing monitor answered the `permission-request-integrity` plan's landing block on your
-  behalf. When Restart or starting a saved conversation by name replays one that ends with a read, search, fetch or
-  thinking step the earlier run left running, Farhelm reports it cancelled and folds its drawer in the step that makes
-  the agent ready, so the rows under a reader scrolled up above it move up once. The monitor accepted it as a known
-  limitation (R-Q76YA). The alternative was making the scroll anchoring account for that fold, or reporting the
-  cancellation as a separate update. From plan `permission-request-integrity`.
-
-- **Revisit accepting that calls in an Antigravity session saved by an older build can lose their link to the agent's
-  later messages.** On 2026-12-13 the landing monitor answered the `permission-request-integrity` plan's landing block
-  on your behalf. After an update, a call still running whose real agent ID happens to look like the made-up IDs older
-  builds used (`id-` and 24 hex digits) no longer matches the agent's later messages, and a permission request about it
-  is turned down with a warning; a call that had already ended ignores late messages. The monitor accepted it as a known
-  limitation (R-AE47K). The alternative was a different matching rule for sessions saved by older builds. From plan
-  `permission-request-integrity`.
-
-- **Revisit recording no seen-mark time while a session's host is unreachable.** On 2026-12-13 the landing monitor
-  answered the `notifications-and-activity-status` plan's block on your behalf. The approved fix for the unseen dot
-  turning on for already-seen output stamps every seen mark with the helm's clock time, but the helm has not seen a
-  host's newest activity during an outage or just after it reconnects. The monitor chose that a mark taken then (opening
-  the session, Mark read, leaving it, or a mute ending) records no new mark time, so after an outage a session already
-  looked at may show the unseen dot again; R-S6QD9 and R-ZYMSN gain that accepted gap, and the "Read the session list"
-  docs page's sentence about mutes gets the caveat. The alternative was always recording the mark time, which can leave
-  hours of output the user never saw marked as seen. From plan `notifications-and-activity-status`.
-
-- **Revisit limiting Antigravity conversation IDs to 128 bytes.** On 2026-12-12 the landing monitor answered the
-  `agent-launch-and-mode` plan's block on your behalf. Farhelm repeats an Antigravity (ACP) session's conversation ID in
-  every prompt, so a very long ID (which the agent may return at startup or Restart, though none has been seen in
-  practice) can make a batch of held prompts too large to send, leaving a session that cannot be reopened after a
-  disconnect or supervisor restart. The monitor chose to apply the 128-byte limit `/clear` already uses when opening or
-  resuming a conversation: setup fails visibly on a longer ID, older saved sessions stay readable with their
-  transcripts, and a saved session already over the limit refuses further work and shows which prompts remain unsent.
-  The alternative was sending held prompts in smaller batches, which keeps such sessions working but needs new rules for
-  prompt order, cancellation and `/clear` while part of a batch waits. From plan `agent-launch-and-mode`.
-
-- **Revisit approving the Grok Build 2.x Restart evidence rules.** On 2026-12-12 the landing monitor answered the
-  `grok-build` plan's block on your behalf. To reopen a Grok Build 2.x session's own conversation on Restart, Farhelm
-  must verify the saved conversation and the process that reported it before stopping the agent, and 2.x saves and
-  reports differently from 1.x. The monitor approved the executor's proposed product rule changes (R-MJ1HM, R-BJG3D,
-  R-ZWC3B): Farhelm may check two saved session records (metadata and the session database) found relative to the exact
-  transcript path the hook reports, and a report counts only when the reporting backend's private `--listen` socket is
-  bound to the Grok invocation that started it and that invocation carries `--no-leader`. Restart stays refused when
-  either check fails, which also happens whenever Grok changes that layout until Farhelm catches up. The alternative was
-  deferring the switch to 2.x, which drops Restart. From plan `grok-build`.
-
-- **Revisit accepting the Grok lookup failure exception to Restart.** On 2026-12-12 the landing monitor answered the
-  `grok-build` plan's third block on your behalf. When Farhelm asks Grok Build 2.x to reopen a verified conversation by
-  its exact ID and Grok cannot find it (a different data directory, or a lookup timeout), Grok shows an error and opens
-  a new conversation itself. The monitor accepted the executor's proposed product rules: a new "Grok lookup failure"
-  exception, named beside R-KFY26 in R-75ND8, R-3XDE5, R-KFY26, R-3VMY2 and R-NWSAY, under which Farhelm follows that
-  new conversation's report as usual (so the next Restart follows it if the user carries on there) while never itself
-  running a fresh command or another target; and timing wording for the missing-report warning and Restart's explanation
-  (R-S249S, R-TPNTJ) that tells Grok 2.x's ID report apart from its saved records. The alternative was deferring the
-  switch to 2.x until Grok has an option that exits on a failed lookup, which it does not have today. From plan
-  `grok-build`.
-
-- **Revisit letting the `Agent ready` row come back after a reconnect.** On 2026-12-11 the landing monitor answered the
-  `acp-agent-ready-cue` plan's block on your behalf. The plan adds an `Agent ready` row that stands in a direct-agent
-  session (Antigravity) until the first turn begins, a rule you approved word for word (R-0STE1). The executor added an
-  accepted gap you had not approved: reconnecting to a running session whose turns have all aged out of the transcript
-  Farhelm keeps shows the row again, because the desktop app counts turns from what it holds. The monitor accepted the
-  gap as written, with the history saying so. The alternative was closing it now with a "this run has had a turn" flag
-  in the attach catch-up, in the same protocol bump the plan already makes, at the cost of another build and review
-  round. From plan `acp-agent-ready-cue`.
-
-- **Revisit closing the stale SSH credential delivery race before `ssh-host-credentials` lands.** On 2026-12-10 the
-  landing monitor answered the plan's block on your behalf. The plan delivers saved credentials to ordinary SSH hosts,
-  and its executor found that a delivery stuck unread on a dropped connection could be applied after a newer save, so a
-  token the user removed would come back on the host, be used by new sessions, and show as removed in Host settings with
-  nothing reported. The monitor had the plan close it now: the helm numbers each delivery per host and file, and the
-  supervisor refuses one older than the last it applied. That costs the plan another round of building and review. The
-  alternatives were the executor's recommendation, accepting the gap in the removal rule (R-42X20) with a follow-up to
-  close it later, or resending both credential files on every SSH connect, which heals a stale file only at the next
-  reconnect. From plan `ssh-host-credentials`.
-
-- **Revisit fixing three screen-reading rules inside `drift-status-dialog-detection`.** On 2026-12-10 the landing
-  monitor answered the plan's block on your behalf. The plan adds live drift tests for session status and trust-question
-  detection, and its live run found three rules that no longer match current agents: Claude's model picker now shows the
-  session as waiting, Codex's trust question is no longer flagged, and Antigravity's trust question is sometimes missed.
-  The plan had ruled out product changes, but the monitor had it add a fix PR that widens the three rules to accept both
-  the old and the new screens, tested on hand-written screens, before the captured agent screens are refreshed. The
-  alternatives were delivering the tests failing and filing the three fixes as Immediate TODO entries, or re-capturing
-  the agent screens first and fixing the rules in a separate change before landing the plan. From plan
-  `drift-status-dialog-detection`.
-
-- **Revisit leaving the stale Claude "Waiting for background agent" bug out of `drift-subagent-report-rejection`.** On
-  2026-12-10 the landing monitor answered the plan's block on your behalf. The plan adds live drift tests that a
-  subagent or nested agent cannot take over a session's conversation, and its Claude case found that Claude Code 2.1.341
-  leaves a finished "Waiting for 1 background agent to finish" line on screen, so a Claude session that ran a subagent
-  stays listed as Running while Claude waits for the user. The monitor had the plan file the bug in "Immediate" and
-  deliver with that Claude case failing, so the fix gets its own plan and a review focused on Claude's status reading,
-  away from `drift-status-dialog-detection`, which is changing the same reader. The alternatives were fixing it inside
-  this test plan (a product change and a release note it had ruled out), or also keeping the old standalone Claude check
-  until the fix lands. From plan `drift-subagent-report-rejection`.
-
-- **Revisit the Restart reason wording for Antigravity (ACP) sessions.** On 2026-12-10 the landing monitor answered
-  `directly-integrated-harnesses-acp`'s block on your behalf. When Antigravity (ACP)'s agent cannot continue a
-  conversation, the Restart reason the rules required ("Restart becomes available as soon as it starts", or "never
-  captured") would be false, possibly for every such session if `agy` supports neither resume nor load. The monitor
-  approved rewording two product rules: R-1DHJ0, so a directly integrated agent's reason says Farhelm has no
-  conversation it can resume, points to Restart with…, and still invites feedback; and R-C34JG, so its refusal names the
-  conversation the session kept. The app and the CLI say the same, with no protocol change. The alternatives were
-  shipping the false wording with a follow-up to fix it, or adding a separate restart-offer reason to the protocol. From
-  plan `directly-integrated-harnesses-acp`.
-
-- **Revisit delivering `drift-bracketed-paste-delivery` with Claude's busy-prompt case failing.** On 2026-12-10 the
-  landing monitor answered the plan's block on your behalf. The plan adds live drift tests for the dormant feature that
-  lets one agent send a follow-up prompt into another session. They found that Claude Code 2.1.341 folds a prompt sent
-  while it is working into the running turn, where it can replace that turn's reply. Codex waits for the turn to end.
-  The monitor kept the check strict and had the plan deliver with Claude's busy case failing. The plan files the open
-  question in "Plan follow-ups", to settle before the feature is switched on, and marks the failure as known in the
-  drift-test docs so drift runs do not refile it. The alternatives were making Claude's behavior its expected outcome
-  (new per-agent matching and more live runs), loosening the check for both agents, or changing how Farhelm delivers
-  prompts to a busy Claude inside this plan. From plan `drift-bracketed-paste-delivery`.
-
-- **Revisit the text size rule for Antigravity (ACP) sessions.** On 2026-12-10 the landing monitor answered
-  `directly-integrated-harnesses-acp`'s second block on your behalf. The plan makes an Antigravity (ACP) session's
-  transcript and prompt editor follow the terminal text size, and lets the text size shortcut work there with no shell
-  tab open, but R-7V91N and R-WQ1JJ say only terminal text changes and only an open terminal counts. The monitor
-  approved a new rule in the directly integrated agents' product part saying their transcript and editor draw at the
-  terminal text size and count as an open terminal for the shortcut, plus a pointer to it in the summary lines of
-  R-7V91N and R-WQ1JJ. The alternatives were rewording the two text size rules themselves, or keeping them as written
-  and leaving the transcript at a fixed size. From plan `directly-integrated-harnesses-acp`.
-
 - **Revisit pinning New terminal at the right end of the session's tab area.** On 2026-11-27 the landing monitor,
   landing `terminal-tab-hover-close` (#5096), blocked it because pressing `+` (New terminal) twice without moving the
   pointer pressed the new tab's close button the second time (the new tab's left slot lands where `+` was), and answered
@@ -202,93 +42,6 @@ links the current step to its larger objective and goes before any assignment (`
   adding a tab never moves it. With few tabs open it sits away from them, with empty space between. The alternatives
   were putting `+` left of the shell tabs (beside the first tab's close slot), disarming a new tab's close button until
   the pointer leaves it, or landing as built. From plan `terminal-tab-hover-close`.
-
-- **Revisit asking the YOLO question on hosts whose supervisor reports no installation identity.** On 2026-11-26 the
-  landing monitor, landing `launcher-consent-and-custom-agent-fixes` (#4999, #5003, #5029, #5037), blocked it because
-  its YOLO fix stopped the launcher from asking the YOLO question at all on such hosts, and answered the block on your
-  behalf: the launcher asks as before while the one-time answer goes straight back to the connection that refused the
-  launch, and requires a verified installation only when the answer would outlive that connection (a host wake, or a
-  reconnect before the launch is sent). The alternative was to keep the plan as built, so those hosts could not use the
-  one-time answer at all and their users would have to turn off asking before YOLO. From plan
-  `launcher-consent-and-custom-agent-fixes`.
-
-- **Revisit Clone and Replace with starting old no-permission sessions as YOLO.** On 2026-11-23 the landing monitor,
-  landing `remove-own-setting-permission` (#4669, #4672, #4673, fix #4685), accepted a consequence of migrating old
-  agent sessions that never chose a permission to YOLO: Clone, Replace with and Restart with of such a session now
-  preselect YOLO and pass the agent's bypass flags, where before they composed a Guarded launch for agents that offer
-  it, and a Clone of one makes YOLO the remembered default. Hosts that ask before YOLO launches still ask and offer to
-  start guarded instead; hosts set to start YOLO without asking start it silently. The release-notes draft says so. The
-  alternative was to leave those sessions' stored permission empty and rely on the rule that already counts an empty
-  permission as YOLO for confirmation, which keeps Clone and Replace with composing Guarded but departs from the
-  decision to migrate them to YOLO. From plan `remove-own-setting-permission`.
-
-- **Revisit giving each repository cache its own directory path.** On 2026-11-23 the landing monitor answered
-  `repo-cache-lock-redesign`'s block on the maintainer's behalf: recovery from a stuck repository cache gives each new
-  cache its own directory, with a small Farhelm-owned record selecting the current one, plus a migration of existing
-  caches and cleanup of an interrupted rebuild. The executor found that a Git process surviving an interrupted cleanup
-  can reopen the cache's original absolute path, so recovering in place could let it touch the replacement. The
-  alternative was to keep the current layout and defer checkout recovery, leaving sessions on an affected cache able to
-  fail at checkout. From plan `repo-cache-lock-redesign`.
-
-- **Revisit keeping custom agents saved under a word that later became a built-in agent type.** On 2026-12-10 the
-  landing monitor answered `directly-integrated-harnesses-acp`'s third block on your behalf. Adding Antigravity (ACP)
-  reserves the agent-type word `antigravity-acp`, and a user may already have a custom agent saved under that ID. The
-  monitor approved an exception in R-8TTK1, with pointers in R-4R0NA, R-WF3TF and R-ZZXEG: such a saved agent keeps
-  loading, launching from the app and being editable, but `--agent antigravity-acp` then names the built-in type, and
-  the agents listing shows both. The alternatives were refusing such saved IDs wherever they are read, which would stop
-  the supervisor loading any of that user's sessions, or adding a CLI spelling that reaches the custom agent (such as
-  `custom:<ID>`), a new CLI surface outside the plan. From plan `directly-integrated-harnesses-acp`.
-
-- **Revisit where focus goes home in an Antigravity (ACP) session.** On 2026-12-10 the landing monitor answered
-  `directly-integrated-harnesses-acp`'s third block on your behalf. An Antigravity (ACP) session has no main terminal,
-  so when nothing holds focus it goes to the agent's transcript and prompt editor instead. The monitor approved that
-  sentence in R-S0XCJ's detail and a pointer to it in R-S0XCJ's summary, which the other focus rules that say "the
-  terminal" follow. The alternatives were the detail sentence alone, leaving the summary incomplete for these sessions,
-  or rejecting it, which would send focus to a shell tab when one is open. From plan
-  `directly-integrated-harnesses-acp`.
-
-- **Revisit the product rule for Take over removing credential files on the local host.** On 2026-12-10 the landing
-  monitor answered `ssh-host-credentials`' landing block on your behalf. The plan delivers saved credentials to ordinary
-  SSH hosts, and its Take over of the local host removes the GitHub token and API endpoint files another Farhelm
-  installation delivered to this machine, so its tokens stop reaching this helm's local sessions unseen. Only a module
-  rule said so. The monitor approved a new product rule next to R-42X20 stating it, with a pointer from R-T95MM and a
-  docs sentence, and also approved a detail sentence in R-42X20 saying a host Farhelm no longer reaches keeps the
-  delivered files until a helm connects again. The alternative was dropping the local-host removal, so those files would
-  keep reaching local sessions with nothing in this helm showing them. From plan `ssh-host-credentials`.
-
-- **Revisit the wording of how a managed checkout clone gets the GitHub token.** On 2026-12-10 the landing monitor
-  answered `ssh-host-credentials`' block on your behalf. The plan delivers saved credentials to ordinary SSH hosts, and
-  the checkouts rule R-TJCEE said Farhelm manages no credentials for a managed checkout's clone, which was already
-  untrue. The monitor approved the plan's rewrite: Farhelm adds no credentials to the clone's URL or Git's
-  configuration, and a Farhelm-managed GitHub token reaches the clone only as `GH_TOKEN`, on environment recipe hosts
-  through the gh credential helper. On an ordinary SSH host the token is then used only where the host's own Git is set
-  up to use `gh`. The alternative was keeping the old, untrue text. From plan `ssh-host-credentials`.
-
-- **Revisit the silent failure of removing another Farhelm's credential files at Take over of the local host.** On
-  2026-12-10 the landing monitor answered `ssh-host-credentials`' block on your behalf. When Take over of this machine's
-  local host fails to remove the token files another Farhelm installation delivered there, the helm only logs it,
-  nothing retries, and that installation's tokens keep reaching sessions on this machine until someone deletes the files
-  by hand. The monitor approved writing that down in R-QXX9C's detail, with no code change. The alternative was showing
-  the failure as a **Credentials not delivered** warning on the local host, which changes the attention list rule
-  R-JPHQX and needs another round of building. From plan `ssh-host-credentials`.
-
-- **Revisit the wording of when an Antigravity (ACP) session's blocked mark clears.** On 2026-12-10 the landing monitor
-  answered `directly-integrated-harnesses-acp`'s block on your behalf. These sessions have no terminal, and as you
-  approved at planning, sending a prompt, answering a permission question or cancelling the turn clears the blocked
-  mark. The monitor approved saying so in R-KAMR0's detail and in its summary line, following the alerts rule R-8XZ82.
-  The alternatives were the detail sentence alone, or changing the app so that only switching to the session clears the
-  mark, which would make the blocked mark and the alerts rule disagree about the same act. From plan
-  `directly-integrated-harnesses-acp`.
-
-- **Revisit showing Error for an Antigravity (ACP) session whose agent started but whose protocol session failed.** On
-  2026-12-10 the landing monitor answered `directly-integrated-harnesses-acp`'s landing block on your behalf. Farhelm
-  starts `agy acp` and then opens a conversation with it over the protocol; when that fails (a broken opening exchange,
-  a conversation a Restart cannot continue, a Guarded launch the agent cannot guard) or the agent stops answering, the
-  session shows Error naming the cause, and keeps it after the process ends. The status rules R-NDD3T and R-158VX
-  defined Error as a process that could not be started at all, so the monitor approved widening both to cover these
-  failures, with no code change. The alternative was keeping the rules' wording and changing the code, so that such a
-  session shows Idle while its idle agent process stays and Exited once it ends, with the cause no longer visible in the
-  session list. From plan `directly-integrated-harnesses-acp`.
 
 - **Revisit keeping a `/model` or `/effort` choice only for an Antigravity (ACP) agent's run.** On 2026-12-11 the
   landing monitor answered `acp-slash-commands`'s block on your behalf. The plan adds `/model` and `/effort` to these
@@ -298,7 +51,7 @@ links the current step to its larger objective and goes before any assignment (`
   launch's settings (R-X68AF, R-SEM24), and only the status line shows the live ones. The alternative was carrying the
   last choice across Restart and showing it in the row and details bar, which is likely what a user who switched models
   expects, but needs the session's recorded launch settings to change during a run and is better as its own follow-up
-  plan. From plan `acp-slash-commands`.
+  plan. From plan `acp-slash-commands`. Plan: `plans/queue/acp-restart-model-effort.md`.
 
 ## Immediate
 
@@ -327,7 +80,8 @@ links the current step to its larger objective and goes before any assignment (`
   it kept trying to make ridiculous behavioral decisions because of redaction concerns. Oh my god, SSH might print back
   the password after an authentication failure, so we can't give the user the actual fucking error that happened. This
   is insane, and I want to retroactively go and see where we are redacting things that make things harder to debug,
-  harder for the user to understand what went wrong, etc., and reevaluate those cases.
+  harder for the user to understand what went wrong, etc., and reevaluate those cases. Plan:
+  `plans/queue/redaction-audit.md`.
 
 ## Plan follow-ups
 
