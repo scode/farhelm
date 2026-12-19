@@ -334,24 +334,25 @@ links the current step to its larger objective and goes before any assignment (`
 - **Keep the agent’s `/clear` selected across prompt history.** Pick the agent’s `/clear`, hide the menu by shrinking
   the available space, then go up into history and back down. Preserve the choice and test that Enter can’t silently run
   Farhelm’s `/clear` and discard queued prompts. Cover the existing review item
-  `trailing-history-walk-hidden-slash-drops-pick`. Effort: `efforts/direct-agent-prompt-management.md`.
+  `trailing-history-walk-hidden-slash-drops-pick`. Effort: `efforts/direct-agent-prompt-management.md`. Plan:
+  `plans/queue/hidden-clear-history.md`.
 
 - **Check recovery after taking back two queued prompts.** Disconnect after the host has saved only the first removal,
   then repeat with both saved. Compare the restored queue, what the user saw before the disconnect and when Farhelm
   warns that a prompt may still be sent. Use the existing direct-agent recovery fixtures. Effort:
-  `efforts/direct-agent-recovery.md`.
+  `efforts/direct-agent-recovery.md`. Plan: `plans/queue/two-prompt-retractions.md`.
 
 - **Share the checks for a session that could still start after Restart failed.** Cover terminal and direct-agent
   restarts where the helper that starts the replacement might still be running. Check how Farhelm stops that helper and
   checks again for a newly started session. Share the common checks where the evidence and timing agree. Keep the
   different cleanup order and keep the tests even if sharing would hide a difference. Effort:
-  `efforts/failed-restart-cleanup.md`.
+  `efforts/failed-restart-cleanup.md`. Plan: `plans/queue/restart-helper-checks.md`.
 
 - **Check whether deleting a session during Restart can leave processes running.** Trace how a directly integrated agent
   can start and then find its session deleted before Farhelm records success. Check whether the normal controls or
   another deletion path can cause that timing. Compare terminal sessions. If reachable, test whether the agent or a
   program it started can survive shutdown and what would clean it up. Distinguish a real race from a missing session
-  forced by a test. From plan `failed-restart-cleanup-record`.
+  forced by a test. From plan `failed-restart-cleanup-record`. Plan: `plans/queue/restart-delete-processes.md`.
 
 - **Check and port the agent host's high-water-mark shutdown tests to the terminal host.** During the
   `agent-host-wire-compat-testing` mutation baseline (#5688, #5698, #5699), two mutants that
