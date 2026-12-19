@@ -224,6 +224,15 @@ links the current step to its larger objective and goes before any assignment (`
     supported by schema migration alone and would require an explicit interchange format or forward-compatible
     versioning if downgrades are ever wanted.
 
+- **Fully underline wrapped terminal links on hover.** Fix the fact that we do not fully underline the entire link when
+  hovering a long URL wrapped across multiple lines in the terminal: the hover tooltip shows the full multi-line URL,
+  but the underline stops short of covering the whole wrapped link, which is confusing.
+
+- **Handle links split across lines inside box-drawn table cells.** When a URL in the terminal wraps across lines inside
+  a bordered table cell (breaking mid-URL before a vertical column separator and continuing on the next line of the
+  cell), hovering only highlights and previews the split portion on that line, and clicking it misses the rest of the
+  link and opens the wrong or an invalid location.
+
 ### Drift test feature coverage
 
 - **Drift tests: environment and recipe credential delivery.** Using isolated Claude (`CLAUDE_CONFIG_DIR`) and Codex
